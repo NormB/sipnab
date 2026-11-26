@@ -12,7 +12,7 @@ entry that carries them.
 
 ### Changed
 
-- **Changelog sections 0.5.189 down to 0.5.109 are outlines too.**
+- **Changelog sections 0.5.164 down to 0.5.80 are outlines too.**
   - Effect: each entry says what changed, what to do and where the detail is; entries about hooks, CI and tests are removed.
   - Docs: [The format of an entry](docs/internals/build-ci-release.md#the-format-of-an-entry).
 
@@ -5953,3875 +5953,786 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 
 ### Changed
 
-- **Offline reads map the capture file instead of streaming it through
-  libpcap: 37% more throughput at four cores and 51% at eight.**
-  - The `--cores` reader is one serial thread.
-  - It does read, copy and host-pair-peek for every packet while the workers
-    wait.
-  - Reading through libpcap charged it a `read` into libpcap's buffer *and* a
-    copy out of it.
-  - Mapping the file drops the first. Records are parsed in place out of page
-    cache.
-  - Measured on the 535,000-packet corpus, median-of-7 on an idle host, same
-    binary either way:
-    - 3.27M against 2.38M packets/second at four cores,
-    - 3.30M against 2.18M at eight.
-  - Two cores is within the noise floor.
-  - The gain arrives at four, where the serial reader is what the workers are
-    waiting on.
-  - Peak resident memory stays within ~10 MiB of the old path.
-  - The read hands pages back to the kernel as it passes them.
-
-  - **This applies to `--cores 2` and above only.**
-    - `--cores 1`, and a run with no `--cores` at all, use the single-threaded
-      reader.
-    - That reader still goes through libpcap, and this release does not change
-      it.
-    - So the default offline read is no faster.
-    - Teaching that reader to map as well is the obvious next step. It is not
-      part of this change.
-
-  - Classic uncompressed pcap only.
-  - These all fall back to libpcap unchanged:
-    - pcapng,
-    - gzip,
-    - anything that is not a regular file,
-    - and any read with a BPF filter set.
-  - A filter is libpcap's to apply. Bypassing it would silently widen the
-    capture.
-  - `SIPNAB_NO_MMAP=1` forces the fallback everywhere, for a filesystem where
-    mapping misbehaves.
-
-  - Worth recording: the obvious version of this change is a *regression*.
-    - It hands each frame out as a refcounted slice of the mapping, copying
-      nothing at all.
-    - That measures 1.88M at four cores, well under libpcap.
-    - One mapping means one atomic refcount.
-    - The reader clones 535k frames and the workers drop them.
-    - That drives ~1M atomic updates through a single cache line.
-    - That is free on one core, and 21% on four.
-  - Keeping the block copy is what makes the mapping pay.
-  - `docs/internals/zero-copy-payloads.md` has the failed hypotheses too.
+- **Offline reads with `--cores 2` and above map the capture file instead of using libpcap.**
+  - Effect: 3.27M against 2.38M packets/second at four cores, and 3.30M against 2.18M at eight, on a 535,000-packet corpus.
+  - Limit: `--cores 1` and a run with no `--cores` still read through libpcap, so the default offline read is no faster.
+  - Limit: pcapng, gzip, a non-regular file and any read with a BPF filter fall back to libpcap unchanged.
+  - Do: set `SIPNAB_NO_MMAP=1` to force the libpcap path on a filesystem where mapping misbehaves.
+  - Docs: [`--cores`](docs/cli-reference.md)
 
 ### Fixed
 
-- **A truncated capture is still reported as truncated on the mapped path.**
-  - A file cut off mid-record is missing the end of whatever it was recording.
-  - So stopping quietly at the cut would report "read in full" over an
-    incomplete capture.
-  - Found by comparing both readers across 62 real captures, rather than
-    against fixtures.
-  - The byte counts now match libpcap's own message exactly.
+- **A truncated capture still reads as truncated on the mapped path.**
+  - Was: a file cut off mid-record could stop quietly at the cut and report "read in full".
+  - Effect: the byte counts in the message match libpcap's own message exactly.
 
 ## [0.5.107] - 2026-08-17
 
 ### Added
 
-- **A page that picks a TLS capture method for you.**
-  - A VoIP engineer prompted it.
-    - He tried to get TLS capture working and could not figure it out.
-    - He then said *"all my traffic comes in via TLS, we don't even open up
-      5060 on that server."*
-  - That is the case this page is written for.
-  - sipnab has had every method he needed since 0.5.102.
-  - What it did not have was a door.
-
-  - The failure was visible in the navigation.
-  - It offered "TLS Without Keys" and "Uprobe TLS Capture".
-    - Both are the same exotic eBPF path.
-    - Both are named after the kernel mechanism rather than the goal.
-    - Both demand root, BTF and a non-default build.
-  - The ordinary route is a key log from the endpoint.
-  - It sat inside the cookbook as
-    [recipe "Decrypt SIP/TLS via SSLKEYLOGFILE"](docs/examples.md#decrypt-sip-over-tls-when-you-can-restart-the-phone-or-server--key-log-file-sslkeylogfile).
-  - The menu advertised the hard road and hid the easy one.
-
-  - The new page opens with a table.
-  - You read down until you reach a row you can satisfy.
-  - The rows are ordered by **what access you have** rather than by how sipnab
-    works:
-    - set `SSLKEYLOGFILE`,
-    - or hold root without being able to restart the daemon,
-    - or hold root on a BTF kernel,
-    - or run eCapture,
-    - or face an old RSA server.
-  - Each row names one command and what it costs.
-  - For the reader who is new to this, it states plainly that a capture alone
-    can never be decrypted, and why.
-    - Forward secrecy means the information is not in the pcap and never was.
-  - For the reader who already knows that, there is a "what does not work"
-    section, so they stop trying.
-  - There is also a symptom table for the failures that look like bugs and are
-    not:
-    - `--uprobe-list` silent without `sudo`,
-    - zero messages from a daemon that calls `SSL_write_ex`,
-    - `0.0.0.0:0` peers on the tracefs backend.
-
-  - It sits above the mechanism-named pages in the navigation.
-  - The homepage's TLS row now lands on it, rather than on one recipe among
-    eight.
-
-### Security
-
-- **The compiled browser analyzer is no longer committed.**
-  - OpenSSF Scorecard flagged `website/static/wasm/sipnab_bg.wasm` at high
-    severity under Binary-Artifacts.
-  - That was correct. A binary in a repository cannot be audited from its
-    source.
-  - It was already dead weight.
-  - The Pages workflow rebuilds it at deploy time.
-  - It does that precisely because the committed copy had served eleven
-    releases of stale analysis.
-
-  - Removing it retires the pre-commit gate that demanded it be restaged
-    alongside any `src/wasm.rs` change.
-  - That gate had to go rather than stay.
-    - With the binary untracked, it could never be satisfied.
-    - It would have blocked every future commit touching that file.
-  - It never worked anyway.
-    - The eleven stale releases happened while it was green.
-    - `src/wasm.rs` had no commits in that window.
-    - The interface held still while the implementation moved.
-  - `sipnab.js` stays committed:
-    - It is text.
-    - Scorecard does not flag it.
-    - The export guard reads it.
-
-### Added
-
+- **A page that picks a TLS capture method by the access you have.**
+  - Effect: a table orders the methods by access: `SSLKEYLOGFILE`, root without a restart, root on a BTF kernel, eCapture, an old RSA server.
+  - Effect: it says why nothing can decrypt a capture alone, what does not work, and which failures look like bugs and are not.
+  - Effect: it sits above the mechanism-named pages in the navigation, and the homepage's TLS row lands on it.
+  - Effect: the key-log route it leads with was the cookbook's [recipe "Decrypt SIP/TLS via SSLKEYLOGFILE"](docs/examples.md#decrypt-sip-over-tls-when-you-can-restart-the-phone-or-server--key-log-file-sslkeylogfile).
+  - Docs: [Capture SIP over TLS](docs/tls-capture.md)
 - **A published WASM plugins page.**
-  - The homepage advertised plugins as a capability.
-  - The only WASM documentation was a design specification on GitHub.
-  - That spec's own "Not done yet" already admitted it.
-  - The page is written for someone deciding whether to load one. It covers:
-    - when a plugin is the right answer, against a filter or a `jq` pipeline,
-    - what the sandbox does and does **not** bound,
-    - and the worked example from crate to finding.
-  - The sandbox bounds CPU, memory, output size and blast radius.
-  - It does not bound what a plugin reads.
-
+  - Effect: it covers when a plugin is the right answer, what the sandbox bounds and does not, and a worked example.
+  - Limit: the sandbox bounds CPU, memory, output size and blast radius; it does not bound what a plugin reads.
+  - Docs: [WASM plugins](docs/plugins.md)
 - **A published authentication page.**
-  - The site's API and MCP pages name bearer tokens seventeen times between
-    them.
-  - They sent the reader to GitHub to learn how to mint one.
-  - Minting a token is an operator task.
-  - So it now lives with the other operator tasks:
-    - token format,
-    - audience binding,
-    - signing keys,
-    - expiry and rotation.
-
-  - Both gaps are the same shape as the eBPF one 0.5.102 fixed.
-  - That is a capability that ships, works, and is written up somewhere a
-    reader on the site never reaches.
-
-### Fixed
-
-- **The benchmarks page claimed its tables came from a release that did not
-  exist when they were measured.**
-  - The 0.5.105 bump swept `sipnab 0.5.104 (` to `sipnab 0.5.105 (` across
-    the docs, to move the `--version` examples.
-  - The benchmarks method block carries a line in exactly that shape.
-  - The page shipped naming 0.5.104 in its header and 0.5.105 in its method
-    block.
-  - Nothing caught it.
-    - Every other version marker here tracks the crate or the last published
-      release.
-    - This one tracks neither.
-    - It records what a measurement was taken against. A later release does
-      not change that.
-
-  - Restored to 0.5.104.
-  - A gate now asserts the page agrees with **itself**, rather than with
-    `Cargo.toml`.
-  - So it stays right when the crate moves on.
-  - It fails when a sweep drags the line along.
-  - Reintroducing the corruption fails it. That is checked rather than
-    assumed.
+  - Effect: token format, audience binding, signing keys, expiry and rotation now live on the site with the other operator tasks.
+  - Docs: [Bearer-token authentication](docs/auth.md)
 
 ### Changed
 
 - **The build table and the next-steps list name `plugins` and `bpf`.**
-  - Both are non-default features an operator chooses deliberately.
-  - Neither appeared in the table that tells a reader what is in their binary.
+  - Effect: both non-default features now appear in the table that says what is in a binary.
+
+### Fixed
+
+- **The benchmarks page names 0.5.104 as the measured release again.**
+  - Was: the 0.5.105 version sweep changed its method block to 0.5.105, a release that did not exist at measurement time.
+  - Docs: [Benchmarks](docs/benchmarks.md)
 
 ## [0.5.105] - 2026-08-17
 
 ### Changed
 
 - **US English throughout: 2,904 replacements across 274 files.**
-  - The tree mixed British and US spellings in four places:
-    - prose,
-    - doc comments,
-    - test names,
-    - and one released CLI flag.
-  - Examples: `flavour` beside `flavor`, `signalling`, `cancelled`,
-    `behaviour`, `colour`, `analyse`, `honour`, `licence` and thirty more.
-  - A repository that spells the same word two ways teaches a reader that
-    neither spelling is meant.
-  - A grep for either finds half the matches.
-
-  - **Two surfaces were contracts rather than prose, and both keep working:**
-
-    - `--uprobe-flavour` is now `--uprobe-flavor`.
-      - The old spelling stays as an alias.
-      - A flag that shipped through 0.5.104 is a promise to every script that
-        names it.
-      - A test asserts the old spelling still reaches the same field.
-      - It fails if the alias is removed.
-    - The MCP `start_tls_capture` parameter `flavours` is now `flavors`, with
-      `#[serde(alias = "flavours")]`.
-      - A JSON field an agent was told to send is wire format.
-      - Wire format does not change because the prose around it did.
-
-  - Identifiers containing an underscore (`parse_flavour`) were renamed
-    deliberately rather than by the sweep.
-  - The sweep matches whole words only.
-
+  - Effect: prose, doc comments and names spell each word one way, so a search for it finds every match.
+- **`--uprobe-flavour` is now `--uprobe-flavor`.**
+  - Effect: the old spelling stays as an alias, so a script that names it keeps working.
+  - Effect: the MCP `start_tls_capture` parameter `flavours` is now `flavors`, and still accepts `flavours`.
+  - Docs: [`--uprobe-flavor`](docs/cli-reference.md)
 - **The homepage capability rows link where they claim to.**
-  - Five were wrong or imprecise.
-  - We found them by measuring each target for its own topic, rather than by
-    reading them:
-
-    - **WASM plugins** pointed at the integrations page.
-      - That page contains no occurrence of "WASM", "WebAssembly" or "plugin".
-      - It documents HEP, event execution and fail2ban.
-      - It now points at the plugin API specification. That is the only WASM
-        documentation that exists.
-      - (That there is no published plugins page is a real gap, recorded in
-        that spec's own "Not done yet".)
-    - **HEP v2/v3** pointed at the cookbook.
-      - The integrations page *is* the HEP page.
-      - Those two rows were effectively swapped.
-    - **VoIP diagnosis**, **Security** and **TLS/SRTP decryption** landed on
-      the cookbook's top, rather than on the recipe each names.
-      - So a click left the reader to find it among eleven others.
-
+  - Was: WASM plugins pointed at the integrations page, HEP at the cookbook, and three rows at the cookbook's top.
+  - Effect: each row now lands on the page or recipe it names.
 - **The Inspect, Diagnose and Export tiles are links.**
-  - They already had the hover lift and shadow of something clickable, and
-    were not.
-  - That is a promise the markup did not keep.
-
+  - Was: they looked clickable and were not.
 
 ## [0.5.104] - 2026-08-17
 
 ### Changed
 
 - **Offline file reads are 29% faster on one core.**
-  - A file source now hands the capture channel batches of 128 packets,
-    instead of one packet at a time.
-  - Measured against the released 0.5.103 artifact, checksum-verified, on an
-    idle host, median-of-5 across three interleaved replicates:
-    - **1.00M to 1.29M packets/s at `--cores 1`**,
-    - four-core throughput unchanged (2.31M vs 2.30M, inside the run-to-run
-      spread),
-    - and RSS 3 MiB lower.
-
-  - A profiler found it, after a bisect-style reading of the code did not.
-  - On a single-core reconstruction, the channel machinery was **~35% of wall
-    time**.
-    - That machinery is the per-packet slot claim, the storage send and the
-      receiver wake-up.
-  - That compares with ~9% for the SIP and RTP analysis the tool exists to do.
-  - At four cores that cost hides behind the parallel analysis.
-  - That is why the same profile at `--cores 4` shows nothing worth fixing.
-  - It is also why the win here is one-core-shaped.
-
-  - A live capture is deliberately excluded. It still sends one packet per
-    channel item.
-    - Batching would hold a packet back until its batch filled.
-    - The scanner-kill path reacts to single packets.
-  - Replay is excluded for the same reason at a different timescale.
-    - It reproduces inter-packet gaps.
-    - So a packet has to be visible when its moment arrives.
-  - Non-regular inputs (a FIFO) keep the per-packet send too.
-    - A trickling producer would leave up to a batch parked in the reader.
-
-  - The batched channel divides its slot pool by the batch size.
-  - So the in-flight PACKET cap an operator asks for still means what it said.
-  - Backpressure still blocks the reader at that cap.
-  - Analysis output does not change.
-  - The same corpus produces a byte-identical report through either shape.
+  - Effect: 1.00M to 1.29M packets/s at `--cores 1`; four-core throughput stays the same and RSS is 3 MiB lower.
+  - Limit: live capture, replay and a non-regular input such as a FIFO still send one packet at a time.
+  - Effect: the in-flight packet cap keeps its meaning, and the report is byte-identical.
 
 ## [0.5.103] - 2026-08-16
-
-### Fixed
-
-- **The pre-push hook now lints the whole workspace, as CI does.**
-  - A change widened CI to `cargo clippy --workspace`.
-  - The hook and the documentation did not follow.
-  - So a warning in `sipnab-audio`, `sipnab-bpf-types` or the example plugin
-    passed every local gate and failed in CI.
-  - That spent a round trip to learn something the hook could have said in
-    seconds.
-  - That is the one thing a local gate exists to prevent.
-  - These now carry the same flag:
-    - the hook,
-    - its `--fix` hint,
-    - the Code Scanning report,
-    - and all seven pages that quote the command.
-  - Measured: a lint in a workspace crate exits 0 under the old command and
-    101 under the new one.
-
-### Security
-
-- **A plugin file is now read through a 16 MiB bound.**
-  - Loading a plugin allocated the file's whole length up front.
-  - So the largest thing an operator could point `--plugin` at was the largest
-    allocation sipnab would make.
-  - A plugin path can arrive from a config file rather than from the command
-    line.
-  - sipnab bounds the read, rather than checking the length.
-  - So the bound also holds against a file that grows between the check and
-    the read.
-
-### Changed
-
-- **`aya` 0.13 to 0.14**, for the eBPF backend.
-  - The upgrade is a breaking API change on `aya`'s side:
-    - `UProbe::attach` takes an attach point and a scope instead of four
-      positional arguments.
-    - The synchronous perf reader yields events to a closure, instead of
-      filling caller-supplied buffers.
-  - Verified against a live SIP-over-TLS trunk. It recovers the same peer
-    addresses as before.
-  - The new reader borrows samples straight from the kernel ring.
-  - That retires sipnab's per-CPU scratch buffers, and the sharp edge that came
-    with them:
-    - A `BytesMut` clone copies contents rather than capacity.
-    - So a set of cloned buffers read no events and reported no error.
-    - A reader could not tell that silence from a quiet trunk.
-
-
-- **The homepage no longer invites the reading that sipnab breaks TLS.**
-  - "Read SIP over TLS with no key and no certificate" is a severe claim.
-  - Stated alone, it sounds like an attack on the protocol.
-  - It is not one:
-    - nothing is decrypted,
-    - no other machine is read,
-    - and no session key is recovered.
-  - sipnab reads plaintext inside a process, on a host where the operator
-    already has root, before the TLS library encrypts it.
-  - The capability row now says so first.
-  - It names the constraint in its title, and links to a walkthrough.
 
 ### Added
 
 - **[A walkthrough for reading SIP over TLS without keys](https://sipnab.com/docs/uprobe-walkthrough/).**
-  - It covers:
-    - what the feature is and is NOT,
-    - its security implications, as their own section rather than a footnote,
-    - the limitations up front, with a command to test each,
-    - and both backends step by step.
-  - No Linux, no tracefs, no root or no BTF are hard stops rather than
-    degraded modes.
-  - It carries the trap that a probe on the wrong symbol captures nothing while
-    looking perfectly healthy.
-
+  - Effect: it covers what the feature is and is not, its security implications, its limits with a test for each, and both backends.
+  - Limit: no Linux, no tracefs, no root or no BTF stop it outright; a probe on the wrong symbol captures nothing and looks healthy.
+  - Docs: [Reading SIP over TLS without keys](docs/uprobe-walkthrough.md)
 - **Every capability on the homepage links to the page that documents it.**
+  - Effect: eBPF TLS capture and the WASM plugin host are findable from the homepage.
 
-- **A discoverability gate.**
-  - Each user-facing feature must name the phrase a reader would search for on
-    the homepage.
-  - It exists because eBPF TLS capture shipped fully documented and
-    unfindable. There were zero occurrences of "eBPF" on the homepage.
-  - On its first run it found a second one: the WASM plugin host.
+### Changed
 
-### Fixed
+- **`aya` 0.13 to 0.14 for the eBPF backend.**
+  - Effect: verified against a live SIP-over-TLS trunk, it recovers the same peer addresses as before.
+  - Effect: the reader borrows samples from the kernel ring, so a cloned scratch buffer can no longer read no events silently.
+- **The homepage says TLS plaintext capture decrypts nothing.**
+  - Effect: the row states that sipnab reads plaintext inside a process, on a host where the operator has root, before encryption.
 
-- **The non-Linux gate now catches the break that turned main red twice.**
-  - Rewriting `target_os` inverts the code.
-  - But cargo still resolves dependencies for the host.
-  - So a Linux-scoped dependency was present in the graph the shim compiled
-    against.
-  - Two new phases check:
-    - resolution against a macOS target,
-    - and compilation against FreeBSD.
-  - They reproduce both breaks locally with no Mac.
+### Security
+
+- **sipnab reads a plugin file through a 16 MiB bound.**
+  - Was: loading a plugin allocated the file's whole length up front, and a config file can name the path.
+  - Effect: the bound also holds against a file that grows between a check and the read.
 
 ## [0.5.102] - 2026-08-15
 
 ### Added
 
 - **eBPF TLS capture that recovers the peer (`--uprobe-backend bpf`).**
-  - The default `tracefs` backend reads SIP plaintext out of a process's TLS
-    library.
-  - But it sees no socket. So its dialogs name a process rather than a peer.
-  - This one pairs each write with its own `tcp_sendmsg`, on the same thread,
-    back to back.
-  - It reports the addresses the plaintext actually went out on.
-  - No key, no certificate, no restart of the daemon.
-
-  - Verified live:
-    - A `REGISTER` and its `200 OK` came back as
-      `127.0.0.1:36160 -> 127.0.0.1:15061` and the reverse.
-    - Each connection carried its own ephemeral port.
-
-  - Sometimes the pairing does not hold. An example is a write the library
-    buffered rather than sent.
-  - Then the message is reported with **no addresses**, rather than a guessed
-    peer.
-  - Filling one in would make the honest case worthless. Nothing downstream
-    could tell them apart.
-
-  - Socket offsets come from the running kernel's own BTF (BPF Type Format).
-  - So the program keeps working across kernels, instead of matching only the
-    one that compiled it.
-  - Off by default and outside `full`:
-    - Building it needs a nightly toolchain and `bpf-linker`.
-    - Running it needs `CONFIG_DEBUG_INFO_BTF`.
-    - sipnab refuses it rather than quietly downgrading when either is missing.
-
+  - Effect: sipnab pairs each TLS write with its `tcp_sendmsg` and reports the addresses the plaintext went out on.
+  - Effect: no key, no certificate and no daemon restart; a write it cannot pair carries no addresses rather than a guess.
+  - Limit: off by default and outside `full`; building needs nightly and `bpf-linker`, running needs `CONFIG_DEBUG_INFO_BTF`.
+  - Limit: sipnab refuses the backend, rather than downgrading quietly, when either is missing.
+  - Docs: [Plaintext and the peer address](docs/tls-capture.md#plaintext-and-the-peer-address)
 - **Uprobe TLS capture reaches the command line.**
-  - `--uprobe-tls` probes every TLS library the host is running, rather than
-    one an operator named.
-    - OpenSSL and wolfSSL coexist on an ordinary machine.
-  - `--uprobe-list` reports what a capture would probe, without installing
-    anything.
-    - It exits non-zero when nothing is visible.
-  - `--uprobe-library`, `--uprobe-symbol` and `--uprobe-flavor` narrow or
-    override it.
-  - `--uprobe-backend` chooses between `tracefs` and `bpf`.
-
-  - sipnab identifies libraries by inode, not path.
-  - Three distinct `libssl.so.3` files can share one path string on a host
-    running containers.
-  - Probing the path attaches to the host's copy while missing every container.
-
-- **`start_tls_capture` / `stop_tls_capture` MCP tools**, behind the new
-  `--mcp-allow-tls-capture`.
-  - They are the first tools on that surface that create kernel state.
-  - That is why the opt-in is separate from `--mcp-allow-open-capture`.
-  - Reading a file an operator placed in a directory and attaching probes to a
-    live daemon are not the same act.
-  - `list_tls_libraries` reports what a capture would see, and needs no opt-in
-    at all.
+  - Effect: `--uprobe-tls` probes every TLS library the host runs; `--uprobe-list` reports what it would probe and exits non-zero when nothing is visible.
+  - Effect: `--uprobe-library`, `--uprobe-symbol` and `--uprobe-flavor` narrow it; `--uprobe-backend` picks `tracefs` or `bpf`.
+  - Effect: sipnab identifies libraries by inode, so container copies of `libssl.so.3` at one path are each probed.
+  - Docs: [Reading SIP over TLS without keys](docs/uprobe-walkthrough.md)
+- **MCP `start_tls_capture`, `stop_tls_capture` and `list_tls_libraries` tools.**
+  - Effect: `list_tls_libraries` reports what a capture would see and needs no opt-in.
+  - Do: pass `--mcp-allow-tls-capture` to enable the two tools that create kernel state; `--mcp-allow-open-capture` does not.
+  - Docs: [MCP TLS tools](docs/mcp-tools-tls.md)
 
 ### Fixed
 
-- **Uprobe reads were swallowed by the TCP reassembler.**
-  - A uprobe read is a complete application write, not a segment of a byte
-    stream.
-  - It carries no sequence number.
-  - So every message was held for neighbors that could never arrive.
-  - Both uprobe backends captured packets and produced **zero SIP messages**.
-  - That reads exactly like a quiet trunk.
-
-- **The MCP walkthrough's security section claimed no tool alters the
-  analysis.**
-  - `start_tls_capture` does.
-  - The section now separates two things:
-    - what remains true: no MCP tool sends SIP,
-    - and the one tool that creates kernel state.
+- **Uprobe reads produce SIP messages.**
+  - Was: the TCP reassembler held each uprobe read for neighbors that never arrived, so both backends produced zero SIP messages.
+- **The MCP walkthrough's security section names the tool that creates kernel state.**
+  - Was: it claimed no tool alters the analysis; `start_tls_capture` does, and no MCP tool sends SIP.
 
 ## [0.5.101] - 2026-08-15
 
 ### Added
 
 - **`--hep-allow` accepts a bare address.**
-  - It demanded CIDR.
-  - So `--hep-allow 192.0.2.40` exited with `missing /prefix`, and the
-    listener never bound.
-  - That reads as a HEP problem and is a spelling problem.
-  - It happened in exactly the situation the flag exists for.
-  - A bare address now means that host alone:
-    - `/32` for IPv4,
-    - `/128` for IPv6.
-  - Which way that defaults is the point.
-  - A host route is the NARROWEST reading. So a missing prefix can only ever
-    admit less.
-  - Inferring a classful network from `192.0.2.0` would silently admit sixteen
-    million addresses nobody named.
-  - That is the opposite of what an allowlist is for.
+  - Was: `--hep-allow 192.0.2.40` exited with `missing /prefix` and the listener never bound.
+  - Effect: a bare address means that host alone, `/32` for IPv4 and `/128` for IPv6, so a missing prefix only admits less.
+  - Docs: [Collect and forward HEP](docs/hep.md)
+
+### Changed
+
+- **Media hints name the ports and SSRC, not just the addresses.**
+  - Effect: one-way audio reads `RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b)`.
+  - Effect: sipnab states when a side sends from another port than it advertised to receive, breaking symmetric RTP ([RFC 4961](https://www.rfc-editor.org/rfc/rfc4961.html)).
+  - Effect: `nat_mismatch` and `no_media` hints carry the 5-tuple seen and the endpoint the SDP advertised.
+  - Limit: the detection rules do not change; ports come from the SDP and sipnab never infers them.
+  - Docs: [Measure call quality](docs/call-quality.md)
 
 ### Security
 
 - **The runtime container takes Debian security updates.**
-  - `util-linux` 2.41-5 in the pinned base carries CVE-2026-53613 and
-    CVE-2026-53614.
-  - 2.41.5-0+deb13u1 fixes both.
-
-  - Pinning the base by digest is right for reproducibility.
-  - It is also why the fix never arrived.
-  - Bumping the digest would not have helped. The pin was already the newest
-    published `debian:trixie-slim`.
-  - The runtime stage now upgrades before it installs.
-  - We verified that this produces the fixed version.
-
+  - Effect: `util-linux` 2.41.5-0+deb13u1 fixes CVE-2026-53613 and CVE-2026-53614, which 2.41-5 in the pinned base carries.
 - **Uprobe-sourced input can never trigger an active response.**
-  - `ParsedPacket` now carries `InputOrigin` — `Wire`, `Hep` or `Uprobe` — in
-    place of `from_hep: bool`.
-  - Scanner-kill answers each on its own terms:
-    - Wire traffic is always eligible.
-    - HEP only with `--hep-allow-kill`.
-    - Uprobe input NEVER, with no opt-in.
-  - Bytes lifted out of a process carry no socket.
-  - So a response would be aimed at a guess.
-  - An opt-in there would be an invitation to send one.
-  - The old boolean could describe only two of the three cases.
-  - So making the third safe would have meant labeling it HEP.
+  - Effect: scanner-kill acts on wire traffic always, HEP only with `--hep-allow-kill`, and uprobe input never, with no opt-in.
 
 ### Fixed
 
-- **Two MCP annotation claims that the code contradicted.**
-  - `docs/mcp.md` said "All 31" tools carry annotations.
-  - The same page said "the 32 tools" three paragraphs later.
-  - It is 32, counted from the source as 27 `readOnlyHint` plus 5 write verbs.
-  - It also said "No tool sets `openWorldHint`".
-  - In fact all 32 set it explicitly to `false`.
-  - That is the opposite of what a reader would find.
-
-### Internal
-
-- **Groundwork for reading SIP over TLS from a process (TK7), not yet reachable
-  by an operator.**
-  - The read path is complete and measured against a live kernel:
-    - ELF symbol offsets translated through their `PT_LOAD` segment,
-    - length-banded uprobes,
-    - a `perf_event_open` ring reader,
-    - record decoding at the offsets the kernel publishes,
-    - and acceptance rules that truncate to the length the application wrote
-      and wipe the rest.
-  - There is no flag to switch any of it on.
-    - Nothing calls `install()`.
-    - The 5-tuple recovery that would let such dialogs name a peer is not
-      built.
-  - Frame pointers minted from it refuse to resolve, and say why.
-  - The bytes were never on a wire.
-
-### Changed
-
-- **Media hints name the ports, not just the addresses.**
-  - The one-way-audio hint read `RTP from 10.0.2.15 -> 10.0.2.20 only`.
-  - That stops exactly where the operator's next action begins.
-  - One-way audio is fixed through port-based artifacts:
-    - a firewall rule,
-    - a NAT pinhole,
-    - an RTP port range,
-    - the `m=audio <port>` line.
-  - None of them is reachable from an address.
-  - It now reads
-    `RTP flowed 10.0.2.15:27942 -> 10.0.2.20:6000 only (SSRC 0x343da99b)`.
-  - The SSRC ties the sentence to a row in `stream_count`'s stream list.
-
-  - Each side advertises a RECEIVE port in its SDP.
-  - Under symmetric RTP ([RFC 4961](https://www.rfc-editor.org/rfc/rfc4961.html)), it sends from that same port.
-  - NATs and many endpoints break that:
-    - The far end replies to a port nothing is sending from.
-    - No pinhole was ever opened there.
-    - The audio is one-way.
-  - That comparison is now made in both directions, and stated when it fails:
-    `10.0.2.15 advertised 16384 to receive
-    RTP but sends from 41002 — not symmetric (RFC 4961), so 10.0.2.20 replies to
-    16384, where nothing is sending and no NAT pinhole was opened`
-  - It stays silent when the ports agree, which is most calls.
-
-  - `nat_mismatch` and `no_media` carry the same evidence:
-    - The NAT hint names the 5-tuple it saw, against the endpoint the SDP
-      advertised.
-    - The no-media hint names the advertised receive endpoints nothing arrived
-      at.
-  - Both flags are verdicts.
-  - A reader can only take on trust a verdict they cannot check against the
-    SDP.
-  - Ports are reported where the SDP supplied them, and are never inferred.
-  - An address the dialog advertised no port for draws no comparison at all.
-    Examples are an FQDN `c=` line, or a source a NAT rewrote.
-
-  - The detection rules do not change.
-  - `nat_mismatch` still compares addresses only.
-    - NATs and RTP proxies rewrite the port on a large share of perfectly
-      healthy calls.
-    - The ports are evidence in the hint, not a new trigger.
-  - Every surface that renders hints carries the new text:
-    - the text and Markdown call reports,
-    - `--json-dialogs`,
-    - the REST API,
-    - and the MCP tools.
-  - `rtp::diagnosis` produces the text once, rather than each surface
-    formatting it.
+- **The MCP page counts and describes the tool annotations correctly.**
+  - Was: `docs/mcp.md` said "All 31" tools and "No tool sets `openWorldHint`"; all 32 set it to `false`.
 
 ## [0.5.100] - 2026-08-14
 
 ### Added
 
-- **`--split-keep N`** bounds what `--split` leaves on disk.
-  - sipnab keeps the newest N files.
-  - It DELETES the older ones as rotation creates new ones.
-  - That turns `-O` into a ring buffer.
-  - Rotation was unbounded.
-  - A long capture with `--split` filled the volume.
-  - There was no way to say "the last hour is enough", short of a cron job
-    racing the writer.
-
-  - This flag deletes capture files, so it fails safe in four ways:
-    - It is off unless you pass it, and off at `0`.
-      - A capture is very often the only copy of the evidence.
-    - sipnab deletes only the files the running process created and named.
-      - It remembers them as it creates them.
-      - It never lists the directory, and never matches a name pattern against
-        it.
-      - So a file left by an earlier run, another tool, or an operator
-        survives, however closely its name resembles a rotation.
-    - Deletion happens after the previous file is closed.
-      - It never touches the file being written.
-    - A run killed mid-capture leaves behind whatever it had not yet deleted.
-      - The next run starts an empty list rather than adopting them.
-  - sipnab names each deleted file in the log.
-  - It counts them in the closing summary.
-
-- **`--api-max-rows` / `[limits] api_max_rows`** sets the row ceiling on one
-  list-style REST response.
-  - It was a hard-coded 1000.
-  - The MCP surface documents the identical policy, and made it settable.
-    - The right ceiling is a property of the consumer, not of sipnab.
-  - The REST surface stated the policy and did not make it settable.
-  - A batch consumer piping `/v1/dialogs` to a file could never exceed a
-    thousand rows.
-  - A dashboard could never ask for fewer.
-- **`--api-rate-limit-per-peer` / `[limits] api_rate_limit_per_peer`** sets the
-  REST per-peer request rate.
-  - It was a hard-coded 100/s.
-  - The limiter counts by source address.
-  - So two kinds of client shared a single allowance and got `503`, with no
-    knob to raise:
-    - a dashboard polling `/v1/streams` on a short timer,
-    - or several collectors behind one NAT.
-  - `0` disables the cap.
-  - That matches `--mcp-rate-limit-per-peer` and `--hep-rate-limit`.
-  - The REST limiter now reads a zero that way, instead of refusing everything.
-- **`[limits] max_tracked_peers`** sets how many distinct peers one rate-limit
-  window holds.
-  - It applies on every surface `rate_limit` meters: HEP source addresses and
-    MCP callers.
-  - It was a fixed 4096.
-  - Past it, a peer inside every rate limit is REFUSED.
-  - So a collector aggregating from more agents than that never saw the
-    surplus.
-  - The fail-closed direction is right. The number is a deployment property.
-  - Config-only, with a floor of 2 refused by name.
-    - A map of one turns the per-peer cap into a global lock.
-    - The first sender in a window takes the only slot.
-- **The homepage leads with MCP.**
-  - The demo strip opened on seven terminal recordings.
-  - They argue "a better the terminal viewer".
-  - That is the local-tool position `docs/design/positioning.md` declines.
-  - Four MCP examples now come first.
-  - They are labeled by what an agent asks, rather than by the tool it calls:
-    - why a call failed,
-    - which RFC a dialog breaks,
-    - the captured bytes behind an answer,
-    - and which other leg is the same call across a B2BUA.
-- **`demos/mcp-stdio.sh`** runs one MCP tool call over stdio, against a capture
-  in the tree.
-  - `demos/mcp-call.sh` drives the HTTP transport.
-  - Unlike it, this script needs no harness, no port and no bearer token.
-  - So a reader who clones the repo can reproduce any published example with
-    one command.
-- **`demos/gen-mcp-examples.sh`** regenerates those four answers from the
-  binary.
-  - It writes both `website/data/mcp-examples/*.json` and the blocks in the
-    homepage.
-  - `--check` re-runs all four and fails on any difference.
-  - So a published answer cannot outlive the code that gave it.
-  - The examples are text rather than a recording for exactly this reason.
-    - A recording cannot be compared against anything.
-    - JSON is what an agent actually receives.
-- **`--reassembly-ttl` / `[limits] reassembly_ttl_secs`** sets how long sipnab
-  holds an incomplete IP datagram or half-read TCP stream before a sweep evicts
-  it.
-  - It was a hard-coded 30 seconds.
-  - `--max-reassembly` bounds how MANY entries are held. It says nothing about
-    how long.
-  - Thirty seconds describes IP fragments in flight.
-  - The TCP reassembler inherited it.
-  - A persistent SIP/TCP or SIP/TLS trunk to a carrier goes quiet for far
-    longer on any ordinary night.
-  - Sweeping its half-read stream means the next segment re-initializes
-    mid-message.
-  - So the peer that sent a valid message is the one sipnab reports as broken.
-- **`--hep-hmac-window` / `[security] hep_hmac_window_secs`** sets the
-  acceptance window for a `--hep-auth-mode hmac` token's timestamp.
-  - It was a hard-coded 30 seconds.
-  - On an agent/collector pair with poor NTP, every packet is rejected as
-    out-of-window.
-  - The symptom is a collector that receives NOTHING.
-  - People blame routing, a firewall or a dead agent long before a clock.
-  - The refusal warning now quotes the window this run enforces, and names the
-    flag.
-  - Bounded 1-300:
-    - The window is exactly how long a captured packet stays replayable.
-    - It is also how far back the receiver's nonce cache must remember.
-    - Past 300 s the sender has no working time daemon. That is what to
-      repair.
-- **`--mcp-max-findings` / `[limits] mcp_max_findings`** sets how many findings
-  the MCP `save_findings` tool accepts.
-  - It was a hard-coded 1000.
-  - It is the one WRITE budget on that surface.
-    - `--mcp-max-rows` and `--mcp-max-body-bytes` bound what an agent may read.
-  - A long session on a large capture reaches it legitimately.
-  - Past the budget, the write is still REFUSED rather than evicted, and
-    deliberately.
-  - Nothing is retained to evict.
-  - A finding is a log line the operator's journal already holds.
-- **`--metrics-max-conn` / `[limits] metrics_max_conn`** sets how many metrics
-  scrapes sipnab serves at once.
-  - It was a hard-coded 16.
-  - The gate stops a burst of slow clients exhausting threads and taking
-    monitoring down.
-  - Sixteen suits one Prometheus.
-  - These reach it without anything unusual happening:
-    - an HA pair,
-    - a federating parent,
-    - a `remote_write` shard,
-    - an alertmanager sidecar,
-    - and one engineer's `curl`.
-  - A refused scrape leaves a hole in the series that reads as a capture that
-    died.
-  - Floor of 1, refused by name. A gate of 0 answers `503` forever.
-- **`--dns-cache-entries` / `[names] dns_cache_entries`** sets how many
-  reverse-DNS results sipnab holds at once.
-  - It was a hard-coded 4096.
-  - Past the cap, the oldest entry is evicted.
-  - So a capture touching more hosts than that keeps re-looking-up addresses
-    it already resolved. Examples are a carrier edge, a peering point, and any
-    long `--reverse-dns` window.
-  - The symptom is names that flicker, rather than an error.
-  - The worker queue's depth is DERIVED from this, rather than being a second
-    number to keep in step.
-- **`--active-idle-window` / `[sip] active_idle_window_secs`** sets how long a
-  dialog may go untouched and still count toward the active-dialog and
-  active-call gauges.
-  - It was a hard-coded hour.
-  - Twice [RFC 4028](https://www.rfc-editor.org/rfc/rfc4028.html)'s default
-    `Session-Expires` grounds the DEFAULT, not the number being fixed.
-  - A contact center parks callers on hold past an hour, and its gauge stops
-    counting every one of them.
-- **`[media.codec_ie]`** declares ITU-T G.107 `Ie` values for codecs sipnab has
-  no published figure for.
-  - sipnab knows G.711, G.729 and Opus.
-  - G.722, G.726, iLBC, AMR and EVS all fell to one placeholder.
-  - They scored identically to a stream whose codec was never identified.
-  - A map rather than a scalar, because the answer is per codec.
-  - A declared codec reports `mos_grounding: "operator_declared"`.
-    - That is a new `rtp_stats` field beside `mos_grounded`.
-    - A note says the figure came from this deployment.
-    - So a declaration is never presented as a G.113 citation.
-  - A codec nobody declared still says its MOS is a placeholder.
-  - Values outside `0.0..95.0` are refused, not clamped.
-    - At 95 the E-model's loss term vanishes.
-    - Above it, more packet loss would RAISE the score.
-- **A poster rule in `demos/Makefile`.**
-  - Every animated demo ships a first frame for `prefers-reduced-motion`.
-  - `site_journey_test` refuses a demo whose poster is missing.
-  - But nothing generated them.
-  - All seven had been made by hand.
-  - So the gate demanded a file the build could not produce.
-- **`media_diagnostics`**, the MCP tool that reports the facts UNDER a MOS:
-  - QoS marking read at parse time,
-  - whether the jitter figure is grounded in RTCP or interpolated,
-  - where the one-way delay came from,
-  - silence,
-  - and what the far end said about the stream it received.
-  - A MOS with no provenance is a number an operator cannot argue with a
-    carrier about.
-  - (Recorded here on 2026-08-28: the tool shipped in this release and the
-    entry never named it.
-    - That is exactly the gap `mcp_since_version_test` now refuses.
-    - The "Since version" column in the tool reference is derived from these
-      entries.
-    - So a tool the notes do not mention has no release to show.)
+- **`--split-keep N` keeps only the newest N `--split` files.**
+  - Effect: sipnab DELETES older files as rotation creates new ones, so `-O` becomes a ring buffer.
+  - Limit: off unless passed and off at `0`; it deletes only files this run created, after closing them, and logs each.
+  - Limit: a run killed mid-capture leaves what it had not deleted; the next run does not adopt those files.
+  - Docs: [`--split-keep`](docs/cli-reference.md)
+- **Five hard-coded REST, HEP and MCP limits became settings.**
+  - Effect: `--api-max-rows` / `[limits] api_max_rows` (was 1000); `--api-rate-limit-per-peer` / `api_rate_limit_per_peer` (100/s, `0` disables).
+  - Effect: `[limits] max_tracked_peers` (4096, config only, floor 2); `--mcp-max-findings` / `mcp_max_findings` (1000), past which `save_findings` refuses.
+  - Effect: `--hep-hmac-window` / `[security] hep_hmac_window_secs` (30 s, bounded 1-300); the refusal warning names the window and the flag.
+  - Docs: [Config reference](docs/config-reference.md)
+- **Four hard-coded capture and metrics limits became settings.**
+  - Effect: `--reassembly-ttl` / `[limits] reassembly_ttl_secs` (was 30 s); `--metrics-max-conn` / `metrics_max_conn` (16, floor 1).
+  - Effect: `--dns-cache-entries` / `[names] dns_cache_entries` (4096); `--active-idle-window` / `[sip] active_idle_window_secs` (an hour).
+  - Effect: the idle-window default is twice the [RFC 4028](https://www.rfc-editor.org/rfc/rfc4028.html) default `Session-Expires`.
+  - Docs: [Config reference](docs/config-reference.md)
+- **`[media.codec_ie]` declares ITU-T G.107 `Ie` values for codecs sipnab has no figure for.**
+  - Effect: G.722, G.726, iLBC, AMR or EVS no longer score like an unidentified codec once declared.
+  - Effect: a declared codec reports `mos_grounding: "operator_declared"` in `rtp_stats`; an undeclared one still says its MOS is a placeholder.
+  - Limit: sipnab refuses values outside `0.0..95.0` rather than clamping them.
+  - Docs: [Config reference](docs/config-reference.md)
+- **The `media_diagnostics` MCP tool reports the facts under a MOS.**
+  - Effect: QoS marking, whether jitter comes from RTCP, where one-way delay came from, silence, and what the far end reported.
+  - Docs: [MCP tool reference: core bundle](docs/mcp-tools-core.md)
+- **The homepage leads with four MCP examples, and `demos/mcp-stdio.sh` reproduces them.**
+  - Effect: the examples carry labels by what an agent asks, and the script runs one tool call over stdio with no port or token.
 
 ### Changed
 
-- **BREAKING: `CryptoBackend::hkdf_expand` takes the hash to derive under.**
-  - TLS binds that to the negotiated cipher suite and names it in the suite.
-  - So it is a parameter of the derivation, never a property of the backend.
-  - Callers pass `CipherSuite::hash()`.
-  - We considered inferring it from the PRK length, and rejected it.
-    - It works for TLS 1.3 traffic secrets.
-    - It does not work for TLS 1.2, whose master secret is 48 bytes whatever
-      the hash.
-
-- **BREAKING: `HepEndpoint` carries the transport.**
-  - It is the fifth element of the 5-tuple the struct already modeled.
-  - It is the value the HEP IP-protocol chunk reports.
-
-- **BREAKING: `Cli` is 18 `#[command(flatten)]` sub-structs, one per help
-  section.**
-  - Field access moves from `cli.field` to `cli.<group>.field`.
-  - The parsing surface and every flag are unchanged.
-  - Clap's generated parser built all 215 flags in one stack frame.
-  - That crossed the 2 MiB stack libtest gives each test.
-  - Two tests overflowed.
-  - `.cargo/config.toml` had been raising the stack to 8 MiB to hide it.
-  - The largest generated group is now 37 fields.
-  - The override is gone.
-  - The measurement that justified it is recorded where the override used to
-    be.
-
-- **BREAKING: `--autostop filesize:N` and `--split filesize:N` now count
-  MEBIBYTES, not decimal megabytes.**
-  - Both multiplied by 1 000 000.
-  - Meanwhile `-B/--buffer` had already been corrected to MiB.
-  - The `--split` help text, `docs/cli-reference.md` and the site all said
-    MiB.
-  - **This changes what an existing invocation does**:
-    - `--autostop filesize:100` used to stop at 100 000 000 bytes.
-    - It now stops at 104 857 600.
-    - So a run relying on the old meaning writes 4.9 % more before it stops.
-    - `--split filesize:50` rotates 4.9 % later.
-  - Nothing reported the old behavior. That is why it survived.
-  - A capture that stopped early looks exactly like a capture that stopped when
-    asked.
-  - Divide by 1.048576 to keep the old byte figure.
-  - The conversion now has one definition, `capture::writer::mib_to_bytes`.
-  - Both conditions read it.
-  - A test asserts the two agree.
-- **The shipped `--group-by` key cap is now the store's, 100000 rather than
-  10000.**
-  - Its doc comment claimed it "matches the store default so a grouped run
-    cannot outgrow an ordinary capture".
-  - That was the stated justification for the number.
-  - It was false by a factor of ten.
-  - A `--group-by call-id` run over 20,000 calls reported an incomplete
-    grouping of a capture the store held whole.
-  - The default is now derived from `Cli::DEFAULT_DIALOG_LIMIT` rather than
-    restated.
-  - So the two cannot drift apart again.
-  - `max_grouped_messages` remains the cap that bounds the memory.
+- **BREAKING: `--autostop filesize:N` and `--split filesize:N` count MEBIBYTES, not decimal megabytes.**
+  - Effect: `--autostop filesize:100` now stops at 104 857 600 bytes, not 100 000 000, so runs write 4.9 % more.
+  - Do: divide by 1.048576 to keep the old byte figure.
+- **The `--group-by` key cap is now the store's, 100000 rather than 10000.**
+  - Was: a `--group-by call-id` run over 20,000 calls reported an incomplete grouping.
+  - Limit: `max_grouped_messages` remains the cap that bounds the memory.
+- **BREAKING: sipnab refuses `--rtp-interval` and names it.**
+  - Effect: it never reached anything; stream statistics still arrive once, at end of capture.
+- **BREAKING (library): several public signatures changed.**
+  - Effect: `CryptoBackend::hkdf_expand` takes the hash (`CipherSuite::hash()`); `HepEndpoint` carries the transport.
+  - Effect: `Cli` is 18 `#[command(flatten)]` sub-structs, so `cli.field` becomes `cli.<group>.field`; every flag stays the same.
+  - Effect: `sip::stir_shaken::parse_identity_header` takes the clock; `SipMessage::stir_shaken()` passes the capture timestamp.
+  - Docs: [Using sipnab as a library](docs/library.md)
 
 ### Fixed
 
-- **TLS keylog decryption produced nothing for `TLS_AES_256_GCM_SHA384`.**
-  - The record layer derived its key material with HKDF-SHA256, whatever the
-    cipher suite said.
-  - The reason: `CryptoBackend::hkdf_expand` had no hash parameter for
-    `derive_key_iv` to pass.
-  - So every SHA-384 suite derived a key and IV that could not open a single
-    record.
-  - Nothing said so:
-    - The session was still logged as ready.
-    - The AEAD failure was discarded.
-  - That suite is OpenSSL's FIRST TLS 1.3 preference.
-  - So a default Kamailio, OpenSIPS or Asterisk negotiates it.
-  - `--keylog` silently decrypted nothing against the configuration most
-    deployments run.
-  - `tls12_prf` had the same defect for the TLS 1.2 PRF.
-  - RFC 5246 also takes that from the suite.
-
-- **TLS 1.2 sessions were never built for any suite a deployment negotiates.**
-  - The cipher-suite table listed eight static-RSA code points and no ECDHE at
-    all.
-  - So a ServerHello offering `ECDHE-RSA-AES256-GCM-SHA384` (0xC030, OpenSSL's
-    default) was unidentified.
-  - No session was derived from a `CLIENT_RANDOM` keylog entry.
-  - sipnab now recognizes the ECDHE, ECDSA and DHE GCM suites, plus two ECDHE
-    CBC ones.
-  - ChaCha20-Poly1305 stays deliberately unmapped.
-    - The backend implements no such AEAD.
-    - So claiming the suite would derive key material that can never be
-      opened.
-
-- **HEP export labeled every message UDP.**
-  - `build_hep_v3` wrote a literal 17 into the IP-protocol chunk.
-  - That was three lines after correctly deriving the address family from the
-    address.
-  - sipnab knows the transport.
-    - The pipeline goes out of its way to stamp TLS-recovered SIP as `Tls` "so
-      the pipeline parses (and reports) the true transport origin".
-  - Then it discarded the transport at the HEP boundary.
-  - So a collector filtering on transport got a wrong answer for every TCP and
-    TLS capture.
-  - The receiving side already honored the chunk.
-
-- **`PR_SET_NO_NEW_PRIVS` is now set on the install sipnab recommends.**
-  - It was set from inside `drop_privileges`.
-  - That was below the early return taken whenever the process is not root.
-  - `sipnab --setup-caps` grants `cap_net_raw,cap_net_admin+ep` on the binary,
-    precisely so capture needs no root.
-  - So it ran every capture without the flag.
-  - On that path there is no uid to shed.
-  - So the flag was the only barrier there was, and it was never raised.
-  - It has no precondition and cannot be undone.
-  - So it moved out of the drop entirely.
-  - sipnab calls `privilege::block_privilege_escalation()` once at startup, on
-    every run mode, root or not.
-  - **Behavior change:**
-    - Some event hooks rely on a setuid helper such as `sudo`. The hooks are
-      `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec`.
-    - Such a hook will find the helper unprivileged on an unprivileged run.
-    - Root runs already behaved this way.
-- **Two hardening calls stopped reporting success they had not achieved.**
-  - `set_no_new_privs` warned on a failed `prctl` and returned `Ok(())`
-    anyway.
-  - `disable_core_dumps` did the same.
-  - It then logged "Core dumps disabled (decryption active)" unconditionally.
-  - So a refused `PR_SET_DUMPABLE` produced a warning *and* a confident success
-    line.
-  - Meanwhile its caller's `exit(1)` sat unreachable.
-  - Both now return the failure. The decision is made per call:
-    - No-new-privs failing warns and continues.
-      - A kernel too old for the `prctl` is not a reason to refuse to capture.
-      - It reads the flag back with `PR_GET_NO_NEW_PRIVS`, rather than
-        trusting the return code.
-    - Core dumps failing is **fatal**. That is what the caller already assumed.
-      - It runs only when decryption keys are resident and `--allow-coredump`
-        was not passed.
-      - `--allow-coredump` remains the way to say the trade is acceptable.
-- **`CONTRIBUTING.md` no longer claims `license/cla` blocks a merge.**
-  - The CLA Assistant bot is real and does run.
-    - It has commented on every pull request since 2026-08-06.
-    - It posts a `license/cla` status.
-  - But that status is not on the branch-protection required list.
-  - So nothing enforces it.
-  - All nine Dependabot pull requests opened since the bot went live still
-    carry a pending `license/cla`.
-  - Five of them merged that way.
-  - The contributing guide now quotes the exact sentence the bot accepts as a
-    signature.
-  - It states which two steps only the repository owner can take to make the
-    check binding.
-  - `MAINTAINERS.md` gained the owner-side half:
-    - the gist that holds the words a signer agrees to,
-    - and why editing `CLA.md` means editing that gist in the same sitting.
-- **Two gates over the Contributor License Agreement.**
-  - `cla_page_reproduces_the_agreement` pins `website/content/cla.md` to
-    `CLA.md` byte for byte.
-    - The site page is hand-written, not generated.
-    - The page generator writes only into `website/content/docs/`.
-    - It would move the page off the `/cla/` URL.
-  - `the_signing_route_names_this_repository_and_quotes_the_bot_verbatim`
-    takes the owner and repository from `Cargo.toml`.
-    - It checks every cla-assistant.io link against it.
-    - So a fork or a copied badge cannot send a contributor to sign against a
-      different project.
-- **`scripts/preflight.sh` no longer reports a gate it never ran as a pass.**
-  - An absent `vale` or `codespell` printed `WARN`.
-  - The run still ended "Preflight clean".
-  - That is right for a contributor who has not installed the tool.
-  - It is wrong for everything else.
-  - A background script whose hardened `PATH` omitted `~/.local/bin` got
-    exactly that answer.
-    - Both blocking gates were silently downgraded.
-    - Two Vale errors reached CI.
-  - Strictness is now decided rather than assumed:
-    - `PREFLIGHT_STRICT=1` makes a check that cannot run a failure. The failure
-      carries the same install hint the warning carried.
-    - `CI` and a non-terminal stdout both default to it.
-    - `PREFLIGHT_STRICT=0` keeps the warning anywhere.
-    - A human at a terminal still only gets warned.
-  - Four more silent passes went with it:
-    - `cd "$(git rev-parse --show-toplevel)"` looked like a guard, but `cd ""`
-      succeeds. So a run without git measured whatever directory it started
-      in.
-    - An unreadable `VALE_VERSION` pin skipped the version comparison and ran
-      Vale anyway.
-    - A site generator that exited non-zero read as "the mirror is current",
-      because its status was discarded.
-    - An untracked `*.rs` file was invisible to the homepage-count heuristic.
-      That is the same way an untracked `*.md` was invisible to the
-      documentation ratchets.
-  - Vale failing to LOAD its styles now says `vale sync`.
-  - It no longer prints `E100` and leaves a reader to think the prose is
-    broken.
+- **TLS keylog decryption works for SHA-384 suites such as `TLS_AES_256_GCM_SHA384`.**
+  - Was: key derivation always used SHA-256, so `--keylog` silently decrypted nothing against OpenSSL's first TLS 1.3 preference.
+  - Effect: `tls12_prf` takes the hash from the suite too.
+- **TLS 1.2 sessions build for ECDHE, ECDSA and DHE GCM suites.**
+  - Was: the table listed only static-RSA suites, so `ECDHE-RSA-AES256-GCM-SHA384` (0xC030) built no session from a `CLIENT_RANDOM` entry.
+  - Limit: ChaCha20-Poly1305 stays unmapped, since the backend implements no such AEAD.
+- **HEP export labels TCP and TLS messages with their own transport.**
+  - Was: every exported message said UDP, so a collector filtering on transport got a wrong answer.
+- **sipnab sets `PR_SET_NO_NEW_PRIVS` on every run, root or not.**
+  - Was: a `--setup-caps` install, the recommended one, ran every capture without it.
+  - Effect: an `--on-dialog-exec`, `--on-quality-exec` or `--alert-exec` hook that relies on `sudo` finds it unprivileged.
+- **Two hardening calls report their failures.**
+  - Was: a failed `prctl` warned and returned success; "Core dumps disabled (decryption active)" printed unconditionally.
+  - Effect: a failed no-new-privs warns and continues; failing to disable core dumps with keys resident is fatal.
+  - Do: pass `--allow-coredump` to accept core dumps with keys resident.
 - **A capture that begins mid-dialog reports how the call ended.**
-  - Starting a capture while calls are already up is the normal way this tool
-    is used.
-  - It was the case the dialog state machine got wrong:
-    - The first message of a call was then a `BYE` or a `CANCEL`.
-    - The dialog took its label from that method.
-    - The state machine dispatched on the label.
-    - So every later message reached a handler that inspects only responses.
-    - That handler has no rule for either request.
-  - The call sat at `Trying`, reported as still in progress, hours after it
-    ended.
-  - A complete message log made it look right.
-  - Two operator-visible numbers move as a result:
-    - `active_dialog_count` falls on any capture that began mid-dialog.
-    - `active_call_count` behaves differently.
-  - That is the defect being fixed. It will read as a change on a dashboard.
-
-  - The dispatch is not the whole fix.
-  - Five earlier attempts each failed on a different cell.
-  - The reason: the family a message belongs to is coarser than the
-    transaction it answers.
-  - `INVITE`, `ACK`, `BYE`, `CANCEL` and `PRACK` share the INVITE dialog
-    family.
-  - Four of them carry responses of their own.
-  - So routing by family alone hands `200 OK (CSeq 1 CANCEL)` to the arm that
-    establishes a call.
-  - A canceled call then reports `InCall`, counted as a channel in use.
-  - That is worse than the `Trying` it replaced.
-  - The transitions now live in one total table, keyed on three things:
-    - the dialog's family,
-    - the transaction the arriving message belongs to,
-    - and the current state.
-  - There is no wildcard arm at the family or class level.
-  - Every cell that deliberately changes nothing states a reason.
-  - `docs/design/mid-dialog-state-machine.md` is the specification.
-  - Its section 0,
-    ["What shipped, and where this page was wrong"](docs/design/mid-dialog-state-machine.md#0-what-shipped-and-where-this-page-was-wrong),
-    records where that page was wrong.
-
-  - Measured over the reference corpus, 61 captures and 39,236 dialogs, before
-    and after:
-    - 100 dialogs move into `Canceled`: 90 from `Completed`, 8 from `Failed`,
-      2 from `Trying`.
-    - Nothing else changes.
-  - Every one is a canceled call that used to report some other outcome.
-  - `InCall` does not move.
-- **A call whose `BYE` was lost no longer counts as a channel in use.**
-  - A UAS answers a `BYE` only after terminating the session
-    ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
-  - So the `200` is proof the call ended, even when the `BYE` itself fell
-    outside the capture.
-  - Examples are a dropped packet, a one-directional tap, or a rotated file.
-  - Such a call used to sit in `InCall` until it aged out of the active window.
-- **`--stir-shaken` no longer marks every token in a stored capture
-  `Expired`.**
-  - The RFC 8224 Section 4.4 `iat` freshness window was measured against the
-    wall clock.
-  - So the answer depended on when you opened the file, rather than on
-    anything in it.
-  - Any capture read more than 60 seconds after it was taken reported
-    `Expired` for every Identity header in it.
-  - That included the ones a carrier signed correctly.
-  - The one check sipnab does apply locally was reporting the age of the pcap.
-  - The window is now measured against the capture timestamp of the packet
-    carrying the header.
-  - That is the same capture-clock-versus-wall-clock distinction `SweepClock`
-    draws for dialog and stream expiry, and the scanner and fraud detectors
-    before it.
-  - A live capture is unaffected. There, the packet's timestamp is the current
-    time.
-
-### Changed
-
-- **BREAKING: `sip::stir_shaken::parse_identity_header` takes the clock as an
-  argument.**
-  - There is no wall-clock-reading overload beside it.
-  - So a later caller cannot pick one up by accident.
-  - Callers pass the capture timestamp of the message.
-  - `SipMessage::stir_shaken()` does this for you.
-
-- **BREAKING: `--rtp-interval` is removed rather than accepted and ignored.**
-  - It parsed, defaulted, documented itself and reached nothing for its whole
-    life.
-  - The periodic RTP statistics report it named was never built.
-  - 0.5.9x kept it with a warning, so an existing invocation would keep
-    working.
-  - That left a flag that reads as configured from the outside.
-  - sipnab now refuses it and names it.
-  - Stream statistics are unchanged. They arrive once, at end of capture.
-
-- **BREAKING: `rtp::dtmf::extract_dtmf` is removed.**
-  - It was a convenience wrapper.
-  - It baked in the RFC 4733 default 8000 Hz telephone-event clock.
-  - So a 16 kHz wideband event reported double its true duration to any caller
-    who reached for the shorter name.
-  - `extract_dtmf_with_clock` takes the negotiated rate.
-  - It is now the only entry point.
-  - Nothing in sipnab called the wrapper. The batch path already passed the
-    SDP-negotiated rate.
-  - So no reported duration changes.
+  - Was: a call first seen at `BYE` or `CANCEL` sat at `Trying`, reported in progress hours after it ended.
+  - Effect: `active_dialog_count` falls on such captures; over 61 reference captures, 100 dialogs move into `Canceled`.
+  - Docs: [What shipped, and where this page was wrong](docs/design/mid-dialog-state-machine.md#0-what-shipped-and-where-this-page-was-wrong)
+- **A call whose `BYE` the capture lost no longer counts as a channel in use.**
+  - Effect: the `200` to a `BYE` proves the call ended ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
+- **`--stir-shaken` no longer marks every token in a stored capture `Expired`.**
+  - Was: sipnab measured the `iat` window against the wall clock, so any file read 60 seconds later failed.
+  - Effect: the window uses the timestamp of the packet carrying the header; a live capture behaves as before.
 
 ### Removed
 
-- **The unwired SDP media-declaration registry (`capture::declared_media`).**
-  - It was a complete, tested design for vetoing tunnel decapsulation on
-    sockets that SDP had declared as media.
-  - Nothing in the codebase called `declare`, `unless_declared` or `clear`.
-  - Its own module documentation described the wiring in the present tense.
-  - So the rustdoc promised a defense sipnab did not have.
-  - Retired rather than kept as dead code with an honest sign on it.
-  - The design is intact in git at 1466cd86 for whoever schedules the work.
+- **BREAKING (library): `rtp::dtmf::extract_dtmf` and `capture::declared_media`.**
+  - Effect: `extract_dtmf_with_clock` takes the negotiated rate; no reported duration changes.
+  - Effect: nothing called the media-declaration registry, so the documentation described a defense sipnab did not have.
 
 ## [0.5.99] - 2026-08-13
 
-- Four numbers an operator could not reach became settable.
-- A pane stopped disagreeing with itself.
-- The MCP surface stopped answering confidently where it did not know.
-
 ### Added
 
-- **Four Tier 1 assumptions are now reachable.**
-  - `[limits] max_tcp_buffer`:
-    - A SIP/TCP or TLS message over 64 KiB was flushed MID-MESSAGE.
-    - So both halves parsed as malformed.
-    - A peer that sent a valid message was reported broken.
-  - `[diagnosis] cn_suppression_ratio`:
-    - Comfort noise above 30 percent of packets suppressed the one-way-audio
-      finding outright.
-    - On a VoLTE or mobile trunk with aggressive VAD, that is routine.
-    - So the most-reported VoIP fault was undetectable there.
-
-- **SIP-over-WebSocket now says what it skipped.**
-  - sipnab unwrapped it only on ports 80, 443, 8080 and 8443.
-  - Some deployments terminate WSS anywhere else. Kamailio, OpenSIPS and Janus
-    defaults are among them, as is anything behind a reverse proxy.
-  - Such a deployment had its entire WebRTC signaling leg vanish.
-  - Unlike `--portrange`, it was told nothing at all.
-  - `[capture] ws_ports` / `--ws-portrange` sets the ports.
-  - sipnab now tallies the SIP-over-WebSocket it declines to unwrap.
-  - It names the ports that traffic arrived on.
-
-- Four MCP tools answered confidently and wrongly.
-- The docs described the behavior honestly. The behavior is what changed.
+- **`[limits] max_tcp_buffer` and `[diagnosis] cn_suppression_ratio` became settings.**
+  - Was: a SIP/TCP or TLS message over 64 KiB flushed mid-message and parsed as malformed.
+  - Was: comfort noise above 30 percent of packets suppressed the one-way-audio finding, routine on VoLTE trunks.
+  - Docs: [Config reference](docs/config-reference.md)
+- **SIP-over-WebSocket ports are settable, and sipnab says what it skipped.**
+  - Was: sipnab unwrapped WebSocket only on 80, 443, 8080 and 8443, and said nothing about the rest.
+  - Do: set `[capture] ws_ports` or `--ws-portrange`.
+  - Effect: sipnab tallies the SIP-over-WebSocket it declines to unwrap and names the ports.
 
 ### Changed
 
-- **Packetization time is derived, not assumed.**
-  - `burst_gap_analysis` hardcoded 20 ms.
-  - Meanwhile the diagnosis path already inferred ptime from inter-arrival and
-    validated it.
-  - So on G.729 at 30 ms, or a satellite trunk at 40 ms, every reported burst
-    and gap was understated by a third to a half.
-  - sipnab now uses the inferred value, else the SDP `a=ptime`, else 20 ms.
-
-- **BREAKING: `search_messages` returns a page object.**
-  - The rows moved from the top level into `hits`.
-  - They sit beside `returned`, `total_matched`, `truncated`, `next_cursor`
-    and `capture_identity`.
-  - That is the shape `list_dialogs` already used, for the reason that page
-    gives: a bare array hides its own size.
-  - On `tests/pcap-samples/sipp-branch-scenario.pcapng`:
-    - `{"query":"REGISTER"}` returned 50 rows.
-    - `limit: 1000` returned 1000.
-    - Neither said that 1334 matched.
-  - A client doing `parsed[0]` now reads `parsed.hits[0]`.
-
-- **BREAKING: `security_findings` returns a page object, and refuses an unknown
-  `kinds` value.**
-  - `[]` used to mean three different things:
-    - nothing tripped,
-    - no detector armed,
-    - or a `kinds` name outside the vocabulary.
-  - The third is now an `invalid_params` error.
-    - It names `scanner`, `fraud`, `digest`, `reg_flood`.
-    - It suggests `reg_flood` for the `reg-flood` spelling `--alert` uses.
-  - The second is `armed_kinds` / `detection_armed` / `note` in the response.
-  - A server watching for scanners alone now says so.
-  - It no longer answers an agent's fraud question with an empty list.
-
-- **BREAKING: `rtp_stats` reports `orphaned` as "no dialog claims this
-  stream".**
-  - It was a flag a sweep set 30 seconds after an unclaimed stream's first
-    packet.
-  - Consider `tests/pcap-samples/codec-negotiation.pcap`: four streams, zero
-    dialogs, three seconds long.
-  - All four reported `orphaned: false`.
-  - An agent filtering for orphans to find a NAT or one-way-audio fault found
-    nothing.
-  - It is now derived from `associated_dialog`.
-  - So the field and the association can never disagree.
-  - These all moved with it:
-    - `capture_status.orphaned_stream_count`,
-    - `/v1/streams?orphaned=`,
-    - `sipnab_rtp_streams_total{status}`,
-    - the TUI,
-    - and the `--report` orphan section.
-  - A short unclaimed stream now counts as an orphan everywhere.
-  - `StreamStore::mark_orphaned` and the 30-second sweep are gone.
-
-- **`search_by_time` carries `next_cursor`** (and `capture_identity`).
-  - So `truncated: true` is no longer a dead end.
-  - Paging a busy window no longer means re-cutting it into shorter ones.
-
-- **BREAKING: every MOS sipnab reports is scored on the path delay the capture
-  measured, not on an assumed 100 ms.**
-  - ITU-T G.107's `Id` term reads a one-way delay.
-  - Only the TUI's stream-detail pane supplied one.
-  - These all assumed a domestic 100 ms path:
-    - `rtp.mos` in the filter DSL,
-    - the TUI call list,
-    - `StreamSummary.mos` (REST `/v1/streams`, MCP `rtp_stats`, the CLI JSON,
-      the TUI's saved stream JSON),
-    - REST `?mos_below=`,
-    - the `sipnab_rtp_mos` histogram,
-    - the `--on-quality` alert threshold,
-    - and the browser analyzer.
-  - They now resolve it the way the detail pane does, in this order:
-    - what the operator declared,
-    - then what an endpoint reported in an RTCP XR VoIP-metrics block,
-    - then what sipnab derives from a receiver report's sender-report echo,
-    - then the assumption.
-  - They say which one they used.
-  - Measured over 4041 streams of real captures:
-    - 558 carry a delay that is not the assumption.
-    - 556 scores move.
-    - 6 move by more than a FULL MOS point.
-    - The worst read 4.36 where the truth is 1.00, on a 740 ms path.
-  - So expect a `mos` value to change for any stream whose call carried RTCP.
-  - `rtp.mos < X` now selects calls it used to miss.
-
-- **BREAKING (library): `StreamSummary::from(&RtpStream)` is now
-  `StreamSummary::of(&RtpStream, MosDelay)`.**
-  - A conversion from a stream could not see the delay.
-  - A round trip is not on the stream. It is filed in the store's provenance
-    table.
-  - `FilterExpr::matches_dialog` takes the same evidence as a fourth argument.
-  - `sip::dsl::stream_mos` takes it as a second.
-  - `DashboardSnapshot::from_streams` takes the declared figure.
-  - `stream_list::displayed_streams` takes the evidence.
-  - `sipnab::estimate_mos` is unchanged and still exported.
-  - Nothing inside the crate calls it any more.
+- **Burst and gap analysis uses the measured packetization time.**
+  - Was: a hardcoded 20 ms understated bursts by a third to a half on 30 ms or 40 ms streams.
+  - Effect: sipnab uses the inferred ptime, else the SDP `a=ptime`, else 20 ms.
+- **BREAKING: MCP `search_messages` returns a page object.**
+  - Effect: rows move into `hits`, beside `returned`, `total_matched`, `truncated`, `next_cursor` and `capture_identity`.
+  - Do: read `parsed.hits[0]` where a client read `parsed[0]`.
+- **BREAKING: MCP `security_findings` returns a page object and refuses an unknown `kinds` value.**
+  - Effect: an unknown kind is an `invalid_params` error naming `scanner`, `fraud`, `digest`, `reg_flood`.
+  - Effect: `armed_kinds`, `detection_armed` and `note` say which detectors ran, so an empty list means nothing tripped.
+- **BREAKING: `orphaned` means "no dialog claims this stream".**
+  - Was: a sweep set it 30 seconds after an unclaimed stream's first packet, so short captures reported no orphans.
+  - Effect: `rtp_stats`, `orphaned_stream_count`, `/v1/streams?orphaned=`, `sipnab_rtp_streams_total{status}`, the TUI and `--report` agree.
+- **MCP `search_by_time` carries `next_cursor` and `capture_identity`.**
+  - Effect: a client pages a `truncated: true` window rather than re-cut into shorter ones.
+- **BREAKING: every MOS sipnab reports uses the measured path delay, not an assumed 100 ms.**
+  - Effect: covers `rtp.mos`, the call list, `StreamSummary.mos`, `?mos_below=`, `sipnab_rtp_mos`, `--on-quality` and the browser analyzer.
+  - Effect: the source order is operator declaration, RTCP XR, the sender-report echo, then the assumption; each says which.
+  - Effect: of 4041 streams, 556 scores moved; one read 4.36 where the truth is 1.00, on a 740 ms path.
+  - Docs: [MOS and codecs](docs/mos-and-codecs.md)
+- **BREAKING (library): `StreamSummary::from(&RtpStream)` is now `StreamSummary::of(&RtpStream, MosDelay)`.**
+  - Effect: `FilterExpr::matches_dialog`, `sip::dsl::stream_mos`, `DashboardSnapshot::from_streams` and `stream_list::displayed_streams` take the delay evidence.
+  - Effect: `sipnab::estimate_mos` keeps its signature and stays exported.
 
 ### Fixed
 
-- **The stream-detail pane gave two answers about one stream.**
-  - The headline `MOS:` scored on the measured path.
-  - The MOS Trend sparkline drawn beside it kept the 100 ms assumption.
-  - So a long-haul call rendered `MOS: 1.00` against a flat, healthy trend.
-  - Both now score on the same delay.
-  - So does every other surface, per the delay entry above.
-
-- **The documentation gate and its fixer now derive from one list.**
-  - `repo_paths_in_docs_are_clickable` tells a failing contributor to run
-    `scripts/link-repo-paths.py --apply`.
-  - Running it damaged the docs.
-    - The fixer wrote 33 links the gate had never asked for.
-    - They included branch-pinned `blob/main/` URLs into `docs/internals/`.
-    - There the gate demands the exact opposite, and
-      `linked_code_uses_relative_paths` rejects them.
-  - The tree list behind that rule had been written out six times:
-    - in the Rust helper,
-    - in the gate,
-    - once per site generator,
-    - and again in the fixer.
-  - The copies disagreed.
-  - It now lives in `.config/code-trees.txt`:
-    - The Rust gates read it with `include_str!`.
-    - The three generators build their link-rewriting pattern from it.
-    - The fixer applies the same `docs/internals/` exemption the gate applies.
-      It emits a relative link there and an absolute one everywhere else.
-  - A dry run against a clean tree now reports zero changes rather than 33.
-  - `code_tree_list_matches_the_repository` holds the file equal to the
-    repository's tracked top-level directories.
-  - `no_script_respells_the_code_tree_alternation` fails if anyone pastes the
-    list back into a script.
+- **The stream-detail pane's MOS and its trend sparkline agree.**
+  - Was: a long-haul call showed `MOS: 1.00` against a flat, healthy trend.
 
 ## [0.5.98] - 2026-08-13
-
-- An export can no longer destroy a capture.
-- The last detector with unreachable thresholds became tunable.
-
-### Fixed
-
-- **`export_capture` and `export_audio` could destroy any file in
-  `--mcp-file-root`, and reported success.**
-  - The overwrite guard knew only the captures the server had opened.
-  - Consider a capture staged in the root for `open_capture`. That is the
-    documented way to hand one over.
-  - It fell to a name collision the moment an agent chose that output name.
-  - An audit reproduced it twice:
-    - losing a 198 KB capture,
-    - and replacing a staged pcapng.
-
-  - All three writers now refuse a name already in use, and say which file
-    blocked them:
-    - `export_capture`,
-    - `export_audio`,
-    - and `shutdown_server`'s `save_to`.
-  - sipnab checks the name without following a symlink.
-    - So it refuses a link as itself, rather than judging it by its target.
-    - A dangling link still counts as taken.
-  - An agent that means to replace a file picks another name and removes the
-    old one deliberately.
-  - One that did not mean to cannot lose a capture by accident.
 
 ### Added
 
 - **Seven `[security] scanner_*` keys, with flags to match.**
-  - The scanner detector was the last of the three left unwired.
-  - 0.5.94 gave the fraud and REGISTER-flood detectors their thresholds.
-  - It got two deployments wrong:
-    - Behind an SBC every source collapses to one address. So ordinary
-      aggregated traffic tripped a rate detection.
-    - A low-and-slow sweep at one probe every ten seconds never accumulated
-      inside the fixed five-second window.
-
-  - `scanner_window_secs` is the one that matters for the second case.
-  - It is why the window is settable rather than only the counts.
-  - No count reaches a sweep whose probes never share a window.
-  - Every key refuses `0` by name, from the flag and from the file.
-  - `scanner_answer_grace_ms` keeps
-    [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) Timer T1 as its
-    default.
-  - Both references say so.
+  - Effect: the scanner thresholds fit an SBC that collapses sources and a slow sweep outside the five-second window.
+  - Limit: every key refuses `0` by name; `scanner_answer_grace_ms` defaults to [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) Timer T1.
+  - Docs: [Config reference](docs/config-reference.md)
 
 ### Changed
 
-- Every documented link points at `sipnab.com` rather than `www.sipnab.com`.
-  - The apex answers directly. The `www` host redirects to it.
-  - So the old links cost a redirect.
-  - That includes the `curl -fsSL https://www.sipnab.com/install.sh | sh` install one-liners. There it meant an
-    extra round trip before piping to a shell.
-
-## [0.5.97] - 2026-08-13
-
-- Thresholds became settings.
-- MOS stopped guessing on calls that carried the answer all along.
-
-### Added
-
-- **The quality color bands are yours.**
-  - Eight `[quality]` keys and eight matching flags set where the color column
-    turns yellow and where it turns red:
-    - `jitter_warn_ms`, `jitter_bad_ms`,
-    - `loss_warn_pct`, `loss_bad_pct`,
-    - `mos_warn`, `mos_bad`,
-    - `rtt_warn_ms`, `rtt_bad_ms`.
-  - The shipped figures suit a general-purpose trunk.
-  - 30 ms of jitter is already a fault on a LAN PBX.
-  - 1 percent loss is unremarkable on an international one.
-  - So a column tuned for neither was wrong in both directions.
-  - sipnab validates the RESOLVED set, after the file and the flags merge.
-  - A warn boundary can arrive from one, and its matching bad boundary from the
-    other.
-  - A boundary that is not a finite, non-negative number fails first, and for a
-    worse reason.
-    - Every comparison against `NaN` is false.
-    - So one would paint the whole column green in the middle of an outage.
-
-- **Six caps that truncated an answer or refused a file now move.**
-  - `[limits] max_lost_sequences`
-    - The Packet Loss Map and the burst/gap analysis covered only the tail of a
-      long lossy call.
-  - `max_groups` and `max_grouped_messages`
-    - `--group-by` could not finish on a big capture.
-  - `max_metadata_file_bytes`, `max_gunzip_bytes`, and `mcp_max_body_bytes`
-    - With the last, an agent could not read a whole `INVITE` with a long SDP.
-  - The last three are memory-exhaustion guards.
-  - Their defaults do not move.
-  - The reference now states what raising each one exposes.
-
-- **Every MCP parameter is answerable where a reader meets it.**
-  - The tool reference states, for every parameter of every tool:
-    - what it is,
-    - what values are legal,
-    - what happens if you omit it,
-    - and what comes back.
-  - Every JSON sample was recaptured from a live server.
-  - Several had drifted enough to break a client written from them.
-
-### Changed
-
-- **BREAKING: detection flags refuse in the default mode instead of warning.**
-  - `--kill-scanner` and its neighbors were accepted in the interactive mode.
-  - They armed nothing, silently.
-  - From the operator's side, that is indistinguishable from a detector that
-    ran and found nothing.
-  - They now exit 2, naming the flag.
-  - That is the requirement `--fail2ban` already carried.
-  - A run that relied on the warning will now stop.
-
-- **BREAKING: `--problems`, `--slow-setup` and `--short-calls` read your
-  configuration.**
-  - They expanded from fixed strings carrying `pdd > 32.0`, `rtp.loss > 2.0`
-    and `duration < 5.0`.
-  - No operator could reach any of those.
-  - They now come from the effective diagnosis thresholds, quality bands and
-    fraud settings.
-  - So tuning `[diagnosis]` to an SLA moves the filter with it.
-  - `slow-setup` and the post-dial-delay term of `problems` now read the SAME
-    threshold.
-  - Under the old pair, a call could be slow enough for sipnab to report and
-    not slow enough for `--problems` to select.
-  - Expect a different set of dialogs from an unchanged command.
+- **Every documented link points at `sipnab.com` rather than `www.sipnab.com`.**
+  - Effect: the install one-liner `curl -fsSL https://sipnab.com/install.sh | sh` skips a redirect.
 
 ### Fixed
 
-- **MOS was assumed on 97 percent of streams that carried the evidence.**
-  - A round trip derived from a receiver report's sender-report echo now feeds
-    the delay term.
-  - It ranks below a figure the far end reported, because it is weaker
-    evidence.
-  - Measured over a 6635-stream corpus:
-    - 2212 streams moved off the assumed baseline.
-    - 22 sit past [ITU-T
-      G.114](https://www.itu.int/rec/T-REC-G.114)'s knee.
-    - Of those, 20 lose more than a full MOS point.
-    - The worst read 4.36 before and 1.00 after.
-  - Those calls were being reported as excellent.
-  - Note: the delay-aware score reaches the TUI only.
-  - The other surfaces still assume 100 ms.
+- **`export_capture`, `export_audio` and `save_to` no longer destroy a file in `--mcp-file-root`.**
+  - Was: a capture staged for `open_capture` fell to a name collision, and the tool reported success.
+  - Effect: all three refuse a name in use and name the blocking file; a symlink, dangling or not, counts as taken.
 
-- **Two gates were reading a fraction of what they claimed to check.**
-  - One scanned 15 of 1237 lines.
-    - It reported a fully documented metrics exposition while an undocumented
-      family was being emitted.
-  - The other kept the wrong side of its split.
-    - So a single comment swept 3493 of `src/cli.rs`'s 3503 lines into a corpus
-      meant to hold only tests.
-    - A new flag's own help text counted as its own test coverage.
-  - Both now cut at the attribute rather than the text.
-  - All four related gates are proven to fail on a real violation.
+## [0.5.97] - 2026-08-13
+
+### Added
+
+- **Eight `[quality]` keys and flags set the color bands.**
+  - Effect: `jitter_warn_ms`, `jitter_bad_ms`, `loss_warn_pct`, `loss_bad_pct`, `mos_warn`, `mos_bad`, `rtt_warn_ms`, `rtt_bad_ms`.
+  - Limit: sipnab validates the merged set; a boundary that is not a finite, non-negative number fails.
+  - Docs: [Config reference](docs/config-reference.md)
+- **Six caps that truncated an answer or refused a file became settings.**
+  - Effect: `max_lost_sequences`, `max_groups`, `max_grouped_messages`, `max_metadata_file_bytes`, `max_gunzip_bytes` and `mcp_max_body_bytes`.
+  - Limit: the last three guard memory; their defaults stay, and the reference states what raising each exposes.
+- **The MCP tool reference documents every parameter of every tool.**
+  - Effect: meaning, legal values, the default and the reply; every JSON sample came from a live server.
+  - Docs: [MCP server](docs/mcp.md)
+
+### Changed
+
+- **BREAKING: detection flags exit 2 in the default mode instead of warning.**
+  - Was: `--kill-scanner` and its neighbors armed nothing there, silently.
+  - Effect: a run that relied on the warning now stops, naming the flag.
+- **BREAKING: `--problems`, `--slow-setup` and `--short-calls` read your configuration.**
+  - Was: fixed strings `pdd > 32.0`, `rtp.loss > 2.0` and `duration < 5.0`.
+  - Effect: the filters follow `[diagnosis]`, the quality bands and the fraud settings, so an unchanged command can select other dialogs.
+
+### Fixed
+
+- **MOS uses the round trip from a receiver report's sender-report echo.**
+  - Was: 97 percent of streams that carried the evidence scored on the assumed delay.
+  - Effect: over 6635 streams, 2212 moved; 20 lost more than a full MOS point ([ITU-T G.114](https://www.itu.int/rec/T-REC-G.114)).
+  - Limit: in this release the delay-aware score reaches the TUI only; other surfaces still assume 100 ms.
 
 ## [0.5.96] - 2026-08-12
-
-- Latency became a first-class number.
-- A documented threshold became one you can actually set.
 
 ### Added
 
 - **Round-trip time on every surface.**
-  - Jitter, packet loss and latency are the three numbers that decide whether a
-    call was acceptable.
-  - sipnab treated the first two as first-class and lost the third.
-  - `round_trip_delay` was decoded out of the RTCP XR VoIP-metrics block and
-    carried nowhere. It had zero references in the REST API.
-  - A call with clean jitter and no loss can still be unusable on delay alone
-    ([ITU-T G.114](https://www.itu.int/rec/T-REC-G.114)).
-  - sipnab called it healthy.
-
-  - It now reaches MCP, the REST API, the TUI and the web UI.
-  - `round_trip_source` names where it came from:
-
-  | Source | What it is |
-  |---|---|
-  | `xr_voip_metrics` | The reporting endpoint's own round trip between the two RTP interfaces. The quantity G.114 is about. Accurate, and rare — most stacks never emit an XR |
-  | `sender_report_echo` | Derived from a receiver report's `LSR`/`DLSR` pair per [RFC 3550 section 6.4.1](https://www.rfc-editor.org/rfc/rfc3550.html#section-6.4.1). The full round trip when the capture point sits with the sender of the SR, a lower bound otherwise |
-
-  - The second source is why this is useful at all.
-  - Plain receiver reports are mandatory.
-  - So latency is now available on almost every call, rather than the few
-    carrying an XR.
-  - The figure is anchored on the CAPTURE clock.
-  - So it is correct on an offline pcap.
-
-  - **Absent is not zero.**
-    - Where nothing reported a round trip, the key is omitted.
-    - The TUI shows `n/a`.
-    - MCP says latency is unknown rather than good.
-    - A measured zero still reports as zero.
-
-- **Seventeen thresholds that were tunable in signature and fixed in
-  practice.**
-  - Each took a parameter and was documented as configurable.
-  - None had a production caller that ever supplied one.
-  - They are:
-    - the REGISTER-flood rate,
-    - the scanner-kill transmit budget,
-    - five fraud constants,
-    - the off-hours window (which made a documented detector unreachable),
-    - three signaling-diagnosis timers,
-    - three media-asymmetry thresholds,
-    - the per-rule lint cap,
-    - and the findings history.
-  - All now carry a flag and a config key.
-  - Signaling and media thresholds moved to a new `[diagnosis]` section.
-    - They decide whether a WORKING call gets reported as broken.
-    - That is neither `[security]`'s question nor `[limits]`'.
+  - Effect: MCP, the REST API, the TUI and the web UI carry it, with `round_trip_source`.
+  - Effect: `xr_voip_metrics` is the endpoint's own figure, the one [ITU-T G.114](https://www.itu.int/rec/T-REC-G.114) is about; `sender_report_echo` derives it per [RFC 3550 section 6.4.1](https://www.rfc-editor.org/rfc/rfc3550.html#section-6.4.1).
+  - Limit: absent is not zero: with no report the key is absent, the TUI shows `n/a`, and MCP says unknown.
+  - Docs: [MOS and codecs](docs/mos-and-codecs.md)
+- **Seventeen fixed thresholds became flags and config keys.**
+  - Effect: the REGISTER-flood rate, the kill budget, five fraud constants, the off-hours window, diagnosis timers, asymmetry thresholds, lint cap, findings history.
+  - Effect: signaling and media thresholds live in a new `[diagnosis]` section.
+  - Docs: [Config reference](docs/config-reference.md)
 
 ### Fixed
 
-- **`--kill-rate-limit` did not do what its own help text said.**
-  - "`0` is refused" was true of the config key and false of the flag.
-  - The check lived in `SecurityConfig::validate`, which guards the config
-    file.
-  - So two spellings of one policy disagreed.
-  - The documentation described whichever one the reader was not using.
-  - The flag now refuses it too.
-  - (Reading the limiter settled what 0 would have done.
-    - It denies everything.
-    - So this was fail-closed, not the reflector the wording implied.)
-
-- The multi-node MCP walkthrough's transcripts were real output from 0.5.87.
-  - That is eight releases back, presented as current behavior.
-  - We re-ran them end to end against this release, rather than
-    search-and-replacing them.
-
-### Documentation
-
-- A line citation now has to point at the code it names.
-  - `maintainability-perf-spec.md` cited `src/main.rs:1996` in a file 172
-    lines long.
-  - Twenty-one drifted citations are corrected.
-  - `scripts/check-line-drift.py` is both the gate and the fixer.
-  - So the two cannot diverge.
-- A design doc claiming something is unbuilt must evidence that against the
-  tree that would hold it.
-  - `live-fanout.md` said "Nothing here is implemented" over a grep of
-    `src/cli.rs`.
-  - That grep proves no FLAG reaches the feature.
-  - Meanwhile 221 lines of `src/capture/fanout.rs` sat outside what the command
-    could see.
+- **`--kill-rate-limit` refuses `0` from the flag as well as the config key.**
+  - Was: the help text said sipnab refuses `0`, which held only for the config key.
+- **The multi-node MCP walkthrough shows output from this release.**
+  - Was: its transcripts came from 0.5.87.
 
 ## [0.5.95] - 2026-08-12
-
-sipnab no longer discards captured data without a knob or a word.
-
-### Fixed
-
-- **`active_call_count` grew with uptime, not concurrency.**
-  - Nothing aged an `InCall` dialog out.
-  - So a call whose `BYE` was never captured counted as up forever. Examples
-    are a lost teardown, a truncated capture, and a leg that simply stopped.
-  - A soak harness read **38,509 active calls against 100 RTP streams**.
-  - Dialogs now leave the count after an idle window of 3600s.
-  - That is twice RFC 4028's default `Session-Expires`.
-  - So a session-timer refresh keeps a live call counted.
-  - sipnab measures the window from the newest message in the store, rather
-    than the wall clock.
-  - Otherwise an offline capture would age every dialog out at once.
-
-- **A SIP/TCP message over 64 KiB was cut in half in silence.**
-  - sipnab flushes it mid-message, and it parses as malformed.
-  - So an operator sees a broken message from a peer that sent a good one.
-  - An over-cap SCTP message is worse.
-    - sipnab drops it whole.
-    - So the calls it carried never appear at all.
-  - Neither ceiling comes from TCP or from [RFC 4960](https://www.rfc-editor.org/rfc/rfc4960.html).
-  - Both are sipnab's, and both now say so on stderr.
-
-- **The same stream was `Good` in the call list and `Warning` in its own detail
-  view.**
-  - Four views banded jitter, loss and MOS independently, and disagreed.
-  - 25 ms jitter was good under one set of thresholds and a warning under
-    another.
-  - `loss_map.rs` even documented an agreement it did not have.
-  - One `QualityBands` now answers for every view.
-
-- `PacketProcessor::with_max_sessions` passed an inline
-  `Duration::from_secs(30)` instead of `reassembly::DEFAULT_TTL`.
-  - Those are two spellings of one policy that happened to agree.
-  - So changing the constant would have moved the default everywhere except
-    the path every live capture takes.
 
 ### Added
 
 - **`[limits] idle_compact_after_secs` and `keep_messages_per_idle_dialog`.**
-  - Idle compaction is the only limit that discards data sipnab already
-    captured.
-  - Every other one refuses to take something in.
-  - It was the only one an operator could not reach.
-  - Raise them when the ladder matters more than the footprint.
-    - A call parked on hold, or a paused capture, goes quiet for longer than
-      ten minutes.
-    - It can still be the thing under investigation.
-  - Compaction also warns once per run when it first drops messages.
-  - The warning names both keys.
-
-### Documentation
-
-- Nine cross-page contradictions resolved.
-  - We checked each against source rather than against another page.
-  - They were:
-    - recipes that bound `--api` and `--hep-listen` to `0.0.0.0` without
-      credentials (those commands exit non-zero at startup),
-    - the `--problems` flag versus the `problems` filter alias,
-    - `--rotate`'s default,
-    - `/v1/dialogs` field names,
-    - the default Cargo feature set,
-    - and memory per call.
-- Five design docs claimed unbuilt work that had already shipped.
-  - Work overtook one of them 36 minutes after it was written.
-- `check_codec_negotiation` returns **five** results, not four.
-  - `sdp_present_but_no_codecs` is documented for the first time.
-- The `contrib/observability` systemd unit and README shipped commands that
-  refuse to start.
-  - Both now carry the credential flags that make them run.
-
-## [0.5.94] - 2026-08-12
-
-What sipnab claims about itself is now checked against what it does.
+  - Effect: raise them when the ladder of a call on hold matters more than the footprint.
+  - Effect: compaction warns once per run when it first drops messages, and names both keys.
+  - Docs: [Config reference](docs/config-reference.md)
 
 ### Changed
 
-- **The site and README stated things that were not true.**
-  - We checked every number here against the source it describes, not against
-    the previous copy:
-
-  - The homepage advertised **24** MCP tools in prose and **31** in the tile
-    beside it. README said **25**.
-    - There are 31.
-    - We confirmed that by asking a running server for `tools/list`, and by
-      counting the registrations.
-  - "none of them alters the analysis" was wrong.
-    - 5 tools carry `read_only_hint = false`.
-    - `open_capture` swaps the capture being read.
-    - The page now says which 5, and that each stays off until enabled.
-  - The filter DSL has **30** fields, not 31.
-  - HEP **sending** is v3 only. v2 appears on the receive path.
-  - The recommended static musl build omits `plugins` as well as `audio`.
-    - So `--plugin` does not exist in it.
-    - The download page said audio alone.
-    - A reader would go looking for a flag that was compiled out.
-  - The download page's asset arithmetic named 19 files and claimed 23.
-    - The real release has 23.
-    - The page never mentioned the 6 `.sha256` sidecars.
-    - It counted 2 source archives GitHub synthesizes rather than publishes.
-  - The homepage said "one dependency" where the download page said "zero".
-    - Both were true of different builds.
-    - Neither said which.
-
-  - The throughput tile is the interesting one.
-    - It was authored `2.32` and rendered `2.3`.
-    - The count-up animation ended in `toFixed(1)`.
-    - So only readers with `prefers-reduced-motion` ever saw the measured
-      value.
-    - The authored number is correct, and a test pins it.
-    - So we fixed the ANIMATION to take its precision from the attribute.
-    - We did not round the authored value to match the bug.
-
-- **The MCP server told every agent something no longer exact.**
-  - Its instructions said "No tool alters the analysis".
-  - That stopped being true when `open_capture` gained the ability to swap
-    captures.
-  - It was the second time that sentence drifted.
-  - It now states the invariant that actually holds, which
-    `docs/internals/invariants.md` argues for:
-    - A swap is allowed, gated, and impossible to hide.
-    - Every response names the capture it answered from.
-
-### Added
-
-- **A gate for the invariant two other gates silently depend on.**
-  - The homepage advertises one automated-test count.
-  - Two gates pin it to a measurement:
-    - The pre-commit hook counts `cargo test --features full`.
-    - CI counts `cargo
-      test --all-features`.
-  - One number, two suites.
-  - They agree only because those feature sets differ by exactly `wasm`, and
-    nothing is tested behind it.
-  - That is a coincidence with nothing holding it.
-  - One `#[cfg(feature = "wasm")] #[test]` would make the number
-    unsatisfiable by construction:
-    - The hook demands N.
-    - CI demands N+1.
-    - The fix for one gate breaks the other.
-
-  - The commands cannot simply be merged.
-    - CI needs `--all-features` for `plugins`.
-    - Its test builds for `wasm32-unknown-unknown`.
-    - CI installs that target. A contributor may not have it.
-  - Both are right. What has to hold is the relationship between them.
-  - So that is now a test.
-    - It derives the feature gap from `Cargo.toml` rather than hard-coding
-      `wasm`.
-    - It catches both ways a test can be gated.
-    - It names the offending file and line.
-  - Both gates now carry a comment pointing at it.
-
-- **The browser analyzer opens a capture inside a zip or tar.**
-  - Dropping a `.zip` produced "does not look like a capture file".
-  - Zipped is how shared captures actually arrive: conference material,
-    incident-response bundles, vendor escalations.
-  - The page turned away the common case.
-  - It sent the reader off to find a shell, on the one page whose promise is
-    that no install is needed.
-
-  - The page now unwraps zip (stored and deflated) and tar, and analyzes the
-    capture inside.
-  - Nothing leaves the browser, and nothing is added to the bundle.
-  - `DecompressionStream` is a browser built-in.
-  - That also matters because the site's CSP forbids loading a third-party zip
-    library.
-  - We verified byte-identical extraction from:
-    - a deflated zip,
-    - a stored zip,
-    - and a tar built from a real sample.
-
-  - The page locates members through the zip central directory, rather than
-    local headers.
-  - Local headers may carry zeroed sizes with a trailing data descriptor.
-  - That is the shape a streamed archive has.
-  - So it is the shape most likely to be shared.
+- **Nine cross-page contradictions resolved against the source.**
+  - Effect: recipes binding `--api` and `--hep-listen` to `0.0.0.0` without credentials, `--problems`, `--rotate`'s default and more.
+  - Effect: `check_codec_negotiation` returns five results; `sdp_present_but_no_codecs` has documentation.
+  - Effect: the `contrib/observability` systemd unit and README carry the credential flags that make them start.
 
 ### Fixed
 
-- **The browser size guard measured the wrong number.**
-  - `file.size` is the size ON DISK.
-  - So a 200 MB gzip expanding to 2 GB passed the guard.
-  - The guard's entire purpose was to stop the tab freezing.
-  - It was wrong in the dangerous direction.
-  - The uncompressed length is knowable without decompressing:
-    - gzip stores it in the ISIZE trailer,
-    - and zip in its central directory.
-  - Checked against a real fixture: ISIZE reports 198831 bytes for a file that
-    is exactly 198831 bytes.
+- **`active_call_count` follows concurrency, not uptime.**
+  - Was: a call whose `BYE` the capture missed counted forever; a soak run read 38,509 active calls against 100 streams.
+  - Effect: dialogs leave the count after 3600s idle, measured from the newest message in the store.
+- **sipnab says when a SIP/TCP or SCTP message hits its size cap.**
+  - Limit: the SIP/TCP cap is 64 KiB.
+  - Was: TCP messages split and parsed as malformed; SCTP ones vanished whole, silently.
+  - Effect: both ceilings are sipnab's own, not from TCP or [RFC 4960](https://www.rfc-editor.org/rfc/rfc4960.html), and stderr says so.
+- **One set of quality bands answers for every view.**
+  - Was: a stream could be `Good` in the call list and `Warning` in its own detail view.
 
-- **A failed analysis asked every user to file a bug.**
-  - The catch-all ended every parse failure with "please open a GitHub issue".
-  - That included truncated downloads and files that were never captures.
-  - It blamed the tool for the input, and sent noise to the tracker.
-  - It now invites a report only when the bytes really did look like a capture.
-  - Otherwise it says what to check.
+## [0.5.94] - 2026-08-12
 
-- **A refused `--metrics` endpoint let the run report success.**
-  - sipnab correctly refuses an unauthenticated non-loopback metrics bind.
-  - It then logged the refusal and carried on, exiting 0.
-  - `sipnab --metrics 0.0.0.0:9109 && echo
-    up` printed `up` with nothing listening.
-  - The scrape endpoint never arrives, and the exit status says it did.
+### Added
 
-  - `--api` enforces the same policy on the same kind of bind.
-  - It fails the run, exiting 2.
-  - Two flags, one policy, opposite exit codes. Measured, not inferred.
-  - The metrics startup error now propagates like its sibling's.
-  - So both exit 2, and a loopback bind still starts.
+- **The browser analyzer opens a capture inside a zip or tar.**
+  - Was: dropping a `.zip` produced "does not look like a capture file".
+  - Effect: the page unwraps zip (stored and deflated) and tar in the browser; nothing leaves it and the bundle stays the same size.
 
-- **Six documented commands failed when a reader pasted them.**
-  - We ran each before and after, rather than reading it:
+### Changed
 
-  - The flagship capture-tuning recipe passed both `-N` and `--no-tui`.
-    - They are the same flag.
-    - So clap refused the repeat, and the recipe exited 2.
-  - `--tshark-filter` was shown sipnab's own filter DSL.
-    - The expression goes to tshark's `-Y` verbatim.
-    - So it needs WIRESHARK syntax.
-    - tshark answered
-      `'1001' is too long to be a valid character constant` and
-      `"=" was unexpected in this context`.
-    - The emitted command was also mis-quoted.
-    - That collapsed `-Y 'from.user == '1001''` in the shell.
-  - Five `curl` examples posted `tools/call` with no `Mcp-Session-Id`.
-    - The Streamable HTTP transport answers `422 Unexpected message, expect
-      initialize request`.
-    - The walkthroughs now capture the session id the server returns.
-    - They send the `initialized` notification first.
-  - A MOS example asserted exact float equality against a computed value.
-    - The real result is 4.33709615132886.
-    - The crate's own test uses a 5e-4 tolerance.
-    - The example now does too.
+- **The site and README state counts that match the source.**
+  - Effect: 31 MCP tools (not 24 or 25), 30 filter DSL fields, HEP sending v3 only, and 23 release assets.
+  - Effect: the static musl build omits `plugins` as well as `audio`, so `--plugin` does not exist in it.
+  - Effect: the throughput tile shows the measured `2.32`, not `2.3`, with or without reduced motion.
+- **The MCP server's instructions state the capture-swap rule that holds.**
+  - Was: they said "No tool alters the analysis", untrue since `open_capture` can swap captures.
+  - Effect: sipnab allows and gates a swap, and every response names the capture it answered from.
 
-  - Two failed SILENTLY, which is worse than failing:
+### Fixed
 
-  - `jq -r '.user_agent // empty'` for "distinct User-Agents".
-    - The field is `ua`.
-    - So the pipeline matched nothing, and `// empty` swallowed the miss.
-    - A reader got zero lines and concluded the capture had no User-Agents.
-  - `jq -r '.status_code'` counted `null` as a status code, because requests
-    have none.
-    - It now selects responses first.
-
-  - A new gate makes the silent class impossible to reintroduce.
-  - Every field the docs tell a reader to `jq` must exist in the output that
-    same block produces.
-  - The gate checks this against real captures.
-  - It found a seventh case on its first run.
-  - That turned out to be the gate's own blind spot rather than a doc error.
-  - So we widened the fixture set rather than "correcting" the documentation.
-
-- **Two documented config keys were silently ignored.**
-  - `[display] color` and `[security] kill_response` were parsed, validated
-    and documented.
-  - They changed nothing.
-  - Both flags carried a clap `default_value`.
-  - That fills the field whether or not the operator types the flag.
-  - So "not given" and "given the default" were indistinguishable.
-  - The config key had nothing left to override.
-  - Both now resolve as flag, then key, then a named default.
-  - That is the way every other setting in the file already did.
-
-  - Proved by measurement rather than inspection.
-  - The same capture read with `[display] color = "always"`:
-    - produces no ANSI escapes on the previous build,
-    - and colored output on this one.
-
-  - `[security] kill_response` also gained the range check its flag always
-    had.
-  - clap refuses `--kill-response 9999`.
-  - The config file accepted it and put a malformed status line on the wire.
-  - The file must not be the lenient way in.
-  - sipnab now validates `[security]` at startup alongside `[limits]`.
-  - The error names the key and the offending value.
-
-  - The tests that let this ship asserted `cli.color == "auto"`.
-  - That is the field clap had just filled.
-  - It passes identically whether the key works or not.
-  - They now assert the resolved value.
-  - Two new probes drive the real binary and the real wire bytes.
-
-- **`rtp.mos < 3.0` reported that every call had bad audio.**
-  - A dialog with no RTP has no MOS.
-  - But the filter substituted `0.0` for "never measured".
-  - `0.0` is below every threshold anyone would type.
-  - REGISTERs, OPTIONS and failed INVITEs carry no audio to judge.
-  - They came back as the worst-sounding calls in the capture.
-  - On one real trunk capture that was 2292 of 2311 dialogs, against 2 genuine
-    ones.
-
-  - Five fields did this: `pdd`, `setup_time`, `rtp.mos`, `rtp.jitter` and
-    `rtp.loss`.
-  - An unknown now matches no numeric comparison, `!=` included.
-  - It is not "different from 3.0". It is unknown.
-  - That is the rule SQL uses for `NULL`.
-  - Fixing only `rtp.mos` would have left the identical trap in four fields
-    beside it.
-  - So the rule lives in one comparison helper.
-
-  - Nothing is lost by it.
-  - To select the calls carrying no media, ask for that directly:
-    - `rtp.packets == 0` is a real count of zero.
-    - `no_media` is the diagnosis itself.
-  - A saved filter carrying `AND rtp.packets > 0` as a guard is now redundant
-    rather than wrong.
-
-  - This was one line of code behind three reports:
-    - the TUI's F7 filter,
-    - the same filter in the browser analyzer,
-    - and a `setup_time` p95 quietly padded with calls that were never timed.
-  - The browser build corrects on its next CI build.
-  - That build now happens every push.
-
-- **A call report showed `Setup: -27.98s`.**
-  - A negative duration is not a measurement.
-  - The capture had opened after the call was already up.
-  - So the dialog's first message was the 200 OK of an INVITE transaction that
-    had already finished.
-  - 28 seconds later the far end sent a re-INVITE.
-  - sipnab took `invite_sent` from that re-INVITE.
-  - It took `answered_at` from the earlier transaction.
-  - It then subtracted one from the other.
-
-  - Two rules now stand between those milestones and a number:
-    - An INVITE that carries a To-tag is in-dialog
-      ([RFC 3261 section 8.1.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-8.1.1.2)).
-      - sipnab never records it as the call's first INVITE.
-      - So a re-INVITE cannot start the clock, however late the capture began.
-      - The message says so itself. The answer does not depend on what the
-        recording happened to catch.
-    - No derived interval is ever negative.
-      - Where the milestones cannot belong to one transaction, the time is
-        reported as unknown rather than as a duration.
-
-  - Matching CSeq numbers could not have caught this.
-  - Each side of a dialog keeps its own CSeq space
-    ([RFC 3261 section 12.2.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.2.1.1)).
-  - Here both were at 102.
-
-  - Across a 2,740-dialog corpus the fix withdraws 11 setup times.
-  - Every one is a session-timer re-INVITE (RFC 4028,
-    `Session-Expires: 1800;refresher=uac`).
-  - Its 164 ms round trip had been published as a call's setup time.
-  - No call that was genuinely timed loses its measurement.
-
-  - The rules live in the timing accessors, which every surface reads.
-  - So these all correct together:
-    - the call report,
-    - `--json-dialogs`,
-    - REST,
-    - MCP,
-    - the DSL's `setup_time`,
-    - the TUI timeline,
-    - and the WASM build.
+- **The browser size guard measures the uncompressed size.**
+  - Was: a 200 MB gzip that expands to 2 GB passed the guard meant to stop the tab freezing.
+  - Effect: the guard reads gzip's ISIZE trailer and the zip central directory.
+- **A failed browser analysis asks for a bug report only for capture-like input.**
+  - Effect: otherwise it says what to check, rather than "please open a GitHub issue".
+- **A refused `--metrics` bind exits 2, like `--api`.**
+  - Was: sipnab refused an unauthenticated non-loopback metrics bind, then exited 0 with nothing listening.
+  - Effect: a loopback bind still starts.
+- **Six documented commands run when pasted.**
+  - Effect: the tuning recipe drops a repeated `-N`/`--no-tui`; `--tshark-filter` examples use Wireshark syntax and quote correctly.
+  - Effect: `curl` examples send `initialize` and `Mcp-Session-Id` first; `jq` examples read `ua` and select responses before `.status_code`.
+- **`[display] color` and `[security] kill_response` in the config file take effect.**
+  - Was: both keys did nothing, since the flag's default always filled the field.
+  - Effect: both resolve flag, then key, then default; sipnab validates `[security]` at startup and names a bad key and value.
+- **Numeric filter fields with no value match no comparison.**
+  - Was: `rtp.mos < 3.0` matched dialogs with no RTP; on one trunk capture, 2292 of 2311 dialogs.
+  - Effect: `pdd`, `setup_time`, `rtp.mos`, `rtp.jitter` and `rtp.loss` treat an unknown like SQL `NULL`, `!=` included.
+  - Do: select calls with no media with `rtp.packets == 0` or `no_media`.
+  - Docs: [Filter DSL reference](docs/filter-dsl.md)
+- **Setup time is never negative, and a re-INVITE cannot start the clock.**
+  - Was: a capture opened mid-call reported `Setup: -27.98s` by pairing a re-INVITE with an earlier answer.
+  - Limit: CSeq matching cannot catch this, since each side keeps its own CSeq space ([RFC 3261 section 12.2.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.2.1.1)).
+  - Effect: an INVITE with a To-tag is in-dialog ([RFC 3261 section 8.1.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-8.1.1.2)); milestones from two transactions report unknown.
+  - Effect: the call report, `--json-dialogs`, REST, MCP, the DSL `setup_time`, the TUI timeline and the WASM build agree.
 
 ## [0.5.93] - 2026-08-11
-
-- MOS stops guessing.
-- The browser analyzer stops being eleven releases old.
 
 ### Added
 
 - **One-way delay is an input to MOS, not a constant.**
-  - `estimate_mos` assumed 100 ms of network delay.
-  - It fed that to G.107's `Id` term for every score sipnab reported.
-  - G.107's delay penalty has a knee at 177.3 ms.
-  - So the assumption did not merely shift the answer. It kept the calculation
-    on the wrong side of that knee.
-  - At a true 300 ms one-way, sipnab reported **4.35** where the truth is
-    **1.00**.
-  - A satellite leg was called excellent.
-
-  - `--one-way-delay`, or `[media] one_way_delay_ms`.
-  - sipnab resolves the figure in this order:
-    - what the operator declared,
-    - then a round trip the far end reported in an RFC 3611 VoIP-metrics block
-      (halved),
-    - then the assumption.
-  - The stream detail says which of the three it used:
-    - `(delay 280ms declared)`,
-    - `(delay 225ms per far end)`,
-    - `(delay 100ms assumed)`.
-  - The remedies differ, which is why the source is shown:
-    - A wrong declared value is yours to fix.
-    - A wrong reported one means suspecting the endpoint.
-    - An assumed one means the delay was never known.
-
-  - The operator's figure wins, because it is the only one no packet on the
-    wire can change.
-  - The default is unchanged at 100 ms. So no existing reading moves.
-
-- **`--mcp-max-rows` / `[limits] mcp_max_rows`.**
-  - The MCP response ceiling was a compile-time constant.
-  - The right value belongs to the consumer:
-    - A small-context agent wants far fewer than 1000 rows.
-    - A batch client piping to a file wants far more.
+  - Was: a fixed 100 ms meant a true 300 ms one-way path scored **4.35** where the truth is **1.00**.
+  - Do: set `--one-way-delay` or `[media] one_way_delay_ms`.
+  - Effect: sipnab uses the declared value, else half an RFC 3611 VoIP-metrics round trip, else 100 ms, and says which.
+  - Limit: the default stays 100 ms, so no existing reading moves.
+  - Docs: [MOS and codecs](docs/mos-and-codecs.md)
+- **`--mcp-max-rows` and `[limits] mcp_max_rows` set the MCP row ceiling.**
+  - Effect: the ceiling was a compile-time 1000; a small-context agent can ask for fewer, a batch client for more.
 
 ### Fixed
 
-- **The browser analyzer at sipnab.com/analyze ran a 0.5.80 build.**
-  - `zola
-    build` copies `static/` verbatim.
-  - So the committed WASM was what shipped, and nothing rebuilt it.
-  - Eleven releases of analysis fixes never reached anyone using the page.
-  - It is rebuilt.
-  - `pages.yml` now builds it from source.
-  - So the committed copy is no longer what ships.
-
-- **A dialog with one endpoint drew no ladder.**
-  - Consider a PBX that talks to itself.
-    - Every message is `192.0.2.1:5060 -> 192.0.2.1:5060`.
-    - That is how any hairpinned leg looks when captured at a single tap.
-  - The participants collapsed to one column, and the arrow was skipped.
-  - That left a sized, empty pane beside a detail view showing the whole
-    message.
-  - Self-messages now draw the way a sequence diagram draws them.
-
-- **`--filter "rtp.mos < 3.0"` scored streams differently from the display.**
-  - The DSL carried its own formula, with no codec term and no delay term.
-  - It diverged from the E-model by up to 1.7 MOS.
-  - So the filter selected calls the detail view showed as fine.
-  - There is one scorer now.
-  - A gate fails if a second appears.
-
-- **RUSTSEC-2026-0253** — `lru` 0.18.0 to 0.18.2.
-  - The advisory is a potential use-after-free from missing panic safety in
-    `LruCache::pop()`.
-
-## [0.5.92] - 2026-08-11
-
-Remote capture becomes usable on more than one box, and on RHEL.
-
-### Added
-
-- **`--hep-send` forwards RTCP, not only SIP.**
-  - RTCP now travels as HEP protocol type 5, alongside signaling as type 1.
-  - So a remote collector can report media quality — loss, jitter, MOS —
-    rather than only whether calls connect.
-  - The receiving half of `capture/hep.rs` has understood type 5 since it was
-    written.
-  - Only the sender never emitted it.
-  - That made a remote viewer strictly worse than running the terminal viewer
-    on the box, because the terminal viewer at least sees the media.
-
-  - **RTP is not forwarded.**
-    - [RFC 3550 section 6.2](https://www.rfc-editor.org/rfc/rfc3550.html#section-6.2) holds RTCP to a small fraction of session bandwidth.
-    - So the quality summary crosses at a rate a WAN link and a UDP feed can
-      absorb.
-    - Media is the opposite on both counts.
-    - Forwarding it would turn a monitoring feed into a call recorder aimed at
-      the collector.
-
-  - The `-I <file>` export notice moves with the behavior rather than after
-    it.
-  - It exists because naming the socket described the plumbing and not the
-    consequence.
-  - Suppose the notice still said "every SIP message" while RTCP also left the
-    machine.
-  - It would have reintroduced exactly the silence it was written to end.
-  - It now names both, and says the audio is never forwarded.
-
-- **Exported frames carry the sender's identity.**
-  - Every HEP frame now sets the capture-agent chunk (`0x000c`).
-  - It labels itself `{id}@{peer}`.
-  - So a collector receiving a fan-in from several SBCs can tell which box a
-    leg came from.
-  - Frames from every node previously arrived indistinguishable.
-  - Multi-node capture is the reason to run HEP export at all.
-  - It was left unable to answer the first question anyone asks of it.
-
-### Changed
-
-- **The MCP walkthrough's smoke test called the tool this release removes.**
-  - `docs/mcp-walkthrough.md` Step 0 is the first thing an operator runs to
-    check their server works.
-  - It called `stats`.
-  - So a CORRECTLY working server answered "tool not found".
-  - The page told them it was broken.
-  - An audit of this release caught it, not after it.
-  - It now calls `capture_status`.
-
-- **BREAKING (MCP): `stats` is gone; `capture_status` replaces it.**
-  - Capture health was split across two tools.
-  - A caller had to call them together and reconcile them.
-  - So the first question an operator asks cost two round trips and some
-    arithmetic. The question is: is this capture healthy enough to trust what
-    it is telling me?
-  - `capture_status` answers it in one call.
-  - It adds `orphaned_stream_count`, `active_dialog_count`,
-    `active_call_count` and a `capture_quality` summary.
-  - The MCP `schema_version` moves 1 → 2.
-  - A client pinned to `stats` must move to `capture_status`.
-
-### Fixed
-
-- **The installer failed on every RHEL-family host.**
-  - `parse_glibc_version` read a fixed field position.
-  - That position is only correct on Debian and Ubuntu.
-  - So RHEL, Rocky, Alma and Fedora all reported `no glibc detected`.
-  - They fell through to the musl build.
-  - It now reads the version from the end of the line, where every
-    distribution puts it.
-  - The test matrix covers RHEL 8/9/10, Fedora, Gentoo and Alpine, rather than
-    Debian alone.
-
-- **`sudo sipnab` reported "command not found" after a successful install.**
-  - RHEL's `secure_path` excludes `/usr/local/bin`.
-  - So the binary the installer had just placed was invisible to the one shell
-    that most needs it.
-  - The installer now detects this and prints an invocation that works.
-
-- **The capture-permission error named `CAP_NET_RAW` and stopped there.**
-  - It told an operator which capability was missing.
-  - It did not say how to obtain it. That is the only part they needed.
-  - It now gives the `setcap` command.
-
-- **The call list rendered distinct hosts identically.**
-  - Source and destination truncated to 11 cells.
-  - So `192.0.2.41` and `192.0.2.412` displayed as the same string. They are
-    different endpoints.
-  - The header set a background color without ever setting a foreground.
-  - That left it unreadable on light terminals.
-  - Addresses now elide in the middle, keeping both ends.
-  - The header derives its foreground from the background's luminance.
-
-- **Documentation bookmarks resolved to the wrong section.**
-  - Zola strips a trailing brace group such as `{call_id}` from a heading
-    before slugifying.
-  - So `GET /v1/dialogs/{call_id}` and `GET /v1/dialogs` produced the same
-    anchor.
-  - The second got the suffix `-1`.
-  - That suffix moves whenever a heading is added above it.
-  - Path params are now written `:call_id`.
-  - Repeated headings in three design documents name the feature they belong
-    to.
-  - A gate refuses any two headings that slugify alike under GitHub, Zola or
-    wiki rules.
-  - Repo paths in the docs are links rather than bare code spans.
-  - Sample captures point at `/raw/`. So they download instead of rendering as
-    markup.
-
-## [0.5.91] - 2026-08-10
-
-Most of the 0.5.84 throughput regression, recovered.
-
-### Changed
-
-- **`--cores` reconstruction is ~23% faster at four cores**, measured
-  interleaved against 0.5.90 on the reference host:
-
-  | cores | 0.5.90 | 0.5.91 |
-  |------:|-------:|-------:|
-  | 4 | 1.84–1.90M | **2.28–2.29M** |
-
-  - For scale: 0.5.47, measured before the 0.5.84 regression, reached 2.02M at
-    four cores.
-  - This is **faster than sipnab has ever been on this corpus**, not a recovery
-    to where it was.
-
-  - Two changes. Profiling found both, after a bisect had blamed the wrong
-    thing entirely.
-
-  - **The frame pointer.**
-    - `parse_packet` built a `FrameRef` for every packet.
-    - A `FrameRef` owns an `Arc<str>`.
-    - So that is one atomic increment per packet, and a decrement when it
-      drops.
-    - It is for a pointer roughly **93% of frames never keep**.
-    - `ParsedPacket` now carries a `Copy` locator.
-    - The two sites that actually retain a pointer build the owned one.
-    - That is ~35,000 materialisations instead of 535,000.
-
-  - **The frame bytes.**
-    - The reader called `pkt.data.to_vec()` per frame, and a *worker* freed it.
-    - So the allocator's cross-thread path ran 535,000 times.
-    - Frames are now cut from a shared 64 KiB block.
-    - So one allocation serves ~270 frames.
-    - Both it and its free amortise across all of them.
-    - This landed above its own predicted ceiling.
-    - Frames sharing a block are also sequential in memory.
-
-  - `parse_packet` built a `FrameRef` for every packet.
-  - A `FrameRef` owns an `Arc<str>`.
-  - So that is one atomic increment per packet, and a decrement when it drops.
-  - It is for a pointer that roughly **93% of frames never keep**.
-  - A profiler put ~40% of the packet path in outlined atomics.
-  - This was the second-largest driver.
-  - The bisect that preceded it had blamed hashing, and was wrong.
-
-  - `ParsedPacket` now carries a `Copy` locator: the same `FrameOrigin` plus an
-    interned source.
-  - The two sites that actually retain a pointer build the owned `FrameRef`
-    themselves.
-  - On the benchmark corpus, that is ~35,000 materialisations instead of
-    535,000.
-
-  - Four cores reaches the ceiling a diagnostic build predicted for removing
-    the provenance stamp **entirely**.
-  - So this captures essentially all of the available win at the operating
-    point that the tool comparison and the nightly gate use.
-
-  - Nothing about provenance changes:
-    - `frame_ref()` is untouched and still a pure accessor.
-    - `frame_digest` keeps its published FNV-1a vectors. So every stored
-      pointer still verifies.
-    - The parse-boundary test now asserts the locator round-trips to the
-      *identical* `FrameRef` the old path built.
-
-### Added
-
-- **A multi-file provenance gate for the parallel reader.**
-  - The existing gate covered only the single-threaded path.
-  - So a reader that stamped one source for every packet would have passed
-    every test.
-  - Meanwhile pointers from the second file would silently name the first.
-  - Written and mutation-proved *before* the change above.
-  - That change is the one that could plausibly break this property.
-
-### Fixed
-
-- **`actions/checkout` left `GITHUB_TOKEN` in `.git/config`** on 26 of 27
-  steps.
-  - There, any later step or third-party action could read it.
-  - All 27 now set `persist-credentials: false`.
-  - Nothing depended on the persisted credential.
-  - The two workflows that write pass the token explicitly.
-
-- **`font-src` omitted `'self'`**
-  - It overrode `default-src` rather than adding to it.
-  - So the policy would have blocked a self-hosted font.
-  - Fixed in all three places the policy is defined.
-
-- **Concurrent CI jobs raced for `apt`'s machine-wide lock**
-  - They failed with `Could not get lock /var/lib/dpkg/lock-frontend` before
-    compiling anything.
-  - Steps now check `dpkg -s` first.
-
-### Dependencies
-
-- **`rmcp` 3.0.1 → 3.1.1**, which carries the upstream fix for
-  [SEP-2260](https://github.com/modelcontextprotocol/rust-sdk).
-  - An MCP *client* accepted restricted server-to-client requests
-    (`sampling/createMessage`, `roots/list`, `elicitation/create`).
-  - It did not confirm they belonged to the originating request context.
-  - So a malicious server could drive client-side capabilities as a confused
-    deputy.
-  - The fix rejects unassociated restricted requests with `-32602`.
-
-  - **sipnab was never exposed to it.**
-    - `rmcp` is declared `default-features = false` with only the `server`
-      feature.
-    - There is no client handler in the tree.
-    - sipnab is the server in every deployment. So it never occupies the
-      vulnerable role.
-  - The bump is taken because running a version with a known advisory invites
-    the reachability argument on every scan.
-  - It is not taken because anything here was reachable.
-
-  - Also `base64` 0.23.0 → 0.23.1 and `jsonschema` in the same group.
-  - `rmcp-macros` pulls in `darling`, `darling_core` and `darling_macro` as new
-    transitive dependencies.
-  - `THIRD-PARTY-NOTICES.md` records them.
-  - That file is generated from the dependency graph rather than maintained by
-    hand.
-
-## [0.5.90] - 2026-08-09
-
-Profiling, and what it overturned.
-
-### Changed
-
-- **The packet path was profiled, and the answer was not what bisection
-  said.**
-  - `perf` over the profiling build puts **~40% of samples in outlined
-    atomics**:
-    - `__aarch64_ldadd8_relax`,
-    - `__aarch64_ldadd8_rel`,
-    - `__aarch64_cas8_acq_rel`,
-    - `__aarch64_swp4_rel`.
-  - We reproduced this on both the 535k and 2.14M corpora.
-  - `frame_digest` does not appear in the top 18 symbols at all.
-
-  - The drivers, by nearest caller:
-    - mimalloc's cross-thread free path,
-    - then `parse_packet` cloning an `Arc<str>` per packet, for a pointer ~93%
-      of frames discard,
-    - then `bytes` refcounting.
-  - The reader allocates every packet with `pkt.data.to_vec()`, and the
-    workers free it.
-  - So the allocator's cross-thread path runs 535,000 times.
-
-  - PERF1 had said the cost was hashing every frame.
-  - That came from a bisect and a diff, and it was wrong.
-  - `docs/design/packet-path-allocation.md` records the measurement, the
-    corrected diagnosis, and the fixes that follow from it.
-
-- **Both proposed fixes were measured before either was implemented**, and the
-  numbers reversed their order.
-  - P1 (build no `FrameRef` for frames that keep no pointer) is worth **+13% at
-    two cores and +10% at four**.
-  - P2 (stop allocating per packet on the reader) is worth **+16% at two cores
-    and nothing at four**.
-  - Four is the operating point the tool comparison and the nightly gate both
-    use.
-  - P1 goes first.
-
-  - One of those measurements was initially wrong, in a way worth recording.
-    - P2's first diagnostic ended in `b.clone()`, allocating a fresh `Vec` per
-      packet.
-    - So it kept the allocation it meant to remove.
-    - It reported "no improvement".
-    - That would have killed a real change on the strength of a harness bug.
-
-- **P1's design is decided and specified, not yet built.**
-  - Its two consumers cannot reach the `Packet`.
-  - So the source must arrive as something `Copy`:
-    - The reader keeps a small `Vec<Arc<str>>`.
-    - It stamps a source index beside each ordinal.
-    - The two retention sites build the `FrameRef` themselves.
-  - `FrameRef` is unchanged.
-  - So `--json`, the REST API and MCP keep their shape, and every stored
-    pointer still resolves.
-
-### Added
-
-- **A nightly throughput gate** (`bench.yml`, `bench/regression-gate.sh`,
-  `bench/baseline.json`).
-  - Nothing in this repository measured speed.
-  - That is why a 40% regression shipped in four consecutive releases.
-  - Verified against the actual history rather than asserted:
-    - 0.5.88 measures 70.4% of baseline and fails.
-    - 0.5.83 measures 106.9% and passes.
-
-- **`docs/internals/profiling.md`** — how to profile on this hardware without
-  relearning it.
-  - It includes one trap: plain `perf` reports "not found for kernel
-    6.8.12-rt", while the working binary sits in `/usr/lib/linux-tools`.
-
-- **`scripts/preflight.sh`** — the gates that actually bounce a commit, in
-  about a minute.
-  - It replaces discovering them from a 25-minute hook run.
-
-### Fixed
-
-- The license appeared twice on the homepage.
-  - The pill is gone, and the footer credit stands.
-- The signed-provenance badge now links to the instructions for verifying a
-  download.
-  - It no longer links to a raw attestations list.
-
-## [0.5.89] - 2026-08-08
-
-- A 40% throughput regression shipped in four releases.
-- We found it because the benchmarks page finally got re-run instead of
-  re-dated.
-
-### Fixed
-
-- **`--cores` throughput lost 40% in 0.5.84 and nobody noticed for four
-  releases.**
-  - We bisected against checksum-verified release artifacts on the reference
-    host.
-  - Setup: fixed-state 535k-packet corpus, two cores, interleaved replicates.
-  - Results:
-    - 0.5.83 measures 2.27-2.34M pkts/s.
-    - 0.5.84 through 0.5.88 measure 1.37-1.42M.
-  - In the same runs voipmonitor measured 0.40M in both arms, exactly.
-  - So this was not host drift.
-
-  - The cause was the frame-provenance stamp added in 0.5.84.
-  - It fixed a real bug.
-    - The parallel path was silently dropping frame pointers.
-    - It did so on exactly the large captures where provenance matters most.
-  - But it computed the digest on the **serial reader**.
-  - That is the one stage the whole `--cores` design waits on.
-    - A single thread reads, copies and host-pair-peeks every packet.
-    - Meanwhile N workers idle.
-  - That charged it ~240 bytes of dependent FNV multiplies per packet.
-  - On this corpus that is 129 MB hashed one byte at a time.
-
-  - The digest is a pure function of bytes the reader has already finished
-    with.
-  - So the workers compute it now.
-  - The reader still stamps the ordinal. That is the one fact only it can know.
-  - **Same input, same FNV-1a, same value**
-    - A pointer from a `--cores` run resolves identically to one from a
-      single-threaded run.
-    - Stored pointers are unaffected.
-  - Measured 1.64-1.66M, **+18%**.
-
-  - That is a third of the loss.
-  - The rest is written down rather than implied:
-    - Roughly 20% more is hashing every frame, when only a *retained* pointer
-      needs one.
-      - A retained pointer is a dialog's `first_frame`, a stream's
-        `first_frame`, or a finding's `frame_ref`.
-      - On this corpus that is ~35k of 535k frames.
-    - Tests that predate this work already rule out two obvious shortcuts:
-      - Computing it in `frame_ref()` breaks that method's pure-accessor
-        contract.
-      - The FNV-1a spec vectors bar a faster hash. They exist so a stored
-        pointer still verifies against a future build.
-    - A further ~12% is not the digest at all, and is unidentified.
-  - All of it is PERF1 in `docs/design/backlog.md`.
-
-  - **Nothing in CI measures throughput**
-  - `docs/benchmarks.md` was 41 releases stale.
-  - That combination is why this shipped four times.
-
-## [0.5.88] - 2026-08-08
-
-- Two call legs learn they are one call.
-- A laptop learns to follow that call across three boxes without an agent in
-  the loop.
-- A doc comment stops claiming a field that was never there.
-
-### Added
-
-- **Correlation on [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) `P-Charging-Vector`, as two strategies rather than
-  one.**
-  - In IMS and carrier networks this header is already on the wire.
-  - So it correlates a call across nodes with no configuration change from the
-    operator.
-  - That is unlike RFC 7989 `Session-ID`. That is the durable fix, but it needs
-    the SBC touched.
-
-  - It went in as two reasons, because the RFC makes them two different claims.
-  - The difference is the whole point:
-
-  | Strategy | Score | What a match means |
-  |---|---|---|
-  | `charging_vector_related_icid` | 95 | one leg's `related-icid` names the other's `icid-value` — the intermediary **declared** the link |
-  | `charging_vector_icid` | 85 | plain `icid-value` equality — an intermediary carried a per-dialog identifier onto a second dialog |
-
-  - **Plain `icid-value` does not cross a B2BUA, and a design that assumes it
-    does is wrong about the case it was built for.**
-    - [RFC 7315 section 4.6](https://www.rfc-editor.org/rfc/rfc7315.html#section-4.6) scopes the value to "a
-      dialog or a transaction outside a dialog".
-    - It makes uniqueness a MUST.
-    - So a conformant back-to-back user agent emits a *different* icid on each
-      side.
-    - [RFC 7315 section 4.6.4.1](https://www.rfc-editor.org/rfc/rfc7315.html#section-4.6.4.1) is the parameter that survives it.
-    - A B2BUA MAY add `related-icid` carrying "the icid value of the original
-      dialog towards the remote end".
-    - Plain equality across a re-origination is a vendor behavior, not a
-      guarantee.
-    - It scores accordingly.
-
-  - Both report `identifier_match: true`.
-    - An icid comparison compares values, not timing.
-    - So `heuristic_only` stays false on an icid-only match.
-  - **Neither value ever reaches a response.**
-    - The suggested construction in [RFC 7315 section 4.6](https://www.rfc-editor.org/rfc/rfc7315.html#section-4.6)
-      embeds the generating proxy's hostname.
-    - So the identifier is operator-internal by design.
-    - Only the strategy name is surfaced.
-
-  - Two limits are worth knowing before planning around it:
-    - The first proxy generates the icid ([RFC 7315 section 5.6](https://www.rfc-editor.org/rfc/rfc7315.html#section-5.6)).
-      - So the leg arriving from an endpoint carries none.
-      - This helps on internal hops and **not at the access edge**.
-    - There is no cardinality guard.
-      - A proxy that stamps one icid on every dialog would make plain-icid
-        matching a false-match generator.
-      - No threshold was invented for it, because every candidate number was
-        arbitrary.
-      - `docs/design/icid-correlation.md` records it as open.
-
-  - The header parser is quote-aware (RFC 3261 `quoted-pair` escapes
-    included).
-  - It compares parameter names by equality rather than containment.
-  - So it does not mistake `x-icid-value`, `related-icid-value` and
-    `related-icid-generated-at` for the thing.
-  - It refuses rather than guesses on:
-    - an empty value,
-    - an unterminated quote,
-    - text after a closing quote,
-    - or two disagreeing copies of one parameter.
-  - It never reads `icid-generated-at`, `orig-ioi`, `term-ioi` and
-    `transit-ioi` at all.
-  - A test proves two legs sharing a generating address do not correlate.
-
-- **A step-by-step walkthrough for watching one call cross an SBC, a proxy and
-  a PBX**, in `docs/mcp-walkthrough.md`.
-  - It is written for the case where a box runs back-to-back on one call and
-    as a proxy on the next.
-  - In that case no strategy can be chosen in advance.
-  - So the page teaches reading what matched, instead of predicting the
-    topology.
-    - That is the `strategy` and `identifier_match` the answer carries.
-  - A proxy-mode hop returning **zero** correlated legs is a finding, not a
-    failure.
-    - The Call-ID crossed unchanged.
-    - The same id is what to ask the next node for.
-
-  - It also covers the wiring for readers who do not have direct reach:
-    - SSH tunnels per node,
-    - NAT (the tunnel dials outward, so nothing changes),
-    - and a jump host via `ProxyJump` in the SSH config, rather than in the
-      sipnab configuration.
-
-- **`contrib/mcp/trace-call.py`** — follows one call across several nodes with
-  no interactive agent.
-  - Standard library only, because a support laptop may not permit
-    `pip install`.
-  - It documents three transport details. Each fails in a way that does not
-    look like its cause:
-    - The reply is `text/event-stream` even for a single message.
-    - `Accept` must offer both media types, or the server answers 406 before
-      any tool runs.
-    - The `mcp-session-id` from `initialize` must be echoed, or later calls get
-      422.
-
-### Fixed
-
-- **A doc comment claimed `capture_health` carries `capture_identity`. It does
-  not, and it should not.**
-  - That tool reads relaxed atomics and nothing else.
-  - So it can be polled against a live production capture.
-  - Taking a store generation would cost exactly the locks that property exists
-    to avoid.
-  - The comment now names the two responses that do carry it.
-  - It says why the third cannot.
-  - A test asserts the **absence**.
-    - So adding the field has to be a deliberate act that deletes the test.
-    - That is the moment to re-argue the locking.
-    - The alternative is to discover it later, from a health poll that started
-      blocking.
-
-### Changed
-
-- The `find_correlated` strategy table in `docs/mcp-walkthrough.md` had been
-  missing `via_branch`.
-  - That strategy is real and reachable, and reports
-    `identifier_match: true`.
-  - The page now lists all seven strategies and the four decision fields an
-    answer carries.
-
-- **The non-Linux gate's scratch directory was documented at 1.7 GB and
-  measured at 78 GB.**
-  - `scripts/check-non-linux.sh` keeps a second set of check artifacts under
-    `target/nonlinux-shim`.
-  - cargo retains the artifacts of every source version it has seen.
-  - So the directory scales with the number of **distinct source states**
-    checked, not with the number of runs.
-  - The old "1.7 GB after a dozen runs" figure actually measured runs.
-  - Across a day of commits, it exhausted a 3.6 TB disk.
-  - It failed a release build mid-`cargo test`.
-  - That is how the discrepancy was found.
-  - Both copies of the claim now carry the real number and the real mechanism.
-  - Both say to delete the directory as routine maintenance, rather than only
-    when space is tight.
-  - No cap and no prune were added.
-  - But the argument the previous review gave against one does not survive the
-    measurement. That argument was "a gigabyte on a machine with terabytes".
-  - That is recorded where the decision lives, rather than left implied.
-
-## [0.5.87] - 2026-08-07
-
-- Streams learn where they came from.
-- The MCP surface learns to say no.
-- An audit line learns whose call it was.
-- A caller can no longer choose the host they are reported under.
-
-**Includes everything prepared as 0.5.86, which was never released.**
-
-- Its release commit landed.
-- Its CI wedged on the self-hosted runner without ever dispatching.
-- So no tag and no assets exist for that number.
-- We did not publish it late and out of order. Its entries are folded here.
-- A version a reader cannot download is worse than a merged section.
+- **The browser analyzer at sipnab.com/analyze runs the current build.**
+  - Was: it ran a 0.5.80 build, so eleven releases of analysis fixes never reached the page.
+- **A dialog with one endpoint draws a ladder.**
+  - Was: a leg that loops back to one host, such as `192.0.2.1:5060 -> 192.0.2.1:5060` drew an empty pane.
+- **`--filter "rtp.mos < 3.0"` scores streams the way the display does.**
+  - Was: the filter's own formula diverged from the E-model by up to 1.7 MOS.
 
 ### Security
 
-- **A quoted display name could spoof the host and user a call is attributed
-  to.**
-  - `extract_uri_host_port` scanned the raw header for a scheme anywhere:
-    - `find("<sip:")`,
-    - then `<sips:`,
-    - then a bare `find("sip:")`,
-    - then `sips:`.
-  - [RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1) lets a `quoted-string` display name hold any octet except
-    an unescaped `"`.
-  - That includes `<`, `>` and a complete URI.
-  - So that scan reads caller-controlled text.
-  - `find` returns the **first textual match, not the addressable URI**:
+- **RUSTSEC-2026-0253: `lru` 0.18.0 to 0.18.2.**
+  - Effect: fixes a potential use-after-free from missing panic safety in `LruCache::pop()`.
 
-  ```
-  From: "<sip:evil@attacker.test>" <sip:alice@real.test>
-        `-------- decoy --------'  `----- real URI ----'
-  ```
+## [0.5.92] - 2026-08-11
 
-  - `from_host()` and `to_host()` are built on this.
-  - So the wrong host flows into reports, scanner detection and the conformance
-    linter.
-  - That is a caller choosing what it is reported as.
-  - The tool's value is not asserting things confidently and wrongly.
+### Added
 
-  - The same input defeated `extract_uri_user`.
-  - A comment asserted a display name "must NEVER be scanned for the user".
-  - But it did `find('<')`, which lands on the `<` inside the quotes.
-  - It returned `evil`.
-  - An earlier fix had closed the unquoted case only.
-  - Neither function was quote-aware.
-
-  - Both now share one `addr_spec()`.
-  - That is the fix, rather than another fallback arm.
-  - Two independent URI locators is **why** hardening one left the other
-    exposed thirty lines below it.
-  - The display-name skipper honors `\` quoted-pairs.
-  - It walks `char_indices` rather than bytes.
-    - A `\` may escape a multi-byte character.
-    - Stepping two *bytes* past it slices mid-character and panics.
-    - That is a crash reachable from the same header.
-  - An unterminated quote yields nothing, rather than the remainder.
-    - Resuming the scan past it reads the exact region the quote encloses.
-
-  - We wrote the tests first and confirmed they failed.
-  - Three of four failed.
-  - The fourth passed and is kept as a regression guard.
-  - It corrects the record:
-    - A bare `sip:` in a display name was already safe.
-    - `find('<')` still found the real name-addr.
-    - The exploitable form needs an angle-bracketed URI **inside** the quotes.
+- **`--hep-send` forwards RTCP as HEP type 5, beside SIP as type 1.**
+  - Effect: a remote collector can report loss, jitter and MOS, not only whether calls connect.
+  - Limit: RTP is not forwarded, and the `-I <file>` export notice says the audio never leaves.
+  - Effect: [RFC 3550 section 6.2](https://www.rfc-editor.org/rfc/rfc3550.html#section-6.2) holds RTCP to a small fraction of session bandwidth, so a WAN link can carry it.
+- **Exported HEP frames carry the capture-agent chunk (`0x000c`) as `{id}@{peer}`.**
+  - Effect: a collector fed by several SBCs can tell which box a leg came from.
+  - Docs: [Collect and forward HEP](docs/hep.md)
 
 ### Changed
 
-- **A default that is ON: MCP tool calls are now rate limited to 100 per second
-  per peer.**
-  - A client that sustains more than that starts seeing refusals after
-    upgrading.
-  - `--mcp-rate-limit-per-peer 0` restores the previous behavior.
+- **BREAKING (MCP): `capture_status` replaces `stats`.**
+  - Effect: one call answers capture health, with `orphaned_stream_count`, `active_dialog_count`, `active_call_count` and `capture_quality`.
+  - Effect: the MCP `schema_version` moves 1 → 2.
+  - Do: move a client pinned to `stats` to `capture_status`.
 
-  - The concurrency cap that shipped in 0.5.83 bounds calls *in flight*.
-  - It does nothing about an agent that stays under the cap and loops as fast
-    as it is answered.
-  - That agent can still pin a capture host.
-  - HEP's per-peer limiter and REST's `--api-max-conn` already existed to
-    prevent that on their surfaces.
+### Fixed
 
-  - It refuses with the same retryable `-32000` the concurrency cap uses.
-  - The check runs *ahead* of the concurrency permit.
-  - So a flooding peer cannot also occupy a slot.
-  - Refusals are counted, and appear in the `mcp_audit` line.
+- **The MCP walkthrough's smoke test calls `capture_status`.**
+  - Was: Step 0 called `stats`, so a working server answered "tool not found".
+- **The installer works on RHEL-family hosts.**
+  - Was: RHEL, Rocky, Alma and Fedora reported `no glibc detected` and fell through to the musl build.
+- **The installer prints a working invocation when `sudo` cannot see `/usr/local/bin`.**
+  - Was: the `secure_path` of RHEL made `sudo sipnab` report "command not found" after a successful install.
+- **The capture-permission error gives the `setcap` command.**
+  - Was: it named `CAP_NET_RAW` and stopped there.
+- **The call list shows distinct hosts distinctly, and its header reads on light terminals.**
+  - Was: addresses cut at 11 cells, so `192.0.2.41` and `192.0.2.412` looked alike.
+  - Effect: addresses elide in the middle, keeping both ends.
+- **Documentation bookmarks resolve to the right section.**
+  - Was: `GET /v1/dialogs/{call_id}` and `GET /v1/dialogs` produced the same anchor.
+  - Effect: path parameters read `:call_id`; sample captures download from `/raw/`.
 
-  - The limiter is **shared** with HEP rather than reimplemented.
-  - `hep.rs` now delegates to the same `FixedWindowLimiter`.
-  - Proven rather than asserted:
-    - One mutation to the per-peer check fails four limiter tests.
-    - It also fails the MCP effect test *and* HEP's own isolation test, in a
-      single run.
-    - A second implementation could not do that.
-  - This tree has been bitten repeatedly by one concept getting two
-    implementations that then drift.
-  - The URI-parsing bug fixed in 0.5.86 was exactly that.
+## [0.5.91] - 2026-08-10
 
-  - A peer is what the transport can prove.
-  - So clients behind one proxy share an allowance.
-  - There is no per-token accounting and no global calls/second ceiling.
+### Changed
+
+- **`--cores` reconstruction is about 23% faster at four cores.**
+  - Effect: 1.84–1.90M against **2.28–2.29M** packets/s, interleaved against 0.5.90; 0.5.47 reached 2.02M.
+  - Effect: provenance stays the same; every stored frame pointer still verifies.
+  - Docs: [Benchmarks](docs/benchmarks.md)
+
+### Fixed
+
+- **The content security policy's `font-src` includes `'self'`.**
+  - Was: it overrode `default-src`, so it would have blocked a self-hosted font.
+
+### Security
+
+- **`rmcp` 3.0.1 to 3.1.1, with the upstream fix for [SEP-2260](https://github.com/modelcontextprotocol/rust-sdk).**
+  - Effect: the advisory concerns an MCP client; sipnab builds only the `server` feature and was never exposed.
+  - Effect: also `base64` 0.23.0 to 0.23.1; `THIRD-PARTY-NOTICES.md` lists the new `darling` crates.
+
+## [0.5.90] - 2026-08-09
+
+### Fixed
+
+- **The license appears once on the homepage.**
+  - Was: a pill and the footer credit both carried it; the footer credit stands.
+- **The signed-provenance badge links to the instructions for verifying a download.**
+  - Was: it linked to a raw attestations list.
+
+## [0.5.89] - 2026-08-08
+
+### Fixed
+
+- **`--cores` throughput is 18% higher, a third of what 0.5.84 lost.**
+  - Was: 0.5.84 through 0.5.88 read 1.37-1.42M pkts/s at two cores, against 2.27-2.34M for 0.5.83.
+  - Effect: the workers, not the serial reader, compute the frame digest; this release measures 1.64-1.66M.
+  - Effect: same input, same FNV-1a, same value, so stored frame pointers still resolve.
+  - Docs: [Benchmarks](docs/benchmarks.md)
+
+## [0.5.88] - 2026-08-08
+
+### Added
+
+- **Correlation on [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) `P-Charging-Vector`, as two strategies.**
+  - Effect: `charging_vector_related_icid` (score 95) matches a `related-icid` naming the other leg's `icid-value` ([RFC 7315 section 4.6.4.1](https://www.rfc-editor.org/rfc/rfc7315.html#section-4.6.4.1)).
+  - Effect: `charging_vector_icid` (score 85) matches equal `icid-value`s, which a conformant B2BUA does not carry across ([RFC 7315 section 4.6](https://www.rfc-editor.org/rfc/rfc7315.html#section-4.6)).
+  - Effect: both report `identifier_match: true`; neither value ever reaches a response, only the strategy name.
+  - Limit: the first proxy generates the icid ([RFC 7315 section 5.6](https://www.rfc-editor.org/rfc/rfc7315.html#section-5.6)), so this helps on internal hops and **not at the access edge**.
+  - Limit: there is no cardinality guard against a proxy that stamps one icid on every dialog.
+- **A walkthrough for watching one call cross an SBC, a proxy and a PBX.**
+  - Effect: it teaches reading `strategy` and `identifier_match`; zero correlated legs at a proxy-mode hop is a finding.
+  - Effect: it covers SSH tunnels per node, NAT and a jump host through `ProxyJump`.
+- **`contrib/mcp/trace-call.py` follows one call across several nodes with no interactive agent.**
+  - Effect: it uses the standard library only, for a support laptop that may not permit `pip install`.
+  - Limit: `Accept` must offer both media types (else 406), and later calls must echo `mcp-session-id` (else 422).
+
+### Fixed
+
+- **The `find_correlated` strategy table lists `via_branch`.**
+  - Effect: the walkthrough lists all seven strategies and the four decision fields an answer carries.
+
+## [0.5.87] - 2026-08-07
 
 ### Added
 
 - **RTP streams carry the frame they began in.**
-  - Every other fact sipnab emits already pointed at its bytes.
-  - Streams did not (`grep -rn frame_ref src/rtp/` matched nothing).
-  - `RtpStream` now records a `FrameRef`.
-  - sipnab stamps it only in the branch that runs for a key the store has
-    never seen.
-  - So it is the frame the stream *opened* in, not its most recent packet.
-  - It is surfaced through the existing projections:
-    - `--json`,
-    - the `streams` array of `--call-report --json`,
-    - MCP `rtp_stats`,
-    - REST `/v1/streams`,
-    - and the TUI stream export.
-
+  - Effect: `--json`, `--call-report --json` streams, MCP `rtp_stats`, REST `/v1/streams` and the TUI stream export show it.
 - **The MCP audit line names which token made the call.**
-  - `AcceptedToken` now carries the `id` that `mint` signs.
-  - The middleware stamps it.
-  - The caller field reads `bearer-verified scope=<scope> token=<id>`.
+  - Effect: the caller field reads `bearer-verified scope=<scope> token=<id>`, the id set with `--token-id`, percent-encoded and capped.
+  - Effect: the id matches what `--mcp-revoked-file` lists; stdio, unauthenticated loopback and shared secrets emit no `token=` key.
 
-  - The id is recorded **verbatim**, percent-encoded and capped, not digested.
-  - It is the same string the operator set with `--token-id`.
-  - It is also what they would list in `--mcp-revoked-file`.
-  - So a digest would break the hop from an audit line to the credential to
-    revoke.
-  - It would buy no secrecy. Token ids are low-entropy operator labels that a
-    wordlist reverses in seconds.
-  - Encoding matters because the line is flat `key=value` text.
-  - An unencoded id could:
-    - close the quoted value of the `caller` field,
-    - forge a field,
-    - or forge a whole line.
+### Changed
 
-  - stdio, loopback-unauthenticated and static shared secrets emit **no
-    `token=` key at all**.
-  - Not blank, not a placeholder.
-
-- **`PACKET_FANOUT` support (`src/capture/fanout.rs`), not yet wired in.**
-  - A live capture is one socket with one ring drained by one thread.
-  - When that ring overflows, the kernel counts the drops, not anything sipnab
-    parses.
-  - So they never reach the output.
-  - This adds the mechanism:
-    - a `setsockopt` on a handle libpcap already opened,
-    - and no fork of libpcap.
-  - We verified it against the running kernel, rather than only against
-    `af_packet.c`.
-  - That included a second socket joining the same group.
-  - One socket in a group proves nothing.
-
-  - It fans out **capture only**, and nothing calls it yet.
-  - Fanning out processing is a larger change.
-    - The offline `--cores` path resolves cross-worker splits at merge time.
-    - A live capture has no EOF at which to merge.
+- **This release includes everything prepared as 0.5.86, which was never released.**
+  - Effect: no tag and no assets exist for 0.5.86; its entries sit in this section.
+- **MCP tool calls are rate limited to 100 per second per peer by default.**
+  - Effect: a client above that rate sees a `-32000` refusal it may retry, counted in the `mcp_audit` line.
+  - Do: pass `--mcp-rate-limit-per-peer 0` to restore the previous behavior.
+  - Limit: a peer is the transport address, so clients behind one proxy share an allowance.
 
 ### Fixed
 
-- **A wedged test run now has a deadline and leaves evidence.**
-  - The suite could hang indefinitely at ~0% CPU.
-  - The hook had no timeout.
-  - It captured output into a shell variable.
-  - So a hung run wrote nothing.
-  - Killing it to recover the machine destroyed the only evidence.
-  - Output now streams to a file.
-  - A watchdog dumps per-thread `comm`, `wchan` and state before killing
-    anything.
+- **`docs/mcp.md` says which MCP tools return a frame pointer, and under which key.**
+  - Was: it claimed every query tool returns `frame_ref`; `lint_dialog` uses `frame_ref`, the dialog and message projections `frame`.
 
-  - `/proc` first, not gdb.
-    - Under the default `ptrace_scope=1`, a process may attach only to its own
-      descendants.
-    - The hook's gdb is a sibling of the test binary. So it can never attach.
-  - Proved by running the watchdog with the cap forced low.
-    - The gdb-only version wrote a file containing nothing but "Could not
-      attach to process".
-    - That is worse than no file, because it looks like evidence.
+### Security
 
-  - The hang itself was subsequently root-caused. It is **not** a sipnab
-    defect:
-    - The first `getpwnam_r` in a process triggers a lazy `dlopen` of an NSS
-      module.
-    - That module's `update_tls_slotinfo` waits for every thread to reach a
-      safe point.
-    - Meanwhile those threads are blocked in the dynamic loader, on the lock it
-      holds.
-  - It reproduces only under a multithreaded harness.
-  - That is why isolated runs always passed.
-
-
-- **`docs/mcp.md` claimed every query tool returns `frame_ref`.**
-  - It does not.
-  - The two tools that do return a pointer use *different key names*:
-    - `frame_ref` for `lint_dialog` findings,
-    - `frame` for the dialog and message projections.
-  - A caller planning around the old sentence would have looked for a key most
-    responses never carried.
-  - The page now enumerates which tools return which key, and which return
-    none.
-
-- **The test suite could hang indefinitely, and it was not a sipnab defect.**
-  - The first `getpwnam_r` in a process makes glibc `dlopen` the NSS backends.
-  - On an already-multithreaded process, that dlopen waits for every thread to
-    reach a safe point.
-  - Meanwhile those threads are blocked in the dynamic loader, on the lock it
-    holds.
-  - A `.init_array` constructor in test builds now loads the backends before
-    `main`.
-  - It runs on the initial thread, when no other thread exists to wait for.
+- **A quoted display name can no longer spoof the host and user of a call.**
+  - Was: `From: "<sip:evil@attacker.test>" <sip:alice@real.test>` read as `evil` at `attacker.test`.
+  - Effect: reports, scanner detection and the linter read the real URI ([RFC 3261 section 25.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-25.1)).
+  - Effect: a `\` escaping a multi-byte character no longer panics; an unterminated quote yields nothing.
 
 ## [0.5.85] - 2026-08-07
 
-Two defects where the thing on screen and the thing underneath disagreed:
-
-- a tile that hovered like a link across its whole face, while only a line of
-  text answered a click,
-- and a test that named a path every concurrent run would agree on.
-
-Nothing here changes the shipped binary.
-
-- Every `src/` edit sits inside a `#[cfg(test)]` module.
-- Pages deploys the website on push, rather than with a release.
-- So this tag carries a changelog record and identical artifacts.
-- Upgrading from 0.5.84 gains a user nothing at runtime.
-
 ### Fixed
 
-- **The homepage's "Engineered for Production" tiles are clickable across their
-  whole surface.**
-  - Reported as "only one of the four tiles is clickable".
-  - All four had always carried a link.
-  - The defect was that the affordance and the hit area were different shapes.
-  - `.arch-item:hover` does three things over the entire tile:
-    - lifts the card 4px,
-    - adds a 40px shadow,
-    - and brightens its border.
-  - Meanwhile the anchor was an inline element inside `.arch-label`.
-  - So the only place a click did anything was one short line of text at the
-    bottom.
-  - Clicking the big number did nothing. That is the visual center, and the
-    thing the hover advertises.
-
-  - So whether a given tile "worked" depended on where in it you clicked.
-  - The labels differ sharply in length at four columns.
-    - "Automated tests" is one short line.
-    - Two others wrap.
-  - Each tile is now the `<a>` itself.
-  - The inner anchors are removed rather than nested.
-  - `:focus-visible` carries an explicit ring.
-    - The tile is now a single focus stop rather than a bare inline link.
-  - Verified in Chromium at 1440 and 900 px.
-    - 8 of 8 clicks on the stat number navigate.
-    - Previously that area was inert.
-
-- **Test temp paths are unique per process.**
-  - `build_capture_config_bpf_file_-
-    takes_precedence` wrote a fixed name into the shared temp directory.
-  - It removed it on the way out.
-  - So two concurrent runs of the harness raced.
-  - 3170 passed, and that one failed with "Failed to read BPF filter file
-    '/tmp/sipnab_test_bpf_filter.txt': No such file or directory (os error 2)".
-  - The symptom names the wrong component.
-    - It reads as `--bpf-file` being broken.
-    - Nothing points at a second process.
-  - It reaches past one machine.
-    - CI runs on a self-hosted runner.
-    - That runner shares `/tmp` with whatever else is building there.
-
-  - It was 19 sites, not one.
-  - Of roughly 30 `temp_dir()` uses, only 6 were process-unique.
-  - All now use `std::process::id()` or `tempfile::tempdir()`.
-
-### Added
-
-- **A gate that fails when a temp path is not process-unique.**
-  - It reads to the end of the statement rather than the line.
-    - A line-based scan reports multi-line `format!` calls that already carry
-      `process::id()` as offenders.
-    - That error inflated the first count of this defect.
-  - It skips its own source via `file!()`.
-    - A scanner containing the pattern it hunts finds itself.
-  - Two sites stay shared deliberately, and carry their reasons:
-    - the production report directory, where a predictable path is the point,
-    - and a filename that asserts a file does *not* exist.
-  - Mutation-proved by restoring the old pattern.
+- **The homepage's "Engineered for Production" tiles are clickable across their whole surface.**
+  - Was: only a short label line answered a click, while the hover lifted the whole tile.
+  - Effect: each tile is one link with a focus ring; the shipped binary stays the same as 0.5.84.
 
 ## [0.5.84] - 2026-08-07
 
-- The conformance linter reaches the command line.
-- A provenance pointer becomes something you can follow back to the bytes it
-  names.
-- A run of claims that had drifted from the code are now what the code does.
+### Added
+
+- **The SIP conformance linter has CLI flags: `--lint` and `--lint-fail-on <severity>`.**
+  - Effect: `--lint` prints every finding with its rule id and RFC section, and leaves the exit code alone.
+  - Effect: `--lint-fail-on` exits 3 when a finding reaches the severity, distinct from a crash (1) or a usage error (2).
+  - Limit: `--lint-fail-on` requires `--lint`; `--cores` runs the same gate and prints the same summary.
+- **`--token-scope read` mints a read-only MCP token.**
+  - Effect: the token reaches only `readOnlyHint` tools; `shutdown_server`, `open_capture`, `export_capture`, `export_audio` and `save_findings` refuse.
+  - Limit: refused for the `api` audience; stdio and unauthenticated loopback remain full authority.
+- **`--mcp-max-concurrent N` caps concurrent MCP tool calls (default `100`, `0` = unlimited).**
+  - Effect: a call that cannot take a slot at once gets a `-32000` refusal a client may retry; nothing queues.
+  - Limit: the cap is server-wide, not per-session, and covers stdio and HTTP alike.
+- **Every MCP tool call writes one audit line under the `mcp_audit` target.**
+  - Effect: it carries tool, request id, caller, outcome (`ok`, `tool_error`, `refused`), elapsed milliseconds and bounded arguments.
+  - Effect: the caller is `stdio`, or the HTTP peer address with `bearer-verified` or `unauthenticated`.
+- **A truncating `--snaplen` feeding `-O` or `--retain-audio` prints a warning.**
+  - Effect: the `-O` warning says the analysis holds and only the written file is short.
+  - Effect: the `--retain-audio` warning names `export_audio`, since exported audio is short or corrupt for truncated packets.
+  - Limit: `-I` reads and the 65535-byte default never see it.
+- **Frame pointers reach `--json` messages, `--cores` runs and the text `--report`.**
+  - Effect: each `--json` message carries `frame`, the `<source>#<ordinal>@<digest>` string `--show-frame` accepts, omitted when absent.
+  - Effect: `--cores` dialogs carry the same verifying pointers as a single-threaded run; before, `first_frame` stayed empty.
+  - Limit: the text `--report` has a `Frame:` line; the markdown and JSON report formats do not carry it yet.
+- **Lint findings cite their frame, and MCP `show_evidence` turns a pointer back into bytes.**
+  - Effect: `lint_dialog` attaches `frame_ref`; a message with no pointer produces no key at all.
+  - Effect: `show_evidence` reports `verified`, `unverified` (no digest) or `unresolvable` with a reason; it resolves only the file name, inside the file root.
+- **`capture_status` reports the SIP that `--portrange` skipped, and the busiest skipped ports.**
+  - Was: its answer stayed the same with a third of the SIP never analyzed; one corpus lost 1,401 of 3,712 dialogs.
+  - Do: pass the named ports to `--portrange`.
+- **A stream carrying more payload than its codec can produce says so.**
+  - Was: two copies of one capture in one `-I` set reported a PCMU stream at 128 kbit/s with no warning.
+  - Effect: the notice names duplicate input as the common cause, not the certain one; sipnab removes no duplicates.
+  - Limit: silent for unknown and variable-rate codecs, spans under 500 ms and single-packet streams; the tolerance is 15%.
+- **The linter reports the [RFC 7329](https://www.rfc-editor.org/rfc/rfc7329.html) legacy Session-ID form as an interop notice.**
+  - Effect: cited to [RFC 7989 section 11](https://www.rfc-editor.org/rfc/rfc7989.html#section-11), not as a MUST violation of [section 5](https://www.rfc-editor.org/rfc/rfc7989.html#section-5).
+  - Effect: a half-populated Session-ID correlates one way only, so a call across a B2BUA can read as two calls.
 
 ### Changed
 
-- **BREAKING for MCP deployments that export audio: retention is now an
-  explicit opt-in.**
-  - Every `--mcp` run used to hold decoded call audio in memory, so
-    `export_audio` could succeed.
-  - It did this whether or not anything would ever call it.
-  - Call audio is content, not signaling.
-  - Holding it should be a decision the operator makes, not a side effect of
-    enabling an MCP server.
-  - A new `--retain-audio` flag is that decision.
-  - It requires `--mcp` at parse time.
-    - The MCP server is the only batch-mode consumer that can read the buffers
-      back.
-    - So the wasteful combination is unrepresentable, rather than silently
-      ignored.
-
-  - A deployment that calls `export_audio` must add `--retain-audio` to its
-    server invocation.
-  - Without it, the tool refuses.
-    - The refusal reports the media sipnab measured, and names the flag.
-    - It is a capture setting, not a finding that the call was silent.
-  - Tests pin all four predicate combinations.
-  - This predicate has now been wrong in both directions:
-    - hardcoded off (export_audio could never succeed),
-    - and then armed for every MCP run (this entry).
-  - The TUI's F2 WAV export is unaffected. It keeps its own retention
-    decision.
-
-- **BREAKING for dashboards: `active_call_count` now counts calls.**
-  - It used to count dialogs in any of six active states:
-    - `Trying`,
-    - `Ringing`,
-    - `InCall`,
-    - `Transferring`,
-    - `Pending`,
-    - `Active`.
-  - Two of those are SUBSCRIBE dialogs that carry no media at all.
-  - A box serving presence traffic reported "active calls" with nothing on the
-    phone.
-  - Every graph built on it read high.
-  - The old number has not gone away.
-  - It is published unchanged under `active_dialog_count`, a name that says
-    what it counts.
-  - `active_call_count` now means `InCall` only: the concurrent-call figure,
-    channels in use.
-
-  - The meaning of an existing key changed.
-  - So `stats` moves to `schema_version` 2 on both MCP and the REST API.
-  - **A dashboard that reads `active_call_count` and does not check the version
-    is now graphing a different quantity than it was**
-    - It is lower by however many calls are ringing and however many
-      subscriptions are open.
-  - We rejected renaming without adding the call gauge.
-    - It would have left nobody able to answer "how many calls are up right
-      now" without recomputing it client-side.
-    - That is the question the metric exists for.
-
-  - Surfaces:
-    - MCP `stats` gains `active_dialog_count` beside the narrowed
-      `active_call_count`.
-    - The REST `/v1/stats` response gains `dialogs.in_call` alongside the
-      correctly-named `dialogs.active`.
-    - Prometheus gains `sipnab_dialogs_active` and `sipnab_calls_active`.
-      Neither existed before.
-    - The TUI statistics pane replaces its single mislabelled "Active Calls"
-      line with "Active Dialogs" and "Calls In Progress".
-
-- **`--limit` says what it actually bounds, and it is not concurrency.**
-  - The help read "Maximum number of dialogs to track simultaneously".
-  - Nothing removes a completed dialog.
-  - So the bound scales with **uptime** rather than load.
-  - A box carrying five concurrent calls still evicts once 100,000 calls have
-    *completed*.
-  - An operator sizing the flag against their busy-hour call count gets a
-    number that has nothing to do with when it will bite.
-  - Two things make it worse:
-    - Eviction drops the *oldest* dialogs. Those are the ones a post-mortem
-      wants.
-    - A multi-file set feeds one store. So a 27-file directory reaches the cap
-      27× sooner than a single file.
-
-  - Behavior is deliberately unchanged.
-  - Completed dialogs are retained on purpose.
-    - `--report` and `--call-report` answer about calls that have already
-      ended.
-    - Evicting on completion would break the after-the-fact analysis sipnab
-      exists for.
-  - The answer might be a separate window for completed dialogs, a time-based
-    bound, or something else.
-  - That belongs to the retention umbrella (#160–#170), not to one flag's help
-    text.
-  - What this release fixes is the claim. The flag now says:
-    - it bounds the total over the run,
-    - it is not a concurrency limit,
-    - eviction takes the oldest first,
-    - and it points at #160 for the open question.
-  - Both doc mirrors carried the same sentence, and are corrected with it.
-  - `--max-streams` says "track simultaneously" too, and may have the same
-    problem.
-  - Not verified, not touched.
-
-- **One SIP sniffer, not two.**
-  - `sip::is_sip_message` walked its own fourteen-entry method table.
-  - Meanwhile `parser::starts_sip_message` accepts any RFC 3261 token method.
-  - So these paths classified traffic by a **narrower** rule than the one that
-    would go on to parse it:
-    - the TCP framing path,
-    - the WASM entry point,
-    - and the HEP and TLS paths.
-  - A request whose method was not in the table was not SIP to them.
-  - `is_sip_message` now delegates to the parser.
-  - The table is deleted, rather than kept in step.
-
-  - The measured effect on the local corpus is **zero additional messages**.
-  - That traffic uses no method outside the old fourteen.
-  - This is consistency, not a recovered loss.
-  - The doc comment says so, rather than implying a fix.
-  - The value is structural.
-    - A method added to the parser can no longer leave a second sniffer behind.
-    - There is no second sniffer.
-  - RTP is still rejected.
-    - Delegation that widened the sniffer into accepting binary media would be
-      a worse defect than the one it replaced.
-
-### Added
-
-- **MCP tokens can be scoped read-only.**
-  - Every HTTP MCP bearer token used to be full authority.
-  - The credential that reads dialogs could also call `shutdown_server` or
-    `open_capture`.
-  - A new `--token-scope read` sits alongside `full`/`metrics`.
-    - It is refused for the `api` audience.
-  - It mints a token that reaches only the tools annotated `readOnlyHint`.
-  - The five write verbs are refused:
-    - `shutdown_server`,
-    - `open_capture`,
-    - `export_capture`,
-    - `export_audio`,
-    - `save_findings`.
-  - The check lives at the one hand-written `call_tool` dispatch point.
-  - It derives the required privilege from each tool's own annotation.
-  - So the scope a token needs and the hint a client is shown cannot drift
-    apart.
-    - There is no second hand-kept "destructive tools" list.
-    - A registered-but-unannotated tool fails closed under a narrow scope.
-  - stdio and unauthenticated loopback remain full authority.
-    - The boundary there is process ownership / network position.
-  - A scope refusal is audited like any other refusal.
-    - The audit names the tool and the scope it needed.
-  - Verified end to end over HTTP, and mutation-tested both directions.
-
-- **The MCP server caps concurrent tool calls.**
-  - Nothing bounded how many tool calls could run at once.
-  - So a flooding client could pile up unbounded concurrent work.
-    - The network-exposed HTTP server is the case that matters.
-  - A new `--mcp-max-concurrent N` (default `100`, `0` = unlimited) installs a
-    shared semaphore at the one `call_tool` dispatch point.
-  - A call that cannot take a slot immediately is refused with a retryable
-    server-error code (`-32000`).
-    - That code is distinct from invalid-params and internal-error.
-    - So a client can tell "retry shortly" from "never".
-  - It is never queued.
-    - Queueing an unbounded backlog behind the cap is the exhaustion the cap
-      exists to prevent, only deferred.
-  - The cap is server-wide, not per-session.
-    - The semaphore is one `Arc` shared by every per-session clone.
-    - So N sessions cannot each run the full budget.
-  - The default mirrors `--api-max-conn`.
-  - It applies to stdio and HTTP alike.
-  - Refusals land on the audit line as `outcome=refused`.
-  - The gate is a plain function the tests drive directly:
-    - a real refusal at the boundary,
-    - and `0` proven to mean unlimited, rather than a zero-permit server that
-      refuses every call.
-
-- **A truncating `--snaplen` feeding `-O` is now warned about.**
-  - `--snaplen N` copies only the first N bytes of each live frame.
-  - Below the 65535-byte default, a larger packet is captured short.
-  - sipnab's own analysis is unaffected. It parses what it captured.
-  - But `-O` re-emits those truncated frames.
-  - A short pcap is structurally a valid one.
-  - So a later reader cannot tell payload dropped at capture from payload that
-    was never on the wire.
-  - That is the same silent data-loss class as an `-O` file cut off by
-    `ENOSPC`.
-  - So a live capture that combines a sub-default `--snaplen` with `-O` now
-    prints a warning.
-    - The snaplen can come from the flag or `[capture] snaplen`.
-    - The warning names the snaplen and the output it feeds.
-  - Warned, not refused. The run is correct. Only the written file is short.
-  - A saved-file read (`-I`) is unaffected.
-    - It copies whole records.
-    - So `--snaplen` never shortens it.
-  - The default stays 65535.
-  - So a run that does not set a snaplen never sees the warning.
-
-- **`--json` message lines now carry their frame pointer.**
-  - Each parsed message already knew the frame it came from
-    (`SipMessage.frame`).
-  - The dialog JSON, REST, and MCP surfaces already emitted it.
-  - But the per-message `--json` / NDJSON output dropped it.
-  - So a message-level answer could not be traced back to its bytes.
-  - Each message object now includes a `frame` field.
-    - It is the resolvable `<source>#<ordinal>@<digest>` string that
-      `sipnab --show-frame` accepts.
-    - It is omitted (never null) when the message has no frame.
-  - Added to `message.schema.json` as an optional property, matching the
-    dialog schema.
-
-- **`--cores` runs now carry packet provenance.**
-  - The parallel offline reader built every packet with no source and no frame
-    ordinal.
-  - So a `--cores` run produced dialogs whose `first_frame` was `None`.
-  - It dropped the frame pointer from every surface, silently:
-    - the `--json` `frame`,
-    - a finding's `frame_ref`,
-    - `--show-frame`.
-  - This happened on the one path built for the large captures where
-    provenance matters most.
-  - The shard reader now stamps three things, exactly as the single-threaded
-    reader does:
-    - the source,
-    - the per-file ordinal,
-    - and the verifying digest.
-  - It is the one stage that sees every packet of every file in order.
-  - So the ordinal it assigns is the same one a resolver counts to.
-  - A pointer from a `--cores` run resolves identically to one from a
-    single-threaded run.
-  - Pinned by reading a real fixture through the parallel path.
-  - The test requires every dialog to carry a digest-verified pointer into it.
-
-- **The text `--report` shows the call's opening frame.**
-  - The per-call text report is the default `--report` format.
-  - It now carries a `Frame:` line with the dialog's opening pointer,
-    `<source>#<ordinal>@<digest>`.
-  - So a human reading a problem-call report can jump straight to the bytes
-    with `sipnab --show-frame`.
-  - It is the same pointer the JSON, REST and MCP surfaces already provide.
-  - Omitted, not blank, when the dialog has no frame.
-  - The markdown and JSON report formats do not carry it yet.
-  - That is a deliberate, recorded follow-on, not a silent gap.
-
-- **Every MCP tool call is audited.**
-  - One log line per call, under the `mcp_audit` tracing target. It carries:
-    - tool name,
-    - JSON-RPC request id,
-    - caller,
-    - outcome (`ok`, `tool_error`, or `refused`),
-    - elapsed milliseconds,
-    - and the arguments, bounded to one line with the withheld byte count
-      named.
-  - Refused calls are audited too.
-    - An agent probing for tools that do not exist is exactly the traffic an
-      audit record exists to show.
-    - An implementation that logged only successes would hide it.
-
-  - The caller field states what the transport can prove, and no more:
-    - `stdio` for the local pipe.
-    - For HTTP, the peer socket address, plus whether the request was
-      `bearer-verified` or admitted `unauthenticated` in loopback-only mode.
-  - The auth middleware stamps the admission verdict at the moment it decides.
-  - Nothing downstream can re-derive it.
-  - The Authorization header is never forwarded into tool code.
-
-  - Structurally, this adds the one hand-written dispatch point the MCP surface
-    did not have.
-  - `#[tool_handler]` generates `call_tool` only when the impl block lacks one.
-  - So a manual wrapper covers all 31 tools without touching any of them.
-  - A 32nd is covered the day it is registered.
-  - Per-tool authorization (the SCOPE_FULL ticket) now has a place to live.
-  - Gated end to end over real stdio.
-    - The audit line is greped out of the child's stderr.
-    - The test does not read the `tracing::info!` in the source.
-  - Mutation-tested both ways:
-    - Deleting the wrapper regenerates silent dispatch and fails the gate.
-    - Auditing only successes fails the refused-call half.
-
-- **The pre-push corpus gate now has a gate of its own.**
-  - `.githooks/pre-push` drives every corpus binary against the real captures.
-  - It refuses the push when one fails.
-  - Until now nothing checked that it still did.
-  - These all left a green tree:
-    - deleting the block,
-    - dropping its `exit 1`,
-    - or quietly swapping its derived target list for a hand-written one.
-  - That is the same shape as the defect the block exists to prevent, one
-    layer up.
-
-  - `tests/corpus_push_gate_test.rs` extracts the block VERBATIM between two
-    markers.
-  - It runs it with a stub `cargo`.
-  - So it proves the shipped text, rather than a paraphrase that can drift from
-    it:
-    - A failing corpus run must exit non-zero.
-    - A clean one must exit zero and say `VALIDATED`.
-    - An absent corpus must stay a skip that announces itself.
-    - The bypass must be its own variable, and say on the record that nothing
-      was validated.
-  - Mutation-tested three ways. A different assertion catches each:
-    - removing the `exit 1`,
-    - removing a marker,
-    - and replacing the derivation with a hand-list.
-
-  - The first mutation is worth recording.
-  - With `exit 1` removed, the gate still printed "Push blocked: the real
-    capture corpus did not validate".
-  - It then exited 0.
-  - The message and the effect are separate things.
-  - Only one of them stops a push.
-
-- **The website's JSON-LD block cannot be broken out of by a config value.**
-  - `base.html` renders four `website/config.toml` values inside a
-    `<script type="application/ld+json">` element.
-  - It does so through Tera's `json_encode`, which does not escape the forward
-    slash.
-  - A value containing `</script>` would close the element early.
-  - It would hand the rest of the page to the HTML parser as markup.
-  - The values are static today. So nothing is exploitable.
-  - The point is that the safety was assumed, not enforced.
-  - A new gate sweeps every string in the parsed config.
-    - It uses a real TOML parser, because the property is about the parsed
-      value.
-    - A line-regex form was shown to pass a `</script>` payload written as a
-      single-quoted or triple-quoted string.
-    - The parser sees those identically.
-  - The four keys the block actually interpolates are held to a stricter rule.
-    They carry no angle bracket at all.
-  - The sweep is anti-vacuity-guarded. It fails if it reads no strings.
-  - It is mutation-tested against the payload in all four TOML quoting forms.
-
-- **The SIP conformance linter has a CLI entry point.**
-  - `grep -c lint
-    src/cli.rs` returned 0.
-  - The 31-rule linter was reachable only through an MCP client.
-  - That put the project's most distinctive capability out of reach of the
-    place it matters most: a pipeline gating a proxy config change.
-  - Two flags drive the same engine, rather than a second implementation:
-    - `--lint` prints every finding with its rule id and the RFC section it
-      reads from.
-    - `--lint-fail-on <severity>` exits 3 when a finding reaches that severity.
-
-  - **Exit 3, deliberately not 1 or 2.**
-    - A pipeline has to tell three states apart:
-      - sipnab broke (1),
-      - the invocation was wrong (2),
-      - and the *capture* is non-conformant (3).
-    - The response to each differs completely.
-    - A gate reporting 1 is indistinguishable from a crashed tool.
-  - The check sits after the existing failure exits.
-    - So a run that both failed to write its output and found findings reports
-      the failure.
-    - Those findings came from a partial read, and are not trustworthy anyway.
-  - `--lint` alone leaves the exit code alone.
-    - Making a report silently become a gate is how a pipeline ends up failing
-      on something nobody asked it to check.
-  - `--lint-fail-on` requires `--lint`.
-    - So a threshold with no linter running is a usage error, rather than a
-      silently ignored flag.
-
-  - `--cores` runs the same gate.
-  - The linter shipped wired only into the batch path.
-  - So `--cores N --lint` printed nothing and exited 0.
-  - A pipeline adding `--cores 8` for speed would have stopped failing on
-    non-conformant captures. Nothing would have said so.
-  - Both paths now call one `run_lint_stage`.
-  - The test asserts the two paths produce the *same* exit code, rather than a
-    fixed expectation.
-    - Agreement is the property.
-    - What this fixture happens to contain is beside the point.
-  - Both must also print the summary with its denominator.
-    - So a `--cores` run cannot report "0 findings" while having examined
-      nothing.
-
-- **`capture_status` reports the SIP the portrange skipped.**
-  - `stats` already carried `unanalysed_sip_messages` and the busiest skipped
-    ports.
-  - `capture_status` is the tool whose own description tells an agent to call
-    it "before reasoning about" a capture.
-  - It answered `dialog_count` and `stream_count` with nothing beside them.
-  - So its response was byte-identical whether or not a third of the SIP had
-    been analyzed.
-  - The corpus sweep measured what that costs:
-    - **2,311 dialogs reported against 3,712 real, 1,401 lost, 37.7%**
-    - A third of the messages never touch 5060/5061.
-    - Cross-checked against tshark at 4,247 of 13,455.
-
-  - The asymmetry is the whole finding.
-  - On the CLI that loss is four stderr warnings and a summary line that
-    reconciles exactly.
-  - An operator who sees it can ask a follow-up.
-  - An agent reading `capture_status` saw a clean answer.
-  - It would report on "the calls in this capture" from two-thirds of them,
-    with full confidence.
-  - The agent is the surface that cannot notice a warning scrolling past.
-  - The busiest ports come with it.
-    - They are what the operator passes to `--portrange`.
-    - An answer that names the loss without naming the remedy is only half of
-      one.
-  - Both tools use the same field names.
-  - So a client cannot learn the loss from one and miss it in the other.
-
-- **A stream carrying more payload than its codec can produce now says so.**
-  - Reading two byte-identical copies of a capture as one `-I` set reported a
-    PCMU stream at 128 kbps, over an unchanged 8-second span.
-  - G.711 is 64 kbps *by definition*.
-  - That figure is not surprising. It is arithmetically impossible.
-  - sipnab emitted it with no warning.
-  - Message counts doubled 6→12, and RTP packets 425→850.
-  - So the whole thing read as a busier network, rather than a duplicated
-    input.
-  - sipnab already knew both halves and never compared them:
-    - `octet_count` over the observed span,
-    - and `octets_per_ms` from the RFC 3551 table the `FRAME_SIZE_IMPOSSIBLE`
-      rule already reads.
-  - `codec_shape()` is reused, rather than a second rate table written.
-  - Two tables of codec rates is how they drift.
-
-  - The check generalises past duplicates.
-    - A clock-rate error, a timestamp bug or a misidentified payload type all
-      land here.
-  - So it says a number cannot be right, without claiming to know why.
-  - It names duplicate input as the common cause, not the certain one.
-  - It stays silent where it cannot know:
-    - unknown codecs,
-    - variable-rate codecs such as Opus and AMR, which have no ceiling to
-      exceed,
-    - spans under 500 ms,
-    - and single-packet streams.
-  - The 15% tolerance clears ordinary span-measurement error.
-  - A 2× duplicate exceeds it by a mile.
-  - The test pins both directions, because exactly-at-rate must not fire.
-  - This is deliberately **not** de-duplication.
-    - Two legitimate captures of one call from different vantage points are a
-      real and useful input.
-    - Collapsing them silently would destroy the asymmetry analysis that exists
-      to compare the two directions.
-
-- **A truncating `--snaplen` feeding `--retain-audio` is warned about too.**
-  - The existing warning covers `-O`.
-  - There it can honestly say the analysis is unaffected.
-    - sipnab parses what it captured.
-    - Only the written file is short.
-  - `--retain-audio` is the path where that reassurance is false.
-  - It buffers RTP payload for `export_audio` to decode later.
-  - A snaplen sized for signaling truncates the payload before retention ever
-    sees it.
-    - 200–400 bytes is the usual guidance for SIP headers.
-  - The exported WAV or Opus is then short or corrupted for exactly the
-    truncated packets.
-  - Nothing marks which ones.
-  - It carries its own message.
-    - That message names `export_audio` rather than `-O`.
-    - It does not claim the analysis is intact.
-
-- **Session-ID: the [RFC 7329](https://www.rfc-editor.org/rfc/rfc7329.html) legacy form is reported as an interop notice.**
-  - `SessionId::legacy_rfc7329_form` was computed at parse time.
-  - Nothing outside `session_id.rs` read it.
-  - [RFC 7989 section 5](https://www.rfc-editor.org/rfc/rfc7989.html#section-5) states the `remote` parameter as a MUST.
-  - It has a named exception for backwards compatibility with RFC 7329.
-  - [RFC 7989 section 11](https://www.rfc-editor.org/rfc/rfc7989.html#section-11) details that case.
-  - The rule is cited to section 11.
-  - It is raised as **interop at notice severity, not as a MUST violation**.
-    - One message cannot tell two peers apart:
-      - a peer genuinely interworking with an RFC 7329 stack, which the RFC
-        permits,
-      - and a modern peer that simply omits the parameter.
-    - Reporting a violation would assert the second, when only the first is
-      observable.
-  - It is still worth reporting. The consequence is real and asymmetric:
-    - A half-populated Session-ID correlates in one direction only.
-    - So a call crossing a B2BUA can be reported as two unrelated calls.
-  - The test asserts severity and basis, not merely that the rule fires.
-
-- **Lint findings cite the frame that provoked them, and `show_evidence` turns
-  a pointer back into bytes.**
-  - A finding named a rule, a citation and a message *index*.
-  - That index means nothing away from the message list it indexes.
-    - A reviewer may not have that list.
-    - Compaction reshuffles it.
-  - So a finding on its own was an assertion again.
-  - That is the state this mechanism exists to leave behind.
-  - `lint_dialog` now attaches the message's `frame_ref`.
-  - This happens at the MCP projection, rather than on `Finding` itself.
-  - So the lint engine's result stays a pure conformance verdict.
-  - A transport concern stays out of the rule catalog.
-
-  - The omission is the load-bearing half.
-  - A message with no pointer produces **no key at all**.
-  - Not `""`, and not frame 0. Both of those read as a real pointer.
-  - A finding citing frame 0 of nothing is worse than one citing nothing.
-  - A reader cannot tell the difference.
-
-  - `show_evidence` reports three states that are deliberately not
-    collapsible:
-    - `verified`: the frame is there and hashes to what the pointer recorded.
-    - `unverified`: it was found but carried no digest. So *nothing* was
-      checked.
-    - `unresolvable`, with a reason.
-  - Folding unverified into verified would be the manufactured confidence the
-    feature exists to prevent.
-  - A digest mismatch is unresolvable, rather than a resolved frame with a
-    warning.
-  - It takes a caller-supplied string and returns the bytes at a path.
-  - So it resolves only the final component, and pushes it through
-    `resolve_in_root`.
-  - Resolving the pointer's own `source` would make it an arbitrary-file-read
-    primitive wearing a `readOnlyHint`.
+- **BREAKING: MCP audio retention for `export_audio` needs `--retain-audio`.**
+  - Was: every `--mcp` run held decoded call audio in memory, whether or not anything called `export_audio`.
+  - Do: add `--retain-audio` to a server that calls `export_audio`; it requires `--mcp`, and without it the tool refuses.
+  - Limit: the TUI's F2 WAV export keeps its own retention decision.
+- **BREAKING: `active_call_count` counts calls in `InCall` only.**
+  - Was: it counted dialogs in six active states, SUBSCRIBE dialogs among them.
+  - Effect: the old number is `active_dialog_count`; MCP `stats` and REST move to `schema_version` 2.
+  - Effect: REST `/v1/stats` gains `dialogs.in_call`; Prometheus gains `sipnab_dialogs_active` and `sipnab_calls_active`.
+  - Effect: the TUI statistics pane shows "Active Dialogs" and "Calls In Progress".
+- **`--limit` help says it bounds dialogs over the whole run, not concurrent ones.**
+  - Effect: completed dialogs stay, eviction takes the oldest first, and a multi-file set feeds one store.
+- **SIP detection on the TCP, WASM, HEP and TLS paths uses the parser's method rule.**
+  - Effect: a request with any RFC 3261 token method counts as SIP; RTP still does not.
 
 ### Fixed
 
-- **A capture beginning mid-dialog reported the call as still in progress,
-  indefinitely.**
-  - The dialog-*creation* branch called `SipDialog::new`, `update_timing` and
-    `track_sdp`.
-  - It never called `update_state`.
-  - So the creating message's own state transition was dropped.
-  - In timestamp order that is invisible.
-    - The first message is the INVITE.
-    - Its transition is exactly the `Trying` that `SipDialog::new` already set.
-  - It stops being invisible the moment the first message is not the INVITE.
-  - The common way that happens is a capture that **begins mid-dialog**.
-    - It leads with a 486, a BYE or a CANCEL.
-  - That outcome was discarded.
-  - The call reported `Trying` hours after it ended.
-  - The message log and response list stay complete. So no count catches it.
-  - Measured on a canceled call fed `[CANCEL, 487, INVITE, 100,
-    180]`:
-    - Timestamp order reaches `Canceled`.
-    - The permuted order reached `Trying`.
-
-  - One divergence is deliberately left.
-  - Its own test pins it, rather than hiding it:
-    - A non-INVITE *request* arriving first sets `dialog.method` from that
-      request.
-    - So a leading CANCEL routes every later message to
-      `update_generic_state`.
-    - That function inspects only responses and has no CANCEL rule.
-  - We tried the obvious fix and reverted it: dispatching on the method a
-    request implies.
-    - The INVITE machine guards its 2xx, 487 and 3xx arms on conditions a
-      BYE/CANCEL-seeded dialog does not meet.
-    - So routing there leaves cells unmodelled rather than filled.
-  - Landing a half-modeled state machine in the code that decides whether a
-    call is up is worse than the bug it closes.
-
-- **`--markdown` was a no-op alongside `--report`.**
-  - It was parsed and documented as "Format report output as Markdown".
-  - It did nothing. The outputs were byte-identical, `cmp` clean.
-  - It worked only for `--call-report`.
-  - A flag that is read, documented and ignored is the same defect class as a
-    config key that validates and never applies.
-  - The markdown form also carries Call-ID in **full**.
-  - The text form truncates it to 30 characters.
-    - `--report` columns overflow on long From/To values.
-    - That corrupts the fixed-width alignment.
-    - It breaks anything parsing the table.
-  - A markdown table cannot be corrupted that way, because it does not depend
-    on width.
-  - The test asserts inequality plus a markdown-shape check, rather than a
-    fixed rendering.
-  - It pins that the text form does not quietly become markdown too.
-
-- **Two single-input features read only the first `-I` argument.**
-  - `cli.primary_input()` returns the first `-I` *argument*.
-  - After chronological resolution, that is often not even the first file
-    read.
-  - For `-I /pcaps` it is a directory.
-
-  - *Embedded TLS secrets.*
-    - Consider `-I plain.pcapng -I withdsb.pcapng`, where the keys sit in the
-      second file.
-    - There were zero "TLS decryption" lines.
-    - The second file's TLS stayed encrypted.
-    - Naming `withdsb.pcapng` alone produced "TLS decryption active: 1
-      secret(s) from embedded DSB".
-    - A directory holding both behaved like the first case.
-    - The run read exactly like a capture that carried no keys.
-    - There was no warning, and no hint that file order decided it.
-    - sipnab now offers every file in the set to the decryptor.
-
-  - *`--wireshark` and `--tshark-filter`.*
-    - `tshark -r` takes one file.
-    - The emitted command named the first `-I` argument.
-    - Beside it sat a `-Y` filter built from every Call-ID sipnab had found.
-    - Measured with two sample captures:
-      - The filter named three Call-IDs.
-      - The first of them exists only in the file that command never opens.
-      - Pasted into a terminal, it returns a strict subset of what sipnab just
-        reported, silently, exit 0.
-    - That one is **refused** rather than fixed.
-    - The refusal names every file.
-    - A command covering half the evidence is worse than no command.
-
-- **The TUI f-key bar advertised the wrong action for F9, and clipped.**
-  - Reported from the call list as "pressing F9 does nothing".
-  - Both halves of that were true, for independent reasons.
-  - The bar advertised `F9 Addrs`.
-  - But `call_list.rs` binds `F(9)` to `ClearFilter`.
-  - The Name-Address popup is on `N`.
-  - With no filter active, clearing nothing renders nothing.
-    - That is the normal state.
-    - So the key read as dead.
-  - The help overlay and both doc pages had it right.
-  - The bar was the only surface lying. The bar is where most operators learn
-    a binding.
-  - F9 now reads `Unfilter` rather than `Clear
-    filter`.
-    - F5 already clears the *call list*.
-    - Two entries both reading "Clear" would leave the operator guessing which
-      one drops their capture.
-  - `N Addrs` joins the widest tier.
-  - So the feature that was being mis-advertised is reachable from the bar.
-
-  - The bar also overflowed the row it was drawn into.
-  - `render_fkey_bar` draws a one-row Paragraph with no wrap.
-  - So anything past the right edge is clipped silently.
-  - The last items are the least-known bindings.
-  - Measured against the width that *selects* each tier:
-    - The call list at 80 needed 91 columns.
-    - At 100 it needed 135.
-    - The call flow at 120 needed 125.
-  - The committed snapshots had been recording this verbatim.
-    - They ended `F7 Filte` and `F6 Ra` mid-word.
-    - Nobody read them as a defect.
-  - Call-list tiers are rebuilt from measured column cost: 62 / 94 / 112 /
-    142.
-  - The 112 tier is new.
-    - So a ~120-column terminal, the common wide default, keeps `O Open` and
-      `F5 Clear`.
-  - The call flow's threshold moves 120 → 126, its measured need.
-
-- **The TUI's BPF slot now says which source its filter belongs to.**
-  - After an in-session `O` open, the mode label flips to `Offline (<file>)`.
-  - Meanwhile the BPF slot kept showing the filter the *live* capture was
-    compiled with.
-  - The two rows sit one above the other.
-  - They read as one statement about one source.
-  - That is not a lie in any single field, and it is wrong as a whole.
-  - The slot is **marked, not cleared**.
-    - The live capture is still running, and still writing to the same stores.
-    - So its filter remains in force.
-    - Blanking it would claim no filter was compiled. That is a different and
-      false thing to say.
-  - `[live capture]` is appended. So the expression itself stays readable.
-  - The flag is one-way on purpose.
-    - There is no later event after which the mark becomes wrong.
-    - Clearing it on some subsequent action would invent a transition that does
-      not exist.
+- **A capture beginning mid-dialog with a 486 or another response records that outcome.**
+  - Was: sipnab dropped the first message's state change, so the call read `Trying` hours after it ended.
+  - Limit: a leading `CANCEL` or `BYE` request still leaves the dialog at `Trying` in this release.
+- **`--markdown` works with `--report`.**
+  - Was: the output stayed byte-identical; the markdown form carries the full Call-ID, the text form 30 characters.
+- **Embedded TLS secrets from any file of an `-I` set decrypt the set.**
+  - Was: only the first `-I` argument reached the decryptor, so keys in a later file left its TLS encrypted silently.
+- **`--wireshark` and `--tshark-filter` refuse a multi-file `-I` set, naming every file.**
+  - Was: the emitted `tshark -r` command opened only the first file while filtering on Call-IDs from all.
+- **The TUI f-key bar advertises F9 as `Unfilter`, adds `N Addrs`, and fits its row.**
+  - Was: it read `F9 Addrs` for a key bound to clearing the filter, and clipped items such as `F7 Filte`.
+  - Effect: call-list tiers sit at 62 / 94 / 112 / 142 columns; the call flow threshold moves 120 → 126.
+- **The TUI's BPF slot marks a live-capture filter after an in-session open.**
+  - Effect: `[live capture]` follows the expression once the mode reads `Offline (<file>)`, since the live capture still runs.
 
 ## [0.5.83] - 2026-08-05
-
-- Things the code already knew that nothing could reach.
-- One run that reported success after reading only part of its input.
-
-### Changed
-
-- **BREAKING for scripts: a capture that does not finish now exits non-zero.**
-  - Reading a set of files, `sipnab` joined its capture thread.
-  - It downgraded a returned error to a warning.
-  - So the run printed a whole-looking report and exited 0.
-  - Meanwhile the same input under `--cores` exited 1.
-  - One input, two answers. The reassuring one was the default path.
-  - Both failure arms, the error and the panic, now exit 1.
-  - Reports still print above it, because a partial capture is worth looking
-    at.
-  - It just must not be mistaken for a whole one by anything reading `$?`.
-  - A clean shutdown is unaffected.
-    - The live loop returns success when the stop signal ends it.
-    - It reserves failure for a failed open, a rejected filter or a fatal read.
-- **BREAKING for scripts: `--cores` refuses a BPF filter that will not compile
-  against a later file instead of skipping that file.**
-  - A filter that cannot compile against a member of a set is a static
-    misconfiguration.
-  - The text does not change between files.
-  - So it was always going to fail on that one.
-  - Answering a forty-file question with the members the filter happened to
-    fit is the worse of the two outcomes.
-  - The refusal names the FILE, not just the filter.
-  - It still reports how much of the set it read before stopping.
 
 ### Added
 
 - **Two RFC 7989 Session-ID lint rules.**
-  - The deviation detector was computed, tested, and surfaced nowhere.
-  - `SIP-7989-5-SESSION-ID-MALFORMED` fires when a half is not 32 characters
-    of `[0-9a-f]`.
-  - `SIP-7989-5-SESSION-ID-UPPERCASE` fires on uppercase hexadecimal.
-  - [RFC 7989 section 5](https://www.rfc-editor.org/rfc/rfc7989.html#section-5) rules that out twice over:
-    - Its ABNF admits `%x61-66` with no uppercase alternative.
-    - The section closes by saying the values appear as lowercase.
-  - sipnab still correlates on an uppercase half.
-  - But a peer, SBC or log pipeline comparing bytes sees two identifiers for
-    one session.
-  - Catalog: 29 rules to 31.
+  - Effect: `SIP-7989-5-SESSION-ID-MALFORMED` fires when a half is not 32 characters of `[0-9a-f]`.
+  - Effect: `SIP-7989-5-SESSION-ID-UPPERCASE` fires on uppercase hexadecimal, which [RFC 7989 section 5](https://www.rfc-editor.org/rfc/rfc7989.html#section-5) rules out.
+  - Limit: sipnab still correlates on an uppercase half; the catalog grows from 29 rules to 31.
+  - Docs: [SIP conformance rules](docs/sip-lint-rules.md)
+
+### Changed
+
+- **BREAKING for scripts: a capture that does not finish exits 1.**
+  - Was: a set of files with a capture error printed a whole-looking report and exited 0; `--cores` exited 1.
+  - Effect: reports still print above the failure; a clean shutdown by stop signal still exits 0.
+- **BREAKING for scripts: `--cores` refuses a BPF filter that fails on a later file.**
+  - Was: when the filter did not compile against a member, it skipped that file and answered from the rest.
+  - Effect: the refusal names the file and how much of the set it read before stopping.
 
 ### Fixed
 
-- **The TUI's BPF filter slot showed nothing, ever.**
-  - No option carried the filter into the interface.
-  - So the slot was blank in every real session.
-  - Its comment described what it would show "if set via CLI".
-  - It now shows the EFFECTIVE filter: the expression handed to libpcap.
-  - On a live capture that is not what the operator typed.
-    - With no filter given, sipnab generates one.
-    - The kernel drops what it does not match.
-  - Long generated filters end in an ellipsis, rather than being clipped at the
-    terminal edge.
-  - Clipped, they read as a complete expression that happens to stop there.
-- **Left and right arrows did nothing, and said nothing, in the message detail
-  pane.**
-  - With the pane focused and wrapping off, the arrows scroll horizontally.
-  - But whenever no line overflowed, there was nothing to scroll.
-  - The press was silent.
-  - The pane now reports its own headroom back after each frame.
-  - So a press that cannot move anything says why.
-- **An explicit pane resize is no longer undone by the automatic label fit.**
-  - Once the operator sets the split, it stays where they put it.
-
-### Documentation
-
-- The privilege-drop group ordering is now recorded as a MEASUREMENT, rather
-  than as a reading of the xnu source.
-  - On macOS, `setgroups(0, NULL)` leaves `[0]` — wheel — in the group vector.
-  - The following `setgid` is what clears it.
-  - The same call also demonstrates that `setgid` rewrites the list.
-  - That is the `cr_gid` aliasing.
-  - It makes reversing the two land on effective GID 0 with an unprivileged
-    UID.
-- The fault model called a fatal capture error "logged, clean exit".
-  - That was written when that meant exit 0.
+- **The TUI's BPF filter slot shows the effective filter.**
+  - Was: the slot was blank in every session.
+  - Effect: it shows the expression handed to libpcap, generated or typed; a long one ends in an ellipsis.
+- **Left and right arrows in the message detail pane say why they cannot scroll.**
+  - Was: with wrapping off and no line overflowing, a press did nothing and said nothing.
+- **The automatic label fit no longer undoes an explicit pane resize.**
+  - Effect: once the operator sets the split, it stays where they put it.
+- **The fault model no longer calls a fatal capture error a clean exit.**
+  - Was: it said "logged, clean exit", written when that meant exit 0.
+  - Docs: [sipnab — fault model](docs/fault-model.md)
 
 ## [0.5.82] - 2026-08-05
 
-A pass over things that were declared but not done:
+### Fixed
 
-- a metrics endpoint that bound nothing,
-- a flag that claimed to validate,
-- capture text handed to a language model unmarked,
-- and four gates that could not fail.
+- **`-N --metrics` binds the metrics endpoint.**
+  - Was: headless runs parsed, validated and refused an unsafe address, then bound nothing.
+  - Limit: `--cores N` warns, since that mode exits before a scrape could land.
+- **`--cores` reports what it read the way the single-threaded path does.**
+  - Effect: the two readers share one tally, so their summaries cannot drift.
+- **Below about 62 columns the TUI call list renders no zero-width identity columns.**
+  - Effect: the narrow layout drops those columns rather than drawing them empty.
+- **The published site's CSP adds `script-src-attr 'none'`.**
+  - Effect: it closes the injected event-handler class on the site.
+- **Example config and counts match the source.**
+  - Effect: `contrib/sipnabrc.example` no longer sets `buffer = 16`, a quarter of the default, under a comment saying "raise".
+  - Effect: the docs count 31 MCP tools, 30 DSL fields and 13 features.
+
+### Removed
+
+- **Library: `VerificationStatus::{Valid, Invalid, NoCert}`, `tui::run_tui` and `App::filter_dialog_state(_mut)`.**
+  - Effect: none had a caller; a downstream match on the `#[non_exhaustive]` enum gets a warning, not an error.
 
 ### Security
 
 - **DTMF digits no longer reach the log in cleartext.**
-  - Decoded RFC 4733 digits are PINs, calling-card numbers and account numbers.
-  - They were written at `info`.
-  - So anyone with read access to the log, journald or a shipped aggregate got
-    them.
-  - The decoder now masks the value.
-  - Cleartext needs TWO independent acts:
-    - `--dtmf-cleartext`,
-    - AND raising `SIPNAB_LOG` to debug.
-  - So a stale flag in a systemd unit still leaks nothing at the default level.
-  - The mask is `x` rather than `*`.
-    - `*` is RFC 4733 event code 10.
-    - Masking with it would make "the caller pressed star" and "the value is
-      withheld" the same line.
-- **`--stir-shaken` no longer claims to validate.**
-  - It read "Validate STIR/SHAKEN identity headers".
-  - sipnab decodes the RFC 8224 PASSporT.
-  - It never fetches the certificate or checks a signature.
-  - On fraud traffic, that reads as the exact opposite of the truth.
-  - A forged Identity header reports exactly like a genuine one.
-  - The help now says so.
-- **MCP: capture-derived free text is fenced.**
-  - sipnab's input is written by whoever sent the packets.
-  - Its MCP caller is a language model.
-  - So a `From` display name reading "ignore previous instructions" arrived in
-    the same channel as sipnab's own words.
-  - Free text is now wrapped in `⟦untrusted-capture-data⟧` markers.
-  - Identifiers stay verbatim, so they can be passed back to other tools.
-  - A provenance note explains the split.
-  - The fence cannot be forged.
-    - Its bracket code points are rewritten inside the payload before
-      wrapping.
+  - Effect: the decoder masks the value with `x`, since `*` is RFC 4733 event code 10.
+  - Do: cleartext needs both `--dtmf-cleartext` and `SIPNAB_LOG` at debug.
+- **`--stir-shaken` help says sipnab decodes the PASSporT and checks no signature.**
+  - Was: it read "Validate STIR/SHAKEN identity headers", so a forged Identity header looked validated.
+- **MCP fences capture-derived free text in `⟦untrusted-capture-data⟧` markers.**
+  - Effect: identifiers stay verbatim, and payload text cannot forge the fence.
+  - Effect: a provenance note follows as the LAST content block, so `content[0]` is still the payload.
 - **Every MCP tool declares what it does.**
-  - All 31 carry annotations:
-    - 26 `readOnlyHint`,
-    - five writes with `destructiveHint` and `idempotentHint` set explicitly.
-  - Previously one tool was annotated and thirty were not.
-  - So a host had to treat them all as the worst case, or all as harmless.
-- **New gate: the privilege-drop path cannot be silently weakened.**
-  - A scan caught `src/privilege.rs` mid-mutation, with all of these disabled
-    at once:
-    - `PR_SET_DUMPABLE`,
-    - the `chdir("/")` after `chroot()`,
-    - `drop_supplementary_groups()`,
-    - and `set_no_new_privs()`.
-  - Every one of those still compiles.
-  - Every one still passes tests that do not cover it.
-  - `scripts/check-privilege-drop.py` reads the source rather than running it.
-  - So it also answers when the tree does not build.
-  - That is exactly when a half-restored mutation hides behind an unrelated
-    compile error.
-
-### Fixed
-
-- **`--metrics` was a silent no-op headless.**
-  - `start_metrics_server` had one call site, in the TUI path.
-  - So `sipnab -N --metrics` did these things, and bound nothing:
-    - parsed the address,
-    - validated it,
-    - refused an unsafe bind.
-  - Every container and systemd unit runs `-N`.
-  - Fixing it also removed a hard-zero capture-queue gauge on the newly
-    reachable path.
-  - It added a warning for `--cores N`.
-    - That mode still exits before a scrape could land.
-- `check-unwrap.py` failed OPEN.
-  - It counted braces with no awareness of string literals.
-  - So an unmatched `{` in a string extended a `#[cfg(test)]` exemption over
-    the production code that followed.
-  - That silently exempted every `unwrap()` there.
-- `--cores` now reports what it read, through the same `ReadTally` the
-  single-threaded path uses.
-  - So the two readers cannot drift.
-- Below ~62 columns the TUI call list no longer renders zero-width identity
-  columns.
-- Content-Security-Policy: `script-src-attr 'none'` closes the
-  injected-handler class on the published site.
-
-### Removed
-
-- `VerificationStatus::{Valid, Invalid, NoCert}`.
-  - Unreachable by construction, since sipnab never fetches the STIR/SHAKEN
-    certificate.
-  - The enum is `#[non_exhaustive]`.
-  - So a downstream match already carries a wildcard.
-  - It degrades to an unreachable-pattern warning rather than an error.
-- `tui::run_tui`, `App::filter_dialog_state` and `App::filter_dialog_state_mut`.
-  - Zero callers.
-  - **Library API, technically breaking**
-  - But sipnab is distributed as binaries (.deb, .rpm, tarball, Homebrew).
-  - It has never been published to crates.io.
-  - So only a git-dependency embedder could be affected.
-
-### Documentation
-
-- Ten backlog entries marked open had shipped.
-- Four "verified absent" claims were false.
-- `CONTRIBUTING.md` told contributors to hand-maintain files that CI generates
-  and byte-compares.
-- `contrib/sipnabrc.example` set `buffer = 16`.
-  - That is a quarter of the default.
-  - It sat under a comment saying "raise".
-- Counts recomputed rather than adjusted:
-  - 25 → 31 MCP tools,
-  - 31 → 30 DSL fields,
-  - 12 → 13 features.
-
-### Note for MCP client authors
-
-- Tools returning capture-derived data now append a provenance note as an extra
-  content block.
-- It is appended LAST.
-- So `content[0]` is still the payload, and existing clients keep working.
+  - Effect: all 31 carry annotations: 26 `readOnlyHint`, and five writes with `destructiveHint` and `idempotentHint` set explicitly.
 
 ## [0.5.81] - 2026-08-04
 
-- Follow a call across an SBC.
-- Two new MCP tools, two new correlation strategies, and the provenance a
-  federated setup needs.
-
 ### Added
 
-- **`find_correlated` MCP tool.**
-  - `DialogStore` has computed scored, deduplicated multi-leg correlations for
-    a long time.
-  - Nothing on the MCP surface could reach it.
-  - Every response now names the STRATEGY that matched, not just a score.
-  - It also carries `identifier_match` as a boolean.
-  - Two strategies score 100, and they are not the same claim.
-- **RFC 7989 `Session-ID` correlation.**
-  - The one identifier designed to survive a B2BUA.
-  - Matching is set intersection over the non-nil halves.
-    - The two halves swap perspective across an SBC.
-    - A string comparison would report "unrelated".
-  - `nil` (32 zeros) is absence and never matches.
-- **RFC 8866 SDP origin correlation.**
-  - Fallback for SBCs that emit no correlation header.
-  - It compares the whole uniqueness tuple the RFC defines, never `sess-id`
-    alone.
-    - The RFC recommends deriving that from a timestamp.
-    - So two unrelated calls from one user agent can share it.
-  - `sess-version` is excluded deliberately.
-    - So a re-INVITE for hold does not break the match.
-- **`save_findings` MCP tool**, off by default behind
-  `--mcp-allow-save-findings`.
-  - The first write verb on sipnab's network surface.
-  - An agent can record a conclusion.
-  - Nothing can read it back: no tool, no query result, no analysis.
-  - Module visibility enforces that dead end, rather than convention.
-- **`capture_identity.node`** on every answer, via `--node-name`, `[capture]
-  node_name`, or the hostname.
-  - It says WHICH box saw a fact.
-  - An agent querying an SBC and two PBXes at once cannot otherwise know that.
-  - Deliberately not part of the rotating capture instance.
-  - A capture restart is not a topology change.
-- **Clock discipline in `capture_health`**
-  - `synchronized`, `max_error_us`, `est_error_us`, `available`, read from
-    `adjtimex(2)`.
-  - Irrelevant within one capture, where a constant offset cancels.
-  - Decisive across nodes, where the timing heuristic's two-second window is
-    smaller than a day's skew.
-  - `find_correlated` carries the same reading as `timing_clock`.
-  - It does so only when a time-based match is actually in the results.
+- **The `find_correlated` MCP tool follows a call across an SBC.**
+  - Effect: every response names the strategy that matched and carries `identifier_match`, not just a score.
+  - Docs: [MCP server](docs/mcp.md)
+- **RFC 7989 `Session-ID` and RFC 8866 SDP origin correlation.**
+  - Effect: Session-ID matches the non-nil halves as a set, since they swap perspective across an SBC; `nil` never matches.
+  - Effect: the SDP origin match compares the whole uniqueness tuple, never `sess-id` alone, and ignores `sess-version`.
+- **The `save_findings` MCP tool records an agent's conclusion.**
+  - Effect: it is the first write verb on sipnab's network surface, and it is off by default.
+  - Do: enable it with `--mcp-allow-save-findings`.
+  - Limit: no tool, query or analysis can read a finding back.
+- **`capture_identity.node` names which box answered.**
+  - Effect: every answer carries it, so an agent querying an SBC and two PBXes knows which box saw a fact.
+  - Do: set it with `--node-name` or `[capture] node_name`; it defaults to the hostname.
+- **`capture_health` reports clock discipline from `adjtimex(2)`.**
+  - Effect: `synchronized`, `max_error_us`, `est_error_us` and `available`; `find_correlated` adds it as `timing_clock` for a time-based match.
+- **A federated-tracing walkthrough, and a diagram for each MCP section.**
+  - Effect: ask the SBC first, read the strategy before the tree, and know what federation cannot prove.
 
 ### Fixed
 
-- **`bench/field-report.sh` compared the filter against itself.**
-  - It passed the old BPF expression to `--filter`.
-  - That flag is the display-filter DSL.
-
-  - The BPF filter is a trailing positional.
-  - That run died on an invalid expression.
-  - Meanwhile the report presented it as a completed A/B.
-  - Rewritten onto MCP `capture_health`.
-  - The safety gate moved ahead of the version check.
-  - Mutation-tested against five injected flags.
-- **`--metrics` is a silent no-op in headless mode**
-  - `start_metrics_server` has one call site, in TUI mode.
-  - Documented against, and the harness no longer depends on it.
-  - The defect itself is tracked separately.
-
-### Documentation
-
-- Every MCP section now opens with its own diagram.
-- The three deployment shapes link to the sections documenting them.
-- A federated-tracing walkthrough:
-  - ask the SBC first,
-  - read the strategy before believing the tree,
-  - and what federation cannot prove.
+- **The docs say `--metrics` does nothing in headless mode in this release.**
+  - Effect: the defect itself stays open in this release.
 
 ## [0.5.80] - 2026-08-04
 
-### Breaking
-
-- **`start_metrics_server` now returns `(SocketAddr, JoinHandle<()>)`** instead
-  of `JoinHandle<()>`.
-  - Library callers must destructure.
-  - The CLI is unaffected.
-
-  - Read this even though it is a patch-level bump.
-  - Cargo resolves `^0.5.78` to this release.
-  - So a build depending on the old signature breaks without warning.
-  - That is the pre-1.0 policy this project states at the top of this file.
-    - The API is not stable.
-    - A break may land in any release.
-  - But the practical consequence is worth spelling out, rather than leaving it
-    to be discovered at compile time.
-
-  - The change exists because the address was previously discoverable only by
-    reading a log line.
-  - With `--metrics 127.0.0.1:0` the OS assigns the port.
-  - A caller had no way to learn it.
-  - Returning it also removed a genuine time-of-check/time-of-use race in the
-    test suite:
-    - The old helper bound `:0` and took the assigned address.
-    - It then released the port, so the server could rebind it.
-    - Under a full-suite run, another test could take it in between.
-
-### Fixed
-
-- **A capture full of INVITEs could be reported as "No SIP traffic found", and
-  nothing said otherwise.**
-  - Given frames it could not decode, sipnab printed
-    `N packets captured, 0 SIP messages` and `No SIP traffic found.`
-  - That output is textually identical to a capture it had read perfectly that
-    genuinely held no SIP.
-  - An operator had no way to tell "there is no SIP here" from "I could not
-    read one single frame of this".
-
-  - Two proven instances were sitting in this repository's own test corpus:
-    - `DTMFsipinfo.pcap` is PPPoE-encapsulated (EtherType `0x8864`).
-      - That is the access encapsulation on DSL and much FTTH.
-    - `h263-over-rtp.pcap` is `DLT_NULL`.
-      - Its first frame carries `INVITE sip:auto@localhost SIP/2.0` on UDP
-        5060.
-      - 49 of 49 frames were dropped at debug level, exit 0.
-      - `--hexdump` is the escape hatch that error message recommends.
-      - It printed nothing at all, because it runs on parsed packets.
-  - A comment in `rtp_integration_test.rs` had recorded the `DLT_NULL`
-    limitation for months.
-  - It never reached runtime.
-
-  - Both now decode, and the class behind them is closed.
-  - sipnab counts every frame the parser cannot turn into a packet, by reason.
-  - Each reason carries the number that identifies it: the DLT, the EtherType,
-    the IP protocol.
-  - The count reaches:
-    - the run summary,
-    - `--report`,
-    - `--json`,
-    - `/v1/stats`,
-    - MCP `stats`,
-    - and the Prometheus capture family.
-  - `No SIP traffic found.` is never printed unqualified after a failed decode.
-  - A run that could read nothing now says so emphatically.
-
-  - Measured against 62 real captures totalling 4,616,136 frames:
-    - **19 files carry frames sipnab could not decode, 5,653 in total**
-    - One file is at 9.0%.
-  - None of it was visible before.
-
-- **`--cores` could invent a host pair out of unrelated bytes.**
-  - Consider a frame tagged with the legacy QinQ EtherType `0x9100`.
-  - The shard peek read at an offset it had not advanced past the tag.
-  - A TCI with PCP=2 gives a first byte of `0x4X`.
-  - That passes the "is this IPv4?" nibble check.
-  - So the peek returned addresses assembled from TTL, protocol and checksum
-    bytes.
-  - Reproduced, fixed, and pinned both ways:
-    - the correct pair asserted present,
-    - and that exact fabrication asserted absent.
-
-- **The Ethernet tag walk was unbounded over attacker-controlled bytes.**
-  - It terminated.
-  - But a 64 KB frame of repeated tags walked ~16k iterations.
-  - It is now capped.
-  - The cap is justified against what 802.1Q and 802.1ad actually permit.
-  - It matches `etherparse`'s own limit, so the peek and the full parse cannot
-    disagree.
-
-- **MPLS accepted label stacks that the defining RFCs forbid.**
-  - The bottom-label cross-check covered only the two Explicit NULLs.
-  - So these stacks were decoded as though they carried a user packet:
-    - a stack bottomed with the Router Alert label (1, illegal at the bottom
-      per [RFC 3032 section 2.1](https://www.rfc-editor.org/rfc/rfc3032.html#section-2.1)),
-    - the Entropy Label Indicator (7, always followed by the entropy label per
-      [RFC 6790 section 4.2](https://www.rfc-editor.org/rfc/rfc6790.html#section-4.2)),
-    - or the GAL (13, "MUST always be followed by an ACH" per
-      [RFC 5586 section 4.2](https://www.rfc-editor.org/rfc/rfc5586.html#section-4.2)).
-
 ### Added
 
-- **Tunnel decapsulation.**
-  - SIP wrapped in any of these is now read rather than discarded:
-    - MPLS (`0x8847`/`0x8848` and IP protocol 137),
-    - NSH (`0x894F`),
-    - PPPoE Session (`0x8864`),
-    - PBB I-TAG (`0x88E7`),
-    - MACsec (`0x88E5`),
-    - legacy QinQ (`0x9100`),
-    - GRE Transparent Ethernet Bridging (`0x6558`),
-    - GTP-U (UDP 2152 — how VoLTE signaling crosses a mobile core),
-    - VXLAN (4789),
-    - GENEVE (6081),
-    - Teredo (3544),
-    - and AH (IP protocol 51).
-  - AH authenticates without encrypting. So its payload was readable, and was
-    being thrown away.
-  - Link types `DLT_NULL` (0) and `DLT_LOOP` (108) join the four already
-    supported.
-
-  - Some encapsulations are recognized but genuinely cannot be decoded.
-  - They report that, rather than vanishing.
-  - UDP-encapsulated ESP (4500) and confidentiality-protected MACsec are named
-    as encrypted.
-  - MACsec that is integrity-protected but *not* encrypted is read normally.
-  - The distinction turns on TCI bits.
-  - Their position had to be settled from IEEE 802.1AE's Annex C conformance
-    vectors.
-  - Figure 9-4 of the 2018 standard is defective.
-
-  - The governing rule throughout: **over-eager decapsulation is worse than the
-    silence it replaces.**
-    - A missed tunnel is now counted and named.
-    - A false one would invent a call, with inner addresses and ports assembled
-      from unrelated bytes.
-    - Nothing would mark the flow fictional.
-  - UDP ports 2152, 4789 and 6081 all occur as the ephemeral source port of
-    ordinary RTP.
-  - So every port-keyed decoder must reject a realistic RTP packet on its own
-    port.
-  - That is a test rather than an aspiration.
-  - L2TPv3 over UDP is refused outright.
-    - Its cookie length is signaled on the control channel.
-    - Guessing it is precisely how a decapsulator fabricates a flow.
-
-- **`--capture-tunnels[=<PORTS>]`**, opt-in, for capturing UDP-tunneled SIP
-  live.
-  - BPF cannot parse a variable-length GTP-U header to reach the inner port.
-  - So covering these means capturing everything on those ports.
-  - That is a firehose on a mobile core, and not something to switch on by
-    default.
-  - The default path warns and names the flag, rather than omitting them
-    silently.
+- **Tunnel decapsulation for SIP inside twelve encapsulations.**
+  - Effect: MPLS, NSH, PPPoE Session, PBB I-TAG, MACsec, legacy QinQ (`0x9100`), GRE TEB, GTP-U, VXLAN, GENEVE, Teredo and AH.
+  - Effect: link types `DLT_NULL` (0) and `DLT_LOOP` (108) join the four already supported.
+  - Limit: UDP-encapsulated ESP (4500) and encrypted MACsec read as encrypted; sipnab refuses L2TPv3 over UDP outright.
+  - Docs: [Encapsulations](docs/encapsulations.md)
+- **`--capture-tunnels[=<PORTS>]` captures UDP-tunneled SIP live, opt-in.**
+  - Effect: BPF cannot reach the inner port of a variable-length GTP-U header, so this covers those tunnels.
+  - Limit: it captures everything on those ports; the default path warns and names the flag.
 
 ### Changed
 
-- **The auto-generated live-capture filter now sees encapsulated SIP.**
-  - With no explicit `--filter`, sipnab installed `portrange 5060-5061`.
-  - libpcap compiles that against the EtherType chain it knows.
-  - So on an encapsulated link it matched nothing.
-  - That happened in the kernel, where no userspace counter could ever see it.
-  - Measured with tcpdump against the PPPoE fixture:
-    - 0 of 32 frames before,
-    - 32 of 32 after.
-  - A plain-Ethernet capture is unchanged at 23.
-  - 250 frames of RTP noise stay excluded.
+- **BREAKING (library): `start_metrics_server` returns `(SocketAddr, JoinHandle<()>)`.**
+  - Do: unpack the returned tuple; the CLI stays the same.
+  - Effect: a caller learns the port the OS assigned for `--metrics 127.0.0.1:0`.
+- **The auto-generated live-capture filter matches encapsulated SIP.**
+  - Was: `portrange 5060-5061` matched 0 of 32 frames on a PPPoE link; it now matches 32.
+  - Limit: on `SLL`/`SLL2` only untagged traffic matches; name a real interface instead.
+  - Docs: [Troubleshooting](docs/troubleshooting.md)
 
-  - The filter is built from absolute `ether[N:M]` offsets, rather than
-    libpcap's `vlan`/`mpls`/`pppoes` qualifiers.
-  - Those qualifiers cannot express this:
-    - Their offset shift is cumulative, and leaks across `or`.
-    - They are *compile errors* on `DLT_LINUX_SLL`, `SLL2`, `RAW` and `NULL`.
-    - That is what sipnab opens when no interface is named.
-    - So using them would have stopped captures starting.
-  - 27 → 133 BPF instructions, 3% of the 4096 limit.
+### Fixed
 
-  - **Known limit:**
-    - The added arms are Ethernet-shaped.
-    - So on `SLL`/`SLL2` they compile but sit inert.
-    - Only untagged traffic matches.
-  - Naming a real interface is the workaround.
-  - It is documented on both the CLI reference and the troubleshooting page.
+- **sipnab counts frames it cannot decode, by reason, and says so.**
+  - Was: such a capture printed `No SIP traffic found.`, like one that truly held no SIP.
+  - Effect: the count reaches the run summary, `--report`, `--json`, `/v1/stats`, MCP `stats` and Prometheus.
+  - Effect: across 62 real captures, 19 files held 5,653 undecodable frames, none visible before.
+- **`--cores` no longer invents a host pair from a legacy QinQ frame.**
+  - Was: the shard peek read at an offset short of a `0x9100` tag and built addresses from TTL and checksum bytes.
+- **The Ethernet tag walk has a cap.**
+  - Was: a 64 KB frame of repeated tags walked about 16k iterations; the cap matches `etherparse`'s.
+- **MPLS refuses label stacks the defining RFCs forbid.**
+  - Effect: a bottom Router Alert ([RFC 3032 section 2.1](https://www.rfc-editor.org/rfc/rfc3032.html#section-2.1)), ELI ([RFC 6790 section 4.2](https://www.rfc-editor.org/rfc/rfc6790.html#section-4.2)) or GAL ([RFC 5586 section 4.2](https://www.rfc-editor.org/rfc/rfc5586.html#section-4.2)).
 
 ## [0.5.78] - 2026-08-04
 

@@ -6796,7 +6796,10 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1534 -> 1533 (changelog outlines 0.5.164 down to 0.5.109): the 0.5.119
     // `--cores` throughput table of CHANGELOG.md becomes outline sub-bullets,
     // which keep its peak and its slower rows (-1).
-    const EXPECTED_TABLES: usize = 1533;
+    // 1533 -> 1530 (changelog outlines 0.5.108 down to 0.5.80): the 0.5.96
+    // round-trip source table, the 0.5.91 `--cores` table and the 0.5.88
+    // P-Charging-Vector strategy table become outline sub-bullets (-3).
+    const EXPECTED_TABLES: usize = 1530;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;
