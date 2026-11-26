@@ -19,17 +19,18 @@
 //! it, as `[section] lead: rule`. The rule is stated for people in
 //! `docs/internals/build-ci-release.md`, under "The changelog".
 //!
-//! The file was converted from the newest release downward, in batches.
-//! [`CONVERTED_DOWN_TO`] names the oldest converted release: `[Unreleased]`
-//! and every release at or above it are judged, the older sections are not.
-//! Each later batch lowers the constant, and it is the only place that names
-//! the boundary.
+//! The file was converted from the newest release downward, in batches, and
+//! the last batch reached the oldest section. [`CONVERTED_DOWN_TO`] names the
+//! oldest converted release: `[Unreleased]` and every release at or above it
+//! are judged. It now names the oldest heading, so every section is judged,
+//! and it is the only place that names the boundary.
 
 use std::path::Path;
 
-/// The oldest release section that is held to the outline format. Lower it
-/// when the sections below it are converted.
-const CONVERTED_DOWN_TO: (u32, u32, u32) = (0, 5, 52);
+/// The oldest release section that is held to the outline format. Every
+/// section is converted: 0.1.0 is the release of the oldest heading,
+/// `0.1.0-alpha`, so the whole file is judged.
+const CONVERTED_DOWN_TO: (u32, u32, u32) = (0, 1, 0);
 
 /// The `### ` headings a judged section may carry.
 const KINDS: [&str; 6] = [
@@ -64,9 +65,11 @@ const TABLE_ROWS: usize = 6;
 
 type TestError = Box<dyn std::error::Error>;
 
-/// `0.5.244` as numbers; `None` for `Unreleased` or anything else.
+/// `0.5.244` as numbers; `None` for `Unreleased` or anything else. A
+/// pre-release label such as `0.1.0-alpha` reads as its release, `0.1.0`.
 fn version(label: &str) -> Option<(u32, u32, u32)> {
-    let mut numbers = label.split('.').map(str::parse::<u32>);
+    let release = label.split_once('-').map_or(label, |(release, _)| release);
+    let mut numbers = release.split('.').map(str::parse::<u32>);
     let version = (
         numbers.next()?.ok()?,
         numbers.next()?.ok()?,
@@ -690,6 +693,37 @@ fn edge_versions_compare_as_numbers() {
     );
 }
 
+/// A pre-release heading such as `0.1.0-alpha` is the release `0.1.0` for the
+/// marker: the oldest sections of the file carry such labels, and a marker
+/// that cannot reach them leaves them unjudged with nothing failing.
+#[test]
+fn edge_a_prerelease_section_at_the_marker_is_judged() {
+    let log = format!("## [0.1.0-alpha] - 2026-04-09\n\n### Added\n\n{OLD}");
+    assert!(
+        !violations(&log, (0, 1, 0)).is_empty(),
+        "0.1.0-alpha is at the marker 0.1.0 and is judged"
+    );
+}
+
+#[test]
+fn edge_a_prerelease_section_above_the_marker_is_judged() {
+    let log = format!("## [0.2.0-beta] - 2026-04-10\n\n### Added\n\n{OLD}");
+    assert!(
+        !violations(&log, (0, 1, 0)).is_empty(),
+        "0.2.0-beta is above the marker 0.1.0 and is judged"
+    );
+}
+
+#[test]
+fn edge_a_prerelease_section_below_the_marker_is_not_judged() {
+    let log = format!("## [0.2.0-beta] - 2026-04-10\n\n### Added\n\n{OLD}");
+    assert_eq!(
+        violations(&log, (0, 3, 0)),
+        Vec::<String>::new(),
+        "0.2.0-beta is below the marker 0.3.0"
+    );
+}
+
 #[test]
 fn edge_judging_resumes_and_stops_at_each_heading() {
     let log = format!(
@@ -914,9 +948,12 @@ fn every_judged_section_of_the_changelog_is_an_outline() -> Result<(), TestError
 fn the_marker_names_a_release_section_that_holds_entries() -> Result<(), TestError> {
     let (major, minor, patch) = CONVERTED_DOWN_TO;
     let heading = format!("## [{major}.{minor}.{patch}] - ");
+    // the oldest sections carry a pre-release label, `## [0.1.0-alpha] - `
+    let prerelease = format!("## [{major}.{minor}.{patch}-");
     let text = changelog()?;
     let at = text
         .find(&heading)
+        .or_else(|| text.find(&prerelease))
         .ok_or_else(|| format!("CHANGELOG.md has no `{heading}` heading"))?;
     let body = text.get(at..).unwrap_or_default();
     let end = body

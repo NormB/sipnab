@@ -4,4 +4,4 @@
 # released part that differs from the base's unless the same commit moves
 # this pin to the sha256 it prints. A release adds a section on top and
 # does not move the pin.
-778f5888f0bdd82c57a156a334d6e8b4d2e5aa6d58021ae194a6c492f7503f52
+2341b6e395fd101aba96b376174c9280e2f1ccb11a5733cadcc222c340276b87

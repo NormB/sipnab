@@ -6802,7 +6802,9 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1530 -> 1528 (changelog outlines 0.5.78 down to 0.5.52): the 0.5.70
     // per-platform `-d` default table and the 0.5.53 output-error exit table
     // become outline sub-bullets (-2).
-    const EXPECTED_TABLES: usize = 1528;
+    // 1528 -> 1527 (changelog outlines 0.5.51 down to 0.1.0-alpha): the
+    // 0.4.16 `--cores` before/after table becomes outline sub-bullets (-1).
+    const EXPECTED_TABLES: usize = 1527;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;
