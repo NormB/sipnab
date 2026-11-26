@@ -6799,7 +6799,10 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1533 -> 1530 (changelog outlines 0.5.108 down to 0.5.80): the 0.5.96
     // round-trip source table, the 0.5.91 `--cores` table and the 0.5.88
     // P-Charging-Vector strategy table become outline sub-bullets (-3).
-    const EXPECTED_TABLES: usize = 1530;
+    // 1530 -> 1528 (changelog outlines 0.5.78 down to 0.5.52): the 0.5.70
+    // per-platform `-d` default table and the 0.5.53 output-error exit table
+    // become outline sub-bullets (-2).
+    const EXPECTED_TABLES: usize = 1528;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;

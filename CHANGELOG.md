@@ -12,7 +12,7 @@ entry that carries them.
 
 ### Changed
 
-- **Changelog sections 0.5.164 down to 0.5.80 are outlines too.**
+- **Changelog sections 0.5.164 down to 0.5.52 are outlines too.**
   - Effect: each entry says what changed, what to do and where the detail is; entries about hooks, CI and tests are removed.
   - Docs: [The format of an entry](docs/internals/build-ci-release.md#the-format-of-an-entry).
 
@@ -6738,4288 +6738,767 @@ Not released. There is no `v0.5.111` tag and no GitHub release for this version,
 
 ### Fixed
 
-- **The call list truncated SIP methods, and the fix for that had never
-  reached a screen.**
-  - The homepage Search tab clipped every method to six characters.
-  - So `REGISTER`, `PUBLISH` and `SUBSCRIBE` each lost their tail.
-  - The Method column was widened to nine cells in July, precisely so
-    `SUBSCRIBE` would fit.
-  - A test asserted that continuously.
-  - It was green for the entire time the defect was visible.
-
-  - A `Constraint` is a *request*, not a rendered width.
-  - The four flexible columns over-claimed the row.
-    - The eleven-cell floor on the address columns, plus the four-cell floors
-      on From and To, could total more cells than the row has.
-  - Ratatui charges an over-subscribed layout's whole deficit to one column.
-  - It picks a fixed one: Method.
-  - So widening Method could never show up on screen.
-  - The constraint was honest, and the pool was not.
-  - From, To, Source and Destination now reserve their floors before the
-    address columns are sized.
-  - The remainder is exact rather than saturating.
-  - So every cell handed out is one the row owns.
-
-  - The committed TUI snapshots had been recording the truncation as correct
-    output: `Metho`, `INVIT`, `Destinati`, `+0.000`.
-  - Even the column header and the six-character `INVITE` were clipped.
-  - A new gate walks every terminal width from 61 to 200.
-  - It fails if the columns plus their spacing exceed the row.
-  - Reinstating the old arithmetic fails it.
-  - The same change leaves the original Constraint-based test green.
-  - That is exactly the gap that let this ship.
+- **The call list no longer truncates SIP methods.**
+  - Was: the Method column clipped `REGISTER`, `PUBLISH` and `SUBSCRIBE` to six characters, although July's change widened it to nine cells.
+  - Effect: From, To, Source and Destination reserve their floors first, so every column fits the row.
+  - Effect: the homepage Search tab screenshot shows full method names.
 
 ### Added
 
-- **A benchmark harness for the live capture path** (`bench/live-capture.sh`).
-  - The capture work in 0.5.76 shipped throughput claims.
-  - Those claims were reasoned from syscall counts and ring arithmetic, never
-    measured.
-  - This is the instrument that can settle them.
-  - It replays a synthetic corpus through a `veth` pair in a private network
-    namespace.
-  - It reads sipnab's own counters.
-  - It accepts no capture path.
-    - That is not a denylist.
-    - There is no argument through which one could be supplied.
-  - It generates its corpus itself.
-  - Two controls gate every result:
-    - A canary proves the capture point can observe anything at all.
-      - A down link reports zero packets and zero drops, exactly like a
-        flawless run.
-    - A calibration proves the drop counters can move at all.
-  - 371 assertions run without root, without a namespace and without a capture
-    device.
-
-  - **Nothing has been measured with it yet.**
-  - Every performance claim in the documentation remains reasoned rather than
-    measured.
-
-### Changed
-
-- The demo recordings are rendered against a binary built from the tree.
-  - The render refuses on a version mismatch.
-  - They were previously rendered against whatever `sipnab` happened to be
-    installed.
-  - That is how a fix merged in July was still absent from the published
-    screenshot in August.
-
-- The acceptance criterion for capture-loss measurement is corrected in
-  `docs/research/capture-performance.md`.
-  - It called for `ethtool -S <iface> | grep rx_dropped`.
-  - That is unsatisfiable on the harness interface.
-  - The `veth` driver exposes no such counter.
-  - The harness reads the counters that exist, and says which they are.
+- **A benchmark harness for the live capture path, `bench/live-capture.sh`.**
+  - Effect: it replays a corpus it generates through a `veth` pair in a private network namespace and reads sipnab's own counters.
+  - Effect: a canary and a calibration run show the capture point sees packets and the drop counters can move.
+  - Limit: nobody has measured anything with it yet; every performance claim in the docs is still reasoning, not measurement.
 
 ## [0.5.77] - 2026-08-03
 
-**0.5.76 was never published**
+### Changed
 
-- So this release carries its entry as well as this one.
-- Read both.
-- The capture-sizing work described under 0.5.76 reaches users here for the
-  first time.
-
-Both fixes below came out of reviewing that capture work before releasing it.
-
-- Both are the same shape: a value computed correctly and then either not
-  applied or not reported.
-- Each had a test that passed throughout.
-- Each test asserted the decision rather than its effect.
+- **This release includes everything prepared as 0.5.76, which was never released.**
+  - Effect: the capture-sizing work under 0.5.76 reaches users here for the first time; read both sections.
 
 ### Fixed
 
-- **Every batch run buffered RTP audio that nothing in it could read.**
-  - `StreamStore` arms payload retention by default.
-  - That is right for the TUI. Its stream-detail view plays a stream straight
-    out of that buffer.
-  - The batch path then read `if audio_retention_wanted(&cli) { set(true) }`
-    with no `else`.
-  - A one-armed `if` cannot switch off something already on.
-  - So the condition gated the operator *notice*, and never the behavior.
-  - Only the MCP `export_audio` tool consumes those buffers in batch mode.
-  - So every run without `--mcp` retained frames for a reader that did not
-    exist:
-    - up to 1500 frames per stream,
-    - across up to 50,000 streams at the defaults,
-    - bounded per frame only by `--snaplen`.
-  - It stayed invisible, because the auto-generated filter is
-    `portrange 5060-5061`.
-  - No RTP reaches the store to retain.
-  - It would have armed the moment an operator widened the filter to capture
-    media.
-  - That is the first thing anyone does when they want audio.
-
-- **The packet-drop warning told operators the buffer default was 2 MiB after
-  it became 64.**
-  - The number in that message is the one an operator acts on.
-  - It named a figure 32x below the truth.
-  - Someone dropping packets at the default read that they were on a small ring
-    with obvious headroom.
-  - So the suggested remedy looked untried.
-  - The real causes went unexamined: interface drops, snaplen, an over-broad
-    filter.
-  - The warning now reports the ring this run actually received.
-  - That is not always the one requested:
-    - The open walks a ladder that halves to a 2 MiB floor when the kernel
-      refuses.
-    - Past `MAX_BUFFER_MB` (2047, the last whole MiB that fits a positive C
-      `int`), the request and the allocation diverge.
-  - Both the reported figure and the byte count libpcap receives now derive
-    from one clamp.
-  - So the message cannot name a buffer that was never allocated.
-
-### Internal
-
-- The pre-push hook runs Vale and codespell.
-  - Those are the two CI-blocking prose gates that no cargo command builds.
-  - Both reddened `main` on 2026-08-03:
-    - twelve passive-voice errors,
-    - then two misspellings.
-  - Each was found only after a push.
-  - A missing tool reports `NOT CHECKED`, and never a pass.
-  - That is the same principle as the corpus gate.
-  - A check that goes quiet when its tool is absent is worse than no check.
-    Green then means nothing.
-- Both fixes above added the observable their absence had hidden:
-  - `StreamStore::audio_capture()`,
-  - and a `drop_warning()` that returns the text, instead of logging it from
-    behind a once-per-run latch.
-  - We verified both new tests by reinstating the original defect.
-  - They fail, while the old tests stay green.
-- The capture-performance roadmap no longer describes the 2 MiB default and the
-  fixed-size packet channel as current.
-  - It cites symbols rather than line numbers.
-  - All of the line numbers had rotted.
+- **Batch runs no longer buffer RTP audio that nothing reads.**
+  - Was: every run without `--mcp` kept up to 1500 frames per stream, across up to 50,000 streams at the defaults.
+  - Effect: batch mode keeps audio only for the MCP `export_audio` tool; the TUI still keeps it for stream playback.
+  - Limit: the default filter `portrange 5060-5061` admits no RTP, so the defect showed only with a widened filter.
+- **The packet-drop warning reports the ring buffer this run received.**
+  - Was: it said the buffer default was 2 MiB after the default became 64 MiB.
+  - Effect: the figure and the bytes handed to libpcap come from one clamp, at most 2047 MiB.
+  - Docs: [Tuning capture on a busy server](docs/tuning-capture.md#are-you-dropping-packets)
 
 ## [0.5.76] - 2026-08-03
 
-Not released.
-
-- There is no `v0.5.76` tag and no GitHub release for this version.
-- These changes first shipped in 0.5.77.
+Not released. There is no `v0.5.76` tag and no GitHub release for this version, and these changes first shipped in 0.5.77.
 
 ### Fixed
 
-- **A capture that lost packets said nothing about it.**
-  - libpcap has reported kernel-ring and interface drops through
-    `pcap_stats()` since forever.
-  - sipnab never called it.
-  - So a run that dropped half the wire produced the same confident report as a
-    complete one.
-  - Every conclusion downstream inherited the gap silently.
-    - Examples: a dialog that "never got a 200", a stream "losing 4%".
-  - That is the worst failure a capture tool has.
-  - sipnab now:
-    - polls the counters on a timer,
-    - warns on the first drop,
-    - summarizes them at exit,
-    - and carries them into `/v1/stats`, the MCP `stats` tool and Prometheus.
-  - They sit alongside the invalid-timestamp count, which had the identical
-    gap.
-    - A run with unusable pcap timestamps has unreliable post-dial delay,
-      jitter and MOS.
-    - No surface said so.
-  - They stay three counters rather than one total, because the remedies
-    disagree:
-    - A kernel drop wants a bigger buffer.
-    - A bigger buffer cannot recover an interface drop.
-    - A bad timestamp loses no packet at all.
-
-- **`-B/--buffer` was documented in MiB and implemented in megabytes, and went
-  negative past 2047.**
-  - The multiplier was decimal.
-  - So every value handed to libpcap was ~4.8% smaller than the one asked for.
-  - The product was cast to a C `int` unbounded.
-  - So `--buffer 2148` reached `pcap_set_buffer_size()` as −2,146,967,296.
-  - It is a MiB multiplier now, on saturating arithmetic.
-  - It is clamped to the largest whole MiB that fits a positive `i32`.
-  - It is page-aligned for 4, 16 and 64 KiB pages.
-
-- **The receive loop waited for packets it already had.**
-  - `poll(2)` ran before every packet.
-  - That included when the mmap'd ring still held data.
-  - The wait moved to the ring-empty path.
-
-- **`--cores N` on a live source silently ran on one core.**
-  - `--cores` selects offline parallel reconstruction.
-  - That needs the whole file up front.
-  - So a live device and `--multi-device` fall through to the single-threaded
-    path.
-  - That is correct, and until now it happened without a word.
-  - An operator sizing a host on its core count was doing it on a false
-    premise.
-  - It warns.
-  - It does not refuse. The output is complete, and only the parallelism is
-    missing.
-
-- **`architecture.md` said active responses "run in an isolated child".**
-  - They run in a thread, and have since D15 was written.
+- **A capture that loses packets says so.**
+  - Was: sipnab never read libpcap's drop counters, so a run that dropped half the wire reported like a complete one.
+  - Effect: it warns on the first drop, sums drops at exit, and adds them to `/v1/stats`, the MCP `stats` tool and Prometheus.
+  - Effect: kernel drops, interface drops and invalid timestamps stay three counters, because each has a different remedy.
+  - Docs: [Tuning capture on a busy server](docs/tuning-capture.md#are-you-dropping-packets)
+- **`-B/--buffer` is in MiB, as documented, and no longer goes negative past 2047.**
+  - Was: it multiplied by decimal megabytes, and `--buffer 2148` reached libpcap as a negative size.
+  - Effect: sipnab clamps the value to 2047 MiB and aligns it to 4, 16 and 64 KiB pages.
+- **The receive loop no longer waits for packets it already holds.**
+  - Was: `poll(2)` ran before every packet, even with data in the `mmap` ring.
+- **`--cores N` on a live source warns that it runs on one core.**
+  - Was: a live device or `--multi-device` fell back to the single-threaded path without a word.
+  - Effect: the output is complete; only the parallelism is missing.
+- **`architecture.md` no longer says active responses run in an isolated child.**
+  - Was: they run in a thread.
+  - Docs: [Architecture](docs/architecture.md)
 
 ### Changed
 
 - **The kernel capture buffer defaults to 64 MiB instead of 2 MiB.**
-  - 2 MiB holds a few milliseconds of a busy trunk.
-  - A larger fixed default can fail where a smaller one worked: a constrained
-    host, a locked-down container.
-  - So the open halves down a ladder to a 2 MiB floor.
-  - It reports the size it actually got.
-  - A bigger default must never turn a working capture into a failing one.
-
-- **The per-packet critical section no longer forks, locks or writes.**
-  - `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` each reached
-    `Command::spawn()`.
-  - That is a real `fork`/`exec`: hundreds of microseconds, against a
-    per-packet budget of hundreds of nanoseconds.
-  - It happened while both store write locks were held.
-  - The alert engine's own lock was taken as a third beneath them.
-  - That ordering rule was written down nowhere.
-  - Per-message output went straight at the stdout sink.
-  - That put `write(2)` in there too.
-  - All three are now decided under the guards, where they need the store.
-  - They are performed after the guards drop, where they do not.
-  - Rate-limit budgets, queue-depth caps and child reaping are unchanged.
-  - A decision parked between the two is declared to the rate window.
-  - So `--exec-rate-limit N` still means N.
+  - Effect: when the kernel refuses, the open halves the size down to a 2 MiB floor and reports the size it got.
+  - Docs: [The kernel capture buffer](docs/tuning-capture.md#the-kernel-capture-buffer--b----buffer)
+- **Exec hooks and per-message output no longer run inside the per-packet locks.**
+  - Effect: `--on-dialog-exec`, `--on-quality-exec`, `--alert-exec` and stdout writes run after the store locks drop.
+  - Effect: rate-limit budgets, queue-depth caps and child reaping stay as before; `--exec-rate-limit N` still means N.
 
 ### Security
 
-- **`$SIPNAB_AUDIO_PLUGIN` was `dlopen`ed ahead of the trusted paths.**
-  - An environment variable selected native, unsandboxed code.
-  - That code ran in a process holding TLS key material, bearer tokens and the
-    capture handle.
-  - That included when the process had gained `cap_net_raw` at `execve`.
-  - So it had inherited its environment from an unprivileged invoker.
-  - It is tried last now, and only when all of these hold:
-    - the process gained no privileges at exec,
-    - the file is a regular file owned by root or the invoker,
-    - the file is not group- or world-writable,
-    - and it sits in a directory that is not either.
+- **sipnab tries `$SIPNAB_AUDIO_PLUGIN` last, and only from a safe file.**
+  - Was: sipnab loaded it ahead of the trusted paths, even in a process that gained `cap_net_raw` at exec.
+  - Effect: it loads only when the process gained no privileges at exec and the file is root- or invoker-owned.
+  - Limit: the file and its directory must not be group- or world-writable.
 
 ### Added
 
-- **`docs/tuning-capture.md`** — it covers:
-  - how to size the ring,
-  - how to read the drop counters,
-  - how to tell a kernel drop from an interface drop,
-  - and why `any` costs what it costs against named interfaces.
-
-- **netmap in the static musl builds.**
-  - libpcap moves to 1.10.6.
-    - That is the first release that reports netmap in `pcap_lib_version()`.
-    - So its presence can be asserted rather than assumed.
-  - The image build fails if `pcap-netmap.o` is not in the archive.
-
-**Not measured.**
-
-- The throughput changes here are reasoned from syscall counts and libpcap's
-  ring arithmetic.
-- Nobody benchmarked them against a live NIC at line rate.
-- The drop counters added above are the instrument that measurement needs.
+- **A guide to sizing the capture ring and reading drop counters.**
+  - Effect: it tells a kernel drop from an interface drop and says what `any` costs against named interfaces.
+  - Docs: [Tuning capture on a busy server](docs/tuning-capture.md)
+- **The static musl builds include netmap.**
+  - Effect: libpcap moves to 1.10.6, which reports netmap in `pcap_lib_version()`.
+  - Limit: the throughput changes of this release rest on syscall counts; nobody measured them at line rate.
 
 ## [0.5.75] - 2026-08-03
 
 ### Added
 
-- **A frame read from a capture can be named, and the name can be followed
-  back to the bytes.**
-  - sipnab tells you things like these:
-    - a call failed because the far end never answered,
-    - a stream lost 4% of its packets,
-    - a message violates RFC 3261.
-  - Each is drawn from specific bytes in a specific capture.
-  - Until now, none of them said which bytes.
-  - That is fine while the reader is the person holding the capture.
-  - It stops being fine the moment the conclusion travels into a ticket, a
-    mail to a carrier, or an agent's context.
-  - There it becomes an assertion with nothing behind it.
-  - The problem was never that sipnab is wrong. It is that sipnab could not be
-    checked.
-
-  - Every frame read from a file now carries a pointer, rendered
-    `<source>#<ordinal>`.
-  - `capture::resolve` follows one back to the frame.
-  - The ordinal counts within ONE file, rather than across the run.
-  - So the same frame keeps its name however the run was invoked: read alone,
-    as a directory, or as the second of a glob.
-  - A run-global counter would have been simpler and useless.
-  - Two runs could then never be compared.
-
-  - Following a pointer has four outcomes, and never blurs them:
-    - The frame is there and its digest matches.
-    - The frame is there and no digest was recorded to check.
-    - The frame is there and the digest DIFFERS.
-    - The frame is not there at all.
-  - The third refuses rather than returning bytes.
-  - A pointer that resolves to the wrong frame is worse than no pointer.
-    - It manufactures confidence.
-    - Naming the wrong input file in an exported pcapng did exactly that.
-  - A reader cannot otherwise detect "the capture was rotated since this
-    pointer was made".
-  - `Unverified` stays a distinct answer from `Verified` for the same reason.
-    - "nobody checked these bytes" and "these are the bytes the finding was
-      about" are different statements.
-
-  - Digesting every frame costs nothing measurable: 0.41s against a 0.42s
-    baseline over a 100 MB capture.
-  - It uses FNV-1a rather than `DefaultHasher`.
-    - Its output is explicitly unstable across Rust releases.
-    - It would silently stop verifying valid frames after a toolchain upgrade.
-
-  - Nothing emits these pointers yet.
-  - `docs/design/packet-provenance.md` sets out the remaining stages.
-
-- **Three more conformance rules: the dialog target, and reliable
-  provisionals.**
-  - A 2xx answer to `INVITE` with no `Contact` ([RFC 3261 section 12.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.1.1)).
-    - It creates a dialog with no remote target.
-    - So the call answers, and then cannot be acknowledged or hung up cleanly.
-  - A provisional demanding `100rel` with no `RSeq` ([RFC 3262 section 3](https://www.rfc-editor.org/rfc/rfc3262.html#section-3)).
-    - It asks its receiver to acknowledge a response it cannot name.
-  - A reliable provisional the dialog never acknowledged with a `PRACK`
-    ([RFC 3262 section 4](https://www.rfc-editor.org/rfc/rfc3262.html#section-4)).
-    - The caller hears that as ringing that never becomes a call.
-
-  - The `PRACK` rule is the first dialog-scoped rule with a truncation guard.
-  - A capture is a window, not a transcript.
-  - The naive version fires on every dialog whose file stopped between the
-    provisional and the acknowledgment.
-  - It reports only where the capture already proved it saw the rest.
-    - The dialog carries a final response to the `INVITE`.
-    - So an absent `PRACK` is genuinely absent, rather than off the end of the
-      file.
-
-  - The `Contact` rule immediately caught three of this repository's own
-    fixtures.
-  - They claimed to be conformant calls while answering `INVITE` without a
-    `Contact`.
-  - The fixtures were wrong, and are fixed.
-
-  - Corpus evidence does not say the same thing for all three.
-  - The `Contact` rule is well exercised.
-    - There are 1,989 2xx answers to `INVITE`, every one carrying a `Contact`.
-    - So the rule reaches its own code path 1,989 times, and declines each
-      time.
-  - The two RFC 3262 rules are not exercised.
-    - The corpus holds exactly one reliable provisional and one `PRACK`.
-    - The rules page says so, rather than presenting their zero as a
-      measurement.
-
-- **RFC 4028 session timers, four rules.**
-  - The linter knew nothing about session timers.
-  - They are a routine interop breaker.
-  - A call that drops at exactly 30 minutes is almost always a refresher nobody
-    claimed.
-  - All four read one message on its own.
-  - So a message linted alone still settles them.
-  - The rules:
-    - `Session-Expires` below the `Min-SE` carried beside it ([RFC 4028 section 7.1](https://www.rfc-editor.org/rfc/rfc4028.html#section-7.1)).
-      - It contradicts itself inside a single request.
-      - It draws a 422 from any UAS honoring the floor.
-    - `Session-Expires` and `Min-SE` each below the 90-second minimum ([RFC 4028 section 4](https://www.rfc-editor.org/rfc/rfc4028.html#section-4),
-      [section 5](https://www.rfc-editor.org/rfc/rfc4028.html#section-5)).
-    - A 2xx answer to `INVITE` that negotiates a timer without naming a
-      refresher ([RFC 4028 section 9](https://www.rfc-editor.org/rfc/rfc4028.html#section-9)).
-      - There, both ends can end up believing the other refreshes.
-
-  - The [RFC 4028 section 9](https://www.rfc-editor.org/rfc/rfc4028.html#section-9) citation was checked against the table of contents in RFC 4028,
-    rather than recalled.
-  - The check earned itself.
-    - The behavior sections run 7 UAC, 8 Proxy, 9 UAS.
-    - The recollection put UAS at [section 8](https://www.rfc-editor.org/rfc/rfc4028.html#section-8).
-    - That would have sent readers to the proxy's rules about the same header
-      field.
-
-  - All four report zero against the local corpus.
-  - We took that number apart rather than trusting it.
-    - The corpus carries 1,849 messages with `Session-Expires`.
-    - 471 of them are 2xx answers to `INVITE`.
-    - Every one of the 471 names a refresher.
-    - So the rule reaches its own code path 471 times, and declines each time.
-  - Nothing in the corpus sits below the 90-second floor either.
-  - Silence with evidence behind it, rather than a rule that cannot fire.
-
-- **The linter's suppression file exists now, and it cannot hide silently.**
-  - `LintConfig::suppress_list` parsed the file *shape*.
-  - Nothing loaded a file, or exposed a way to name one.
-  - So the `.sipnablint` a CI user needs on day one was a parser with no
-    reader.
-  - That is the same parsed-and-never-consumed shape as two things this cycle
-    already fixed: the RTCP Extended Reports and the Prometheus counters.
-
-  - sipnab now looks for a `.sipnablint` beside the capture.
-  - It climbs toward the project root.
-  - It stops at the nearest ancestor holding a `.git`.
-  - A capture living outside any project adopts nothing from above itself.
-    - Examples: a corpus mount, a shared drop, `/tmp`.
-    - Inheriting a stranger's suppression list would switch off rules nobody
-      here turned off.
-    - The run would come back clean for a reason four directories away.
-  - `lint_dialog` and `validate_message` take a `suppression_file` that
-    overrides the search outright.
-  - If sipnab cannot open a file it names, sipnab refuses it.
-  - It does not quietly lint with every rule on.
-
-  - Every response now carries `suppressions` and `findings_withheld`,
-    **including when every number is zero**.
-    - The first is the file applied, its patterns, and how many findings it
-      silenced.
-
-  - A response with no field and a response with zero are not the same claim.
-    - The first says nothing about whether the run hid findings.
-    - The second says it hid none.
-
-  - The three reasons stay apart: `suppressed`, `below_severity`, `capped`.
-  - They send an operator to three different places.
-  - Making the suppressed count exact meant `FindingSink::wants` had to stop
-    short-circuiting on suppression.
-    - Skipping the rule saved the work.
-    - It also destroyed the only thing that could count its findings.
-    - So a suppressed rule now runs, and the sink drops and counts the result.
-  - `capped` remains a lower bound, and says so.
-    - A rule may stop once it hits the cap.
-    - Nothing can count what it never raises.
-
-- **The conformance linter is reachable from an agent.**
-  - 0.5.74 shipped the linter as a library module, with 83 unit tests and
-    corpus-measured hit rates.
-  - It registered no MCP tool for it.
-  - The capability existed and nothing could call it.
-  - That is the same shape as two earlier defects:
-    - the RTCP Extended Reports that were parsed and dropped,
-    - and the Prometheus metrics that were declared and never incremented.
-  - Three tools close it:
-
-  - `lint_dialog` runs the whole catalog against one call, media included.
-    - Its description gives the model the declaration-versus-observation rules
-      first.
-    - Those are the ones no other tool can run:
-      - SDP declaring PCMU on payload type 0 while the wire carries payload
-        type 8,
-      - RTP arriving on a port no `m=` line advertised,
-      - `sendrecv` negotiated with media flowing one way.
-  - `validate_message` checks one message by index.
-  - `explain_rule` turns an identifier back into its catalog entry, with a link
-    to the cited section.
-    - The identifier can come from a finding, a CI log or a suppression file.
-
-  - Findings cross the wire exactly as the library shapes them.
-  - `rfc` and `section` are separate typed fields, rather than folded into the
-    explanation.
-  - That is the whole point of the shape.
-  - An agent quotes [RFC 3264 section 6.1](https://www.rfc-editor.org/rfc/rfc3264.html#section-6.1)
-    out of the data, instead of inventing a section number that reads
-    plausibly.
-
-  - `rulesets` narrows a run in one of two ways:
-    - by catalog name (`all`, `must`, `rfc`, `interop`, `observation`,
-      `syntax`),
-    - or by the RFC a rule cites (`rfc3261`, `rfc3264`, `rfc4566`, `rfc3551`,
-      `rfc5761`).
-  - Only RFCs the catalog really cites parse.
-    - `rfc3621` is one transposition from `rfc3261`.
-    - Accepting it would have selected nothing.
-    - It would have returned an empty finding list that reads as a clean call.
-
-  - Every response names the rules the run could not evaluate, grouped by
-    reason.
-  - A rule that found nothing and a rule that never ran leave identical finding
-    lists behind.
-  - Only that field separates them.
-  - `OBS-5761-5.1.1-RTCP-MUX-UNANSWERED` is named there on every call:
-    - The stream store folds an RTCP report into the stream it describes.
-    - It keeps no record of the endpoint pair the report arrived on.
-    - That is exactly what [RFC 5761](https://www.rfc-editor.org/rfc/rfc5761.html) section
-      5.1.1 asks about.
-    - So no MCP tool can raise it yet.
-
-  - Measured over the local corpus:
-    - 24,062 dialogs across 60 captures,
-    - every one linted and message-checked through the MCP surface,
-    - with zero tool errors.
+- **Three conformance rules for the dialog target and reliable provisionals.**
+  - Effect: a 2xx answer to `INVITE` without `Contact` fires ([RFC 3261 section 12.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.1.1)).
+  - Effect: a provisional demanding `100rel` without `RSeq` fires ([RFC 3262 section 3](https://www.rfc-editor.org/rfc/rfc3262.html#section-3)).
+  - Effect: a reliable provisional never acknowledged with `PRACK` fires ([RFC 3262 section 4](https://www.rfc-editor.org/rfc/rfc3262.html#section-4)), only when the dialog holds a final response.
+  - Docs: [SIP conformance rules](docs/sip-lint-rules.md)
+- **Four RFC 4028 session-timer rules.**
+  - Effect: `Session-Expires` below the `Min-SE` beside it fires ([RFC 4028 section 7.1](https://www.rfc-editor.org/rfc/rfc4028.html#section-7.1)).
+  - Effect: `Session-Expires` or `Min-SE` below 90 seconds fires ([RFC 4028 section 4](https://www.rfc-editor.org/rfc/rfc4028.html#section-4), [section 5](https://www.rfc-editor.org/rfc/rfc4028.html#section-5)).
+  - Effect: a 2xx to `INVITE` that negotiates a timer without naming a refresher fires ([RFC 4028 section 9](https://www.rfc-editor.org/rfc/rfc4028.html#section-9)).
+  - Limit: each rule reads one message on its own; all four report zero on the local corpus.
+- **The linter reads a `.sipnablint` suppression file.**
+  - Effect: sipnab looks beside the capture and climbs toward the nearest ancestor holding `.git`; outside a project it adopts nothing.
+  - Effect: `lint_dialog` and `validate_message` take `suppression_file`, which overrides the search; sipnab refuses a file it cannot open.
+  - Effect: every response carries `suppressions` and `findings_withheld`, even when zero, split into `suppressed`, `below_severity` and `capped`.
+  - Limit: `capped` is a lower bound.
+- **Three MCP tools run the conformance linter.**
+  - Effect: `lint_dialog` lints one call, media included; `validate_message` checks one message by index.
+  - Effect: `explain_rule` explains a rule id; findings carry `rfc` and `section` fields, such as [RFC 3264 section 6.1](https://www.rfc-editor.org/rfc/rfc3264.html#section-6.1).
+  - Effect: `rulesets` selects by catalog name (`all`, `must`, `rfc`, `interop`, `observation`, `syntax`) or cited RFC, such as `rfc3261`.
+  - Limit: each response lists rules it could not evaluate; `OBS-5761-5.1.1-RTCP-MUX-UNANSWERED` ([RFC 5761](https://www.rfc-editor.org/rfc/rfc5761.html)) is always among them.
+  - Docs: [SIP conformance rules](docs/sip-lint-rules.md)
 
 ### Changed
 
-- **The homepage advertises the binary size the artifact actually is.**
-  - The v0.5.74 release build tripped its own honesty gate.
-  - The musl binary is 10,926,024 bytes against a 10 MB ceiling.
-  - So the claim moves to 12 MB, rather than the number being hidden.
-  - The change covers:
-    - the homepage,
-    - the architecture tile,
-    - `install.md`,
-    - the build page,
-    - and the WASM plugin design note.
-
-- **`docs/sip-lint-rules.md` is on the website.**
-  - It was registered in the wiki generator and not the site one.
-  - So a reader following the rule catalog out of the MCP tool reference left
-    the site for a GitHub blob URL.
+- **The homepage states the binary size as at most 12 MB.**
+  - Was: it said 10 MB; the v0.5.74 musl binary is 10,926,024 bytes.
+  - Effect: the homepage, `install.md` and the build page say 12 MB.
+- **The SIP conformance rules page is on the website.**
+  - Was: a link from the MCP tool reference left the site for a GitHub page.
+  - Docs: [SIP conformance rules](docs/sip-lint-rules.md)
 
 ### Fixed
 
-- **The documented `problems` alias no longer names a field `--filter`
-  refuses.**
-  - `rtp.orphaned` was withdrawn as a DSL field.
-    - It asked whether a stream *belonging to this dialog* was orphaned. That
-      is a contradiction.
-    - So it matched nothing anywhere, while `NOT rtp.orphaned` matched
-      everything.
-  - But `docs/examples.md` and the site cookbook both still spelled it out
-    inside the `problems` alias.
-  - So the published documentation promised a broader sweep than
-    `--filter problems` performs.
-  - It named a field that exits 2.
-  - Anyone building on the quoted expression got an error listing fields that
-    do not include what they had just copied.
-  - A gate now compares the quoted expansion in both documents against
-    `expand_alias` itself.
-
-- **A pcapng frame names the capture file it actually came from.**
-  - Consider reading a set — `-I a.pcap -I b.pcap`, a directory, a glob — and
-    writing `--pcapng`.
-  - That recorded a SINGLE Interface Description Block, named after the FIRST
-    input.
-  - Every Enhanced Packet Block pointed at it.
-  - So frames read out of the second file claimed, in the exported file's own
-    metadata, to come from the first.
-  - Nothing looked wrong:
-    - the file opens,
-    - the frame count is right,
-    - and a reader has no reason to doubt it.
-  - That is worse than recording no source at all, because an exported pcapng
-    is evidence.
-  - Each input now gets its own IDB.
-  - Each frame references the one it came from.
-  - This holds for repeated `-I`, a directory and a glob alike.
-
-- **ICMP media findings reach the machine-readable surfaces.**
-  - A finding could be recorded, attributed and printed on stderr.
-  - Meanwhile `--report`, `--json-dialogs`, the REST dialog document and MCP
-    all saw nothing.
-  - That is evidence that reaches no consumer.
-  - It is the same shape as the RTCP Extended Reports and the Prometheus
-    counters this cycle already fixed.
-  - On the reference corpus, the structured surfaces carried none of the
-    findings stderr carried.
-  - Each finding now travels with its attribution tier as a stable token.
-    - A flow-level guess and an exact five-tuple match are not the same claim.
-    - No surface may emit one without saying which it is.
-  - A media flow is not a dialog. So the section is capture-wide.
-    - A large share of these errors name no call at all.
-    - Hanging them off dialogs would have hidden exactly those.
-
-- **A hook that fails says so.**
-  - `--on-dialog` and `--on-quality` are an automated-response path.
-  - An operator wires one to a firewall command.
-  - Seeing nothing in the log, they conclude the ban landed.
-  - The reaper matched the child's exit status with a wildcard and discarded
-    it.
-  - So a command that exited 7 and one that exited 0 produced byte-identical
-    output: silence.
-  - Silence meaning "it worked" and silence meaning "it never worked" are the
-    two answers an operator must never have to tell apart.
-  - sipnab now reports exit status.
-  - It also reports counts of:
-    - what settled,
-    - what never finished,
-    - and what the rate limiter suppressed.
-
-- **`--cores N` compacts and flags orphans, like the single-threaded path.**
-  - The receive loop sweeps every five seconds of capture time.
-  - The parallel path never swept at all.
-  - So the two modes answered differently on the same input.
-  - On one reference set, `--cores 4` reported no orphaned streams, where
-    single-threaded reported 613.
-  - A `final_sweep` now runs exactly once, after the merge, against the merged
-    capture clock.
-  - Per-worker sweeping would measure each fragment against its own clock.
-  - Order matters and is pinned: orphan marking before compaction.
-    - Compaction sheds the messages orphan detection reads.
-
-- **The pre-commit hook names what failed.**
-  - Clippy and the test run both printed `FAIL` and a "run it yourself" line.
-  - So whoever hit it paid for a second full run of the same suite, just to
-    learn the name of the test.
-  - Until that run finished, they could not tell whether the break was theirs
-    or already on HEAD.
-  - Every failure path now:
-    - prints the part of the capture that names the problem,
-    - writes the whole capture beside it,
-    - and stays bounded.
-  - Readers read a wall of text on every commit as carefully as they read no
-    text.
-
-- **A generated docs page can no longer ship unreachable.**
-  - Registering the rules page produced a published page that no nav pointed
-    at.
-  - It was reachable only by a URL nobody had.
-  - The gate that existed covered `docs/internals/` only.
-  - The first attempt to widen it read the header dropdown alone.
-    - That passed while the page was missing from the sidebar.
-    - Every reader inside the docs actually uses the sidebar.
-  - `every_site_operator_page_is_in_every_docs_nav` now reads the generator's
-    own page registry.
-  - It requires an entry in all three navs:
-    - the dropdown in `base.html`,
-    - and the `nav_group` lists in `page.html` and `section.html`.
+- **The documented `problems` alias no longer names a field `--filter` refuses.**
+  - Was: `docs/examples.md` and the site cookbook still listed the withdrawn `rtp.orphaned`, which exits 2.
+  - Effect: both pages quote the expansion `--filter problems` performs.
+- **A pcapng frame names the capture file it came from.**
+  - Was: a `--pcapng` export of several inputs had one interface block, named after the first file.
+  - Effect: each input gets its own interface block, for repeated `-I`, a directory and a glob alike.
+- **ICMP media findings reach the machine-readable outputs.**
+  - Was: they printed on stderr only; `--report`, `--json-dialogs`, the REST dialog document and MCP saw none.
+  - Effect: each finding carries its attribution tier, in a capture-wide section rather than under a dialog.
+- **A failing `--on-dialog` or `--on-quality` hook says so.**
+  - Was: a command that exited 7 and one that exited 0 printed the same nothing.
+  - Effect: sipnab reports exit status and counts what settled, what never finished and what the rate limiter suppressed.
+- **`--cores N` flags orphaned streams like the single-threaded path.**
+  - Was: on one reference set, `--cores 4` reported no orphaned streams where single-threaded reported 613.
+  - Effect: one sweep runs after the merge, against the merged capture clock.
 
 ## [0.5.74] - 2026-08-02
 
 ### Added
 
-- **An agent can open a different capture, and every answer says which capture
-  it came from.**
-  - The `open_capture` MCP tool loads another file from `--mcp-file-root`.
-  - It replaces the dialogs and streams the server holds.
-  - It needs `--mcp-allow-open-capture`, off by default.
-  - The tool is registered either way.
-  - So a refusal names the flag, rather than the tool going missing.
-
-  - Two things had to exist first.
-  - Both are reusable, rather than particular to this tool:
-    - `capture_status`, `stats` and every paged whole-store response now carry
-      a `capture_identity`.
-      - It is a capture-instance id plus the dialog and stream generation
-        counters.
-      - Those counters were bumped on every mutation and exposed nowhere.
-      - A poller can finally tell "the capture grew" from "this is a different
-        capture, throw away your cursor".
-    - The read runs on its own thread, rather than inside the handler.
-      - The REST API and MCP share one runtime thread.
-      - So a multi-gigabyte pcap read in a tool handler stopped every other
-        client for its duration.
-      - `capture_status.load` reports the packet count while it runs.
-
-  - The tool refuses a live source outright.
-    - A live capture's writer never finishes.
-    - A second writer would race it for the life of the process.
-  - It also refuses in two other cases:
-    - while the current source is still filling the stores,
-    - or while another load is running.
-  - `server_capabilities` gained a `runtime` object.
-  - It reports `--mcp-file-root`, `--mcp-allow-shutdown` and
-    `--mcp-allow-open-capture`.
-  - So an agent can check what a server permits, instead of discovering it by
-    being refused.
-
-- **A SIP conformance linter, led by the class only sipnab can check.**
-  - Every other linter compares text against a grammar.
-  - sipnab holds the media in the same process.
-  - So it checks what the SDP *declared* against what the wire actually
-    *carried*:
-    - a payload type negotiated but not sent,
-    - a media port advertised but not used,
-    - `sendrecv` agreed and media flowing one way.
-  - Across the local corpus, those fire 15, 43 and 1 time.
-  - The RFC rules follow:
-    - mandatory headers,
-    - Content-Length disagreeing with the body,
-    - the `z9hG4bK` cookie that identifies a pre-3261 stack on sight,
-    - `To`-tag in an initial request,
-    - ACK CSeq mismatch,
-    - and the RFC 3264 answer rules.
-
-  - Every finding carries its RFC section as a field, rather than as prose
-    inside a string.
-  - That is what lets an agent cite [RFC 3261 section 20.10](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.10) instead of
-    inventing a plausible-looking one.
-  - Rule ids are stable.
-  - So a finding is suppressible in CI, and citable in a carrier ticket.
-  - Documented in `docs/sip-lint-rules.md`.
-
-- **RTCP Extended Reports are kept, as the far end's claim.**
-  - The parser decoded all 19 VoIP Metrics fields.
-  - The store dropped them.
-  - Across the corpus that is 589 XR packets and 575 VoIP Metrics blocks.
-  - They now land in the same provenance side-table the reception reports use.
-  - Nothing overwrites sipnab's own jitter, loss or MOS with them.
-  - `MosProvenance` gains a third category, `ReportedByEndpoint`.
-    - It is distinct from both a grounded estimate and a placeholder.
-  - The TUI shows them below everything measured.
-  - It deliberately does not color them like a sipnab MOS.
-  - So two numbers cannot read as one.
-
+- **An agent can open another capture, and each answer names its capture.**
+  - Effect: the MCP tool `open_capture` loads a file from `--mcp-file-root`, replacing the dialogs and streams the server holds.
+  - Do: start the server with `--mcp-allow-open-capture`; off by default, a refusal names the flag.
+  - Limit: it refuses a live source, a source still loading and a second concurrent load.
+  - Effect: `capture_status`, `stats` and paged responses carry `capture_identity`; `capture_status.load` reports progress.
+  - Effect: `server_capabilities` gains `runtime`, reporting `--mcp-file-root`, `--mcp-allow-shutdown` and `--mcp-allow-open-capture`.
+- **A SIP conformance linter that checks SDP against the media on the wire.**
+  - Effect: it flags a payload type negotiated but not sent, a port advertised but unused, and one-way `sendrecv` media.
+  - Effect: RFC rules cover mandatory headers, Content-Length, the `z9hG4bK` cookie, an initial `To`-tag, ACK CSeq and RFC 3264 answers.
+  - Effect: each finding carries a stable rule id and its RFC section as a field, such as [RFC 3261 section 20.10](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.10).
+  - Docs: [SIP conformance rules](docs/sip-lint-rules.md)
+- **sipnab keeps RTCP Extended Reports as the far end's claim.**
+  - Effect: VoIP Metrics blocks appear in the TUI below everything sipnab measured, not colored like a sipnab MOS.
+  - Limit: they never overwrite sipnab's own jitter, loss or MOS.
 - **ICMP errors that quote media are visible.**
-  - 3,262 quoting a SIP request were read.
-  - 514 quoting anything else were parsed and dropped.
-  - Attribution is tiered, and the tier is reported.
-  - An exact 5-tuple match and a no-match guess are not equally strong claims.
-
-- **A gate that every CLI flag reaches something that reads it.**
-  - This project kept rediscovering flags that parse, validate, document
-    themselves and do nothing.
-  - The gate sweeps all 151.
+  - Was: sipnab parsed and dropped ICMP errors quoting anything other than a SIP request.
+  - Effect: each finding reports the tier of its attribution, from an exact 5-tuple match down to a guess.
 
 ### Changed
 
-- **The MCP surface is described as it is, not as "read-only".**
-  - That stopped being true when file export and shutdown landed.
-  - The invariant that does hold is narrower: no tool alters the analysis an
-    operator is reading.
-  - Ending a session is visible.
-  - Rewriting the evidence underneath someone mid-incident would not be.
-  - The surface is 25 tools.
-
-- **`--rtp-interval` says it is accepted and ignored.**
-  - Periodic RTP statistics reporting is not built.
-  - The flag stays, so an existing invocation keeps working.
-  - sipnab warns when a value is passed.
-  - The documentation taught "stats every 5 seconds" as a worked example.
-
-- **`-t` describes what it does.**
-  - It decodes DTMF and logs each digit.
-  - Both documented examples showed it in modes that hide the log.
+- **The docs call the MCP surface 25 tools, no longer read-only.**
+  - Effect: the docs state the invariant that holds: no tool alters the analysis an operator is reading.
+- **`--rtp-interval` warns that sipnab accepts and ignores it.**
+  - Effect: periodic RTP statistics are not built; an existing invocation keeps working.
+- **The `-t` help says it decodes DTMF and logs each digit.**
+  - Was: both documented examples showed it in modes that hide the log.
 
 ### Fixed
 
-- **`export_audio` could never succeed.**
-  - RTP payload retention was off for every MCP run.
-  - So the tool decoded an always-empty buffer, for every call, in every
-    capture, in every build.
-  - Retention now follows whether the run can read it back.
-  - sipnab states the memory bound at startup.
-
-- **A mixed-link-type export mislabelled every frame.**
-  - Consider exporting an Ethernet capture with a Linux SLL2 capture.
-  - It exited 0 and wrote 235,769 frames that `capinfos` called Ethernet.
-  - tshark found 7 SIP frames in them, against the source's 2,598.
-  - Plain pcap now refuses, and names both link types.
-  - pcapng represents it faithfully, and recovers all 2,605.
-
-- **`--alert-exec` had no rate limit.**
-  - A detector naming 180 peers spawned against all 180.
-  - On a real capture, the fix took 231 spawns to 24, with every alert still
-    firing.
-  - All of the suppression came from the per-source cap, and none from the
-    global one.
-  - So a global-only limit would have changed nothing.
-
-- **`--hep-send` says what a capture file forwards**, before it opens the
-  file.
-  - The export is byte-identical either way.
-
-- **`-I` resolution says what it left out.**
-  - Against a real corpus, sipnab read 15 files.
-  - It said nothing about 122 more in three subdirectories.
-  - Its line was identical to the one a complete read produces.
-
-- **The dialog store reports what it shed.**
-  - Three loss counters existed, and none had a consumer.
-  - On the corpus, 402 messages were evicted.
-  - Meanwhile the summary reported 103,234 and said nothing.
-
+- **The MCP tool `export_audio` returns audio.**
+  - Was: RTP payload retention was off for every MCP run, so the tool always decoded an empty buffer.
+  - Effect: retention follows whether the run can read it back; sipnab states the memory bound at startup.
+- **An export of captures with mixed link types no longer mislabels frames.**
+  - Was: Ethernet plus Linux SLL2 exited 0 and wrote every frame as Ethernet.
+  - Effect: plain pcap refuses and names both link types; pcapng keeps each frame's own type.
+- **`--alert-exec` is rate limited.**
+  - Was: a detector naming 180 peers spawned a command for all 180.
+  - Effect: `--exec-rate-limit` applies to it, including the per-source cap.
+- **`--hep-send` says what a capture file forwards, before it opens the file.**
+  - Effect: the export is byte-identical either way.
+- **`-I` says which files it left out.**
+  - Was: it read 15 files of a corpus and said nothing about 122 more in three subdirectories.
+- **The dialog store reports the messages it evicted.**
+  - Was: the summary said nothing about evicted messages.
 - **The Prometheus metrics move.**
-  - They were declared, rendered, and never incremented.
-  - Two reported a hard 0.
-
+  - Was: no code incremented them; two reported a constant 0.
 - **The MCP handshake names sipnab.**
-  - Every client was told it had connected to "rmcp" and the rmcp crate
-    version.
-
-- **`capture_status` reads `source_exhausted` after `done`, not before.**
-  - One answer could carry a finished load beside a stale flag.
-  - So a poller that stopped on `done` waited for an update that never came.
-
-- **`--exec-rate-limit` reaches `--alert-exec`**
-  - The HEP destination is minted at the call site, rather than inside the
-    constructor.
+  - Was: every client heard it had connected to "rmcp" and the rmcp crate version.
+- **`capture_status` no longer pairs a finished load with a stale `source_exhausted`.**
+  - Was: a poller that stopped on `done` could wait for an update that never came.
 
 ## [0.5.73] - 2026-08-02
 
 ### Added
-- **ICMP errors quoting a SIP request are now evidence, not invisible.**
-  - Consider a router answering "host unreachable" for an INVITE.
-  - That is the most diagnostic packet a capture can hold.
-  - It is a categorical statement that the far end is not there.
-  - sipnab never looked inside ICMP at all.
-  - Five corpus captures each lost about 26% of their SIP to it.
-  - The deficits matched their ICMP counts exactly.
 
-  - ICMPv4 ([RFC 792](https://www.rfc-editor.org/rfc/rfc792.html)) and ICMPv6 ([RFC 4443](https://www.rfc-editor.org/rfc/rfc4443.html)) errors are parsed.
-  - The quoted datagram is read as a *prefix* rather than a message.
-  - The evidence is filed against the dialog by `Call-ID`.
-  - It surfaces as the `icmp_unreachable` finding in `--json-dialogs`,
-    `--report`, the REST API and MCP.
-  - It also surfaces as a capture-wide line in the batch summary.
+- **ICMP errors quoting a SIP request become evidence on the dialog.**
+  - Effect: ICMPv4 ([RFC 792](https://www.rfc-editor.org/rfc/rfc792.html)) and ICMPv6 ([RFC 4443](https://www.rfc-editor.org/rfc/rfc4443.html)) errors file against the dialog by `Call-ID`.
+  - Effect: the `icmp_unreachable` finding appears in `--json-dialogs`, `--report`, the REST API, MCP and the batch summary.
+  - Effect: `unreachable_endpoint` and `reported_by` stay apart, since the reporter is usually a router in the path.
+  - Limit: `errors` is exact while `samples` has a cap; a quote never counts as a SIP message.
 
-  - On one capture:
-    - **97 dialogs gained a stated cause where none had one**
-    - The SIP message total is unchanged at 1902.
-    - A quote is evidence about a message, never a message.
-  - The quote is truncated by design.
-  - So a partial request is never counted as a complete one.
-  - `unreachable_endpoint` and `reported_by` are kept distinct.
-    - The reporter is usually a router in the path.
-    - Blaming it sends an engineer to the wrong device.
-  - `errors` is exact, while `samples` is capped.
-    - 720 of 3,232 real errors fell past the sample cap.
-    - So counting samples would have reported "8 times" for a peer that failed
-      thirty.
+### Changed
+
+- **The docs say `rtp.*` fields read `0` for a dialog with no media.**
+  - Effect: the low-MOS recipe adds `AND rtp.packets > 0`, since `rtp.mos < 3.5` alone selects signaling-only dialogs.
+- **`--fail2ban` emits only detections, and says so when it has none.**
+  - Was: it wrote a line for every SIP request, naming the carrier's SBCs, the PBX and customer phones.
+  - Effect: detections still reach the same sink; `--fail2ban` alone produces nothing and says so.
 
 ### Fixed
-- **Scanner detection flagged the carrier's own PBX and customer phones.**
-  - The behavioral rules stood on a request rate.
-  - Volume does not separate reconnaissance from operation.
-  - A trunk sends OPTIONS keepalives by design.
-  - On an ordinary 11-second carrier capture, the busiest "scanner" was an
-    Asterisk PBX with 2,713 keepalives.
 
-  - Both rules now require an **outcome the capture already holds**:
-    - five or more refusals matched to a probe transaction by top-`Via`
-      branch,
-    - or five or more probes still unanswered after RFC 3261's T1.
-  - Auth challenges and ordinary call outcomes are not refusals.
-  - `5xx` blames the server.
-  - A peer that completed a registration or a call needs four times either
-    number.
-
-  - Across ten captures of one trunk:
-    - **25,738 scanner alerts became 21**
-    - All are from User-Agent matches.
-    - No behavioral source remains at all.
-  - Corpus-wide, six behavioral sources remain.
-  - An outcome in the packets supports every one.
-
-  - **What it misses is documented rather than tuned away**
-    - A sweep the box answers `200` is invisible to the behavioral rules.
-    - That is what the corpus's own real scanner traffic is.
-    - Only User-Agent matching catches it.
-
-- **Three fraud detectors had the same error as the scanner.**
-  - `VolumeSpike`:
-    - started from a *guessed* baseline of 1.0,
-    - truncated it to an integer,
-    - and froze it on the first alert.
-    - So any source's sixth call in a minute was "5× its baseline",
-      permanently.
-  - `Wangiri` counted `Failed` and `Redirected` dialogs as short calls.
-    - A `404` returns in milliseconds.
-    - So three wrong numbers to one prefix were call-back fraud.
-  - `SequentialScanning` ran over every call.
-    - So a contiguous DID block tripped it.
-  - **405 fraud alerts became zero** on the same ten captures.
-
-- **`no_media` and `nat_mismatch` could never be true.**
-  - Both need the negotiated SDP.
-  - Every production caller passed `None`: CLI, MCP, REST and the filter DSL.
-  - `--nat-issues` matched nothing on any capture.
-  - So an operator checking for NAT problems got a clean result and stopped
-    looking.
-
-  - `diagnose_media` now takes a `MediaContext` rather than an `Option`.
-  - So a caller can no longer ask for the diagnosis while withholding what it
-    needs.
-  - The context makes each choice explicit.
-  - Advertised addresses are the **union of every exchange**.
-    - RTP spans the whole call.
-    - Reading only the newest offer reports every hold and re-INVITE as a NAT
-      fault.
-
-  - The NAT rule had to be rewritten, not merely wired.
-    - Comparing a stream source against one `c=` line would have flagged one
-      direction of **every** healthy two-way call.
-  - It is now set membership: a source no SDP in the dialog named.
-  - It compares addresses only, never ports.
-    - NAT and RTP proxies rewrite ports on healthy calls.
-  - Verified against `tshark`.
-  - That included a negative control on the exact call the naive rule would
-    have falsely flagged.
-
-- **`rtp.orphaned` is now a parse error rather than a silent falsehood.**
-  - It asked whether a stream belonging to a dialog belongs to no dialog.
-  - The two halves exclude each other by construction.
-  - It matched nothing on any capture, while `NOT rtp.orphaned` matched
-    everything.
-  - The `problems` alias carried it as a dead term.
-  - Orphaned media is real.
-  - It is still reachable through `--report` and the REST API.
-  - Both of those model streams rather than dialogs.
-
-- **`--filter` was ignored by every CLI output path, silently, exit 0.**
-  - The expression compiled.
-  - Then `--report` and `--json-dialogs` rendered the whole store anyway.
-  - The filter was only ever consulted per-packet, in the streaming path.
-  - `--cores N` never received it at all.
-  - On a 2311-dialog capture, **every valid expression returned all 2311
-    rows**
-  - An operator narrowing to failed calls got the entire capture back, and no
-    indication.
-
-  - Now:
-    - `state == 'Failed'` selects 10,
-    - `state == 'Completed'` selects 1712,
-    - and `--cores 4` agrees with the single-threaded path.
-  - `--call-report <ID>` is deliberately not narrowed.
-    - A lookup by name is not a listing.
-
-- **The alias flags expanded to different expressions than the documentation
-  specified.**
-  - `--short-calls` was `duration < 10.0` with no state gate.
-    - The documented form is `duration < 5.0 AND state == 'Completed'`.
-    - It selected **2310 of 2311 dialogs**.
-  - `--slow-setup` tested `setup_time`, where the alias says `pdd`.
-  - `--problems` used a 2-term expression, against a documented 13-term one.
-    - Neither was a superset of the other.
-  - The flags now route through the same expansion the documentation
-    describes.
-
-### Documented
-- **`rtp.*` fields read `0` for a dialog with no media, not "unknown"**
-  - A scored stream never goes below `1.0`.
-  - So on a signaling-heavy capture, `rtp.mos < 3.5` selects 2292 of 2311
-    dialogs: nearly everything.
-  - `AND rtp.packets > 0` selects 2.
-  - The documented low-MOS recipe now carries that guard.
-- **`no_media`, `nat_mismatch` and `rtp.orphaned` can never be true.**
-  - Not "absent from your capture". They are structurally unsatisfiable.
-  - The first two only become true when the media diagnosis receives the
-    negotiated SDP.
-  - Every caller passes none: CLI, MCP, REST, and the DSL itself.
-  - `rtp.orphaned` asks whether a stream belonging to the dialog belongs to no
-    dialog.
-  - Documented where the fields are defined, with the working alternatives.
-- **`--fail2ban` emitted a line for every SIP request, with no detector in the
-  path at all.**
-  - The flag exists to hand detections to a tool whose entire job is to ban
-    what it is given.
-  - It was handing over the trunk.
-  - On an ordinary 11-second carrier capture:
-    - **4611 lines naming 180 distinct peers**
-    - They were the carrier's SBCs, the PBX and the customer phones.
-  - A golden test pinned it that way.
-    - It expected a `scanner_detected` line for a normal two-party call's
-      INVITE, ACK and BYE.
-
-  - Per-message emission is gone from both the plain and `--group-by` paths.
-  - Detections still reach the same sink from the detector paths.
-  - With a detector armed, the same capture now yields 2397 lines from 14
-    sources, instead of 7153 from 180.
-
-  - `--fail2ban` alone now produces nothing, and says so.
-  - An empty jail log reads as "nothing attacked me".
-  - That is the most dangerous way for a security tool to be silent.
-
-- **Scanner and fraud detection measured their windows in wall-clock time**
-  - So a capture replayed from disk had no window at all.
-  - Nothing ever expired, and every counter was a lifetime total.
-  - Same defect class as the `SweepClock` fix in 0.5.72.
-  - A source reported as "6 calls in 60s" had a true busiest minute of **4**.
-  - Packet timestamps now drive the windows.
-  - On one capture:
-    - scanner sources fall from 17 to 14,
-    - and detections unsupported by packet time fall from 2 to 0.
-
-- **Wangiri fraud detection counted every call as a short call.**
-  - It read the duration at the INVITE.
-  - The dialog had just been created from that very message.
-  - So every call measured 0 seconds.
-  - The per-prefix tally then walked *every* call in the window, rather than
-    the short ones.
-  - So the prefix it named could be one where nothing short ever happened.
-  - The one alert on the sample set claimed 3 short calls to one prefix in
-    60s.
-    - It came from a source that sent 3 INVITEs and got **no response at all**.
-    - No call ended, and none was short.
-  - Duration is now measured when a dialog reaches a terminal state.
-  - It is keyed by Call-ID, so a `200 OK` to a `BYE` cannot count it twice.
-
-- **The 60-second volume window was 61 seconds**
-  - The cause was `<=` on a truncated `as_secs()`.
-  - Fixed to a strict comparison.
-  - Reported separately from the over-count above, which had a different
-    cause.
-
-- **`--kill-scanner` could wedge the entire MCP surface permanently.**
-  - The worker published outcomes with a *blocking* send onto a 256-slot
-    channel.
-  - Nothing in production ever drained that channel.
-  - So it stalled on outcome 257 and stopped draining requests.
-  - The request queue filled behind it.
-  - `send_kill` then blocked forever.
-    - It did so on the capture thread.
-    - It held the dialog and stream write locks at the time.
-    - Every MCP tool needs those locks to read.
-  - Reachable in seconds on a live interface.
-    - One sample capture produces 7153 detections.
-
-  - Neither direction can make a thread wait now.
-  - Outcomes are booked in a tally before being offered.
-  - So a dropped stream event is never a dropped outcome.
-  - sipnab logs the totals at shutdown.
-
-- **SIP requests with an extension method were dropped from every output.**
-  - 11,623 messages across the sample corpus.
-  - The parser matched a 14-name list.
-  - [RFC 3261 section 7.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.1) makes the ` SIP/2.0` token the discriminator, not the
-    method.
-  - One capture had 1,215 dialogs holding only a `200 OK` whose request had
-    been deleted.
-
-- **`--portrange` discarded a third of the SIP and reported the remainder as
-  complete**
-  - 31.2% of messages, 37.7% of dialogs on one capture.
-  - We rejected widening the default.
-    - It trades a silent 32% loss for a silent 15% one, and merely looks fixed.
-    - The traffic spans 1,198 distinct service ports.
-  - Out-of-range SIP is now counted per service port.
-  - It is reported beside the totals it reduced, so the numbers reconcile.
-  - Live capture cannot report this.
-    - `--portrange` becomes the BPF filter.
-    - So the kernel drops the traffic first.
+- **Scanner detection no longer flags a carrier's PBX and customer phones.**
+  - Was: the behavioral rules stood on request rate, so a PBX sending OPTIONS keepalives was the busiest scanner.
+  - Effect: they need five refusals matched by top-`Via` branch, or five probes unanswered after RFC 3261's T1.
+  - Effect: a peer that completed a registration or a call needs four times either number.
+  - Limit: a sweep the box answers with `200` is invisible to the behavioral rules; only User-Agent matching catches it.
+- **The `VolumeSpike`, `Wangiri` and `SequentialScanning` fraud detectors no longer fire on normal traffic.**
+  - Was: a guessed, frozen baseline, fast `404` failures counted as short calls, and contiguous DID blocks raised alerts.
+  - Effect: on the same ten trunk captures, 405 fraud alerts became zero.
+- **Wangiri detection measures call duration when the call ends.**
+  - Was: it read the duration at the INVITE, so every call was 0 seconds long.
+  - Effect: the duration counts once per Call-ID, so a `200 OK` to a `BYE` cannot count it twice.
+- **Scanner and fraud windows follow packet time, and the volume window is 60 seconds.**
+  - Was: they used wall-clock time, so a capture replayed from disk had no window; the window was 61 seconds.
+- **`no_media`, `nat_mismatch` and `--nat-issues` can match.**
+  - Was: no caller passed the negotiated SDP, so they never matched.
+  - Effect: the NAT rule flags a media source address no SDP in the dialog named; ports are not compared.
+- **`rtp.orphaned` is a parse error instead of a field that matched nothing.**
+  - Effect: orphaned media is still reachable through `--report` and the REST API.
+- **`--filter` narrows `--report`, `--json-dialogs` and `--cores N`.**
+  - Was: every valid expression returned the whole capture, with exit 0.
+  - Limit: `--call-report <ID>` stays a lookup by name and is not narrowed.
+- **`--short-calls`, `--slow-setup` and `--problems` expand as the docs say.**
+  - Effect: `--short-calls` is `duration < 5.0 AND state == 'Completed'`; `--slow-setup` tests `pdd`.
+- **`--kill-scanner` can no longer stall the whole MCP surface.**
+  - Was: a full outcome channel blocked the capture thread while it held the store locks.
+  - Effect: neither direction blocks now; sipnab logs the outcome totals at shutdown.
+- **SIP requests with an extension method reach every output.**
+  - Was: the parser knew 14 method names and dropped the rest ([RFC 3261 section 7.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.1)).
+- **sipnab counts SIP outside `--portrange` per service port.**
+  - Was: one capture lost 31.2% of its messages to the range and reported the rest as complete.
+  - Limit: live capture cannot count it, because `--portrange` becomes the BPF filter.
 
 ### Security
-- The documented fail2ban jail in `docs/examples.md` used `maxretry = 1` and
-  `bantime = 86400` with no `ignoreip`.
-  - On a real trunk, that is a day-long ban of the carrier on first contact.
-  - Rewritten with:
-    - `maxretry = 5`,
-    - `bantime = 3600`,
-    - a commented `ignoreip` for trunk peers,
-    - a `fail2ban-regex` dry run,
-    - and an offline step that counts who the jail would ban from a capture of
-      a normal hour, before anything is enabled.
+
+- **The documented fail2ban jail no longer bans a carrier on first contact.**
+  - Was: `docs/examples.md` used `maxretry = 1` and `bantime = 86400` with no `ignoreip`.
+  - Effect: it uses `maxretry = 5`, `bantime = 3600`, a commented `ignoreip`, a `fail2ban-regex` dry run and an offline count.
+  - Docs: [Examples](docs/examples.md)
 
 ## [0.5.72] - 2026-08-01
 
 ### Security
-- **Reading a capture FILE with `--kill-scanner` transmitted real packets to
-  third parties.**
-  - Offline analysis is supposed to be inert. It was not.
-  - The scanner-kill responder fired on packets read from a pcap.
-  - It sent SIP responses to the addresses recorded inside it.
-  - Those addresses belong to whoever was on the wire when the capture was
-    taken.
-  - They do not belong to the person analyzing it, or to their network.
-  - Verified during development:
-    - three responses (317/317/322 bytes) left the machine,
-    - for three public addresses on ports 5060/5060/5080,
-    - from a capture file.
 
-  - Fixed structurally rather than with a check.
-  - `TransmitPermit` (new, `src/security/transmit_guard.rs`) is a zero-size
-    token.
-  - Its only constructor takes the `CaptureSource`.
-    - It returns `Some` for live capture and HEP.
-    - It returns `None` for a file.
-  - `send_to_v4`, `send_to_v6` and `KillUdpSocket::send_to` all require one.
-  - So transmitting from an offline run is a compile error.
-  - It is not a runtime condition that a future code path can forget to test.
-  - Detection, alerting and reporting still run offline.
-  - The run explains that it will not answer, and why.
-
-- **`-O` pointed at the input capture destroyed it and exited 0.**
-  - Naming the same path for input and output truncated the file being read.
-  - That file is frequently the only copy of the evidence.
-  - The run reported success.
-  - `ProtectedInputs` (new, `src/capture/output_guard.rs`) compares canonical
-    paths.
-  - So symlinks, `./` prefixes and glob expansions cannot slip past.
-  - It refuses before the first byte is written.
-  - It is wired into every route that can name an output file:
-    - the CLI plan,
-    - startup commands,
-    - the MCP root resolver,
-    - and the TUI save path.
+- **Reading a capture file with `--kill-scanner` no longer sends packets.**
+  - Was: the responder sent SIP responses to the addresses recorded in the pcap.
+  - Effect: only live capture and HEP can transmit; offline, detection, alerting and reporting still run.
+  - Effect: the run says that it does not answer, and why.
+- **`-O` refuses to overwrite an input capture.**
+  - Was: naming the input as output truncated the evidence and exited 0.
+  - Effect: sipnab compares canonical paths for the CLI, startup commands, the MCP root resolver and the TUI save path.
 
 ### Fixed
-- **RTCP reception reports overwrote sipnab's own measurements, so the quality
-  numbers described someone else's path.**
-  - `process_rtcp` wrote the far end's `jitter` and `cumulative_lost` straight
-    into the stream.
-  - MOS scored those.
-  - Two consequences:
-    - An unauthenticated packet could move the quality figure.
-    - On a mid-path capture, the report describes a *different* segment from
-      the one in front of sipnab.
 
-  - Measured against `tshark` ground truth:
-    - sipnab's own measurement agreed with tshark on all 533 streams of one
-      capture.
-    - Its *reported* loss disagreed on 10, every one a false positive.
-  - A 1302-packet PCMU stream with zero measured loss was reported at 5.5% loss
-    and MOS 2.94.
-  - The single worst jitter figure in the corpus, 272,087 ms, came from RTCP.
-    - The stream's own measurement was 0.985 ms.
-  - The overwrite also erased real loss.
-    - A stream with 78 measured lost packets reported 0.
-  - Corpus-wide, 553 streams had measurements overwritten.
-
-  - Reports now go to a provenance side-table (`StreamStore::remote_report`).
-  - They never reach the score.
-  - A remote assertion is no longer reachable through `RtpStream` at all.
-  - Reports attach to every stream carrying the SSRC, rather than an arbitrary
-    first match.
-  - MOS values will move: 104 of 542 streams changed in one capture alone.
-
-- **RTCP XR on an odd port was parsed as RTP and invented streams.**
-  - The separate-port branch of `is_rtcp_packet` accepted only types 200–204.
-  - So an XR (207) went to the RTP path.
-  - There the first report-block header read as an SSRC.
-  - Corpus-wide:
-    - 374 RTCP datagrams misrouted,
-    - producing 28 phantom streams,
-    - all payload type 79.
-  - The branch now accepts the whole RFC 5761 range.
-
-- **Jitter was quantised to whole milliseconds, which is larger than the signal
-  being measured.**
-  - The interarrival delta used `num_milliseconds()`.
-  - On a 20 ms stream the variation is itself sub-millisecond.
-  - So truncation discarded it and inflated the result.
-  - Against tshark over 529 streams:
-    - Streams reported above tshark's *maximum* jitter fell from 319 to 6.
-    - Streams inside tshark's [min,max] band rose from 210 to 522.
-    - The median ratio to tshark's mean went from 2.73× to 1.10×.
-    - The worst case went from 39.5× to 3.0×.
-
-- **Static payload types assumed an 8 kHz clock.**
-  - `clock_rate_from_pt` knew 8 of RFC 3551's 24 assigned types.
-  - It defaulted the rest to 8000.
-  - So these were off by up to 11.25×:
-    - JPEG, H.261, MPV, MP2T and MPA (all 90 kHz),
-    - plus L16 and DVI4.
-  - One corpus stream measured 88,336,408 ms of jitter.
-  - sipnab applies the full RFC 3551 Tables 4/5 mapping at stream creation,
-    before the first jitter sample.
-  - A stream whose clock is still a guess now reports its jitter as unknown,
-    rather than publishing a number.
-  - Late SDP that corrects the clock restarts the estimate.
-  - It does not rescale history, which it cannot rescale.
-
-- **Registration diagnosis said "the endpoint is offline" for every rejection
-  code.**
-  - It said so for `403` in dialogs where the endpoint had already answered a
-    `401` challenge.
-    - That endpoint had demonstrably transmitted and been answered.
-  - It said so for `480 No DNS results`.
-    - There the reason phrase contradicts it outright.
-  - Corpus-wide, the sentence fired 46 times across codes 403, 404, 480 and
-    483.
-  - It was wrong every time.
-
-  - Each code now maps to one RFC 3261 clause:
-    - A challenged `403` points at the credentials offered.
-    - An unchallenged `403` says only that the registrar refused.
-    - `404` is an unknown address-of-record.
-    - `423` reports the expiry negotiation.
-    - `408` says "consistent with" a reachability problem, rather than
-      asserting one.
-    - Anything the code does not determine reads back the reason phrase, and
-      stops.
-  - The two surfaces that printed this had hand-copied the prose.
-  - So both said the same wrong thing.
-  - They now render one shared string.
-  - A test pins it character-for-character.
-
-- **Idle compaction evicted the final status code, so completed calls reported
-  no outcome.**
-  - A 25-message `INVITE` that completed with `200` returned `None` from
-    `final_status_code()` after compaction.
-  - The report's Code column showed `-`.
-  - "no final response" is a fault sipnab diagnoses in its own right.
-  - So the loss read as a specific failure that never happened.
-
-  - `compact_idle` now keeps the messages that carry meaning, wherever they
-    sit:
-    - the opening request,
-    - `BYE`/`CANCEL`,
-    - and every final response plus `401`/`407`.
-  - It de-duplicates them by `(status, CSeq method)`.
-    - So a `200` sent eight times pins one message.
-  - The remaining budget goes to the most recent messages.
-  - So the middle is what compacts.
-  - The message cap is unchanged.
-
-- **Offline analysis was not deterministic — the same capture gave different
-  answers on different machines.**
-  - `compact_idle` and `mark_orphaned` compared `Utc::now()` against PACKET
-    timestamps.
-  - A wall-clock `Instant` gated the sweep itself.
-  - Offline, those have no relationship.
-  - A 2016 capture is always "idle".
-  - So what survived depended on how many 5-second sweeps fitted into the run.
-
-  - Measured on a 4.5M-packet set:
-    - The release build kept 84,882 messages and a 44-rung flow ladder.
-    - The debug build over the same bytes kept 84,568 and 24 rungs.
-    - That is 314 messages gone, and 1,410 differing report lines.
-  - Two engineers reading one capture saw different ladders.
-
-  - A `SweepClock` now drives both the gate and the sweep's `now`.
-    - When reading files, it uses the timestamp of the most recent packet.
-    - For live capture it keeps wall time, where that is correct.
-  - It is monotonic. So a reordered packet cannot rewind the schedule.
-  - After: byte-identical, zero differing lines.
-
-  - The speed-dependence test uses `--replay` as its slow arm, rather than a
-    test hook.
-  - It cannot flake in the failing direction.
-    - After the fix, the report is a pure function of the fixture bytes.
-    - So a loaded CI machine makes the two arms agree rather than disagree.
-
-- **Input resolution dropped files silently, seven ways.**
-  - Symlinked captures vanished.
-    - `follow_links(false)` makes `is_file()` false for the link itself.
-  - walkdir and glob errors were discarded by `filter_map(Result::ok)`.
-  - The dedup keyed on the canonical path, while the explicit-file upgrade
-    compared raw paths.
-  - `--input-name` was read in one place, and so did nothing for globs.
-  - A glob matching a directory was dropped.
-  - `warn_on_overlap` had never fired.
-    - It applied an absolute `f64::EPSILON` to epoch seconds of magnitude
-      1.5e9.
-    - That degenerates to exact bit equality.
-    - It also compared starts rather than ranges.
-
-  - The run summary reported `paths.len()`.
-  - That is the size of the set decided before any file was opened.
-  - So a run that opened 3 of 27 files still claimed 27.
-  - It now reports what actually happened: *"Read 4532272 packets: 14 of 15
-    file(s) read in full, 1 stopped early"*.
-
-- **MCP query tools truncated silently.**
-  - `list_dialogs` returned 50 of 2311 dialogs as a bare array.
-  - It had no total, no flag and no cursor.
-  - The remainder was unreachable, not merely unshown.
-  - It matters more here than elsewhere, because the consumer is an LLM.
-  - An agent asked "how many calls failed?" counts the rows it received, and
-    answers confidently.
-
-  - `list_dialogs` and `find_problems` now return `{dialogs, returned,
-    total_matched, truncated, next_cursor}`.
-  - That matches `search_by_time`, which already did this.
-  - Paging reaches all 2311 in 3 pages.
-  - The cursor is `tail_dialogs`' compound form, via one shared parser.
-  - But it is keyed on `created_at` rather than `updated_at`.
-    - A full listing must not follow records as they move.
-    - Otherwise a dialog gaining a message mid-sweep jumps past a cursor
-      already gone by, and vanishes.
-
-  - `find_problems` and `search_by_time` gained `filter`.
-  - `rtp_stats` gained a capture-wide mode.
-    - It reaches streams no `call_id` can.
-    - `codec-negotiation.pcap` has four streams and zero dialogs.
-    - Orphans are what NAT and one-way faults look like from the media side.
-
-  - A MOS bound **excludes ungrounded streams and reports how many**.
-  - Silent filtering fails both directions:
-    - A healthy AMR-WB stream never appears under `max_mos`.
-    - A degraded one gets selected on a placeholder.
-  - On one file, `max_mos: 4.3` returns 36 matched and 18 excluded.
-  - Every one of the 18 scores the identical 4.216 placeholder.
-
-- **`--strip-secrets` sanitised only the first `-I` and exited 0.**
-  - Given two pcapng inputs, it stripped one.
-  - It left the other's `CLIENT_RANDOM` intact, and reported success.
-  - It now resolves the full set.
-  - It refuses anything but a single capture, naming every file.
-  - A privacy control doing a fraction of its job silently is the failure being
-    fixed.
-  - `-I <dir>` naming exactly one capture now works.
-    - It previously died with `Is a directory`.
-
-- A shipped rpm had no documented install command.
-  - Four variants publish.
-  - `docs/install.md` documented three.
-
-### Added
-- `docs/design/large-capture-memory.md` — what happens when a capture's
-  retained data exceeds memory.
-  - sipnab does not run out. It silently analyses less.
-  - It includes:
-    - a measured memory model,
-    - the caps that are parsed and never read,
-    - and eviction that discards the oldest dialogs uncounted.
-- `docs/design/deferred-and-declined.md` — four long-open design questions
-  resolved, each with what would reopen it.
-  - A declined feature with a recorded reason is finished work.
-  - An undecided one comes back forever.
-
-
-### Fixed
-- **`[limits]` config keys were parsed, validated, documented — and never
-  read.**
-  - A config saying `dialog_limit = 100` loaded cleanly and printed no warning.
-  - It still returned 18948 dialogs.
-  - `max_streams`, `max_reassembly` and `hep_rate_limit` were dead the same
-    way.
-
-  - That is worse than an absent key.
-  - `config.rs` *validates* them, rejecting 0 with a helpful message.
-  - So sipnab confirms the setting loaded, and the operator believes the cap is
-    real.
-  - Someone capping dialogs on a shared host to be a good tenant had no cap at
-    all.
-
-  - The cause was in the flags, not the config.
-  - Each had a clap `default_value`.
-  - So the field was filled whether or not the operator passed anything.
-  - "Not given" and "given the default" were indistinguishable.
-  - That left the config key nothing to override.
-  - The four flags are now `Option`.
-  - The defaults moved to `Cli::DEFAULT_*`.
-  - Resolvers establish the precedence:
-    - explicit flag,
-    - then `[limits]`,
-    - then the default.
-  - `--portrange` already worked this way, and its comment says why.
-  - The caps now match it.
-
-  - Gated by `every_documented_limits_key_changes_observable_behaviour`.
-    - It runs the binary with and without each key, over a fixture that
-      exceeds it.
-    - It fails if the output is identical.
-  - Parsing tests passed throughout.
-  - They always would. That is exactly how four keys shipped dead.
-
-- **`--cores` lost about half the messages of proxied calls.**
-  - Verified on a single file: 1173 of 2311 dialogs reported a different
-    `msg_count` under `--cores 4` than single-threaded.
-    - 4 against 2, 8 against 4.
-  - The dialog *set* matched exactly.
-  - So anything checking Call-IDs saw nothing wrong.
-
-  - `parallel.rs` shards by host pair.
-  - Its module doc asserted that a call's SIP between two hosts stays together.
-  - That is false through a proxy.
-    - The messages shard to different workers.
-    - `merge` kept whichever fragment had more messages, instead of combining
-      them.
-  - Now 0 of 2311 differ.
-
-- **`merge` bypassed the dialog capacity cap**
-  - So `--cores N` permitted up to N times the configured limit.
-  - That is the setting an operator uses to bound memory, silently multiplied
-    by the core count.
-
-- **Dialog eviction was uncounted on the path actually taken.**
-  - `capacity_dialogs_dropped` was incremented only in the `--no-rotate`
-    branch.
-  - On the default drop-oldest path, nothing counted at all.
-
-
-### Fixed
-- **`--cores N` ignored multi-file input entirely.**
-  - `-I <dir> --cores 4` returned **0 dialogs**.
-  - The single-threaded path returned 18948.
-  - `run_cores_file` reached for `cli.primary_input()`.
-    - That is the first `-I` *argument*, not a resolved file.
-  - It handed that raw string to the pcap opener.
-  - So a directory, a glob, or a repeated `-I` all collapsed to one
-    unopenable path.
-  - `main.rs` dispatched this mode before `bootstrap::launch`.
-  - That discarded the resolved, timestamp-ordered list the plan already held.
-
-  - The genuinely silent form was repeated `-I a -I b`.
-    - It read only `a`.
-    - It reported 2 dialogs instead of 3.
-    - It exited 0.
-  - (The directory form did print "Is a directory" and exit 1.
-    - My own reproduction hid that behind `2>/dev/null`.
-    - That is worth recording as a reminder: a discarded stderr turns a loud
-      failure into a silent one.)
-
-  - `run_offline_parallel_file` now takes the resolved path set.
-  - It reads it through one worker pool.
-  - So cross-file dialog stitching survives.
-    - Both halves of a split call route to the same worker by host pair.
-    - They land in the same store, matching `capture_files`.
-  - Error policy now matches too:
-    - The first file's open failure is fatal.
-    - Later files are skipped with a log.
-    - A mid-file read error stops that file only.
-
-  - That last part mattered more than expected.
-  - `--cores` previously turned a truncated file into exit 1 with **no report
-    at all**.
-  - So it discarded the analysis of every `tcpdump -C -W` ring buffer it was
-    pointed at.
-  - A truncated final member is the normal state of a ring buffer.
-
-  - Tests compare dialog *fingerprints* (`call_id state msg_count`), not
-    Call-ID sets.
-    - `merge` is Call-ID-keyed.
-    - So cross-worker fragments union back into one entry.
-    - An ID-only assertion passes while the reconstruction is wrong.
-  - Mutation-tested four ways, including:
-    - restoring the original bug,
-    - and rotating the shard per file.
-
+- **RTCP reception reports no longer overwrite sipnab's own measurements.**
+  - Was: the far end's jitter and loss replaced the stream's, so MOS described another path.
+  - Effect: sipnab keeps reports beside the stream, where they never reach the score; MOS values move.
+- **RTCP XR on a separate port no longer creates phantom RTP streams.**
+  - Effect: the separate-port check accepts the whole RFC 5761 range.
+- **sipnab measures jitter below whole milliseconds.**
+  - Was: truncation to milliseconds inflated jitter; the median ratio to tshark's mean was 2.73×, now 1.10×.
+- **Static payload types use their RFC 3551 clock rate.**
+  - Was: all but 8 types assumed 8 kHz, so JPEG, H.261, MPV, MP2T, MPA, L16 and DVI4 were wrong.
+  - Effect: a stream whose clock is still a guess reports jitter as unknown; late SDP restarts the estimate.
+- **Registration diagnosis states what each rejection code means.**
+  - Was: it said "the endpoint is offline" for `403`, `404`, `480` and `483`.
+  - Effect: each code maps to one RFC 3261 clause; `408` says "consistent with" a reachability problem.
+  - Effect: a code that determines nothing reads back the reason phrase.
+- **Idle compaction keeps a call's final status code.**
+  - Was: a completed call could show `-` in the Code column, which reads as "no final response".
+  - Effect: the opening request, `BYE`/`CANCEL`, final responses and `401`/`407` stay; the message cap stays the same.
+- **Offline analysis is deterministic.**
+  - Was: idle sweeps compared wall time to packet time, so builds and machines kept different messages.
+  - Effect: reading files, sweeps follow the newest packet timestamp; live capture keeps wall time.
+- **Input resolution no longer drops files silently.**
+  - Was: symlinked captures, walk and glob errors, `--input-name` on globs and directory matches went missing.
+  - Effect: the summary reports what the run read, such as `14 of 15 file(s) read in full, 1 stopped early`.
+- **MCP `list_dialogs` and `find_problems` page instead of truncating.**
+  - Was: `list_dialogs` returned 50 of 2311 dialogs with no total or cursor.
+  - Effect: they return `{dialogs, returned, total_matched, truncated, next_cursor}`, like `search_by_time`.
+  - Effect: `find_problems` and `search_by_time` take `filter`; `rtp_stats` gains a capture-wide mode.
+  - Effect: a MOS bound excludes ungrounded streams and reports how many it excluded.
+- **`--strip-secrets` refuses more than one capture.**
+  - Was: given two pcapng inputs it stripped one and exited 0.
+  - Effect: `-I <dir>` naming exactly one capture works.
+- **`docs/install.md` documents all four rpm variants.**
+  - Was: it documented three.
+  - Docs: [Install](docs/install.md)
+- **The `[limits]` config keys take effect.**
+  - Was: `dialog_limit`, `max_streams`, `max_reassembly` and `hep_rate_limit` loaded cleanly and did nothing.
+  - Effect: precedence is the explicit flag, then `[limits]`, then the default.
+- **`--cores` keeps every message of proxied calls.**
+  - Was: 1173 of 2311 dialogs had a different message count under `--cores 4`.
+- **`--cores N` honors the dialog capacity cap and counts evictions.**
+  - Was: it allowed up to N times the configured limit; the default drop-oldest path counted nothing.
+- **`--cores N` reads multi-file input.**
+  - Was: `-I <dir> --cores 4` returned 0 dialogs, and repeated `-I a -I b` read only `a`, with exit 0.
+  - Effect: the first file's open failure is fatal; sipnab skips a later file that fails, with a log line.
+  - Effect: a truncated last file of a `tcpdump -C -W` ring stops that file only, and the report still prints.
 
 ## [0.5.71] - 2026-07-31
 
 ### Fixed
-- **The analyze page refused real capture filenames.**
-  - `sipnab.com/analyze/` gated on a suffix allowlist (`.pcap`, `.pcapng`,
-    `.cap`).
-  - That is wrong in both directions on files that come out of actual capture
-    tooling:
-    - `tcpdump -C -W` writes `tg.pcap0` .. `tg.pcap9`. So every member of a
-      ring buffer was turned away.
-    - Captures with no extension were turned away too.
-    - One file named `.pcap` in a real directory is pcapng inside. The check
-      accepted it under the wrong label.
-    - Any junk renamed to `.pcap` passed.
 
-  - The page now identifies a capture by its leading bytes:
-    - the four libpcap magic variants,
-    - the pcapng Section Header Block,
-    - and gzip.
-  - The OS file picker no longer filters by suffix either.
-    - That greyed out exactly the files people were trying to open.
-  - Verified against a real directory:
-    - 27 captures accepted,
-    - 15 non-captures (`.sh`, `.log`, `-stamp`) rejected,
-    - matching the CLI's own resolution file for file.
-
-  - **This is not a weakening of security.**
-    - The analyze page is client-side WASM.
-    - The file never leaves the browser. So there is no server to attack.
-    - Renaming defeats a filename check. It never was a control.
-  - The real boundaries are unchanged:
-    - the WASM sandbox,
-    - the parser's own validation,
-    - and the existing ~250 MB size cap.
-  - Rejecting by content is strictly more accurate than rejecting by name.
-
-
-### Fixed
-- **A truncated capture file aborted the whole set, and truncation is the
-  normal state of a ring buffer.**
-  - Shipped in 0.5.70 with multi-file input.
-  - `capture_files` propagated a libpcap read error with `?`.
-  - That abandoned every remaining file.
-
-  - Found by pointing `--recursive` at a directory whose oldest member was a
-    partial capture.
-  - That file sorts **first**.
-  - So the run stopped at file 1 of 27.
-  - It reported **1 dialog instead of 19358**.
-  - Meanwhile it exited 0 and printed a summary.
-  - The only visible sign was a single `WARN` line.
-
-  - It nearly escaped notice twice:
-    - In the first directory, the truncated member happened to sort *last*.
-      So 15 files started and 14 finished, with nothing lost.
-    - The test written to catch it passed against the unfixed code twice.
-      - Once because the fixture was cut at a record boundary, which libpcap
-        reads happily.
-      - Once because it asserted on the file read *before* the break.
-  - A read error now stops that file, and the set continues.
-  - That matches how open failures were already handled.
-
-  - `tcpdump` leaves the newest ring-buffer member short whenever a capture is
-    still running.
-  - So this is the common case, not a corrupt-file edge case.
+- **The analyze page accepts captures by content, not by filename suffix.**
+  - Was: `sipnab.com/analyze/` refused ring-buffer members such as `tg.pcap0` and files with no extension.
+  - Effect: it checks the libpcap and pcapng magic bytes and gzip; the file picker no longer filters by suffix.
+  - Limit: the file still never leaves the browser, and the size cap of about 250 MB stays.
+- **A truncated capture file no longer stops the rest of the set.**
+  - Was: since 0.5.70, a read error abandoned every remaining file, still exiting 0.
+  - Effect: a read error stops that file only; the set continues, as for open failures.
+  - Limit: `tcpdump` leaves the newest ring-buffer member short while a capture runs, so this is the common case.
 
 ## [0.5.70] - 2026-07-31
 
 ### Fixed
-- **DNS traffic was reported as RTP streams.**
-  - Found by running the new multi-file input over 921 MB of real traffic.
-  - It showed four one-packet "streams" with SSRC `0x00000000` between a host
-    and `1.1.1.1:53`, out of 1217 streams total.
 
-  - `is_rtp_packet` inspects the payload only:
-    - 12+ bytes,
-    - version bits `10`,
-    - payload type outside the RTCP range.
-  - That accepts roughly a quarter of arbitrary bytes on the version check
-    alone.
-  - A DNS transaction ID supplies the pattern.
-  - The strict heuristic would have rejected every one:
-    - even destination port,
-    - three consecutive packets agreeing on SSRC, payload type and sequence.
-  - But it never ran. The payload-only branch returns first.
-
-  - Below port 1024, that heuristic now has to corroborate the payload.
-  - The payload is no longer taken on its own word.
-  - Real media is untouched.
-    - [RFC 3550 section 11](https://www.rfc-editor.org/rfc/rfc3550.html#section-11)
-      places RTP in the dynamic range.
-    - Nothing legitimately carries it on a system port.
-  - Re-run on the same corpus:
-    - 1213 streams,
-    - the four phantoms gone,
-    - every real stream and all 18241 dialogs unchanged.
-
-  - A phantom stream is not harmless.
-  - It is one more row an operator reads past during an outage.
-  - It is attached to an endpoint that never carried media.
+- **DNS traffic is no longer reported as RTP streams.**
+  - Was: one-packet streams with SSRC `0x00000000` appeared toward `1.1.1.1:53`.
+  - Effect: below port 1024, RTP needs the strict heuristic to agree with the payload ([RFC 3550 section 11](https://www.rfc-editor.org/rfc/rfc3550.html#section-11)).
+- **The MCP tool `rtp_stats` carries the MOS its `mos_grounded` flag describes.**
+  - Was: the flag sat beside no MOS at all.
+- **`check_codec_negotiation` compares encoding names without regard to case.**
+  - Was: a call offering `PCMA` and answering `pcma` reported `no_common_codec` ([RFC 4855 section 1](https://www.rfc-editor.org/rfc/rfc4855.html#section-1)).
+  - Effect: `offered` and `answered` keep each side's wire spelling.
+- **sipnab names codecs when SDP carries no `a=rtpmap`.**
+  - Was: `m=audio 8000 RTP/AVP 0 8` gave an empty codec list.
+  - Effect: static types take their RFC 3551 names; an explicit rtpmap wins, and unmapped dynamic types stay unnamed.
+  - Effect: codec order follows the `m=` line, which states the preference of the side that offers.
+- **A MOS for a codec without published values says so.**
+  - Was: AMR, AMR-WB, EVS and G.722 scored 4.216 at 10 ms jitter, the same as an unidentified codec.
+  - Effect: `rtp_stats` carries `mos_grounded`, with a note when false; the MOS number itself stays.
+- **`--alert syslog` enables the syslog channel.**
+  - Was: a bare channel name parsed as an alert rule, warned "Skipping invalid alert rule" and enabled nothing.
+  - Effect: a value containing `:` still parses as a rule; an unknown word warns and names the valid channels.
+- **Every MCP tool has its own docs section with a captured example.**
+  - Was: five tools had only a table row, and ten had no worked example.
+  - Docs: [MCP tools](docs/mcp-tools.md)
+- **`check_codec_negotiation` tells "no SDP" from "no answer".**
+  - Was: a call with no SDP reported `no_answer`.
+  - Effect: four outcomes; `sdp_exchange_count` tells absent SDP from SDP with no codecs.
+- **Passing both `-I` and `-d` warns.**
+  - Was: sipnab read the file, ignored the interface and said nothing.
+  - Effect: the warning names both flags and says which to remove; `-I` still wins.
 
 ### Added
-- **`-I` reads a directory, a glob, or several files — and reads them in the
-  order the packets were captured.**
-  - It took a single path.
-    - A directory errored "Is a directory".
-    - A glob errored "No such file or directory". The shell does not expand a
-      quoted one. Over SSH or in an MCP config there is no shell.
-    - A second `-I` errored "cannot be used multiple times".
 
-  - **The ordering is the part that matters.**
-    - `tcpdump -C 100 -W 10` writes a ring buffer and then *wraps*.
-    - It overwrites the oldest file in place.
-    - A real 10-file set measured for this ran in this time order:
-      `tg.pcap7`, `tg.pcap8`, `tg.pcap9`, then `tg.pcap0` through `tg.pcap6`.
-    - The numeric suffix records where tcpdump was in its cycle, not when the
-      packets arrived.
-    - Neither lexicographic nor natural-numeric filename order reconstructs it.
-    - So sipnab sorts by each file's **first packet timestamp**.
-  - Every timing derivation assumes monotonic timestamps:
-    - post-dial delay,
-    - setup time,
-    - retransmission detection,
-    - and the RFC 3261 Timer B/C/H bounds in the signaling diagnosis.
-
-  - **What it buys:**
-    - The files feed one dialog store.
-    - So a call whose INVITE lands in one file and whose BYE lands in the next
-      is reconstructed, instead of fragmented.
-    - On that 921 MB set:
-      - reading the files individually reported 20512 dialogs,
-      - and reading them together reported 18241.
-    - **2271 calls, 11% of the capture, crossed a boundary.**
-    - Read one at a time, each of those appears as a call that never ends plus
-      a stray BYE.
-    - Neither half is the truth.
-
-  - sipnab recognizes a file as a capture by **opening it**, not by its
-    extension.
-    - `tg.pcap0` has the extension `pcap0`.
-    - `SIP_CALL_RTP_G711` has none.
-  - The first packet must be read anyway to order the set.
-  - So the open doubles as the test, and accepts exactly what libpcap accepts.
-  - gzip members are decompressed transparently.
-  - So a directory mixing `.pcap` and `.pcap.gz` needs nothing special.
-
-  - A file named directly with `-I` that cannot be read is an error.
-  - A file *discovered* by expanding a directory or glob is skipped with a
-    warning.
-    - Directories hold README files and partial captures.
-    - This repository's own sample directory holds a NetMon capture libpcap
-      cannot open.
-
-  - `--recursive` descends into subdirectories. It is off by default.
-    - Recursing silently can analyze several times the traffic you pointed at.
-    - Nothing in the output would say so.
-  - `--input-name` filters by filename glob at every depth.
-
-  - Packet count, duration and the replay timeline are shared across the set.
-  - So `--count 100` over four files means a hundred packets, not four
-    hundred.
-
-  - Single-file behavior is unchanged.
-  - A test asserts the long-standing 2-dialog result for the G.711 fixture, to
-    keep it that way.
-  - One behavior did change.
-    - `-I` now validates during planning.
-    - So a mistyped path fails before any thread starts, rather than inside the
-      capture reader.
-
-
-### Added
-- **The MCP walkthrough now teaches the tools, not just the wiring.**
-  - Every deployment scenario was documented in detail.
-  - The page stopped at *connected*.
-  - A reader finished it knowing how to reach sipnab from a laptop, and nothing
-    about what to ask it.
-  - Twenty-four tools, zero worked examples.
-
-  - "Diagnose a real problem with the tools" adds six task-first recipes.
-  - Each is a question an operator actually arrives with:
-    - why one call failed,
-    - whether codecs caused a 488,
-    - why a phone will not register,
-    - why audio was bad on a call that connected,
-    - what you are connected to,
-    - and how to save a live capture before stopping it.
-  - A flowchart puts `triage_call` first.
-    - Its signaling/media verdict decides which half of the stack to search.
-    - Getting it wrong costs an hour.
-
-  - **Every output block was produced by running the tool against a capture in
-    `tests/pcap-samples/`**
-    - They were not written to look plausible.
-  - Gathering them is how the two codec bugs below were found.
-
-- **The AMR-WB impairment values, from the ITU-T tables that publish them.**
-  - Follow-up to the MOS placeholder below.
-  - That entry left open what the number *should* be for cellular codecs.
-  - `src/rtp/emodel_wb.rs` implements the wideband E-model:
-    - ITU-T G.107.1 (06/2019) as amended by **Corrigendum 1 (01/2020)**,
-    - with the `Ie,WB` values from G.113 (09/2024) Tables IV.1 (monotic, nine
-      modes) and IV.3 (diotic, six),
-    - and the `Bpl,wb` loss factors from Table IV.4.
-
-  - Deliberately a separate model, rather than new rows in `estimate_mos`.
-    - Those are wideband values anchored at `Ro,WB = 129`.
-    - `estimate_mos` is narrowband G.107, anchored at 93.2.
-    - Mixing them is a 35.8-point scale error, not an approximation.
-  - A `MOS_CQEW` and a `MOS_CQE` must not be averaged, or held to one
-    threshold.
-  - So the scale is reported with the number.
-
-  - Every function returns `Option`.
-  - It returns `None` wherever nothing is published, which is more often than
-    expected:
-    - **AMR narrowband has no published value at all.**
-      - G.113 has no AMR-NB row.
-      - GSM-EFR (12.2 kbit/s, `Ie = 5`) and TIA IS-641 (7.4 kbit/s,
-        `Ie = 10`) are close relatives at coincident bitrates.
-      - They are **not** substituted.
-    - **EVS is published on the fullband scale only**, SWB mode, diotic.
-      - There is no EVS `Ie,WB`.
-      - G.113's `Ie,fb ≈ Σ Ie,wb + 19` bridge is one-directional.
-    - **AMR-WB under loss on a handset is not computable**
-      - `Bpl,wb` exists for three modes, diotic only.
-      - Borrowing the diotic figure would mix listening contexts inside one
-        equation.
-    - Three modes have no diotic value, and are not interpolated.
-
-  - Scoring also needs the **mode**, which the codec name does not carry.
-  - The nine modes span `Ie,WB` 1 to 41, about 4.49 down to 3.51 MOS.
-  - `amr_wb_kbps_from_fmtp` pins it from an SDP `mode-set` naming exactly one
-    mode ([RFC 4867 section 8.1](https://www.rfc-editor.org/rfc/rfc4867.html#section-8.1)).
-  - A multi-mode set says what the stream may do, not what it did.
-
-  - Two published oddities are preserved rather than smoothed:
-    - 23.85 kbit/s scores *worse* than the slower 23.05 (`Ie,WB` 8 against 1).
-      That inversion recurs across three tables.
-    - Listening context is worth up to 15 R-points. So it is a required input
-      with no default.
-
-  - New reference page [MOS and codecs](docs/mos-and-codecs.md).
-  - `the_published_amr_wb_tables_match_the_model` gates its tables against the
-    model.
-    - It was added because five of the fifteen MOS figures were hand-computed
-      and rounded wrong on the first pass.
-    - That error was small enough to read as plausible.
-
-  - Sourced by three independent extractions of the ITU-T PDFs.
-  - An adjudicating pass then re-fetched every document.
-    - It read the equation pages as rendered images.
-    - The text layer had dropped the Symbol-font operators.
-  - That pass caught six disagreements.
-  - Two of them would have shipped wrong on a majority vote:
-    - Eq (7-13)'s `25 × 1.29` delay factor (understating delay impairment by
-      22.5%),
-    - and Eq (7-9)'s `K = 0.08·T + 10`.
-
-### Fixed
-- **`rtp_stats` reported `mos_grounded` beside no MOS at all.**
-  - The grounding flag was added to the tool that publishes stream quality.
-  - But that tool builds on the NDJSON stream shape, which carries no `mos`
-    field.
-  - MOS lives on the dialog there.
-  - So the flag described a number absent from the payload.
-  - That is worse than saying nothing. It implies a MOS is present.
-  - `rtp_stats` now carries the score itself.
-  - The test asserts a real value in the G.107 range, rather than merely that
-    the flag exists.
-
-- **`check_codec_negotiation` reported `no_common_codec` for a call that
-  connected.**
-  - `SIP_CALL_RTP_G711` offers `PCMA`/`PCMU` and answers `pcma`/`pcmu`.
-    - Each vendor uses its own spelling.
-  - The comparison was an exact string match.
-  - So a call that answered **200 OK** and carried real G.711 audio was
-    reported as a codec mismatch.
-  - [RFC 4855 section 1](https://www.rfc-editor.org/rfc/rfc4855.html#section-1) makes the encoding name case-insensitive.
-  - The comparison now folds case.
-  - `offered` and `answered` keep each side's wire spelling, which is the
-    evidence.
-
-  - Not an error, but a confident wrong answer, which is worse.
-  - Mid-outage, it sends an operator to reconfigure a codec list that was
-    already working.
-
-- **Codecs went unnamed whenever SDP carried no `a=rtpmap`.**
-  - Codec names were read only from `a=rtpmap`.
-  - But RFC 3551 assigns payload types 0-34 permanently.
-  - An rtpmap is required only for the dynamic range (96-127).
-  - A plain `m=audio 8000 RTP/AVP 0 8` yielded an empty codec list.
-    - That is what most SBCs and hardware phones send for G.711.
-    - It reaches an operator as "the far end offered nothing".
-  - `static_payload_name` supplies the RFC 3551 Table 4/5 names.
-  - An explicit rtpmap still wins.
-  - Dynamic types with no rtpmap stay unnamed, rather than guessed at.
-  - Codec order now follows the `m=` line.
-    - That is the offerer's stated preference.
-
-- **A link-checker exclusion for LinkedIn.**
-  - It answers non-browser user agents with HTTP 999.
-  - It rejects `HEAD` with 405, even from a browser UA.
-  - It serves the page normally to a browser `GET`.
-  - We verified all three ways.
-  - The link is in the site footer.
-  - So one denial failed every built page at once.
-
-- **MOS was a guess wearing the shape of a measurement for every codec except
-  three.**
-  - `estimate_mos` has a `_ => 5.0` arm, commented "Unknown codec, moderate
-    impairment".
-  - So AMR, AMR-WB, EVS and G.722 all score **4.216** at 10 ms jitter.
-  - That is byte-identical to a stream whose codec was never identified.
-  - Verified by calling the function directly.
-
-  - For AMR-WB that is wrong by roughly a full MOS point in either direction.
-  - Its nine modes genuinely span about 4.49 down to 3.51.
-  - The number reached all of these, with no caveat anywhere:
-    - JSON,
-    - REST,
-    - MCP,
-    - both TUI views,
-    - Prometheus,
-    - the filter DSL's `rtp.mos`,
-    - and the WASM exports.
-
-  - `estimate_mos` still returns a number.
-    - An abrupt `Option` would break the REST schema, `rtp.mos`, the Prometheus
-      series and the WASM exports at once.
-  - But the confidence is now published beside it.
-  - `mos_grounding()` reports `Published` or `Unpublished`.
-  - The `rtp_stats` MCP tool carries `mos_grounded`, plus a note when false.
-    - An agent reading a bare `mos: 4.2` will reason about it either way.
-
-  - A test asserts the two cannot disagree.
-    - A codec claiming `Published` must not score the same as an unidentified
-      stream.
-  - Mutation-tested by marking AMR-WB grounded, which fails.
-
-  - Found by an adversarially-verified spec review.
-  - **The deeper question — what the number should BE for cellular codecs — is
-    unresolved and needs a decision**
-    - ITU-T G.113 publishes wideband values for AMR-WB on a different R-scale.
-    - But it has no AMR-NB row at all.
-    - It covers EVS only in SWB mode.
-
-### Fixed
-- **`--alert syslog` did nothing.**
-  - The flag is declared *"Alert channels (repeatable: syslog, json, exec)"*.
-  - Every documented example passes a channel name.
-  - But the value went to `AlertRule::parse`.
-  - Its grammar is `<name>:<threshold>/<window>`.
-  - So `--alert syslog` warned *"Skipping invalid alert rule"* and enabled
-    nothing.
-  - Meanwhile `docs/examples.md` told the reader it was writing to `LOCAL0`.
-
-  - For a security path, this is the worst available shape.
-    - Not a crash, and not a wrong answer.
-    - An operator who believes alerting is on.
-    - Nothing fires, and nothing says so.
-  - It affected:
-    - `README.md`,
-    - three cookbook recipes,
-    - two CLI reference examples,
-    - and the website mirrors.
-
-  - A bare word is now a channel, as advertised.
-  - A value containing `:` is still parsed as a rule.
-    - So anyone who found the old grammar in the source keeps working.
-  - An unrecognised word draws a warning naming the valid channels, instead of
-    vanishing.
-
-  - Found by the synthesis step of an adversarial spec review.
-  - None of the five specs that reviewed this area caught it.
-  - It surfaced from reading the flag's declaration against its consumer.
-
-### Fixed
-- **MCP tool documentation was thinner than the table suggested.**
-  - Five tools had a row in the tool table and no section of their own:
-    - `triage_call`,
-    - `search_by_time`,
-    - `list_captures`,
-    - `export_capture`,
-    - `export_audio`.
-  - Ten more, all predating this release, had a section and a parameter table,
-    but no worked example.
-
-  - The cause was the gate.
-  - `mcp_tool_table_lists_every_registered_tool` checks the **index**.
-  - An index is not documentation.
-  - It was green throughout. So nothing signaled the gap.
-
-  - Every one of the 24 tools now has its own heading and a real captured
-    example.
-  - `every_mcp_tool_has_a_documented_section_with_an_example` attributes each
-    example to the heading it sits under.
-    - So a fenced block elsewhere on the page cannot satisfy it.
-  - It is mutation-tested both ways.
-    - Removing a section fails it.
-    - Removing an example fails it.
-
-### Fixed
-- **The MCP diagnostic tests raced the pcap reader and passed on Linux by
-  luck.**
-  - They sent a tool call as soon as the server initialized.
-  - That was before sipnab had finished reading the capture into the store.
-  - Linux won that race every time.
-  - macOS did not. It reported exactly what an empty store looks like:
-    - "nothing to export: no messages are held",
-    - "call_id not found",
-    - and a search window covering everything matching nothing.
-
-  - A test that wins a race on one platform is an unobserved failure, not a
-    pass.
-  - The helper now polls `capture_status` until the file source reports
-    exhausted.
-    - That is what that tool exists to answer.
-  - Both call paths share one implementation.
-    - They were separate.
-    - Fixing only one would have let the same race back in through the other
-      door.
-  - Verified over eight consecutive runs.
-  - Also verified once under synthetic CPU load, to widen the window.
-
-### Added
-- **`docs/sip-parameters.md` — the IANA SIP parameter registries.**
-  - 35 URI parameters, 201 header-field parameters and 36 option tags.
-  - Each comes with the RFC that defines it.
-  - Built from IANA directly, the way `sip-response-codes.md` and
-    `sip-methods.md` were.
-  - Option tags get a note.
-    - A `420 Bad Extension` is usually one end requiring a tag the other does
-      not support.
-
-  - The "sipnab parses" column claims **three** parameters: `branch`, `tag`,
-    `expires`.
-  - It says why it is conservative.
-  - An earlier draft computed it by grepping the source for each name.
-    - It reported 41 of 204.
-    - That was wrong and flattering.
-    - `m`, `code`, `alg` and `count` all appear in unrelated code.
-    - A substring match is not evidence of parsing.
-  - The column now names only what traces to a real extraction site.
-
-  - The page is explicit that unparsed does **not** mean discarded.
-  - sipnab keeps the full header.
-  - So every parameter here is visible in `get_message`, the TUI detail pane
-    and any export.
-
-  - `sip_parameter_claims_match_the_parser` does three things:
-    - ties each claim to the accessor justifying it,
-    - keeps the note that stops the grep being reinstated,
-    - and floors the registry sizes, so a failed fetch cannot ship a short
-      table.
-
-### Added
-- **The remaining MCP tools: `list_captures`, `export_capture`, `export_audio`
-  and `shutdown_server`.**
-  - 20 → 24 tools.
-
-  - All three file tools are confined to `--mcp-file-root`.
-  - They take a **bare filename, never a path**.
-  - That is the whole security model, and it is deliberate.
-    - `export_capture(path="/etc/cron.d/x")` is a remote code execution
-      primitive, not an export.
-  - They refuse anything with a separator, a `..`, or a root prefix, before
-    any filesystem call.
-  - Without the flag, the tools refuse to run rather than guessing a
-    directory.
-
-  - `shutdown_server` needs `--mcp-allow-shutdown` (off by default).
-  - It dry-runs unless told otherwise.
-  - It refuses to discard an unsaved live capture, unless the caller names the
-    discard.
-  - It requests the same graceful stop SIGTERM does, rather than inventing a
-    second path.
-
-### Fixed
-- **The path-traversal test passed against a deliberately broken validator.**
-  - It asserted only that an error came back.
-  - `/etc/passwd` and `sub/dir.pcap` *did* error, from the filesystem.
-  - But that was after the code had already accepted them and attempted the
-    write.
-  - On a root-running server, the same input would have succeeded.
-  - The test now asserts the refusal came from validation.
-  - Mutation-testing confirms it.
-    - The weakened validator's error is
-      `writing /etc/passwd: Failed to create output file`.
-    - That is the code trying, not refusing.
-
-### Added
-- **Seven MCP tools, three of them shaped by how VoIP is actually diagnosed.**
-
-  - Research on SIP troubleshooting gives one steer above all others: *almost
-    every issue that stops a call connecting is a SIP problem, while one-way
-    audio and quality are RTP problems*.
-  - That split is the **first** triage decision, and no tool made it.
-  - So an agent had to infer it from a pile of fields.
-
-  - **`triage_call`** — signaling, media, both, or none, with the evidence for
-    each.
-    - Start here.
-    - The two halves have different causes and different fixes.
-  - **`check_codec_negotiation`** — codecs offered against codecs answered,
-    for 488 Not Acceptable Here.
-    - That response usually means the far end
- was offered nothing it accepts.
-  - **`diagnose_registration`** — registered, rejected, looping on auth, or
-    granted a short expiry.
-    - "Is this phone online?" is a different question from "why did this call
-      fail?".
-
-  - Plus four from the roadmap:
-    - `explain_response_code` (the IANA registry rather than an agent's
-      memory),
-    - `compare_dialogs` (two calls, with the differences named),
-    - `get_sdp_timeline` (codec negotiation over the life of a call),
-    - and `search_by_time`.
-
-### Fixed
-- **`check_codec_negotiation` conflated "no SDP" with "no answer".**
-  - A call can legitimately carry no SDP.
-    - Examples: hold with inactive media, or a reject before any offer.
-  - Reporting `no_answer` for it sends an operator hunting a reply that was
-    never expected.
-  - During an outage, that is time spent on a question the capture cannot
-    answer.
-  - Now there are four outcomes.
-  - `sdp_exchange_count` lets the reader tell absent SDP from SDP carrying no
-    codecs.
-
-  - Found by checking a demonstration instead of trusting it.
-  - The tool returned empty lists on `sip-488-codec-reject.pcapng`.
-  - That was *correct*. That capture has no `m=audio` line at all.
-  - But it was identical to what a broken extractor produces.
-  - `mcp_diagnostic_tools_test` now runs the real binary over real captures.
-  - It asserts specific expected values, verified from the packets.
-  - A plausible-looking result is not evidence.
+- **`-I` reads a directory, a glob or several files, in capture order.**
+  - Effect: files sort by their first packet timestamp, so a wrapped `tcpdump -C -W` ring reads in time order.
+  - Effect: all files feed one dialog store, so a call crossing a file boundary stays one call.
+  - Effect: sipnab detects a capture by opening it, not by extension; gzip members decompress transparently.
+  - Effect: `--recursive` descends into subdirectories, off by default; `--input-name` filters by filename glob.
+  - Limit: a named file that sipnab cannot read is an error; it skips a discovered one with a warning.
+- **The MCP guide has six task-first recipes that diagnose real problems.**
+  - Effect: they cover a failed call, a 488, a failed registration, bad audio, the server's source and saving a live capture.
+  - Effect: a flowchart starts at `triage_call`; each output block comes from a capture in `tests/pcap-samples/`.
+  - Docs: [MCP deployment guide](docs/mcp-deploy.md)
+- **A wideband E-model with the published AMR-WB impairment values.**
+  - Effect: it uses ITU-T G.107.1 with Corrigendum 1 and the G.113 `Ie,WB` and `Bpl,wb` tables, reported on its own scale.
+  - Effect: `amr_wb_kbps_from_fmtp` takes the mode from an SDP `mode-set` naming one mode ([RFC 4867 section 8.1](https://www.rfc-editor.org/rfc/rfc4867.html#section-8.1)).
+  - Limit: AMR-NB, EVS on the wideband scale and AMR-WB under loss on a handset have no published value.
+  - Docs: [MOS and codecs](docs/mos-and-codecs.md)
+- **A reference page for the IANA SIP parameter registries.**
+  - Effect: 35 URI parameters, 201 header-field parameters and 36 option tags, each with its RFC.
+  - Limit: the "sipnab parses" column claims only `branch`, `tag` and `expires`; every header stays visible in full.
+  - Docs: [SIP parameters](docs/sip-parameters.md)
+- **MCP tools `list_captures`, `export_capture`, `export_audio` and `shutdown_server`.**
+  - Effect: the file tools take a bare filename inside `--mcp-file-root`, refusing a separator, `..` or root prefix.
+  - Effect: `shutdown_server` needs `--mcp-allow-shutdown`, dry-runs by default and refuses to discard an unsaved live capture.
+  - Effect: the server now has 24 tools.
+- **Seven MCP tools for triage, codecs, registration, response codes and call comparison.**
+  - Effect: `triage_call` says signaling, media, both or none; `check_codec_negotiation` explains a 488.
+  - Effect: `diagnose_registration` reports registered, rejected, looping on auth or a short expiry.
+  - Effect: `explain_response_code`, `compare_dialogs`, `get_sdp_timeline` and `search_by_time` complete the seven.
+- **MCP tools `capture_status` and `server_capabilities`.**
+  - Effect: `capture_status` reports source, name, uptime, counts, exhaustion and `unsaved`, or `"unknown"` without a capture.
+  - Effect: `server_capabilities` reports the version and the compiled-in features.
+- **The MCP guide shows its deployment shapes and the SSH stdio flow as diagrams.**
+  - Effect: the website renders diagrams in user docs.
 
 ### Changed
-- **Documented what omitting `-d` actually does, which is
-  platform-dependent.**
-  - The CLI reference said "auto-detects the default interface".
-  - That reads as *one* interface everywhere.
-  - It is wrong on Linux, in the direction that matters.
-  - With no `-d`, no `-I` and no `-L`:
 
-  | Platform | Default | Scope |
-  |---|---|---|
-  | Linux | the `any` pseudo-device | **every interface at once**, loopback included |
-  | macOS / BSD | libpcap's default from the routing table, else the first non-loopback | **one interface** |
-
-  - Both directions of the old wording misinform:
-    - A Linux reader concludes they are missing loopback traffic, when they are
-      already capturing it.
-    - A macOS reader assumes the Linux behavior.
-      - They see nothing when SIP is not on the interface libpcap happened to
-        pick.
-      - That capture looks merely quiet.
-
-  - Corrected in `-d`'s CLI help and both CLI reference trees.
-  - Promiscuous mode's non-application to `any` is noted where it belongs.
-  - `device_default_is_documented_per_platform` holds the wording.
-  - It is mutation-tested against the phrasing it replaced.
-
-  - `capture_status` now names the resolved default too: `"any (all
-    interfaces)"`.
-  - When first added, it reported `"auto"`.
-  - That told an agent nothing about whether one interface or all of them were
-    in scope.
-
-### Added
-- **`capture_status` and `server_capabilities` MCP tools.**
-  - Tier 1 of `docs/design/mcp-tool-roadmap.md`.
-  - That roadmap came out of "how do I shut down the remote sipnab?".
-  - It found that an agent could not answer a more basic question first.
-
-  - Every one of the previous eleven tools queried *what was captured*.
-  - None said **what the server is attached to**.
-  - An agent could not tell:
-    - a live interface from a file replay,
-    - how long it had run,
-    - or whether stopping would lose anything.
-  - That is precisely why it could not reason about stopping.
-  - That gap is worth closing on its own.
-  - It is also the prerequisite for a safe shutdown tool.
-
-  - `capture_status` reports source, name, uptime, counts, exhaustion, and
-    `unsaved`.
-    - That field is true only
- for a live capture with no output file.
-    - Its packets are held in memory and nowhere else.
-  - With no capture context attached, it reports `"unknown"` rather than
-    guessing.
-    - Agents consult this field before destroying something.
-    - There, a wrong `"live"` is worse than an admission of ignorance.
-
-  - `server_capabilities` reports the version and compiled-in features.
-  - It reads them from `cfg!`, so it cannot claim a feature the binary lacks.
-  - An agent asking for decryption on a build without `tls` previously got a
-    confusing failure, rather than a clear one.
-
-  - Both are read-only.
-  - That preserves the invariant that no MCP tool mutates a store.
-
-### Fixed
-- **Passing both `-I` and `-d` silently read the file.**
-  - They parse together, and `-I` wins.
-  - sipnab reads the capture and never opens the interface.
-  - The output is byte-identical to a correct run.
-  - No warning, no error, no indication anything was ignored.
-  - Someone adapting a documented pcap command to watch live traffic naturally
-    adds `-d` and leaves `-I` in place.
-  - An agent then answers questions about a stale capture with total
-    confidence.
-  - For a diagnostic tool, a confident wrong answer is worse than a crash.
-    Nobody has cause to doubt it.
-  - sipnab now warns on stderr.
-  - The warning names both flags and says which one to remove.
-  - A warning rather than an error.
-    - The precedence is long-standing.
-    - Someone may rely on it.
-
-### Changed
-- **Live capture is now a first-class step in the MCP walkthrough**, not a
-  footnote after the pcap recipe.
-  - Reported by a user who had the SSH setup working against a file.
-  - They could not tell whether `-I` was still required for real-time capture.
-  - The section now:
-    - shows the `-I` / `-d` choice as a table,
-    - gives the live command in full,
-    - and warns about passing both.
-
-### Changed
-- **How-to headings now name the reader's goal, not the mechanism.**
-  - Someone was looking for "sipnab on a remote server, Claude Code on my
-    laptop".
-  - They could not find the instructions.
-  - The section was called *"Scenario 2A — SSH-launched stdio: ad-hoc, zero
-    server configuration"*.
-  - That is accurate.
-  - It is useless to anyone who did not already know that "SSH-launched stdio"
-    was the thing they wanted.
-
-  - Measured before changing anything. Task-first headings ran:
-    - 90% in `tui-walkthrough.md`,
-    - 62% in the cookbook,
-    - and **8%** in `mcp-walkthrough.md`.
-  - The repo knew how to do this everywhere except its newest surface.
-  - Those docs were written from the implementation outward.
-  - Researched against [Diátaxis](https://diataxis.fr/how-to-guides/):
-    "Choose titles that say exactly what a how-to guide shows".
-  - That source also names the deeper fault.
-    - `mcp-walkthrough.md` is a set of how-tos wearing a tutorial's name.
-    - That is where a label like "2A" comes from.
-
-  - 16 headings renamed.
-  - The mechanism is preserved as a subtitle, so nothing accurate is lost.
-  - The page opens with an index of tasks.
-  - It states that it is a set of independent how-tos, rather than a sequence.
-  - `mcp-walkthrough.md` went 8% → 64%.
-  - The remainder are legitimately nouns (`Codex CLI`, `Cursor`).
-  - That is why the new gate is a per-page ratchet rather than a threshold.
-  - Anchors changed.
-    - That is acceptable pre-1.0.
-    - `link_integrity_test` proved no internal link was left dangling.
-
-### Added
-- **Diagrams in the user-facing docs.**
-  - `build-site-pages.py` had no mermaid handling at all.
-  - So a diagram in a user doc would have shipped to the site as literal fence
-    text.
-  - The feature silently did not exist there, while working one directory
-    over.
-  - It now reuses the internals generator's `convert_mermaid`.
-  - It sets `has_diagrams`, which gates the 3.4 MB bundle.
-  - `mcp-walkthrough.md` gains:
-    - a block diagram of the three deployment shapes,
-    - and a sequence diagram of the SSH-launched stdio flow.
-
-- **`how_to_headings_stay_task_first`** — a per-page ratchet on the task-first
-  ratio.
-  - Floors may rise.
-  - Lowering one needs an argument.
-  - Mutation-tested by restoring the original headings.
-    - That drops the walkthrough to 48% and fails the gate.
-
-### Fixed
-- **The plugin example tests raced each other.**
-  - All five call the same `build_example()`.
-  - libtest runs them in parallel.
-  - So five concurrent `cargo build`s hit one target directory.
-  - They serialize on cargo's package-cache lock.
-  - The artifact check does not.
-  - So a test could stat the path while another build was still writing it.
-    - The error read "build reported success but produced no artifact".
-  - It passed on Linux and failed on macOS.
-  - That is what a race looks like when you only run it twice.
-  - The build now happens once per test binary, behind a `OnceLock`.
-  - Confirmed over six clean-slate runs.
-  - It is faster: one build rather than five.
-
-- **The plugin example test failed under coverage.**
-  - It shells out to `cargo build --target wasm32-unknown-unknown`.
-  - That nested build cannot carry `cargo llvm-cov`'s instrumentation.
-    - wasm32 ships no `profiler_builtins`.
-    - So it fails with `E0463`.
-  - Scrubbing the coverage variables from the child environment fixed the
-    reproduction I could build locally.
-  - It *did not* fix CI.
-  - So the flags reach the child by a route that simulation did not cover.
-
-  - Rather than keep guessing at plumbing that cannot be reproduced here, the
-    coverage job now skips these tests by name.
-    - `cargo-llvm-cov` is not installed locally.
-  - That is the same treatment `cli_goldens` already gets, for the same
-    reason.
-  - They run in full in the CI workflow's plain `cargo test`.
-  - Only their coverage contribution is dropped.
-  - The wasm artifact was never instrumented anyway.
-  - The tests share a `wasm_plugin_` prefix *because* it is the skip filter.
-  - The module comment says so.
-  - So a rename cannot silently put them back in the coverage run.
-
-### Changed
-- **The MCP docs sent remote users down the wrong path.**
-  - `docs/mcp.md` said "When the agent runs on a different host, switch to the
-    HTTP transport".
-  - That points the most common setup at ports, bearer tokens and a systemd
-    unit it does not need.
-    - The most common setup is Claude Code on a laptop, with captures on a
-      server you already SSH into.
-  - That setup wants stdio over SSH.
-    - Nothing listens on the server.
-    - The SSH key is the authentication.
-  - The recipe existed, in `mcp-walkthrough.md` scenario 2A.
-  - `mcp.md` linked to it nowhere.
-
-  - `mcp.md` now opens with a transport-choice table.
-    - It is keyed on *whether anything must keep listening*, rather than on
-      where the agent runs.
-  - It carries a full step-by-step SSH quick start:
-    - each step tagged `[laptop]` or `[server]`,
-    - the non-interactive-SSH precheck that prevents the silent hang,
-    - a symptom/cause/
-      fix table,
-    - and the one-line manual invocation that surfaces the error the MCP client
-      swallows.
-  - The HTTP section now says what it is actually for: a capture that must
-    outlive the agent session.
-  - It no longer says "remote".
+- **The docs say what omitting `-d` captures on each platform.**
+  - Effect: on Linux it is the `any` pseudo-device, every interface at once, loopback included.
+  - Effect: on macOS and BSD it is one interface, libpcap's default from the routing table.
+  - Effect: `capture_status` names the resolved default, such as `"any (all interfaces)"`.
+  - Docs: [CLI reference](docs/cli-reference.md)
+- **Live capture is a full step in the MCP guide.**
+  - Effect: a table shows the `-I` and `-d` choice, with the live command in full and a warning about passing both.
+  - Credit: Reported by a user who had the SSH setup working against a file.
+- **MCP guide headings name the reader's goal.**
+  - Effect: 16 headings name the task, as [Diátaxis](https://diataxis.fr/how-to-guides/) advises, with the mechanism as a subtitle.
+  - Effect: the page opens with an index of tasks.
+  - Limit: their anchors changed.
+- **The MCP docs send a laptop agent with server captures to stdio over SSH.**
+  - Was: `docs/mcp.md` sent any agent on another host to the HTTP transport.
+  - Effect: a transport-choice table and an SSH quick start lead the page; HTTP is for a capture that outlives the session.
+  - Docs: [MCP server](docs/mcp.md)
 
 ## [0.5.69] - 2026-07-31
 
-### Fixed
-- **CI went red on the plugin work in two ways, both from adding a
-  feature-gated flag and a test that builds a real wasm32 artifact.**
-  - `plugin_example_test` runs `cargo build --target wasm32-unknown-unknown`
-    exactly as the docs instruct.
-  - That passes locally.
-  - It fails on a runner without that target (`can't find crate for std`).
-  - So the `Check` and `Coverage` jobs now install it.
-  - The test is not weakened. Building the artifact is the whole point of it.
-
-  - Separately, `readme_long_flags_exist_in_cli` enumerates flags from the clap
-    command *as built*.
-  - So `--plugin` is invisible under a reduced feature set, while the docs
-    still describe it.
-  - The gate now carries an explicit `FEATURE_GATED` list.
-  - So a `#[cfg(feature)]` flag is a deliberate entry, rather than something a
-    reader discovers from a red matrix job.
-
-  - Local verification now covers what CI actually runs.
-  - That is all eleven feature combinations in the matrix, not just
-    `--all-features`.
-
 ### Security
-- **A hostile plugin could exhaust host memory before the cap was checked.**
-  - The WASM host validated `mem.size()` *after* `instantiate_and_start`.
-  - But WASM allocates a module's declared minimum linear memory at
-    instantiation.
-  - So a module declaring 2 GiB was handed 2 GiB, and only then refused.
-  - The test that caught it passed, taking 25 seconds to do so.
-  - That is what a check that reports a problem after causing it looks like.
-  - The cap is now a `wasmi` `StoreLimits`, installed on the store before
-    instantiation.
-  - So the engine refuses in 0.00s without allocating.
-  - Found by adversarial review of the code added earlier in this release.
 
-- **Privilege-drop verification now checks EFFECTIVE uid/gid, not only real.**
-  - The effective ids are what the kernel enforces against.
-  - They are also what an attacker with code execution inherits.
-  - `setuid()` called by root sets real, effective and saved together.
-  - So the current sequence cannot diverge.
-  - That is why asserting it is worth doing. It costs two syscalls once per
-    process.
-  - It is the line that catches a future edit that does one of these:
-    - switches to `setresuid`,
-    - inserts a `seteuid`,
-    - or reorders the drop.
-  - A half-completed drop would leave every parser in the program running with
-    authority it was never meant to have.
-
-### Fixed
-- **`site_release_date_matches_changelog` enforced the bug it was written to
-  prevent.**
-  - It compared `release_date` against the CHANGELOG date for `version`.
-  - That is the *crate* version.
-  - Meanwhile `download.html` does
-    `{% set v = config.extra.published_version %}`.
-  - It renders that version beside `release_date` in a single sentence.
-  - So at every release cut, the gate demanded the date of a release that did
-    not exist yet.
-  - Satisfying it would have made /download read "v0.5.68 — released <the day
-    0.5.69 was cut>".
-  - That is the exact version/published-version conflation the split exists
-    to prevent.
-  - The gate meant to catch it enforced it.
-  - It now reads `published_version`.
-  - It is mutation-tested against the date the old gate asked for.
+- **The plugin host caps a module's declared memory before instantiating it.**
+  - Was: the WASM host checked the memory cap after instantiation, so a module declaring 2 GiB got 2 GiB first.
+  - Effect: the engine refuses such a module at once, without allocating.
+- **The privilege drop checks the effective user and group ids, not only the real ones.**
+  - Effect: the effective ids are what the kernel enforces, so the check catches a drop left half done.
 
 ### Added
-- **WASM plugin API — third-party dialog detections.**
-  - `--plugin <path.wasm>` loads a sandboxed module that contributes its own
-    findings.
-  - They appear under `plugin_findings` in `--json-dialogs`.
-  - Behind the **non-default** `plugins` feature.
-  - The stock build gains no interpreter, no dependency, and no flag.
 
-  - The backlog said "D7 rules out Lua; WASM is the path if plugins are ever
-    needed".
-  - Nobody had tested that conditional.
-  - So the spec at `docs/design/wasm-plugin-api.md` answers D7's three
-    objections one at a time.
-  - It measures the third, rather than arguing it.
-    - wasmi costs **+1.56 MB and 15 transitive crates** (4% on 352).
-    - That is against a 5.0 MB binary and a public "under 10 MB" claim.
-  - It also names the gap the existing three mechanisms leave:
-    - The filter DSL selects.
-    - The NDJSON pipe reshapes.
-    - Exec hooks react.
-    - None of them lets a site-specific *detection* report through sipnab's own
-      surfaces.
-
-  - A plugin has **no imports at all**: no WASI, filesystem, network or clock.
-  - So the sandbox is an empty import table, rather than an allowlist.
-  - `a_plugin_that_imports_anything_cannot_instantiate` holds it.
-  - Fuel metering cuts off an infinite loop.
-  - A fresh instance per dialog stops a plugin carrying state between calls.
-    - That keeps findings a pure function of their dialog.
-  - sipnab reports every failure against that dialog.
-  - A failure never fails the capture.
-
-  - Findings must cite evidence indices, exactly as the built-ins must.
-  - That forced a correction while writing it:
-    - The input was specified as the `--json-dialogs` document.
-    - That document has no message list.
-    - So a plugin would have had to produce indices it could not compute.
-  - The input now carries the messages.
-
-  - `crates/sipnab-plugin-example` is a worked example detecting short answered
-    calls.
-  - It is built for `wasm32-unknown-unknown` and exercised end to end:
-    - The test runs the documented build command.
-    - It loads the artifact.
-    - It asserts the finding reaches real CLI output.
-  - Across the sample captures, it fires on five.
-  - It stays quiet on the 60-second call.
-
-- **The OpenSSF badge answer sheet is now gated.**
-  - A badge submission is a self-certification that nobody audits.
-  - That is exactly why its claims need something holding them up.
-  - `openssf_badge_test` checks the mechanically checkable subset:
-    - Cited files exist.
-    - The quoted `test_policy` line is still in `CONTRIBUTING.md`.
-    - clippy is still deny-on-warning.
-    - The named crypto crates are real dependencies.
-    - The fuzz-target count and every target name match the directory.
-  - That last one would have caught the original error.
-  - The sheet first claimed 10 targets, against a real 15.
+- **A WASM plugin API for third-party dialog detections.**
+  - Effect: `--plugin <path.wasm>` loads a sandboxed module whose findings appear under `plugin_findings` in `--json-dialogs`.
+  - Limit: only in builds with the non-default `plugins` feature; the stock build gains no interpreter and no flag.
+  - Effect: a plugin has no imports, fuel metering ends a loop, and each dialog gets a fresh instance.
+  - Effect: sipnab reports a plugin failure against its dialog; it never fails the capture.
+  - Docs: [Plugins](docs/plugins.md)
 
 ### Fixed
-- **`SUPPORT.md` and `SECURITY.md` disagreed about where to report a
-  vulnerability.**
-  - `ISSUE_TEMPLATE/config.yml` routes reporters to a GitHub private advisory.
-  - `SECURITY.md` asks for email.
-  - `SUPPORT.md` asserted the advisory route without checking.
-  - Both channels are private, so nothing leaked.
-  - But which inbox a report landed in depended on which page the reporter
-    read.
-  - `SUPPORT.md` now defers to `SECURITY.md`, instead of keeping a second copy
-    of the answer.
-  - The gate fails if it starts naming a channel `SECURITY.md` does not.
-  - **Which route is canonical is still an open question for the maintainer**
-  - The docs merely stopped contradicting each other.
-- **`js/xss-through-dom` in the hero image swap (CodeQL, high).**
-  - The swap shipped in 0.5.68.
-  - It stored the animated demo's URL in a `data-animated` attribute.
-  - It assigned it to `hero.src`.
-  - An image `src` is a script-URL sink.
-  - So a DOM-sourced string reaching it is an XSS flow, no matter what the
-    value happens to be.
-  - "it is a constant I control" describes the current template, not the code.
-  - The next edit is under no obligation to keep that promise.
-  - The URL now comes from Zola via `get_url(path='demos/01-intro.webp') | json_encode | safe`.
-  - That is the same idiom `base.html` already uses for config values.
-  - It removes the source, rather than arguing with the sink.
-  - The template gate now rejects the data-attribute shape outright.
+
+- **`SUPPORT.md` defers to `SECURITY.md` for reporting a vulnerability.**
+  - Was: `SUPPORT.md` named the GitHub private advisory while `SECURITY.md` asked for email.
+  - Limit: which of the two private routes is canonical is still open.
+- **The website's hero image swap is no longer a DOM XSS flow.**
+  - Was: CodeQL `js/xss-through-dom` (high) flagged the 0.5.68 swap that read its image URL from a `data-animated` attribute.
+  - Effect: the site generator writes the URL into the script.
 
 ## [0.5.68] - 2026-07-30
 
 ### Added
-- **`--json-dialogs` — one JSON object per call, from the CLI.**
-  - `--json` has always been a per-message stream.
-  - The aggregated per-dialog document existed only over REST and MCP.
-  - So the documented way to ask "which calls failed and why" was `--json`
-    piped through jq.
-  - The reader joined `status_code` back to `call_id` by hand.
-  - That stream also carries every provisional response.
-  - That is why a bare `100 Trying` turned up under a `state == 'Failed'`
-    filter.
-  - The filter selects *dialogs*. The output was *messages*.
 
-  - Same document the REST API returns, one compact line per call.
-  - It is emitted after capture.
-  - Pair with `--no-cli-print` to get only the objects.
-
-- **The dialog document now carries `final_status_code` and
-  `final_status_reason`.**
-  - Without them, `state` said `Failed`.
-  - The reader still had to go back to the message stream to learn whether
-    that was a 486, a 503 or a 404.
-  - That is the exact workaround the new flag exists to remove.
-  - Auth challenges are excluded.
-    - So a call challenged and then answered reports 200, not the 401.
-  - The reason phrase is verbatim from the wire.
-  - [RFC 3261 section 7.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.2)
-    leaves it free text. So match on the code.
-
-- **`DialogState::Redirected` — a 3xx is no longer indistinguishable from an
-  unanswered call.**
-  - [RFC 3261 section 21.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.3): a redirect names a Contact the UAC should try instead.
-  - The dialog ended. The call did not fail.
-  - The retry is a new dialog with a new Call-ID.
-  - Before this, no handler matched 3xx at all.
-  - So a redirected call kept its pre-answer state, and read as one nobody
-    answered.
-
-  - All four state machines redirect now.
-  - They are guarded on the pre-answer states, like every other final-response
-    transition.
-  - So a late or spurious 3xx cannot un-answer a live call.
-  - `state == 'Redirected'` works in:
-    - the filter DSL,
-    - the REST `state` parameter,
-    - and the `sipnab_dialogs_total{state}` metric.
-
-  - Adding the variant broke five `match` arms loudly.
-  - The compiler found every one.
-  - It would have left four hand-written enumerations quietly wrong:
-    - two doc pages,
-    - a metric list,
-    - and a test array.
-  - That asymmetry is why `documented_dialog_states_cover_the_enum` now checks
-    the pages carry every state.
-  - A filter value nobody documents is a filter nobody uses.
-
-- **An auth challenge no longer fails an INVITE dialog, and every
-  method-by-response pair is now checked.**
-  - All four dialog handlers classify through `response_class()`, instead of
-    carrying their own ranges.
-  - `every_method_and_class_has_a_declared_transition` drives 14 methods × 75
-    registered response codes: 1050 pairs.
-  - It checks them against a rule stated per (family, class), rather than a
-    transcript.
-
-  - The bug that found:
-    - A 401 or 407 on an INVITE set `Failed`.
-    - The 2xx that followed could not lift it back out.
-    - That transition only admits the pre-answer states.
-    - So a challenged call that authenticated and connected reported
-      **Failed**.
-    - Meanwhile `outcome_code()` correctly reported 200.
-  - `domain-primer.md` had documented the intermediate rule all along.
-  - `update_register_state` implemented it.
-  - The INVITE handler never did.
-  - A captured `BYE` hid it by forcing `Completed`.
-  - That is why the sample captures read correctly.
-  - The calls it misreported were the ones still up, or the ones whose BYE
-    never made the capture.
-  - In other words: live capture.
-
-  - `SUBSCRIBE` gets the same rule.
-  - A challenge no longer terminates a subscription.
-
-  - **3xx remains a known gap, now pinned.**
-    - A redirect leaves the dialog in its pre-answer state.
-    - sipnab has no `Redirected` variant.
-    - Adding one changes the JSON schema, the filter DSL and the TUI column.
-  - The matrix records the current behavior.
-  - So the gap is a decision on the record.
-  - Closing it fails there first.
-
-- **`response_class()` — one classifier, replacing inline ranges in four
-  handlers.**
-  - The classes: `provisional`, `success`, `redirect`, `challenge`,
-    `canceled`, `declined`, `failure`.
-  - The dialog state machine answered this with three restated forms, per
-    handler:
-    - `400..=699` in one arm,
-    - `401 | 407` in another,
-    - and a bare `487` in a third.
-  - Two defects lived in the gaps:
-    - A 487 could not move a dialog at all.
-    - 3xx was handled nowhere.
-  - `response_class_matches_the_documented_table` reads
-    `docs/sip-response-codes.md` and holds the two together.
-  - So adding a code to the page without teaching the classifier fails.
-
-- **The hero animates, without costing the LCP metric.**
-  - The static screenshot stays the `fetchpriority="high"` element.
-  - The animated demo swaps in on `load`, once first paint is already
-    recorded.
-  - Both files are 1200x700. So nothing shifts.
-  - The animated image decodes before the swap.
-    - So a slow fetch leaves the screenshot up, rather than blanking the hero.
-  - `prefers-reduced-motion` skips the swap *and* the fetch.
-    - That animation loops forever.
-
-  - We measured video and rejected it.
-  - 18 frames of terminal text over 14.2s is a slideshow, not motion.
-  - Video codecs have no temporal continuity to exploit.
-  - The h264 encodes that beat the 350 KiB lossless WebP do it at SSIM 0.985,
-    on the text the demo exists to show.
-  - The encode that holds fidelity costs 415 KiB.
-  - That is 18% *more* than the WebP already shipping.
-
-- **SIP diagnosis detections 4–7 — missing `ACK`, abandoned/canceled, high
-  post-dial delay, registration failure.**
-  - The set is complete. A dialog now reports:
-    - an answered `INVITE` that was never acknowledged,
-    - a call canceled or left without an outcome,
-    - ring-back slower than the E.721 target,
-    - and a `REGISTER` that was rejected, or granted less time than it asked
-      for.
-  - Every finding carries the message indices it was drawn from.
-  - Every surface renders them from the same structure:
-    - `--json`,
-    - `--json-dialogs`,
-    - REST,
-    - MCP,
-    - the call report,
-    - and both TUI views.
-
-  - Three detections need a threshold.
-  - Each is quoted from a numbered clause, rather than chosen:
-    - Post-dial delay 11.0 s.
-      - Table 2/E.721, 95th-percentile international at normal load.
-      - Post-selection delay is `INVITE` to first `18x` under ISDN names.
-    - The `ACK` window, 32 s (Timer H).
-    - The no-final-response window, 180 s.
-      - That is Timer C.
-      - Its defining sentence is "the case where an INVITE request never
-        generates a final response".
-  - `SignalingThresholds` makes all three configurable.
-
-  - The care is in what these *do not* report.
-  - A `BYE` suppresses a missing `ACK`.
-    - [RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15) means a hangup proves the `ACK` arrived.
-    - Without that guard, an ordinary completed call whose capture dropped one
-      packet was reported as broken.
-    - A TUI snapshot caught that. No unit test would have.
-  - A call with no final response is `NoFinalResponse`, never a failure.
-    - Timer C bounds it.
-    - So in-flight calls at the end of a capture stay quiet.
-  - `Expires: 0` is excluded from registration analysis.
-    - That is a phone deliberately going offline.
-
-### Fixed
-- **`signaling_diagnosis` was never declared in the call-report JSON schema.**
-  - `call_report.schema.json` sets `additionalProperties: false`.
-  - So every diagnosed call report failed validation.
-  - That had been true since detections 1–3 shipped, not since 4–7.
-  - The schema test never caught it.
-    - Both of its fixtures are healthy calls that emit no diagnosis at all.
-    - So the one shape that could fail was the one shape never tested.
-  - The field is now fully declared.
-  - A test asserts a diagnosed fixture actually carries a diagnosis, before
-    validating it.
-
-### Added
+- **`--json-dialogs` prints one JSON object per call.**
+  - Effect: it is the dialog document the REST API returns, one compact line per call, emitted after capture.
+  - Do: add `--no-cli-print` to get only the objects.
+- **The dialog document carries `final_status_code` and `final_status_reason`.**
+  - Effect: auth challenges do not count, so a call challenged and then answered reports 200.
+  - Limit: the reason phrase is free text ([RFC 3261 section 7.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.2)); match on the code.
+- **A redirected call has the dialog state `Redirected`.**
+  - Was: no handler matched 3xx, so a redirected call read as unanswered ([RFC 3261 section 21.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.3)).
+  - Effect: `state == 'Redirected'` works in the filter DSL, the REST `state` parameter and `sipnab_dialogs_total{state}`.
+  - Limit: a late 3xx cannot un-answer a live call.
+- **Signaling diagnosis adds four detections.**
+  - Effect: an answered `INVITE` never acknowledged, a canceled or abandoned call, high post-dial delay and a failed `REGISTER`.
+  - Effect: thresholds come from E.721 (11.0 s post-dial delay), Timer H (32 s) and Timer C (180 s).
+  - Effect: a `BYE` proves the `ACK` arrived ([RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15)); `Expires: 0` is not a failed registration.
+  - Effect: every surface shows the findings with the message indices they came from.
+- **The website hero animates after the browser records the first paint.**
+  - Effect: `prefers-reduced-motion` skips both the swap and the download.
 - **`SUPPORT.md` and `MAINTAINERS.md`.**
-  - The routing already existed.
-    - `ISSUE_TEMPLATE/config.yml` has sent questions to Discussions, and
-      security reports to a private advisory, for some time.
-  - But a reader had to open the YAML to find it.
-  - Both files state what is already configured, rather than inventing
-    process.
-  - That includes the parts nobody enjoys writing down:
-    - one maintainer,
-    - no SLA,
-    - no maintenance branches,
-    - no succession plan.
-
-  - Vale now lints both.
-    - `CONTRIBUTING.md` and `SECURITY.md` stay out for now.
-    - They have 35 alerts between them. That is a backlog, not a gate.
-  - codespell covers them.
-  - `root_community_file_links_resolve` checks that the six root community
-    files' cross-references and anchors resolve.
-  - Nothing had been checking those.
-    - The link tests walk `docs/` and the Zola content.
-    - So a rename of `SECURITY.md` would have broken the sidebar files in
-      silence.
-
-### Fixed
-- **`explain_response_code()` had drifted from the registry in both
-  directions.**
-  - It explained **409 Conflict**.
-    - That is an [RFC 2543](https://www.rfc-editor.org/rfc/rfc2543.html) code that RFC 3261 removed.
-    - It appears in no registry. It is the same phantom Wikipedia lists.
-  - It had no explanation at all for three registered codes:
-    - **424 Bad Location Information**,
-    - **425 Bad Alert Message**,
-    - and **430 Flow Failed**.
-  - The three are written now.
-  - 409 stays, with its obsolescence stated.
-    - A capture from an old implementation can still carry one.
-    - A reader deserves to be told it is dead, rather than shown nothing.
-- **Nine descriptions on the response-code page were table-of-contents
-  fragments**
-  - Example: "8.3.1. 202 (Accepted) Response Code ." and similar.
-  - They came from an extractor that matched a heading in the TOC, instead of
-    the body.
-  - Re-extracted with the rule that body headings sit at column 0.
-  - Only 402 still reads short.
-  - "Reserved for future use." is RFC 3261's complete text for it.
-
-- **`docs/sip-header-fields.md` — every header field, and the nineteen compact
-  forms pinned to the registry.**
-  - All 134 fields from the IANA *Header Fields* registry.
-  - Each comes with its compact alias where one exists, and the RFC that
-    defines it.
-  - It adds [RFC 3261 section 20](https://www.rfc-editor.org/rfc/rfc3261.html#section-20)'s own description for the 47 it defines.
-
-  - The compact forms are the part that matters.
-  - [RFC 3261 section 7.3.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.3.3) makes `v:` and `Via:` exactly equivalent.
-  - So a parser that knows only the long form does not merely miss a header.
-  - Someone can walk past it deliberately.
-  - That is the `y:` STIR/SHAKEN evasion `docs/design/compact-headers-spec.md`
-    already records.
-  - `COMPACT_HEADERS` carries all nineteen and matches the registry exactly.
-  - `compact_headers_match_the_iana_registry` now holds it there.
-  - It separately checks that each one actually expands through the parser.
-    - A correct table wired to nothing would pass a comparison on its own.
-
-- **`docs/sip-methods.md` — every SIP method, recorded the way the response
-  codes are.**
-  - All 14 in the IANA *Methods* registry. Each comes with:
-    - the RFC section that defines it,
-    - a deep link,
-    - the RFC's own words,
-    - and which of sipnab's four dialog state machines it drives.
-  - `INVITE`, `REGISTER` and `SUBSCRIBE` each get their own.
-  - The other eleven share a generic one.
-  - That is worth knowing before reading a state a method never had semantics
-    for.
-
-- **`SipMethod` is pinned to the IANA methods registry.**
-  - All 14 registered methods parse to a named variant.
-  - Each round-trips to its canonical token.
-  - Nothing enforced that before.
-  - The failure was silent by construction.
-    - An unrecognised method becomes `Custom`.
-    - It falls to the generic dialog handler.
-    - That is right for a private extension.
-    - It is wrong for a registered one nobody noticed.
-  - A new registration is now a decision rather than a default.
-
-### Fixed
-- **A `487 Request Terminated` with no `CANCEL` in the capture left the dialog
-  in `Ringing` forever.**
-  - The `487` match arm did nothing unless the dialog was *already*
-    `Canceled`.
-  - It matches before the `400..=699` arm.
-  - So the response did not fall through to `Failed` either.
-  - So a canceled call whose CANCEL went uncaptured reported as one still
-    waiting for an answer.
-  - That is a different diagnosis from the one the wire carried.
-
-  - [RFC 3261 section 21.4.25](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.4.25) says a 487 means the request "was terminated by a
-    BYE or CANCEL request".
-  - The 487 is itself the proof.
-  - Seeing the CANCEL is not a precondition.
-    - A CANCEL can take a different path from the response.
-    - A capture can start mid-dialog.
-    - Sampling can drop it.
-  - A 487 whose CSeq method is INVITE now sets `Canceled` from `Trying`,
-    `Ringing` or `Canceled`.
-  - It is guarded on those pre-answer states, for the same reason the 2xx arm
-    is.
-    - Once a final 2xx has established the call, the CANCEL has no effect
-      ([RFC 3261 section 9](https://www.rfc-editor.org/rfc/rfc3261.html#section-9),
-      [section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15)).
-    - So a late 487 must not un-answer it.
-
-  - Neither path had a test.
-  - No sample capture in the repo contains a 487 at all.
-  - That is why it survived.
-  - Both now have one.
-
-### Added
-- **`docs/sip-response-codes.md` — every SIP response code, from the registry
-  rather than a summary of it.**
-  - All 75 codes in the IANA *Response Codes* registry. Each comes with:
-    - its canonical reason phrase,
-    - a deep link to the RFC section that defines it,
-    - the RFC's own words describing it,
-    - and how sipnab classifies it.
-
-  - Sourced from
-    <https://www.iana.org/assignments/sip-parameters/sip-parameters-7.csv>.
-  - Not from Wikipedia.
-    - It disagrees with the registry in five phrases.
-    - It lists two codes no registry has.
-  - 437 is *Unsupported Credential*, not *Unsupported Certificate*.
-    - [RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2) names the latter as the previous name.
-  - 500 is *Server Internal Error*, not *Internal Server Error*.
-  - 202 reads *Accepted (Deprecated)*.
-  - 409 and 411 come from RFC 2543, which RFC 3261 obsoleted.
-
-  - IANA leaves `Reference` blank for the 50 codes RFC 3261 defines.
-  - It cites an RFC for the other 25.
-  - Those 50 line up exactly with the 50 per-code subsections in
-    [RFC 3261 section 21](https://www.rfc-editor.org/rfc/rfc3261.html#section-21).
-  - That is how we confirmed the convention, rather than assuming it.
-
-  - The classification is the part sipnab needs: `provisional`, `success`,
-    `redirect`, `challenge`, `canceled`, `declined`, `failure`.
-  - Only the last is a failed call.
-  - Folding the others into "failed" loses what an operator acts on:
-    - A call that drew a `challenge` and never authenticated is a provisioning
-      problem.
-    - One that ended `canceled` is a caller who hung up.
-    - One that came back `declined` reached a human who said no.
-
-  - The tables sit inside `<!-- vale off -->`.
-    - The descriptions quote normative text.
-    - That text is not ours to reword for a house style guide.
-  - `requestor` joins the codespell ignore list for the same reason.
-    - It is RFC 3261's spelling.
+  - Effect: they state the routing in place: questions to Discussions, security reports to a private advisory.
+  - Limit: one maintainer, no SLA, no maintenance branches, no succession plan.
+- **A reference page for every SIP response code, from the IANA registry.**
+  - Effect: all 75 codes, with reason phrase, defining RFC section and sipnab's class; [RFC 3261 section 21](https://www.rfc-editor.org/rfc/rfc3261.html#section-21) defines 50.
+  - Effect: the page names 437 Unsupported Credential, after [RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2), and 500 Server Internal Error.
+  - Effect: the classes are `provisional`, `success`, `redirect`, `challenge`, `canceled`, `declined` and `failure`; only `failure` is a failed call.
+  - Docs: [SIP response codes](docs/sip-response-codes.md)
+- **A reference page for every SIP method.**
+  - Effect: all 14 IANA methods, with the dialog state machine each drives; each parses to a named method.
+  - Docs: [SIP methods](docs/sip-methods.md)
+- **A reference page for every SIP header field and compact form.**
+  - Effect: all 134 IANA header fields, with [RFC 3261 section 20](https://www.rfc-editor.org/rfc/rfc3261.html#section-20)'s description for the 47 it defines.
+  - Effect: sipnab expands all nineteen compact forms, which [RFC 3261 section 7.3.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-7.3.3) makes equal to the long names.
+  - Docs: [SIP header fields](docs/sip-header-fields.md)
 
 ### Changed
-- **The Vale style package is pinned to a release, and a gate holds it
-  there.**
-  - `Packages = Google` resolved through the registry to a `releases/latest`
-    download URL.
-  - CI runs `vale sync` on every job.
-  - So every prose gate depended on whatever upstream published most recently,
-    with no commit in this repository.
-  - A local styles tree is only as fresh as the last manual sync.
-  - That means a green local run was not evidence about CI.
 
-  - Google v0.7.0 shipped 2026-07-30 13:43 UTC, mid-session.
-  - It rewrote `Google.OxfordComma`'s regex.
-  - A rule had been measured, mutation-tested and enabled against the previous
-    package.
-  - It reported 0 alerts locally and 35 in CI, and main went red.
-  - Every GitHub Action and container base image here is pinned by digest, for
-    exactly this reason.
-  - The style package was the one dependency that floated.
-
-  - `vale_style_package_is_pinned_to_a_release` now fails on:
-    - a bare registry name,
-    - a `latest` URL,
-    - and a URL carrying no `vX.Y.Z`.
-  - `build-ci-release.md` gains a section on the prose gates.
-    - It had never documented them.
-    - Its workflow table described `quality.yml` as coverage and clippy only.
-
-- **The last five backlog rules worked: two enforced, three rejected.**
-  - 14 authored alerts, 28 counting the generated mirrors.
-  - They split four ways.
-
-  - Enforced after a small pass: **`Google.Ellipses`**
-    - Three ellipses stood in for "and so on" in a parenthetical list.
-
-  - **`Google.OxfordComma` was enforced and reverted the same day**
-    - The reason matters more than the rule.
-    - It was measured, mutation-tested and shipped against a local styles tree
-      that was hours stale.
-    - `.vale/styles/Google/` is gitignored.
-    - CI runs `vale sync` on every job.
-    - So CI always has whatever the registry published last.
-    - Between that local sync and the push, Google rewrote the rule.
-      - The old form was a pattern allowing one word before the conjunction.
-      - The new form is lookahead-based, allowing five.
-    - Local reported zero. CI failed with 35.
-  - Eleven missing serial commas are fixed across both passes.
-  - The rest of the new rule's alerts do not distinguish a three-item list from
-    a pair.
-    - Examples: "found and fixed", "not by packet or by call".
-  - So enforcing it would mean suppressing twelve correct sentences.
-
-  - Nothing pins that package.
-  - Every enforced rule can change under CI without a commit here.
-  - A green local run proves nothing until `vale sync` has run.
-  - `.vale.ini` now says so.
-
-  - Rejected, with the reason recorded in `.vale.ini`:
-
-    - **`Google.We` and `Google.FirstPerson`**
-      - Every authored alert sits inside quoted user speech.
-      - The cookbook opens each recipe with the complaint that sends someone
-        looking.
-      - Examples: **Problem:** *"We had a spike in failures around 14:00"*,
-        *"I can hear them but they can't hear me."*
-      - The pronoun is the user's, not the project's.
-      - It is the point of the sentence.
-      - The one real first-person plural, "a viewer we control", is fixed.
-    - **`Google.Ranges`**
-      - All four alerts are the same false positive.
-      - The token is `(?:from|between)\s\d+\s?-\s?\d+`.
-      - So any ISO date after "from" reads as a range.
-      - "the sentence dates from 2026-07-25" is parsed as "from 2026 to 07".
-      - A repository that writes dates cannot enforce this.
-
-  - Two things were misjudged on the first pass, and corrected:
-    - An apparent `OxfordComma` false positive was real.
-      - The match started at an odd offset.
-      - The list it pointed into genuinely read "two SBOMs, a provenance
-        attestation, a GHCR image and a Homebrew formula".
-    - `~1-2 us copy` was flagged as the pronoun "us".
-      - It meant *microseconds*.
-      - It now says so.
-
-- **Present tense where the docs said "will", and `Google.Will` is
-  enforced.**
-  - 20 authored alerts across 12 files, 38 counting the generated mirrors.
-  - Every one was real:
-    - "the gates that will reject it" became "the gates that reject it",
-    - "it will never under-report" became "it never under-reports".
-  - It was the smallest of the four backlog rules worked this session.
-  - It was the only one that needed no exception, no suppression and no fork.
-
-- **Semicolons that joined two sentences are now two sentences, and
-  `Google.Semicolons` is enforced.**
-  - 137 authored alerts across 27 files, 221 counting the generated mirrors.
-  - **115 were a semicolon standing between two independent clauses**
-    - Example: "The core is synchronous; async exists only at the edges".
-    - They read better split.
-    - That is the whole of Google's advice here.
-
-  - The other 22 are kept.
-  - The rule is blunter than the guidance it cites.
-  - Its entire definition is `tokens: [';']`.
-  - Semicolons separating list items that carry their own commas are the one
-    use Google's own page keeps.
-  - This tree has three such lists:
-    - the eight pre-commit gates,
-    - the bounded-input audit,
-    - and the workstream history.
-  - Those are bracketed with `<!-- vale Google.Semicolons = NO -->` in place.
-
-  - Three pages are switched off by name instead, with their generated
-    mirrors.
-  - A comment directive does not reach the content their semicolons live in:
-    - `;branch=` and `;tag=` inside SIP headers in a raw-HTML terminal mockup,
-    - `;` between CSS declarations in a `style` attribute,
-    - and an OpenSIPS `trace_id` URI in a fence indented inside a numbered list
-      item.
-  - We first tried placing a directive inside the `<pre>`.
-    - It injected blank lines into the rendered mockup.
-    - That is the failure `mockup_alignment_test` exists to catch.
+- **The docs use present tense, shorter sentences and sentence-case headings.**
+  - Effect: no anchor moved and no link changed.
 
 ### Fixed
-- **Two capitals after a colon that should have been lowercase**
-  - They were in `docs/rest-api.md` and `docs/troubleshooting.md`.
-  - There, a bold label introduced a noun phrase rather than a sentence.
 
-  - These came out of working `Google.Colons`.
-  - The config listed that rule as 71 backlog alerts.
-  - **That rule is now measured and rejected, not deferred.**
-  - Its token is `: [A-Z]`: a colon, a space, a capital.
-  - It has no exception for any of the three cases the page it links actually
-    permits.
-  - Of 36 authored alerts, 34 were correct English:
-    - 22 where a complete sentence follows the colon (which Google
-      capitalises),
-    - 9 where an acronym or identifier does (`MOS score`, `SN-01`, `D2`),
-    - and 3 a proper noun (`Ubuntu 24.04`, `**Dialogs**`).
-  - Enforcing it would have meant lowercasing 34 correct sentences, or
-    suppressing them one at a time.
-  - `.vale.ini` now carries that breakdown.
-  - So the number stops reading as 71 pending defects.
-
-- **Two sentences this session's active-voice pass had broken.**
-  - `docs/auth.md` read "an explicit id, so that it a denylist can name
-    later".
-  - `docs/internals/walkthroughs.md` said "the compiler turns away an MCP
-    tool that holds a lock across an await by the compiler before clippy gets
-    a word in".
-  - Both were substitutions that replaced a passive clause.
-  - They left its old subject or agent stranded.
-  - Found by reading the surrounding lines while fixing semicolons in the same
-    paragraphs.
-  - That is the argument for re-reading a rewritten sentence whole.
-  - Do not trust that the replaced span was the only part that mattered.
-
-- **Sentence-case headings across the published documentation, enforced.**
-  - `Google.Headings` was the largest item in the config's known backlog, at
-    311 alerts.
-  - That number counted the generated `website/content` mirrors.
-  - The authored scope was **156 across 18 files**.
-  - 87 were genuine Title Case, and are rewritten.
-    - `Build Dependencies` becomes `Build dependencies`.
-    - `Exit Codes` becomes `Exit codes`.
-  - The rest were the rule not knowing the domain.
-
-  - **No anchor moved and no link changed.**
-    - Every slugger in the repo lowercases before slugging.
-    - So `## Call List` and `## Call list` both produce `call-list`.
-  - Verified rather than assumed: zero link targets added or removed across the
-    changed files.
-
-  - Forked as `sipnab.Headings` rather than used as shipped.
-  - That follows the `sipnab.LyHyphens` precedent.
-  - Google's exception list knows Azure and TypeScript.
-  - It does not know:
-    - that RTP and DTMF are not words,
-    - that `GET` names an HTTP method,
-    - or that `488 Not Acceptable Here` is a reason phrase from RFC 3261.
-  - Four sets of headings keep their capitalisation behind scoped
-    `<!-- vale sipnab.Headings = NO -->` comments.
-  - Each comment explains itself where it sits:
-    - the literal TOML tables heading each section of the config reference,
-    - the alphanumerically numbered sub-sections in the cookbook and the MCP
-      walkthrough,
-      - Vale reads `10a.` as the first word and lowercases what follows.
-      - It handles a plain `13.` correctly.
-    - and that SIP reason phrase.
-
-  - Three things are worth knowing before touching this rule again:
-
-  - **An unescaped bracket in the exceptions list silently disables all of
-    it.**
-    - Vale compiles the list into a regex.
-    - So `[capture]` is a character class matching any of `c/a/p/t/u/r/e`.
-    - That matches nearly every word in every heading.
-    - The authored count fell from 120 to 11, and read like progress.
-    - A planted `## A Deliberately Title Cased Heading` went unreported.
-    - Escaped, it matches nothing.
-    - As a bare word, it pins `## Capture` lowercase.
-    - The rule file records all three forms.
-  - **The auto-generated vocabulary fights this rule in both directions.**
-    - `boolean` and `dialog` sit in `accept.txt` lowercase.
-      - So Vale demanded lowercase even at the start of a heading.
-    - `Combinators` sits there capitalised, captured from a Title Case heading.
-      - So it demanded a capital mid-sentence.
-    - Both are the self-referential defect `.vale.ini` already records for
-      `Vale.Terms`.
-    - The vocabulary was generated from what the docs happened to say.
-    - Five entries corrected.
-  - **`build-site-pages.py` pins an expected H1 per page and fails closed.**
-    - Renaming six page titles aborted the generator, rather than publishing a
-      mismatched mirror.
-    - Only the expected-H1 field moved.
-    - The sidebar label beside it is a separate field.
-    - The script warns not to touch it.
-    - Changing it silently reorders the docs navigation.
+- **An auth challenge no longer fails an INVITE dialog.**
+  - Was: a 401 or 407 set `Failed`, so a challenged call that then connected reported `Failed`.
+  - Effect: a challenge no longer ends a `SUBSCRIBE` subscription either.
+- **The call-report JSON schema declares `signaling_diagnosis`.**
+  - Was: every call report with a diagnosis failed validation against `call_report.schema.json`.
+- **`explain_response_code()` matches the IANA registry.**
+  - Was: it had no text for 424, 425 and 430; 409 Conflict stays, marked obsolete ([RFC 2543](https://www.rfc-editor.org/rfc/rfc2543.html)).
+- **The response-code page no longer shows table-of-contents fragments as descriptions.**
+  - Was: nine descriptions read like "8.3.1. 202 (Accepted) Response Code .".
+- **A `487 Request Terminated` without a captured `CANCEL` marks the dialog canceled.**
+  - Was: the dialog stayed `Ringing` forever ([RFC 3261 section 21.4.25](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.4.25)).
+  - Effect: only from `Trying`, `Ringing` or `Canceled`; a late 487 cannot un-answer a call ([RFC 3261 section 9](https://www.rfc-editor.org/rfc/rfc3261.html#section-9)).
+- **Two docs sentences that an earlier wording pass broke read correctly.**
+  - Was: `docs/auth.md` and `docs/internals/walkthroughs.md` each had a stranded subject.
 
 ## [0.5.67] - 2026-07-30
 
 ### Changed
-- **Active voice across the published documentation, and `Google.Passive`
-  enforced so it stays that way.**
-  - The Vale config had carried this rule disabled, with a note: "866 alerts.
-    Worth fixing, unlike the four above — passive voice in a how-to genuinely
-    hides who does what. It is a real editing pass, not a config change."
-  - Both halves held up.
-  - The 866 came from a measurement over the whole tree.
-    - It counted the exempt `docs/design`, `docs/research` and
-      `docs/superpowers` subtrees.
-    - It also counted the generated `website/content` mirrors.
-  - The authored, enforced scope was **353 alerts across 29 files**, plus 33 in
-    hand-authored site-only pages.
-  - All of them are now rewritten to name the actor.
-  - `Google.Passive = error` holds the result.
 
-  - Not forked with an exception list, unlike `Google.LyHyphens`.
-  - About a fifth of the alerts were adjectives rather than passives.
-    - Examples: "is unsigned", "is unchanged", "is malformed", "is unbounded".
-    - The rule's `[\w]+ed` catch-all caught them.
-  - Excepting those needs one of two things:
-    - negative lookahead, which Go's RE2 does not have,
-    - or swapping the catch-all for an allowlist of participles. That would
-      quietly stop catching every verb nobody thought to list.
-  - Rewording won on both counts.
-    - "the token is unsigned" became "the token carries no signature".
-
-  - Two places kept their passive, because changing it would have been a lie:
-    - A quoted error string (`cursor position could not be read`) is what the
-      binary actually prints.
-      - So it became inline code rather than prose.
-    - In `domain-primer.md`'s table of wrong assumptions, "`cumulative_lost` is
-      unsigned" *is* the mistaken belief being cataloged.
-      - It reads "has no sign bit" now.
-      - That preserves the claim, instead of inverting it.
-
-  - The promotion needed a matching `Google.Passive = NO` in each of the three
-    exempt glob sections.
-  - Emptying `BasedOnStyles` drops a section's styles.
-  - But a rule named explicitly in `[*.md]` comes back on top of that.
-  - So the promotion linted all three working-document subtrees (506 alerts),
-    until each one switched it off again.
-  - Any future promotion needs the same three lines.
+- **The published docs use the active voice.**
+  - Effect: sentences name who does what; a quoted error such as `cursor position could not be read` stays as printed.
 
 ### Fixed
-- **`docs/rest-api.md` opened by introducing itself twice.**
-  - 0.5.55 shipped the commit that merged two REST API pages into one.
-  - That commit kept both intros:
-    - The same "sipnab includes an optional REST API and Prometheus metrics
-      endpoint, enabled with the `api` feature flag." sentence appeared at
-      lines 3 and 9.
-    - The same "MCP serves the same stores" pointer appeared at lines 5 and 11,
-      one as prose and one as a callout.
-  - A reader hit the page's first claim, then hit it again four lines later in
-    slightly different words.
-  - That reads like the page is describing two different things.
-  - One intro survives, plus the callout.
-  - The callout is the better wayfinding device of the two forms.
 
-  - `wiki_intra_docs_links_resolve` caught the side effect.
-    - The page linked `mcp.md` twice.
-    - So removing the duplicate removed a real link.
-    - The pin went 180 -> 179.
-  - Its comment now says how to tell that apart from the failure it exists
-    for.
-    - A drop nobody can name is the extractor's regex breaking.
-    - Editing the number is how that gets missed.
-- **Three places claimed the release does not set
-  `MACOSX_DEPLOYMENT_TARGET`.**
-  - It has set it since 0.5.65.
-  - The pin landed in `release.yml` then, alongside
-    `published_macos_floors_match_the_toolchain`.
-  - The workflow step and the sentences denying it shipped in the same release:
-    - `docs/install.md` told readers the floors were incidental compiler
-      defaults that nothing in the repository pinned.
-    - `website/config.toml` said "release.yml never sets
-      MACOSX_DEPLOYMENT_TARGET", directly above the two values it pins.
-    - The gate's own doc comment explained that it asks rustc "precisely
-      because `release.yml` does not set a deployment target".
-      - Its body had already been rewritten to read the workflow's pin.
-  - The first of the three was fixed a commit earlier.
-  - The other two survived.
-  - That is the argument for grepping the claim, rather than the file you
-    happened to be reading.
-- **The release-artifact counts in `docs/internals/build-ci-release.md` were
-  wrong, and now come from the build matrix.**
-  - The page said a tag publishes "eight artifacts".
-  - It called the `noaudio` builds a `.deb`-only variant.
-  - A release publishes twenty-three assets.
-  - Fourteen of them are installable:
-    - six `.tar.gz`,
-    - four `.deb`,
-    - four `.rpm`.
-  - The `noaudio` builds ship an `.rpm` too.
-    - Both packaging steps gate on the target, never on the variant.
-  - Neither number had drifted into being wrong:
-    - `noaudio` landed 2026-07-07 and gained `.rpm` 2026-07-09.
-    - The `.deb`-only sentence was written 2026-07-25.
-    - The artifact count was written 2026-07-29.
-  - Both were wrong the day they were typed, by reading the matrix and counting
-    its rows.
-    - Eight is the number of *builds*.
-    - It stopped equalling the tarball count the moment a build existed that
-      produces packages and no tarball.
-
-  - `release_artifact_counts_match_the_build_matrix` now derives every count
-    from the matrix and the packaging steps' own `if` conditions.
-  - So the prose cannot restate them freely.
-  - It reads the doc's number words and compares numbers.
-  - It does not format expected words and string-match.
-    - The first version did the latter.
-    - Adding one build to the matrix made it panic about its number-word list,
-      instead of naming the stale sentence.
-  - It also fails when someone deletes a claim rather than correcting it.
-  - It refuses to state one count for `.deb` and `.rpm` if their conditions
-    ever diverge.
+- **`docs/rest-api.md` introduces itself once.**
+  - Was: since 0.5.55 the page opened with the same two sentences twice.
+  - Docs: [REST API](docs/rest-api.md)
+- **The docs no longer say the release leaves `MACOSX_DEPLOYMENT_TARGET` unset.**
+  - Was: `docs/install.md` and the site config denied the pin that `release.yml` has set since 0.5.65.
 
 ## [0.5.66] - 2026-07-30
 
 ### Added
-- **SIP problem diagnosis: detections 1–3.**
-  - `src/rtp/diagnosis.rs` could say a call had one-way audio.
-  - Nothing could say these things:
-    - a call failed on a `503` after three retransmitted INVITEs,
-    - or a phone had been looping on `401` for an hour without ever
-      authenticating.
-  - The evidence was always captured, and never read as a diagnosis.
-  - `src/sip/diagnosis.rs` now reads it, per the spec shipped in 0.5.62.
-  - That spec names these three as the slice carrying the value:
-  - **Final failure with cause**
-    - The dialog's outcome `4xx`/`5xx`/`6xx`.
-    - With the `Reason:` (RFC 3326) and `Warning:` headers. Those usually hold
-      the real cause behind a generic code.
-    - The *last* failure before any `2xx` wins.
-      - A dialog challenged `401` then failed `503` failed on the `503`.
-      - A rejected mid-call re-INVITE is not the dialog failing at all.
-  - **Authentication loop**
-    - Three or more `401`/`407` with no `2xx`.
-    - Split into two cases, because the fixes differ:
-      - credential failure (client answers, gets re-challenged),
-      - and silent drop (client never sends `Authorization`).
-    - Two challenges is normal. The first request is unauthenticated by design.
-  - **Retransmission storm**
-    - A request retransmitted with nothing coming back.
-    - Grouped by CSeq *and* top-`Via` branch.
-      - CSeq alone would call three distinct INVITEs a storm.
-    - Reports count and elapsed span.
-      - "7 INVITEs over 32 seconds" is diagnostic.
-      - "retransmissions detected" is not.
-    - The detection excludes ACK.
-      - It is never answered.
-      - So counting its repeats would flag every dialog.
 
-  - Every finding names the messages it was drawn from.
-  - Those are indices into the dialog's own message list.
-  - That is the spec's rule: a detection which cannot cite its evidence is a
-    guess the reader has to re-derive.
-  - Rendered as `signaling_diagnosis` in the dialog JSON.
-  - Omitted entirely when the diagnosis finds nothing.
-    - So a healthy dialog serializes exactly as before.
-  - Fields for detections 4–7 are absent, rather than always-null.
-    - A field that is never populated reads as "checked, nothing found".
-    - That would be false.
-- **The call report carries the signaling findings.**
-  - Text and Markdown both get a Signaling section.
-  - It lists each detection with its evidence.
-  - That is also what MCP's `get_dialog_report` returns for its non-JSON
-    formats.
-  - The report labels evidence with the message, rather than printing a bare
-    index.
-    - JSON emits `[1]`, because a machine will join it against the message
-      list.
-    - A report pasted into a ticket has no such list to hand.
-    - So it reads `#1 503 Service Unavailable`.
-  - The report marks an index outside the message list as out-of-range, rather
-    than silently dropping it.
-    - A quiet drop would make the report claim less evidence than the diagnosis
-      found.
-- **The TUI call list marks diagnosed dialogs.**
-  - A `⚠` appears in the State cell when a dialog has any signaling finding.
-  - The spec asked for this "in the style of the existing media badge".
-  - There was no existing media badge.
-  - Yet `src/tui/call_list.rs` had claimed in its module documentation to show
-    "diagnosis warning indicators" for some time.
-  - The marker shares the State cell, rather than claiming a twelfth column.
-    - A twelfth column would have meant widening the label list, the
-      visibility array, the column selector and the width table at three
-      breakpoints.
-  - It is deliberately only a marker.
-    - The call list is a dense scan view.
-    - What a badge on a row owes the reader is "this one is worth opening".
-- **The TUI call flow points at the evidence.**
-  - Each message cited by a detection carries a `[FAILURE]`, `[AUTH]` or
-    `[NO-RSP]` tag on its arrow.
-  - That is the surface where "evidence, not verdicts" stops being a
-    data-model decision.
-  - It becomes something a reader sees.
-  - A message cited twice keeps both tags.
-    - The last detection does not overwrite the first.
-  - The tag rides on the arrow, rather than in the annotation zone right of the
-    ladder.
-    - The reason is already written next to the retransmission-fold count.
-    - That zone begins one column left of the rightmost pipe.
-    - It is clipped to roughly a single character at 80 columns.
-    - So a tag drawn there would be invisible.
-    - An invisible "this is where your problem came from" is worse than none.
-    - The reader trusts the ladder to be showing them everything.
+- **Signaling diagnosis reports three detections with the messages behind each.**
+  - Effect: a final `4xx`/`5xx`/`6xx` with its `Reason:` (RFC 3326) and `Warning:` headers; the last failure before any `2xx` wins.
+  - Effect: an authentication loop, three or more `401`/`407` with no `2xx`, split into credential failure and silent drop.
+  - Effect: a retransmission storm, grouped by CSeq and top-`Via` branch, with count and elapsed span; ACK does not count.
+  - Effect: the dialog JSON gains `signaling_diagnosis`, absent when the diagnosis finds nothing.
+- **The call report has a Signaling section.**
+  - Effect: text and Markdown list each detection with its evidence, labeled like `#1 503 Service Unavailable`.
+  - Effect: MCP `get_dialog_report` returns it for its non-JSON formats; an index outside the message list shows as out of range.
+- **The TUI marks diagnosed dialogs and the messages behind each finding.**
+  - Effect: a `⚠` in the call list's State cell marks a dialog with a signaling finding.
+  - Effect: in the call flow, each cited message carries a `[FAILURE]`, `[AUTH]` or `[NO-RSP]` tag on its arrow.
 
 ## [0.5.65] - 2026-07-30
 
-### Added
-- **Documentation CI: prose style, spelling, and dead links.**
-  - The Rust suite compares documented values against the code that produces
-    them. It is thorough at that.
-  - But it cannot tell whether a word is misspelled or a URL still resolves.
-  - A page of correct-but-dead links fails a reader as hard as a wrong version
-    number.
-  - Three checks now run in `Quality`:
-    - Vale with the Google developer style guide,
-    - codespell,
-    - and lychee over both the docs Markdown (257 unique links) and the built
-      site.
-  - The built site is the only pass that can resolve site-absolute URLs.
-  - It is also the only one that can see the download page at all, since that
-    page is a template.
-  - Every exclusion in the three configs records the alert count it produced on
-    first run.
-  - So a considered exemption is distinguishable from a silenced
-    inconvenience.
-  - Vale went from 13,892 alerts to zero.
-  - The disabled rules are the ones whose advice is wrong here:
-    - "spell out SIP" on a SIP analyzer (3,675),
-    - "command-line tool" for CLI (171),
-    - and American quote placement in prose that quotes exact protocol
-      literals (47).
-
 ### Changed
-- **The macOS floor is now a decision, not an inherited default.**
-  - `release.yml` pins `MACOSX_DEPLOYMENT_TARGET` per darwin target.
-  - Before, each one took whatever the pinned rustc happens to default to.
-  - The values are the current defaults. So no binary changes.
-  - What changes is that a toolchain bump can no longer move the published
-    floor silently.
-  - `published_macos_floors_match_the_toolchain` now compares
-    `website/config.toml` against `release.yml`.
-  - It also refuses a pinned floor *below* the compiler's own default.
-    - That combination would satisfy a naive config-matches-workflow check.
-    - It would still promise an OS the binary cannot run on.
-- **The Vale config overstated what it was doing.**
-  - Five of the eight disabled rules sit at `suggestion` or `warning`
-    severity.
-  - That is below the enforced `MinAlertLevel = error`.
-  - So they reported nothing, whether on or off.
-  - But their comments cited counts from a probe run at `suggestion`.
-  - That read as though each was suppressing thousands of live alerts.
-  - Now:
-    - The counts come from the enforced level.
-    - The preemptive disables carry that label.
-    - The 670-alert backlog that a threshold change would surface is written
-      down.
-    - The rules that actually fire are listed by name, and verified by
-      mutation.
 
-- **The release-artifact reference has one home instead of two.**
-  - `/download` held a 19-row artifact table.
-  - `docs/install.md` restated it in full.
-  - That duplication produced this release's version drift.
-    - The download markers moved on one surface and not the other.
-    - Two of the three `rpm -i` recipes were never gated at all.
-  - Diátaxis puts it plainly: a how-to should "refer to the x reference guide
-    for a full list of options" rather than inline it.
-  - These now live in `docs/install.md#release-artifacts`:
-    - the table,
-    - the architecture-name mapping,
-    - and the platform floors.
-  - `/download` keeps the task paths (installer, per-platform packages, Docker,
-    verify), and links to the reference.
-  - The docs table uses `<version>` placeholders, rather than 19 concrete
-    version strings.
-  - So consolidating did not trade one drift surface for a larger one.
-- **`docs/install.md` had the same `.rpm` omission as the download page.**
-  - Its architecture-naming paragraph said tarballs use one spelling and
-    `.deb` packages the other.
-  - It never mentioned that `.rpm` packages use the first.
-  - That is the identical gap, on the second surface.
-  - Having two copies produces exactly that.
+- **The release pins the macOS floor for each darwin target.**
+  - Effect: `release.yml` sets `MACOSX_DEPLOYMENT_TARGET` to the current compiler defaults, so no binary changes.
+  - Effect: a toolchain update can no longer move the published floor silently.
+- **The release-artifact reference lives in `docs/install.md` only.**
+  - Effect: the table, the architecture-name map and the platform floors moved there; `/download` keeps the task paths and links it.
+  - Effect: the architecture-name paragraph says which spelling `.rpm` packages use.
+  - Docs: [Release artifacts](docs/install.md#release-artifacts)
 
 ### Fixed
-- **The two checksum commands on `/download` could only be copied together.**
-  - The macOS `shasum` and Linux `sha256sum` recipes shared one terminal block
-    and one copy button.
-  - So a drag-select or the button took both lines.
-  - Whichever command was wrong for the visitor's machine came along with the
-    right one.
-  - Pasting that into a shell runs a command they did not choose.
-  - Each is now its own block with its own copy button, titled by OS.
-- **"View install.sh" downloaded the script instead of showing it.**
-  - The link pointed at the Pages-served copy.
-  - Pages sends that as `application/x-sh` with `nosniff`.
-  - So the browser saved a shell script to disk.
-  - A link inviting a reader to audit the code before piping it to `sh` must
-    not hand them the file to run.
-  - `Content-Type` is the server's to set. No markup attribute overrides it.
-  - It now points at the GitHub blob view.
-  - There the same `website/static/install.sh` renders as text.
-- **The verify section justified itself with the product tagline.**
-  - "sipnab is a security tool" was the stated reason to check a checksum.
-  - That is circular.
-  - The reason is that you are about to run a binary fetched over the network,
-    and install it into `/usr/local/bin` under `sudo`.
-  - Both the section lead and the download-tile hint now say that instead.
-- **`/download` invented a macOS floor.**
-  - The artifact table said "macOS 12+" for both darwin tarballs.
-  - Nothing produced that number.
-  - `release.yml` never sets `MACOSX_DEPLOYMENT_TARGET`.
-  - So the real floor is whatever the pinned rustc defaults to:
-    - 11.0 for `aarch64-apple-darwin`,
-    - 10.12 for `x86_64-apple-darwin`.
-  - It was wrong for both.
-  - Printing one number for both hid the fact that they differ.
-  - So an Intel Mac on 10.15 was told to give up on a binary that runs there.
-  - The two floors are now config constants.
-  - `published_macos_floors_match_the_toolchain` reads them back out of
-    `rustc
-    --print deployment-target`.
-  - That also refuses a hand-written floor on the page.
-- **"Every file, one table" was missing two files.**
-  - The section heading and the table caption both claimed completeness.
-  - They omitted the two CycloneDX SBOMs.
-  - Those are the artifacts an auditor opens that table to find.
-  - The table lists both now.
-  - The `SHA256SUMS.txt` row no longer describes its coverage by row position
-    ("every artifact above").
-  - Adding rows underneath had quietly falsified that.
-- **The verify section told readers a checksum proves authenticity.**
-  - "An `OK` line means it's authentic" is wrong in the dangerous direction.
-  - A checksum compares a file to a list.
-  - So anyone serving both files passes it.
-  - The page already said so correctly one paragraph later.
-  - `docs/install.md` says it correctly too.
-  - So the page contradicted itself on a security claim.
-  - Integrity and origin are now two labeled steps.
-  - The `gh attestation verify` command moved out of a parenthetical into its
-    own copyable block.
-- **`/download` hard-coded the repo slug and container image.**
-  - `NormB/sipnab` appeared literally in a `gh attestation verify --repo`
-    command and a releases-API URL.
-  - `ghcr.io/normb/sipnab` appeared in the Docker recipes.
-  - Meanwhile `github_url` sat in `config.toml`.
-  - A rename would have left copy-pasteable commands aimed at a repository that
-    no longer exists.
-  - Both come from config now, pinned by `published_repo_slugs_agree`.
-  - Two older gates asserted the literal strings.
-  - So they directly contradicted the new one.
-  - They now check the same intent through config.
-- **Copy buttons failed silently.**
-  - `navigator.clipboard.writeText` had no rejection handler.
-  - So in some cases the button did nothing, and looked identical to a
-    successful copy:
-    - on an insecure origin,
-    - with the permission denied,
-    - or with the document unfocused.
-  - Failure is now visible.
-  - It selects the command as a fallback.
-  - The accompanying `&amp;` unescaping was dead code.
-    - `getAttribute` already returns decoded values.
-    - It would have corrupted any command containing that literal text.
-- **Windows visitors got a run-on sentence.**
-  - The detector put its advice in the platform-name slot.
-  - It rendered "Detected: Windows — use WSL or build from source ·
-    Intel/AMD (x86_64 / amd64) — the highlighted choice below is the one you
-    want."
-  - The advice moved to the note field the iOS branch already used correctly.
-- **The architecture name map skipped `.rpm`.**
-  - It explained that tarballs and `.deb` files spell the same chip
-    differently.
-  - It never said which spelling `.rpm` packages use.
-  - That left RHEL readers to guess.
-  - It also referred to the names by where they sat on screen ("the left name",
-    "the middle one").
-  - That stops being true when the chips wrap on a narrow viewport.
-- **Two of the three `rpm -i` recipes in `docs/install.md` were ungated.**
-  - `docs_current_version_markers_match_cargo` pinned `-1.x86_64.rpm`
-    literally.
-  - So the `-noaudio` and `aarch64` lines in the same section were invisible to
-    it.
-    - Same copy-paste, same 404 if stale.
-  - Verified by reverting the pattern and watching the gate pass with a stale
-    version present.
-  - The arch and variant are now alternations.
-  - So a new package flavor is covered the day it is documented.
+
+- **Each checksum command on `/download` has its own block and copy button.**
+  - Was: the macOS `shasum` and Linux `sha256sum` lines copied together.
+- **"View install.sh" shows the script instead of downloading it.**
+  - Effect: it points at the GitHub view of `website/static/install.sh`.
+- **The download page's verify section separates integrity from origin.**
+  - Was: it said an `OK` checksum line proves authenticity, and justified checking with the product tagline.
+  - Effect: `gh attestation verify` has its own copyable block.
+- **`/download` states the real macOS floor of each darwin tarball.**
+  - Was: it said "macOS 12+" for both; the floors are 11.0 for `aarch64-apple-darwin` and 10.12 for `x86_64-apple-darwin`.
+- **The download page's "every file" table lists the two CycloneDX SBOMs.**
+  - Effect: the `SHA256SUMS.txt` row names its coverage instead of saying "every artifact above".
+- **`/download` takes the repository slug and container image from the site config.**
+  - Was: `gh attestation verify --repo`, a releases-API URL and the Docker recipes hard-coded them.
+- **A copy button that fails says so, and selects the command instead.**
+  - Was: on an insecure origin, a denied permission or an unfocused page it did nothing and looked like success.
+- **Windows visitors get the WSL advice in a sentence of its own.**
+  - Was: it ran into the architecture line.
+- **The architecture name map on `/download` covers `.rpm`.**
+  - Effect: it no longer refers to names by their place on screen.
 
 ## [0.5.64] - 2026-07-29
 
 ### Fixed
-- **Every download link on `/download` 404ed between a release commit and its
-  tag.**
-  - The page built its URLs from `config.extra.version`.
-  - The Pages step overwrites that from `Cargo.toml` on every build.
-  - So the moment a release *commit* landed on main, the site advertised assets
-    for a tag nobody had pushed yet.
-  - These all pointed at a release that did not exist:
-    - the file tiles,
-    - the sha256 column,
-    - and `SHA256SUMS.txt`.
-  - The window is the whole commit → CI → tag → release-build cycle.
-  - On 0.5.61 the release commit went red in CI.
-  - The v0.5.61 tag went on the commit that fixed it, 31 minutes after the
-    release commit.
-  - `website/config.toml` now carries `published_version`.
-    - That is the last version that exists as a release.
-  - The page builds every download link and version badge from it.
-  - `site_advertises_only_a_released_version` requires a matching `v<x.y.z>`
-    tag.
-  - So advertising something unreleased fails the suite, rather than the
-    visitor.
-- **The documented `curl -fsSL https://www.sipnab.com/install.sh | SIPNAB_VERSION=0.5.63 sh`
-  could name an unreleased version.**
-  - It is the same defect as the download page, one surface over.
-  - `docs_current_version_markers_match_cargo` gated the docs' version markers
-    against `Cargo.toml`.
-  - Three of them are copy-pasteable download instructions:
-    - `SIPNAB_VERSION=`,
-    - `e.g. <version>`,
-    - `rpm -i sipnab-<v>`.
-  - At a release commit, they would name the new version while nothing was
-    published.
-  - So a reader copying the first line got a 404 from `install.sh`.
-  - Those three now track `published_version`.
-  - The `sipnab <version> (<hash>)` samples still track the crate.
-    - They show what a build of this tree prints.
-  - One gate was serving two different facts.
-- **CI could not run the new release gate at all.**
-  - `actions/checkout` fetches no tags.
-  - So `site_advertises_only_a_released_version` saw zero and refused to
-    answer.
-  - That was correct, but it turned CI red on the 0.5.64 release commit.
-  - The three checkouts that run the suite now fetch full history.
-  - So the gate is real in CI, rather than skipped where it matters most.
-  - The assertion message had named this exact failure mode ("a shallow clone
-    fetches no tags") before it happened.
-- **The latest-version `curl` on `/download` rendered as prose.**
-  - It sat inline in a paragraph.
-  - The fetch-and-verify command directly above it sits in a terminal block.
-  - So it could not be copied cleanly.
-  - It now has the same block treatment and a copy button.
+
+- **`/download` links only a version that has a release.**
+  - Was: between a release commit and its tag, every link, checksum and `SHA256SUMS.txt` pointed at a missing tag.
+  - Effect: the page builds links and version badges from `published_version`, the last released version.
+- **Install commands in the docs name a released version.**
+  - Was: at a release commit, `SIPNAB_VERSION=`, `e.g. <version>` and `rpm -i sipnab-<v>` named an unpublished version.
+  - Effect: those three track `published_version`; `sipnab <version> (<hash>)` samples still track the source tree.
+- **The latest-version `curl` on `/download` is a copyable command block.**
+  - Was: it sat inline in a paragraph.
 
 ## [0.5.63] - 2026-07-29
 
-### Added
-- **`pre-push` refuses a `v*` tag whose commit's CI is not green.**
-  - A tag is not a request to build.
-  - It publishes these, from whatever that commit contains:
-    - eight artifacts,
-    - checksums,
-    - two SBOMs,
-    - a provenance attestation,
-    - a GHCR image,
-    - and a Homebrew formula.
-  - Until now the only safeguard was whoever was tagging remembering to look.
-  - That failed once already: the 0.5.61 release commit went red in
-    `Features (tls)`.
-  - The gate blocks:
-    - a failed run,
-    - runs still in flight,
-    - and a commit with no runs at all.
-  - It skips with a warning when `gh` is unavailable.
-    - Forcing `SKIP_FMT_HOOK=1` would switch off every other gate too.
-  - Six scenarios cover it against a stubbed `gh`.
-  - It was verified against the real repository in both directions:
-    - the red 0.5.61 commit is blocked,
-    - and the green 0.5.62 one passes.
-
 ### Changed
-- **The release runbook documents the order.**
-  - It opened with "a release is a pushed `v*` tag".
-  - Its diagram started at the tag push.
-  - So a reader following it literally would publish from an unverified commit.
-- **The `## [0.5.211] - 2026-10-11` convention is written down**, next to the
-  gate that depends on it.
-  - `no_changelog_entry_precedes_its_version_heading` accepts that heading.
-  - That is what lets work accumulate between releases without orphaning
-    entries under no version at all.
+
+- **No change to the binary: release tooling and its contributor notes changed.**
+  - Effect: every source file under `src/` is byte-identical to 0.5.62; this release publishes the same program with a new version string.
 
 ## [0.5.62] - 2026-07-29
 
-### Added
-- **Spec for SIP problem diagnosis**
-  - It is the signaling-side complement to `rtp/diagnosis.rs`.
-  - That module can already report one-way audio and NAT mismatch.
-  - It cannot say a call failed on a `503` after three retransmitted INVITEs.
-  - `docs/design/sip-problem-diagnosis.md` scopes:
-    - seven detections in build order,
-    - the `SignalingDiagnosis` shape,
-    - and where each surface renders it.
-  - Two rules are load-bearing:
-    - Every detection names the messages it is drawn from.
-    - A truncated capture is reported as unknown, rather than as failure.
-  - Not implemented.
-- **`pre-push` now checks reduced feature combinations** (`tls`, `api`,
-  `wasm`).
-  - Everything else in that hook builds with `--all-features`.
-  - That is blind to `#[cfg]`-gating rot by construction.
-  - That rot broke `Features (tls)` on the 0.5.61 release commit.
-  - It cost a red `main`, a fix commit and a delayed release, for something a
-    three-second check catches.
-  - A combination the crate does not define is skipped.
-  - That is the way the fuzz gate skips a missing `fuzz/`.
-
 ### Changed
-- **Four more coverage counters pinned to reality.**
-  - This measured the whole class, rather than the two fixed last time:
-    - wiki links `>= 40` against a true 179,
-    - documentation tables `>= 40` against 292,
-    - tracked markdown files `>= 50` against 93,
-    - and changelog version headings `>= 10` against 85.
-  - The last of those was in the gate added one day earlier *to fix this defect
-    class*.
-  - The first three are exact pins.
-  - The changelog count keeps a floor, tightened to 80.
-    - It grows by one on every release.
-    - Pinning it would put a mandatory edit on the release path.
-- **The design-status gate now checks the doc's subject**
-  - That is the flag in its H1, rather than every flag it mentions.
-  - A spec legitimately references existing flags while describing something
-    unbuilt.
-  - The first draft reported three findings for one contradiction.
+
+- **No change to the binary: a design spec, hooks and tests changed.**
+  - Effect: every source file under `src/` is byte-identical to 0.5.61; this release publishes the same program with a new version string.
 
 ## [0.5.61] - 2026-07-29
 
-### Fixed
-- **A design doc told readers a shipped feature did not exist.**
-  - `docs/design/dialog-tracking-modes.md` read "**Status:** spec, not yet
-    implemented".
-  - It said that for six releases after `--dialog-track` shipped in 0.5.54.
-  - Meanwhile:
-    - `src/cli.rs` declared it,
-    - `cli_flag_behavior_test` exercised it under a section header citing that
-      page,
-    - and `dialog_store.rs` pointed readers at it for the design.
-  - `docs/internals/README.md` had even recorded the drift.
-  - So it was noticed, and left.
-  - `an_unimplemented_design_doc_does_not_name_a_shipped_flag` now fails when a
-    design doc calls itself unimplemented while naming a long flag `Cli`
-    accepts.
-
 ### Changed
-- **Two coverage counters were floored far below reality.**
-  - `every_docs_page_is_linked_from_the_index` asserted `checked >= 10` against
-    a true 28.
-    - The gate audit reported that floor as "10 against a true 19".
-    - The fix widened the walk to recurse, without touching the floor.
-    - That left the guard looser than when it was flagged.
-  - `packaging_scripts_reference_existing_paths` asserted `>= 10` against a
-    true 52.
-    - So four fifths of the packaging references could stop being checked
-      silently.
-  - Both are exact pins now.
-  - That matches how `linked_code_targets_exist` pins its link count.
-  - A DROP is the failure. That is the only direction that matters.
-  - Verified by mutation:
-    - A non-recursive docs walk sees 19 pages, the audit's original number.
-    - The pin catches what the floor allowed.
+
+- **No change to the binary: a design page and tests changed.**
+  - Effect: every source file under `src/` is byte-identical to 0.5.60; this release publishes the same program with a new version string.
 
 ## [0.5.60] - 2026-07-29
 
 ### Fixed
-- **A malformed response could permanently mislabel a real dialog.**
-  - `SipDialog::new` fabricated `SipMethod::Custom("UNKNOWN")` when a response
-    carried no parseable `CSeq`.
-  - `method` is set once at creation and never corrected.
-  - Dialogs are keyed by Call-ID.
-  - So such a response arriving *before* the INVITE created a dialog labeled
-    `UNKNOWN`.
-  - The genuine INVITE then matched that entry.
-  - It left the label wrong for the rest of the capture.
-  - `dialog_store`'s INVITE-specific matching stops working on that dialog.
-  - Every per-method count, filter and export reports it under a method nothing
-    sent.
-  - A message whose method cannot be determined now creates no dialog.
-    - That is exactly what one without a Call-ID already did.
-  - The message is still captured, counted and searchable.
-  - Only the correlation that could not be established is withheld.
-  - That leaves the later INVITE free to create the dialog correctly.
 
-- **The SIPp scenario export could write an invented SIP method onto the
-  wire.**
-  - `tui/save.rs` substituted the literal `UNKNOWN` when a request's method was
-    absent.
-  - Both arms write it straight into the scenario:
-    - a `<send>` request line,
-    - and a `<recv request="UNKNOWN">`.
-  - So the export produced something SIPp will run and a peer will reject.
-  - A request whose method cannot be parsed is now skipped.
-  - (`parse_first_line` sets `Some(..)` for every request it accepts. So this
-    was unreachable.
-    - It is written as a skip because the alternative is only safe while that
-      stays true.
-    - Nothing here would notice if it stopped.)
-
-### Changed
-- **Thread teardown is documented, not just enforced.**
-  - The rule: every fatal exit after `start_capture()` goes through
-    `capture::stop_and_join()`.
-  - A test enforced it.
-  - ThreadSanitizer enforced it by treating `thread leak` as fatal.
-  - But nothing wrote it down.
-  - `threading.md` had Topology, Named threads, Lock discipline and Channels.
-  - It had no section on how a thread *ends*.
-  - It now has one.
-  - `invariants.md` gains invariant "A fatal exit never abandons the capture
-    thread".
-  - Enforcement without documentation is how the next person reintroduces the
-    defect.
-- **`WAIVED` now ratchets both ways.**
-  - Its doc comment claimed to mirror the `KNOWN_UNTESTED` convention in
-    `flag_coverage_test.rs`.
-  - That convention fails when a listed flag *becomes* tested.
-  - That is the half that caught `--chroot`.
-  - `WAIVED` only checked that a waiver named a real flag.
-  - So a flag that later gained examples stayed excused forever.
-  - Both gates now measure examples through one shared helper.
-  - So the ratchet cannot disagree with the gate it ratchets against.
-  - Nothing was stale when this landed.
-  - A ratchet is installed before it is needed.
+- **A malformed response can no longer mislabel a dialog's method.**
+  - Was: a response without a parseable `CSeq` arriving before the INVITE created a dialog labeled `UNKNOWN` for good.
+  - Effect: such a message creates no dialog; it is still captured, counted and searchable.
+- **The SIPp scenario export never writes an invented method.**
+  - Was: the export wrote `UNKNOWN` for a request without a method into `<send>` and `<recv request="UNKNOWN">`.
+  - Effect: the export skips such a request.
 
 ## [0.5.59] - 2026-07-29
 
 ### Added
-- **`no_changelog_entry_precedes_its_version_heading`** — a gate for a blind
-  spot in this file's own guard.
-  - `site_release_date_matches_changelog` searches for the heading naming the
-    current site version, and asserts its date.
-  - That says nothing about the entries.
-  - A `### Added` block belonging to no `## [x.y.z]` at all satisfies it.
-  - The heading it looks for is still further down.
-  - That happened here:
-    - An edit replaced the `## [Unreleased]` heading along with the text it
-      anchored on.
-    - That orphaned two sections under the file header.
-    - It survived a commit, a push and a full CI run.
-    - The changelog's own gate was green throughout.
 
-- **Metrics-only token scope for the REST API.**
-  - `s2` tokens carry an optional `scope` claim alongside `aud`.
-  - `--token-scope metrics` mints a credential that reaches `GET /metrics`.
-  - It returns `401` everywhere else.
-  - This is a TLS-decrypting capture tool.
-  - So `/v1/dialogs` and `/v1/streams` return message bodies: the call content.
-  - Until now, a monitoring system that needed one counter had to be trusted
-    with all of it.
-  - No existing token or deployment is narrowed:
-    - `full` is the default, and satisfies every requirement.
-    - An absent claim means `full`.
-    - Static `--api-key` secrets remain `full`.
-  - The claim is signed.
-  - Editing the payload cannot widen it.
-  - Routes default to demanding `full`.
-    - That is the restrictive direction.
-    - A route added later inherits "full tokens only".
-    - It does not quietly accept a scrape-only credential.
+- **A metrics-only token scope for the REST API.**
+  - Effect: `--token-scope metrics` mints an `s2` token that reaches `GET /metrics` and gets `401` elsewhere.
+  - Effect: `full` is the default and an absent claim means `full`; static `--api-key` secrets stay `full`.
+  - Limit: the signature covers the scope claim, and a route added later demands `full` unless it says otherwise.
+  - Docs: [Authentication](docs/auth.md)
 
 ### Changed
-- **BREAKING (log format): the fail2ban `method=` field is now quoted too, and
-  `-` means absent.**
-  - 0.5.58 routed the `ua=` field through a single absent-marker renderer.
-  - It left `method=` behind.
-  - There the same defect was live twice over:
-    - An absent method rendered as `UNKNOWN` on the scanner path.
-    - It rendered as `-` on the kill-target path.
-    - So two lines describing identical input disagreed about what absence
-      looks like.
-  - `SipMethod::Custom` can hold either spelling.
-    - It keeps whatever token preceded the first space on the request line.
-    - So neither was safe as a marker.
-  - Both fields now go through `render_absent`.
-  - That makes the "one place decides" claim on that function true, rather than
-    aspirational.
-  - `src=` stays unquoted.
-    - It is a parsed IP address, not text from the wire.
-  - The documented `failregex` anchors on `src=<HOST>`, and is unaffected.
+
+- **BREAKING (log format): sipnab quotes the fail2ban `method=` field, and `-` means absent.**
+  - Was: an absent method rendered as `UNKNOWN` on the scanner path and `-` on the kill-target path.
+  - Effect: `src=` stays unquoted; the documented `failregex` anchors on `src=<HOST>` and still matches.
 
 ## [0.5.58] - 2026-07-29
 
 ### Fixed
-- **Every fatal startup path abandoned the running capture thread.**
-  - `bootstrap::launch` spawns the capture thread *before* these steps:
-    - the readiness hand-shake,
-    - the chroot,
-    - and the privilege drop.
-  - All nineteen fatal exits from there on called `std::process::exit`.
-  - That joins nothing.
-  - So the process died with a capture thread still running, and still holding
-    an open capture source.
-  - `BatchRunner::new` had four more of the same shape.
-  - It could not fix them locally, because it does not own the handle.
-  - `sipnab -I
-    <missing-file>` — a mistyped filename — was enough to produce one.
-  - So was an unusable `--chroot`.
-  - All twenty-three paths now go through `capture::stop_and_join`.
-    - It sets the shutdown flag.
-    - It drops the receiver.
-    - It joins.
-  - `BatchRunner::new` returns a `PlanError`.
-  - So `batch::run` can clean up in the scope holding both the handle and the
-    receiver.
-  - Exit codes and messages stay the same.
-  - A HEP listener blocked on its socket still exits in milliseconds, rather
-    than hanging the join.
 
-- **`unknown` no longer stands in for an absent header.**
-  - Three spellings of the same condition were in the tree at once:
-    - `"unknown"` in the fail2ban path,
-    - `""` in `ScannerAlert`,
-    - `"-"` in the kill-target alert.
-  - So the same missing `User-Agent` read differently, depending on which line
-    printed it.
-  - `ScannerAlert::ua` and `format_scanner_event`'s `ua` are now `Option`.
-  - A single `output::render_absent` decides how absence renders.
-  - A `REFER` carrying no `Refer-To` now records
-    `SdpEvent::Transfer { target: None }`.
-    - It used to record a transfer to a party literally named "unknown".
-    - A URI-typed field should not be made to hold a non-URI.
-  - JSON output already emitted `null`, and that does not change.
+- **A fatal startup error stops the capture thread before exiting.**
+  - Was: 23 fatal paths, such as `sipnab -I <missing-file>` or an unusable `--chroot`, exited with the capture thread running.
+  - Effect: exit codes and messages stay the same; a HEP listener still exits in milliseconds.
+- **An absent header renders the same way everywhere.**
+  - Was: a missing `User-Agent` read `unknown`, an empty string or `-` depending on the output line.
+  - Effect: a `REFER` without `Refer-To` records a transfer with no target, not one to "unknown"; JSON still emits `null`.
 
 ### Changed
-- **BREAKING (log format): the fail2ban `ua=` field is now quoted, and `-`
-  means absent.**
-  - A scanner line reads
-    `2026-07-29 14:03:07 sipnab[4242]: scanner_detected src=203.0.113.42 ua="friendly-scanner" method=OPTIONS`.
-  - A request with no `User-Agent` reads `ua=-`.
-  - That is distinct from a client sending the string `-`, which renders as
-    `"-"`.
-  - The documented `failregex` anchors on `src=<HOST>`, and is unaffected.
-  - A custom filter that captures `ua=(\S+)` will need the quotes.
-  - Quoting closes a field-injection hole at the same time:
-    - `sanitize_log_value` strips CR/LF. So a forged *line* was impossible.
-    - But the fields are space-separated.
-    - A `User-Agent` of `evil method=REGISTER src=1.2.3.4` produced a line
-      carrying two `src=` values.
-    - The second was attacker-chosen, in the output that feeds a ban decision.
-  - The renderer escapes embedded `"` and `\`.
 
-- **Release downloads say which one you want.**
-  - A release page lists twenty-odd files.
-  - Their Linux names carry `unknown-linux-gnu`.
-    - That is the *vendor* field of the Rust target triple.
-    - It is the canonical value for "no specific vendor".
-    - That is why the macOS files say `apple` in the same position.
-  - Nothing on the page explained it, or said which to take.
-  - `ops/release/platform-table.sh` now renders a table into the release body.
-  - It is derived from the artifacts that actually built, rather than a
-    hand-kept list.
-  - So it cannot advertise a missing build, or omit a new one.
-  - An unmapped target fails the release step.
-  - Filenames are deliberately unchanged:
-    - They match `rustc -vV`.
-    - They are what `SHA256SUMS.txt` and the provenance attestation cover.
-    - `install.sh` constructs them.
-
-- **ThreadSanitizer is now meaningful on this codebase.**
-  - The `sanitizers.yml` job reported a data race on the file-capture path.
-  - It was **mimalloc**, which `src/main.rs` installs as the global allocator.
-  - mimalloc is C compiled by the `cc` crate.
-  - `-Zsanitizer=thread` instruments Rust only.
-  - So TSan sees neither of these:
-    - its alloc/free (no shadow reset on a recycled block),
-    - nor its internal cross-thread synchronisation.
-  - Every block handed from one thread to another reads as a race.
-  - The reported stacks named `read` and `Vec::append_elements_unreserved`,
-    with no allocator frame anywhere.
-  - So no suppression could have matched it.
-  - The allocator is now dropped under `--cfg sipnab_tsan`.
-  - Only that job sets it.
-  - **the shipped binary is unchanged**
-  - All five sanitizer suites run clean:
-    - 58 tests,
-    - zero races,
-    - zero leaked threads.
-
-- **The sanitizer gate could not fail correctly, in either direction.**
-  - Its verdict lived inline in the workflow.
-  - There, `run:` blocks execute under `bash -e -o pipefail`.
-  - A bare
-    `grep -hoE 'WARNING: ThreadSanitizer: [a-z -]+' $LOGS | sort -u | while read -r w`
-    warning loop exited 1 when there were **no**
-    findings.
-  - That killed the step before it printed anything.
-  - So the job failed silently on a clean tree.
-  - It passed while a thread leak was present.
-  - Its instrumentation guard had the mirror-image bug.
-    - `grep -q` closed the pipe on a still-writing `nm`.
-    - The resulting SIGPIPE read as "not instrumented".
-  - Both now live in `ops/tsan/verdict.sh`, with `ops/tsan/test-verdict.sh`
-    beside it.
-  - A `tsan-verdict` job runs the eight scenarios on every push.
-    - It does not run only inside the weekly job they gate.
-  - `thread
-    leak` is in the fatal set, rather than tolerated.
-
-- **The test harness reported a timeout it had never waited out.**
-  - When a spawned API server died, its stderr closed.
-  - The `Disconnected` arm then broke to a panic naming the whole budget.
-  - It said "did not report a listening address within 180s", for a suite that
-    finished in 55s.
-  - It now reports the child's exit status, which is the actual cause.
-
-- Legacy-gate audit, tiers D and E (27 findings):
-  - the shared CommonMark lexer behind the docs gates,
-  - WASM exports derived from `src/wasm.rs` rather than a hand-kept list,
-  - pre-commit and pre-push hooks executed rather than grepped,
-  - and the license-election table deduplicated.
-  - We verified each fix by reintroducing the demonstrated defect, and
-    observing the gate fire.
+- **BREAKING (log format): sipnab quotes the fail2ban `ua=` field, and `-` means absent.**
+  - Effect: a line reads `scanner_detected src=203.0.113.42 ua="friendly-scanner" method=OPTIONS`; no `User-Agent` reads `ua=-`.
+  - Do: a custom filter that captures `ua=(\S+)` needs the quotes; the documented `failregex` still matches.
+  - Effect: the quoting closes a hole where a crafted `User-Agent` put a second `src=` on a line feeding a ban.
+- **The release page says which download to take.**
+  - Effect: a table built from the artifacts that built explains names such as `unknown-linux-gnu` and maps them to platforms.
+  - Limit: filenames stay the same; they match `rustc -vV`, `SHA256SUMS.txt`, the attestation and `install.sh`.
 
 ## [0.5.57] - 2026-07-29
 
+### Security
+
+- **The installer verifies the checksum on macOS.**
+  - Was: with `shasum` but no `sha256sum`, `install.sh` accepted an artifact whose recorded digest was all zeros.
+  - Effect: each tool's branch verifies; with neither tool, the installer refuses to install.
+- **The container workflow verifies the provenance attestation it creates for the image.**
+  - Effect: `docker.yml` checks its own attestation, as `release.yml` has since 0.5.49, so `gh attestation verify` has one to find.
+
 ### Fixed
-- **The installer never verified a checksum on macOS.**
-  - `verify_checksum` has three branches:
-    - `sha256sum`,
-    - `shasum`,
-    - and a refusal when neither exists.
-  - Every test ran under a PATH that always had the first.
-  - So two of the three never executed.
-  - On a macOS-shaped PATH, the function returned success for an artifact whose
-    recorded digest was all zeros.
-  - **a tampered download installed silently**
-    - That was on a platform with its own published tarballs.
-  - Each branch is now exercised under a PATH exposing exactly one tool.
-  - The no-tool case asserts refusal.
-  - An installer that cannot verify must not install.
 
-- **The Homebrew formula could ship each URL with another architecture's
-  digest.**
-  - Its test grepped for each checksum anywhere in the document.
-  - That says nothing about which URL carries it.
-  - All four pairs could be rotated, and the test passed.
-  - Meanwhile every `brew install` aborted on a sha256 mismatch.
-  - The URL and its digest are now compared as a pair.
-
-- **`.unwrap()`/`.expect()` were unbanned across ~10,800 production lines.**
-  - The pre-commit scanner treated the first `#[cfg(test)]` in a file as
-    entering test code.
-  - It never left.
-  - So a per-item attribute above a `use` exempted everything below it.
-  - That affected eleven files under `src/`.
-  - One latched at line 23 of 1659.
-  - The exemption is now scoped to the item the attribute annotates.
-  - The clean tree reports zero.
-  - So this was a gate that could not have found a violation, rather than one
-    that found none.
-
-- **The container image could ship unattested.**
-  - The gate asserted `docker.yml` contains
-    `actions/attest-build-provenance@`.
-  - That stays true when the step is commented out.
-  - The workflow never verified the attestation it created.
-  - Meanwhile the download page tells users to run `gh attestation verify`.
-  - The gate now reads live steps.
-  - `docker.yml` verifies its own attestation, the way `release.yml` has since
-    0.5.49.
-
-- **A release could publish no tarball for a target while the gate stayed
-  green.**
-  - `installer_targets_match_release_matrix` compared the build matrix.
-  - It did not compare the packaging step that actually produces a tarball.
-  - Excluding a target from packaging left every `install.sh` run for that
-    platform 404ing.
+- **The Homebrew formula pairs each URL with its own architecture's digest.**
+  - Was: a formula with the digests rotated passed its check, and `brew install` would abort on a sha256 mismatch.
 
 ### Changed
-- **Dependencies:** `aes` 0.9.1 → 0.9.2, `clap_complete` 4.6.7 → 4.6.8,
-  `jsonschema` 0.49.1 → 0.49.2 (patch).
-  - `THIRD-PARTY-NOTICES.md` regenerated.
 
-- **Every code fence declares its language.**
-  - An unlabeled fence still gets a copy button on every surface.
-  - But the one-command gate only reads fences whose info string names a shell.
-  - So unlabeled shell blocks were invisible to it.
-  - Output, transcripts and diagrams are labeled `text` deliberately.
-  - Labeling them `bash` would put an unrunnable block under a gate demanding
-    it be one command.
-
-### Internal
-- Coverage floors that sat far below the truth are now exact, or near it.
-  - One asserted a corpus of at least 40 links, where 265 existed.
-  - So an extractor that stopped matching most of its corpus still passed.
-  - Measured: narrowing it to read one tree instead of thirteen drops it to
-    136 links.
-  - That is above the old floor.
-- `ci_success_gates_every_job` matched job ids against this repository's
-  naming style, rather than the charset GitHub accepts.
-  - So a job named with an underscore could fail on every push.
-  - Meanwhile the single required check reported green.
-- Pre-commit gate 5 printed `OK` after comparing nothing.
-  - Both of its greps could return empty.
-  - The comparison loop could iterate zero times.
+- **Dependencies: `aes` 0.9.1 to 0.9.2, `clap_complete` 4.6.7 to 4.6.8, `jsonschema` 0.49.1 to 0.49.2.**
+  - Effect: `THIRD-PARTY-NOTICES.md` lists the new versions.
 
 ## [0.5.56] - 2026-07-28
 
 ### Fixed
-- **`--call-report` wrote terminal escape codes instead of a report.**
-  - Consider
-    `sipnab -I capture.pcap --call-report <id> --markdown > report.md`.
-  - That form is published in six places.
-  - It launched the TUI.
-  - It put 122 bytes of alt-screen and mouse-tracking sequences into
-    `report.md`.
-  - It then exited 0.
-  - Measured against the release binary on a pty:
-    - 6911 bytes with `-N`,
-    - 122 without.
 
-  - The TUI did not override the flag. The flag was discarded.
-  - `call_report` is read in exactly one place, the batch runner.
-  - The TUI path never reaches it.
-  - The CLI already stated the contract.
-    - `Cli::validate` waives the `-N` requirement for `--call-report`.
-    - The reason given is that the flag "implies non-interactive output".
-    - Nothing applied it.
-  - `Cli::normalize` now applies it once, at the parse boundary.
-  - So these all read one settled value:
-    - the run-mode selector,
-    - the three output gates in the batch runner,
-    - and log suppression.
-  - The documented form is now byte-identical to the `-N` form.
-  - `--report`/`--json` alongside `--call-report` now emit output.
-  - Previously they produced none.
-
-- **Nine documentation statements were false against the shipped code.**
-  - Two broke things silently:
-    - `GET /v1/dialogs` documented its rows as `from`/`to`.
-      - The endpoint emits `from_user`/`to_user`.
-      - So a client written to the page got `undefined` for the two most-used
-        fields.
-      - The documented `jq` CSV export produced two empty columns.
-    - `tail_dialogs` told MCP clients `source_exhausted` "is always false".
-      - It is implemented and wired.
-      - It is the field an agent polls to learn a replay finished.
-  - Also corrected:
-    - the `sipnab_rtp_streams_active` definition.
-      - The `--api` and `--metrics` servers count different things under one
-        name.
-      - So an alert threshold does not transfer between scrape targets.
-    - the un-wired counters' failure modes,
-    - and a feature table that omitted `metrics` entirely.
-
-- **Site links with anchors did not resolve.**
-  - GitHub and Zola slugify the same heading differently.
-    - GitHub drops an em dash and keeps its spaces.
-    - Zola collapses the run.
-  - So anchors written for GitHub died on the site.
-  - The generator now translates them, including same-page links.
+- **`--call-report` writes a report without `-N`.**
+  - Was: `sipnab -I capture.pcap --call-report <id> --markdown > report.md` launched the TUI and wrote escape codes, exiting 0.
+  - Effect: the documented form now matches the `-N` form byte for byte.
+  - Effect: `--report` or `--json` beside `--call-report` now print output.
+- **Nine docs statements now match the shipped code.**
+  - Was: the docs gave `GET /v1/dialogs` rows `from`/`to`; the endpoint emits `from_user`/`to_user`.
+  - Was: `tail_dialogs` said `source_exhausted` "is always false"; the field works.
+  - Effect: the `sipnab_rtp_streams_active` definition says the `--api` and `--metrics` servers count different things.
+- **Site links with anchors resolve.**
+  - Was: anchors written for GitHub's heading slugs broke on the site.
 
 ### Changed
-- **A fenced code block is one clipboard payload.**
-  - Every surface puts a single copy button on a fence, and copies the whole
-    body.
-  - So a block holding two recipes handed the reader both.
-  - Mostly that was untidy. Not always.
-    - One block's second command was
-      `openssl rand -hex 32 > /etc/sipnab/mcp-token`.
-    - That destroys a live MCP bearer token.
-  - 135 blocks across 26 files are now one of these:
-    - one command each,
-    - an ordered procedure that declares itself,
-    - or a list with inline code, which carries no copy button anywhere.
 
-- **`docs/` is the single source for the operator pages.**
-  - Ten page pairs were hand-maintained on both sides, and had drifted.
-  - The site's Filter DSL page carried fourteen operational recipes `docs/` did
-    not.
-  - So every wiki reader got that page without them.
-  - `benchmarks.md` stays deliberately un-generated.
-    - Its two copies frame the numbers differently, on purpose.
-
-- **Supply chain.**
-  - Every GitHub Action and container base image is pinned by commit SHA or
-    digest.
-  - That includes the `container:` images that build the released gnu binaries
-    and `.deb` packages.
-  - Workflow tokens are least-privilege.
-  - Only the job that needs write permission restates it.
-
-  - `dependabot.yml` covers all eight Dockerfiles, rather than the root one.
-  - So the pins are maintained, rather than frozen.
-
-- **`docs/install.md` now states that `gh attestation verify` needs `gh`
-  2.49.**
-  - Below that version it prints help text and exits 0.
-  - So the documented verification step reads as success while checking
-    nothing.
-
-### Internal
-- Fourteen CI gates were found asserting a proxy, rather than the thing they
-  claimed to check.
-  - Each was green because of the substitution:
-    - a feature table gated on `README.md` alone,
-    - a link check blind to anchors, floored below the real card count,
-    - a registry floored one under its size,
-    - a slug rule unioned across three renderers, on a page only one renders,
-    - `.yml` standing in for "is a workflow",
-    - `no_tui` standing in for "batch mode",
-    - a step's name standing in for the step still failing the build,
-    - and a directory walk counting gitignored output.
-  - All are now derived from the artifact:
-    - the generator's own banner,
-    - the real card array,
-    - `git ls-files`,
-    - the renderer's own slug rule.
-  - Each was observed failing on the specific defect before being accepted.
-  - `docs/design/lessons.md` records the rule and its corollary.
+- **Each fenced code block in the docs holds one command.**
+  - Was: a block with two recipes copied both, once including `openssl rand -hex 32 > /etc/sipnab/mcp-token`, which replaces a live MCP token.
+  - Effect: 135 blocks became one command each, a declared procedure or a list with inline code.
+- **The site's operator pages come from `docs/`.**
+  - Was: ten page pairs drifted; the site's Filter DSL page had fourteen recipes `docs/` lacked.
+- **`docs/install.md` says `gh attestation verify` needs `gh` 2.49.**
+  - Was: older `gh` prints help text and exits 0, which reads as a passing check.
+  - Docs: [Install](docs/install.md)
 
 ## [0.5.55] - 2026-07-28
 
 ### Added
-- **Two `docs/` pages were linked from the index by nothing.**
-  - `architecture.md` (169 lines, and published to the wiki) and `backers.md`
-    were both reachable only if you already knew they existed.
-  - Neither was broken or stale. That is why nothing noticed.
-  - An unreferenced file looks exactly like a file nobody needs.
-  - Both are linked now.
-  - `every_docs_page_is_linked_from_the_index` fails on any `docs/*.md` the
-    index does not reach.
 
-- **`docs/mcp.md`'s tool table listed 7 of the 11 tools the server
-  registers.**
-  - `search_messages`, `tail_dialogs` and `security_findings` were documented
-    in the prose below it, but missing from the table.
-  - `stats` was absent from both copies of the page.
-  - Nothing was factually wrong.
-  - But a reader scanning the table for what MCP can do would not have learned
-    those tools exist.
-  - The table now carries all 11, plus a Parameters column.
-  - `mcp_tool_table_lists_every_registered_tool` derives the truth from the
-    `name` of each `#[tool]` attribute in `src/mcp/server.rs`.
-  - It does not use a second hand-written list.
-
-- **The REST API page was two divergent documents; now it is one.**
-  - `docs/rest-api.md` was 430 lines, and the site's was 893.
-  - They shared 5 of their 17 commands.
-  - Each side held whole sections the other did not:
-    - The site had the richer endpoint reference, and a four-step
-      getting-started.
-    - `docs/` uniquely had Status codes, the curl+jq recipes, the Prometheus
-      scrape config, and Client examples.
-  - Merged to 960 lines, keeping the better of each.
-  - The docs' bind-address section replaces the site's thinner Connection
-    Limits.
-    - It also explains the base URL, the loopback default and the `/v1/`
-      prefix.
-  - The wiki page goes from 430 lines to 961.
-
-- **The wiki cookbook is no longer a third of the real one.**
-  - `docs/examples.md` and the site's Cookbook were maintained by hand.
-  - They had drifted almost completely apart: 740 lines against 122, sharing 2
-    of their 36 commands.
-  - The wiki renders from `docs/`.
-  - So wiki readers were served the short version, as though it were the whole
-    cookbook.
-  - Nothing was broken and nothing was stale.
-  - So nothing could have noticed.
-
-  - `docs/examples.md` is now the single source.
-    - It has 857 lines: the 14 long-form recipes, plus the dense one-liner
-      quick-reference that only ever existed in `docs/`.
-  - `scripts/build-site-cookbook.py` generates the site page from it.
-  - `cookbook_mirror_is_current` re-runs the generator.
-  - It fails if the committed mirror is stale.
-  - That matches how `docs/internals/` already works.
-
-- **CycloneDX SBOMs ship with every release**
-  - `SHA256SUMS.txt` and the sigstore attestation cover them.
-  - There are two of them, because sipnab ships as two binaries:
-    - `sipnab-<version>.cdx.json` for the binary,
-    - and `sipnab-audio-<version>.cdx.json` for the playback plugin.
-  - The plugin is a separate workspace crate, loaded with `dlopen`.
-  - It pulls in seven dependencies the main crate's graph does not contain at
-    all:
-    - `alsa`,
-    - `alsa-sys`,
-    - `cpal`,
-    - `dasp_sample`,
-    - `num-bigint`,
-    - `num-rational`,
-    - `rodio`.
-  - An SBOM of the main crate alone would have omitted exactly the C-adjacent
-    dependencies a vulnerability scan looks for.
-  - It would still have appeared complete.
-
-  - The binary SBOM is built with `--features full` deliberately.
-  - The `noaudio` artifacts resolve a strict subset.
-    - Measured: the two differ by exactly one component, `libloading`.
-  - So one document over-covers, rather than under-covers, every binary
-    published.
-
-- **OpenSSF Scorecard** (`scorecard.yml`) analyses supply-chain posture.
-  - It runs on every push to `main`, on branch-protection changes, and weekly.
-  - Report-only, and deliberately not a gate.
-    - Scorecard grades practices.
-    - Several of its checks are questions this project has already answered
-      differently, on purpose.
-  - Its value is being an outside opinion.
-  - It notices posture drift that no in-repo test was written for.
-
-- **`docs/install.md` now explains how to verify a download**
-  - It covers:
-    - checksum,
-    - `gh attestation verify`,
-    - and feeding either SBOM to a scanner.
-  - The release had been attesting every artifact since 0.5.49, without
-    telling anyone how to check one.
+- **CycloneDX SBOMs ship with every release.**
+  - Effect: `sipnab-<version>.cdx.json` covers the binary and `sipnab-audio-<version>.cdx.json` the playback plugin.
+  - Effect: `SHA256SUMS.txt` and the sigstore attestation cover both.
+  - Limit: the binary SBOM covers `--features full`, so it lists `libloading`, which `noaudio` builds lack.
+- **`docs/install.md` explains how to verify a download.**
+  - Effect: it covers the checksum, `gh attestation verify` and feeding either SBOM to a scanner.
+  - Docs: [Install](docs/install.md)
+- **The docs index links `architecture.md` and `backers.md`.**
+  - Was: nothing linked either page.
+- **The MCP tool table lists all 11 tools, with a Parameters column.**
+  - Was: it listed 7, without `search_messages`, `tail_dialogs`, `security_findings` and `stats`.
+  - Docs: [MCP server](docs/mcp.md)
+- **One REST API page instead of two that disagreed.**
+  - Effect: the site and `docs/rest-api.md` merge into one page with status codes, recipes, Prometheus and client examples.
+  - Docs: [REST API](docs/rest-api.md)
+- **One cookbook instead of two that disagreed.**
+  - Effect: `docs/examples.md` holds the 14 long-form recipes and the one-line quick reference; the site generates its page from it.
+  - Docs: [Examples](docs/examples.md)
 
 ### Fixed
-- **`packaging_scripts_reference_existing_paths` flagged a build output as a
-  missing input.**
-  - `pages.yml` names `website/public`, Zola's render target.
-  - That is absent from a fresh checkout.
-  - So the test passed on a machine that had built the site, and failed in CI.
-  - An explicit list now skips build outputs.
-  - Deliberately not "skip anything git does not track".
-    - A stale reference to a moved file is untracked too.
-    - That is the exact bug the test exists to catch.
-- **The one required status check on `main` did not cover three of the seven
-  CI jobs.**
-  - `ci-success` exists to be a single aggregate gate.
-  - Its comment says it is "green only if every other job succeeded".
-  - But its `needs:` list named four jobs.
-  - Three jobs sat outside it:
-    - `install-sh` (the test suite for the installer sipnab.com serves),
-    - `deb-package`,
-    - and the new `homebrew-formula` job.
-  - Any of them could fail with the required check still green, and the branch
-    still mergeable.
-  - `needs:` now lists every job.
-  - `ci_success_gates_every_job` compares it against the jobs actually defined
-    in the file.
-  - So a job added later either joins the gate, or fails the test.
-- **`packaging/homebrew/test-update-formula.sh` had never run.**
-  - It has 21 assertions covering the Homebrew formula generator.
-  - That generator runs on every release.
-  - The only reference to the file anywhere in the repo was its own header
-    comment, saying how to run it.
-  - Its deb-builder sibling has had a CI job all along.
-  - It now has one too.
-  - It passes 21/21.
-- **The source-install wrapper was putting a second, dev-only binary in your
-  `~/.cargo/bin`.**
-  - It ran `cargo install --path .`.
-  - That installs *every* `[[bin]]` whose `required-features` are satisfied.
-  - `gen_fixture` is the test fixture generator.
-  - It declares `required-features = ["native"]`.
-  - `native` is a default feature. So it qualified.
-  - Anyone who used the script got `gen_fixture` on their `PATH`, alongside
-    `sipnab`.
-  - Now `--bin sipnab`.
 
-  - Verified by installing into a throwaway `--root` both ways:
-    - With the flag, only `sipnab` appears.
-    - Without it, `gen_fixture` and `sipnab` both do.
+- **The source-install script installs only `sipnab`.**
+  - Was: `cargo install --path .` also put the test fixture generator `gen_fixture` on the `PATH`.
+  - Effect: the script runs `cargo install` with `--bin sipnab`.
 
 ### Removed
-- **`contrib/rpm/sipnab.spec` is gone.**
-  - `build-rpm.sh` writes its own spec into the rpmbuild tree at build time.
-  - So nothing read the checked-in copy.
-  - It had drifted unwatched, and had every fact wrong:
-    - `License: GPL-3.0-only` (sipnab is `MIT OR Apache-2.0`),
-    - `BuildRequires: cargo >= 1.92` (MSRV is 1.97),
-    - `%license LICENSE` (no such file; there are LICENSE-MIT and
-      LICENSE-APACHE),
-    - and a build-from-source recipe the real builder does not use.
-  - It looked authoritative enough for a distro packager to adopt verbatim.
-  - That would have shipped sipnab under the wrong license.
-  - Deleted rather than repaired.
-  - A second spec is what allowed the drift.
+
+- **The unused `contrib/rpm/sipnab.spec` no longer ships in the repository.**
+  - Was: nothing read it, and it stated the wrong license, MSRV and license files.
+  - Effect: `build-rpm.sh` writes the spec it uses at build time.
 
 ### Changed
-- **`docs/README.md` is now grouped by what the reader is trying to do**
-  - The groups follow the four [Diátaxis](https://diataxis.fr/) modes:
-    - tutorials,
-    - how-to guides,
-    - reference,
-    - explanation.
-  - A compass table at the top says which to pick.
-  - Deliberately a regrouping of the existing index, not a folder
-    restructure.
-    - Diátaxis itself advises against big-bang reorganisation.
-    - Every page kept its path.
-    - So no link anywhere in the repo, the site, or the wiki moved.
 
-- **Packaging moved out of `contrib/` into `packaging/`.**
-  - `contrib/` says "community-contributed, unsupported".
-  - What lived there was:
-    - the `.deb`, `.rpm`, and Homebrew builders that `release.yml` runs on
-      every tag,
-    - plus the systemd unit both packages install.
-  - `packaging/` now holds those four.
-  - `contrib/` keeps what the name actually describes:
-    - fail2ban,
-    - Grafana,
-    - Prometheus,
-    - the observability stack,
-    - and `sipnabrc.example`.
-  - Both directories gained a README stating which is which.
-
-  - `packaging_scripts_reference_existing_paths` guards it.
-  - The builders name repo paths as bare shell literals
-    (`readlink -f packaging/sipnab.service`).
-  - `build-rpm.sh` and `update-formula.sh` only run on a release tag.
-  - So a stale path would have surfaced mid-publish.
-  - The test asserts every such literal resolves, on every push.
-
-- **`install.sh` moved to `scripts/install-from-source.sh`.**
-  - The repo had two files named `install.sh` with unrelated jobs:
-    - This one builds the working tree.
-    - `website/static/install.sh` is the end-user one-liner served at
-      sipnab.com. It downloads a prebuilt binary and compiles nothing.
-  - Only the latter had tests, CI, and documentation.
-  - So the name was going to the wrong file.
-  - The source wrapper is now named for what it does.
-  - It is documented under *Building from Source* in `docs/install.md` and the
-    site's build page.
+- **The docs index groups pages by what the reader wants to do.**
+  - Effect: the four [Diátaxis](https://diataxis.fr/) modes, tutorials, how-to guides, reference and explanation, with a table at the top.
+  - Limit: every page kept its path.
+  - Docs: [Documentation index](docs/README.md)
+- **Packaging moved from `contrib/` to `packaging/`.**
+  - Effect: `packaging/` holds the `.deb`, `.rpm` and Homebrew builders and the systemd unit; `contrib/` keeps community files.
+  - Effect: fail2ban, Grafana, Prometheus, the observability stack and `sipnabrc.example` stay in `contrib/`.
+- **The source-install `install.sh` moved to `scripts/install-from-source.sh`.**
+  - Effect: `website/static/install.sh`, the prebuilt-binary installer at sipnab.com, is the only `install.sh`.
+  - Docs: [Building from source](docs/install.md)
 
 ## [0.5.54] - 2026-07-27
 
 ### Added
-- **`--dialog-track` is back, and this time it does something.**
-  - It groups messages by one of two keys:
-    - `call-id` (default, one unit per dialog),
-    - or `branch` (one unit per SIP transaction).
-  - It is for captures where a single Call-ID is reused across many
-    transactions.
-    - Examples: load generators, proxies under test.
 
-  - The version removed in 0.5.52 was declared in `src/cli.rs` and read
-    nowhere.
-  - So every value, including invented ones, produced identical output and
-    exit 0.
-  - This one is wired through:
-    - the single-core store,
-    - the TUI store,
-    - and the `--cores` parallel config.
-  - The modes *disagreeing* proves it.
-    - The capture is `sipp-branch-scenario.pcapng` (one Call-ID, many
-      transactions).
-    - `call-id` reports 1,334 units.
-    - `branch` reports 3,907.
-    - The results are identical under `--cores 4`.
-
-  - An unknown method is now **rejected** (`exit 2`, naming the value).
-  - It no longer silently selects the default.
-
-  - **`branch` counts transactions, not calls.**
-    - RFC 3261 gives the ACK to a 2xx a new branch ([section 17.1.1.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.1.3)).
-    - It gives the BYE another.
-    - So one ordinary call appears as three units.
-  - That is the transaction view working as intended.
-  - A test asserts it, rather than leaving it to be discovered.
-  - It means `--limit` counts transactions in this mode.
-  - Design notes and the rejected alternatives are in
-    `docs/design/dialog-tracking-modes.md`.
-
-  - A Call-ID still resolves to a dialog in `branch` mode.
-  - These all look up by Call-ID:
-    - `--call-report`,
-    - the REST API,
-    - the MCP tools,
-    - the TUI,
-    - and the WASM analyzer.
-  - `DialogStore::get` returns the first matching unit.
-  - So none of them changed behavior.
-  - `get_by_key` addresses one specific transaction.
-
-  - The default path still allocates no per-message key.
-    - `call-id` mode keeps the original borrowed lookup.
-    - Only `branch` composes an owned key.
+- **`--dialog-track` groups messages by `call-id` or `branch`.**
+  - Effect: `call-id`, the default, makes one unit per dialog; `branch` makes one per SIP transaction.
+  - Effect: it applies to the single-core store, the TUI and `--cores`; an unknown value exits 2 and names it.
+  - Limit: in `branch` mode one call is three units ([RFC 3261 section 17.1.1.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.1.3)), and `--limit` counts transactions.
+  - Limit: a Call-ID lookup in `--call-report`, REST, MCP, the TUI and WASM returns the first matching unit.
 
 ## [0.5.53] - 2026-07-27
 
 ### Fixed
-- **Output that could not be written is no longer reported as success.**
-  - Three paths disagreed about what a full disk means.
-  - `src/app/batch.rs` already carried a comment naming the problem: *"an
-    ENOSPC at end of capture would truncate the file silently with exit code
-    0"*.
-  - The detection half had been fixed.
-  - The exit code in that very sentence had not.
 
-  | path | before | after |
-  |---|---|---|
-  | `-O` pcap | error logged, exit 0 | error logged, **exit 1** |
-  | `--json` | silent, exit 0 | error logged, **exit 1** |
-  | `--report` | **panic**, exit 101 | error logged, **exit 1** |
-
-  - A closed pipe is unchanged, and still succeeds.
-    - `sipnab --json \| head` is a reader that stopped caring, not data loss.
-  - `BatchSink` now keeps the first non-`BrokenPipe` error.
-  - It no longer swallows every error alike.
-  - Its doc always said the intent was broken pipes.
-  - But the code did not distinguish.
-
-  - The inconsistency was visible in one screen:
-    - Failing to *open* the output called `exit(1)`.
-    - Failing to *write* it fell through to success.
-- **`--call-report` with an unknown Call-ID exited 0 on the `--cores` path.**
-  - `generate_reports` returns `false` for exactly this.
-  - Its doc says the caller exits non-zero, so "scripts must be able to trust
-    the exit code".
-  - But two of the three callers discarded the value.
-  - Both now honor it.
-- The fuzz workspace is scanned and updated.
-  - `fuzz/Cargo.lock` sits outside the root workspace.
-  - So `cargo audit`, `cargo deny` and Dependabot all missed it.
-  - It held 194 packages, drifted 39 crates behind the root.
-  - Adding the scan immediately found RUSTSEC-2026-0190 (`anyhow`, unsound).
-  - That was present only there.
-  - Dependabot now covers `/fuzz` and the Docker base images.
-- The pre-commit hook no longer re-implements the docs version-marker rule in
-  shell.
-  - The two copies had diverged.
-  - The shell one rejected a correct release commit.
-  - The Rust test it duplicated runs in the hook *and* in CI.
+- **Output that sipnab cannot write exits 1.**
+  - Was: a failed `-O` pcap write exited 0, a failed `--json` write was silent, and `--report` panicked with 101.
+  - Effect: each logs the error and exits 1.
+  - Limit: a closed pipe still succeeds, so `sipnab --json | head` exits 0.
+- **`--call-report` with an unknown Call-ID exits non-zero on the `--cores` path.**
+  - Was: two of the three callers ignored the result and exited 0.
 
 ## [0.5.52] - 2026-07-27
 
 ### Removed
-- **`--dialog-track` is gone. It never did anything.**
-  - `dialog_track` was declared in `src/cli.rs` and read nowhere else in the
-    codebase.
-  - So these all produced byte-identical output on an 8989-packet capture, and
-    all exited 0:
-    - `--dialog-track call-id`,
-    - `--dialog-track branch`,
-    - and `--dialog-track
-      telepathy`.
-  - Meanwhile `--help` advertised "Track dialogs using this method".
 
-  - Anyone passing it was getting nothing.
-  - They will now get a clap error.
-  - That is strictly better than a silent lie.
-  - Removed with:
-    - its docs table rows,
-    - both worked examples in the CLI reference,
-    - and the test asserting its default was `None`.
-  - That test passed *precisely because* the flag did nothing.
-
-  - Dialog tracking itself is unaffected:
-    - It is on by default.
-    - `--no-dialog` still disables it.
-    - `--limit`/`--rotate`/`--no-rotate` still govern capacity.
-
-### Fixed
-- **The flag-coverage gate could be satisfied by a comment.**
-  - It counted a flag as tested if `--name` appeared anywhere under `tests/`.
-  - So prose counted as coverage.
-  - A comment written while wiring an unrelated gate silently "covered" three
-    flags at once.
-  - Rust comments are now stripped before the text counts.
-  - String literals are not.
-    - A `--flag` in a string is nearly always an argument being passed to the
-      binary.
-
-  - The ratchet had read 106 of 143 flags covered.
-  - The honest figure was 101.
-  - Four of the five gaps now have real behavior tests:
-    - `--rotate`,
-    - `--duration`,
-    - `--strip-secrets`,
-    - and `--hep-parse`.
-  - The fifth was `--dialog-track`, removed above.
-
-- **The release ran a `strip` that had never worked on cross-compiled
-  targets.**
-  - It sat behind `|| true`.
-  - So nothing was visible either way.
-  - On the cross-compiled targets, the host's GNU strip cannot even read the
-    output (`Unable to recognize the format of the input file`).
-  - It had failed on every release for the project's history.
-  - On native targets it was a no-op.
-    - `[profile.release] strip = true` had already stripped the binary at link
-      time.
-  - It looked like the thing doing the stripping, while doing nothing at all.
-
-  - Removed, and replaced with a check that the property actually holds.
-  - `readelf -S` must find no `.symtab`.
-  - readelf reads cross-architecture ELF.
-  - So it can verify what strip could not even open.
-  - This would fail loudly if the profile setting that does the real work were
-    ever removed.
-
-### Added
-- A dependency-free pcap/pcapng builder for tests
-  (`tests/support/pcap_build.rs`).
-  - The `pcap` crate is an optional *main* dependency.
-  - Integration tests cannot reach it.
-  - That is why flags needing crafted traffic stayed untested.
-  - The builder can emit a Decryption Secrets Block.
-  - So `--strip-secrets`, whose entire job is removing them, finally has
-    something to be tested against.
+- **sipnab drops `--dialog-track`, which never did anything.**
+  - Was: every value, even an invented one, gave byte-identical output and exit 0.
+  - Effect: passing it is now a clap error.
+  - Limit: dialog tracking stays on by default; `--no-dialog`, `--limit`, `--rotate` and `--no-rotate` still apply.
 
 ## [0.5.51] - 2026-07-27
 
