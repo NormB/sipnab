@@ -71,7 +71,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "CHANGELOG.md",
-        r#"- **`--fraud-destination <ISO,...>`: the fraud detector knows where a call is"#,
+        r#"- **`--fraud-destination <ISO,...>` reports an INVITE to a watched country on sight.**"#,
         r#"the clap value name `ISO,...`, a comma-separated list, as `--help` prints `--fraud-destination <ISO,...>`"#,
     ),
     (

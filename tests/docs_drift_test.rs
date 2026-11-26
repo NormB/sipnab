@@ -6793,7 +6793,10 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // docs/keybindings.md and their site mirrors (+8).
     // 1532 -> 1534 (relay rates): the units table of "Read the rate media
     // arrives at" in docs/relay-statistics.md and its site mirror (+2).
-    const EXPECTED_TABLES: usize = 1534;
+    // 1534 -> 1533 (changelog outlines 0.5.164 down to 0.5.109): the 0.5.119
+    // `--cores` throughput table of CHANGELOG.md becomes outline sub-bullets,
+    // which keep its peak and its slower rows (-1).
+    const EXPECTED_TABLES: usize = 1533;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;
