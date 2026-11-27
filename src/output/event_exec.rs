@@ -10,7 +10,7 @@
 
 use std::process::{Command, ExitStatus};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tracing::{info, warn};
 
@@ -77,6 +77,9 @@ pub struct EventExecEngine {
     /// The vector is reused rather than reallocated, so a run that fires a
     /// hook on every packet still allocates the queue once.
     pending: Vec<ExecRequest>,
+    /// How long teardown waits for hook commands still running.
+    /// [`HOOK_TEARDOWN_GRACE`] outside the unit tests.
+    teardown_grace: Duration,
 }
 
 /// One hook invocation, fully serialized: the command template plus the
@@ -157,9 +160,10 @@ impl ExecOutcomeCounts {
 
     /// Spawned commands still running when the count was taken.
     ///
-    /// Teardown never waits for these — a hook that hangs must not hold up the
-    /// process — so a nonzero value at teardown means exactly that: sipnab
-    /// cannot say whether those commands worked.
+    /// Teardown waits for these for at most `HOOK_TEARDOWN_GRACE` — a hook
+    /// that hangs must not hold up the process longer — so a nonzero value at
+    /// teardown means exactly that: sipnab cannot say whether those commands
+    /// worked.
     pub fn unfinished(&self) -> u64 {
         self.spawned.saturating_sub(self.settled())
     }
@@ -253,6 +257,116 @@ fn reap_action(status: &std::io::Result<Option<ExitStatus>>) -> ReapAction {
     }
 }
 
+/// Longest a run's teardown waits for hook commands that are still running.
+///
+/// Thirty seconds is the budget the shipped docs give a webhook hook
+/// (`curl -m 30`, docs/cli-reference.md). A command still running after it is
+/// neither killed nor waited for: it keeps running after sipnab exits, and the
+/// teardown totals count it as still running. The wait costs nothing when no
+/// hook is running, and a trivial hook took at most 21.29 ms in 500 runs at a
+/// load of 33.76 on 14 cores (2026-11-27).
+pub(crate) const HOOK_TEARDOWN_GRACE: Duration = Duration::from_secs(30);
+
+/// How long the teardown wait runs before it says, on stderr, that it is
+/// waiting. A run whose hooks finish sooner prints nothing.
+pub(crate) const HOOK_WAIT_NOTICE_AFTER: Duration = Duration::from_secs(1);
+
+/// What the teardown wait reads and does. The live form is [`LiveWait`];
+/// the tests drive the loop with a fake clock.
+pub(crate) trait SettleIo {
+    /// The current time.
+    fn now(&mut self) -> Instant;
+    /// Pause between two reaps.
+    fn pause(&mut self);
+    /// Whether a stop signal arrived during a teardown wait of this run.
+    fn stop_requested(&mut self) -> bool;
+    /// Say, once, that the wait goes on for `running` commands.
+    fn notice(&mut self, running: usize);
+    /// Reap finished commands; how many are still running.
+    fn reap(&mut self) -> usize;
+}
+
+/// Reap until no command is running, `grace` has passed, or a stop signal
+/// arrives; after `notice_after`, give one notice while commands still run.
+pub(crate) fn settle_children(io: &mut impl SettleIo, grace: Duration, notice_after: Duration) {
+    let start = io.now();
+    let deadline = start + grace;
+    let mut noticed = false;
+    loop {
+        let running = io.reap();
+        if running == 0 || io.stop_requested() {
+            return;
+        }
+        let now = io.now();
+        if now >= deadline {
+            return;
+        }
+        if !noticed && now >= start + notice_after {
+            io.notice(running);
+            noticed = true;
+        }
+        io.pause();
+    }
+}
+
+/// The line the teardown wait prints on stderr after
+/// [`HOOK_WAIT_NOTICE_AFTER`].
+pub(crate) fn hook_wait_notice(running: usize, grace: Duration) -> String {
+    let noun = if running == 1 { "command" } else { "commands" };
+    format!(
+        "sipnab: waiting up to {} s for {running} hook {noun} to finish; \
+         press Ctrl-C again to exit now",
+        grace.as_secs()
+    )
+}
+
+/// Whether a stop signal (SIGINT, SIGTERM, SIGHUP) arrived after the first
+/// teardown wait of this process began. One baseline for the process, so a
+/// signal that ends one engine's wait also ends every later one.
+fn stop_signal_since_first_wait() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static BASELINE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        stop_since_baseline(&BASELINE, crate::signals::stop_signal_count())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+}
+
+/// Whether `count` stop signals is more than `baseline` holds, setting the
+/// baseline to `count` on the first call. Pure, so the rule is testable
+/// without sending this process a signal.
+fn stop_since_baseline(baseline: &std::sync::OnceLock<u64>, count: u64) -> bool {
+    count > *baseline.get_or_init(|| count)
+}
+
+/// The live [`SettleIo`]: the wall clock, a 5 ms pause, the process's stop
+/// signals, a notice on stderr, and `reap` for the engine's children.
+pub(crate) struct LiveWait<R: FnMut() -> usize> {
+    /// Reaps the engine's children and returns how many still run.
+    pub(crate) reap: R,
+}
+
+impl<R: FnMut() -> usize> SettleIo for LiveWait<R> {
+    fn now(&mut self) -> Instant {
+        Instant::now()
+    }
+    fn pause(&mut self) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    fn stop_requested(&mut self) -> bool {
+        stop_signal_since_first_wait()
+    }
+    fn notice(&mut self, running: usize) {
+        stderr_line!("{}", hook_wait_notice(running, HOOK_TEARDOWN_GRACE));
+    }
+    fn reap(&mut self) -> usize {
+        (self.reap)()
+    }
+}
+
 impl EventExecEngine {
     /// Create a new event exec engine.
     ///
@@ -287,7 +401,21 @@ impl EventExecEngine {
             children: Vec::new(),
             outcomes: ExecOutcomeCounts::default(),
             pending: Vec::new(),
+            teardown_grace: HOOK_TEARDOWN_GRACE,
         }
+    }
+
+    /// The teardown sweep: reaps hook commands until all have exited or
+    /// `teardown_grace` has passed, and books their outcomes.
+    fn settle_for_teardown(&mut self) {
+        let grace = self.teardown_grace;
+        let mut wait = LiveWait {
+            reap: || {
+                self.reap_children();
+                self.children.len()
+            },
+        };
+        settle_children(&mut wait, grace, HOOK_WAIT_NOTICE_AFTER);
     }
 
     /// What the hook commands have done so far: spawns, exit outcomes, and
@@ -642,9 +770,10 @@ impl EventExecEngine {
 /// many did not — "no entries" and "entries I did not print" are the two
 /// answers an operator must never have to distinguish.
 ///
-/// Nothing here waits for a running command: a hook that hangs must not hold up
-/// the process, so unfinished commands are named as unfinished instead. (Same
-/// rule as the `--alert-exec` ledger and the scanner-kill totals.)
+/// Teardown waits for running commands for at most [`HOOK_TEARDOWN_GRACE`], so
+/// a reader of a hook's output after the run sees it; a hook that hangs must
+/// not hold up the process longer, so commands still running then are named as
+/// unfinished instead. (The `--alert-exec` teardown waits by the same rule.)
 impl Drop for EventExecEngine {
     fn drop(&mut self) {
         // A request still parked here was decided, charged to the rate limiter
@@ -660,9 +789,7 @@ impl Drop for EventExecEngine {
                 self.pending.len()
             );
         }
-        // One last non-blocking sweep, so a command that finished after the
-        // final event is still counted rather than reported as unfinished.
-        self.reap_children();
+        self.settle_for_teardown();
         let counts = self.outcomes;
         if counts.spawned == 0 && counts.suppressed() == 0 {
             return;
@@ -678,15 +805,16 @@ impl Drop for EventExecEngine {
                 rate_limited = counts.rate_limited,
                 queue_full = counts.queue_full,
                 "Event exec totals: {} command(s) run, {} succeeded, {} failed, \
-                 {} with an unknowable status, {} still running at teardown; {} \
-                 event(s) ran no command at all (rate limit {}, queue full {}, \
-                 spawn failed {}). Failing hooks were reported, never retried; \
-                 the capture was unaffected.",
+                 {} with an unknowable status, {} still running when the \
+                 teardown wait of up to {} s ended; {} event(s) ran no command at all (rate limit {}, \
+                 queue full {}, spawn failed {}). Failing hooks were reported, \
+                 never retried; the capture was unaffected.",
                 counts.spawned,
                 counts.succeeded,
                 counts.failed,
                 counts.unknown,
                 counts.unfinished(),
+                HOOK_TEARDOWN_GRACE.as_secs(),
                 counts.suppressed(),
                 counts.rate_limited,
                 counts.queue_full,
@@ -699,11 +827,12 @@ impl Drop for EventExecEngine {
                 failed = counts.failed,
                 unfinished = counts.unfinished(),
                 "Event exec totals: {} command(s) run, {} succeeded, {} failed, \
-                 {} still running at teardown",
+                 {} still running when the teardown wait of up to {} s ended",
                 counts.spawned,
                 counts.succeeded,
                 counts.failed,
                 counts.unfinished(),
+                HOOK_TEARDOWN_GRACE.as_secs(),
             );
         }
     }
@@ -813,6 +942,410 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    // ── Teardown waits, bounded, for hook commands still running ─────────
+    //
+    // A run used to exit a few milliseconds after it spawned its last hook,
+    // and the hook's shell wrote its line after a reader of the file had
+    // already read it (backlog DIALOG-HOOK-OUTPUT-ONCE-DIFFERED). A hook that
+    // sleeps before it writes stands in for a shell the scheduler starts late.
+
+    /// An engine whose dialog hook sleeps `delay` and then appends one `x` to
+    /// a file in `dir`, or runs `tail` when given.
+    fn slow_engine(
+        dir: &std::path::Path,
+        delay: &str,
+        tail: &str,
+    ) -> (EventExecEngine, std::path::PathBuf) {
+        let out = dir.join("hook.out");
+        let cmd = format!("sleep {delay}; printf x >> '{}'{tail}", out.display());
+        (EventExecEngine::new(Some(cmd), None, 0, 3.5, 100), out)
+    }
+
+    /// Bytes the hooks wrote to `out` (0 when the file was never made).
+    fn written(out: &std::path::Path) -> u64 {
+        std::fs::metadata(out).map(|m| m.len()).unwrap_or(0)
+    }
+
+    /// Kill and reap every child an engine still tracks, so a test that
+    /// started a long command leaves no process behind.
+    fn kill_children(engine: &mut EventExecEngine) {
+        for tracked in &mut engine.children {
+            let _ = tracked.child.kill();
+            let _ = tracked.child.wait();
+        }
+        engine.children.clear();
+    }
+
+    #[test]
+    fn success_a_slow_hook_has_written_when_the_engine_is_dropped() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut engine, out) = slow_engine(dir.path(), "0.3", "");
+        engine.fire_dialog_event(&make_dialog()?);
+        drop(engine);
+        assert_eq!(written(&out), 1, "teardown must wait for the hook's write");
+        Ok(())
+    }
+
+    #[test]
+    fn success_every_slow_hook_has_written_when_the_engine_is_dropped() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut engine, out) = slow_engine(dir.path(), "0.3", "");
+        let dialog = make_dialog()?;
+        for _ in 0..5 {
+            engine.fire_dialog_event(&dialog);
+        }
+        drop(engine);
+        assert_eq!(written(&out), 5, "teardown must wait for all five hooks");
+        Ok(())
+    }
+
+    #[test]
+    fn success_teardown_books_a_slow_hook_as_succeeded() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut engine, _out) = slow_engine(dir.path(), "0.3", "");
+        engine.fire_dialog_event(&make_dialog()?);
+        engine.settle_for_teardown();
+        let counts = engine.outcomes();
+        assert_eq!(counts.succeeded, 1, "the slow hook succeeded: {counts:?}");
+        assert_eq!(
+            counts.unfinished(),
+            0,
+            "nothing is still running: {counts:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_teardown_books_a_slow_failing_hook_as_failed() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut engine, _out) = slow_engine(dir.path(), "0.3", "; exit 3");
+        engine.fire_dialog_event(&make_dialog()?);
+        engine.settle_for_teardown();
+        let counts = engine.outcomes();
+        assert_eq!(counts.failed, 1, "the slow hook failed: {counts:?}");
+        assert_eq!(
+            counts.unfinished(),
+            0,
+            "nothing is still running: {counts:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_hung_hook_does_not_hold_teardown_past_the_grace() -> Result<(), TestError> {
+        let mut engine = EventExecEngine::new(Some("exec sleep 30".into()), None, 0, 3.5, 100);
+        engine.teardown_grace = Duration::from_millis(200);
+        engine.fire_dialog_event(&make_dialog()?);
+        let started = Instant::now();
+        engine.settle_for_teardown();
+        let took = started.elapsed();
+        let counts = engine.outcomes();
+        kill_children(&mut engine);
+        assert!(
+            took < Duration::from_secs(10),
+            "a 200 ms grace held teardown for {took:?}"
+        );
+        assert!(
+            took >= Duration::from_millis(200),
+            "teardown gave up after {took:?}, before its grace"
+        );
+        assert_eq!(
+            counts.unfinished(),
+            1,
+            "the hung hook is unfinished: {counts:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_hung_hook_does_not_stop_a_slow_one_being_booked() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("hook.out");
+        // `mkdir` is atomic: exactly one of the two hooks makes the directory
+        // and hangs, the other writes, whichever the scheduler starts first.
+        let cmd = format!(
+            "if mkdir '{}' 2>/dev/null; then exec sleep 30; else sleep 0.3; printf x >> '{}'; fi",
+            dir.path().join("first").display(),
+            out.display()
+        );
+        let mut engine = EventExecEngine::new(Some(cmd), None, 0, 3.5, 100);
+        engine.teardown_grace = Duration::from_secs(3);
+        let dialog = make_dialog()?;
+        engine.fire_dialog_event(&dialog);
+        engine.fire_dialog_event(&dialog);
+        engine.settle_for_teardown();
+        let counts = engine.outcomes();
+        kill_children(&mut engine);
+        assert_eq!(
+            written(&out),
+            1,
+            "the slow hook wrote before teardown ended"
+        );
+        assert_eq!(counts.succeeded, 1, "the slow hook is booked: {counts:?}");
+        assert_eq!(
+            counts.unfinished(),
+            1,
+            "the hung hook is unfinished: {counts:?}"
+        );
+        Ok(())
+    }
+
+    /// A [`SettleIo`] on a fake clock. Each reap returns the next entry of
+    /// `running` (0 past its end); each pause moves the clock `step`; a stop
+    /// is requested from the reap numbered `stop_at` (counted from 1) on.
+    struct FakeWait<'a> {
+        clock: Instant,
+        step: Duration,
+        running: &'a [usize],
+        reaps: usize,
+        pauses: usize,
+        stop_at: Option<usize>,
+        notices: Vec<(Duration, usize)>,
+        start: Instant,
+    }
+
+    impl<'a> FakeWait<'a> {
+        fn new(running: &'a [usize], step_ms: u64) -> Self {
+            let start = Instant::now();
+            FakeWait {
+                clock: start,
+                step: Duration::from_millis(step_ms),
+                running,
+                reaps: 0,
+                pauses: 0,
+                stop_at: None,
+                notices: Vec::new(),
+                start,
+            }
+        }
+    }
+
+    impl SettleIo for FakeWait<'_> {
+        fn now(&mut self) -> Instant {
+            self.clock
+        }
+        fn pause(&mut self) {
+            self.pauses += 1;
+            self.clock += self.step;
+        }
+        fn stop_requested(&mut self) -> bool {
+            self.stop_at.is_some_and(|at| self.reaps >= at)
+        }
+        fn notice(&mut self, running: usize) {
+            self.notices.push((self.clock - self.start, running));
+        }
+        fn reap(&mut self) -> usize {
+            self.reaps += 1;
+            self.running.get(self.reaps - 1).copied().unwrap_or(0)
+        }
+    }
+
+    /// The pure loop of `settle_children`, driven by a fake clock with the
+    /// shipped 1 s notice: returns how many times it reaped and paused.
+    fn drive_settle(still_running: &[usize], grace_ms: u64, step_ms: u64) -> (usize, usize) {
+        let mut io = FakeWait::new(still_running, step_ms);
+        settle_children(
+            &mut io,
+            Duration::from_millis(grace_ms),
+            HOOK_WAIT_NOTICE_AFTER,
+        );
+        (io.reaps, io.pauses)
+    }
+
+    #[test]
+    fn success_a_wait_past_the_notice_time_gives_one_notice() {
+        let running = [2usize; 50];
+        let mut io = FakeWait::new(&running, 100);
+        settle_children(&mut io, Duration::from_secs(30), Duration::from_secs(1));
+        assert_eq!(
+            io.notices,
+            vec![(Duration::from_secs(1), 2)],
+            "one notice, at 1 s, naming the two commands still running"
+        );
+    }
+
+    #[test]
+    fn success_a_stop_signal_ends_the_wait_at_once() {
+        let running = [1usize; 1000];
+        let mut io = FakeWait::new(&running, 100);
+        io.stop_at = Some(15);
+        settle_children(&mut io, Duration::from_secs(30), Duration::from_secs(1));
+        assert_eq!(io.reaps, 15, "no reap after the one that saw the stop");
+        assert_eq!(io.pauses, 14, "no pause after the stop");
+    }
+
+    #[test]
+    fn success_the_notice_names_the_count_the_bound_and_the_way_out() {
+        assert_eq!(
+            hook_wait_notice(3, Duration::from_secs(30)),
+            "sipnab: waiting up to 30 s for 3 hook commands to finish; \
+             press Ctrl-C again to exit now",
+            "the line the coordinator's design names"
+        );
+    }
+
+    #[test]
+    fn failure_a_wait_that_ends_before_the_notice_time_prints_nothing() {
+        // Running for 900 ms (9 reaps 100 ms apart), then done.
+        let running = [1usize, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0];
+        let mut io = FakeWait::new(&running, 100);
+        settle_children(&mut io, Duration::from_secs(30), Duration::from_secs(1));
+        assert!(
+            io.notices.is_empty(),
+            "hooks done within 1 s: {:?}",
+            io.notices
+        );
+    }
+
+    #[test]
+    fn failure_a_stop_before_the_notice_time_gives_no_notice() {
+        let running = [1usize; 1000];
+        let mut io = FakeWait::new(&running, 100);
+        io.stop_at = Some(3);
+        settle_children(&mut io, Duration::from_secs(30), Duration::from_secs(1));
+        assert!(io.notices.is_empty(), "stopped at 200 ms: {:?}", io.notices);
+    }
+
+    #[test]
+    fn failure_a_stop_ends_the_wait_even_with_nothing_else_finished() {
+        let running = [5usize; 1000];
+        let mut io = FakeWait::new(&running, 100);
+        io.stop_at = Some(1);
+        settle_children(&mut io, Duration::from_secs(30), Duration::from_secs(1));
+        assert_eq!(
+            (io.reaps, io.pauses),
+            (1, 0),
+            "a stop at the first reap waits for nothing"
+        );
+    }
+
+    #[test]
+    fn edge_a_wait_that_reaches_the_grace_gives_exactly_one_notice() {
+        let running = [1usize; 1000];
+        let mut io = FakeWait::new(&running, 100);
+        settle_children(&mut io, Duration::from_secs(30), Duration::from_secs(1));
+        assert_eq!(
+            io.notices.len(),
+            1,
+            "one notice in a full 30 s wait: {:?}",
+            io.notices
+        );
+        assert_eq!(io.pauses, 300, "thirty seconds of 100 ms pauses");
+    }
+
+    #[test]
+    fn edge_the_notice_says_command_for_one() {
+        assert_eq!(
+            hook_wait_notice(1, Duration::from_secs(30)),
+            "sipnab: waiting up to 30 s for 1 hook command to finish; \
+             press Ctrl-C again to exit now",
+            "one command, singular"
+        );
+    }
+
+    #[test]
+    fn success_a_signal_after_the_first_wait_began_is_a_stop() {
+        let baseline = std::sync::OnceLock::new();
+        assert!(
+            !stop_since_baseline(&baseline, 1),
+            "the first call sets the baseline"
+        );
+        assert!(
+            stop_since_baseline(&baseline, 2),
+            "one more signal is a stop"
+        );
+    }
+
+    #[test]
+    fn failure_a_signal_from_before_the_first_wait_is_not_a_stop() {
+        let baseline = std::sync::OnceLock::new();
+        assert!(
+            !stop_since_baseline(&baseline, 1),
+            "the Ctrl-C that ended the run"
+        );
+        assert!(!stop_since_baseline(&baseline, 1), "no new signal, no stop");
+    }
+
+    #[test]
+    fn edge_the_baseline_is_kept_for_every_later_wait() {
+        let baseline = std::sync::OnceLock::new();
+        assert!(
+            !stop_since_baseline(&baseline, 0),
+            "first wait, no signal yet"
+        );
+        assert!(
+            stop_since_baseline(&baseline, 1),
+            "a signal in the first wait"
+        );
+        assert!(
+            stop_since_baseline(&baseline, 1),
+            "a later engine's wait ends too, without a further signal"
+        );
+    }
+
+    #[test]
+    fn edge_the_shipped_notice_time_is_one_second() {
+        assert_eq!(
+            HOOK_WAIT_NOTICE_AFTER,
+            Duration::from_secs(1),
+            "docs/integrations.md states this value"
+        );
+    }
+
+    #[test]
+    fn edge_settle_with_nothing_running_reaps_once_and_never_pauses() {
+        assert_eq!(drive_settle(&[0], 5000, 5), (1, 0), "no hook, no wait");
+    }
+
+    #[test]
+    fn edge_settle_stops_when_the_last_child_is_reaped() {
+        assert_eq!(
+            drive_settle(&[3, 2, 0], 5000, 5),
+            (3, 2),
+            "reaps until 0 are left, pausing between rounds"
+        );
+    }
+
+    #[test]
+    fn edge_settle_stops_at_the_deadline() {
+        let (reaps, pauses) = drive_settle(&[1; 100], 50, 10);
+        assert_eq!(pauses, 5, "five 10 ms pauses fill a 50 ms grace");
+        assert_eq!(
+            reaps, 6,
+            "one reap before each pause and one at the deadline"
+        );
+    }
+
+    #[test]
+    fn edge_settle_with_zero_grace_reaps_once_and_never_pauses() {
+        assert_eq!(
+            drive_settle(&[4, 4], 0, 5),
+            (1, 0),
+            "a zero grace never waits"
+        );
+    }
+
+    #[test]
+    fn edge_the_shipped_grace_is_thirty_seconds() {
+        assert_eq!(
+            HOOK_TEARDOWN_GRACE,
+            Duration::from_secs(30),
+            "docs/integrations.md states this value"
+        );
+    }
+
+    #[test]
+    fn edge_teardown_with_no_hook_configured_takes_no_time() {
+        let mut engine = EventExecEngine::new(None, None, 0, 3.5, 100);
+        let started = Instant::now();
+        engine.settle_for_teardown();
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "an engine with no hooks waited {:?}",
+            started.elapsed()
+        );
     }
 
     /// The reaper carries the exit status out instead of matching it with a
@@ -1378,7 +1911,9 @@ mod tests {
     /// separating a dropped event from a spawned one is the depth.
     #[test]
     fn the_declared_queue_depth_decides_how_many_slow_hooks_run_at_once() -> Result<(), TestError> {
-        let slow = || Some("sleep 5".to_string());
+        // `exec`, so the tracked child is the sleeper and `kill_children`
+        // below ends it rather than leaving it to teardown's grace.
+        let slow = || Some("exec sleep 5".to_string());
         let dialog = make_dialog()?;
 
         let mut shallow = EventExecEngine::new(slow(), None, 0, 3.0, 2);
@@ -1406,6 +1941,8 @@ mod tests {
             "the same four events at a depth of eight must all run"
         );
         assert_eq!(deep.outcomes().queue_full, 0);
+        kill_children(&mut shallow);
+        kill_children(&mut deep);
         Ok(())
     }
 

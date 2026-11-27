@@ -1696,7 +1696,7 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 
 | Phase 8.4 sink | Wraps |
 |---|---|
-| `ExecSink` | Existing `EventExecEngine::fire_dialog_event` / `fire_quality_event` ([`src/output/event_exec.rs:416`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L416)<!-- "pub fn fire_quality_event(&mut" -->, `:131`) — refactored to be one of N sinks rather than the only one |
+| `ExecSink` | Existing `EventExecEngine::fire_dialog_event` / `fire_quality_event` ([`src/output/event_exec.rs:544`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L544)<!-- "pub fn fire_quality_event(&mut" -->, `:131`) — refactored to be one of N sinks rather than the only one |
 | `McpSink` | New, publishes to MCP via rmcp `notifications/resources/updated` and custom `sipnab/dialog_event` |
 | `WsSink` | New, broadcasts NDJSON over `axum::extract::ws::WebSocketUpgrade` |
 | `SseSink` | New, broadcasts SSE frames over `axum::response::sse::Sse` |
