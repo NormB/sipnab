@@ -6980,7 +6980,12 @@ fn packaging_scripts_reference_existing_paths() -> Result<(), TestError> {
     // `scripts/post-release.py`, which pushes the Homebrew tap, in place of a
     // `tap` job that no longer exists (+1). Measurement: the scan read 349
     // with the change staged.
-    const EXPECTED_REFERENCES: usize = 349;
+    // 349 -> 350 (CI-TRIVY-BINARY-LOOKUP-NETWORK): ci.yml's comment above the
+    // pinned Go and Node.js steps names `.github/actions/pinned-tool` (+1); the
+    // `uses: ./.github/actions/pinned-tool` lines follow a `/` and are not
+    // candidates. Measurement: with docker.yml's comment also naming
+    // tests/ci_local_fetch_gate_test.rs the scan read 351.
+    const EXPECTED_REFERENCES: usize = 350;
     assert_eq!(
         checked, EXPECTED_REFERENCES,
         "packaging path scan saw {checked} references, expected \

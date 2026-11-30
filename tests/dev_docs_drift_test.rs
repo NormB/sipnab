@@ -1107,7 +1107,10 @@ fn linked_code_targets_exist() -> Result<(), TestError> {
     // 922 -> 923 (no address in a trailer, +1): build-ci-release.md's
     // commit-msg section links scripts/check-dco.py, where the noreply rule
     // lives.
-    const EXPECTED_CODE_LINKS: usize = 923;
+    // 923 -> 925 (CI-TRIVY-BINARY-LOOKUP-NETWORK, +2): build-ci-release.md's
+    // "Pinned tool downloads" links tests/ci_local_fetch_gate_test.rs and
+    // scripts/tests/test_pinned_tool_action.py, and removes no link.
+    const EXPECTED_CODE_LINKS: usize = 925;
     assert_eq!(
         seen, EXPECTED_CODE_LINKS,
         "code-link extraction found {seen} links, expected {EXPECTED_CODE_LINKS}. \
