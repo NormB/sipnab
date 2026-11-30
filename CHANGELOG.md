@@ -14,6 +14,9 @@ entry that carries them.
 
 - **`--dialog-track branch` no longer slows down with the square of the call count.**
   - Effect: A branch-tracked run over 40,000 SIP packets runs 94% fewer instructions; the output and the exit status stay the same.
+- **The TFPS guide says TFPS on the SIP server's machine does not block password guessers.**
+  - Effect: The guide shows how to recognize it, what still blocks, and what to do until sippulse/tfps#13 is merged.
+  - Docs: [Known limitation: TFPS beside the SIP server](docs/tfps.md#known-limitation-tfps-beside-the-sip-server)
 
 ### Fixed
 

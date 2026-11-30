@@ -54,6 +54,11 @@ runs on this host and what it reports about itself, before asking what TFPS
 did with a source that [`security_findings`](@/docs/mcp-tools-security.md#security-findings)
 reported.
 
+<!-- tfps-pr13-note: remove when sippulse/tfps#13 merges -->
+On the SIP server's own machine, TFPS does not yet condemn password guessers,
+so a source that guessed passwords may hold no TFPS block:
+[Known limitation: TFPS beside the SIP server](@/docs/tfps.md#known-limitation-tfps-beside-the-sip-server).
+
 **No parameters.**
 
 TFPS is optional peer software. On a machine without it every `tfps_*` tool

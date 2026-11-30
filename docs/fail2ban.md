@@ -13,6 +13,8 @@ It is the firewall alternative to [TFPS](tfps.md):
 - TFPS reads the SIP traffic itself and drops attackers with an XDP program.
 - fail2ban acts on what your SIP server logged. It bans with an ordinary
   nftables rule.
+- On the SIP server's own machine, TFPS does not yet ban password guessers:
+  [Known limitation: TFPS beside the SIP server](tfps.md#known-limitation-tfps-beside-the-sip-server). <!-- tfps-pr13-note -->
 
 This guide does the following:
 

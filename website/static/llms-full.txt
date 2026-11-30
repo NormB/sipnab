@@ -52541,6 +52541,11 @@ runs on this host and what it reports about itself, before asking what TFPS
 did with a source that [`security_findings`](mcp-tools-security.md#security_findings)
 reported.
 
+<!-- tfps-pr13-note: remove when sippulse/tfps#13 merges -->
+On the SIP server's own machine, TFPS does not yet condemn password guessers,
+so a source that guessed passwords may hold no TFPS block:
+[Known limitation: TFPS beside the SIP server](tfps.md#known-limitation-tfps-beside-the-sip-server).
+
 **No parameters.**
 
 TFPS is optional peer software. On a machine without it every `tfps_*` tool
@@ -71253,6 +71258,10 @@ SIP server.
 Install it on the machine that receives SIP from the Internet. That is usually
 the machine running your SIP server.
 
+<!-- tfps-pr13-note: remove when sippulse/tfps#13 merges -->
+On the SIP server's own machine, TFPS does not yet block password guessers. See
+[Known limitation: TFPS beside the SIP server](#known-limitation-tfps-beside-the-sip-server).
+
 - This guide does not use sipnab.
 - When TFPS is working, [Let sipnab see and control TFPS](tfps-sipnab.md) adds
   sipnab.
@@ -71568,6 +71577,33 @@ learned. Remove them too if you no longer want it:
 sudo rm -rf /var/lib/tfps /etc/tfps
 ```
 
+<!-- tfps-pr13-note: remove this section when sippulse/tfps#13 merges -->
+## Known limitation: TFPS beside the SIP server
+
+TFPS v0.3.1, and the build at `984577dc` this guide installs, do not block
+password guessers when TFPS runs on the SIP server's own machine.
+
+- **What fails.** The failed-password rule, five rejected credentials within
+  ten minutes, never fires.
+  - TFPS reads only the packets that arrive at the machine.
+  - The SIP server's `401` answers leave the same machine, so TFPS never sees
+    a credential rejected.
+- **How to recognize it.** Once a client has sent credentials, the journal's
+  report shows `responses=0`, `auth_chal=0` and `auth_fail=0`. TFPS also logs a
+  line that starts `WARNING: <N> credentials presented and not one digest
+  challenge seen`.
+- **What still works.** On that machine the user-agent rule and the
+  registration-scan rule still block.
+- **What to do until the fix ships.**
+  - Run TFPS on a machine that forwards SIP to the SIP server. There the
+    answers arrive as incoming packets, and the rule fires. This guide was not
+    tested that way.
+  - Or ban password guessers from the SIP server's log with
+    [fail2ban](fail2ban.md#watch-a-password-guesser-get-banned-and-the-ban-run-out).
+- **The fix.** [sippulse/tfps#13](https://github.com/sippulse/tfps/pull/13)
+  makes TFPS read the packets the machine sends, too. It is not merged yet. The
+  report is [sippulse/tfps#12](https://github.com/sippulse/tfps/issues/12).
+
 ## When something does not work
 
 - **`fatal error: 'bpf/bpf_helpers.h' file not found`.** Install `libbpf-dev`
@@ -71580,6 +71616,9 @@ sudo rm -rf /var/lib/tfps /etc/tfps
     sees one source, and `ignoreip` may already trust it.
 - **You blocked yourself.** A block covers only the SIP ports, so SSH still
   works: `sudo tfps_ctl unban <your address>`.
+- **Password guessers are never blocked, and the report shows `responses=0`.**
+  See
+  [Known limitation: TFPS beside the SIP server](#known-limitation-tfps-beside-the-sip-server). <!-- tfps-pr13-note -->
 
 ---
 
@@ -82040,6 +82079,8 @@ It is the firewall alternative to [TFPS](tfps.md):
 - TFPS reads the SIP traffic itself and drops attackers with an XDP program.
 - fail2ban acts on what your SIP server logged. It bans with an ordinary
   nftables rule.
+- On the SIP server's own machine, TFPS does not yet ban password guessers:
+  [Known limitation: TFPS beside the SIP server](tfps.md#known-limitation-tfps-beside-the-sip-server). <!-- tfps-pr13-note -->
 
 This guide does the following:
 
