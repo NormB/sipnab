@@ -14,11 +14,12 @@ mod git_triggers;
 mod bpf_flags;
 
 fn main() {
-    // Re-run when HEAD moves so the embedded commit hash stays in sync with the
-    // working tree. Watching `.git/HEAD` alone misses commits on the *current*
-    // branch (HEAD keeps pointing at the same ref); watching the resolved ref
-    // file and `packed-refs` covers both loose and packed refs.
-    emit_git_rerun_triggers();
+    let commit = git(&["rev-parse", "--short=8", "HEAD"]).unwrap_or_default();
+    let tag = git(&["describe", "--tags", "--exact-match", "HEAD"]).unwrap_or_default();
+
+    // Re-run when this checkout's commit or the tag on it changes, and not
+    // when another worktree's refs do: see `git_triggers::rerun_paths`.
+    emit_git_rerun_triggers(Some(tag.as_str()).filter(|t| !t.is_empty()));
 
     // `sipnab_tsan` is set by `.github/workflows/sanitizers.yml` (and by any
     // local ThreadSanitizer build) to swap mimalloc for the system allocator --
@@ -33,8 +34,6 @@ fn main() {
     // `bpf-linker`, and this crate pins stable 1.97.1.
     build_bpf();
 
-    let commit = git(&["rev-parse", "--short=8", "HEAD"]).unwrap_or_default();
-    let tag = git(&["describe", "--tags", "--exact-match", "HEAD"]).unwrap_or_default();
     // "-dirty" reflects only TRACKED modifications. `--untracked-files=no` keeps
     // untracked scratch paths (e.g. the `harness/` integration harness or the
     // Zola-generated `website/public/`) from marking an otherwise-clean build
@@ -71,11 +70,13 @@ fn main() {
     // required for the `audio` feature anymore.
 }
 
-/// Emit `cargo:rerun-if-changed` lines so a new commit (on any branch) forces
-/// the build script to re-run and re-capture the commit hash.
-fn emit_git_rerun_triggers() {
+/// Emit `cargo:rerun-if-changed` lines so a new commit in this checkout, or a
+/// change to the tag on it, forces the build script to re-run and re-capture
+/// the commit hash and tag. `head_tag` is what `git describe --exact-match`
+/// printed.
+fn emit_git_rerun_triggers(head_tag: Option<&str>) {
     let checkout = std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(|| ".".into(), PathBuf::from);
-    for path in git_triggers::rerun_paths(&checkout) {
+    for path in git_triggers::rerun_paths(&checkout, head_tag) {
         println!("cargo:rerun-if-changed={}", path.display());
     }
 }
