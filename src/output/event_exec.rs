@@ -770,7 +770,7 @@ impl EventExecEngine {
 /// many did not — "no entries" and "entries I did not print" are the two
 /// answers an operator must never have to distinguish.
 ///
-/// Teardown waits for running commands for at most [`HOOK_TEARDOWN_GRACE`], so
+/// Teardown waits for running commands for at most `HOOK_TEARDOWN_GRACE`, so
 /// a reader of a hook's output after the run sees it; a hook that hangs must
 /// not hold up the process longer, so commands still running then are named as
 /// unfinished instead. (The `--alert-exec` teardown waits by the same rule.)
