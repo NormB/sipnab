@@ -10,8 +10,16 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Changed
+
+- **`--dialog-track branch` no longer slows down with the square of the call count.**
+  - Effect: A branch-tracked run over 40,000 SIP packets runs 94% fewer instructions; the output and the exit status stay the same.
+
 ### Fixed
 
+- **The plugin runtime is built with wasmi 2.0.3; crates.io yanked 2.0.2.**
+  - Was: Releases up to 0.5.277 were built with wasmi 2.0.2 and wasmi_core 2.0.2, both yanked.
+  - Effect: The 2.0.3 fix concerns wasmi's `simd` feature, which sipnab does not enable, so plugins run as before.
 - **A hook's output is complete when sipnab exits.**
   - Was: sipnab exited without waiting, so a line from `--on-dialog-exec`, `--on-quality-exec` or `--alert-exec` could arrive after the run.
   - Effect: Before it exits, sipnab waits up to 30 seconds for hook commands still running, and counts them as succeeded or failed.

@@ -1067,6 +1067,7 @@ The matrix has moved twice.
   - Pull request #826 passed every local gate and failed the `g729` row in CI: a function only `vcon` and `api` code called was never used with `g729` alone.
   - A file's feature gate comes from the `cfg` attributes on the `mod` lines that lead to it, and from the inner `cfg` attribute of a test target. Cargo's `[features]` table says which features a row turns on.
   - No Rust or Cargo file changed: only the rows marked `hook`.
+  - A change to `Cargo.toml` or `Cargo.lock` that only moves sipnab's own version, as a release does, counts as no change.
   - Every changed Rust file is behind a gate: for each gate, the rows with the fewest features that compile it, and the rows marked `hook`.
   - Any other change, or changes the script cannot read: every single-feature row the hook can lint (12 today) and the 3 rows marked `hook`. The other 7 combinations stay in CI.
   - That fallback cannot catch a defect that needs two features in a file outside every gated module. CI still runs every row.
@@ -1280,7 +1281,7 @@ Four places pulled from it, and each now does something else:
 - no Docker Hub image in what `cross` builds in
 - one codespell pin that CI and the hooks share
 
-[`pre-push`](../../.githooks/pre-push) adds seventeen hard gates that `cargo test`
+[`pre-push`](../../.githooks/pre-push) adds eighteen hard gates that `cargo test`
 does not cover:
 
 - a check that every pushed commit carries a good signature
@@ -1295,6 +1296,9 @@ does not cover:
 - `cd bpf && cargo clippy -- -D warnings`, on the nightly in
   [`bpf/rust-toolchain.toml`](../../bpf/rust-toolchain.toml)
 - the release-delivery tests
+- a check that neither lock file holds a crate version yanked from crates.io,
+  through [`scripts/deny-yanked-probe.py`](../../scripts/deny-yanked-probe.py),
+  on every push, a tag push included
 - a check of the reduced feature combinations `tls`, `api` and `wasm`
 - CI's clippy command over the feature sets that [`.github/feature-combos.txt`](../../.github/feature-combos.txt) marks `hook`, and over the rows the push's changed files pick
 - a non-Linux compile of the whole tree
@@ -1586,7 +1590,7 @@ The hook greps the tree for that list instead of carrying its own copy.
 - The first draft did hand-keep the list.
   It went stale inside an hour, when a twelfth binary landed mid-review.
 
-**When it runs.** Last, after the seventeen hard gates.
+**When it runs.** Last, after the eighteen hard gates.
 
 - Each of those fails in seconds.
 - Spending a minute on the corpus only to hear that the tree does not
