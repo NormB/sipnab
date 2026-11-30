@@ -2889,24 +2889,109 @@ fn notices(text: &str) -> usize {
     text.lines().filter(|l| l.starts_with(WAIT_NOTICE)).count()
 }
 
+/// The capture the held notice runs read: three dialog events.
+fn notice_input() -> Result<String, TestError> {
+    Ok(capture("tests/fixtures/sip-answered-never-acked.pcap")?
+        .display()
+        .to_string())
+}
+
+/// How a run started by [`held_until_noticed`] ended, and what it printed.
+#[cfg(unix)]
+struct HeldRun {
+    status: std::process::ExitStatus,
+    stdout: String,
+    stderr: String,
+}
+
+/// Runs sipnab over [`notice_input`] with dialog hooks that keep running
+/// until this test has read the wait notice on stderr, then releases them.
+///
+/// The hooks outlast the 1 s notice threshold by construction. A fixed
+/// `sleep 1.5` hook did not: the exit wait can start well after the hooks
+/// do (a loaded runner, or a run that reads more after its last event), and
+/// the hook then ended before the wait had lasted 1 s, so no notice printed
+/// (#963's Features job 142167749938). Bounded: each hook gives up after 600
+/// polls of 50 ms, and sipnab's own wait ends after 30 s, so a sipnab that
+/// never prints the notice ends the run and fails the test, not hangs it.
+#[cfg(unix)]
+fn held_until_noticed(dir: &Path, extra: &[&str]) -> Result<HeldRun, TestError> {
+    use std::io::{BufRead, BufReader, Read};
+    let release = dir.join("release");
+    let hook = format!(
+        "exec </dev/null >/dev/null 2>&1; i=0; \
+         while [ ! -e '{}' ] && [ \"$i\" -lt 600 ]; do sleep 0.05; i=$((i + 1)); done",
+        release.display()
+    );
+    let input = notice_input()?;
+    let mut args = vec![
+        "-N",
+        "-I",
+        input.as_str(),
+        "--on-dialog-exec",
+        hook.as_str(),
+    ];
+    args.extend_from_slice(extra);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sipnab"))
+        .args(&args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .env("XDG_CONFIG_HOME", dir.join("no-such-config-dir"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .tied_to_test()
+        .spawn()?;
+    let mut out_pipe = child.stdout.take().ok_or("sipnab's stdout")?;
+    // Read on a thread of its own, so a full stdout pipe cannot stall sipnab
+    // while this thread waits for the notice on stderr.
+    let out_reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = out_pipe.read_to_string(&mut text);
+        text
+    });
+    let mut err = BufReader::new(child.stderr.take().ok_or("sipnab's stderr")?);
+    let mut stderr = String::new();
+    let mut line = String::new();
+    while err.read_line(&mut line)? > 0 {
+        stderr.push_str(&line);
+        if line.starts_with(WAIT_NOTICE) {
+            break;
+        }
+        line.clear();
+    }
+    std::fs::write(&release, b"")?;
+    err.read_to_string(&mut stderr)?;
+    let status = child.wait()?;
+    let stdout = out_reader
+        .join()
+        .map_err(|_| "the stdout reader panicked")?;
+    Ok(HeldRun {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 #[cfg(unix)]
 #[test]
 fn success_a_hook_slower_than_a_second_gets_one_notice_on_stderr() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
-    let run = hook_run(dir.path(), "sleep 1.5", &["--quiet"])?;
-    exited(&run, 0);
+    let run = held_until_noticed(dir.path(), &["--quiet"])?;
+    assert_eq!(run.status.code(), Some(0), "stderr:\n{}", run.stderr);
     assert_eq!(
-        notices(&stderr(&run)),
+        notices(&run.stderr),
         1,
-        "one notice for three slow hooks; stderr:\n{}",
-        stderr(&run)
+        "one notice for three held hooks; stderr:\n{}",
+        run.stderr
     );
     assert!(
-        stderr(&run).contains("for 3 hook commands to finish; press Ctrl-C again to exit now"),
+        run.stderr
+            .contains("for 3 hook commands to finish; press Ctrl-C again to exit now"),
         "the notice names the three hooks; stderr:\n{}",
-        stderr(&run)
+        run.stderr
     );
-    assert_eq!(notices(&stdout(&run)), 0, "never on stdout");
+    assert_eq!(notices(&run.stdout), 0, "never on stdout");
     Ok(())
 }
 
@@ -2914,14 +2999,19 @@ fn success_a_hook_slower_than_a_second_gets_one_notice_on_stderr() -> Result<(),
 #[test]
 fn success_the_notice_stays_out_of_json_output() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
-    let run = hook_run(dir.path(), "sleep 1.5", &["--json"])?;
-    exited(&run, 0);
-    let out = stdout(&run);
+    let run = held_until_noticed(dir.path(), &["--json"])?;
+    assert_eq!(run.status.code(), Some(0), "stderr:\n{}", run.stderr);
     assert!(
-        !out.contains("waiting up to"),
-        "the notice must not reach --json output on stdout:\n{out}"
+        !run.stdout.contains("waiting up to"),
+        "the notice must not reach --json output on stdout:\n{}",
+        run.stdout
     );
-    assert_eq!(notices(&stderr(&run)), 1, "the notice is on stderr");
+    assert_eq!(
+        notices(&run.stderr),
+        1,
+        "the notice is on stderr; stderr:\n{}",
+        run.stderr
+    );
     Ok(())
 }
 
