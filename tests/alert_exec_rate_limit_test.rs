@@ -397,3 +397,67 @@ fn a_zero_global_budget_is_unlimited_but_per_source_still_caps() -> Result<(), T
     );
     Ok(())
 }
+
+// ── Teardown waits, bounded, for alert commands still running ─────────────
+//
+// A run used to exit a few milliseconds after it spawned its last command,
+// and the command wrote after a reader of its output had read it (backlog
+// DIALOG-HOOK-OUTPUT-ONCE-DIFFERED). Each test drops the engine and reads the
+// file at once: no settle wait, because the drop is what has to wait.
+
+/// A command that sleeps 0.3 s, appends one byte to `path`, then runs `tail`.
+fn slow_append(path: &Path, tail: &str) -> String {
+    format!("sleep 0.3; {}{tail}", append_one_byte(path))
+}
+
+/// Bytes in `path` right now.
+fn bytes_now(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
+#[test]
+fn success_a_slow_alert_command_has_written_when_the_engine_is_dropped() -> Result<(), TestError> {
+    let file = tempfile::NamedTempFile::new().map_err(|e| format!("create tempfile: {e}"))?;
+    let rule = AlertRule::parse("scanner:1/1s:0s").map_err(|e| format!("parse: {e}"))?;
+    let mut engine = AlertEngine::new(vec![rule], Some(slow_append(file.path(), "")));
+    engine.fire("scanner", peer(1), "slow", at(0)?);
+    drop(engine);
+    assert_eq!(
+        bytes_now(file.path()),
+        1,
+        "dropping the engine must wait for the command's write"
+    );
+    Ok(())
+}
+
+#[test]
+fn success_slow_commands_for_three_peers_have_all_written_when_dropped() -> Result<(), TestError> {
+    let file = tempfile::NamedTempFile::new().map_err(|e| format!("create tempfile: {e}"))?;
+    let rule = AlertRule::parse("scanner:1/1s:0s").map_err(|e| format!("parse: {e}"))?;
+    let mut engine = AlertEngine::new(vec![rule], Some(slow_append(file.path(), "")));
+    for n in 0..3 {
+        engine.fire("scanner", peer(n), "slow", at(0)?);
+    }
+    drop(engine);
+    assert_eq!(
+        bytes_now(file.path()),
+        3,
+        "dropping the engine must wait for all three commands"
+    );
+    Ok(())
+}
+
+#[test]
+fn success_a_slow_command_that_then_fails_has_written_when_dropped() -> Result<(), TestError> {
+    let file = tempfile::NamedTempFile::new().map_err(|e| format!("create tempfile: {e}"))?;
+    let rule = AlertRule::parse("scanner:1/1s:0s").map_err(|e| format!("parse: {e}"))?;
+    let mut engine = AlertEngine::new(vec![rule], Some(slow_append(file.path(), "; exit 3")));
+    engine.fire("scanner", peer(1), "slow", at(0)?);
+    drop(engine);
+    assert_eq!(
+        bytes_now(file.path()),
+        1,
+        "a failing exit status must not end the wait early"
+    );
+    Ok(())
+}

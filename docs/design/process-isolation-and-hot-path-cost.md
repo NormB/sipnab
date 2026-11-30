@@ -26,7 +26,7 @@ rather than `fork()`:
 
 | Site | What it spawns | Why a process is right |
 |---|---|---|
-| [`src/output/event_exec.rs:468`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L468)<!-- "/// Spawn every queued" --> | `sh -c` per `--on-*-exec` event | Operator-supplied code. Must not share our address space. |
+| [`src/output/event_exec.rs:596`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L596)<!-- "/// Spawn every queued" --> | `sh -c` per `--on-*-exec` event | Operator-supplied code. Must not share our address space. |
 | [`src/security/alerting.rs:835`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L835)<!-- "let mut command = Command::new("sh");" --> | `sh -c` per `--alert-exec` alert | Same. |
 | [`src/privilege.rs:416`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L416)<!-- "let status = std::process::Command::new(&program)" --> | `setcap` | One-shot install helper. |
 | [`src/tui/clipboard.rs:107`](https://github.com/NormB/sipnab/blob/main/src/tui/clipboard.rs#L107)<!-- "let Some(mut child)" --> | `xclip`/`pbcopy` | Holds an X11 selection; must outlive the copy. |

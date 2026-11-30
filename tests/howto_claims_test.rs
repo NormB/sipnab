@@ -185,6 +185,24 @@ fn sipnab_in(dir: &Path, args: &[&str]) -> Result<Output, TestError> {
         .output()?)
 }
 
+/// Runs sipnab in `dir` with no pipe to this process and returns its exit
+/// status the moment it exits, as a shell's `sipnab ... && next` sees it.
+///
+/// [`sipnab_in`] reads stdout and stderr to their end, and a hook command
+/// inherits both, so it returns only once every hook has exited: a test
+/// through it cannot see a hook that is still writing when sipnab exits.
+fn sipnab_detached_in(dir: &Path, args: &[&str]) -> Result<std::process::ExitStatus, TestError> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_sipnab"))
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .env("XDG_CONFIG_HOME", dir.join("no-such-config-dir"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?)
+}
+
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
@@ -2737,7 +2755,7 @@ fn the_integrations_check_writes_one_line_per_dialog_state() -> Result<(), TestE
                     1-1968@10.0.2.20 Trying\n";
     page_says(check, expected, "integrations");
     let dir = tempfile::tempdir()?;
-    let run = sipnab_in(
+    let status = sipnab_detached_in(
         dir.path(),
         &[
             "-N",
@@ -2751,7 +2769,7 @@ fn the_integrations_check_writes_one_line_per_dialog_state() -> Result<(), TestE
             hook,
         ],
     )?;
-    exited(&run, 0);
+    assert_eq!(status.code(), Some(0), "the page states exit status 0");
     let written = std::fs::read_to_string(dir.path().join("sipnab-hook-check.log"))?;
     let mut lines: Vec<&str> = written.lines().collect();
     lines.sort_unstable();
@@ -2761,6 +2779,279 @@ fn the_integrations_check_writes_one_line_per_dialog_state() -> Result<(), TestE
         expected,
         "the distinct lines the hook wrote"
     );
+    Ok(())
+}
+
+/// The page says sipnab waits for hooks still running before it exits, and
+/// how long. The bound is HOOK_TEARDOWN_GRACE in src/output/event_exec.rs.
+#[test]
+fn the_integrations_check_states_the_teardown_wait() -> Result<(), TestError> {
+    let check = section(INTEGRATIONS, CHECK)?;
+    page_says(
+        check,
+        "sipnab waits up to 30 seconds for hook commands that are\nstill running",
+        "integrations",
+    );
+    page_says(check, "counts it as still\nrunning", "integrations");
+    page_says(check, "sipnab does\nnot stop a hook", "integrations");
+    Ok(())
+}
+
+/// The check of the page holds when each hook is slower than the run: the
+/// log is complete when sipnab returns, with no wait by the reader. A run
+/// used to exit a few milliseconds after its last hook started, and a hook
+/// the scheduler started late wrote after the `sort` (backlog
+/// DIALOG-HOOK-OUTPUT-ONCE-DIFFERED). `sleep 0.3` stands in for that host.
+#[cfg(unix)]
+#[test]
+fn the_integrations_check_holds_for_a_hook_slower_than_the_run() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let hook = "sleep 0.3; echo \"$SIPNAB_CALL_ID $SIPNAB_STATE\" >> sipnab-hook-check.log";
+    let status = sipnab_detached_in(
+        dir.path(),
+        &[
+            "-N",
+            "--no-cli-print",
+            "--quiet",
+            "-I",
+            &capture("tests/pcap-samples/sip-rtp-g711.pcap")?
+                .display()
+                .to_string(),
+            "--on-dialog-exec",
+            hook,
+        ],
+    )?;
+    assert_eq!(status.code(), Some(0), "the page states exit status 0");
+    let written =
+        std::fs::read_to_string(dir.path().join("sipnab-hook-check.log")).unwrap_or_default();
+    let mut lines: Vec<&str> = written.lines().collect();
+    lines.sort_unstable();
+    lines.dedup();
+    assert_eq!(
+        lines.len(),
+        5,
+        "the log must hold all five states when sipnab returns; it held {lines:?}"
+    );
+    Ok(())
+}
+
+/// The totals line at the end of a run counts a hook slower than the run as
+/// succeeded, not as still running.
+#[cfg(unix)]
+#[test]
+fn the_teardown_totals_count_a_slow_hook_as_succeeded() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let run = Command::new(env!("CARGO_BIN_EXE_sipnab"))
+        .args([
+            "-N",
+            "--no-cli-print",
+            "--quiet",
+            "-I",
+            &capture("tests/fixtures/sip-answered-never-acked.pcap")?
+                .display()
+                .to_string(),
+            "--on-dialog-exec",
+            "sleep 0.3",
+        ])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .env("SIPNAB_LOG", "info")
+        .env("XDG_CONFIG_HOME", dir.path().join("no-such-config-dir"))
+        .stdin(Stdio::null())
+        .output()?;
+    exited(&run, 0);
+    let err = stderr(&run);
+    assert!(
+        err.contains("3 command(s) run, 3 succeeded, 0 failed, 0 still running"),
+        "the totals must count the three slow hooks as succeeded; stderr:\n{err}"
+    );
+    Ok(())
+}
+
+// ── The notice of the teardown wait, and the interrupt that ends it ──────
+
+/// The start of the line the teardown wait prints on stderr after 1 s.
+const WAIT_NOTICE: &str = "sipnab: waiting up to 30 s for ";
+
+/// Runs sipnab over the three-event fixture with `hook` as the dialog hook,
+/// with `extra` arguments, and returns its output.
+fn hook_run(dir: &Path, hook: &str, extra: &[&str]) -> Result<Output, TestError> {
+    let input = capture("tests/fixtures/sip-answered-never-acked.pcap")?
+        .display()
+        .to_string();
+    let mut args = vec!["-N", "-I", input.as_str(), "--on-dialog-exec", hook];
+    args.extend_from_slice(extra);
+    sipnab_in(dir, &args)
+}
+
+/// How many lines of `text` start with the wait notice.
+fn notices(text: &str) -> usize {
+    text.lines().filter(|l| l.starts_with(WAIT_NOTICE)).count()
+}
+
+#[cfg(unix)]
+#[test]
+fn success_a_hook_slower_than_a_second_gets_one_notice_on_stderr() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let run = hook_run(dir.path(), "sleep 1.5", &["--quiet"])?;
+    exited(&run, 0);
+    assert_eq!(
+        notices(&stderr(&run)),
+        1,
+        "one notice for three slow hooks; stderr:\n{}",
+        stderr(&run)
+    );
+    assert!(
+        stderr(&run).contains("for 3 hook commands to finish; press Ctrl-C again to exit now"),
+        "the notice names the three hooks; stderr:\n{}",
+        stderr(&run)
+    );
+    assert_eq!(notices(&stdout(&run)), 0, "never on stdout");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn success_the_notice_stays_out_of_json_output() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let run = hook_run(dir.path(), "sleep 1.5", &["--json"])?;
+    exited(&run, 0);
+    let out = stdout(&run);
+    assert!(
+        !out.contains("waiting up to"),
+        "the notice must not reach --json output on stdout:\n{out}"
+    );
+    assert_eq!(notices(&stderr(&run)), 1, "the notice is on stderr");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn failure_hooks_that_finish_within_a_second_get_no_notice() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let run = hook_run(dir.path(), "true", &["--quiet"])?;
+    exited(&run, 0);
+    assert_eq!(
+        notices(&stderr(&run)),
+        0,
+        "fast hooks, no notice; stderr:\n{}",
+        stderr(&run)
+    );
+    Ok(())
+}
+
+/// Starts sipnab with hooks that record their PID and sleep 60 s with their
+/// own stdio closed, waits for the notice on stderr, sends `signal`, and
+/// returns how long sipnab took to exit after it, plus its stderr. Kills
+/// the hooks after.
+#[cfg(unix)]
+fn interrupt_the_wait(signal: libc::c_int) -> Result<(std::time::Duration, String), TestError> {
+    use std::io::{BufRead, BufReader, Read};
+    let dir = tempfile::tempdir()?;
+    let pids = dir.path().join("hook.pids");
+    let hook = format!(
+        "echo $$ >> '{}'; exec sleep 60 </dev/null >/dev/null 2>&1",
+        pids.display()
+    );
+    let input = capture("tests/fixtures/sip-answered-never-acked.pcap")?
+        .display()
+        .to_string();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sipnab"))
+        .args(["-N", "--quiet", "-I", &input, "--on-dialog-exec", &hook])
+        .current_dir(dir.path())
+        .env("NO_COLOR", "1")
+        .env("SIPNAB_LOG", "info")
+        .env("XDG_CONFIG_HOME", dir.path().join("no-such-config-dir"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .tied_to_test()
+        .spawn()?;
+    let mut err = BufReader::new(child.stderr.take().ok_or("sipnab's stderr")?);
+    let mut seen = String::new();
+    let mut line = String::new();
+    // Bounded: without a notice, sipnab exits after its 30 s wait and the
+    // read ends at EOF.
+    while err.read_line(&mut line)? > 0 {
+        seen.push_str(&line);
+        if line.starts_with(WAIT_NOTICE) {
+            break;
+        }
+        line.clear();
+    }
+    let pid = libc::pid_t::try_from(child.id())?;
+    // SAFETY: kill(2) on this test's own unreaped child.
+    let sent = unsafe { libc::kill(pid, signal) };
+    let signaled = std::time::Instant::now();
+    let deadline = signaled + std::time::Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let took = signaled.elapsed();
+    let mut rest = String::new();
+    err.read_to_string(&mut rest)?;
+    seen.push_str(&rest);
+    for hook_pid in std::fs::read_to_string(&pids).unwrap_or_default().lines() {
+        if let Ok(p) = hook_pid.trim().parse::<libc::pid_t>() {
+            // SAFETY: kill(2) on a sleep this test's hook command started.
+            unsafe { libc::kill(p, libc::SIGKILL) };
+        }
+    }
+    assert_eq!(sent, 0, "kill({pid}) failed");
+    assert!(status.is_some(), "sipnab still ran 20 s after the signal");
+    assert!(
+        seen.lines().any(|l| l.starts_with(WAIT_NOTICE)),
+        "the notice came before the signal; stderr:\n{seen}"
+    );
+    Ok((took, seen))
+}
+
+#[cfg(unix)]
+#[test]
+fn success_an_interrupt_during_the_wait_exits_at_once() -> Result<(), TestError> {
+    let (took, err) = interrupt_the_wait(libc::SIGINT)?;
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "Ctrl-C during the wait took {took:?} to exit; stderr:\n{err}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn success_a_sigterm_during_the_wait_exits_at_once() -> Result<(), TestError> {
+    let (took, err) = interrupt_the_wait(libc::SIGTERM)?;
+    assert!(
+        took < std::time::Duration::from_secs(5),
+        "SIGTERM during the wait took {took:?} to exit; stderr:\n{err}"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn failure_hooks_cut_off_by_an_interrupt_are_counted_as_still_running() -> Result<(), TestError> {
+    let (_took, err) = interrupt_the_wait(libc::SIGINT)?;
+    assert!(
+        err.contains("3 command(s) run, 0 succeeded, 0 failed, 3 still running"),
+        "the totals count the three cut-off hooks as still running; stderr:\n{err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn edge_the_integrations_page_states_the_notice_and_the_way_out() -> Result<(), TestError> {
+    let check = section(INTEGRATIONS, CHECK)?;
+    page_says(check, "after 1 second", "integrations");
+    page_says(check, "press Ctrl-C again to exit now", "integrations");
     Ok(())
 }
 

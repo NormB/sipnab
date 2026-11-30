@@ -15,7 +15,7 @@
 //! service. An exit by the signal's default action counts as clean to
 //! systemd, which left the service stopped with `Result=success` (OPS-5).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// The two requests a signal can make, and the rules for reading them.
 ///
@@ -33,6 +33,10 @@ struct SignalFlags {
     /// Set by [`request_low_disk_stop`]: why the run stopped, which ends it in
     /// [`LOW_DISK_EXIT_CODE`]. The first reason set is kept.
     low_disk: std::sync::OnceLock<String>,
+    /// How many stop signals (SIGINT, SIGTERM, SIGHUP) have arrived. A stop
+    /// requested in code is not counted: a signal is what a user sends to
+    /// end the hook wait at teardown.
+    stops: AtomicU64,
 }
 
 impl SignalFlags {
@@ -43,7 +47,18 @@ impl SignalFlags {
             rotate: AtomicBool::new(false),
             hangup: AtomicBool::new(false),
             low_disk: std::sync::OnceLock::new(),
+            stops: AtomicU64::new(0),
         }
+    }
+
+    /// Count one stop signal. Async-signal-safe: one atomic add.
+    fn note_stop_signal(&self) {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Stop signals counted so far.
+    fn stop_signal_count(&self) -> u64 {
+        self.stops.load(Ordering::SeqCst)
     }
 
     /// Request the stop a `--min-free-disk` floor asks for: shutdown, ending
@@ -205,13 +220,22 @@ pub fn install_handlers() {
     tracing::debug!("Signal handlers installed (SIGINT, SIGTERM, SIGHUP, SIGUSR1)");
 }
 
+/// Stop signals (SIGINT, SIGTERM, SIGHUP) received so far. The hook wait at
+/// teardown ([`crate::output::event_exec`]) ends when this rises.
+#[must_use]
+pub fn stop_signal_count() -> u64 {
+    FLAGS.stop_signal_count()
+}
+
 /// Signal handler for SIGINT and SIGTERM.
 extern "C" fn shutdown_handler(_sig: libc::c_int) {
+    FLAGS.note_stop_signal();
     FLAGS.request_shutdown();
 }
 
 /// Signal handler for SIGHUP.
 extern "C" fn hangup_handler(_sig: libc::c_int) {
+    FLAGS.note_stop_signal();
     FLAGS.request_hangup();
 }
 
@@ -228,6 +252,32 @@ mod tests {
     // shared by every test in this binary, and the test harness runs tests in
     // parallel: one test resetting it while another expected it set made both
     // fail intermittently.
+
+    #[test]
+    fn edge_no_stop_signal_is_counted_before_any_arrives() {
+        let flags = SignalFlags::new();
+        assert_eq!(flags.stop_signal_count(), 0, "a fresh count is zero");
+    }
+
+    #[test]
+    fn success_each_stop_signal_is_counted() {
+        let flags = SignalFlags::new();
+        flags.note_stop_signal();
+        flags.note_stop_signal();
+        assert_eq!(flags.stop_signal_count(), 2, "two signals, two counted");
+    }
+
+    #[test]
+    fn failure_a_stop_requested_in_code_is_not_a_signal() {
+        let flags = SignalFlags::new();
+        flags.request_shutdown();
+        flags.request_hangup();
+        assert_eq!(
+            flags.stop_signal_count(),
+            0,
+            "only a signal ends the hook wait, not a stop the run asked for"
+        );
+    }
 
     /// Both flags read `false` before any signal.
     #[test]
