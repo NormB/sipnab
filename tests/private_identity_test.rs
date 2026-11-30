@@ -73,8 +73,24 @@ mod ai_attribution;
 mod executable;
 #[path = "support/pipefail_scan.rs"]
 mod pipefail_scan;
+// The rules themselves: one file, which crates/sipnab-message-check compiles
+// into the binary the commit-msg hook runs (COMMIT-MSG-HOOK-BUILDS-CARGO).
+#[path = "support/message_identity.rs"]
+mod message_identity;
+
+use message_identity::{
+    Finding, SCISSORS, Scissors, all_message_findings, guidance, guidance_for, message_findings,
+    message_findings_from, message_trailers_with, rule, trailer_command, trailer_lines, word,
+};
 
 type TestError = Box<dyn std::error::Error>;
+
+/// The files that define the rules, and so name every identity on purpose:
+/// the only files the tree scans pass over.
+const RULE_FILES: &[&str] = &[
+    "tests/private_identity_test.rs",
+    "tests/support/message_identity.rs",
+];
 
 // -- Harness ---------------------------------------------------------
 
@@ -176,7 +192,7 @@ fn scan(
 ) -> Vec<String> {
     let mut found = Vec::new();
     for (rel, text) in files {
-        if rel == "tests/private_identity_test.rs" || !keep(rel) {
+        if RULE_FILES.contains(&rel.as_str()) || !keep(rel) {
             continue;
         }
         for (i, line) in text.lines().enumerate() {
@@ -206,22 +222,11 @@ fn capped(found: &[String], n: usize) -> String {
     s
 }
 
-/// A match that does not fire inside a longer word.
-fn word(line: &str, needle: &str) -> bool {
-    let bytes = line.as_bytes();
-    let boundary =
-        |c: Option<&u8>| !matches!(c, Some(b) if b.is_ascii_alphanumeric() || *b == b'_');
-    line.match_indices(needle).any(|(i, _)| {
-        boundary(bytes.get(i.wrapping_sub(1)).filter(|_| i > 0))
-            && boundary(bytes.get(i + needle.len()))
-    })
-}
-
 /// How many files a predicate admits, for the anti-vacuity tests.
 fn corpus_size(files: &[(String, String)], keep: impl Fn(&str) -> bool) -> usize {
     files
         .iter()
-        .filter(|(r, _)| r != "tests/private_identity_test.rs" && keep(r))
+        .filter(|(r, _)| !RULE_FILES.contains(&r.as_str()) && keep(r))
         .count()
 }
 
@@ -237,607 +242,8 @@ fn reaches(files: &[(String, String)], rel: &str) -> bool {
     files.iter().any(|(r, _)| r == rel)
 }
 
-// -- The rules, as predicates the controls can exercise ---------------
-//
-// Extracted so a test can hand each rule a line and check the verdict. A rule
-// that only ever runs over the tree can be proven clean and never proven to
-// work: the tree is clean, so every rule passes -- including one that returns
-// `false` unconditionally.
-
-mod rule {
-    use super::word;
-
-    /// A. The aarch64 development host, in both spellings.
-    pub fn lab_host(line: &str) -> bool {
-        word(line, "thor-02") || word(line, "thor02")
-    }
-
-    /// A. A bare lowercase `thor` is the box; `Thor` is the board.
-    pub fn bare_host(line: &str) -> bool {
-        word(line, "thor") && !line.contains("Thor")
-    }
-
-    /// B. The lab's VMs, containers and the host under them.
-    pub const LAB_MACHINES: &[&str] = &["opensips-1", "nas2", "miner1", "norm2"];
-
-    pub fn lab_machine(line: &str) -> bool {
-        LAB_MACHINES.iter().any(|m| word(line, m))
-    }
-
-    /// C. The lab's DNS domain.
-    pub fn private_domain(line: &str) -> bool {
-        line.contains("goes.com")
-    }
-
-    /// D. The lab's LAN, `10.0.0.0/24`.
-    ///
-    /// Not RFC 1918 as a class: `10.0.2.15` is QEMU's default guest address and
-    /// belongs in sample output.
-    pub fn lab_address(line: &str) -> bool {
-        line.split("10.0.0.")
-            .skip(1)
-            .any(|rest| rest.chars().next().is_some_and(|c| c.is_ascii_digit()))
-    }
-
-    /// E. Accounts on the machines this project is developed on.
-    pub const PRIVATE_ACCOUNTS: &[&str] = &["gator"];
-
-    /// E. Where a home directory lives, on the systems this is developed on.
-    ///
-    /// Lowercase, because [`account_path`] matches against a lowercased line:
-    /// `corpus_path` hands it one, and `/Users` is the macOS spelling.
-    pub const HOME_ROOTS: &[&str] = &["/home", "/users", "/var/home", "/export/home"];
-
-    /// E. A path under a real account's home directory.
-    ///
-    /// The rule is the ACCOUNT, not the shape: `/home/user/capture.pcap` in a
-    /// synopsis is a placeholder every reader substitutes.
-    ///
-    /// It used to be the account under ONE root. `/home/{a}` was the only form
-    /// this matched, so `E1` reported the tree clean while three occurrences
-    /// under two other roots sat in it -- `/Users/<account>` in
-    /// `scripts/fix-line-anchors.py` and `scripts/fix-tables.py`, and
-    /// `~<account>` in `docs/design/backlog.md`. Every one names the account
-    /// exactly as loudly as the form that was banned.
-    ///
-    /// Enumerating roots cannot be the whole answer -- a fifth will appear --
-    /// which is why `two_part_reference_test::
-    /// no_tracked_file_names_a_private_account_outside_the_gate_that_bans_it`
-    /// exists beside it and matches the NAME at a word boundary with no path
-    /// shape at all. That one is the superset and cannot be slipped past by
-    /// inventing a prefix; this one keeps the specific, actionable message
-    /// about paths, which is the form that actually gets pasted in.
-    pub fn account_path(line: &str) -> bool {
-        let low = line.to_ascii_lowercase();
-        PRIVATE_ACCOUNTS.iter().any(|a| {
-            HOME_ROOTS
-                .iter()
-                .any(|r| ends_a_name(&low, &format!("{r}/{a}")))
-                || ends_a_name(&low, &format!("~{a}"))
-        })
-    }
-
-    /// `needle` occurs in `hay` and is not the start of a longer name.
-    ///
-    /// Without the trailing boundary the tilde form matches any LONGER
-    /// account name that starts the same way, and the rule then accuses a
-    /// different account -- the shape of false positive that gets a gate
-    /// suppressed.
-    fn ends_a_name(hay: &str, needle: &str) -> bool {
-        let bytes = hay.as_bytes();
-        hay.match_indices(needle).any(|(i, _)| {
-            !matches!(bytes.get(i + needle.len()), Some(c) if c.is_ascii_alphanumeric() || *c == b'_')
-        })
-    }
-
-    /// E. The location of a private capture corpus.
-    pub fn corpus_path(line: &str) -> bool {
-        let l = line.to_ascii_lowercase();
-        (l.contains("/pcaps") || l.contains("/captures/")) && account_path(&l)
-    }
-
-    /// F. A transcript or editor artefact, by filename.
-    pub fn transcript_file(rel: &str) -> bool {
-        rel.ends_with(".log")
-            || rel.ends_with(".bak")
-            || rel.ends_with(".orig")
-            || rel.ends_with(".rej")
-            || rel.ends_with(".swp")
-            || rel.ends_with('~')
-    }
-
-    /// G. Top-level domains that resolve, so an address at one reaches somebody.
-    ///
-    /// The rule runs this way round on purpose. RFC 2606 reserves `.test`,
-    /// `.example`, `.invalid` and `.localhost` precisely so a document can
-    /// carry an address that cannot reach anyone, and a SIP `Call-ID` like
-    /// `call-NNNN@sipnab.bench` is not a mailbox at all. Listing the domains
-    /// that DO resolve keeps both out without an allowlist that grows one
-    /// fixture at a time.
-    pub const REAL_TLDS: &[&str] = &[
-        "com", "net", "org", "io", "dev", "edu", "gov", "mil", "info", "biz", "co", "uk", "de",
-        "fr", "nl", "eu", "ca", "au", "jp", "cn", "ru", "ch", "se", "no", "it", "es", "us",
-    ];
-
-    /// G. Identities that are published on purpose.
-    pub const PUBLISHED_IDENTITIES: &[&str] = &[
-        "n.brandinger@gmail.com",
-        "noreply@github.com",
-        "security@sipnab.com",
-    ];
-
-    /// G. Is this address one that reaches a real mailbox?
-    pub fn live_address(addr: &str) -> bool {
-        let low = addr.to_ascii_lowercase();
-        let domain = low.split('@').nth(1).unwrap_or_default().to_string();
-        let tld = domain.rsplit('.').next().unwrap_or_default();
-        let reserved = ["example.com", "example.org", "example.net"]
-            .iter()
-            .any(|e| domain == *e || domain.ends_with(&format!(".{e}")));
-        !PUBLISHED_IDENTITIES.contains(&low.as_str()) && !reserved && REAL_TLDS.contains(&tld)
-    }
-
-    /// G and I. An email address as a commit message can carry one.
-    ///
-    /// Wider than G1's pattern over the tracked files in one way: the local
-    /// part may hold `[` and `]`, as a GitHub bot's alias does
-    /// (`49699333+dependabot[bot]@users.noreply.github.com`). G1's pattern
-    /// cannot start a match at `]@`, so it would also pass `x]@real-company.com`.
-    /// The domain ends in a label of letters, so a version pin such as
-    /// `serde@1.0.200` is not an address.
-    pub const MESSAGE_ADDRESS: &str =
-        r#"[^\s<>()"',;:@]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"#;
-
-    /// G and I. The script that holds GitHub's noreply rule, `_NOREPLY`.
-    pub const DCO_SCRIPT: &str = "scripts/check-dco.py";
-
-    /// G and I. The `_NOREPLY` pattern of `source`, the text of
-    /// [`DCO_SCRIPT`], anchored and without case, as a Rust pattern.
-    ///
-    /// The definition is read only in the form the script writes it: the
-    /// `_NOREPLY = re.compile(` line, the raw string alone on the next line,
-    /// then `re.IGNORECASE,`. Any other form gives `None`, and with no rule no
-    /// address is an alias, so a noreply sign-off is refused and the tests
-    /// that pass one fail by name (i_e28).
-    pub fn dco_noreply_pattern(source: &str) -> Option<String> {
-        let mut lines = source
-            .lines()
-            .map(str::trim)
-            .skip_while(|l| *l != "_NOREPLY = re.compile(");
-        lines.next()?;
-        let raw = lines.next()?.strip_prefix("r\"")?.strip_suffix("\",")?;
-        (lines.next()? == "re.IGNORECASE,").then(|| format!("(?i)^(?:{raw})$"))
-    }
-
-    /// G and I. The noreply rule, read from [`DCO_SCRIPT`]; `None` when it
-    /// cannot be read or does not compile.
-    pub fn noreply() -> Option<&'static regex::Regex> {
-        static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
-        RE.get_or_init(|| {
-            let source = std::fs::read_to_string(super::repo().join(DCO_SCRIPT)).ok()?;
-            regex::Regex::new(&dco_noreply_pattern(&source)?).ok()
-        })
-        .as_ref()
-    }
-
-    /// G and I. Addresses of GitHub's own services, which name no person:
-    /// Dependabot signs its commits `Signed-off-by: dependabot[bot]
-    /// <support@github.com>`. Exact addresses only.
-    pub const GITHUB_SERVICE_ADDRESSES: &[&str] = &["support@github.com"];
-
-    /// G. The published identities a message body may name. The maintainer's
-    /// address, published in `Cargo.toml`, is not one: in a commit it belongs
-    /// only in the author and committer fields.
-    pub const MESSAGE_IDENTITIES: &[&str] = &["noreply@github.com", "security@sipnab.com"];
-
-    /// The compiled `pattern`, or `None` if it does not compile. Every caller
-    /// fails closed on `None`: a rule that cannot read a line refuses it.
-    /// i_e22 compiles both patterns, so a broken one fails the suite.
-    fn compiled(
-        pattern: &'static str,
-        cell: &'static std::sync::OnceLock<Option<regex::Regex>>,
-    ) -> Option<&'static regex::Regex> {
-        cell.get_or_init(|| regex::Regex::new(pattern).ok())
-            .as_ref()
-    }
-
-    /// G and I. Every address in `text`, or `None` when the pattern does not
-    /// compile.
-    pub fn addresses(text: &str) -> Option<Vec<&str>> {
-        static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
-        Some(
-            compiled(MESSAGE_ADDRESS, &RE)?
-                .find_iter(text)
-                .map(|m| m.as_str())
-                .collect(),
-        )
-    }
-
-    /// I. Is this an address a trailer may name: GitHub's alias for an
-    /// account, or one of GitHub's service addresses?
-    pub fn names_no_person(addr: &str) -> bool {
-        noreply().is_some_and(|re| re.is_match(addr))
-            || GITHUB_SERVICE_ADDRESSES.contains(&addr.to_ascii_lowercase().as_str())
-    }
-
-    /// G in a message: a line that names an address at a domain somebody
-    /// owns, other than GitHub's and the project's published ones.
-    pub fn message_address(line: &str) -> bool {
-        names_a_mailbox(addresses(line))
-    }
-
-    /// G, over the addresses one line holds; `None`, a pattern that did not
-    /// compile, refuses the line.
-    pub fn names_a_mailbox(found: Option<Vec<&str>>) -> bool {
-        let Some(found) = found else {
-            return true;
-        };
-        found.iter().any(|a| {
-            let low = a.to_ascii_lowercase();
-            !names_no_person(&low)
-                && !MESSAGE_IDENTITIES.contains(&low.as_str())
-                && (live_address(&low) || PUBLISHED_IDENTITIES.contains(&low.as_str()))
-        })
-    }
-
-    /// I. A trailer, as git unfolds it, that names any address other than
-    /// one that names no person.
-    pub fn trailer_address(trailer: &str) -> bool {
-        names_an_address(addresses(trailer))
-    }
-
-    /// I, over the addresses one trailer holds; `None`, a pattern that did
-    /// not compile, refuses the trailer.
-    pub fn names_an_address(found: Option<Vec<&str>>) -> bool {
-        found.is_none_or(|found| found.iter().any(|a| !names_no_person(a)))
-    }
-
-    /// [`compiled`], for the test that a broken pattern gives `None`.
-    pub fn compiles(pattern: &'static str) -> bool {
-        static RE: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
-        compiled(pattern, &RE).is_some()
-    }
-
-    /// H. A line that credits an AI assistant as an author of the work.
-    ///
-    /// The shared detector, `tests/support/ai_attribution.rs`: a credit
-    /// trailer naming any AI assistant (behind a leading `#` too), a
-    /// "generated with" or "generated by" line naming one, the vendor's
-    /// noreply address, a session trailer or a session-console link. This
-    /// copy used to name Claude and Anthropic only. A bare product name is
-    /// not one of them: Claude Code and Claude Desktop are MCP clients the
-    /// MCP documentation has to name.
-    pub fn ai_attribution(line: &str) -> bool {
-        crate::ai_attribution::is_ai_attribution_line(line)
-    }
-}
-
-/// What to write instead, per class. Named in the failure and checked by it.
-mod guidance {
-    pub const HOST: &str = "Name what the machine IS -- `the aarch64 self-hosted runner`, \
-                            `Jetson AGX Thor, 14 cores` -- never which box it was.";
-    pub const MACHINE: &str = "Name the role: `the x86_64 OpenSIPS VM`, `the aarch64 host`.";
-    pub const DOMAIN: &str = "RFC 2606 reserves example.com for exactly this.";
-    pub const ADDRESS: &str = "RFC 5737 reserves 192.0.2.0/24, 198.51.100.0/24 and \
-                               203.0.113.0/24 for documentation.";
-    pub const PATH: &str = "Write `$HOME`, `/srv/pcaps`, or a path relative to the repository.";
-    pub const TRANSCRIPT: &str = "Untrack it and add the pattern to .gitignore.";
-    pub const MAILBOX: &str = "RFC 2606 reserves .test, .example and .invalid for addresses \
-                               that cannot reach anyone.";
-    pub const AI_ATTRIBUTION: &str = "Delete the line. Commits and files carry no AI \
-                                      attribution: no Co-Authored-By naming an assistant, no \
-                                      `Generated with` line, no session trailer. Naming an MCP \
-                                      client such as Claude Code or Claude Desktop is fine.";
-    pub const MESSAGE_MAILBOX: &str = "Delete the address, or write one at a reserved domain \
-                                       (example.com, or a .test or .invalid name). A commit \
-                                       message carries no personal data: an address belongs \
-                                       only in the commit's author and committer fields.";
-    pub const TRAILER_ADDRESS: &str = "Delete the address from the trailer. A trailer is \
-                                       published on main with the commit, and this project's \
-                                       policy allows an email address only in the commit's \
-                                       author and committer fields. A trailer names a person \
-                                       by name alone, or by GitHub's noreply alias \
-                                       (ID+login@users.noreply.github.com), the form a DCO \
-                                       sign-off takes (CONTRIBUTING.md, \"Signing off \
-                                       commits\"). A commit the owner authored and committed \
-                                       needs no sign-off.";
-}
-
-// -- Messages: commit messages and pull request descriptions ----------
-//
-// A commit message is published the moment the commit is pushed, and it
-// reaches `main`: this repository's squash merges build the commit message
-// from the branch's commit messages, and its title from the commit (one
-// commit) or the pull request title. A pull request description stays on the
-// pull request page, and it is public from the moment the pull request is
-// opened. Neither is a tracked file, so nothing above reads them. The descriptions of #389 and #393 named the development host and were
-// edited by hand on 2026-10-07 to remove it.
-
-/// The line git writes above the diff that `git commit -v` appends.
-const SCISSORS: &str = "# ------------------------ >8 ------------------------";
-
-/// One private identity in a message: 1-based line number, class, the line.
-type Finding = (usize, &'static str, String);
-
-/// A rule over one line of text.
-type LineRule = fn(&str) -> bool;
-
-/// Every line of a commit message or pull request description that names a
-/// private identity, with its class.
-///
-/// The classes are the ones a message can carry: A and B (the host and the
-/// lab's machines), C (the domain), D (the LAN), E (account and corpus
-/// paths), G (an address at a domain somebody owns, held to
-/// [`rule::message_address`]) and H (AI attribution). Class I, an address in
-/// a trailer, depends on where the trailer block is, which is not a property
-/// of one line: [`trailer_findings`] reads it, and [`all_message_findings`]
-/// joins the two.
-///
-/// Every line is read, `#` lines included. git removes `#` lines only from a
-/// message written in an editor; `git commit -m` and `-F` keep them, and a
-/// pull request description is published with its Markdown headings, which
-/// start with `#`.
-///
-/// Reading stops at the scissors line, because `git commit -v` appends the
-/// staged diff below it and git removes everything from that line down before
-/// it makes the commit. One gap remains: git removes that part only when the
-/// message is edited in an editor, so a scissors line typed into a
-/// `git commit -m` message keeps the lines below it in the commit, unchecked
-/// by the hook. CI reads committed messages with [`Scissors::Read`], which
-/// closes that gap for every commit in a pull request.
-fn message_findings(text: &str) -> Vec<Finding> {
-    message_findings_from(text, Scissors::Cut)
-}
-
-/// What the scan does at a scissors line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Scissors {
-    /// Stop there: the message is being written, and git removes the line
-    /// and everything below it (the commit-msg hook).
-    Cut,
-    /// Read on: the text is already published as it stands, a committed
-    /// message read back from git or a pull request's text, and nothing
-    /// removes the lines below it (CI).
-    Read,
-}
-
-/// [`message_findings`], with the scissors line handled as `scissors` says.
-fn message_findings_from(text: &str, scissors: Scissors) -> Vec<Finding> {
-    let classes: [(&'static str, LineRule); 7] = [
-        ("A", |l| rule::lab_host(l) || rule::bare_host(l)),
-        ("B", rule::lab_machine),
-        ("C", rule::private_domain),
-        ("D", rule::lab_address),
-        ("E", |l| rule::account_path(l) || rule::corpus_path(l)),
-        ("G", rule::message_address),
-        ("H", rule::ai_attribution),
-    ];
-    let mut found = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        if scissors == Scissors::Cut && line == SCISSORS {
-            break;
-        }
-        for (class, hit) in classes {
-            if hit(line) {
-                found.push((i + 1, class, line.to_string()));
-            }
-        }
-    }
-    found
-}
-
-/// The trailers of a message, as `git interpret-trailers --parse` reads them.
-fn message_trailers(text: &str, scissors: Scissors) -> Result<Vec<String>, TestError> {
-    message_trailers_with(std::ffi::OsStr::new("git"), text, scissors)
-}
-
-/// The comment character the whole-message mode gives git: a control
-/// character no message line starts with, so no `#` line and no scissors line
-/// is a comment. A message stored whole keeps both, as published.
-const NO_COMMENT_CHAR: &str = "\u{1}";
-
-/// The `git interpret-trailers` command [`message_trailers`] runs.
-///
-/// `--parse` prints each trailer on one line, folded lines joined, and
-/// nothing else. `--no-divider` reads past a `---` line, as `git commit`
-/// does: Dependabot's message bodies hold one. In the editor mode git's own
-/// comment handling applies, the way `git commit` removes `#` lines and
-/// everything below a scissors line from a message it opened in an editor.
-///
-/// No configuration is read -- no system or global file, no `-c` from a
-/// parent, and no repository, because the command runs in `/` with
-/// `GIT_DIR` removed -- so a `trailer.*` setting on one machine cannot change
-/// the verdict there (i_e17).
-fn trailer_command(git: &std::ffi::OsStr, scissors: Scissors) -> Command {
-    let mut cmd = Command::new(git);
-    if scissors == Scissors::Read {
-        cmd.arg("-c")
-            .arg(format!("core.commentChar={NO_COMMENT_CHAR}"));
-    }
-    cmd.args(["interpret-trailers", "--parse", "--no-divider"])
-        .current_dir("/")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_CONFIG_PARAMETERS")
-        .env_remove("GIT_CONFIG_COUNT")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    cmd
-}
-
-/// [`message_trailers`], with the git program named. A git that does not
-/// start or fails is an error, never an empty list: a message nobody read is
-/// not a clean message.
-fn message_trailers_with(
-    git: &std::ffi::OsStr,
-    text: &str,
-    scissors: Scissors,
-) -> Result<Vec<String>, TestError> {
-    use std::io::Write as _;
-    let mut child = trailer_command(git, scissors)
-        .spawn()
-        .map_err(|e| format!("`git interpret-trailers` did not start: {e}"))?;
-    // git reads all of its input before it writes, so writing first cannot
-    // stall on a full output pipe.
-    child
-        .stdin
-        .take()
-        .ok_or("`git interpret-trailers` has no standard input")?
-        .write_all(text.as_bytes())
-        .map_err(|e| format!("cannot hand the message to `git interpret-trailers`: {e}"))?;
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("`git interpret-trailers` did not finish: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "`git interpret-trailers` failed ({}): {}",
-            out.status,
-            String::from_utf8_lossy(&out.stderr).trim()
-        )
-        .into());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect())
-}
-
-/// The 1-based line on which each trailer starts, in order.
-///
-/// git prints a trailer as `key: value`, with the key as written, the
-/// spacing around the separator dropped and folded lines joined. Trailers sit
-/// at the end of the message, so they are matched from the last line up: the
-/// last trailer to the last line that starts with its key and a separator,
-/// the one before it above that line. A body line that starts with the same
-/// key is never reached (i_e15). In the editor mode the lines below a
-/// scissors line are not read, as git does not read them.
-fn trailer_lines(
-    text: &str,
-    scissors: Scissors,
-    trailers: &[String],
-) -> Result<Vec<usize>, TestError> {
-    let lines: Vec<&str> = text
-        .lines()
-        .take_while(|l| scissors == Scissors::Read || *l != SCISSORS)
-        .collect();
-    let mut placed = Vec::with_capacity(trailers.len());
-    let mut above = lines.len();
-    for trailer in trailers.iter().rev() {
-        let key = trailer.split(':').next().unwrap_or_default();
-        let at = (0..above).rev().find(|&i| {
-            lines[i]
-                .strip_prefix(key)
-                .is_some_and(|rest| rest.trim_start_matches([' ', '\t']).starts_with(':'))
-        });
-        let Some(i) = at else {
-            return Err(format!(
-                "git reads the trailer {trailer:?}, but no line above line {} starts with \
-                 its key, so its line is unknown",
-                above + 1
-            )
-            .into());
-        };
-        placed.push(i + 1);
-        above = i;
-    }
-    placed.reverse();
-    Ok(placed)
-}
-
-/// Every trailer of a message that names an address (class I), with its line.
-fn trailer_findings(text: &str, scissors: Scissors) -> Result<Vec<Finding>, TestError> {
-    let trailers = message_trailers(text, scissors)?;
-    let lines = trailer_lines(text, scissors, &trailers)?;
-    Ok(lines
-        .into_iter()
-        .zip(trailers)
-        .filter(|(_, t)| rule::trailer_address(t))
-        .map(|(n, t)| (n, "I", t))
-        .collect())
-}
-
-/// Every finding in a message: the line classes and the trailer class I, in
-/// line order. The check the commit-msg hook, pre-push and CI run.
-fn all_message_findings(text: &str, scissors: Scissors) -> Result<Vec<Finding>, TestError> {
-    let mut found = message_findings_from(text, scissors);
-    found.extend(trailer_findings(text, scissors)?);
-    found.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
-    Ok(found)
-}
-
-/// The replacement text for a class `message_findings` reports.
-fn guidance_for(class: &str) -> &'static str {
-    match class {
-        "A" => guidance::HOST,
-        "B" => guidance::MACHINE,
-        "C" => guidance::DOMAIN,
-        "D" => guidance::ADDRESS,
-        "G" => guidance::MESSAGE_MAILBOX,
-        "H" => guidance::AI_ATTRIBUTION,
-        "I" => guidance::TRAILER_ADDRESS,
-        _ => guidance::PATH,
-    }
-}
-
-/// The `#[ignore]`d test the commit-msg hook runs, by exact name.
-const MESSAGE_TEST: &str = "message_in_sipnab_scan_message_names_no_private_identity";
-
-/// The script that runs [`MESSAGE_TEST`] over one message file.
+/// The script the commit-msg hook, pre-push and CI run over one message.
 const MESSAGE_SCRIPT: &str = "scripts/check-message-identity.sh";
-
-/// The message in the file `SIPNAB_SCAN_MESSAGE` names carries no private
-/// identity.
-///
-/// Ignored, so the suite does not run it: it has no input there. The
-/// commit-msg hook runs it through `scripts/check-message-identity.sh`, and
-/// `message_script_refuses_a_planted_message_and_passes_a_clean_one` runs it
-/// on every suite run. An unset variable or an unreadable file is a failure,
-/// not a pass: a check that read nothing must not report a clean message.
-#[test]
-#[ignore = "needs a message file in SIPNAB_SCAN_MESSAGE; the commit-msg hook runs it through scripts/check-message-identity.sh"]
-fn message_in_sipnab_scan_message_names_no_private_identity() -> Result<(), TestError> {
-    let path = std::env::var("SIPNAB_SCAN_MESSAGE").map_err(|_| {
-        "SIPNAB_SCAN_MESSAGE is not set, so there is no message to check. Run \
-         scripts/check-message-identity.sh <file> instead of this test directly."
-    })?;
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| format!("cannot read the message in {path}: {e}"))?;
-    // `SIPNAB_MESSAGE_WHOLE=1` reads past a scissors line (CI, over text that
-    // is already published). Unset or empty, the scan stops there (the
-    // commit-msg hook). Any other value is an error, not a guess at a mode.
-    let scissors = match std::env::var("SIPNAB_MESSAGE_WHOLE").as_deref() {
-        Err(_) | Ok("") => Scissors::Cut,
-        Ok("1") => Scissors::Read,
-        Ok(other) => {
-            return Err(format!(
-                "SIPNAB_MESSAGE_WHOLE is '{other}'; set it to 1 or leave it unset"
-            )
-            .into());
-        }
-    };
-    let found = all_message_findings(&text, scissors)?;
-    let report: Vec<String> = found
-        .iter()
-        .map(|(n, class, line)| {
-            format!(
-                "  line {n}: class {class}: {}\n    {}",
-                line.trim(),
-                guidance_for(class)
-            )
-        })
-        .collect();
-    assert!(
-        found.is_empty(),
-        "the message in {path} names a private identity. A commit message is \
-         published when the commit is pushed, and a pull request description \
-         is public from the moment the pull request is opened.\n{}",
-        report.join("\n")
-    );
-    Ok(())
-}
 
 /// M1. One planted line per class is found, with its class and line number.
 #[test]
@@ -938,81 +344,69 @@ fn m5_trailers_carrying_addresses_are_refused() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Run `scripts/check-message-identity.sh` on one message.
+/// The `sipnab-message-check` binary, built once per test process.
 ///
-/// The script is driven for real -- its argument handling, the absolute path
-/// it hands on, its exit codes and its output -- but with
-/// `SIPNAB_MESSAGE_TEST_BIN` pointing at THIS test binary instead of letting
-/// it run cargo. Running cargo from inside a cargo test would rebuild the crate
-/// whenever the outer run was built differently: CI's suite is
-/// `cargo test --all-features`, which is not `--features full`, and coverage
-/// and sanitizer runs change the compiler flags. The cargo line itself is
-/// driven by the commit-msg hook on every commit.
-fn run_message_script(message: &str, tag: &str) -> Result<(i32, String), TestError> {
-    replace_own_binary_when_told()?;
-    run_message_script_with(message, tag, own_binary()?.as_os_str())
+/// `cargo build -p sipnab-message-check`, the way tests/plugin_example_test.rs
+/// builds its member: in a target directory of its own under this run's
+/// (`<target>/message-check`), with the outer run's compiler flags removed, so
+/// a coverage or sanitizer run never rebuilds or disturbs its own artifacts.
+/// The crate needs only `regex`. A lock file keeps two processes from
+/// relinking the binary at once, and each process runs its own copy.
+fn check_binary() -> Result<PathBuf, TestError> {
+    static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    BUILT
+        .get_or_init(|| build_check_binary().map_err(|e| e.to_string()))
+        .clone()
+        .map_err(Into::into)
 }
 
-/// A path that executes THIS test binary for as long as this process lives.
-///
-/// On Linux that is `/proc/<pid>/exe`: it names the inode this process runs,
-/// so it still executes after a build has renamed a new binary over the file,
-/// where `std::env::current_exe()` returns `<path> (deleted)`, a path that
-/// does not exist (see
-/// [`m6b_the_message_script_runs_after_the_test_binary_is_replaced_on_disk`]).
-/// Elsewhere there is no such link, and the file's path is used.
-fn own_binary() -> Result<PathBuf, TestError> {
-    if cfg!(target_os = "linux") {
-        Ok(PathBuf::from(format!("/proc/{}/exe", std::process::id())))
-    } else {
-        Ok(std::env::current_exe()?)
+fn build_check_binary() -> Result<PathBuf, TestError> {
+    let outer = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo().join("target"));
+    let target = outer.join("message-check");
+    std::fs::create_dir_all(&target)?;
+    let lock = std::fs::File::create(target.join(".sipnab-message-check.lock"))?;
+    lock.lock()?;
+    let mut cmd = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    for var in [
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "CARGO_BUILD_RUSTFLAGS",
+        "RUSTC_WRAPPER",
+        "LLVM_PROFILE_FILE",
+    ] {
+        cmd.env_remove(var);
     }
-}
-
-/// Set in the environment of a copy of this binary that
-/// [`m6b_the_message_script_runs_after_the_test_binary_is_replaced_on_disk`]
-/// starts: the copy then replaces its own file before running the script.
-const REPLACE_OWN_BINARY: &str = "SIPNAB_IDENTITY_TEST_REPLACE_OWN_BINARY";
-
-/// When [`REPLACE_OWN_BINARY`] is `1`, replace this binary's file on disk with
-/// a copy of itself, as a concurrent `cargo` build into the same target
-/// directory does when it relinks the test binary: a new file is renamed over
-/// the old path, and the running process keeps the old, now unlinked, inode.
-fn replace_own_binary_when_told() -> Result<(), TestError> {
-    static REPLACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if std::env::var(REPLACE_OWN_BINARY).as_deref() != Ok("1")
-        || REPLACED.swap(true, std::sync::atomic::Ordering::SeqCst)
-    {
-        // Once per process: after the first time the file is already gone
-        // from under `current_exe()`, which is the state under test.
-        return Ok(());
+    let out = cmd
+        .args(["build", "--locked", "--quiet", "-p", "sipnab-message-check"])
+        .env("CARGO_TARGET_DIR", &target)
+        .current_dir(repo())
+        .output()?;
+    if !out.status.success() {
+        return Err(format!(
+            "cargo build -p sipnab-message-check failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+        .into());
     }
-    let exe = std::env::current_exe()?;
-    let fresh = exe.with_extension("relinked");
+    let built = target.join("debug/sipnab-message-check");
+    let copy = target.join(format!("sipnab-message-check-{}", std::process::id()));
     // `cp` writes the copy, so this process never holds it open for writing
-    // (see tests/support/executable.rs).
-    let status = Command::new("cp").arg(&exe).arg(&fresh).status()?;
+    // (tests/support/executable.rs).
+    let status = Command::new("cp").arg(&built).arg(&copy).status()?;
     if !status.success() {
-        return Err(format!("cp {} {}: {status}", exe.display(), fresh.display()).into());
+        return Err(format!("cp {} {}: {status}", built.display(), copy.display()).into());
     }
-    std::fs::rename(&fresh, &exe)?;
-    Ok(())
+    drop(lock);
+    Ok(copy)
 }
 
-/// [`run_message_script`] with `bin` run in place of the test binary.
-fn run_message_script_with(
-    message: &str,
-    tag: &str,
-    bin: &std::ffi::OsStr,
-) -> Result<(i32, String), TestError> {
-    run_message_script_env(message, tag, bin, &[])
-}
-
-/// [`run_message_script_with`] with `envs` set for the script.
+/// Run `scripts/check-message-identity.sh` on one message, with
+/// `SIPNAB_MESSAGE_CHECK_BIN` naming [`check_binary`] and `envs` set.
 fn run_message_script_env(
     message: &str,
     tag: &str,
-    bin: &std::ffi::OsStr,
     envs: &[(&str, &str)],
 ) -> Result<(i32, String), TestError> {
     let dir = test_scratch::ScratchDir::new(&format!("sipnab-message-identity-{tag}-"))
@@ -1023,9 +417,7 @@ fn run_message_script_env(
     let out = Command::new("bash")
         .arg(repo().join(MESSAGE_SCRIPT))
         .arg(&file)
-        .env("SIPNAB_MESSAGE_TEST_BIN", bin)
-        .env_remove("SIPNAB_SCAN_MESSAGE")
-        .env_remove("SIPNAB_MESSAGE_FEATURES")
+        .env("SIPNAB_MESSAGE_CHECK_BIN", check_binary()?)
         .env_remove("SIPNAB_MESSAGE_WHOLE")
         .envs(envs.iter().copied())
         .current_dir(repo())
@@ -1040,20 +432,15 @@ fn run_message_script_env(
     Ok((out.status.code().unwrap_or(-1), text))
 }
 
+/// [`run_message_script_env`] with nothing extra set.
+fn run_message_script(message: &str, tag: &str) -> Result<(i32, String), TestError> {
+    run_message_script_env(message, tag, &[])
+}
+
 /// M6. The script refuses a planted message, names the class, and passes a
 /// clean one.
-///
-/// It also pins the coupling the ignore-hygiene gate reads: this file spawns
-/// [`MESSAGE_TEST`] with `"--ignored"`, through the script, on every suite run.
 #[test]
 fn message_script_refuses_a_planted_message_and_passes_a_clean_one() -> Result<(), TestError> {
-    let script = std::fs::read_to_string(repo().join(MESSAGE_SCRIPT))
-        .map_err(|e| format!("{MESSAGE_SCRIPT}: {e}"))?;
-    assert!(
-        script.contains("--ignored") && script.contains(MESSAGE_TEST),
-        "{MESSAGE_SCRIPT} must run {MESSAGE_TEST} with \"--ignored\""
-    );
-
     let (rc, out) = run_message_script("Fix the parser\n\nMeasured on thor-02.\n", "planted")?;
     assert_eq!(rc, 1, "a planted host name must fail the script:\n{out}");
     assert!(
@@ -1068,366 +455,33 @@ fn message_script_refuses_a_planted_message_and_passes_a_clean_one() -> Result<(
     Ok(())
 }
 
-/// M6b. The script still runs this test binary after the file it was started
-/// from has been replaced on disk.
-///
-/// Under the pre-commit hook, M6 exited 2, "the check failed before it read
-/// the message", and passed when run alone. Reproduced by replacing the test
-/// binary on disk while M6 runs: `std::env::current_exe()` then reads
-/// `/proc/self/exe` as `<path> (deleted)`, the script cannot execute that
-/// path, and it reports the check as not run. Any build into the same target
-/// directory that relinks the binary while the suite runs does this.
-///
-/// A copy of this binary is started on M6 alone, told to replace its own file
-/// first ([`REPLACE_OWN_BINARY`]), and M6 must still pass in it.
-#[cfg(target_os = "linux")]
+/// M16. Every class a message finding carries has the replacement text the
+/// report prints for it, and the path classes share one.
 #[test]
-fn m6b_the_message_script_runs_after_the_test_binary_is_replaced_on_disk() -> Result<(), TestError>
-{
-    let dir = tempfile::tempdir()?;
-    let copy = dir.path().join("private_identity_test");
-    // Copied by `cp`, so no writable descriptor of ours can make the copy
-    // busy when it is executed.
-    let status = Command::new("cp")
-        .arg(std::env::current_exe()?)
-        .arg(&copy)
-        .status()?;
-    assert!(status.success(), "copying the test binary: {status}");
-    let out = Command::new(&copy)
-        .args([
-            "--exact",
-            "message_script_refuses_a_planted_message_and_passes_a_clean_one",
-        ])
-        .env(REPLACE_OWN_BINARY, "1")
-        .current_dir(repo())
-        .output()?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(
-        out.status.success() && text.contains("test result: ok. 1 passed"),
-        "M6 must pass in a test binary whose file was replaced while it ran:\n{text}"
-    );
-    Ok(())
-}
-
-/// M7. A run that checked nothing is not a pass.
-///
-/// libtest exits 0 when an `--exact` filter matches no test, which is what a
-/// renamed test does. `true` stands in for that run: it exits 0 and prints no
-/// `1 passed`, and the script must report the message as not checked.
-#[test]
-fn message_script_refuses_a_run_that_checked_nothing() -> Result<(), TestError> {
-    let (rc, out) = run_message_script_with(
-        "Fix the parser\n\nMeasured on thor-02.\n",
-        "vacuous",
-        std::ffi::OsStr::new("true"),
-    )?;
-    assert_eq!(
-        rc, 2,
-        "a run that did not execute the test must fail:\n{out}"
-    );
-    assert!(out.contains("NOT CHECKED"), "and say so:\n{out}");
-    Ok(())
-}
-
-/// More bytes than a Linux pipe holds (64 KiB), so a writer feeding a reader
-/// that stops early is still writing when the reader exits.
-const PAST_A_PIPE_BUFFER: usize = 1 << 20;
-
-/// Run the script with a stand-in test binary that prints `output` and exits
-/// with `code`, and return the script's exit code and output.
-///
-/// The stand-in is a shell script that `cat`s a file, so the output can be any
-/// size and is exactly what the test wrote.
-fn run_message_script_on_output(
-    output: &str,
-    code: i32,
-    tag: &str,
-) -> Result<(i32, String), TestError> {
-    let dir = tempfile::tempdir()?;
-    let printed = dir.path().join("printed.txt");
-    std::fs::write(&printed, output)?;
-    let bin = dir.path().join("stand-in-test-binary");
-    executable::write_executable(
-        &bin,
-        &format!("#!/bin/sh\ncat '{}'\nexit {code}\n", printed.display()),
-    )?;
-    run_message_script_with("Fix the parser\n", tag, bin.as_os_str())
-}
-
-/// libtest's report of a failed run of [`MESSAGE_TEST`], with `findings` as
-/// the lines of the test's own panic message and `after` printed after the
-/// backtrace note.
-fn failed_message_test_output(findings: &str, after: &str) -> String {
-    format!(
-        "\nrunning 1 test\ntest {MESSAGE_TEST} ... FAILED\n\nfailures:\n\n\
-         ---- {MESSAGE_TEST} stdout ----\n\n\
-         thread '{MESSAGE_TEST}' (1) panicked at tests/private_identity_test.rs:1:1:\n\
-         {findings}\n\
-         note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\
-         {after}\n\nfailures:\n    {MESSAGE_TEST}\n\n\
-         test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 103 filtered out\n"
-    )
-}
-
-/// M7b. A message with findings fails the script with exit 1 however long
-/// the list of findings is.
-///
-/// Coverage on pull request #601 failed M6 with "the check failed before it
-/// read the message" although the output named the finding. The script fed
-/// the findings to `grep -q` through a pipe under `set -o pipefail`: `grep -q`
-/// exits at its first match, the `printf` writing to it then dies of SIGPIPE
-/// (exit 141) while it still has output to write, and pipefail fails the
-/// pipeline although `grep` matched. With a short list the race is lost about
-/// once in a few thousand runs on a loaded host (measured 2026-11-02: one in
-/// 2400 with every core busy); with more output than a pipe holds it is lost
-/// every time, so this test does not depend on timing.
-#[test]
-fn message_script_reports_a_long_list_of_findings() -> Result<(), TestError> {
-    let line = "  line 3: class A: Measured on the host.\n    Name what the machine IS.";
-    let mut findings = String::from("the message in message.txt names a private identity.");
-    while findings.len() < PAST_A_PIPE_BUFFER {
-        findings.push('\n');
-        findings.push_str(line);
+fn m16_each_message_class_has_its_guidance() -> Result<(), TestError> {
+    let expected = [
+        ("A", guidance::HOST),
+        ("B", guidance::MACHINE),
+        ("C", guidance::DOMAIN),
+        ("D", guidance::ADDRESS),
+        ("E", guidance::PATH),
+        ("G", guidance::MESSAGE_MAILBOX),
+        ("H", guidance::AI_ATTRIBUTION),
+        ("I", guidance::TRAILER_ADDRESS),
+    ];
+    for (class, text) in expected {
+        assert_eq!(
+            guidance_for(class),
+            text,
+            "class {class} prints its own guidance"
+        );
     }
-    let (rc, out) =
-        run_message_script_on_output(&failed_message_test_output(&findings, ""), 101, "long")?;
+    let distinct: BTreeSet<&str> = expected.iter().map(|(c, _)| guidance_for(c)).collect();
     assert_eq!(
-        rc,
-        1,
-        "a message with findings must fail with exit 1:\n{}",
-        &out[..out.len().min(2000)]
+        distinct.len(),
+        expected.len(),
+        "no two classes share a text"
     );
-    assert!(
-        out.starts_with("the message in message.txt names a private identity."),
-        "the script must print the findings: {}",
-        &out[..out.len().min(2000)]
-    );
-    Ok(())
-}
-
-/// M7c. The findings are read correctly when more output follows them than a
-/// pipe holds.
-///
-/// The script cuts the findings out of the test's output with an `awk` that
-/// exits at the backtrace note. Fed through a pipe under `set -o pipefail`,
-/// the writer died of SIGPIPE once `awk` had exited, and `set -e` ended the
-/// script with exit 141 before it reported anything.
-#[test]
-fn message_script_reads_findings_followed_by_long_output() -> Result<(), TestError> {
-    let after = "x".repeat(79).repeat(PAST_A_PIPE_BUFFER / 79 + 1);
-    let output = failed_message_test_output(
-        "the message in message.txt names a private identity.\n  line 3: class A: planted",
-        &after,
-    );
-    let (rc, out) = run_message_script_on_output(&output, 101, "trailing")?;
-    assert_eq!(
-        rc,
-        1,
-        "a message with findings must fail with exit 1:\n{}",
-        &out[..out.len().min(2000)]
-    );
-    assert!(
-        out.contains("line 3: class A") && !out.contains("xxxx"),
-        "the script must print the findings and nothing after the note:\n{}",
-        &out[..out.len().min(2000)]
-    );
-    Ok(())
-}
-
-/// M7d. A clean run passes when more output follows libtest's summary than a
-/// pipe holds.
-///
-/// The script looks for `test result: ok. 1 passed` with `grep -q` on a pipe
-/// under `set -o pipefail`, the same race as M7b: a match followed by more
-/// output read as "NOT CHECKED".
-#[test]
-fn message_script_passes_a_clean_run_followed_by_long_output() -> Result<(), TestError> {
-    let after = "y".repeat(79).repeat(PAST_A_PIPE_BUFFER / 79 + 1);
-    let output = format!(
-        "\nrunning 1 test\ntest {MESSAGE_TEST} ... ok\n\n\
-         test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 103 filtered out\n{after}\n"
-    );
-    let (rc, out) = run_message_script_on_output(&output, 0, "clean-long")?;
-    assert_eq!(
-        rc,
-        0,
-        "a clean run must pass:\n{}",
-        &out[..out.len().min(2000)]
-    );
-    assert!(out.is_empty(), "the script is quiet on success");
-    Ok(())
-}
-
-/// M7e. The script never decides from a pipe into a reader that can stop
-/// before the writer is done.
-///
-/// M7b to M7d drive the three places the race bit. This holds the rest of the
-/// script to the same rule: `grep -q` exits at its first match and `awk`
-/// at `exit`, and under `set -o pipefail` the writer's SIGPIPE then fails the
-/// pipeline. The script reads captured text from a here-string instead, which
-/// no writer process feeds. The rule is tests/support/pipefail_scan.rs, the
-/// one tests/pipefail_early_exit_test.rs applies to every tracked script.
-#[test]
-fn message_script_never_pipes_into_a_reader_that_stops_early() -> Result<(), TestError> {
-    let script = std::fs::read_to_string(repo().join(MESSAGE_SCRIPT))
-        .map_err(|e| format!("{MESSAGE_SCRIPT}: {e}"))?;
-    let offenders = pipefail_scan::scan_shell_file(&script);
-    assert!(
-        offenders.is_empty(),
-        "{MESSAGE_SCRIPT} pipes into a reader that can stop reading before the \
-         writer is done; under pipefail the writer's SIGPIPE fails the \
-         pipeline. Read a here-string instead: {offenders:?}"
-    );
-    Ok(())
-}
-
-/// Run `scripts/check-message-identity.sh` with a stand-in `cargo` first on
-/// `PATH`, and return the script's exit code, its output and the arguments it
-/// passed to cargo.
-///
-/// The cargo line cannot be run from inside this suite (see
-/// [`run_message_script`]), so the CONVERSION the script performs -- from
-/// `SIPNAB_MESSAGE_FEATURES` to cargo's feature flags -- is what is tested.
-/// The stand-in records its arguments one per line and reports one passed
-/// test, which is what a clean run prints. `features` of `None` leaves the
-/// variable unset, which is the commit-msg hook's path.
-fn run_message_script_cargo_args(
-    features: Option<&str>,
-    tag: &str,
-) -> Result<(i32, String, Vec<String>), TestError> {
-    let dir = test_scratch::ScratchDir::new(&format!("sipnab-message-features-{tag}-"))
-        .map_err(|e| format!("scratch dir: {e}"))?;
-    std::fs::create_dir_all(&dir)?;
-    let args_file = dir.join("cargo-args.txt");
-    executable::write_executable(
-        &dir.join("cargo"),
-        &format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho 'test result: ok. 1 passed; 0 failed'\n",
-            args_file.display()
-        ),
-    )?;
-    let message = dir.join("message.txt");
-    std::fs::write(&message, "Fix the parser\n")?;
-    let path = format!(
-        "{}:{}",
-        dir.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
-    let mut cmd = Command::new("bash");
-    cmd.arg(repo().join(MESSAGE_SCRIPT))
-        .arg(&message)
-        .env("PATH", path)
-        .env_remove("SIPNAB_MESSAGE_TEST_BIN")
-        .env_remove("SIPNAB_SCAN_MESSAGE")
-        .env_remove("SIPNAB_MESSAGE_FEATURES")
-        .env_remove("SIPNAB_MESSAGE_WHOLE")
-        .current_dir(repo());
-    if let Some(f) = features {
-        cmd.env("SIPNAB_MESSAGE_FEATURES", f);
-    }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("bash {MESSAGE_SCRIPT}: {e}"))?;
-    let args: Vec<String> = std::fs::read_to_string(&args_file)
-        .unwrap_or_default()
-        .lines()
-        .map(str::to_string)
-        .collect();
-    std::fs::remove_dir_all(&dir)?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Ok((out.status.code().unwrap_or(-1), text, args))
-}
-
-/// The two arguments that follow `flag` in a recorded cargo command line.
-fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
-    let at = args.iter().position(|a| a == flag)?;
-    args.get(at + 1).map(String::as_str)
-}
-
-/// M8. With `SIPNAB_MESSAGE_FEATURES` unset, the script builds with
-/// `--features full`.
-///
-/// That is the commit-msg hook's path: the pre-commit hook has just built
-/// `private_identity_test` with `--features full`, and the same features reuse
-/// that binary instead of rebuilding the crate.
-#[test]
-fn m8_the_message_script_defaults_to_the_hooks_features() -> Result<(), TestError> {
-    let (rc, out, args) = run_message_script_cargo_args(None, "default")?;
-    assert_eq!(rc, 0, "the stand-in cargo reports a pass:\n{out}");
-    assert_eq!(
-        flag_value(&args, "--features"),
-        Some("full"),
-        "unset, the script must build with --features full: {args:?}"
-    );
-    assert!(
-        !args.iter().any(|a| a == "--no-default-features"),
-        "unset, the script must keep the default features: {args:?}"
-    );
-    Ok(())
-}
-
-/// M9. `SIPNAB_MESSAGE_FEATURES=none` builds with no features at all.
-///
-/// The pull-request-text workflow sets it: `private_identity_test` uses
-/// nothing from the crate, so a cold runner need not build `full` (and the
-/// system libraries `full` links) to read a pull request's text.
-#[test]
-fn m9_the_message_script_builds_without_features_when_told_none() -> Result<(), TestError> {
-    let (rc, out, args) = run_message_script_cargo_args(Some("none"), "none")?;
-    assert_eq!(rc, 0, "the stand-in cargo reports a pass:\n{out}");
-    assert!(
-        args.iter().any(|a| a == "--no-default-features"),
-        "none must turn the default features off: {args:?}"
-    );
-    assert_eq!(
-        flag_value(&args, "--features"),
-        None,
-        "none must name no feature: {args:?}"
-    );
-    Ok(())
-}
-
-/// M10. A feature list builds with exactly that list, defaults off.
-#[test]
-fn m10_the_message_script_builds_a_named_feature_list() -> Result<(), TestError> {
-    let (rc, out, args) = run_message_script_cargo_args(Some("native,hep"), "list")?;
-    assert_eq!(rc, 0, "the stand-in cargo reports a pass:\n{out}");
-    assert!(
-        args.iter().any(|a| a == "--no-default-features"),
-        "a named list must turn the default features off: {args:?}"
-    );
-    assert_eq!(
-        flag_value(&args, "--features"),
-        Some("native,hep"),
-        "the named list must reach cargo unchanged: {args:?}"
-    );
-    Ok(())
-}
-
-/// M11. A value that is not a feature list is refused before cargo runs.
-///
-/// Exit 2, "could not check": a typo must not quietly fall back to another
-/// feature set, and nothing but feature names may reach the command line.
-#[test]
-fn m11_the_message_script_refuses_a_malformed_feature_list() -> Result<(), TestError> {
-    let (rc, out, args) = run_message_script_cargo_args(Some("full $(id)"), "bad")?;
-    assert_eq!(
-        rc, 2,
-        "a malformed feature list must not be checked:\n{out}"
-    );
-    assert!(
-        out.contains("SIPNAB_MESSAGE_FEATURES"),
-        "the refusal must name the variable:\n{out}"
-    );
-    assert!(args.is_empty(), "cargo must not run: {args:?}");
     Ok(())
 }
 
@@ -1458,23 +512,13 @@ fn m13_whole_message_mode_reads_past_the_scissors_line() -> Result<(), TestError
 #[test]
 fn m14_the_message_script_reads_the_whole_message_when_told() -> Result<(), TestError> {
     let message = format!("Fix the parser\n\nBody.\n{SCISSORS}\nMeasured on thor-02\n");
-    let bin = own_binary()?;
-    let (rc, out) = run_message_script_env(&message, "cut", bin.as_os_str(), &[])?;
+    let (rc, out) = run_message_script_env(&message, "cut", &[])?;
     assert_eq!(rc, 0, "unset, the scan stops at the scissors line:\n{out}");
-    let (rc, out) = run_message_script_env(
-        &message,
-        "whole",
-        bin.as_os_str(),
-        &[("SIPNAB_MESSAGE_WHOLE", "1")],
-    )?;
+    let (rc, out) = run_message_script_env(&message, "whole", &[("SIPNAB_MESSAGE_WHOLE", "1")])?;
     assert_eq!(rc, 1, "whole, the line below the scissors is read:\n{out}");
     assert!(out.contains("line 5: class A"), "and named:\n{out}");
-    let (rc, out) = run_message_script_env(
-        &message,
-        "badwhole",
-        bin.as_os_str(),
-        &[("SIPNAB_MESSAGE_WHOLE", "yes")],
-    )?;
+    let (rc, out) =
+        run_message_script_env(&message, "badwhole", &[("SIPNAB_MESSAGE_WHOLE", "yes")])?;
     assert_eq!(rc, 2, "a value other than 1 is not a mode:\n{out}");
     Ok(())
 }
@@ -1574,7 +618,6 @@ fn m12_ci_checks_the_title_and_every_commit_message_in_the_range() -> Result<(),
         "BASE_SHA: ${{ github.event.pull_request.base.sha }}",
         "HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
         "HEAD_REF: ${{ github.head_ref }}",
-        "SIPNAB_MESSAGE_FEATURES: none",
         "SIPNAB_MESSAGE_WHOLE: '1'",
         "fetch-depth: 0",
     ] {
@@ -2475,7 +1518,7 @@ fn d8_published_ipv6_literals_are_documentation_addresses() -> Result<(), TestEr
     let mut found = Vec::new();
 
     for (rel, text) in &files {
-        if rel == "tests/private_identity_test.rs" || !is_published(rel) {
+        if RULE_FILES.contains(&rel.as_str()) || !is_published(rel) {
             continue;
         }
         for (i, line) in text.lines().enumerate() {
@@ -2940,7 +1983,7 @@ fn g1_no_address_reaches_a_real_mailbox() -> Result<(), TestError> {
     let addr = regex::Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")?;
     let mut found = Vec::new();
     for (rel, text) in &files {
-        if rel == "tests/private_identity_test.rs" {
+        if RULE_FILES.contains(&rel.as_str()) {
             continue;
         }
         for (i, line) in text.lines().enumerate() {
@@ -3246,8 +2289,8 @@ fn h6b_the_ai_attribution_rule_flags_every_assistant() -> Result<(), TestError> 
 }
 
 /// One commit made in a scratch repository through this tree's real
-/// commit-msg hook and message script, with `SIPNAB_MESSAGE_TEST_BIN` pointing
-/// at this test binary. `args` follow `git commit`; `editor` is a shell
+/// commit-msg hook and message script, with `SIPNAB_MESSAGE_CHECK_BIN` naming
+/// [`check_binary`]. `args` follow `git commit`; `editor` is a shell
 /// command git runs as `GIT_EDITOR`, or `None` for `:`. `staged` is the
 /// content of the one file staged for the commit.
 ///
@@ -3268,6 +2311,7 @@ fn commit_through_the_hook(
         root.join(".githooks/commit-msg"),
     )?;
     std::fs::copy(repo().join(MESSAGE_SCRIPT), root.join(MESSAGE_SCRIPT))?;
+    std::fs::copy(repo().join(rule::DCO_SCRIPT), root.join(rule::DCO_SCRIPT))?;
     std::fs::copy(
         repo().join("scripts/lib-commit-mode.sh"),
         root.join("scripts/lib-commit-mode.sh"),
@@ -3281,7 +2325,7 @@ fn commit_through_the_hook(
             }
         }
         Ok(cmd
-            .env("SIPNAB_MESSAGE_TEST_BIN", own_binary()?)
+            .env("SIPNAB_MESSAGE_CHECK_BIN", check_binary()?)
             .env("GIT_EDITOR", editor.unwrap_or(":"))
             .env_remove("SIPNAB_MESSAGE_WHOLE")
             .env_remove("SIPNAB_HOOK_ANY_TREE")
@@ -3538,7 +2582,7 @@ impl SignedRepo {
             .env("PATH", "/usr/bin:/bin")
             .env("SIPNAB_HOOK_ANY_TREE", "1")
             .env("SIPNAB_ALLOWED_SIGNERS", &self.allowed)
-            .env("SIPNAB_MESSAGE_TEST_BIN", own_binary()?)
+            .env("SIPNAB_MESSAGE_CHECK_BIN", check_binary()?)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

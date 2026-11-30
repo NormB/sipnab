@@ -1107,7 +1107,11 @@ fn linked_code_targets_exist() -> Result<(), TestError> {
     // 922 -> 923 (no address in a trailer, +1): build-ci-release.md's
     // commit-msg section links scripts/check-dco.py, where the noreply rule
     // lives.
-    const EXPECTED_CODE_LINKS: usize = 923;
+    // 923 -> 925 (the message check without a sipnab build, +2):
+    // build-ci-release.md's commit-msg section links
+    // tests/support/message_identity.rs, where the rules now live, and
+    // crates/sipnab-message-check/src/main.rs, the binary that runs them.
+    const EXPECTED_CODE_LINKS: usize = 925;
     assert_eq!(
         seen, EXPECTED_CODE_LINKS,
         "code-link extraction found {seen} links, expected {EXPECTED_CODE_LINKS}. \

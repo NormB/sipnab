@@ -4455,6 +4455,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sipnab-message-check"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "regex",
+]
+
+[[package]]
 name = "sipnab-plugin-example"
 version = "0.1.0"
 

@@ -8,6 +8,10 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+Not released. The commit message check runs a small development tool instead of building sipnab; no user of the released artifacts can see it.
+
 ## [0.5.277] - 2026-11-27
 
 ### Changed
