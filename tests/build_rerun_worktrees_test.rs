@@ -117,6 +117,8 @@ struct Built {
     commit: String,
     /// `SIPNAB_GIT_TAG` as the binary embedded it.
     tag: String,
+    /// What `cargo build -v` printed, for failure messages.
+    cargo_log: String,
 }
 
 /// A scratch repository `main`, with worktree `a` (the one built) and
@@ -213,12 +215,19 @@ impl Scratch {
         ] {
             cargo.env_remove(var);
         }
-        cargo
-            .env("CARGO_TARGET_DIR", &self.target)
-            .args(["build", "-v", "--offline"]);
-        let (ok, _, stderr) = run(cargo, test_timeout(300))?;
-        assert!(ok, "cargo build in worktree A failed:\n{stderr}");
-        let reran = stderr.lines().any(|line| {
+        // `--color never`: CI sets CARGO_TERM_COLOR=always, and the colored
+        // `Running` line starts with an escape code, so a rerun was never
+        // seen there (the Coverage job of #961, 2026-11-30).
+        cargo.env("CARGO_TARGET_DIR", &self.target).args([
+            "build",
+            "-v",
+            "--offline",
+            "--color",
+            "never",
+        ]);
+        let (ok, _, cargo_log) = run(cargo, test_timeout(300))?;
+        assert!(ok, "cargo build in worktree A failed:\n{cargo_log}");
+        let reran = cargo_log.lines().any(|line| {
             let line = line.trim();
             line.starts_with("Running `") && line.ends_with("/build-script-build`")
         });
@@ -233,6 +242,7 @@ impl Scratch {
             reran,
             commit: commit.to_string(),
             tag: tag.to_string(),
+            cargo_log,
         })
     }
 
@@ -240,7 +250,11 @@ impl Scratch {
     /// must embed.
     fn first_build(&self) -> Result<Built, TestError> {
         let built = self.build_a()?;
-        assert!(built.reran, "the first build runs the build script");
+        assert!(
+            built.reran,
+            "the first build runs the build script; cargo said:\n{}",
+            built.cargo_log
+        );
         let head = git(&self.a, &["rev-parse", "--short=8", "HEAD"])?;
         assert_eq!(built.commit, head, "the first build embeds A's commit");
         Ok(built)
