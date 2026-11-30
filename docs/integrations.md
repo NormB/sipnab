@@ -279,6 +279,22 @@ Each event carried its Call-ID and its state in the environment of the
 command, so the hook mechanism works. `sort -u` puts the lines in order,
 because hooks run at the same time. Delete `sipnab-hook-check.log` after.
 
+Before it exits, sipnab waits up to 30 seconds for hook commands that are
+still running, so the log is complete when the command returns. sipnab does
+not stop a hook that runs longer than that: the hook keeps running after
+sipnab exits, and the totals line at the end of the run counts it as still
+running.
+
+When hooks are still running after 1 second of that wait, sipnab prints one
+line on stderr, never on stdout:
+
+```text
+sipnab: waiting up to 30 s for 3 hook commands to finish; press Ctrl-C again to exit now
+```
+
+Ctrl-C or SIGTERM during the wait ends it at once. The hooks keep running,
+and the totals line counts them as still running.
+
 The test suite runs this check on each build, in a directory of its own, and
 compares the five lines. On Ubuntu 24.04 (Linux 6.8, aarch64) the hook wrote
 them.
