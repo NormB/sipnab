@@ -216,7 +216,7 @@ syslog from the alert engine ([`alerting.rs:773-776`](https://github.com/NormB/s
 local `AF_UNIX` by default but remotable by host configuration), and the
 `sh -c` hooks — `--alert-exec`, `--on-dialog-exec`, `--on-quality-exec` — which
 transmit nothing themselves but whose documented example is an outbound HTTP POST
-([`event_exec.rs:262`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L262)<!-- "/// `"curl -X POST" -->). There is no HTTP client in
+([`event_exec.rs:376`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L376)<!-- "/// `"curl -X POST" -->). There is no HTTP client in
 the dependency graph, no metrics push, no update check and no telemetry; the REST
 API, the MCP HTTP transport, the Prometheus endpoint and the HEP receiver are all
 inbound listeners. Any new exporter would be sipnab's first outbound client.
