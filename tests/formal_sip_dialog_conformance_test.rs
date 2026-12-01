@@ -495,15 +495,6 @@ fn disagreements(
 /// section 4 of `docs/design/formal-sip-dialog.md`. Fixed findings leave
 /// this list; the `fs*` tests below hold them.
 const KNOWN: &[(&str, &str, &str, &str, &str)] = &[
-    // FS-2: a BYE that ends no session (an early dialog, or one a non-2xx
-    // already ended) labels the call Completed (RFC 3261 15, 15.1.2). Fixed
-    // in the next commit.
-    ("prefix", "Ringing", "Completed", "BYE", "FS-2"),
-    ("prefix", "Failed", "Completed", "BYE", "FS-2"),
-    ("prefix", "Redirected", "Completed", "BYE", "FS-2"),
-    ("end", "Canceled", "Completed", "-", "FS-2"),
-    ("end", "Failed", "Completed", "-", "FS-2"),
-    ("end", "Redirected", "Completed", "-", "FS-2"),
     // FS-4, end results: a 486 or 302 that crossed the CANCEL leaves the
     // call Canceled. Fixed in a later commit.
     ("end", "Failed", "Canceled", "-", "FS-4"),
@@ -831,6 +822,51 @@ fn fs1_a_cancel_after_the_final_response_changes_nothing() -> Result<(), TestErr
                 "Trying Ringing Canceled Canceled Canceled Canceled",
             ),
             ("CAN 200C", "Canceled Canceled"),
+        ],
+    )
+}
+
+#[test]
+fn fs2_a_bye_that_ends_no_session_does_not_complete_the_call() -> Result<(), TestError> {
+    check_cases(
+        "FS-2: RFC 3261 15 and 15.1.2, a BYE in an early dialog or after a non-2xx final \
+         ends no session; only a BYE in an established call completes it",
+        &[
+            // The caller's BYE in the early dialog: the callee answers 487.
+            (
+                "INV 180 BYE 200B 487I ACKF",
+                "Trying Ringing Ringing Ringing Canceled Canceled",
+            ),
+            // ... and when the callee's 2xx crossed it, the BYE ended the call.
+            (
+                "INV 180 BYE 200B 200I ACK2",
+                "Trying Ringing Ringing Ringing Completed Completed",
+            ),
+            // A BYE that crossed a 486 or a 302 draws a 481.
+            (
+                "INV 180 486I ACKF BYE 481B",
+                "Trying Ringing Failed Failed Failed Failed",
+            ),
+            (
+                "INV 180 302I ACKF BYE 481B",
+                "Trying Ringing Redirected Redirected Redirected Redirected",
+            ),
+            (
+                "INV 180 BYE 481B 486I ACKF",
+                "Trying Ringing Ringing Ringing Failed Failed",
+            ),
+            // Kept: a BYE in an established call, from either side.
+            (
+                "INV 180 200I ACK2 BYE 200B",
+                "Trying Ringing InCall InCall Completed Completed",
+            ),
+            (
+                "INV 100 200I ACK2 BYEc 200Bc",
+                "Trying Trying InCall InCall Completed Completed",
+            ),
+            // Kept: a capture that opens on the BYE, or on its 2xx.
+            ("BYE 200B", "Completed Completed"),
+            ("200B", "Completed"),
         ],
     )
 }

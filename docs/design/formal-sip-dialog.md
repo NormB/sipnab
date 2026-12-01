@@ -270,6 +270,13 @@ FS-4).
 
 ### FS-2. A BYE that ends no session labels the call Completed (tracker defect)
 
+**Fixed** by the commit "fix(sip): a BYE that ends no session no longer
+completes the call": a BYE, and a 2xx answering one, complete only a call
+where a session may be up (`Trying`, `InCall`, `Transferring`), and a 2xx
+to the INVITE that crossed an early BYE moves the call to `Completed`. The
+test `fs2_a_bye_that_ends_no_session_does_not_complete_the_call` holds it.
+What follows describes the defect as found.
+
 | Shortest sequence | RFC label | sipnab |
 |---|---|---|
 | `INV 180 BYE 200B 487I ACKF` | `Ringing`, then `Canceled` | `Completed` |
@@ -312,7 +319,7 @@ the 487 follows, both end `Canceled`. When a 2xx crossed the CANCEL, sipnab
 moves from the final state `Canceled` to `InCall`, which P1 forbids. When a
 486 or a 302 crossed it, as in this sequence, sipnab stays `Canceled` to the
 end, because those arms move only an undecided call
-([`dialog_state_machine.rs:484-497`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L484-L497)<!-- "ResponseClass::Redirect => {" -->),
+([`dialog_state_machine.rs:531-544`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L531-L544)<!-- "ResponseClass::Redirect => {" -->),
 while the RFC outcome is `Failed` or `Redirected`: the INVITE's one final
 response was seen, and it was not a 487. That end result is wrong even by
 sipnab's own rationale. The first half, `Canceled` before any final, sipnab

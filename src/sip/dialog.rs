@@ -28,7 +28,9 @@ pub enum DialogState {
     Ringing,
     /// 200 OK to INVITE received; media session active.
     InCall,
-    /// BYE completed; dialog terminated normally.
+    /// BYE completed; dialog terminated normally. Only an answered call (or
+    /// one a capture saw from its middle) gets here: a BYE in an early dialog
+    /// ends no session, and the INVITE's final response decides the call.
     Completed,
     /// The INVITE transaction was terminated: a CANCEL was seen, a 487 came
     /// back, or both. Either alone is enough — the CANCEL can take a different
@@ -314,6 +316,10 @@ pub struct SipDialog {
     /// [`MAX_SEEN_CSEQ_PER_DIALOG`]). Key format:
     /// `"<R|r><status> <seq> <method>"`.
     pub(crate) seen_cseq: std::collections::HashSet<String>,
+    /// Whether this dialog has carried a BYE request. A 2xx to the INVITE
+    /// that crossed the caller's early BYE answers a call that BYE ended
+    /// ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
+    pub(crate) bye_seen: bool,
 }
 
 /// Cap on per-dialog seen-CSeq entries: a hostile peer cycling CSeq
@@ -674,6 +680,8 @@ impl SipDialog {
             refer_to: None,
             siprec_metadata: None,
             seen_cseq: seen_cseq_key(msg).into_iter().collect(),
+            // Set by `update_state`, which runs on the opening message too.
+            bye_seen: false,
         })
     }
 }
@@ -707,8 +715,9 @@ impl SipDialog {
 /// May rewrite `dialog.state`, and records the remote tag in `dialog.to_tag`
 /// when this message's `To` tag is stronger evidence of the remote end than
 /// the one held (see `RemoteTagBasis`), or in `dialog.forked_answers` when it
-/// is another fork's `2xx` after the dialog's own. No other fields are
-/// touched.
+/// is another fork's `2xx` after the dialog's own. A BYE sets
+/// `dialog.bye_seen`, which a later 2xx to the INVITE reads. No other fields
+/// are touched.
 pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
     let family = family_of_seed(&dialog.method);
     let cseq_method = msg.cseq().map(|(_, m)| SipMethod::parse(m));
@@ -737,6 +746,7 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
                     cseq_method: cseq_method.as_ref(),
                     code,
                     granted_expiry: crate::sip::registration_expiry(msg),
+                    after_bye: dialog.bye_seen,
                 },
                 dialog.state(),
             )
@@ -744,6 +754,11 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
     };
     if let Some(Cell::To(next)) = cell {
         dialog.state = next;
+    }
+
+    // A later 2xx to the INVITE reads whether a BYE came first.
+    if msg.is_request && msg.method.as_ref() == Some(&SipMethod::Bye) {
+        dialog.bye_seen = true;
     }
 
     // The remote tag, from the strongest evidence seen. A tag equal to the

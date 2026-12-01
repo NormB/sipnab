@@ -12,9 +12,9 @@ entry that carries them.
 
 ### Fixed
 
-- **A CANCEL that crosses a call's final response no longer marks the call canceled.**
-  - Was: a CANCEL captured after the 200, 486 or 302 showed an answered, failed or redirected call as `Canceled`.
-  - Effect: once the call has its final response, a later CANCEL changes nothing.
+- **A CANCEL or BYE that crosses a call's final response no longer mislabels the call.**
+  - Was: a late CANCEL showed an answered, failed or redirected call as `Canceled`; an early BYE showed an unanswered call as `Completed`.
+  - Effect: once the call has its final response a later CANCEL changes nothing, and a BYE completes only an answered call.
   - Docs: [Dialog state machines](docs/sip-methods.md#dialog-state-machines)
 
 ## [0.5.278] - 2026-11-30

@@ -66,6 +66,9 @@ states. A state that no machine reaches is a state that no filter can select:
 - A `CANCEL` makes an INVITE call `Canceled` only before the call's final response.
   - One captured after the 2xx, 486 or 302 changes nothing
     ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
+- A `BYE` makes a call `Completed` only after the callee answered it.
+  - A caller's `BYE` while it rings leaves it `Ringing`; the callee's 487 then makes it `Canceled`
+    ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
 
 <!-- vale off -->
 

@@ -107,6 +107,11 @@ pub(crate) enum Arrival<'a> {
         /// binding it just created will live -- and `0` says it created none.
         /// Only `Family::Register` reads it.
         granted_expiry: Option<u32>,
+        /// The dialog has carried a BYE request. Only the INVITE family's
+        /// 2xx reads it: a 2xx that crossed the caller's early BYE answers a
+        /// call that BYE then ended
+        /// ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
+        after_bye: bool,
     },
 }
 
@@ -174,18 +179,23 @@ fn invite_undecided(state: &DialogState) -> bool {
     }
 }
 
-/// Is the call still running, in the sense that a `BYE` could end it?
+/// Could a `BYE` end a session in this call?
 ///
-/// Wider than [`invite_undecided`] by the two states an established call sits
-/// in. Used only by the `2xx`-to-a-`BYE` cell, which is the one response
-/// outside the INVITE transaction that carries evidence about the session.
+/// The two states an established call sits in, plus `Trying`, which is also
+/// where a capture that opens on the `BYE` or its `2xx` starts: nothing in it
+/// says the session was not up. Not `Ringing`: an early dialog has no session
+/// to end. The caller may send a `BYE` in it, and the callee then answers the
+/// still-pending INVITE, normally with a `487`
+/// ([RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15),
+/// [section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)),
+/// and that final response decides the call. Not a decided call either: a
+/// `BYE` that crossed a `486` or `302` matches no dialog and draws a `481`.
+/// Used by the `BYE` request cell and the `2xx`-to-a-`BYE` cell.
 fn invite_live(state: &DialogState) -> bool {
     match state {
-        DialogState::Trying
-        | DialogState::Ringing
-        | DialogState::InCall
-        | DialogState::Transferring => true,
-        DialogState::Completed
+        DialogState::Trying | DialogState::InCall | DialogState::Transferring => true,
+        DialogState::Ringing
+        | DialogState::Completed
         | DialogState::Canceled
         | DialogState::Failed
         | DialogState::Redirected
@@ -234,7 +244,15 @@ pub(crate) fn transition(family: Family, arrival: &Arrival<'_>, state: &DialogSt
             cseq_method,
             code,
             granted_expiry,
-        } => response_cell(family, *cseq_method, *code, *granted_expiry, state),
+            after_bye,
+        } => response_cell(
+            family,
+            *cseq_method,
+            *code,
+            *granted_expiry,
+            *after_bye,
+            state,
+        ),
     }
 }
 
@@ -265,8 +283,20 @@ fn request_cell(
                     )
                 }
             }
-            // RFC 3261 §15.1: a BYE terminates the session.
-            SipMethod::Bye => Cell::To(DialogState::Completed),
+            // RFC 3261 §15.1: a BYE terminates the session, where there is
+            // one. In an early dialog there is none, and the pending
+            // INVITE's final response (normally a 487, §15.1.2) decides the
+            // call; after a non-2xx final the BYE matches no dialog.
+            SipMethod::Bye => {
+                if invite_live(state) {
+                    Cell::To(DialogState::Completed)
+                } else {
+                    Cell::Stay(
+                        "a BYE in an early dialog or after the call was decided ends no session \
+                         (RFC 3261 15, 15.1.2)",
+                    )
+                }
+            }
             // RFC 3515 §2: a REFER inside an established call asks for a
             // transfer. Outside one it names no call to move.
             SipMethod::Refer => {
@@ -354,6 +384,7 @@ fn response_cell(
     cseq_method: Option<&SipMethod>,
     code: u16,
     granted_expiry: Option<u32>,
+    after_bye: bool,
     state: &DialogState,
 ) -> Cell {
     let class = response_class(code);
@@ -361,17 +392,21 @@ fn response_cell(
         // The only family carrying more than one kind of transaction, and so
         // the only one that has to ask which transaction answered.
         Family::Invite => match cseq_method {
-            Some(SipMethod::Invite) => invite_response_cell(class, code, state),
+            Some(SipMethod::Invite) => invite_response_cell(class, code, after_bye, state),
             // RFC 3261 §15.1.2: a UAS answers a BYE only after terminating the
             // session, so the 2xx is proof the call ended even when the BYE
             // itself fell outside the capture. Without this a call whose BYE
             // was missed sits in `InCall` and is counted as a channel in use
-            // for as long as the store keeps it.
+            // for as long as the store keeps it. In an early dialog the 2xx
+            // answers a BYE that ended no session (see `invite_live`).
             Some(SipMethod::Bye) if class == ResponseClass::Success => {
                 if invite_live(state) {
                     Cell::To(DialogState::Completed)
                 } else {
-                    Cell::Stay("the call already ended; the answer to its BYE adds nothing")
+                    Cell::Stay(
+                        "the call already ended, or is still undecided in an early dialog; \
+                         the answer to its BYE adds nothing",
+                    )
                 }
             }
             // RFC 3261 §9.1 draws the opposite conclusion for the sibling
@@ -448,7 +483,17 @@ fn response_cell(
 /// decided the call, a later message about the same transaction may not
 /// re-decide it. That property is what makes the live store's answer
 /// independent of the order packets arrive in.
-fn invite_response_cell(class: ResponseClass, code: u16, state: &DialogState) -> Cell {
+///
+/// `after_bye` says the dialog already carried a BYE: a 2xx that crossed the
+/// caller's early BYE answers the call, and the callee, holding the BYE on
+/// that now-confirmed dialog, ends it at once ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)), so the call
+/// is `Completed` rather than `InCall`.
+fn invite_response_cell(
+    class: ResponseClass,
+    code: u16,
+    after_bye: bool,
+    state: &DialogState,
+) -> Cell {
     match class {
         // RFC 3261 §21.1.2 and §21.1.5: only 180 and 183 report alerting or
         // early media. 100, 181, 182 and 199 report progress and decide
@@ -463,10 +508,12 @@ fn invite_response_cell(class: ResponseClass, code: u16, state: &DialogState) ->
         // RFC 3261 §13.3.1: the 2xx establishes the session. §9.1: it also
         // beats a CANCEL that has not yet been answered.
         ResponseClass::Success => {
-            if invite_answerable(state) {
-                Cell::To(DialogState::InCall)
-            } else {
+            if !invite_answerable(state) {
                 Cell::Stay("the call already has an outcome; a later 2xx cannot re-answer it")
+            } else if after_bye {
+                Cell::To(DialogState::Completed)
+            } else {
+                Cell::To(DialogState::InCall)
             }
         }
         // RFC 3261 §15.1.2: the 487 is itself proof the INVITE transaction
@@ -618,6 +665,7 @@ mod tests {
                                 cseq_method: Some(method),
                                 code,
                                 granted_expiry,
+                                after_bye: false,
                             };
                             let cell = transition(family, &arrival, state);
                             visit(family, &arrival, state, &cell);
@@ -629,6 +677,7 @@ mod tests {
                         cseq_method: None,
                         code,
                         granted_expiry: None,
+                        after_bye: false,
                     };
                     let cell = transition(family, &arrival, state);
                     visit(family, &arrival, state, &cell);
@@ -768,6 +817,7 @@ mod tests {
                         cseq_method: Some(method),
                         code,
                         granted_expiry: None,
+                        after_bye: false,
                     };
                     let cell = transition(Family::Invite, &arrival, state);
                     let Cell::To(next) = cell else { continue };
@@ -843,6 +893,7 @@ mod tests {
                             cseq_method: Some(method),
                             code,
                             granted_expiry: None,
+                            after_bye: false,
                         };
                         let cell = transition(family, &arrival, state);
                         let Cell::To(next) = cell else { continue };
@@ -873,6 +924,7 @@ mod tests {
                         cseq_method: Some(&SipMethod::Invite),
                         code,
                         granted_expiry: None,
+                        after_bye: false,
                     },
                     &DialogState::Canceled,
                 ),
@@ -888,6 +940,7 @@ mod tests {
                         cseq_method: Some(&SipMethod::Invite),
                         code: 487,
                         granted_expiry: None,
+                        after_bye: false,
                     },
                     &DialogState::InCall,
                 ),
@@ -964,6 +1017,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Subscribe),
                     code: 200,
                     granted_expiry: Some(0),
+                    after_bye: false,
                 },
                 &DialogState::Active,
             ),
@@ -977,6 +1031,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Subscribe),
                     code: 200,
                     granted_expiry: Some(3600),
+                    after_bye: false,
                 },
                 &DialogState::Pending,
             ),
@@ -1000,6 +1055,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Register),
                     code: 200,
                     granted_expiry: Some(0),
+                    after_bye: false,
                 },
                 &DialogState::Registered,
             ),
@@ -1013,6 +1069,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Register),
                     code: 200,
                     granted_expiry: Some(3600),
+                    after_bye: false,
                 },
                 &DialogState::Trying,
             ),
@@ -1028,6 +1085,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Register),
                     code: 200,
                     granted_expiry: None,
+                    after_bye: false,
                 },
                 &DialogState::Trying,
             ),
@@ -1036,20 +1094,74 @@ mod tests {
         );
     }
 
+    /// A BYE completes a call only where a session may be up. This test used
+    /// to require it from EVERY state, which is the defect the TLA+
+    /// conformance test found (FS-2 in docs/design/formal-sip-dialog.md): a
+    /// BYE in an early dialog, or one that crossed a 486 or 302, labeled a
+    /// call nobody answered `Completed`.
     #[test]
-    fn a_bye_completes_from_every_state() {
+    fn a_bye_completes_only_where_a_session_may_be_up() {
+        // RFC 3261 15, 15.1: a session can be up in these. `Trying` is also
+        // where a capture that opens on the BYE starts.
+        let bye_ends = [
+            DialogState::Trying,
+            DialogState::InCall,
+            DialogState::Transferring,
+        ];
         for state in &STATES {
+            let bye = transition(
+                Family::Invite,
+                &Arrival::Request {
+                    method: &SipMethod::Bye,
+                    subscription_state: None,
+                },
+                state,
+            );
+            if bye_ends.contains(state) {
+                assert_eq!(
+                    bye,
+                    Cell::To(DialogState::Completed),
+                    "a BYE in {state:?} must end the call"
+                );
+            } else {
+                assert!(
+                    matches!(bye, Cell::Stay(_)),
+                    "a BYE in {state:?} ends no session and must change nothing, got {bye:?}"
+                );
+            }
+        }
+    }
+
+    /// A 2xx to the INVITE after a BYE: the BYE crossed it, and the callee
+    /// ends the call the 2xx answered (RFC 3261 15.1.2).
+    #[test]
+    fn a_2xx_after_a_bye_completes_the_call() {
+        let answer = |after_bye: bool, state: &DialogState| {
+            transition(
+                Family::Invite,
+                &Arrival::Response {
+                    cseq_method: Some(&SipMethod::Invite),
+                    code: 200,
+                    granted_expiry: None,
+                    after_bye,
+                },
+                state,
+            )
+        };
+        for state in [
+            DialogState::Trying,
+            DialogState::Ringing,
+            DialogState::Canceled,
+        ] {
             assert_eq!(
-                transition(
-                    Family::Invite,
-                    &Arrival::Request {
-                        method: &SipMethod::Bye,
-                        subscription_state: None,
-                    },
-                    state,
-                ),
+                answer(true, &state),
                 Cell::To(DialogState::Completed),
-                "a BYE in {state:?} must end the call"
+                "a 2xx after a BYE in {state:?} answers a call the BYE ended"
+            );
+            assert_eq!(
+                answer(false, &state),
+                Cell::To(DialogState::InCall),
+                "a 2xx with no BYE before it in {state:?} answers the call"
             );
         }
     }

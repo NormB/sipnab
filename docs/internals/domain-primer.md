@@ -251,6 +251,15 @@ The sibling case runs the other way.
   ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
 - So a call whose `BYE` fell outside the capture still leaves `InCall`.
 
+A `BYE` completes only a call the callee answered.
+
+- The caller may send a `BYE` while the call is still ringing
+  ([RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15)).
+  - No session exists yet, so the call stays `Ringing`.
+  - The callee answers the pending INVITE, normally with a 487, and that decides it: `Canceled`.
+  - If the callee's 2xx crossed the `BYE`, the callee answered and the `BYE` then ended the call: `Completed`.
+- A `BYE` after a 486 or a 302 matches no dialog and draws a 481; the call stays `Failed` or `Redirected`.
+
 ```mermaid
 sequenceDiagram
     autonumber
