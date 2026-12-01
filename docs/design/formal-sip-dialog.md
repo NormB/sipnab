@@ -36,6 +36,14 @@ documents as intended (FS-4); there is no label for an INVITE nobody answers
 (FS-5); and the linter reports nothing for 47,740 of the 59,480 sequences the
 RFC forbids (FS-6).
 
+**What was fixed.** FS-1, FS-2 and FS-3, and the one wrong end result of
+FS-4 (a 486 or 302 that crossed the CANCEL left the call `Canceled`), each
+in a commit of its own on this branch, test first. The conformance test's
+`KNOWN` list now holds 11 groups, each with the reason it remains: FS-4's
+immediate label (2 groups, documented design; see the proposal in
+[FS-4](#fs-4-a-cancel-before-the-final-labels-the-call-canceled-at-once-documented-design-one-wrong-end)),
+FS-5 (1) and FS-6 (8), the last two filed as backlog items.
+
 ## 2. The model
 
 ### 2.1 What is modeled
@@ -317,13 +325,39 @@ this path; the routing is worth a look on its own.
 
 ### FS-4. A CANCEL before the final labels the call Canceled at once (documented design, one wrong end)
 
-`INV 180 CAN 200C 302I ACKF`: after `CAN` the RFC label is `Ringing` (the
+**The wrong end is fixed** by the commit "fix(sip): a 486 or 302 that
+crossed a CANCEL decides the call": the failure and redirect arms accept
+`Canceled` as the 2xx and 487 arms already did. The test
+`fs4_a_final_that_crossed_the_cancel_decides_the_call` holds it.
+
+**The immediate label remains, and this page proposes changing it; the
+owner decides.** sipnab labels a call `Canceled` the moment it sees a
+CANCEL, before any final response. When a 2xx, 486 or 302 crossed the
+CANCEL, the label then moves once more, from the final state `Canceled` to
+`InCall`, `Failed` or `Redirected`. Property P1 says a final label is never
+replaced, and the live views that act on a final state (`is_final`) see the
+call end and then come back. Two ways to satisfy P1, either a change to a
+public state:
+
+1. A new, non-final state, for example `Canceling`, from the CANCEL until
+   the final response or 64*T1 (RFC 3261 9.1), when it becomes `Canceled`.
+   This keeps the immediate signal and makes the later move legal.
+2. Leave the label at `Ringing`/`Trying` until the final response, and
+   label `Canceled` from the 487, or from a CANCEL with no final response
+   64*T1 later. This drops the immediate signal that
+   [`docs/internals/domain-primer.md`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md) describes.
+
+Either one changes what filters, the REST API, metrics and vCon export see,
+so it is not part of these fixes.
+
+As found: `INV 180 CAN 200C 302I ACKF`: after `CAN` the RFC label is `Ringing` (the
 CANCEL asks; the final decides, 9.1, 9.2) and sipnab says `Canceled`. When
 the 487 follows, both end `Canceled`. When a 2xx crossed the CANCEL, sipnab
 moves from the final state `Canceled` to `InCall`, which P1 forbids. When a
 486 or a 302 crossed it, as in this sequence, sipnab stays `Canceled` to the
 end, because those arms move only an undecided call
-([`dialog_state_machine.rs:555-568`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L555-L568)<!-- "ResponseClass::Redirect => {" -->),
+([`dialog_state_machine.rs:471-484`](https://github.com/NormB/sipnab/blob/b2b5b15e7d65785f5cb34089d17e885dd10bc6f6/src/sip/dialog_state_machine.rs#L471-L484)<!-- "ResponseClass::Redirect => {" -->,
+pinned to the commit the conformance run read),
 while the RFC outcome is `Failed` or `Redirected`: the INVITE's one final
 response was seen, and it was not a 487. That end result is wrong even by
 sipnab's own rationale. The first half, `Canceled` before any final, sipnab
@@ -372,14 +406,14 @@ compared byte for byte with the saved copy.
 | Promise | Where it is made | Where the code keeps it | Model verdict |
 |---|---|---|---|
 | The INVITE machine reaches `Ringing`, `InCall`, `Transferring`, `Completed`, `Canceled`, `Redirected`, `Failed` | [`sip-methods.md:49`](https://github.com/NormB/sipnab/blob/main/docs/sip-methods.md#L49)<!-- "`Ringing`, `InCall`, `Transferring`, `Completed`" --> | `dialog_state_machine.rs:249-291`, `:438-493` | the six this model covers are all reached (`Transferring` needs REFER, not modeled) |
-| `Completed`: "BYE completed; dialog terminated normally" | `dialog.rs:31` | `dialog_state_machine.rs:256`, `:357` | broken for a BYE that ends no session: FS-2 |
-| `Canceled`: "a CANCEL was seen, a 487 came back, or both. Either alone is enough" | `dialog.rs:33-36`; [`domain-primer.md:225-229`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L225-L229)<!-- "- A CANCEL request moves the dialog to" --> | `dialog_state_machine.rs:254`, `:461-467` | holds as written; it is also applied after a final, against RFC 9.2: FS-1, FS-4 |
-| "a `2xx` beats a `CANCEL`" | `dialog_state_machine.rs:202-205`; `dialog.rs:119-121` | `invite_answerable`, `:206` | holds when the 2xx comes after the CANCEL; fails when it comes before: FS-1 |
-| "once a final response has decided the call, a later message about the same transaction may not re-decide it. That property is what makes the live store's answer independent of the order packets arrive in." | `dialog_state_machine.rs:433-437` | the guards in `invite_response_cell` | holds for responses; the CANCEL and BYE request arms re-decide: FS-1, FS-2 |
+| `Completed`: "BYE completed; dialog terminated normally" | `dialog.rs:31` | `dialog_state_machine.rs:256`, `:357` | was broken for a BYE that ends no session (FS-2); holds after the FS-2 fix |
+| `Canceled`: "a CANCEL was seen, a 487 came back, or both. Either alone is enough" | `dialog.rs:33-36`; [`domain-primer.md:225-229`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L225-L229)<!-- "- A CANCEL request moves the dialog to" --> | `dialog_state_machine.rs:254`, `:461-467` | holds as written; was also applied after a final, against RFC 9.2 (FS-1, fixed); the immediate label conflicts with P1 (FS-4, proposal) |
+| "a `2xx` beats a `CANCEL`" | `dialog_state_machine.rs:202-205`; `dialog.rs:119-121` | `invite_answerable`, `:206` | held only when the 2xx came after the CANCEL (FS-1); holds in either order after the fix |
+| "once a final response has decided the call, a later message about the same transaction may not re-decide it. That property is what makes the live store's answer independent of the order packets arrive in." | `dialog_state_machine.rs:433-437` | the guards in `invite_response_cell` | held for responses only; the CANCEL and BYE request arms re-decided (FS-1, FS-2); holds after the fixes, except the FS-4 immediate label |
 | "sipnab records the ACK but makes **no state transition**" | [`domain-primer.md:136`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L136)<!-- "- sipnab records the ACK but makes" --> | `dialog_state_machine.rs:276` | holds on every trace, the ACK for a 2xx included (P4) |
-| A `2xx` to a `BYE` ends the call even when the BYE was missed | [`domain-primer.md:250-252`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L250-L252)<!-- "- A `2xx` answering a `BYE` *is* evidence" --> | `dialog_state_machine.rs:357-363` | consistent; the model never loses a BYE the tap must see, so this path is not exercised |
+| A `2xx` to a `BYE` ends the call even when the BYE was missed | [`domain-primer.md:253-255`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L253-L255)<!-- "- A `2xx` answering a `BYE` *is* evidence" --> | `dialog_state_machine.rs:357-363` | consistent; the model never loses a BYE the tap must see, so this path is not exercised |
 | A retransmission "changes nothing else but the two times" | `dialog_store.rs:3461-3463` | `dialog_store.rs:3512-3537` (`seen_cseq_key`, `dialog.rs:347`) | holds on every trace (P3) |
-| Arrival order does not change the outcome "for answered, canceled and failed calls alike" | [`tests/arrival_order_parity_test.rs:57`](https://github.com/NormB/sipnab/blob/main/tests/arrival_order_parity_test.rs#L57)<!-- "//! responses — for answered, canceled and failed calls alike." --> | the guards above | holds for the permutations that file tests; fails for a CANCEL or BYE that crosses a final: FS-1, FS-2 |
+| Arrival order does not change the outcome "for answered, canceled and failed calls alike" | [`tests/arrival_order_parity_test.rs:57`](https://github.com/NormB/sipnab/blob/main/tests/arrival_order_parity_test.rs#L57)<!-- "//! responses — for answered, canceled and failed calls alike." --> | the guards above | holds for the permutations that file tests; failed for a CANCEL or BYE that crossed a final (FS-1, FS-2), holds after the fixes |
 | The linter checks "does this traffic obey the specification" | [`src/sip/lint/mod.rs:20-23`](https://github.com/NormB/sipnab/blob/main/src/sip/lint/mod.rs#L20-L23)<!-- "//! # Conformance is not outcome" --> | the rules in [`src/sip/lint/dialog.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/lint/dialog.rs) | no rule covers message order: FS-6 |
 
 ## 6. What the model does not catch

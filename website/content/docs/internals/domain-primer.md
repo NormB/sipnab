@@ -244,6 +244,9 @@ by CSeq method.
   - One that arrives after the 2xx, 486 or 302 changes nothing
     ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
   - It crossed that response on the wire; the callee answers it with a 481 or a 200.
+- A final response that crossed the CANCEL decides the call.
+  - A 2xx makes it `InCall`; a 486 makes it `Failed`; a 302 makes it `Redirected`.
+  - So `Canceled` set by a CANCEL alone can still change, once.
 
 The transaction is a coordinate of the table, not a filter the code applies afterwards.
 This exchange shows why.

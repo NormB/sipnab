@@ -14,7 +14,8 @@ entry that carries them.
 
 - **A CANCEL or BYE that crosses a call's final response no longer mislabels the call.**
   - Was: a late CANCEL showed an answered, failed or redirected call as `Canceled`; an early BYE showed an unanswered call as `Completed`.
-  - Effect: once the call has its final response a later CANCEL changes nothing, and a BYE completes only an answered call.
+  - Effect: the call's final response decides it, even when a CANCEL crossed it, and a BYE completes only an answered call.
+  - Limit: a CANCEL seen before any final response still shows `Canceled` until that response arrives.
   - Docs: [Dialog state machines](docs/sip-methods.md#dialog-state-machines)
 
 ## [0.5.278] - 2026-11-30

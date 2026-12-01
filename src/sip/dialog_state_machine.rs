@@ -221,7 +221,9 @@ fn invite_live(state: &DialogState) -> bool {
 /// [`invite_undecided`] plus `Canceled`: a `2xx` beats a `CANCEL` because
 /// once the UAS has sent a final `2xx` the `CANCEL` has no effect
 /// ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1), [RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15)), and a `487` re-confirms a cancellation the `CANCEL` already
-/// recorded.
+/// recorded. A `486` or a `302` that crossed the `CANCEL` decides the call
+/// the same way: a `CANCEL` only asks, and the INVITE's one final response
+/// is its outcome ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
 fn invite_answerable(state: &DialogState) -> bool {
     match state {
         DialogState::Trying | DialogState::Ringing | DialogState::Canceled => true,
@@ -551,16 +553,17 @@ fn invite_response_cell(
         }
         // RFC 3261 §21.3: a redirect ends this dialog and sends the caller to
         // the Contact it names, which is a new dialog with a new Call-ID.
-        // Neither a failure nor an answer.
+        // Neither a failure nor an answer. Like a 2xx, it re-decides a call
+        // only a CANCEL had labeled: the CANCEL crossed it (§9.2).
         ResponseClass::Redirect => {
-            if invite_undecided(state) {
+            if invite_answerable(state) {
                 Cell::To(DialogState::Redirected)
             } else {
                 Cell::Stay("a redirect after the call was decided routes nothing")
             }
         }
         ResponseClass::Declined | ResponseClass::Failure => {
-            if invite_undecided(state) {
+            if invite_answerable(state) {
                 Cell::To(DialogState::Failed)
             } else {
                 Cell::Stay("the call already has an outcome; a later failure cannot take it back")
@@ -1217,6 +1220,37 @@ mod tests {
                         "a {code} to a re-INVITE in {state:?} must change nothing, got {got:?}"
                     );
                 }
+            }
+        }
+    }
+
+    /// A 486 or a 302 that crossed a CANCEL is the call's outcome: the
+    /// CANCEL only asked (RFC 3261 9.1, 9.2). This was the wrong end result
+    /// of FS-4 in docs/design/formal-sip-dialog.md: the call stayed
+    /// `Canceled`.
+    #[test]
+    fn a_failure_or_redirect_that_crossed_a_cancel_decides_the_call() {
+        for (code, outcome) in [(486, DialogState::Failed), (302, DialogState::Redirected)] {
+            for state in [
+                DialogState::Trying,
+                DialogState::Ringing,
+                DialogState::Canceled,
+            ] {
+                assert_eq!(
+                    transition(
+                        Family::Invite,
+                        &Arrival::Response {
+                            cseq_method: Some(&SipMethod::Invite),
+                            code,
+                            granted_expiry: None,
+                            after_bye: false,
+                            reinvite: false,
+                        },
+                        &state,
+                    ),
+                    Cell::To(outcome.clone()),
+                    "a {code} in {state:?} is the call's outcome"
+                );
             }
         }
     }

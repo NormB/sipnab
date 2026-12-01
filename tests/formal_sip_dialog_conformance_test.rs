@@ -495,10 +495,6 @@ fn disagreements(
 /// section 4 of `docs/design/formal-sip-dialog.md`. Fixed findings leave
 /// this list; the `fs*` tests below hold them.
 const KNOWN: &[(&str, &str, &str, &str, &str)] = &[
-    // FS-4, end results: a 486 or 302 that crossed the CANCEL leaves the
-    // call Canceled. Fixed in a later commit.
-    ("end", "Failed", "Canceled", "-", "FS-4"),
-    ("end", "Redirected", "Canceled", "-", "FS-4"),
     // FS-4: a CANCEL before the final labels the call Canceled at once, where
     // the RFC says the final response decides (9.1, 9.2). Remains because
     // sipnab documents it on purpose, for captures that miss the 487
@@ -903,6 +899,38 @@ fn fs3_a_reinvite_response_does_not_answer_the_call() -> Result<(), TestError> {
             // Kept: a capture that opens on a re-INVITE has seen an
             // established call.
             ("RINV 200R RACK2", "Trying InCall InCall"),
+        ],
+    )
+}
+
+#[test]
+fn fs4_a_final_that_crossed_the_cancel_decides_the_call() -> Result<(), TestError> {
+    check_cases(
+        "FS-4: RFC 3261 9.1 and 9.2, a CANCEL only asks; when the callee's 486 or 302 crossed \
+         it, that final response is the call's outcome",
+        &[
+            (
+                "INV 180 CAN 486I ACKF 200C",
+                "Trying Ringing Canceled Failed Failed Failed",
+            ),
+            (
+                "INV 180 CAN 200C 486I ACKF",
+                "Trying Ringing Canceled Canceled Failed Failed",
+            ),
+            (
+                "INV 100 CAN 302I ACKF 200C",
+                "Trying Trying Canceled Redirected Redirected Redirected",
+            ),
+            // Kept: the 487 confirms the CANCEL, and a 2xx that crossed it
+            // answers the call (9.2, 15).
+            (
+                "INV 180 CAN 487I 200C ACKF",
+                "Trying Ringing Canceled Canceled Canceled Canceled",
+            ),
+            (
+                "INV 180 CAN 200I ACK2 481C BYE 200B",
+                "Trying Ringing Canceled InCall InCall InCall Completed Completed",
+            ),
         ],
     )
 }

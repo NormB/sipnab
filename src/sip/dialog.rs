@@ -35,7 +35,8 @@ pub enum DialogState {
     /// The INVITE transaction was terminated: a CANCEL was seen, a 487 came
     /// back, or both. Either alone is enough — the CANCEL can take a different
     /// path from the response, and a capture can begin mid-dialog. A CANCEL
-    /// counts only before the INVITE's final response ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
+    /// counts only before the INVITE's final response ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2));
+    /// a 2xx, 486 or 302 that crossed it decides the call instead.
     Canceled,
     /// Final error response received (4xx, 5xx, or 6xx).
     Failed,
@@ -120,7 +121,8 @@ impl DialogState {
     /// classified here.
     ///
     /// Final is not the same as frozen: a `Canceled` call can still be
-    /// answered by a `2xx` that raced the `CANCEL`. Callers that act on a
+    /// answered by a `2xx` that raced the `CANCEL`, or decided by a `486` or
+    /// `302` that did. Callers that act on a
     /// final state watch `updated_at` for exactly that reason.
     #[must_use]
     pub const fn is_final(&self) -> bool {
