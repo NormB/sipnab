@@ -774,12 +774,23 @@ Every such download now goes through one rule:
   That action downloads lychee from a release with one `curl` and no checksum, and on 2026-11-08 that download failed the Docs job.
   It also fails a step that uses `taiki-e/install-action` or `sigstore/cosign-installer`, which fetched their tools from GitHub releases
   in one live attempt (RELEASE-FAST D).
+  It also fails a step that uses `aquasecurity/setup-trivy`, `actions/setup-go` or `actions/setup-node` (CI-TRIVY-BINARY-LOOKUP-NETWORK).
+  Each one looks up the release at job time whenever its cache misses, then installs bytes that no pin in this repository names.
+  On 2026-11-27 setup-trivy's lookup of `github.com/aquasecurity/trivy/releases/v0.70.0` answered HTTP 504, and main's Docker scan failed twice.
 - [`.github/actions/pinned-tool`](../../.github/actions/pinned-tool/action.yml) installs those tools instead:
-  cargo-audit, cargo-deny, cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx and cosign.
+  cargo-audit, cargo-deny, cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx, cosign, `trivy`, `go` and `node`.
   - It holds one table, a version and a sha256 per platform for each tool, and fetches through `pinned-download`.
+  - `trivy`, `go` and `node` come from fixed URLs: the `aquasecurity/trivy` release asset, `go.dev/dl` and `nodejs.org/dist`.
+    The action unpacks Go and Node.js whole and puts their `bin` directory on `PATH`; Go runs with `GOTOOLCHAIN=local`.
   - `every_pinned_tool_is_fetched_by_the_one_rule` fails a job that runs one of these tools without it.
+  - [`tests/ci_local_fetch_gate_test.rs`](../../tests/ci_local_fetch_gate_test.rs) fails three things:
+    an `aquasecurity/trivy-action` step without `skip-setup-trivy: true`, a scan with no `pinned-tool` step for `trivy` before it in the same job,
+    and a step that looks up a third-party release at job time.
+  - [`scripts/tests/test_pinned_tool_action.py`](../../scripts/tests/test_pinned_tool_action.py) runs the action's own scripts against fake archives.
   - To bump one, change its `_VERSION` and every `_SHA256_` value together, taking each hash from the release's
     checksum file or the asset's `digest` in `gh api repos/<owner>/<repo>/releases/tags/<tag>`.
+    For Go, compare `https://go.dev/dl/?mode=json&include=all` with the `.sha256` file beside the archive on `dl.google.com`.
+    For Node.js, use the release's `SHASUMS256.txt`.
 - [`scripts/tests/test_fetch_pinned.py`](../../scripts/tests/test_fetch_pinned.py) drives the script against a local HTTP server.
 
 To bump a tool:

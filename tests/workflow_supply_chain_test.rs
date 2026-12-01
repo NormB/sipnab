@@ -255,10 +255,24 @@ fn no_workflow_installs_a_release_artifact_without_checking_its_bytes() -> Resul
 /// 504 failed the job. RELEASE-FAST D moved each tool to a pinned, cached,
 /// sha256-checked download; `every_pinned_tool_is_fetched_by_the_one_rule`
 /// holds each one there.
+///
+/// aquasecurity/setup-trivy (called by trivy-action unless
+/// `skip-setup-trivy: true`), actions/setup-go and actions/setup-node
+/// (CI-TRIVY-BINARY-LOOKUP-NETWORK) each look up the release at job time
+/// whenever their cache misses, then install bytes no pin in this repository
+/// names. On main 6f717a557 (2026-11-27) setup-trivy's lookup answered 504 and
+/// the Docker scan failed twice; the same CI run's setup-go and setup-node
+/// missed the runner's tool cache, looked up a manifest and downloaded Go and
+/// Node.js from the actions/go-versions and actions/node-versions releases.
+/// `no_job_installs_trivy_through_a_release_lookup` in
+/// tests/ci_local_fetch_gate_test.rs holds trivy-action's half.
 const ACTIONS_THAT_FETCH_THEIR_OWN_TOOL: &[&str] = &[
     "lycheeverse/lychee-action",
     "taiki-e/install-action",
     "sigstore/cosign-installer",
+    "aquasecurity/setup-trivy",
+    "actions/setup-go",
+    "actions/setup-node",
 ];
 
 /// No workflow uses an action listed in `ACTIONS_THAT_FETCH_THEIR_OWN_TOOL`.
@@ -1214,6 +1228,11 @@ const PINNED_TOOLS: &[(&str, &str)] = &[
     ("sarif-fmt", "sarif-fmt"),
     ("cargo-cyclonedx", "cargo cyclonedx"),
     ("cosign", "cosign "),
+    // CI-TRIVY-BINARY-LOOKUP-NETWORK. trivy-action runs `trivy` from PATH,
+    // so the action's own name is how a job runs it.
+    ("trivy", "aquasecurity/trivy-action"),
+    ("go", "gofmt "),
+    ("node", "node --check"),
 ];
 
 const PINNED_TOOL_ACTION: &str = ".github/actions/pinned-tool/action.yml";
@@ -1362,6 +1381,26 @@ fn the_pinned_tool_action_pins_every_tool_through_pinned_download() -> Result<()
             "{PINNED_TOOL_ACTION} downloads with `{fetcher}` itself; only {PINNED_DOWNLOAD} may"
         );
     }
+    Ok(())
+}
+
+/// The pinned Go never downloads a toolchain of its own.
+///
+/// actions/setup-go exported `GOTOOLCHAIN=local` to every later step (main CI
+/// run 46047562227, job 140670523772, "Check the Go, JavaScript and
+/// TypeScript clients": `GOTOOLCHAIN: local`). Without it, a `go` or
+/// `toolchain` line in a go.mod newer than the pin makes `go` fetch that
+/// toolchain from proxy.golang.org at job time: the release lookup the pin
+/// exists to remove, with bytes no pin names.
+#[test]
+fn the_pinned_go_runs_only_its_own_toolchain() -> Result<(), TestError> {
+    let action = std::fs::read_to_string(repo().join(PINNED_TOOL_ACTION))
+        .map_err(|e| format!("read {PINNED_TOOL_ACTION}: {e}"))?;
+    assert!(
+        action.lines().any(|l| !l.trim_start().starts_with('#')
+            && l.contains("echo \"GOTOOLCHAIN=local\" >> \"$GITHUB_ENV\"")),
+        "{PINNED_TOOL_ACTION} must export GOTOOLCHAIN=local when it installs go, as setup-go did"
+    );
     Ok(())
 }
 
