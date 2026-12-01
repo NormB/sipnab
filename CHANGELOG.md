@@ -10,6 +10,25 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
+  - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
+  - Effect: A record whose length does not fit the ring stops the read there, and sipnab no longer reads outside the ring.
+- **A saved file reports an error when its directory cannot be synced to disk.**
+  - Was: Several writes reported success without syncing the file's directory, so a crash could still lose the new file.
+  - Effect: The error says the new contents are in place but may not survive a crash.
+  - Effect: This covers config, names, notes and TUI saves, `--strip-secrets`, `--redact-map`, `--notes` copies and `--vcon-fetch`.
+  - Effect: The fleet member's spool and the fleet center's store files are synced the same way.
+- **A refused HTTP request no longer breaks the client's next request on that connection.**
+  - Was: An answer sent before the body was read (`401`, `403`, `405`, `413`, `503`) left the connection open, then reset it, so the next request failed.
+  - Effect: Such an answer carries `Connection: close`, and sipnab reads the rest of the body before a clean close, with `close_notify` over TLS.
+  - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
+  - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
+  - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
+
+## [0.5.280] - 2026-12-01
+
 ### Changed
 
 - **The TFPS guide builds `68628398`, which blocks password guessers on the SIP server's machine.**
@@ -19,13 +38,6 @@ entry that carries them.
   - Docs: [Install TFPS](docs/tfps.md#install-tfps)
 
 ### Fixed
-
-- **A refused HTTP request no longer breaks the client's next request on that connection.**
-  - Was: An answer sent before the body was read (`401`, `403`, `405`, `413`, `503`) left the connection open, then reset it, so the next request failed.
-  - Effect: Such an answer carries `Connection: close`, and sipnab reads the rest of the body before a clean close, with `close_notify` over TLS.
-  - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
-  - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
-  - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
 
 - **Save as WAV from the RTP Streams view saves only the selected stream.**
   - Was: The TUI saved the whole call as a stereo file of its first two streams, whichever stream was selected (#969).
