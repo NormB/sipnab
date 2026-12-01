@@ -10,6 +10,14 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Changed
+
+- **The TFPS guide builds `68628398`, which blocks password guessers on the SIP server's machine.**
+  - Effect: TFPS v0.3.1 never sees the answers a SIP server on the same machine sends, so its failed-password rule never fires there.
+  - Effect: The guide says TFPS's installer trusts `10/8` in `ignoreip`, and how to change that.
+  - Limit: The guide's steps last ran at `984577dc`; they were not run again at `68628398`.
+  - Docs: [Install TFPS](docs/tfps.md#install-tfps)
+
 ### Fixed
 
 - **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
@@ -20,6 +28,17 @@ entry that carries them.
   - Effect: The error says the new contents are in place but may not survive a crash.
   - Effect: This covers config, names, notes and TUI saves, `--strip-secrets`, `--redact-map`, `--notes` copies and `--vcon-fetch`.
   - Effect: The fleet member's spool and the fleet center's store files are synced the same way.
+
+## [0.5.279] - 2026-12-01
+
+### Security
+
+- **The TypeScript client's lockfile advanced past the `cross-spawn` advisory GHSA-ghv9-86vm-4v8m.**
+  - Was: `cross-spawn` 7.0.6 allows command injection on Windows when it spawns a batch file (CVE-2026-137199).
+  - Effect: `clients/typescript/package-lock.json` resolves `cross-spawn` 7.1.2.
+  - Do: run `npm ci` again in `clients/typescript` if you installed the example client.
+  - Limit: no sipnab binary or package contains it; only the TypeScript example client installs it.
+  - Docs: [`docs/mcp-deploy.md`](docs/mcp-deploy.md).
 
 ## [0.5.278] - 2026-11-30
 
