@@ -10,6 +10,14 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Changed
+
+- **The TFPS guide builds `68628398`, which blocks password guessers on the SIP server's machine.**
+  - Effect: TFPS v0.3.1 never sees the answers a SIP server on the same machine sends, so its failed-password rule never fires there.
+  - Effect: The guide says TFPS's installer trusts `10/8` in `ignoreip`, and how to change that.
+  - Limit: The guide's steps last ran at `984577dc`; they were not run again at `68628398`.
+  - Docs: [Install TFPS](docs/tfps.md#install-tfps)
+
 ### Fixed
 
 - **Save as WAV from the RTP Streams view saves only the selected stream.**
