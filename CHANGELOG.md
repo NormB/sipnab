@@ -18,6 +18,14 @@ entry that carries them.
   - Limit: The guide's steps last ran at `984577dc`; they were not run again at `68628398`.
   - Docs: [Install TFPS](docs/tfps.md#install-tfps)
 
+### Fixed
+
+- **Save as WAV from the RTP Streams view saves only the selected stream.**
+  - Was: The TUI saved the whole call as a stereo file of its first two streams, whichever stream was selected (#969).
+  - Effect: The RTP Streams list and Stream Detail save the highlighted stream alone, as a mono file, in calls with any number of streams.
+  - Do: Save from the call list or the call flow to get the whole call in one file.
+  - Docs: [Export a WAV from the TUI](docs/examples.md#export-a-wav-from-the-tui)
+
 ## [0.5.279] - 2026-12-01
 
 ### Security
