@@ -44,7 +44,7 @@
 //!
 //! Totality is the compiler's job, not a test's. The family and class matches
 //! below carry no wildcard arm, and the state predicates
-//! ([`invite_undecided`], [`invite_answerable`]) enumerate every
+//! ([`invite_undecided`], [`invite_live`]) enumerate every
 //! [`DialogState`]. Adding a variant to any of the three enums is a compile
 //! error at each cell it affects, which is stronger and cheaper than any sweep.
 
@@ -216,30 +216,6 @@ fn invite_live(state: &DialogState) -> bool {
     }
 }
 
-/// May a final response to the INVITE still decide this call?
-///
-/// [`invite_undecided`] plus `Canceled`: a `2xx` beats a `CANCEL` because
-/// once the UAS has sent a final `2xx` the `CANCEL` has no effect
-/// ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1), [RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15)), and a `487` re-confirms a cancellation the `CANCEL` already
-/// recorded. A `486` or a `302` that crossed the `CANCEL` decides the call
-/// the same way: a `CANCEL` only asks, and the INVITE's one final response
-/// is its outcome ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
-fn invite_answerable(state: &DialogState) -> bool {
-    match state {
-        DialogState::Trying | DialogState::Ringing | DialogState::Canceled => true,
-        DialogState::InCall
-        | DialogState::Completed
-        | DialogState::Failed
-        | DialogState::Redirected
-        | DialogState::Registered
-        | DialogState::Expired
-        | DialogState::Pending
-        | DialogState::Active
-        | DialogState::Terminated
-        | DialogState::Transferring => false,
-    }
-}
-
 /// The transition `arrival` causes in a `family` dialog currently in `state`.
 ///
 /// Pure: it reads nothing but its arguments and writes nothing.
@@ -291,23 +267,21 @@ fn request_cell(
     match family {
         Family::Invite => match method {
             // RFC 3261 §9.1: a CANCEL asks the UAS to stop the pending
-            // INVITE. While the INVITE is undecided the CANCEL is proof it
-            // was asked, and a 2xx that crossed it re-establishes the call
-            // through the response half of the table. Once the INVITE has
-            // its final response, §9.2: the CANCEL "has no effect on the
-            // processing of the original request, no effect on any session
-            // state". It reaches the capture after that response whenever it
-            // crossed it on the wire, so this is ordinary traffic, not a
-            // malformed capture.
-            SipMethod::Cancel => {
-                if invite_undecided(state) {
-                    Cell::To(DialogState::Canceled)
-                } else {
-                    Cell::Stay(
-                        "a CANCEL after the INVITE's final response has no effect (RFC 3261 9.2)",
-                    )
-                }
-            }
+            // INVITE; it decides nothing by itself. The INVITE's final
+            // response does: normally a 487 (§9.2), or a 2xx, 486 or 302
+            // that crossed the CANCEL. After the final response the CANCEL
+            // "has no effect on the processing of the original request, no
+            // effect on any session state" (§9.2). When no final response
+            // comes within 64*T1, §9.1 has the caller consider the INVITE
+            // canceled: `SipDialog::state_at` and `update_state` apply that
+            // timeout on the capture clock from the first CANCEL seen, which
+            // this table, holding no clock, cannot. (Until FS-4 option B the
+            // CANCEL labeled the call `Canceled` at once, and a crossing
+            // final then replaced that final state.)
+            SipMethod::Cancel => Cell::Stay(
+                "a CANCEL asks; the INVITE's final response decides the call, or 64*T1 with \
+                 none (RFC 3261 9.1, 9.2)",
+            ),
             // RFC 3261 §15.1: a BYE terminates the session, where there is
             // one. In an early dialog there is none, and the pending
             // INVITE's final response (normally a 487, §15.1.2) decides the
@@ -531,10 +505,11 @@ fn invite_response_cell(
                 Cell::Stay("a provisional response reports progress and decides no outcome")
             }
         }
-        // RFC 3261 §13.3.1: the 2xx establishes the session. §9.1: it also
-        // beats a CANCEL that has not yet been answered.
+        // RFC 3261 §13.3.1: the 2xx establishes the session. A CANCEL that
+        // crossed it changed nothing (§9.2): the call is still undecided
+        // here, and this 2xx decides it.
         ResponseClass::Success => {
-            if !invite_answerable(state) {
+            if !invite_undecided(state) {
                 Cell::Stay("the call already has an outcome; a later 2xx cannot re-answer it")
             } else if after_bye {
                 Cell::To(DialogState::Completed)
@@ -542,28 +517,30 @@ fn invite_response_cell(
                 Cell::To(DialogState::InCall)
             }
         }
-        // RFC 3261 §15.1.2: the 487 is itself proof the INVITE transaction
-        // ended, so having captured the CANCEL is not a precondition.
+        // RFC 3261 §9.2, §15.1.2: the 487 is what says the CANCEL took
+        // effect, so it is the message that makes a call `Canceled`; having
+        // captured the CANCEL is not a precondition. Every final arm moves
+        // only an undecided call: a final state is never replaced.
         ResponseClass::Canceled => {
-            if invite_answerable(state) {
+            if invite_undecided(state) {
                 Cell::To(DialogState::Canceled)
             } else {
-                Cell::Stay("once a 2xx established the call a late 487 must not un-answer it")
+                Cell::Stay("once the call has an outcome a late 487 must not replace it")
             }
         }
         // RFC 3261 §21.3: a redirect ends this dialog and sends the caller to
         // the Contact it names, which is a new dialog with a new Call-ID.
-        // Neither a failure nor an answer. Like a 2xx, it re-decides a call
-        // only a CANCEL had labeled: the CANCEL crossed it (§9.2).
+        // Neither a failure nor an answer. A CANCEL it crossed changed
+        // nothing (§9.2), so it decides the call like any other final.
         ResponseClass::Redirect => {
-            if invite_answerable(state) {
+            if invite_undecided(state) {
                 Cell::To(DialogState::Redirected)
             } else {
                 Cell::Stay("a redirect after the call was decided routes nothing")
             }
         }
         ResponseClass::Declined | ResponseClass::Failure => {
-            if invite_answerable(state) {
+            if invite_undecided(state) {
                 Cell::To(DialogState::Failed)
             } else {
                 Cell::Stay("the call already has an outcome; a later failure cannot take it back")
@@ -612,7 +589,7 @@ mod tests {
 
     /// Every [`DialogState`] variant. Kept as a list because the sweeps below
     /// have to *enumerate* states, which a `match` cannot do; the exhaustive
-    /// matches in [`invite_undecided`] and [`invite_answerable`] are what stop
+    /// matches in [`invite_undecided`] and [`invite_live`] are what stop
     /// a new variant going unnoticed, and `every_dialog_state_is_swept` holds
     /// this list to them.
     const STATES: [DialogState; 13] = [
@@ -960,27 +937,31 @@ mod tests {
 
     /// The 2xx-versus-CANCEL race resolves the way [RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1) says.
     ///
-    /// A `2xx` to the INVITE from `Canceled` reaches `InCall` — the callee
-    /// picked up before the cancellation landed — and no `487` may then move
-    /// the answered call.
+    /// A CANCEL leaves the call `Trying` or `Ringing`, so a `2xx` to the
+    /// INVITE that crossed it reaches `InCall`: the callee picked up before
+    /// the cancellation landed. No `487` may then move the answered call.
+    /// (This test used to start the 2xx from `Canceled`, the label a CANCEL
+    /// set at once until FS-4 option B.)
     #[test]
     fn a_2xx_beats_a_cancel_and_a_487_cannot_undo_it() {
-        for code in [200u16, 202, 204] {
-            assert_eq!(
-                transition(
-                    Family::Invite,
-                    &Arrival::Response {
-                        cseq_method: Some(&SipMethod::Invite),
-                        code,
-                        granted_expiry: None,
-                        reinvite: false,
-                        after_bye: false,
-                    },
-                    &DialogState::Canceled,
-                ),
-                Cell::To(DialogState::InCall),
-                "a {code} to the INVITE must win the race with a CANCEL"
-            );
+        for state in [DialogState::Trying, DialogState::Ringing] {
+            for code in [200u16, 202, 204] {
+                assert_eq!(
+                    transition(
+                        Family::Invite,
+                        &Arrival::Response {
+                            cseq_method: Some(&SipMethod::Invite),
+                            code,
+                            granted_expiry: None,
+                            reinvite: false,
+                            after_bye: false,
+                        },
+                        &state,
+                    ),
+                    Cell::To(DialogState::InCall),
+                    "a {code} to the INVITE in {state:?} must win the race with a CANCEL"
+                );
+            }
         }
         assert!(
             matches!(
@@ -1224,30 +1205,30 @@ mod tests {
         }
     }
 
+    /// The INVITE's final response, for one `state`, with no BYE before it.
+    fn final_to_invite(code: u16, after_bye: bool, state: &DialogState) -> Cell {
+        transition(
+            Family::Invite,
+            &Arrival::Response {
+                cseq_method: Some(&SipMethod::Invite),
+                code,
+                granted_expiry: None,
+                after_bye,
+                reinvite: false,
+            },
+            state,
+        )
+    }
+
     /// A 486 or a 302 that crossed a CANCEL is the call's outcome: the
-    /// CANCEL only asked (RFC 3261 9.1, 9.2). This was the wrong end result
-    /// of FS-4 in docs/design/formal-sip-dialog.md: the call stayed
-    /// `Canceled`.
+    /// CANCEL only asked (RFC 3261 9.1, 9.2), and the call kept its label
+    /// until this final response (FS-4 in docs/design/formal-sip-dialog.md).
     #[test]
     fn a_failure_or_redirect_that_crossed_a_cancel_decides_the_call() {
         for (code, outcome) in [(486, DialogState::Failed), (302, DialogState::Redirected)] {
-            for state in [
-                DialogState::Trying,
-                DialogState::Ringing,
-                DialogState::Canceled,
-            ] {
+            for state in [DialogState::Trying, DialogState::Ringing] {
                 assert_eq!(
-                    transition(
-                        Family::Invite,
-                        &Arrival::Response {
-                            cseq_method: Some(&SipMethod::Invite),
-                            code,
-                            granted_expiry: None,
-                            after_bye: false,
-                            reinvite: false,
-                        },
-                        &state,
-                    ),
+                    final_to_invite(code, false, &state),
                     Cell::To(outcome.clone()),
                     "a {code} in {state:?} is the call's outcome"
                 );
@@ -1259,46 +1240,49 @@ mod tests {
     /// ends the call the 2xx answered (RFC 3261 15.1.2).
     #[test]
     fn a_2xx_after_a_bye_completes_the_call() {
-        let answer = |after_bye: bool, state: &DialogState| {
-            transition(
-                Family::Invite,
-                &Arrival::Response {
-                    cseq_method: Some(&SipMethod::Invite),
-                    code: 200,
-                    granted_expiry: None,
-                    reinvite: false,
-                    after_bye,
-                },
-                state,
-            )
-        };
-        for state in [
-            DialogState::Trying,
-            DialogState::Ringing,
-            DialogState::Canceled,
-        ] {
+        for state in [DialogState::Trying, DialogState::Ringing] {
             assert_eq!(
-                answer(true, &state),
+                final_to_invite(200, true, &state),
                 Cell::To(DialogState::Completed),
                 "a 2xx after a BYE in {state:?} answers a call the BYE ended"
             );
             assert_eq!(
-                answer(false, &state),
+                final_to_invite(200, false, &state),
                 Cell::To(DialogState::InCall),
                 "a 2xx with no BYE before it in {state:?} answers the call"
             );
         }
     }
 
-    /// A CANCEL cancels only an undecided INVITE. This test used to require
-    /// it from EVERY state, which is the defect the TLA+ conformance test
-    /// found (FS-1 in docs/design/formal-sip-dialog.md): a CANCEL that
-    /// crossed the final response re-labeled an answered, completed, failed
-    /// or redirected call `Canceled`.
+    /// P1 of the TLA+ model: a final state is never replaced by a later
+    /// final response to the INVITE. A second final is forbidden (RFC 3261
+    /// 17.2.1, 15), and one after the 64*T1 CANCEL timeout reaches a
+    /// transaction the caller already destroyed (9.1).
     #[test]
-    fn a_cancel_cancels_only_an_undecided_invite() {
-        // RFC 3261 9.1, 9.2: the INVITE has no final response yet.
-        let cancel_cancels = [DialogState::Trying, DialogState::Ringing];
+    fn no_final_response_replaces_a_final_state() {
+        for state in STATES.iter().filter(|s| s.is_final()) {
+            for code in [200, 302, 404, 486, 487, 503, 603] {
+                for after_bye in [false, true] {
+                    let got = final_to_invite(code, after_bye, state);
+                    assert!(
+                        matches!(got, Cell::Stay(_)),
+                        "a {code} to the INVITE in the final state {state:?} must change \
+                         nothing, got {got:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A CANCEL decides nothing by itself, in any state: it asks the callee
+    /// to end a pending INVITE, and the INVITE's final response (normally a
+    /// 487) decides the call (RFC 3261 9.1, 9.2), or 64*T1 passes with no
+    /// final response and `SipDialog::state_at` reports `Canceled`. An earlier
+    /// version of this test required a CANCEL to cancel from every state,
+    /// which was FS-1; the next required it from `Trying` and `Ringing`,
+    /// which was the immediate label FS-4 option B removed.
+    #[test]
+    fn a_cancel_decides_nothing_by_itself() {
         for state in &STATES {
             let cancel = transition(
                 Family::Invite,
@@ -1308,19 +1292,10 @@ mod tests {
                 },
                 state,
             );
-            if cancel_cancels.contains(state) {
-                assert_eq!(
-                    cancel,
-                    Cell::To(DialogState::Canceled),
-                    "a CANCEL in {state:?} must cancel the call"
-                );
-            } else {
-                assert!(
-                    matches!(cancel, Cell::Stay(_)),
-                    "a CANCEL in {state:?}, after the final response, must change nothing \
-                     (RFC 3261 9.2), got {cancel:?}"
-                );
-            }
+            assert!(
+                matches!(cancel, Cell::Stay(_)),
+                "a CANCEL in {state:?} must change nothing, got {cancel:?}"
+            );
         }
     }
 

@@ -231,28 +231,31 @@ The transition table in
 [`dialog_state_machine.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs) resolves this
 by CSeq method.
 
-- A CANCEL request moves the dialog to `Canceled`.
-- So does the 487 on its own.
-- Either is sufficient.
+- `Canceled` means the cancel took effect.
+- A CANCEL request alone changes nothing: it only asks
+  ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1)).
+  - The call keeps its label, `Trying` or `Ringing`.
+- The 487 to the INVITE makes the call `Canceled`, with or without the CANCEL in the capture.
   - A CANCEL can travel a different path from the response.
   - A capture can begin mid-dialog.
-  - Requiring both once left a canceled call sitting in `Ringing` forever.
-- The 487 is the reported outcome.
-- The 200 that merely acknowledged the CANCEL transaction drops out.
-  It belongs to a different CSeq.
-- A CANCEL moves only a call with no final response yet.
-  - One that arrives after the 2xx, 486 or 302 changes nothing
-    ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
-  - It crossed that response on the wire; the callee answers it with a 481 or a 200.
+- When no final response follows the CANCEL within 64*T1 (32 s) of capture time, the call is `Canceled` too.
+  - RFC 3261 9.1 has the caller consider the INVITE canceled then.
+  - The capture clock decides: a later message of the call, or a view that asks for the state at a time.
 - A final response that crossed the CANCEL decides the call.
   - A 2xx makes it `InCall`; a 486 makes it `Failed`; a 302 makes it `Redirected`.
-  - So `Canceled` set by a CANCEL alone can still change, once.
+- A CANCEL after the final response changes nothing
+  ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
+  - It crossed that response on the wire; the callee answers it with a 481 or a 200.
+- The 200 that merely acknowledged the CANCEL transaction drops out.
+  It belongs to a different CSeq.
+- So a final label, once shown, never changes.
 
 The transaction is a coordinate of the table, not a filter the code applies afterwards.
 This exchange shows why.
 
 - A capture may open on any of these five messages.
-- Open on the `CANCEL` or the `487`, and the caller gave up.
+- Open on the `487`, and the caller gave up.
+- Open on the `CANCEL`, and the caller asked to give up; the 487, or 64*T1 with no final response, says it did.
 - Open on the `200`, and nothing yet says how the call ended.
   - It is the same family and the same code that establishes a call one line above.
   - It has the opposite meaning.

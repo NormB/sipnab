@@ -54,6 +54,10 @@ const TRACES: &[u8] = include_bytes!("fixtures/formal/sip_dialog_traces.txt.gz")
 const CALLER: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 10));
 /// The callee (UAS).
 const CALLEE: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
+/// RFC 3261 timer B and the CANCEL timeout of section 9.1: 64*T1 with the
+/// default T1 of 500 ms.
+const SIXTY_FOUR_T1: chrono::TimeDelta = chrono::TimeDelta::seconds(32);
+
 /// The one Call-ID every trace uses; each trace gets a store of its own.
 const CALL_ID: &str = "formal-dialog@example.com";
 
@@ -304,6 +308,12 @@ fn base_time() -> Result<DateTime<Utc>, TestError> {
 struct Step {
     /// sipnab's state name.
     tracker: &'static str,
+    /// Whether that state is final (`DialogState::is_final`).
+    is_final: bool,
+    /// On the last message only: the state once every timer has fired, read
+    /// through `state_at` 64*T1 after the last message. The model's end label
+    /// assumes the same ("no user agent has anything left to send").
+    ended: Option<&'static str>,
     /// Whether the linter reported anything on the dialog. Only asked where
     /// the model says `Violation`, and at the end of a legal trace.
     flagged: Option<bool>,
@@ -324,7 +334,8 @@ fn replay(
             .ok_or_else(|| format!("no message for token {token}"))?
             .clone();
         let offset = i64::try_from(i)?;
-        msg.timestamp = base + chrono::Duration::milliseconds(10 * offset);
+        let at = base + chrono::Duration::milliseconds(10 * offset);
+        msg.timestamp = at;
         store.process_message(msg);
         let dialog = store
             .get(CALL_ID)
@@ -333,6 +344,8 @@ fn replay(
         let ask_linter = label == "Violation" || (last && trace.end != "Violation");
         steps.push(Step {
             tracker: dialog.state().as_str(),
+            is_final: dialog.state().is_final(),
+            ended: last.then(|| dialog.state_at(at + SIXTY_FOUR_T1).as_str()),
             flagged: ask_linter.then(|| !linter.lint_dialog(dialog).is_empty()),
         });
     }
@@ -344,8 +357,9 @@ fn replay(
 struct Key {
     /// `prefix` (after a message), `end` (once nothing more is sent),
     /// `unflagged` (a forbidden trace the linter passed), `noisy` (a legal
-    /// trace the linter flagged) or `retransmission` (a repeated message
-    /// changed sipnab's state).
+    /// trace the linter flagged), `retransmission` (a repeated message
+    /// changed sipnab's state) or `p1` (a final state sipnab reported was
+    /// replaced, which property P1 of the model forbids).
     kind: &'static str,
     /// The model's label.
     model: String,
@@ -457,16 +471,38 @@ fn disagreements(
                     i,
                 );
             }
+            // P1 of the model: a final label, once reported, is never
+            // replaced. Checked on sipnab's own labels over the legal part of
+            // every trace.
+            if i > 0
+                && model != "Violation"
+                && steps[i - 1].is_final
+                && steps[i - 1].tracker != step.tracker
+            {
+                note(
+                    Key {
+                        kind: "p1",
+                        model: model.clone(),
+                        tracker: format!("{}->{}", steps[i - 1].tracker, step.tracker),
+                        token: token.clone(),
+                    },
+                    trace,
+                    i,
+                );
+            }
         }
         let last = steps.len() - 1;
         let final_step = &steps[last];
+        let ended = final_step
+            .ended
+            .ok_or("the last step reads the state after 64*T1")?;
         if trace.end != "Violation" {
-            if final_step.tracker != trace.end {
+            if ended != trace.end {
                 note(
                     Key {
                         kind: "end",
                         model: trace.end.clone(),
-                        tracker: final_step.tracker.to_string(),
+                        tracker: ended.to_string(),
                         token: "-".to_string(),
                     },
                     trace,
@@ -495,14 +531,6 @@ fn disagreements(
 /// section 4 of `docs/design/formal-sip-dialog.md`. Fixed findings leave
 /// this list; the `fs*` tests below hold them.
 const KNOWN: &[(&str, &str, &str, &str, &str)] = &[
-    // FS-4: a CANCEL before the final labels the call Canceled at once, where
-    // the RFC says the final response decides (9.1, 9.2). Remains because
-    // sipnab documents it on purpose, for captures that miss the 487
-    // (docs/internals/domain-primer.md). It conflicts with P1 when a 2xx,
-    // 486 or 302 crossed the CANCEL; changing it is a proposal for the
-    // owner, not something this fix decides.
-    ("prefix", "Ringing", "Canceled", "CAN", "FS-4"),
-    ("prefix", "Trying", "Canceled", "CAN", "FS-4"),
     // FS-5: no label for an INVITE that never drew a response (timer B,
     // 17.1.1.2, 8.1.3.1). Remains: a new label is a feature, filed in the
     // backlog as FS-5-INVITE-TIMER-B-LABEL.
@@ -811,13 +839,15 @@ fn fs1_a_cancel_after_the_final_response_changes_nothing() -> Result<(), TestErr
                 "INV 100 302I ACKF CAN 200C",
                 "Trying Trying Redirected Redirected Redirected Redirected",
             ),
-            // Kept: a CANCEL before the final labels the call at once (FS-4),
-            // and a capture that opens on a CANCEL says the caller gave up.
+            // A CANCEL before the final only asks (9.1): the call keeps its
+            // label until the 487 decides it (FS-4, option B).
             (
                 "INV 180 CAN 200C 487I ACKF",
-                "Trying Ringing Canceled Canceled Canceled Canceled",
+                "Trying Ringing Ringing Ringing Canceled Canceled",
             ),
-            ("CAN 200C", "Canceled Canceled"),
+            // A capture that opens on a CANCEL has seen no outcome yet; the
+            // 64*T1 timeout is held by fs4_a_cancel_with_no_final_times_out.
+            ("CAN 200C", "Trying Trying"),
         ],
     )
 }
@@ -884,7 +914,7 @@ fn fs3_a_reinvite_response_does_not_answer_the_call() -> Result<(), TestError> {
             // call is not answered by a re-INVITE's 2xx.
             (
                 "INV 180 CAN 200C 487I ACKF RINV 200R",
-                "Trying Ringing Canceled Canceled Canceled Canceled Canceled Canceled",
+                "Trying Ringing Ringing Ringing Canceled Canceled Canceled Canceled",
             ),
             // Kept: a re-INVITE's answer in an established call changes
             // nothing, accepted or rejected.
@@ -906,31 +936,180 @@ fn fs3_a_reinvite_response_does_not_answer_the_call() -> Result<(), TestError> {
 #[test]
 fn fs4_a_final_that_crossed_the_cancel_decides_the_call() -> Result<(), TestError> {
     check_cases(
-        "FS-4: RFC 3261 9.1 and 9.2, a CANCEL only asks; when the callee's 486 or 302 crossed \
-         it, that final response is the call's outcome",
+        "FS-4: RFC 3261 9.1 and 9.2, a CANCEL only asks; the call keeps its label until the \
+         INVITE's final response decides it, and a final that crossed the CANCEL is the outcome",
         &[
             (
                 "INV 180 CAN 486I ACKF 200C",
-                "Trying Ringing Canceled Failed Failed Failed",
+                "Trying Ringing Ringing Failed Failed Failed",
             ),
             (
                 "INV 180 CAN 200C 486I ACKF",
-                "Trying Ringing Canceled Canceled Failed Failed",
+                "Trying Ringing Ringing Ringing Failed Failed",
             ),
             (
                 "INV 100 CAN 302I ACKF 200C",
-                "Trying Trying Canceled Redirected Redirected Redirected",
+                "Trying Trying Trying Redirected Redirected Redirected",
             ),
-            // Kept: the 487 confirms the CANCEL, and a 2xx that crossed it
-            // answers the call (9.2, 15).
+            // The 487 is what makes the call Canceled.
             (
                 "INV 180 CAN 487I 200C ACKF",
-                "Trying Ringing Canceled Canceled Canceled Canceled",
+                "Trying Ringing Ringing Canceled Canceled Canceled",
             ),
+            // A 2xx that crossed the CANCEL answers the call (9.2, 15).
             (
                 "INV 180 CAN 200I ACK2 481C BYE 200B",
-                "Trying Ringing Canceled InCall InCall InCall Completed Completed",
+                "Trying Ringing Ringing InCall InCall InCall Completed Completed",
+            ),
+            (
+                "INV 100 CAN 200C 200I ACK2 BYE 200B",
+                "Trying Trying Trying Trying InCall InCall Completed Completed",
             ),
         ],
     )
+}
+
+/// sipnab's state after each `(token, milliseconds after the first)` and
+/// `state_at` the given later instants, all on the capture clock: the
+/// 64*T1 timeout is driven by message times and the instant asked for, never
+/// by wall time.
+fn states_timed(
+    sequence: &[(&str, i64)],
+    asked_at: &[i64],
+) -> Result<(Vec<&'static str>, Vec<&'static str>), TestError> {
+    let fixture = fixture()?;
+    let msgs = messages(&fixture)?;
+    let base = base_time()?;
+    let mut store = DialogStore::new(16, false);
+    let mut states = Vec::new();
+    for (token, ms) in sequence {
+        let mut msg = msgs
+            .get(*token)
+            .ok_or_else(|| format!("no message for token {token}"))?
+            .clone();
+        msg.timestamp = base + chrono::Duration::milliseconds(*ms);
+        store.process_message(msg);
+        let dialog = store.get(CALL_ID).ok_or("the store holds the call")?;
+        states.push(dialog.state().as_str());
+    }
+    let dialog = store.get(CALL_ID).ok_or("the store holds the call")?;
+    let at = asked_at
+        .iter()
+        .map(|ms| {
+            dialog
+                .state_at(base + chrono::Duration::milliseconds(*ms))
+                .as_str()
+        })
+        .collect();
+    Ok((states, at))
+}
+
+/// 64*T1 in milliseconds.
+const T64: i64 = 32_000;
+
+#[test]
+fn fs4_a_cancel_with_no_final_times_out() -> Result<(), TestError> {
+    // RFC 3261 9.1: with no final response for the original request in
+    // 64*T1 seconds, the client SHOULD consider the original transaction
+    // canceled. The clock runs from the first CANCEL seen.
+    let (states, at) = states_timed(
+        &[("INV", 0), ("180", 10), ("CAN", 20), ("200C", 30)],
+        &[30, 20 + T64 - 1, 20 + T64, 20 + 10 * T64],
+    )?;
+    assert_eq!(
+        states,
+        ["Trying", "Ringing", "Ringing", "Ringing"],
+        "a CANCEL and its 200 decide nothing"
+    );
+    assert_eq!(
+        at,
+        ["Ringing", "Ringing", "Canceled", "Canceled"],
+        "the call is canceled exactly 64*T1 after the CANCEL, not a millisecond before"
+    );
+
+    // A retransmitted CANCEL does not restart the clock.
+    let (_, at) = states_timed(
+        &[("INV", 0), ("180", 10), ("CAN", 20), ("CAN", 1_000)],
+        &[20 + T64],
+    )?;
+    assert_eq!(at, ["Canceled"], "64*T1 runs from the first CANCEL");
+
+    // A later message of the call, past 64*T1, carries the timeout into the
+    // state every surface reads.
+    let (states, _) = states_timed(
+        &[("INV", 0), ("180", 10), ("CAN", 20), ("200C", 20 + T64 + 5)],
+        &[],
+    )?;
+    assert_eq!(
+        states.last().copied(),
+        Some("Canceled"),
+        "a message after 64*T1 makes the timeout the call's state"
+    );
+
+    // A final response inside 64*T1 decides the call, and the timeout then
+    // changes nothing.
+    for (final_token, outcome) in [
+        ("487I", "Canceled"),
+        ("200I", "InCall"),
+        ("486I", "Failed"),
+        ("302I", "Redirected"),
+    ] {
+        let (states, at) = states_timed(
+            &[("INV", 0), ("180", 10), ("CAN", 20), (final_token, 500)],
+            &[20 + 2 * T64],
+        )?;
+        assert_eq!(
+            (states.last().copied(), at.first().copied()),
+            (Some(outcome), Some(outcome)),
+            "a {final_token} inside 64*T1 decides the call, before and after the timeout"
+        );
+    }
+
+    // A capture that opens on the CANCEL times out the same way.
+    let (states, at) = states_timed(&[("CAN", 0)], &[T64 - 1, T64])?;
+    assert_eq!(
+        (states, at),
+        (vec!["Trying"], vec!["Trying", "Canceled"]),
+        "a capture that opens on a CANCEL is canceled 64*T1 later"
+    );
+
+    // No CANCEL, no timeout: a ringing call keeps ringing.
+    let (_, at) = states_timed(&[("INV", 0), ("180", 10)], &[10 * T64])?;
+    assert_eq!(
+        at,
+        ["Ringing"],
+        "without a CANCEL nothing times out to Canceled"
+    );
+    Ok(())
+}
+
+#[test]
+fn fs4_a_final_state_is_never_replaced() -> Result<(), TestError> {
+    // P1 of the model, on sipnab: once the call reports a final state, a
+    // late final response or a timeout leaves it.
+    let (states, at) = states_timed(
+        &[
+            ("INV", 0),
+            ("180", 10),
+            ("CAN", 20),
+            ("487I", 30),
+            ("200I", 40),
+        ],
+        &[20 + T64],
+    )?;
+    assert_eq!(
+        (states.last().copied(), at.first().copied()),
+        (Some("Canceled"), Some("Canceled")),
+        "a 2xx after the 487 (forbidden, F1) does not replace Canceled"
+    );
+    let (states, _) = states_timed(
+        &[("INV", 0), ("180", 10), ("CAN", 20), ("200I", 20 + T64 + 5)],
+        &[],
+    )?;
+    assert_eq!(
+        states.last().copied(),
+        Some("Canceled"),
+        "a 2xx after the 64*T1 timeout does not replace Canceled"
+    );
+    Ok(())
 }
