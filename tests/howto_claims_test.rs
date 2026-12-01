@@ -6494,6 +6494,39 @@ fn the_tfps_prerequisites_name_the_kernel_and_the_other_systems() -> Result<(), 
     Ok(())
 }
 
+/// The "Install TFPS" step names one TFPS commit, and the `git checkout` in
+/// its block checks out that commit. The pin is written twice in the step,
+/// once for the reader and once for the shell; this holds the two together.
+///
+/// The step is cut from its heading to the next step's heading by hand:
+/// `section` ends at the first line starting `#`, and the block's own
+/// `# Run all of these, in order.` comment is such a line.
+#[test]
+fn the_tfps_install_step_checks_out_the_commit_it_names() -> Result<(), TestError> {
+    let start = TFPS
+        .find("\n## Install TFPS\n")
+        .ok_or("docs/tfps.md has no Install TFPS step")?;
+    let rest = TFPS.get(start..).ok_or("Install TFPS range")?;
+    let end = rest
+        .find("\n## Check that it is enforcing\n")
+        .ok_or("docs/tfps.md has no step after Install TFPS")?;
+    let install = rest.get(..end).ok_or("Install TFPS range")?;
+    let named =
+        regex::Regex::new(r"Build TFPS from its master branch, at\s+\[`([0-9a-f]{8,40})`\]")?
+            .captures(install)
+            .map(|c| c[1].to_string())
+            .ok_or("the Install TFPS step no longer names the commit it builds")?;
+    let checked_out = regex::Regex::new(r"git -C /usr/local/src/tfps checkout ([0-9a-f]{8,40})")?
+        .captures(install)
+        .map(|c| c[1].to_string())
+        .ok_or("the Install TFPS block no longer checks out a commit")?;
+    assert_eq!(
+        named, checked_out,
+        "docs/tfps.md Install TFPS names `{named}` but its block checks out `{checked_out}`"
+    );
+    Ok(())
+}
+
 /// The tfps-sipnab prerequisites name the TFPS release whose `tfps_ctl`
 /// answers in JSON, as the "Check that TFPS answers in JSON" step does, and
 /// say what changes on the other system.

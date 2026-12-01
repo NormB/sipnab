@@ -26,10 +26,6 @@ SIP server.
 Install it on the machine that receives SIP from the Internet. That is usually
 the machine running your SIP server.
 
-<!-- tfps-pr13-note: remove when sippulse/tfps#13 merges -->
-On the SIP server's own machine, TFPS does not yet block password guessers. See
-[Known limitation: TFPS beside the SIP server](#known-limitation-tfps-beside-the-sip-server).
-
 - This guide does not use sipnab.
 - When TFPS is working, [Let sipnab see and control TFPS](@/docs/tfps-sipnab.md) adds
   sipnab.
@@ -69,6 +65,8 @@ step, ran as written, in order, on 2026-09-28.
 - A second machine played the attacker.
 - TFPS came from a build of master at
   [`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
+  - The [Install TFPS](#install-tfps) step now builds a later commit,
+    `68628398`. The steps were not run again at that commit.
 - On Debian 13, causing each fault under
   [When something does not work](#when-something-does-not-work) produced what it
   describes.
@@ -94,33 +92,36 @@ it.
 ## Install TFPS
 
 Build TFPS from its master branch, at
-[`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
+[`68628398`](https://github.com/sippulse/tfps/commit/68628398).
 
+- On the SIP server's own machine, a build at `68628398` sees the SIP
+  server's answers. So it blocks a source after five rejected passwords in
+  ten minutes.
+- v0.3.1, the newest release, does not see those answers. On the SIP
+  server's own machine its failed-password rule never fires.
 - [Let sipnab see and control TFPS](@/docs/tfps-sipnab.md) needs the `--json`
-  option of `tfps_ctl`.
-- TFPS v0.2.1 and earlier have no `--json` option.
-- Master has it, merged on 2026-09-18. TFPS v0.3.0, released on 2026-10-31,
-  is the first release that has it.
-- The steps below ran on the master build named above. They were not run
-  again on a release.
+  option of `tfps_ctl`. TFPS v0.2.1 and earlier have no `--json` option.
+- The steps below ran on a build at `984577dc`. They were not run again at
+  `68628398` or on a release.
 
 The installer compiles the XDP program on this machine.
 
-- It installs `clang` and `bpftool` for that.
-- It does not install the BPF headers the program includes.
-- So the first line installs them, with `git`:
+- It installs `clang`, `bpftool` and the libbpf headers the program
+  includes.
+- Installers older than v0.3.0 did not install those headers.
+- The first line installs them anyway, with `git`:
 
 ```bash
 # Run all of these, in order.
 sudo apt-get install -y git libbpf-dev
 sudo git clone https://github.com/sippulse/tfps.git /usr/local/src/tfps
-sudo git -C /usr/local/src/tfps checkout 984577dc
+sudo git -C /usr/local/src/tfps checkout 68628398
 cd /usr/local/src/tfps
 sudo TMPDIR=/var/tmp sh packaging/install.sh
 ```
 
-Without `libbpf-dev` the install stops at `fatal error: 'bpf/bpf_helpers.h' file
-not found`.
+Without `libbpf-dev`, an installer older than v0.3.0 stops at `fatal error:
+'bpf/bpf_helpers.h' file not found`.
 
 The build does these things:
 
@@ -146,6 +147,7 @@ It ends with `tfps is running`. What it installed:
 | `/etc/systemd/system/tfps.service` | the unit; the installer replaces it on upgrade |
 | `/etc/tfps/config.json` | settings, written once and never overwritten |
 | `/var/lib/tfps/tfps.db` | what TFPS has learned, and its audit log |
+| `/var/lib/tfps/manual_actions-YYYYMM.jsonl` | who placed each `tfps_ctl ban` and `unban`, and why; written on the first one |
 
 ## Check that it is enforcing
 
@@ -162,8 +164,9 @@ The journal's startup report names:
 - the mode, `PREVENTION`,
 - where the XDP program went, for example `XDP native (DRV) on eth0`.
 
-It also lists the addresses it never blocks. Out of the box that is only this
-machine's own addresses.
+It also lists the addresses it never blocks. Out of the box those are this
+machine's own addresses and the private range `10/8`, every address that starts
+with `10.`. The installer's settings list that range.
 
 ## Tell it which sources to trust
 
@@ -174,8 +177,8 @@ Some sources should never lose access:
 - your own management network.
 
 List them in `ignoreip` in `/etc/tfps/config.json`, as single addresses or
-ranges. This adds a management range and one carrier to the settings the
-installer wrote:
+ranges. This replaces the settings the installer wrote. It trusts a management
+range and one carrier, in place of the installer's `10/8`:
 
 ```bash
 # Run all of these, in order.
@@ -345,33 +348,6 @@ learned. Remove them too if you no longer want it:
 sudo rm -rf /var/lib/tfps /etc/tfps
 ```
 
-<!-- tfps-pr13-note: remove this section when sippulse/tfps#13 merges -->
-## Known limitation: TFPS beside the SIP server
-
-TFPS v0.3.1, and the build at `984577dc` this guide installs, do not block
-password guessers when TFPS runs on the SIP server's own machine.
-
-- **What fails.** The failed-password rule, five rejected credentials within
-  ten minutes, never fires.
-  - TFPS reads only the packets that arrive at the machine.
-  - The SIP server's `401` answers leave the same machine, so TFPS never sees
-    a credential rejected.
-- **How to recognize it.** Once a client has sent credentials, the journal's
-  report shows `responses=0`, `auth_chal=0` and `auth_fail=0`. TFPS also logs a
-  line that starts `WARNING: <N> credentials presented and not one digest
-  challenge seen`.
-- **What still works.** On that machine the user-agent rule and the
-  registration-scan rule still block.
-- **What to do until the fix ships.**
-  - Run TFPS on a machine that forwards SIP to the SIP server. There the
-    answers arrive as incoming packets, and the rule fires. This guide was not
-    tested that way.
-  - Or ban password guessers from the SIP server's log with
-    [fail2ban](@/docs/fail2ban.md#watch-a-password-guesser-get-banned-and-the-ban-run-out).
-- **The fix.** [sippulse/tfps#13](https://github.com/sippulse/tfps/pull/13)
-  makes TFPS read the packets the machine sends, too. It is not merged yet. The
-  report is [sippulse/tfps#12](https://github.com/sippulse/tfps/issues/12).
-
 ## When something does not work
 
 - **`fatal error: 'bpf/bpf_helpers.h' file not found`.** Install `libbpf-dev`
@@ -384,6 +360,3 @@ password guessers when TFPS runs on the SIP server's own machine.
     sees one source, and `ignoreip` may already trust it.
 - **You blocked yourself.** A block covers only the SIP ports, so SSH still
   works: `sudo tfps_ctl unban <your address>`.
-- **Password guessers are never blocked, and the report shows `responses=0`.**
-  See
-  [Known limitation: TFPS beside the SIP server](#known-limitation-tfps-beside-the-sip-server). <!-- tfps-pr13-note -->

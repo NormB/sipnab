@@ -78,7 +78,8 @@ sipnab reads `tfps_ctl`'s answers as JSON. It asks with `--json`.
   answer `--json` and still not in that form: a build installed on 2026-09-03
   answered `status`, but its `ban` gave `expires` as a date string, which
   sipnab cannot read. Build `984577dc` or later.
-- [Add TFPS to your voice stack](tfps.md) builds that commit.
+- [Add TFPS to your voice stack](tfps.md) builds a later commit,
+  `68628398`.
 - If your TFPS is v0.2.1 or earlier, run its
   [Install TFPS](tfps.md#install-tfps) step.
   - The installer builds from the checkout and upgrades the release in place.
@@ -92,9 +93,9 @@ sudo tfps_ctl status --json
 
 It prints one line of JSON. Its first member is `"enforcement":"active"`, and
 the members after it are `mode`, `interface`, `map`, `blocked_now`, `pairs`,
-`peers`, `last_checkpoint`, `db` and `version`. This build
-still calls itself `0.2.1` in that line. That is because master has not changed
-its version number since the release.
+`peers`, `last_checkpoint`, `db` and `version`. A build at `984577dc`
+calls itself `0.2.1` in that line, and a build at `68628398` calls itself
+`0.3.1`: each names the last release before its commit.
 
 ## Install sipnab
 
@@ -199,7 +200,11 @@ Know what you are granting.
 - `CAP_SYS_ADMIN` is a broad capability, and sipnab parses traffic from the
   Internet.
 - If you only want to *read* what TFPS decided, skip the capabilities.
-  - `labels` works without them.
+  - `labels` works without them, with TFPS older than v0.3.0.
+  - From v0.3.0, including the build at `68628398`, TFPS's unit keeps
+    `/var/lib/tfps` readable by root only (`StateDirectoryMode=0700`). So
+    `labels` cannot open TFPS's database as sipnab's user. That conclusion
+    comes from TFPS's unit file; no run on such a build checked it.
   - `status` still answers. It reports enforcement as `inactive`, because it
     cannot see the map.
 - The [different-machine setup](#sipnab-on-a-different-machine) below grants
