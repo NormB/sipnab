@@ -15,7 +15,8 @@
 //! buffer-then-write exporters (txt, mermaid, json, ndjson, csv,
 //! markdown, sipp, rtp-json) do so atomically via
 //! [`crate::capture::atomic::write_atomic`] — a failed write leaves any
-//! prior file intact — while the streaming pcap writer and the WAV
+//! prior file intact, and a failed directory sync after the rename is
+//! reported as a failed save — while the streaming pcap writer and the WAV
 //! exporter still write in place.
 
 use super::{App, ColorMode, PathBuf, SdpDisplayMode, TimestampMode, View, call_flow};
