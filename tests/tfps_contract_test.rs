@@ -450,6 +450,44 @@ fn the_banned_fixture_parses_and_carries_every_agreed_field() -> Result<(), Test
     Ok(())
 }
 
+/// A `banned --json` row for a hand-placed ban, as sippulse/tfps `68628398`
+/// (the build docs/tfps.md installs) writes it: `BannedDoc` gained an optional
+/// `source` between `detail` and `first_seen`, and `manual_attribution` gives
+/// a ban with no `--reason` the reason `manual` and the detail `no reason
+/// given` (crates/tfps/src/bin/tfps_ctl.rs at that commit, the test
+/// `banned_json_names_who_placed_a_manual_ban`). sipnab's `ban` passes no
+/// `--source`, so the row names `operator`. Built by hand from that source,
+/// not captured from a run: no TFPS runs here.
+const BANNED_MANUAL_68628398: &str = r#"{"ip":"198.51.100.20","reason":"manual","detail":"no reason given","source":"operator","first_seen":null,"expires":1756921210,"enforced":true}"#;
+
+/// The key TFPS added at `68628398` is read past, not refused, and the rest of
+/// the row still lands in its fields.
+#[test]
+fn a_manual_ban_row_with_its_source_parses() -> Result<(), TestError> {
+    let row: TfpsBanned = serde_json::from_str(BANNED_MANUAL_68628398)
+        .map_err(|e| format!("a 68628398 banned row must parse: {e}"))?;
+    assert_eq!(
+        (
+            row.ip.as_str(),
+            row.reason.as_deref(),
+            row.detail.as_deref(),
+            row.first_seen,
+            row.expires,
+            row.enforced
+        ),
+        (
+            "198.51.100.20",
+            Some("manual"),
+            Some("no reason given"),
+            None,
+            Some(1_756_921_210),
+            true
+        ),
+        "every field but `source` is read into its place"
+    );
+    Ok(())
+}
+
 #[test]
 fn the_dropped_fixture_parses_and_carries_every_agreed_field() -> Result<(), TestError> {
     let rows: Vec<TfpsDropped> = DROPPED

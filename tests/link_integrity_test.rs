@@ -1963,11 +1963,14 @@ fn wiki_intra_docs_links_resolve() -> Result<(), TestError> {
     // when sipnab cannot write standard output"; docs/output-formats.md 2 (the
     // NDJSON how-to's troubleshoot item links that how-to, and that how-to's
     // troubleshoot item links back).
-    // 2780 -> 2784 (CSV-CONFIGURED-COLUMNS, +4): docs/config-reference.md's
+    // 2780 -> 2782 (TFPS pin to 68628398, +2): docs/tfps.md "Tested on" links
+    // its own "Install TFPS" step, which now builds a later commit, and that
+    // step links "Tell it which sources to trust" for the installer's `10/8`.
+    // 2782 -> 2786 (CSV-CONFIGURED-COLUMNS, +4): docs/config-reference.md's
     // `csv_columns` row links "Save the call list's columns as CSV"; that
     // how-to in docs/tui-walkthrough.md links "File Locations", "Save what you
     // found" and docs/errors.md.
-    const EXPECTED_WIKI_LINKS: usize = 2784;
+    const EXPECTED_WIKI_LINKS: usize = 2786;
     // Raised 459 -> 460 when SRC1 stage 1 shipped: docs/cli-reference.md's
     // `--hep-listen` row now points at cookbook recipe "Take signaling from HEP and media off the wire, in one process" in docs/examples.md
     // rather than restating how to pair `-L` with `-d`. Attributed per file
