@@ -31,6 +31,7 @@ crate_package_test
 demo_capture_agreement_test
 dependabot_coverage_test
 dependency_policy_doc_test
+dependency_security_test
 digest_010_confinement_test
 discriminator_test
 doc_coverage_ratchets_test
