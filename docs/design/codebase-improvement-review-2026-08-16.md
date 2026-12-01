@@ -438,7 +438,7 @@ post-open identity, and show no startup refusal in the journal.
 ([`Dockerfile:77-80`](https://github.com/NormB/sipnab/blob/main/Dockerfile#L77-L80)<!-- "RUN useradd -r -s" -->). The live-capture recipe supplies only host networking
 ([`docs/install.md:521-527`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L521-L527)), while capture requires raw capability or root
 (`docs/install.md:397-406,544-546`). Docker CI tests only an offline pcap
-([`.github/workflows/docker.yml:267-285`](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml#L267-L285)<!-- "- name: Smoke test" -->).
+([`.github/workflows/docker.yml:283-301`](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml#L283-L301)<!-- "- name: Smoke test" -->).
 
 **Impact:** the documented live-container command fails with permission denied.
 
