@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Security
+
+- **The TypeScript client's lockfile advanced past the `cross-spawn` advisory GHSA-ghv9-86vm-4v8m.**
+  - Was: `cross-spawn` 7.0.6 allows command injection on Windows when it spawns a batch file (CVE-2026-137199).
+  - Effect: `clients/typescript/package-lock.json` resolves `cross-spawn` 7.1.2.
+  - Do: run `npm ci` again in `clients/typescript` if you installed the example client.
+  - Limit: no sipnab binary or package contains it; only the TypeScript example client installs it.
+  - Docs: [`docs/mcp-deploy.md`](docs/mcp-deploy.md).
+
 ## [0.5.278] - 2026-11-30
 
 ### Changed
