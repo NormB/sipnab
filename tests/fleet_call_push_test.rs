@@ -239,7 +239,14 @@ fn files_under(dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, TestError> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(next) = stack.pop() {
-        for entry in std::fs::read_dir(&next)? {
+        let entries = match std::fs::read_dir(&next) {
+            Ok(entries) => entries,
+            // Not made yet (the member creates its spool itself) or removed
+            // since the listing: it holds no files.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
             let path = entry?.path();
             if path.is_dir() {
                 stack.push(path);
@@ -250,6 +257,19 @@ fn files_under(dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, TestError> {
         }
     }
     Ok(out)
+}
+
+/// A spool the member has not made yet holds no files. The member process
+/// creates its spool directory itself (`SpoolStream::open`), which on a
+/// loaded host can come after the test's first look; an error there ended
+/// `records_wait_sealed_while_the_center_is_away_and_drain_when_it_comes`
+/// with a bare NotFound instead of waiting.
+#[test]
+fn a_spool_not_made_yet_lists_no_files() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let files = files_under(&dir.path().join("edge-a.spool"))?;
+    assert!(files.is_empty(), "no spool, no files: {files:?}");
+    Ok(())
 }
 
 /// Whether `bytes` holds `needle`.
