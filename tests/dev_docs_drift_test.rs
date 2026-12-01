@@ -2896,7 +2896,11 @@ fn line_citations_point_at_the_code_they_name() -> Result<(), TestError> {
     // today's file; 5 were re-pointed to a range, which `CITE` does not read.
     // None of the 23 lost its check: each carries a phrase or a pin, which
     // `two_part_reference_test` now requires of every line citation.
-    let expected = 148;
+    // 148 -> 149 on 2026-12-01: docs/design/formal-sip-dialog.md, a new page.
+    // Attributed by measurement: with the page untracked the checker examines
+    // 148 over 315 pages, with it staged 149 over 316; of its ten phrased line
+    // citations one names a symbol this checker resolves.
+    let expected = 149;
     assert_eq!(
         checked, expected,
         "the drift checker examined {checked} citations, not the {expected} \
