@@ -39,6 +39,9 @@
 
 #![cfg(feature = "full")]
 
+#[path = "support/tracked.rs"]
+mod tracked;
+
 use std::path::PathBuf;
 
 /// Any error a test can return; `?` converts into it.
@@ -93,12 +96,26 @@ fn lockfile_packages_in(rel: &str) -> Result<Vec<(String, String)>, TestError> {
 
 /// Installed versions of one package name, across every path it appears at.
 fn versions_of(pkg: &str) -> Result<Vec<String>, TestError> {
-    Ok(lockfile_packages()?
+    versions_in(E2E_LOCK, pkg)
+}
+
+/// Installed versions of one package name in the lockfile at `rel`.
+fn versions_in(rel: &str, pkg: &str) -> Result<Vec<String>, TestError> {
+    Ok(lockfile_packages_in(rel)?
         .into_iter()
         .filter(|(path, _)| path.rsplit("node_modules/").next() == Some(pkg))
         .map(|(_, v)| v)
         .collect())
 }
+
+/// Every npm lockfile the advisory floors in `MUST_BE_PATCHED` apply to.
+///
+/// osv-scanner scans every tracked lockfile, so a floor checked in one of them
+/// only leaves the others to be found by a code-scanning alert on a pull
+/// request (cross-spawn 7.0.6 in the TypeScript client, 2026-12-01).
+/// `the_advisory_floors_cover_every_tracked_lockfile` holds this list to the
+/// tracked files.
+const NPM_LOCKFILES: &[&str] = &[E2E_LOCK, TS_LOCK];
 
 /// The `overrides` block of `e2e/package.json`, as `(package, requirement)`.
 fn overrides() -> Result<Vec<(String, String)>, TestError> {
@@ -164,6 +181,11 @@ const MUST_BE_PATCHED: &[(&str, &str)] = &[
     // MLSD directory listing makes `Client.list()` throw. Every release
     // before 6.2.4 is affected.
     ("basic-ftp", BASIC_FTP_FIXED),
+    // GHSA-ghv9-86vm-4v8m (CVE-2026-137199): command injection on Windows
+    // when spawning batch files. Affects 7.0.0 up to 7.1.0 (and every 6.x
+    // before 6.0.7). The TypeScript client gets it through
+    // `@modelcontextprotocol/client`, which asks for `^7.0.5`.
+    ("cross-spawn", "7.1.0"),
 ];
 
 /// The first `basic-ftp` release past GHSA-5pm8-86m8-9m6r.
@@ -221,25 +243,57 @@ fn the_lockfile_parser_reads_a_real_lockfile() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Every package with a published fix is at or past it.
+/// Every package with a published fix is at or past it, in every lockfile.
 #[test]
 fn every_package_with_a_published_fix_is_patched() -> Result<(), TestError> {
     for (pkg, patched) in MUST_BE_PATCHED {
-        let found = versions_of(pkg)?;
+        let mut seen = false;
+        for rel in NPM_LOCKFILES {
+            let found = versions_in(rel, pkg)?;
+            seen |= !found.is_empty();
+            for v in &found {
+                assert!(
+                    at_least(v, patched),
+                    "{pkg} {v} is in {rel} and the advisory is fixed in \
+                     {patched}. An `overrides` entry is advisory until npm \
+                     resolves it, so package.json saying otherwise proves nothing."
+                );
+            }
+        }
         assert!(
-            !found.is_empty(),
-            "{pkg} is not in the lockfile at all; either the dependency was \
+            seen,
+            "{pkg} is in none of {NPM_LOCKFILES:?}; either the dependency was \
              dropped — in which case delete this entry — or the parser missed it"
         );
-        for v in &found {
-            assert!(
-                at_least(v, patched),
-                "{pkg} {v} is in the lockfile and the advisory is fixed in \
-                 {patched}. An `overrides` entry is advisory until npm \
-                 resolves it, so package.json saying otherwise proves nothing."
-            );
-        }
     }
+    Ok(())
+}
+
+/// The floors above are checked in every tracked npm lockfile.
+#[test]
+fn the_advisory_floors_cover_every_tracked_lockfile() -> Result<(), TestError> {
+    let mut on_disk =
+        tracked::ls_files(repo(), &["--", "package-lock.json", "**/package-lock.json"])?;
+    let mut listed: Vec<String> = NPM_LOCKFILES.iter().map(|s| (*s).to_string()).collect();
+    listed.sort();
+    on_disk.sort();
+    assert_eq!(
+        listed, on_disk,
+        "NPM_LOCKFILES must name every tracked package-lock.json, so each \
+         advisory floor in MUST_BE_PATCHED is checked where osv-scanner looks"
+    );
+    Ok(())
+}
+
+/// The TypeScript client's lockfile is read, so a floor checked there is real.
+#[test]
+fn the_typescript_lockfile_is_read() -> Result<(), TestError> {
+    let found = versions_in(TS_LOCK, "cross-spawn")?;
+    assert!(
+        !found.is_empty(),
+        "{TS_LOCK} holds no cross-spawn by this reader; the parser missed it or \
+         the client dropped the dependency (then delete its MUST_BE_PATCHED entry)"
+    );
     Ok(())
 }
 
