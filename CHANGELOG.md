@@ -17,6 +17,19 @@ entry that carries them.
   - Limit: Without the key, the file keeps the fixed column set.
   - Docs: [Save the call list's columns as CSV](docs/tui-walkthrough.md#save-the-call-lists-columns-as-csv)
 
+### Fixed
+
+- **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
+  - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
+  - Effect: A record whose length does not fit the ring stops the read there, and sipnab no longer reads outside the ring.
+- **A saved file reports an error when its directory cannot be synced to disk.**
+  - Was: Several writes reported success without syncing the file's directory, so a crash could still lose the new file.
+  - Effect: The error says the new contents are in place but may not survive a crash.
+  - Effect: This covers config, names, notes and TUI saves, `--strip-secrets`, `--redact-map`, `--notes` copies and `--vcon-fetch`.
+  - Effect: The fleet member's spool and the fleet center's store files are synced the same way.
+
+## [0.5.280] - 2026-12-01
+
 ### Changed
 
 - **The TFPS guide builds `68628398`, which blocks password guessers on the SIP server's machine.**
@@ -24,6 +37,14 @@ entry that carries them.
   - Effect: The guide says TFPS's installer trusts `10/8` in `ignoreip`, and how to change that.
   - Limit: The guide's steps last ran at `984577dc`; they were not run again at `68628398`.
   - Docs: [Install TFPS](docs/tfps.md#install-tfps)
+
+### Fixed
+
+- **Save as WAV from the RTP Streams view saves only the selected stream.**
+  - Was: The TUI saved the whole call as a stereo file of its first two streams, whichever stream was selected (#969).
+  - Effect: The RTP Streams list and Stream Detail save the highlighted stream alone, as a mono file, in calls with any number of streams.
+  - Do: Save from the call list or the call flow to get the whole call in one file.
+  - Docs: [Export a WAV from the TUI](docs/examples.md#export-a-wav-from-the-tui)
 
 ## [0.5.279] - 2026-12-01
 

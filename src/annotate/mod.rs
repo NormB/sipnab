@@ -610,8 +610,10 @@ impl Notes {
     ///
     /// # Errors
     ///
-    /// Any error creating, writing or renaming the file. The previous file,
-    /// if any, is left untouched on error, and the notes stay unsaved.
+    /// Any error creating, writing or renaming the file, and the notes stay
+    /// unsaved. The previous file, if any, is left untouched on error, except
+    /// when only the directory sync after the rename failed: then the file
+    /// holds the new notes and the error says they may not survive a crash.
     pub fn save(&mut self, path: &Path) -> std::io::Result<()> {
         crate::capture::atomic::write_atomic_owner_only(path, |w| {
             for (frame, note) in self.entries() {

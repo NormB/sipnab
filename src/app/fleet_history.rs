@@ -2007,7 +2007,6 @@ impl History {
                 lines.into_iter().map(Ok),
                 &|staged| std::fs::read(staged),
             )
-            .and_then(|_| std::fs::File::open(&dir)?.sync_all())
             .map_err(|e| format!("the history store: {rel}: {e}"))?;
             filed.files += 1;
             filed.rows += rows.len();
@@ -2072,7 +2071,6 @@ impl History {
                 lines.into_iter().map(Ok),
                 &|staged| std::fs::read(staged),
             )
-            .and_then(|_| std::fs::File::open(&dir)?.sync_all())
             .map_err(|e| format!("the history store: {rel}: {e}"))?;
             filed.files += 1;
             filed.rows += rows.len();

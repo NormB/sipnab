@@ -283,12 +283,15 @@ fn provenance(input_label: &str, notes: usize, from_password_archive: bool) -> S
 ///
 /// A [`CopyError`] when any note cannot be placed on the frame it names, the
 /// input cannot be read, or the copy cannot be written. No file is left at
-/// `output` in any of those cases.
+/// `output` in any of those cases, except when only the directory sync after
+/// the rename failed: then the copy is at `output` and the
+/// [`CopyError::Write`] says it may not survive a crash.
 ///
 /// # Side effects
 ///
 /// Reads `input` (decompressing a gzip capture to a temporary file), writes a
-/// temporary file beside `output`, and renames it over `output` on success.
+/// temporary file beside `output`, renames it over `output` on success, and
+/// syncs `output`'s directory.
 pub fn write_annotated_copy(
     input: &Path,
     input_label: &str,
@@ -410,6 +413,8 @@ pub(crate) fn write_annotated_copy_of(
         .map_err(|e| CopyError::Write(format!("{e}")))?;
     temp.persist(output)
         .map_err(|e| CopyError::Write(format!("{}: {}", output.display(), e.error)))?;
+    // The copy survives a crash only once its directory is synced.
+    crate::capture::atomic::sync_parent_dir(output).map_err(|e| CopyError::Write(e.to_string()))?;
     Ok(CopyReport {
         frames: ordinal,
         notes: written_notes,
@@ -446,5 +451,46 @@ mod tests {
             !names_this_capture("caps/session.tgz/set/other.pcap", extracted, label),
             "a different member of the same archive is a different capture"
         );
+    }
+}
+
+/// An annotated copy is durable only once its directory is synced: the
+/// rename that publishes it can be lost by a crash until then.
+#[cfg(all(test, unix))]
+mod dir_sync_tests {
+    use super::*;
+    use crate::capture::atomic::unreadable::Unreadable;
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// A copy written into a directory the sync cannot open is a write
+    /// error, and the copy is at its name.
+    #[test]
+    fn a_copy_whose_directory_cannot_be_synced_fails() -> Result<(), TestError> {
+        if !crate::test_prereq::not_root(crate::privilege::is_root()) {
+            return Ok(());
+        }
+        let input = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sip_call.pcap");
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out)?;
+        let output = out.join("copy.pcapng");
+        let label = input.display().to_string();
+        let result = {
+            let _guard = Unreadable::new(&out)?;
+            write_annotated_copy(&input, &label, &crate::annotate::Notes::new(), &output)
+        };
+        match result {
+            Ok(_) => return Err("a copy whose directory was not synced is not written".into()),
+            Err(CopyError::Write(why)) => {
+                assert!(
+                    why.contains("crash"),
+                    "the error says what is at risk: {why}"
+                );
+            }
+            Err(other) => return Err(format!("a write error, not {other}").into()),
+        }
+        assert!(output.is_file(), "the copy is at its name");
+        Ok(())
     }
 }
