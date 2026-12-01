@@ -8,6 +8,24 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The TFPS guide builds `68628398`, which blocks password guessers on the SIP server's machine.**
+  - Effect: TFPS v0.3.1 never sees the answers a SIP server on the same machine sends, so its failed-password rule never fires there.
+  - Effect: The guide says TFPS's installer trusts `10/8` in `ignoreip`, and how to change that.
+  - Limit: The guide's steps last ran at `984577dc`; they were not run again at `68628398`.
+  - Docs: [Install TFPS](docs/tfps.md#install-tfps)
+
+### Fixed
+
+- **Save as WAV from the RTP Streams view saves only the selected stream.**
+  - Was: The TUI saved the whole call as a stereo file of its first two streams, whichever stream was selected (#969).
+  - Effect: The RTP Streams list and Stream Detail save the highlighted stream alone, as a mono file, in calls with any number of streams.
+  - Do: Save from the call list or the call flow to get the whole call in one file.
+  - Docs: [Export a WAV from the TUI](docs/examples.md#export-a-wav-from-the-tui)
+
 ## [0.5.279] - 2026-12-01
 
 ### Security
