@@ -976,6 +976,20 @@ impl ExecDropReason {
 #[cfg(feature = "native")]
 impl Drop for AlertEngine {
     fn drop(&mut self) {
+        // Wait, bounded, for commands still running, so a reader of their
+        // output after the run sees it. The same rule and bound as the dialog
+        // and quality hooks (crate::output::event_exec).
+        use crate::output::event_exec::{
+            HOOK_TEARDOWN_GRACE, HOOK_WAIT_NOTICE_AFTER, LiveWait, settle_children,
+        };
+        let children = &mut self.children;
+        let mut wait = LiveWait {
+            reap: || {
+                children.retain_mut(|child| child.try_wait().ok().flatten().is_none());
+                children.len()
+            },
+        };
+        settle_children(&mut wait, HOOK_TEARDOWN_GRACE, HOOK_WAIT_NOTICE_AFTER);
         let drops = self.exec_drops;
         if drops.total() == 0 {
             return;

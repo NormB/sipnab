@@ -477,7 +477,7 @@ either finds a Sipnab span in Tempo or explicitly says traces are unavailable.
 
 **Evidence:** REST health always returns literal `ok`
 ([`src/output/api.rs:595-597`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L595-L597); [`docs/rest-api.md:818-820`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L818-L820)<!-- "### GET /health" -->), and MCP health is also
-unconditional ([`src/mcp/transport.rs:734-737`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L734-L737)<!-- "let mcp_router = Router::new()" -->). Existing capture state is not
+unconditional ([`src/mcp/transport.rs:742-745`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L742-L745)<!-- "let mcp_router = Router::new()" -->). Existing capture state is not
 consulted by these probes.
 
 **Impact:** an orchestrator can route to or retain a process whose worker/source
@@ -613,7 +613,7 @@ drift test; the guide accurately explains Cargo's top-level integration targets.
 
 **Priority / type / effort:** P2 / onboarding gap / M
 
-**Evidence:** [`CONTRIBUTING.md:112-120`](https://github.com/NormB/sipnab/blob/main/CONTRIBUTING.md#L112-L120)<!-- "## Prerequisites" --> lists Rust, libpcap, and fuzzing tools, but
+**Evidence:** [`CONTRIBUTING.md:120-128`](https://github.com/NormB/sipnab/blob/main/CONTRIBUTING.md#L120-L128)<!-- "## Prerequisites" --> lists Rust, libpcap, and fuzzing tools, but
 later required/important workflows depend on Vale, codespell, Python, cargo-insta,
 tmux, wasm-pack, and other CI/release tools ([`CONTRIBUTING.md:132-179`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/CONTRIBUTING.md#L132-L179);
 `docs/internals/testing.md:19,60,113-128`;

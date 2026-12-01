@@ -68,6 +68,8 @@ each one covers in full.
 | `1` | The run failed: a capture or I/O error, a capture not read in full, a report sipnab could not produce, or a configuration file sipnab refused. |
 | `2` | The command line is wrong: a bad flag value or combination, or a flag whose feature this build lacks. An `--expect` suite that judged nothing, or one sipnab cannot read, also exits `2`. So does a relay question the run cannot ask, such as `--relay-stats` on a capture file. |
 | `3` | The tool worked and the input failed a check you asked for: `--lint-fail-on`, a failed `--expect` rule, an invalid container under `--vcon-validate`, or the vCon forwarder refused with `401` or `403`. |
+| `4` | Free disk space under an output fell below `--min-free-disk`. The last stderr line starts `sipnab stopped: free disk space under` and names the directory, its free bytes and the floor. Free space there, or lower the floor. |
+| `6` | sipnab could not write standard output: the shell closed it (`>&-`) or opened it read-only. A stderr line names the reason, `standard output is closed` or `standard output is not open for writing`. Point standard output at a file, a pipe or `/dev/null` opened for writing. |
 | `101` | sipnab panicked, an internal failure. Report it with the crash report sipnab wrote. With `[crash] core = true` the process aborts instead, and the shell shows the signal (`134`). |
 | `129` | `SIGHUP` stopped the run, or the terminal of a terminal interface run went away. `SIGTERM` and `SIGINT` stop it the same way and exit `0`. |
 | `130` | You pressed Ctrl-C at the archive password prompt. |
@@ -2670,11 +2672,25 @@ Writing the per-message output to standard output failed, for a reason other tha
 
 - `{e}` is the error.
 - The output is incomplete, so the run exits 1.
+- When `{e}` is `standard output is closed` or `standard output is not open for writing`, the run exits 6.
 - sipnab does not count a closed pipe, such as `| head`, as an error.
 
 **What to do:** Check that the destination of standard output has space and accepts writes. The destination is a file or disk you redirected it to.
 
 **Exit code:** 1.
+
+### `Writing standard output failed: {e}. The run continues; its per-message output is incomplete, and it exits {code}.`
+
+The first write of the per-message output to standard output failed, for a reason other than a closed pipe. sipnab prints this line when the write fails, once per run, so a live capture shows it while it runs. The `Failed to write output: {e}` line repeats the error at the end of the run.
+
+- `{e}` is the error, for example `No space left on device (os error 28)`.
+- `{code}` is the exit code: 1, or 6 when `{e}` is `standard output is closed` or `standard output is not open for writing`.
+- The run goes on: `-O`, the vCon files and the reports are still written.
+- sipnab does not count a closed pipe, such as `| head`, as an error.
+
+**What to do:** Free space on, or fix write access to, the file or disk standard output goes to. To keep the output, stop the run and start it again with standard output somewhere that has space. For exit 6, start the run with standard output open for writing: see [Notice when sipnab cannot write standard output](output-formats.md#notice-when-sipnab-cannot-write-standard-output).
+
+**Exit code:** 1 or 6, at the end of the run.
 
 ### `Failed to write packet: {}`
 
@@ -2698,10 +2714,11 @@ sipnab could not write an end-of-run report to standard output.
 - `{e}` is the error.
 - sipnab does not count a closed pipe as an error.
 - sipnab produces none of the reports after the failed one.
+- When `{e}` is `standard output is closed` or `standard output is not open for writing`, sipnab prints the line on standard error even with `SIPNAB_LOG=off`, and the run exits 6.
 
 **What to do:** Check that the destination of standard output has space and accepts writes. The destination is a file or disk you redirected it to.
 
-**Exit code:** 1.
+**Exit code:** 1, or 6 when sipnab cannot write standard output.
 
 ### `--hep-senders: the roster did not serialize: {e}`
 
@@ -6770,6 +6787,14 @@ Part of the capture-quality summary. The capture's snapshot length (snaplen, the
 Part of the capture-quality summary. `{intact_undecodable}` frames arrived complete, but no sipnab decoder could read them, so sipnab analyzed nothing in them. The `NOT DECODED` line names the link types, EtherTypes and IP protocols.
 
 **What to do:** See the `NOT DECODED` line for the reasons. If the link type is the cause, convert the capture (for example `editcap -T ether`).
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `{datagrams} IP datagram(s) arrived as a first fragment whose later fragments never did, so a SIP message in them is missing (a capture filter that tests ports passes only first fragments: append "or {}" to it, or capture without a filter)`
+
+Part of the capture-quality summary. `{datagrams}` IP datagrams arrived as a first fragment, and the rest of each datagram never arrived. sipnab could not reassemble them, so a SIP message larger than the path MTU is missing. The usual cause is a capture filter that tests ports: only the first fragment carries the ports, so the kernel drops the later fragments. The `{}` is the clause `(ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)`. The same count is `incomplete_ip_datagrams` in `capture_status` and the REST capture-quality block, and `sipnab_capture_incomplete_ip_datagrams_total` on `/metrics`.
+
+**What to do:** If you gave your own capture filter, append the clause to it, or capture without a filter so that sipnab generates one that passes fragments. If you set no filter, the capture point missed the fragments: capture closer to the traffic. See [Requests missing, replies present](troubleshooting.md#requests-missing-replies-present).
 
 **Exit code:** None. This is a warning, and the run continues.
 

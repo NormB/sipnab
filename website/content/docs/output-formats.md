@@ -269,6 +269,103 @@ whatever its first bytes:
 `schema_version` increments on breaking field changes. Pin your consumers to
 it.
 
+### Notice when sipnab cannot write the NDJSON file
+
+A run such as `sipnab -N -d any --json > sip.ndjson` writes its lines to
+standard output. When that file's disk fills, the writes fail. sipnab prints
+one line on standard error at the first failed write, while the run goes on,
+and exits 1 at the end. The `-O` file, the vCon files and the reports are
+still written. A closed pipe, such as `| head`, is not counted as a failure.
+
+Prerequisites: a sipnab binary newer than 0.5.272. Nothing changes on other
+systems.
+
+Steps:
+
+1. Send standard error where you read it: the terminal, the journal under a
+   systemd unit, or a file with `2> sipnab.err`.
+2. Watch for a line that starts with `Writing standard output failed:`.
+3. When it appears, free space where standard output goes, then stop and
+   restart the run: sipnab loses the lines it writes after the failure.
+
+Verify: Linux has `/dev/full`, a device on which every write fails with "no
+space left". Send the output there:
+
+```bash
+# Run all of these, in order.
+sipnab -N --json -I tests/fixtures/sip_call.pcap > /dev/full
+echo $?
+```
+
+```text
+Writing standard output failed: No space left on device (os error 28). The run continues; its per-message output is incomplete, and it exits 1.
+Failed to write output: No space left on device (os error 28)
+1
+```
+
+Troubleshoot:
+
+- **The line appears only at the end of a short run.** sipnab buffers up to
+  64 KiB of output before it writes, so a short run's only write is at the end.
+  Pass `--line-buffer` to write each message as sipnab makes it.
+- **No line, but the file is short.** Standard output went to a pipe whose
+  reader stopped. sipnab does not count that as a failure.
+- **Exit 6 and the line names `standard output is closed` or `standard
+  output is not open for writing`.** sipnab cannot write standard output at all;
+  see [Notice when sipnab cannot write standard output](#notice-when-sipnab-cannot-write-standard-output).
+
+### Notice when sipnab cannot write standard output
+
+A run started with standard output closed (`>&-`) or opened read-only
+(`1< file`) has nowhere to put its output. sipnab refuses the first write to
+it, prints the reason on standard error, and exits 6. This applies to the
+printed messages, `--json`, `--json-pretty`, `--report`, `--dump-config`,
+`--help`, `--version`, `--completions`, `--print-yang-module`, `sipnab fleet`,
+`sipnab g729` and the MCP stdio server (`--mcp`). The `-O` file, the vCon
+files and the other outputs are still written. A run that writes nothing to
+standard output is not refused.
+
+Prerequisites: a sipnab binary newer than 0.5.276. Nothing changes on other
+systems. A supervisor that starts sipnab must give it a standard output open
+for writing: a file, a pipe, the journal, or `/dev/null`.
+
+Steps:
+
+1. Send standard error where you read it: the terminal, the journal under a
+   systemd unit, or a file with `2> sipnab.err`.
+2. Check the exit code for `6`, and standard error for `standard output is
+   closed` or `standard output is not open for writing`.
+3. Start the run again with standard output open for writing, for example
+   `> sip.ndjson` or `> /dev/null`.
+
+Verify: open standard output read-only, then close it.
+
+```bash
+# Run all of these, in order.
+SIPNAB_LOG=off sipnab -N --json -I tests/fixtures/sip_call.pcap 1< /dev/null
+echo $?
+SIPNAB_LOG=off sipnab --version >&-
+echo $?
+```
+
+```text
+Writing standard output failed: standard output is not open for writing. The run continues; its per-message output is incomplete, and it exits 6.
+Failed to write output: standard output is not open for writing
+6
+writing to standard output failed: standard output is closed
+6
+```
+
+Troubleshoot:
+
+- **Exit 6 under a service manager.** The unit or script closes standard
+  output. Under systemd, set `StandardOutput=journal` or `StandardOutput=null`.
+- **Exit 0 with no output, and standard output is `/dev/null`.** That is a
+  writable output; sipnab writes to it and the system discards the text.
+- **Exit 1, not 6.** Standard output was writable and a write failed for
+  another reason, such as a full disk; see
+  [Notice when sipnab cannot write the NDJSON file](#notice-when-sipnab-cannot-write-the-ndjson-file).
+
 ### Pretty-printed JSON (`--json-pretty`)
 
 `--json-pretty` emits the identical message record. It indents the record

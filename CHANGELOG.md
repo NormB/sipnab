@@ -16,6 +16,132 @@ entry that carries them.
   - Effect: each entry says what changed, what to do and where the detail is; entries about hooks, CI and tests are removed.
   - Docs: [The format of an entry](docs/internals/build-ci-release.md#the-format-of-an-entry).
 
+## [0.5.278] - 2026-11-30
+
+### Changed
+
+- **`--dialog-track branch` no longer slows down with the square of the call count.**
+  - Effect: A branch-tracked run over 40,000 SIP packets runs 94% fewer instructions; the output and the exit status stay the same.
+
+### Fixed
+
+- **The plugin runtime is built with wasmi 2.0.3; crates.io yanked 2.0.2.**
+  - Was: Releases up to 0.5.277 were built with wasmi 2.0.2 and wasmi_core 2.0.2, both yanked.
+  - Effect: The 2.0.3 fix concerns wasmi's `simd` feature, which sipnab does not enable, so plugins run as before.
+- **A hook's output is complete when sipnab exits.**
+  - Was: sipnab exited without waiting, so a line from `--on-dialog-exec`, `--on-quality-exec` or `--alert-exec` could arrive after the run.
+  - Effect: Before it exits, sipnab waits up to 30 seconds for hook commands still running, and counts them as succeeded or failed.
+  - Effect: After 1 second of waiting, stderr says how many hooks are still running; Ctrl-C or SIGTERM ends the wait.
+  - Limit: A hook running longer than 30 seconds is not stopped; it keeps running, and the totals line counts it as still running.
+  - Docs: [Check that it worked](docs/integrations.md#check-that-it-worked)
+
+## [0.5.277] - 2026-11-27
+
+### Changed
+
+- **Reading a capture file looks up each SIP message's call once instead of three times.**
+  - Effect: A `-N --quiet --analyze` run over a SIP-only capture runs 2.01% fewer instructions; the output and the exit status stay the same.
+  - Limit: With `--dialog-track branch` each message still costs three lookups.
+
+### Fixed
+
+- **A run whose standard output is closed or read-only now fails and says why.**
+  - Was: With `>&-` or `1< file`, sipnab wrote nothing, printed nothing on stderr and reported success.
+  - Effect: The first write is refused, stderr names `standard output is closed` or `standard output is not open for writing`, and the run exits `6`.
+  - Limit: A run that writes nothing to standard output is not refused; `-O` and the other outputs are still written.
+  - Docs: [Notice when sipnab cannot write standard output](docs/output-formats.md#notice-when-sipnab-cannot-write-standard-output)
+- **SIP over SCTP is kept when it arrives as IP fragments or inside VLAN tags.**
+  - Was: A reassembled SCTP packet was not read for SIP, and the generated filter dropped its later fragments.
+  - Was: The generated filter dropped SCTP SIP inside VLAN, QinQ, PPPoE and MPLS, even when it was not fragmented.
+  - Effect: Both are stored on live capture and with `-I`, as SIP over UDP is.
+  - Docs: [The generated filter passes IP fragments](docs/encapsulations.md#the-generated-filter-passes-ip-fragments)
+
+## [0.5.276] - 2026-11-26
+
+### Fixed
+
+- **Live capture keeps SIP messages larger than the MTU, which arrive as IP fragments.**
+  - Was: The default filter passed only the first fragment, so large requests went missing while replies stayed, and no counter moved.
+  - Effect: The generated filter passes IPv4 and IPv6 fragments of UDP, TCP and ESP, untagged and inside VLAN, QinQ, PPPoE and MPLS.
+  - Effect: A port-only filter of your own gets a warning naming the fix, and `incomplete_ip_datagrams` counts each message lost this way.
+  - Do: With a port-only filter of your own, append `or (ip[6:2] & 0x1fff != 0) or (ip6[6] = 44)` to it.
+  - Docs: [Requests missing, replies present](docs/troubleshooting.md#requests-missing-replies-present)
+
+## [0.5.275] - 2026-11-26
+
+### Added
+
+- **The linter reports eleven more malformed-message shapes from the IETF SIP torture tests.**
+  - Effect: Each has a rule: unbracketed IPv6 hosts, empty parameters, a bad `Content-Length`, open quotes, bad Request-URIs and addresses, non-GMT dates, bare branches.
+  - Limit: Each rule reports; sipnab still parses and tracks the message.
+  - Do: Count them in a CI suite with a `lint_errors` expectation rule.
+  - Docs: [Check conformance in the same suite](docs/expectations.md#check-conformance-in-the-same-suite)
+  - Docs: [SIP conformance rules](docs/sip-lint-rules.md#syntactic-rules)
+- **`--min-free-disk SIZE` stops a capture before its disk fills.**
+  - Effect: When an output directory falls under SIZE free, the run stops with its files closed and exits `4`.
+  - Do: Add `--min-free-disk 2G`, for example; the packaged unit does not restart after exit `4`.
+  - Limit: Without the flag sipnab only warns, once per crossing, under 1 GiB free; `0` turns that off.
+  - Docs: [Stop a capture before the disk fills](docs/run-as-a-service.md#stop-a-capture-before-the-disk-fills)
+- **The security policy lists published advisories and a second private reporting channel.**
+  - Effect: `SECURITY.md` links each published advisory, starting with GHSA-vjqw-738j-4chx (fixed in 0.5.248).
+  - Effect: Reports can also go through GitHub's private vulnerability reporting, beside `security@sipnab.com`.
+  - Docs: [Report a security problem](docs/install.md#report-a-security-problem)
+
+### Changed
+
+- **Changelog sections 0.5.186 down to 0.5.165 are outlines too.**
+  - Effect: each entry says what changed, what to do and where the detail is; entries about hooks, CI and tests are removed.
+  - Docs: [The format of an entry](docs/internals/build-ci-release.md#the-format-of-an-entry).
+
+### Fixed
+
+- **The crash-report directory keeps the newest 20 reports.**
+  - Was: Every crash added a `sipnab-crash-*.log` file and none was removed, so a service in a crash loop filled its state directory.
+  - Effect: After writing a report, sipnab removes its own older reports so the newest 20 remain; other files stay.
+  - Limit: The number is fixed; copy a report elsewhere to keep it longer.
+  - Docs: [Keep crash reports](docs/run-as-a-service.md#keep-crash-reports)
+- **A failed write to standard output is reported when it happens.**
+  - Was: With `--json > file` on a full disk, sipnab said so only at the end of the run, days later for a live capture.
+  - Effect: The first failed write prints `Writing standard output failed:` on stderr at once; the run goes on and exits `1`.
+  - Limit: A closed pipe, such as `| head`, is not a failure and prints nothing.
+  - Docs: [Notice when sipnab cannot write the NDJSON file](docs/output-formats.md#notice-when-sipnab-cannot-write-the-ndjson-file)
+
+## [0.5.274] - 2026-11-25
+
+### Added
+
+- **sipnab.com publishes its security contact at `/.well-known/security.txt`.**
+  - Effect: Scanners and researchers find the reporting address and the policy by [RFC 9116](https://www.rfc-editor.org/rfc/rfc9116.html), where the site answered 404 before.
+  - Limit: The file carries an `Expires` date, and the project renews it before that date.
+  - Docs: [Report a security problem](docs/install.md#report-a-security-problem)
+
+### Changed
+
+- **Reading a capture file stores each SIP message without copying it first.**
+  - Effect: The call store keeps the message itself; the output, the output files and the exit status stay the same.
+  - Effect: A `-N --quiet --analyze` run over 150,000 packets of a SIP-only capture runs 4.12% fewer instructions, and one with RTP 3.33% fewer.
+  - Limit: callgrind counted the instructions; there is no wall-time figure, because the host stayed busy.
+- **Changelog sections 0.5.189 down to 0.5.187 are outlines too.**
+  - Effect: each entry says what changed, what to do and where the detail is; entries about hooks, CI and tests are removed.
+  - Effect: the outlines of 0.5.214 down to 0.5.190 now name who does each thing, in the active voice.
+  - Docs: [The format of an entry](docs/internals/build-ci-release.md#the-format-of-an-entry).
+
+### Fixed
+
+- **The audit and evidence files follow log rotation.**
+  - Was: After a rename or removal, sipnab wrote `--mcp-audit-file`, `--tui-audit-file` and `--evidence-out` records into the moved or deleted file until it restarted.
+  - Effect: The next record goes to a new file at the configured path, and `seq` continues from the old file.
+  - Do: Rotate with logrotate's default `create` mode; `copytruncate` is no longer needed.
+  - Docs: [Rotate the audit and provenance files](docs/run-as-a-service.md#rotate-the-audit-and-provenance-files)
+- **The linter no longer reports an escaped control byte inside a quoted string.**
+  - Was: A display name such as `"BEL:\<BEL>"`, valid per [RFC 4475 section 3.1.1.2](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.1.1.2), raised `SIP-3261-25.1-HEADER-CONTROL-BYTE` and a `--json` malformation.
+  - Effect: A raw control byte, or one escaped in a quote that never closes, is still reported.
+  - Docs: [SIP conformance rules](docs/sip-lint-rules.md#syntactic-rules)
+- **A request with spaces after `SIP/2.0` is kept instead of dropped as not SIP.**
+  - Was: The capture and the parser refused the whole message, as in [RFC 4475 section 3.1.2.10](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.1.2.10).
+  - Effect: The new rule `SIP-3261-7.1-REQUEST-LINE-SPACING` reports that whitespace, and extra spaces between the request-line elements.
+  - Docs: [SIP conformance rules](docs/sip-lint-rules.md#syntactic-rules)
+
 ## [0.5.273] - 2026-11-25
 
 ### Changed

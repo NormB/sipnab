@@ -394,7 +394,10 @@ fn the_exec_queue_depth_reaches_the_engine_the_plan_builds() -> Result<(), TestE
     /// Fire four slow hooks through a plan built from `args` plus `config`,
     /// and report `(spawned, dropped)`.
     fn fire_four(args: &[&str], config: &Config) -> Result<(u64, u64), TestError> {
-        let mut full = vec!["-N", "-I", FIXTURE, "--on-dialog-exec", "sleep 5"];
+        // Each hook only has to outlive the four fires. Dropping the plan
+        // waits for running hooks (up to HOOK_TEARDOWN_GRACE, 30 s), so a
+        // longer sleep would only lengthen the test.
+        let mut full = vec!["-N", "-I", FIXTURE, "--on-dialog-exec", "sleep 1"];
         full.extend_from_slice(args);
         let mut plan = bootstrap::plan(&cli(&full), config).map_err(|e| format!("{e:?}"))?;
         let d = dialog()?;

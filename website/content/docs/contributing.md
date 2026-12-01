@@ -74,6 +74,14 @@ project's license, as the DCO text says. The line stays in the history of
 personal mailbox. The `DCO` check refuses a sign-off that names any other
 address.
 
+No other trailer carries an email address. A commit carries an address only
+in its author and committer fields. The `commit-msg` hook and CI refuse a
+trailer that names any address except a GitHub noreply alias, a reserved one
+such as `example.com` included (class I in
+[Never publish a machine, an account, or a network](#never-publish-a-machine-an-account-or-a-network)).
+Name a co-author or a reviewer by name alone, or by the person's noreply
+alias.
+
 **Before you start.**
 
 - On GitHub, open Settings, then Emails. Turn on "Keep my email addresses
@@ -271,9 +279,10 @@ names any of these:
 - an address on its LAN,
 - a path under an account's home directory.
 
-It also refuses a message that credits an AI assistant as an author.
+It also refuses a message that credits an AI assistant as an author, an
+email address at a domain somebody owns, and an email address in a trailer.
 
-- These are classes A to E and H of
+- These are classes A to E and G to I of
   [Never publish a machine, an account, or a network](#never-publish-a-machine-an-account-or-a-network).
 - The rules are the same predicates in `tests/private_identity_test.rs`, run
   through `scripts/check-message-identity.sh`.
@@ -311,7 +320,7 @@ The workflow runs on `pull_request_target`.
 - A change you make to any of those three files takes effect only after it
   reaches `main`.
 
-**`pre-push`** adds seventeen hard gates. All of them mirror CI exactly. Any of
+**`pre-push`** adds eighteen hard gates. All of them mirror CI exactly. Any of
 them blocks the push:
 
 | Gate | Why it is not covered by `cargo test` |
@@ -322,6 +331,7 @@ them blocks the push:
 | `RUSTDOCFLAGS=-D warnings cargo doc --no-deps --all-features --workspace` | Rustdoc lints (e.g. private intra-doc links) build independently of the test build. |
 | `cd fuzz && cargo clippy --all-targets -- -D warnings` | `fuzz/` is a separate workspace that nothing else compiles or lints. |
 | `cd bpf && cargo clippy -- -D warnings` | `bpf/` is a separate workspace on the dated nightly in `bpf/rust-toolchain.toml`, which nothing else lints. |
+| `python3 scripts/deny-yanked-probe.py` | A crate's maintainers can yank a version from crates.io after it lands, on a tree that has not changed. The gate runs cargo-deny's advisories check on both lock files and proves that a yanked version fails. It runs on every push, a tag push included, and is never skipped as passed before. |
 | `cargo check --no-default-features --features <combo> --tests` over the reduced combinations | `--all-features` never builds a tree without `native`, so `#[cfg]` rot is invisible to it. The `--tests` part matters: without it no test file compiles and the gate passes over nothing. |
 | `cargo clippy --no-default-features --features <set> --tests -- -D warnings` for each row of `.github/feature-combos.txt` the push picks | The pre-commit hook builds only `--features full`, and `cargo check` reports a warning and passes. A binding, import or item that only code behind a feature reads is a clippy failure in CI for every set without that feature. The rows marked `hook` (`native`, the default features and the headless recipe) always run. A change behind a feature gate adds the rows with the fewest features that compile it. Any other Rust or Cargo change adds every single-feature row. The hook prints one line that says which rows and how many combinations stay in CI. `python3 scripts/check-feature-matrix.py --push-rows` reads one pre-push line on standard input and prints the rows. |
 | `sh scripts/check-non-linux.sh` | Re-checks a copy of the tree with the `target_os` values swapped, so the macOS arm of every platform split compiles here. CI is the only non-Linux build in this project, and two macOS breaks reached it on 2026-08-07 with every other gate green. Runs on Linux hosts only — on macOS or a BSD your ordinary `cargo clippy` already is that build, and the gate says `NOT CHECKED` rather than pretending. |
@@ -762,6 +772,38 @@ Naming an MCP client is not attribution. These are all accepted:
 - a `claude mcp add` command,
 - a model name in an MCP example.
 
+A commit carries an email address only in its author and committer fields,
+never in the message. The commit-msg hook, the pre-push hook and CI's
+pull-request check refuse:
+
+- an address in a trailer (class I), even a reserved one such as
+  `someone@example.com`. A trailer is a line that
+  `git interpret-trailers --parse` reads as one: a `Key: value` line in the
+  last paragraph, a folded line included. `Signed-off-by:`,
+  `Co-Authored-By:`, `Reported-by:` and `Cc:` are trailers.
+- an address at a domain somebody owns in the body (class G), the address
+  of the maintainer included.
+
+The checks accept:
+
+- a GitHub noreply alias, `ID+login` followed by `@users.noreply.github.com`,
+  in a trailer or the body. A DCO sign-off takes this form.
+- the GitHub support address that Dependabot signs its commits with.
+- a reserved address in the body: `alice@example.com`, or a `.test` or
+  `.invalid` name.
+- a trailer with a name and no address: `Reviewed-by: A Reviewer`.
+
+The rule is the same for every commit, by the maintainer or by a contributor,
+in the commit-msg hook, the pre-push hook and CI. The noreply alias a trailer
+may name is exactly the one the `DCO` check accepts: the test reads it from
+`_NOREPLY` in `scripts/check-dco.py`. Sign off with your GitHub noreply
+address, never another one.
+
+A commit the repository owner authored and committed needs no sign-off, so it
+needs no trailer that names an address. The commits on `main` from before
+2026-11-25 that carry an address in a sign-off stay. The checks read new
+messages only.
+
 The one file exempt from the tracked-file scan is
 `tests/no_commit_attribution_test.rs`, the gate over recent commit messages.
 It is exempt because its controls are the forbidden forms written out.
@@ -996,7 +1038,7 @@ not a convenience.
 ### Choosing a new crate
 
 Before you add a crate, check it against these rules. `cargo deny check`
-enforces the first three. It reads [`deny.toml`](https://github.com/NormB/sipnab/blob/main/deny.toml) and fails the pull
+enforces the first four. It reads [`deny.toml`](https://github.com/NormB/sipnab/blob/main/deny.toml) and fails the pull
 request when a crate breaks one. The `[graph]` table of that file tells it to
 read every feature, so a crate that only an optional feature brings in gets the
 same check.
@@ -1017,6 +1059,14 @@ same check.
   - The project accepts an advisory that does not apply to sipnab only with a
     written reason, next to the entry in [`deny.toml`](https://github.com/NormB/sipnab/blob/main/deny.toml) or
     [`osv-scanner.toml`](https://github.com/NormB/sipnab/blob/main/osv-scanner.toml).
+- **Its version is not yanked from crates.io.**
+  - `[advisories]` in [`deny.toml`](https://github.com/NormB/sipnab/blob/main/deny.toml) sets `yanked = "deny"`.
+  - [`scripts/deny-yanked-probe.py`](https://github.com/NormB/sipnab/blob/main/scripts/deny-yanked-probe.py) checks
+    both lock files and proves that a yanked version fails. CI and the
+    pre-push hook run it.
+  - A crate's maintainers can yank a version after it lands, so a push of an
+    unchanged tree can fail here. Move off it with the `cargo update -p <crate>` that
+    cargo-deny prints.
 
 The reviewer checks the rest:
 
@@ -1075,6 +1125,7 @@ push. Install the tools once with `cargo install cargo-audit cargo-deny`.
 cargo audit
 cargo audit --file fuzz/Cargo.lock
 cargo deny check
+python3 scripts/deny-yanked-probe.py
 python3 scripts/check-lockfile-drift.py
 ```
 

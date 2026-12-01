@@ -48,6 +48,24 @@ type TestError = Box<dyn std::error::Error>;
 /// would still fail this guard instead of being silently whitelisted. The
 /// label is the first element of each `docs` tuple in `readme_long_flags_exist_in_cli`.
 const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
+    // The commit-message rule (class I) names `git interpret-trailers --parse`
+    // and `--no-divider`.
+    (
+        "parse",
+        &[
+            "CONTRIBUTING.md",
+            "website/content/docs/contributing.md",
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    (
+        "no-divider",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
     // "Every platform's crates before the suite" names cargo's `--offline`
     // and `--target`.
     (
@@ -6793,18 +6811,16 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // docs/keybindings.md and their site mirrors (+8).
     // 1532 -> 1534 (relay rates): the units table of "Read the rate media
     // arrives at" in docs/relay-statistics.md and its site mirror (+2).
-    // 1534 -> 1533 (changelog outlines 0.5.164 down to 0.5.109): the 0.5.119
-    // `--cores` throughput table of CHANGELOG.md becomes outline sub-bullets,
-    // which keep its peak and its slower rows (-1).
-    // 1533 -> 1530 (changelog outlines 0.5.108 down to 0.5.80): the 0.5.96
-    // round-trip source table, the 0.5.91 `--cores` table and the 0.5.88
-    // P-Charging-Vector strategy table become outline sub-bullets (-3).
-    // 1530 -> 1528 (changelog outlines 0.5.78 down to 0.5.52): the 0.5.70
-    // per-platform `-d` default table and the 0.5.53 output-error exit table
-    // become outline sub-bullets (-2).
-    // 1528 -> 1527 (changelog outlines 0.5.51 down to 0.1.0-alpha): the
-    // 0.4.16 `--cores` before/after table becomes outline sub-bullets (-1).
-    const EXPECTED_TABLES: usize = 1527;
+    // 1534 -> 1538 (SIP torture tests): the verdict and coverage tables of
+    // "IETF SIP torture tests" in docs/internals/testing.md and its site
+    // mirror (+4).
+    // 1538 -> 1531 (changelog outlines 0.5.164 down to 0.1.0-alpha): these
+    // CHANGELOG.md tables become outline sub-bullets (-7): the 0.5.119
+    // `--cores` throughput table; the 0.5.96 round-trip source table, the
+    // 0.5.91 `--cores` table and the 0.5.88 P-Charging-Vector strategy
+    // table; the 0.5.70 per-platform `-d` default table and the 0.5.53
+    // output-error exit table; the 0.4.16 `--cores` before/after table.
+    const EXPECTED_TABLES: usize = 1531;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;
@@ -8435,6 +8451,7 @@ fn documented_pre_push_gate_count_matches_the_hook() -> Result<(), TestError> {
         16 => "sixteen",
         17 => "seventeen",
         18 => "eighteen",
+        19 => "nineteen",
         n => {
             return Err(format!(
                 "no spelling for {n} gates; add one rather than dropping the check"
@@ -8472,6 +8489,7 @@ fn documented_pre_push_gate_count_matches_the_hook() -> Result<(), TestError> {
             "sixteen",
             "seventeen",
             "eighteen",
+            "nineteen",
         ] {
             if wrong == spelled {
                 continue;
@@ -9421,6 +9439,7 @@ fn the_gate_count_spelling_table_covers_one_more_than_today() -> Result<(), Test
         (16, "sixteen"),
         (17, "seventeen"),
         (18, "eighteen"),
+        (19, "nineteen"),
     ];
     let want = spellings
         .iter()

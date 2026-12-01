@@ -114,6 +114,35 @@ That is exactly why CI has a feature matrix.
 | `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, on the self-hosted runner, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
 | `rerun-not-acquired.yml` | when a `CI` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
+### Scorecard token
+
+Scorecard's Branch-Protection check reads the classic branch protection rules of `main`.
+The workflow's default `GITHUB_TOKEN` cannot read them, so with it alone the check scores -1
+and reports that the token cannot read classic branch protection rules.
+
+- `scorecard.yml` passes `repo_token: ${{ secrets.SCORECARD_TOKEN || github.token }}`.
+- `SCORECARD_TOKEN` is a repository secret holding a fine-grained personal access token.
+  - Repository access: `NormB/sipnab` only.
+  - Permission: Administration: Read-only. GitHub adds Metadata: Read-only by itself.
+    The token holds no other permission.
+  - The owner creates it at <https://github.com/settings/personal-access-tokens/new>, as the
+    scorecard-action document
+    [Authentication with Fine-grained PAT](https://github.com/ossf/scorecard-action/blob/main/docs/authentication/fine-grained-auth-token.md)
+    describes.
+- The token expires one year after its owner makes it, the longest expiry that document gives.
+  - GitHub emails the owner before the expiry date.
+  - To renew it, regenerate the token with a new one-year expiry and paste the new value
+    into the same secret, under Settings, Secrets and variables, Actions.
+- When the secret is absent, the expression yields the default `GITHUB_TOKEN`, so the
+  workflow still runs and only Branch-Protection goes back to -1.
+  - An expired token is not absent: the secret still holds it and the fallback does not
+    apply. Renew it, or delete the secret.
+- Every workflow of the repository can read a repository secret. `scorecard.yml` is the only
+  one that names it, and it has no `pull_request_target` trigger.
+  [`tests/workflow_supply_chain_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/workflow_supply_chain_test.rs) fails if
+  either stops being true, if the step loses the fallback, or if this section stops stating
+  the scope and the renewal.
+
 ### ThreadSanitizer
 
 `sanitizers.yml` runs the threaded integration suites under
@@ -135,7 +164,7 @@ It also runs on a push to `main` that changes a file those suites compile.
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 160 `unsafe` blocks are libc FFI.
+- Most of this crate's 163 `unsafe` blocks are libc FFI.
 - They concentrate in privilege dropping ([`privilege.rs`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)
   and [`process_isolation.rs`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs)) and capture setup.
 - Recount with `grep -rc 'unsafe {' src/` rather than trusting that figure.
@@ -908,6 +937,11 @@ gate every commit, from any worktree.
   on the commit message.
 - That script runs the private-identity rules of
   [`tests/private_identity_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/private_identity_test.rs) over each line.
+- It also refuses an email address in a trailer (class I).
+  - The trailers are the lines `git interpret-trailers --parse --no-divider` reads as trailers.
+  - The test runs that command with no git configuration, outside any repository.
+  - A GitHub noreply alias and the GitHub support address Dependabot signs with name no person, so a trailer may carry them.
+  - The noreply rule is `_NOREPLY` in [`scripts/check-dco.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-dco.py), read by the test, so the trailer rule and the `DCO` check accept the same addresses.
 - It skips with `NOT CHECKED` on a branch that does not carry the script.
 - [CONTRIBUTING.md](https://github.com/NormB/sipnab/blob/main/CONTRIBUTING.md#git-hooks) describes:
   - what it checks
@@ -1042,6 +1076,7 @@ The matrix has moved twice.
   - Pull request #826 passed every local gate and failed the `g729` row in CI: a function only `vcon` and `api` code called was never used with `g729` alone.
   - A file's feature gate comes from the `cfg` attributes on the `mod` lines that lead to it, and from the inner `cfg` attribute of a test target. Cargo's `[features]` table says which features a row turns on.
   - No Rust or Cargo file changed: only the rows marked `hook`.
+  - A change to `Cargo.toml` or `Cargo.lock` that only moves sipnab's own version, as a release does, counts as no change.
   - Every changed Rust file is behind a gate: for each gate, the rows with the fewest features that compile it, and the rows marked `hook`.
   - Any other change, or changes the script cannot read: every single-feature row the hook can lint (12 today) and the 3 rows marked `hook`. The other 7 combinations stay in CI.
   - That fallback cannot catch a defect that needs two features in a file outside every gated module. CI still runs every row.
@@ -1255,7 +1290,7 @@ Four places pulled from it, and each now does something else:
 - no Docker Hub image in what `cross` builds in
 - one codespell pin that CI and the hooks share
 
-[`pre-push`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-push) adds seventeen hard gates that `cargo test`
+[`pre-push`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-push) adds eighteen hard gates that `cargo test`
 does not cover:
 
 - a check that every pushed commit carries a good signature
@@ -1270,6 +1305,9 @@ does not cover:
 - `cd bpf && cargo clippy -- -D warnings`, on the nightly in
   [`bpf/rust-toolchain.toml`](https://github.com/NormB/sipnab/blob/main/bpf/rust-toolchain.toml)
 - the release-delivery tests
+- a check that neither lock file holds a crate version yanked from crates.io,
+  through [`scripts/deny-yanked-probe.py`](https://github.com/NormB/sipnab/blob/main/scripts/deny-yanked-probe.py),
+  on every push, a tag push included
 - a check of the reduced feature combinations `tls`, `api` and `wasm`
 - CI's clippy command over the feature sets that [`.github/feature-combos.txt`](https://github.com/NormB/sipnab/blob/main/.github/feature-combos.txt) marks `hook`, and over the rows the push's changed files pick
 - a non-Linux compile of the whole tree
@@ -1561,7 +1599,7 @@ The hook greps the tree for that list instead of carrying its own copy.
 - The first draft did hand-keep the list.
   It went stale inside an hour, when a twelfth binary landed mid-review.
 
-**When it runs.** Last, after the seventeen hard gates.
+**When it runs.** Last, after the eighteen hard gates.
 
 - Each of those fails in seconds.
 - Spending a minute on the corpus only to hear that the tree does not
@@ -3123,6 +3161,17 @@ The script holds four rules:
 - `[Unreleased]` holds each heading once and each entry once.
 - A blank line comes before `## [Unreleased]`, before each of its headings and before the first released heading.
 - The released part of the base, from the first `## [x.y.z]` heading to the end, is the end of the staged file, byte for byte.
+  The same holds for the released part of `HEAD` and of the merge base of `HEAD` and `origin/main`.
+  - Why: on 2026-11-25 a merge train merged a branch from before release 0.5.272 into a train that held it.
+    The merge put the branch's `[Unreleased]` entries inside the released `[0.5.272]` section.
+    The branch's released part ends at 0.5.271, so a comparison with the branch alone passed four such merges.
+  - `HEAD` is the first parent of a merge, or the commit that a rebase or a cherry-pick builds on.
+  - With `--base <ref>`, the script compares the released part with that commit only.
+  - A commit whose pin is older than the pin of the index is not compared: the commit with the newest pin is.
+    That applies when another of the commits holds the pin of the index, the released part ends with the released part of that other commit, and the history of that other commit holds the older pin.
+  - Why: on 2026-11-25 main d023f4815 rewrote the released sections 0.5.214 to 0.5.190 and moved the pin.
+    Each branch from before d023f4815 holds the old text, so its `HEAD` and its merge base refused every merge of main until someone edited the pin by hand.
+    A rewrite on purpose writes a new pin, and no later commit moves the pin back, so the newest pin decides.
 
 Verify: the script prints `the CHANGELOG is as the base <commit> has it` and exits 0.
 Exit 1 lists each problem with the first line of the entry and the two headings.
@@ -3136,6 +3185,11 @@ Troubleshooting:
   - When the commit rewrites released sections on purpose, write the sha256 that the message prints to
     [`.config/changelog-released.sha256`](https://github.com/NormB/sipnab/blob/main/.config/changelog-released.sha256) in the same commit.
     The rule passes when that file holds the sha256 of the released part and the base holds another value.
+- A message that starts with `against <commit> (HEAD, the commit this one is built on)`: the merge moved entries into a release that `HEAD` holds.
+  Move them back under `[Unreleased]`, under their headings.
+- A message that says `the pin of the index is older than the pin <sha256>`: the merge kept the branch's pin.
+  Write the sha256 that the message names to
+  [`.config/changelog-released.sha256`](https://github.com/NormB/sipnab/blob/main/.config/changelog-released.sha256), as the other commit has it.
 - The script does not judge the form of an entry. That is the subject of the format gate of the changelog.
 
 ### Re-measuring the benchmarks
