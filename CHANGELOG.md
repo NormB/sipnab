@@ -20,6 +20,13 @@ entry that carries them.
 
 ### Fixed
 
+- **A refused HTTP request no longer breaks the client's next request on that connection.**
+  - Was: An answer sent before the body was read (`401`, `403`, `405`, `413`, `503`) left the connection open, then reset it, so the next request failed.
+  - Effect: Such an answer carries `Connection: close`, and sipnab reads the rest of the body before a clean close, with `close_notify` over TLS.
+  - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
+  - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
+  - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
+
 - **Save as WAV from the RTP Streams view saves only the selected stream.**
   - Was: The TUI saved the whole call as a stereo file of its first two streams, whichever stream was selected (#969).
   - Effect: The RTP Streams list and Stream Detail save the highlighted stream alone, as a mono file, in calls with any number of streams.

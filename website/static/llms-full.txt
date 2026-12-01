@@ -7681,6 +7681,58 @@ For example, a repeated key sent to `POST /v1/persistence` answers:
 Requests are additionally rate-limited to 100 per second per source IP
 (`--api-rate-limit-per-peer`, `0` for no limit). Requests rejected by the rate limiter or connection cap return **`503 Service Unavailable`** (not 429).
 
+### A refusal sent before sipnab reads the body ends the connection
+
+sipnab can answer a request before it reads the request's body: a missing or
+wrong token (`401`), a `Host` it does not answer (`403`), a method the route
+does not take (`405`), a body that is not JSON (`400`) or too large (`413`),
+or the rate limit (`503`). Such an answer carries `Connection: close`, and
+sipnab then reads and drops the rest of the body before it closes the
+connection, so a client that reuses connections opens a new one for its next
+request. Over HTTPS the close ends with a TLS `close_notify`.
+
+The same holds on every sipnab HTTP listener: the REST API and its console,
+[MCP over HTTP](mcp.md), the [fleet center](fleet.md#run-a-fleet-center) and the
+[metrics endpoint](prometheus.md), plain and over TLS.
+
+Limits:
+
+- sipnab reads at most 8 MiB of a refused body, for at most 5 seconds. A
+  client that sends more, or sends more slowly, gets the answer and then a
+  closed connection with the rest of its body unread. No flag or
+  configuration setting changes either limit.
+- A request with `Expect: 100-continue` gets its refusal before it sends the
+  body. sipnab does not ask for the body, and closes the connection.
+
+Before you start: sipnab with `--api` and `--api-key`, as in
+[Getting started](#getting-started), and `curl`.
+
+1. Send a refused request with a body, then a second request on the same
+   connection, with `curl`'s `--next`:
+
+   ```sh
+   head -c 102400 /dev/zero | tr '\0' 'a' |
+     curl -sv -X POST -H 'Content-Type: application/json' \
+       --data-binary @- http://127.0.0.1:8080/v1/persistence \
+       --next -s http://127.0.0.1:8080/health
+   ```
+
+2. Read the first answer's headers in curl's output.
+
+To verify: the first answer is `401` and carries `connection: close`, curl
+says it closed the connection, and sipnab answers the second request `ok` on
+a new connection.
+
+Troubleshooting:
+
+- **The second request fails with `Connection reset by peer`,
+  `RemoteDisconnected` or `SSLEOFError`.** The server is older than this
+  change, or a proxy in front of sipnab answers for it. Check the version
+  with `sipnab --version`, and send the request to sipnab directly.
+- **The first answer has no `connection: close`.** sipnab read the whole
+  body before it answered, so the connection stays open, and sipnab answers
+  the second request on it.
+
 ## OpenAPI specification
 
 sipnab publishes an OpenAPI 3.1 document covering every endpoint on this page:
@@ -14713,7 +14765,7 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 | `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc` (plugin: `rodio`) |
 | `tls` | TLS/DTLS decryption and SRTP key extraction (pure Rust) | `ring`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc` |
 | `hep` | HEP v3 send + v1/v2/v3 receive (Homer Encapsulation Protocol) | `native`, `hmac`, `sha2`, `rustls`, `base64` |
-| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `hmac`, `sha2`, `utoipa`, `rustls`, `tokio-rustls`, `ring`, `hyper`, `hyper-util`, `futures-core`, `tower`, `webpki`, `zeroize` |
+| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `hmac`, `sha2`, `utoipa`, `rustls`, `tokio-rustls`, `ring`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize` |
 | `mcp` | Model Context Protocol server, stdio transport. Lets an AI agent, such as Claude Code or Claude Desktop, drive sipnab. | `native`, `tokio`, `rmcp`, `base64`, `hmac`, `sha2` |
 | `mcp-http` | MCP server over HTTP (Streamable-HTTP). Adds the `--mcp-transport http` option. | `mcp`, `api`, `rmcp/transport-streamable-http-server` |
 | `metrics` | Standalone Prometheus `/metrics` server on a plain TCP listener and threads. Needs neither the `api` feature nor an async runtime. Included by default. | `native`, `base64`, `rustls` |

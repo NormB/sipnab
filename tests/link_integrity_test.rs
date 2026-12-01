@@ -1968,7 +1968,10 @@ fn wiki_intra_docs_links_resolve() -> Result<(), TestError> {
     // step links "Tell it which sources to trust" for the installer's `10/8`.
     // 2782 -> 2783 (#969, +1): docs/examples.md's "N of M stream(s)" row links
     // "Export a WAV from the TUI".
-    const EXPECTED_WIKI_LINKS: usize = 2783;
+    // 2783 -> 2787 (HTTP-EARLY-ANSWER, +4): docs/rest-api.md's "A refusal sent
+    // before sipnab reads the body ends the connection" links mcp.md,
+    // fleet.md, prometheus.md and its own "Getting started".
+    const EXPECTED_WIKI_LINKS: usize = 2787;
     // Raised 459 -> 460 when SRC1 stage 1 shipped: docs/cli-reference.md's
     // `--hep-listen` row now points at cookbook recipe "Take signaling from HEP and media off the wire, in one process" in docs/examples.md
     // rather than restating how to pair `-L` with `-d`. Attributed per file

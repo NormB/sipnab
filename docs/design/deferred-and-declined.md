@@ -745,7 +745,7 @@ to MCP — the real cost of the feature, and it is not small.
 **The server's own idea of what it is holding is per-session and immutable.**
 `SipnabMcp` is cloned per HTTP session — [`transport.rs:587`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L587)<!-- "/// * `server` — the tool" -->
 documents *"the tool server; cloned per HTTP session"* and
-[`:736-737`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L736-L737)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
+[`:740-741`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L740-L741)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:633-658`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L633-L658)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
