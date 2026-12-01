@@ -17,6 +17,8 @@ entry that carries them.
   - Limit: Without the key, the file keeps the fixed column set.
   - Docs: [Save the call list's columns as CSV](docs/tui-walkthrough.md#save-the-call-lists-columns-as-csv)
 
+## [0.5.279] - 2026-12-01
+
 ### Security
 
 - **The TypeScript client's lockfile advanced past the `cross-spawn` advisory GHSA-ghv9-86vm-4v8m.**
