@@ -8,6 +8,19 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
+  - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
+  - Effect: A record whose length does not fit the ring stops the read there, and sipnab no longer reads outside the ring.
+- **A saved file reports an error when its directory cannot be synced to disk.**
+  - Was: Several writes reported success without syncing the file's directory, so a crash could still lose the new file.
+  - Effect: The error says the new contents are in place but may not survive a crash.
+  - Effect: This covers config, names, notes and TUI saves, `--strip-secrets`, `--redact-map`, `--notes` copies and `--vcon-fetch`.
+  - Effect: The fleet member's spool and the fleet center's store files are synced the same way.
+
 ## [0.5.280] - 2026-12-01
 
 ### Changed
