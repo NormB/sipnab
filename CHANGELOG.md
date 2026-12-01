@@ -16,6 +16,7 @@ entry that carries them.
   - Effect: A branch-tracked run over 40,000 SIP packets runs 94% fewer instructions; the output and the exit status stay the same.
 - **The TFPS guide builds `68628398`, which blocks password guessers on the SIP server's machine.**
   - Effect: TFPS v0.3.1 never sees the answers a SIP server on the same machine sends, so its failed-password rule never fires there.
+  - Effect: The guide says TFPS's installer trusts `10/8` in `ignoreip`, and how to change that.
   - Limit: The guide's steps last ran at `984577dc`; they were not run again at `68628398`.
   - Docs: [Install TFPS](docs/tfps.md#install-tfps)
 

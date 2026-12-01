@@ -71376,6 +71376,13 @@ It ends with `tfps is running`. What it installed:
 | `/var/lib/tfps/tfps.db` | what TFPS has learned, and its audit log |
 | `/var/lib/tfps/manual_actions-YYYYMM.jsonl` | who placed each `tfps_ctl ban` and `unban`, and why; written on the first one |
 
+The settings the installer writes list the private range `10/8`, every address
+that starts with `10.`, in `ignoreip`.
+
+- TFPS never blocks a source in that range.
+- To change that, edit `ignoreip` in `/etc/tfps/config.json` and restart TFPS.
+  [Tell it which sources to trust](#tell-it-which-sources-to-trust) does both.
+
 ## Check that it is enforcing
 
 ```bash
