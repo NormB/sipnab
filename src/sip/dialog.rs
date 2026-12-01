@@ -32,7 +32,8 @@ pub enum DialogState {
     Completed,
     /// The INVITE transaction was terminated: a CANCEL was seen, a 487 came
     /// back, or both. Either alone is enough — the CANCEL can take a different
-    /// path from the response, and a capture can begin mid-dialog.
+    /// path from the response, and a capture can begin mid-dialog. A CANCEL
+    /// counts only before the INVITE's final response ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
     Canceled,
     /// Final error response received (4xx, 5xx, or 6xx).
     Failed,

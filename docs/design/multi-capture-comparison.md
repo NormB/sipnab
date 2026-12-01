@@ -80,7 +80,7 @@ agreed, and destroys the disagreement it was built to find.
 
 A back-to-back user agent terminates one dialog and originates another. New
 Call-ID, new tags, new branch, frequently a rewritten From and To. Nothing in
-`SipDialog` ([`dialog.rs:154-270`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L154-L270)<!-- "pub struct SipDialog {" -->) survives the crossing
+`SipDialog` ([`dialog.rs:155-271`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L155-L271)<!-- "pub struct SipDialog {" -->) survives the crossing
 as a stable identifier. `call_id`, `from_tag`, `to_tag`, `src_addr`, `dst_addr`,
 `src_port` and `dst_port` all change by definition; `from_user` and `to_user`
 change whenever the B2BUA does number translation, which is most of why it is

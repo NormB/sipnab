@@ -10,7 +10,12 @@ entry that carries them.
 
 ## [Unreleased]
 
-Not released. A TLA+ model of SIP dialog tracking under docs/design/formal/, its design page and a conformance test that replays the model's traces through the dialog tracker; nothing a user of the released artifacts can see.
+### Fixed
+
+- **A CANCEL that crosses a call's final response no longer marks the call canceled.**
+  - Was: a CANCEL captured after the 200, 486 or 302 showed an answered, failed or redirected call as `Canceled`.
+  - Effect: once the call has its final response, a later CANCEL changes nothing.
+  - Docs: [Dialog state machines](docs/sip-methods.md#dialog-state-machines)
 
 ## [0.5.278] - 2026-11-30
 

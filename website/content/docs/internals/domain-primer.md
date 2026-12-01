@@ -240,6 +240,10 @@ by CSeq method.
 - The 487 is the reported outcome.
 - The 200 that merely acknowledged the CANCEL transaction drops out.
   It belongs to a different CSeq.
+- A CANCEL moves only a call with no final response yet.
+  - One that arrives after the 2xx, 486 or 302 changes nothing
+    ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
+  - It crossed that response on the wire; the callee answers it with a 481 or a 200.
 
 The transaction is a coordinate of the table, not a filter the code applies afterwards.
 This exchange shows why.

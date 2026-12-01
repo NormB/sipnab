@@ -231,6 +231,11 @@ no repeated message ever changed sipnab's state.
 
 ### FS-1. A CANCEL after the final re-labels the call (tracker defect)
 
+**Fixed** by the commit "fix(sip): a CANCEL after the INVITE's final response
+changes nothing": the CANCEL arm moves only an undecided call (`Trying`,
+`Ringing`). The test `fs1_a_cancel_after_the_final_response_changes_nothing`
+holds it. What follows describes the defect as found.
+
 | Shortest sequence | RFC label | sipnab |
 |---|---|---|
 | `INV 100 200I ACK2 CAN 481C BYE 200B` | `InCall` after `CAN`, then `Completed` | `Canceled` after `CAN`, then `Completed` |
@@ -248,7 +253,8 @@ to the CANCEL in the first two rows says the same on the wire.
 
 Cause: `request_cell` moves an INVITE dialog to `Canceled` on any CANCEL,
 whatever the state
-([`dialog_state_machine.rs:254`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L254)<!-- "SipMethod::Cancel => Cell::To(DialogState::Canceled)," -->).
+([`dialog_state_machine.rs:254`](https://github.com/NormB/sipnab/blob/b2b5b15e7d65785f5cb34089d17e885dd10bc6f6/src/sip/dialog_state_machine.rs#L254)<!-- "SipMethod::Cancel => Cell::To(DialogState::Canceled)," -->,
+pinned to the commit the conformance run read).
 That breaks the rule the same module states for responses: "once a final
 response has decided the call, a later message about the same transaction
 may not re-decide it. That property is what makes the live store's answer
@@ -278,11 +284,16 @@ dialog terminated normally" (`dialog.rs:31`), and a call that was never
 answered is reported as one that was.
 
 Cause: `request_cell` moves an INVITE dialog to `Completed` on any BYE
-([`dialog_state_machine.rs:256`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L256)<!-- "SipMethod::Bye => Cell::To(DialogState::Completed)," -->).
+([`dialog_state_machine.rs:256`](https://github.com/NormB/sipnab/blob/b2b5b15e7d65785f5cb34089d17e885dd10bc6f6/src/sip/dialog_state_machine.rs#L256)<!-- "SipMethod::Bye => Cell::To(DialogState::Completed)," -->,
+pinned to the commit the conformance run read).
 
 Groups: 6 (3 `prefix`, 3 `end`).
 
 ### FS-3. A re-INVITE's 2xx answers a call FS-1 ended (tracker defect, needs FS-1)
+
+**No longer reachable in legal traffic** once FS-1 is fixed: the CANCEL that
+moved the ended call to `Canceled` changes nothing now, and the conformance
+test no longer finds this group. The routing it exposed is fixed separately.
 
 `INV 100 200I ACK2 RINV BYEc 200Bc CAN 200R 481C RACK2`: RFC label
 `Completed`, sipnab `InCall`. The callee's BYE ended the call; the reordered
@@ -301,7 +312,7 @@ the 487 follows, both end `Canceled`. When a 2xx crossed the CANCEL, sipnab
 moves from the final state `Canceled` to `InCall`, which P1 forbids. When a
 486 or a 302 crossed it, as in this sequence, sipnab stays `Canceled` to the
 end, because those arms move only an undecided call
-([`dialog_state_machine.rs:471-484`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L471-L484)<!-- "ResponseClass::Redirect => {" -->),
+([`dialog_state_machine.rs:484-497`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L484-L497)<!-- "ResponseClass::Redirect => {" -->),
 while the RFC outcome is `Failed` or `Redirected`: the INVITE's one final
 response was seen, and it was not a 487. That end result is wrong even by
 sipnab's own rationale. The first half, `Canceled` before any final, sipnab
@@ -355,7 +366,7 @@ compared byte for byte with the saved copy.
 | "a `2xx` beats a `CANCEL`" | `dialog_state_machine.rs:202-205`; `dialog.rs:119-121` | `invite_answerable`, `:206` | holds when the 2xx comes after the CANCEL; fails when it comes before: FS-1 |
 | "once a final response has decided the call, a later message about the same transaction may not re-decide it. That property is what makes the live store's answer independent of the order packets arrive in." | `dialog_state_machine.rs:433-437` | the guards in `invite_response_cell` | holds for responses; the CANCEL and BYE request arms re-decide: FS-1, FS-2 |
 | "sipnab records the ACK but makes **no state transition**" | [`domain-primer.md:136`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L136)<!-- "- sipnab records the ACK but makes" --> | `dialog_state_machine.rs:276` | holds on every trace, the ACK for a 2xx included (P4) |
-| A `2xx` to a `BYE` ends the call even when the BYE was missed | [`domain-primer.md:246-248`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L246-L248)<!-- "- A `2xx` answering a `BYE` *is* evidence" --> | `dialog_state_machine.rs:357-363` | consistent; the model never loses a BYE the tap must see, so this path is not exercised |
+| A `2xx` to a `BYE` ends the call even when the BYE was missed | [`domain-primer.md:250-252`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L250-L252)<!-- "- A `2xx` answering a `BYE` *is* evidence" --> | `dialog_state_machine.rs:357-363` | consistent; the model never loses a BYE the tap must see, so this path is not exercised |
 | A retransmission "changes nothing else but the two times" | `dialog_store.rs:3461-3463` | `dialog_store.rs:3512-3537` (`seen_cseq_key`, `dialog.rs:347`) | holds on every trace (P3) |
 | Arrival order does not change the outcome "for answered, canceled and failed calls alike" | [`tests/arrival_order_parity_test.rs:57`](https://github.com/NormB/sipnab/blob/main/tests/arrival_order_parity_test.rs#L57)<!-- "//! responses — for answered, canceled and failed calls alike." --> | the guards above | holds for the permutations that file tests; fails for a CANCEL or BYE that crosses a final: FS-1, FS-2 |
 | The linter checks "does this traffic obey the specification" | [`src/sip/lint/mod.rs:20-23`](https://github.com/NormB/sipnab/blob/main/src/sip/lint/mod.rs#L20-L23)<!-- "//! # Conformance is not outcome" --> | the rules in [`src/sip/lint/dialog.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/lint/dialog.rs) | no rule covers message order: FS-6 |

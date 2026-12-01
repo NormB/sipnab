@@ -422,7 +422,10 @@ fn disagreements(
                             Key {
                                 kind: "unflagged",
                                 model: model.clone(),
-                                tracker: step.tracker.to_string(),
+                                // Keyed by the forbidden message alone: the
+                                // label sipnab shows on a forbidden trace is
+                                // not what the finding is about.
+                                tracker: "-".to_string(),
                                 token: token.clone(),
                             },
                             trace,
@@ -487,62 +490,47 @@ fn disagreements(
     Ok((groups, totals))
 }
 
-/// The disagreements sipnab had on 2026-11-30, each as `(kind, model,
-/// tracker, token, finding)`. The finding names the entry in section 4 of
-/// `docs/design/formal-sip-dialog.md` that explains it.
+/// The disagreements sipnab still has, each as `(kind, model, tracker,
+/// token, finding)`, and why each remains. The finding names the entry in
+/// section 4 of `docs/design/formal-sip-dialog.md`. Fixed findings leave
+/// this list; the `fs*` tests below hold them.
 const KNOWN: &[(&str, &str, &str, &str, &str)] = &[
-    // FS-1: a CANCEL that arrives after the INVITE's final re-labels the
-    // call Canceled (RFC 3261 9.2: it "has no effect").
-    ("prefix", "InCall", "Canceled", "CAN", "FS-1"),
-    ("prefix", "Completed", "Canceled", "CAN", "FS-1"),
-    ("prefix", "Failed", "Canceled", "CAN", "FS-1"),
-    ("prefix", "Redirected", "Canceled", "CAN", "FS-1"),
-    ("end", "Completed", "Canceled", "-", "FS-1"),
-    // A CANCEL after a 486 or 302 (FS-1), or one a 486 or 302 crossed (FS-4).
-    ("end", "Failed", "Canceled", "-", "FS-1, FS-4"),
-    ("end", "Redirected", "Canceled", "-", "FS-1, FS-4"),
     // FS-2: a BYE that ends no session (an early dialog, or one a non-2xx
-    // already ended) labels the call Completed (RFC 3261 15, 15.1.2).
+    // already ended) labels the call Completed (RFC 3261 15, 15.1.2). Fixed
+    // in the next commit.
     ("prefix", "Ringing", "Completed", "BYE", "FS-2"),
     ("prefix", "Failed", "Completed", "BYE", "FS-2"),
     ("prefix", "Redirected", "Completed", "BYE", "FS-2"),
     ("end", "Canceled", "Completed", "-", "FS-2"),
     ("end", "Failed", "Completed", "-", "FS-2"),
     ("end", "Redirected", "Completed", "-", "FS-2"),
-    // FS-3: after FS-1, the 2xx to a re-INVITE answers the ended call again.
-    ("end", "Completed", "InCall", "-", "FS-3"),
-    // FS-4: a CANCEL before the final labels the call Canceled at once.
+    // FS-4, end results: a 486 or 302 that crossed the CANCEL leaves the
+    // call Canceled. Fixed in a later commit.
+    ("end", "Failed", "Canceled", "-", "FS-4"),
+    ("end", "Redirected", "Canceled", "-", "FS-4"),
+    // FS-4: a CANCEL before the final labels the call Canceled at once, where
+    // the RFC says the final response decides (9.1, 9.2). Remains because
+    // sipnab documents it on purpose, for captures that miss the 487
+    // (docs/internals/domain-primer.md). It conflicts with P1 when a 2xx,
+    // 486 or 302 crossed the CANCEL; changing it is a proposal for the
+    // owner, not something this fix decides.
     ("prefix", "Ringing", "Canceled", "CAN", "FS-4"),
     ("prefix", "Trying", "Canceled", "CAN", "FS-4"),
-    // FS-5: no label for an INVITE that never drew a response.
+    // FS-5: no label for an INVITE that never drew a response (timer B,
+    // 17.1.1.2, 8.1.3.1). Remains: a new label is a feature, filed in the
+    // backlog as FS-5-INVITE-TIMER-B-LABEL.
     ("end", "TimedOut", "Trying", "-", "FS-5"),
-    // FS-6: no lint finding for a message order the RFC forbids.
-    ("unflagged", "Violation", "Canceled", "486I", "FS-6"),
-    ("unflagged", "Violation", "Canceled", "487I", "FS-6"),
-    ("unflagged", "Violation", "Canceled", "ACK2", "FS-6"),
-    ("unflagged", "Violation", "Canceled", "CAN", "FS-6"),
-    ("unflagged", "Violation", "Canceled", "RINV", "FS-6"),
-    ("unflagged", "Violation", "Completed", "200I", "FS-6"),
-    ("unflagged", "Violation", "Completed", "486I", "FS-6"),
-    ("unflagged", "Violation", "Completed", "487I", "FS-6"),
-    ("unflagged", "Violation", "Completed", "ACK2", "FS-6"),
-    ("unflagged", "Violation", "Completed", "BYE", "FS-6"),
-    ("unflagged", "Violation", "Completed", "BYEc", "FS-6"),
-    ("unflagged", "Violation", "Completed", "RINV", "FS-6"),
-    ("unflagged", "Violation", "Failed", "200I", "FS-6"),
-    ("unflagged", "Violation", "Failed", "487I", "FS-6"),
-    ("unflagged", "Violation", "Failed", "RINV", "FS-6"),
-    ("unflagged", "Violation", "InCall", "200I", "FS-6"),
-    ("unflagged", "Violation", "InCall", "486I", "FS-6"),
-    ("unflagged", "Violation", "InCall", "487I", "FS-6"),
-    ("unflagged", "Violation", "Redirected", "200I", "FS-6"),
-    ("unflagged", "Violation", "Redirected", "486I", "FS-6"),
-    ("unflagged", "Violation", "Redirected", "487I", "FS-6"),
-    ("unflagged", "Violation", "Redirected", "RINV", "FS-6"),
-    ("unflagged", "Violation", "Ringing", "ACK2", "FS-6"),
-    ("unflagged", "Violation", "Ringing", "RINV", "FS-6"),
-    ("unflagged", "Violation", "Trying", "ACK2", "FS-6"),
-    ("unflagged", "Violation", "Trying", "RINV", "FS-6"),
+    // FS-6: no lint finding for a message order the RFC forbids, keyed by
+    // the forbidden message. Remains: new lint rules are a feature, filed
+    // in the backlog as FS-6-LINT-ORDER-RULES.
+    ("unflagged", "Violation", "-", "200I", "FS-6"),
+    ("unflagged", "Violation", "-", "486I", "FS-6"),
+    ("unflagged", "Violation", "-", "487I", "FS-6"),
+    ("unflagged", "Violation", "-", "ACK2", "FS-6"),
+    ("unflagged", "Violation", "-", "BYE", "FS-6"),
+    ("unflagged", "Violation", "-", "BYEc", "FS-6"),
+    ("unflagged", "Violation", "-", "CAN", "FS-6"),
+    ("unflagged", "Violation", "-", "RINV", "FS-6"),
 ];
 
 /// Print the groups, the shortest example of each with the message marked.
@@ -732,4 +720,117 @@ fn the_tracker_agrees_with_the_model_except_the_known_findings() -> Result<(), T
         report(&groups)
     );
     Ok(())
+}
+
+// ── One test per finding ─────────────────────────────────────────────
+//
+// Each case is a sequence the model produces (or, where it says so, one it
+// forbids), with sipnab's state expected after every message. A failure
+// names the finding and the RFC rule; the sequences are the shortest
+// examples the conformance run reported, and the cases marked "kept" are
+// behaviors the fixes must not change.
+
+/// sipnab's state name after each message of `tokens`, replayed through a
+/// fresh store exactly as the conformance run replays a trace.
+fn states_after(tokens: &[&str]) -> Result<Vec<&'static str>, TestError> {
+    // Read and parsed once per test binary, not once per case.
+    static MSGS: std::sync::OnceLock<Result<BTreeMap<String, SipMessage>, String>> =
+        std::sync::OnceLock::new();
+    let msgs = MSGS
+        .get_or_init(|| {
+            fixture()
+                .and_then(|f| messages(&f))
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map_err(|e| format!("the fixture must load: {e}"))?;
+    let base = base_time()?;
+    let mut store = DialogStore::new(16, false);
+    let mut states = Vec::with_capacity(tokens.len());
+    for (i, token) in tokens.iter().enumerate() {
+        let mut msg = msgs
+            .get(*token)
+            .ok_or_else(|| format!("no message for token {token}"))?
+            .clone();
+        msg.timestamp = base + chrono::Duration::milliseconds(10 * i64::try_from(i)?);
+        store.process_message(msg);
+        let dialog = store
+            .get(CALL_ID)
+            .ok_or("every token carries the Call-ID, so the store holds the dialog")?;
+        states.push(dialog.state().as_str());
+    }
+    Ok(states)
+}
+
+/// Replay each `(sequence, expected states)` case and report every one
+/// that differs, under `rule`.
+fn check_cases(rule: &str, cases: &[(&str, &str)]) -> Result<(), TestError> {
+    let mut wrong = Vec::new();
+    for (sequence, expected) in cases {
+        let tokens: Vec<&str> = sequence.split_whitespace().collect();
+        let want: Vec<&str> = expected.split_whitespace().collect();
+        assert_eq!(
+            tokens.len(),
+            want.len(),
+            "case {sequence:?} lists {} states for {} messages",
+            want.len(),
+            tokens.len()
+        );
+        let got = states_after(&tokens)?;
+        if got != want {
+            wrong.push(format!("  {sequence}\n    want {want:?}\n    got  {got:?}"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{rule}\n{} of {} cases differ:\n{}",
+        wrong.len(),
+        cases.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+#[test]
+fn fs1_a_cancel_after_the_final_response_changes_nothing() -> Result<(), TestError> {
+    check_cases(
+        "FS-1: RFC 3261 9.2, a CANCEL that reaches the capture after the INVITE's final \
+         response has no effect on the call",
+        &[
+            // The CANCEL crossed the 2xx: the call is answered.
+            (
+                "INV 100 200I ACK2 CAN 481C",
+                "Trying Trying InCall InCall InCall InCall",
+            ),
+            (
+                "INV 180 200I CAN ACK2 481C BYE 200B",
+                "Trying Ringing InCall InCall InCall InCall Completed Completed",
+            ),
+            // Reordered behind the BYE: the call stays completed.
+            (
+                "INV 100 200I ACK2 BYE 200B CAN 481C",
+                "Trying Trying InCall InCall Completed Completed Completed Completed",
+            ),
+            (
+                "INV 100 200I ACK2 BYEc 200Bc CAN 481C",
+                "Trying Trying InCall InCall Completed Completed Completed Completed",
+            ),
+            // After a failure or a redirect.
+            (
+                "INV 100 486I ACKF CAN 200C",
+                "Trying Trying Failed Failed Failed Failed",
+            ),
+            (
+                "INV 100 302I ACKF CAN 200C",
+                "Trying Trying Redirected Redirected Redirected Redirected",
+            ),
+            // Kept: a CANCEL before the final labels the call at once (FS-4),
+            // and a capture that opens on a CANCEL says the caller gave up.
+            (
+                "INV 180 CAN 200C 487I ACKF",
+                "Trying Ringing Canceled Canceled Canceled Canceled",
+            ),
+            ("CAN 200C", "Canceled Canceled"),
+        ],
+    )
 }

@@ -54,6 +54,9 @@ states. A state that no machine reaches is a state that no filter can select:
 - `Expired` is a de-registration. It is a 2xx to a `REGISTER` whose `Contact` granted
   zero seconds.
 - `Redirected` is a 3xx. Every machine can draw it.
+- A `CANCEL` makes an INVITE call `Canceled` only before the call's final response.
+  - One captured after the 2xx, 486 or 302 changes nothing
+    ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
 
 <!-- vale off -->
 

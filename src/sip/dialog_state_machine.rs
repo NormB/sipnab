@@ -248,10 +248,23 @@ fn request_cell(
     match family {
         Family::Invite => match method {
             // RFC 3261 §9.1: a CANCEL asks the UAS to stop the pending
-            // INVITE. Unconditional — the CANCEL is proof it was asked, and a
-            // 2xx that beat it re-establishes the call through the response
-            // half of the table.
-            SipMethod::Cancel => Cell::To(DialogState::Canceled),
+            // INVITE. While the INVITE is undecided the CANCEL is proof it
+            // was asked, and a 2xx that crossed it re-establishes the call
+            // through the response half of the table. Once the INVITE has
+            // its final response, §9.2: the CANCEL "has no effect on the
+            // processing of the original request, no effect on any session
+            // state". It reaches the capture after that response whenever it
+            // crossed it on the wire, so this is ordinary traffic, not a
+            // malformed capture.
+            SipMethod::Cancel => {
+                if invite_undecided(state) {
+                    Cell::To(DialogState::Canceled)
+                } else {
+                    Cell::Stay(
+                        "a CANCEL after the INVITE's final response has no effect (RFC 3261 9.2)",
+                    )
+                }
+            }
             // RFC 3261 §15.1: a BYE terminates the session.
             SipMethod::Bye => Cell::To(DialogState::Completed),
             // RFC 3515 §2: a REFER inside an established call asks for a
@@ -1024,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bye_completes_and_a_cancel_cancels_from_every_state() {
+    fn a_bye_completes_from_every_state() {
         for state in &STATES {
             assert_eq!(
                 transition(
@@ -1038,18 +1051,40 @@ mod tests {
                 Cell::To(DialogState::Completed),
                 "a BYE in {state:?} must end the call"
             );
-            assert_eq!(
-                transition(
-                    Family::Invite,
-                    &Arrival::Request {
-                        method: &SipMethod::Cancel,
-                        subscription_state: None,
-                    },
-                    state,
-                ),
-                Cell::To(DialogState::Canceled),
-                "a CANCEL in {state:?} must cancel the call"
+        }
+    }
+
+    /// A CANCEL cancels only an undecided INVITE. This test used to require
+    /// it from EVERY state, which is the defect the TLA+ conformance test
+    /// found (FS-1 in docs/design/formal-sip-dialog.md): a CANCEL that
+    /// crossed the final response re-labeled an answered, completed, failed
+    /// or redirected call `Canceled`.
+    #[test]
+    fn a_cancel_cancels_only_an_undecided_invite() {
+        // RFC 3261 9.1, 9.2: the INVITE has no final response yet.
+        let cancel_cancels = [DialogState::Trying, DialogState::Ringing];
+        for state in &STATES {
+            let cancel = transition(
+                Family::Invite,
+                &Arrival::Request {
+                    method: &SipMethod::Cancel,
+                    subscription_state: None,
+                },
+                state,
             );
+            if cancel_cancels.contains(state) {
+                assert_eq!(
+                    cancel,
+                    Cell::To(DialogState::Canceled),
+                    "a CANCEL in {state:?} must cancel the call"
+                );
+            } else {
+                assert!(
+                    matches!(cancel, Cell::Stay(_)),
+                    "a CANCEL in {state:?}, after the final response, must change nothing \
+                     (RFC 3261 9.2), got {cancel:?}"
+                );
+            }
         }
     }
 
