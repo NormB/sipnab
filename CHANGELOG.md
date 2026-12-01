@@ -8,6 +8,14 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
+  - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
+  - Effect: A record whose length does not fit the ring stops the read there, and sipnab no longer reads outside the ring.
+
 ## [0.5.278] - 2026-11-30
 
 ### Changed
