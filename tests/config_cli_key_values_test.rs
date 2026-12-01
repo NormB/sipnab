@@ -380,6 +380,15 @@ static KEY_SPECS: &[KeySpec] = &[
             ctx: "",
         },
     ),
+    (
+        "display",
+        "csv_columns",
+        KeyKind::Literal {
+            accept: &["\"fixed\"", "\"call-list\"", "\"Call-List\"", "\"FIXED\""],
+            reject: &["\"x\"", "\"\"", "\"call_list\"", "\"sorted\""],
+            ctx: "",
+        },
+    ),
     ("display", "delta_time", KeyKind::Bool),
     ("display", "extended_flow", KeyKind::Bool),
     ("display", "fold", KeyKind::Bool),

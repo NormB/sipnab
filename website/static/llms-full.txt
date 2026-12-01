@@ -19613,6 +19613,81 @@ nothing selected, it saves everything.
   arrows and notes.
 - Without the cap, a long call would export as a blank panel with no error.
 
+## Save the call list's columns as CSV
+
+The CSV save writes a fixed set of eleven columns. Set `csv_columns` to
+`"call-list"` and it writes the columns the call list shows instead, in the
+order the call list draws them.
+
+**Before you start**
+
+- A sipnab build with the `tui` feature.
+- A config file you can edit. sipnab reads the file you pass with `--config`,
+  else the first one it finds; [File Locations](config-reference.md#file-locations)
+  lists the order.
+- No other system needs a change. A program that reads the saved file must
+  accept the columns you choose. Without the key, the file keeps the fixed
+  set, so a program that reads it today keeps working.
+
+**Steps**
+
+1. Add the key under `[display]` in the config file:
+
+   ```toml
+   [display]
+   csv_columns = "call-list"
+   ```
+
+2. Start sipnab on a capture or an interface.
+3. Press `F10` and show or hide columns with `Space`.
+   - Press `s` in the selector to keep the layout for later runs.
+   - In sngrep mode, `-` and `+` in the selector move a column.
+4. Check the dialogs to save with `Space`, or filter or search the list.
+   With none checked, sipnab saves every dialog the list shows.
+5. Press `F2`, Tab to CSV, and press `Enter`.
+
+**What the file holds**
+
+The first column is always `call_id`. One column follows for each visible
+call-list column, in the order the call list draws them:
+
+| Call-list column | CSV column | Holds |
+|------------------|------------|-------|
+| `#` | `row` | The dialog's number, as the `#` column shows it |
+| `Method` | `method` | The initial SIP method |
+| `From` | `from` | The From user; empty when the URI has none |
+| `To` | `to` | The To user; empty when the URI has none |
+| `Source` | `src_ip` | The first message's source address |
+| `Destination` | `dst_ip` | The first message's destination address |
+| `State` | `state` | The dialog state, as the fixed set writes it |
+| `Msgs` | `messages` | The message count |
+| `Date` | `created_at` | The dialog's start, RFC 3339 in UTC, to the second |
+| `PDD` | `pdd_ms` | The post-dial delay in milliseconds; empty when unknown |
+| `Duration` | `duration_ms` | First to newest message, in milliseconds |
+
+- A column holds the value, not the drawn cell: no checkbox, no `ms` unit, no
+  host name, and no From/To or timestamp display mode.
+- A column both sets write holds the same value in both.
+- Text cells get the same formula guard as the fixed set, described under
+  [Save what you found](#save-what-you-found).
+
+**Verify**
+
+- The status line reads `Saved N dialogs (CSV) to` and the path.
+- The first line of the file is `call_id`, then the names of the columns you
+  show, in the call list's order.
+
+**Troubleshoot**
+
+- **`No call-list columns are visible`.** The call list hides every column,
+  so sipnab writes no file. Show a column with `F10`, or set
+  `csv_columns = "fixed"`.
+- **sipnab refuses to start and names `csv_columns`.** The value is not
+  `fixed` or `call-list`. [Errors](errors.md) has the message and the fix.
+- **The file still holds the fixed set.** The run did not read the key. Check
+  that the key sits under `[display]` in the file the run loaded.
+- **A column is missing.** The call list hides it. Show it with `F10`.
+
 ## Send your notes with the frames they are about
 
 Select the message that matters and press `C`. Type the note and press Enter.
@@ -25978,6 +26053,19 @@ A `[diagnosis]` threshold is 0, negative, infinity or NaN (not-a-number).
 - The printed line starts with `invalid config value: `.
 
 **What to do:** Set `color_mode` to `method`, `call_id` or `cseq`, in lower case, or remove the key.
+
+**Exit code:** 1.
+
+### `[display] csv_columns must be one of fixed, call-list, got {m:?}`
+
+`[display] csv_columns` names a column set that the CSV save of the terminal UI does not have.
+
+- `{m:?}` is the value in the file.
+- `fixed` is the column set every earlier release wrote; `call-list` is the call list's visible columns. Case does not matter.
+- sipnab checks this key only in builds that include the terminal UI.
+- The printed line starts with `invalid config value: `.
+
+**What to do:** Set `csv_columns` to `fixed` or `call-list`, or remove the key.
 
 **Exit code:** 1.
 
@@ -37404,6 +37492,7 @@ Output and TUI display settings.
 | `sngrep_mode` | boolean | `false` | sngrep's keys and colors in the TUI. `--sngrep-mode` turns it on. `--no-sngrep-mode` forces it off |
 | `mouse_capture` | boolean | `true` | Whether the TUI captures the mouse when it starts. `false` opens it with capture off, so the terminal's own drag-to-select works; `F12` toggles capture at runtime. With capture on, the mouse wheel scrolls |
 | `view_filter_detail` | string | `"summary"` | How status line 3 shows the filter the F7 dialog built. `"summary"` names each selection in a few words, such as `F7: 7 methods, From~alice`. `"full"` shows the expression. A filter typed as an expression is always shown in full. The `filter_detail` key (default `F`) toggles it at runtime. sipnab refuses any other value, naming the key |
+| `csv_columns` | string | `"fixed"` | Which columns the TUI's CSV save writes. `"fixed"` writes `call_id,method,state,from,to,src_ip,dst_ip,messages,pdd_ms,setup_ms,created_at`, as every earlier release did. `"call-list"` writes `call_id`, then the call list's visible columns in the order the call list draws them. Matched without regard to case. sipnab refuses any other value, naming the key. See [Save the call list's columns as CSV](tui-walkthrough.md#save-the-call-lists-columns-as-csv) |
 | `visible_columns` | array of strings | all columns | Call-list columns to show, by name (case-insensitive): `"#"`, `"Method"`, `"From"`, `"To"`, `"Source"`, `"Destination"`, `"State"`, `"Msgs"`, `"Date"`, `"PDD"`, `"Duration"`. Adjust at runtime with F10; `s` in the column selector writes the layout into the config file this run loaded (or the user config file (`$XDG_CONFIG_HOME/sipnab/sipnab.toml`, by default `~/.config/sipnab/sipnab.toml`) when none was), so it persists across sessions. sipnab refuses that save when the settings came from `/etc/sipnab/sipnab.toml` |
 
 ```toml

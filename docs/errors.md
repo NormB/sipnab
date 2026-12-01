@@ -1112,6 +1112,19 @@ A `[diagnosis]` threshold is 0, negative, infinity or NaN (not-a-number).
 
 **Exit code:** 1.
 
+### `[display] csv_columns must be one of fixed, call-list, got {m:?}`
+
+`[display] csv_columns` names a column set that the CSV save of the terminal UI does not have.
+
+- `{m:?}` is the value in the file.
+- `fixed` is the column set every earlier release wrote; `call-list` is the call list's visible columns. Case does not matter.
+- sipnab checks this key only in builds that include the terminal UI.
+- The printed line starts with `invalid config value: `.
+
+**What to do:** Set `csv_columns` to `fixed` or `call-list`, or remove the key.
+
+**Exit code:** 1.
+
 ### `[display] is not a table`
 
 You saved the column layout from the terminal UI (the `s` action in the F10 column selector). sipnab could not add `visible_columns` to the configuration file.

@@ -1963,7 +1963,11 @@ fn wiki_intra_docs_links_resolve() -> Result<(), TestError> {
     // when sipnab cannot write standard output"; docs/output-formats.md 2 (the
     // NDJSON how-to's troubleshoot item links that how-to, and that how-to's
     // troubleshoot item links back).
-    const EXPECTED_WIKI_LINKS: usize = 2780;
+    // 2780 -> 2784 (CSV-CONFIGURED-COLUMNS, +4): docs/config-reference.md's
+    // `csv_columns` row links "Save the call list's columns as CSV"; that
+    // how-to in docs/tui-walkthrough.md links "File Locations", "Save what you
+    // found" and docs/errors.md.
+    const EXPECTED_WIKI_LINKS: usize = 2784;
     // Raised 459 -> 460 when SRC1 stage 1 shipped: docs/cli-reference.md's
     // `--hep-listen` row now points at cookbook recipe "Take signaling from HEP and media off the wire, in one process" in docs/examples.md
     // rather than restating how to pair `-L` with `-d`. Attributed per file

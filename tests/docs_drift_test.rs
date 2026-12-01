@@ -6814,7 +6814,10 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1534 -> 1538 (SIP torture tests): the verdict and coverage tables of
     // "IETF SIP torture tests" in docs/internals/testing.md and its site
     // mirror (+4).
-    const EXPECTED_TABLES: usize = 1538;
+    // 1538 -> 1540 (CSV-CONFIGURED-COLUMNS): the column table of "Save the
+    // call list's columns as CSV" in docs/tui-walkthrough.md and its site
+    // mirror (+2).
+    const EXPECTED_TABLES: usize = 1540;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;
