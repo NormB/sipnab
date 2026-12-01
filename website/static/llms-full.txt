@@ -34722,6 +34722,7 @@ states. A state that no machine reaches is a state that no filter can select:
 - A `BYE` makes a call `Completed` only after the callee answered it.
   - A caller's `BYE` while it rings leaves it `Ringing`; the callee's 487 then makes it `Canceled`
     ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
+- A re-INVITE's answer changes the session, not the call's state.
 
 <!-- vale off -->
 
@@ -86100,6 +86101,8 @@ A `BYE` completes only a call the callee answered.
   - The callee answers the pending INVITE, normally with a 487, and that decides it: `Canceled`.
   - If the callee's 2xx crossed the `BYE`, the callee answered and the `BYE` then ended the call: `Completed`.
 - A `BYE` after a 486 or a 302 matches no dialog and draws a 481; the call stays `Failed` or `Redirected`.
+- sipnab matches a re-INVITE's answer to the re-INVITE by its CSeq number.
+  - It changes the session, not the call's state.
 
 ```mermaid
 sequenceDiagram

@@ -870,3 +870,39 @@ fn fs2_a_bye_that_ends_no_session_does_not_complete_the_call() -> Result<(), Tes
         ],
     )
 }
+
+#[test]
+fn fs3_a_reinvite_response_does_not_answer_the_call() -> Result<(), TestError> {
+    check_cases(
+        "FS-3: RFC 3261 14 and 17.1.3, a response answers its own transaction; the 2xx to a \
+         re-INVITE renegotiates an established call and does not answer an ended one",
+        &[
+            // The conformance run's example: once FS-1 is fixed the CANCEL no
+            // longer moves the call, and the re-INVITE's 2xx must not either.
+            (
+                "INV 100 200I ACK2 RINV BYEc 200Bc CAN 200R 481C RACK2",
+                "Trying Trying InCall InCall InCall Completed Completed Completed Completed \
+                 Completed Completed",
+            ),
+            // Forbidden by the RFC (F6), and still no answer: a canceled
+            // call is not answered by a re-INVITE's 2xx.
+            (
+                "INV 180 CAN 200C 487I ACKF RINV 200R",
+                "Trying Ringing Canceled Canceled Canceled Canceled Canceled Canceled",
+            ),
+            // Kept: a re-INVITE's answer in an established call changes
+            // nothing, accepted or rejected.
+            (
+                "INV 100 200I ACK2 RINV 200R RACK2",
+                "Trying Trying InCall InCall InCall InCall InCall",
+            ),
+            (
+                "INV 100 200I ACK2 RINV 488R RACKF",
+                "Trying Trying InCall InCall InCall InCall InCall",
+            ),
+            // Kept: a capture that opens on a re-INVITE has seen an
+            // established call.
+            ("RINV 200R RACK2", "Trying InCall InCall"),
+        ],
+    )
+}

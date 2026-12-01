@@ -60,6 +60,7 @@ states. A state that no machine reaches is a state that no filter can select:
 - A `BYE` makes a call `Completed` only after the callee answered it.
   - A caller's `BYE` while it rings leaves it `Ringing`; the callee's 487 then makes it `Canceled`
     ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
+- A re-INVITE's answer changes the session, not the call's state.
 
 <!-- vale off -->
 

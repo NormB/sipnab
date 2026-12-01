@@ -112,6 +112,15 @@ pub(crate) enum Arrival<'a> {
         /// call that BYE then ended
         /// ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
         after_bye: bool,
+        /// The response answers a re-INVITE: an INVITE the dialog carried
+        /// with a `To` tag once the call had its answer, so sent inside an
+        /// established dialog
+        /// ([RFC 3261 section 12.2.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.2.1.1)),
+        /// under the response's CSeq number. A response answers its own
+        /// transaction ([RFC 3261 section 17.1.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.3)),
+        /// and the CSeq method alone cannot tell the call's INVITE from a
+        /// re-INVITE. Only `Family::Invite` reads it.
+        reinvite: bool,
     },
 }
 
@@ -245,15 +254,29 @@ pub(crate) fn transition(family: Family, arrival: &Arrival<'_>, state: &DialogSt
             code,
             granted_expiry,
             after_bye,
+            reinvite,
         } => response_cell(
             family,
             *cseq_method,
             *code,
             *granted_expiry,
-            *after_bye,
+            InviteHistory {
+                after_bye: *after_bye,
+                reinvite: *reinvite,
+            },
             state,
         ),
     }
+}
+
+/// What an INVITE-family response needs to know about the dialog's history:
+/// the two fields of [`Arrival::Response`] only that family reads.
+#[derive(Debug, Clone, Copy)]
+struct InviteHistory {
+    /// The dialog has carried a BYE.
+    after_bye: bool,
+    /// The response answers a re-INVITE.
+    reinvite: bool,
 }
 
 /// The request half of the table.
@@ -384,7 +407,7 @@ fn response_cell(
     cseq_method: Option<&SipMethod>,
     code: u16,
     granted_expiry: Option<u32>,
-    after_bye: bool,
+    history: InviteHistory,
     state: &DialogState,
 ) -> Cell {
     let class = response_class(code);
@@ -392,7 +415,8 @@ fn response_cell(
         // The only family carrying more than one kind of transaction, and so
         // the only one that has to ask which transaction answered.
         Family::Invite => match cseq_method {
-            Some(SipMethod::Invite) => invite_response_cell(class, code, after_bye, state),
+            Some(SipMethod::Invite) if history.reinvite => reinvite_response_cell(class, state),
+            Some(SipMethod::Invite) => invite_response_cell(class, code, history.after_bye, state),
             // RFC 3261 §15.1.2: a UAS answers a BYE only after terminating the
             // session, so the 2xx is proof the call ended even when the BYE
             // itself fell outside the capture. Without this a call whose BYE
@@ -552,6 +576,24 @@ fn invite_response_cell(
     }
 }
 
+/// The INVITE family's response arms for a re-INVITE's transaction.
+///
+/// A re-INVITE modifies a session that already exists ([RFC 3261 section 14](https://www.rfc-editor.org/rfc/rfc3261.html#section-14)); its
+/// answer, accepted or rejected, decides nothing about the call. Only a
+/// capture that opened on the re-INVITE, still `Trying`, learns from its 2xx
+/// that the call is up: the re-INVITE was sent in an established dialog.
+/// Routed here by the CSeq number, because a 2xx to a re-INVITE read as the
+/// call's answer re-answered a call that had ended.
+fn reinvite_response_cell(class: ResponseClass, state: &DialogState) -> Cell {
+    if class == ResponseClass::Success && *state == DialogState::Trying {
+        Cell::To(DialogState::InCall)
+    } else {
+        Cell::Stay(
+            "a re-INVITE's answer renegotiates the session and decides nothing about the call",
+        )
+    }
+}
+
 // ── Tests ────────────────────────────────────────────────────────────
 
 /// Properties of the table, quantified over every cell it declares.
@@ -665,6 +707,7 @@ mod tests {
                                 cseq_method: Some(method),
                                 code,
                                 granted_expiry,
+                                reinvite: false,
                                 after_bye: false,
                             };
                             let cell = transition(family, &arrival, state);
@@ -677,6 +720,7 @@ mod tests {
                         cseq_method: None,
                         code,
                         granted_expiry: None,
+                        reinvite: false,
                         after_bye: false,
                     };
                     let cell = transition(family, &arrival, state);
@@ -817,6 +861,7 @@ mod tests {
                         cseq_method: Some(method),
                         code,
                         granted_expiry: None,
+                        reinvite: false,
                         after_bye: false,
                     };
                     let cell = transition(Family::Invite, &arrival, state);
@@ -893,6 +938,7 @@ mod tests {
                             cseq_method: Some(method),
                             code,
                             granted_expiry: None,
+                            reinvite: false,
                             after_bye: false,
                         };
                         let cell = transition(family, &arrival, state);
@@ -924,6 +970,7 @@ mod tests {
                         cseq_method: Some(&SipMethod::Invite),
                         code,
                         granted_expiry: None,
+                        reinvite: false,
                         after_bye: false,
                     },
                     &DialogState::Canceled,
@@ -940,6 +987,7 @@ mod tests {
                         cseq_method: Some(&SipMethod::Invite),
                         code: 487,
                         granted_expiry: None,
+                        reinvite: false,
                         after_bye: false,
                     },
                     &DialogState::InCall,
@@ -1017,6 +1065,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Subscribe),
                     code: 200,
                     granted_expiry: Some(0),
+                    reinvite: false,
                     after_bye: false,
                 },
                 &DialogState::Active,
@@ -1031,6 +1080,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Subscribe),
                     code: 200,
                     granted_expiry: Some(3600),
+                    reinvite: false,
                     after_bye: false,
                 },
                 &DialogState::Pending,
@@ -1055,6 +1105,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Register),
                     code: 200,
                     granted_expiry: Some(0),
+                    reinvite: false,
                     after_bye: false,
                 },
                 &DialogState::Registered,
@@ -1069,6 +1120,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Register),
                     code: 200,
                     granted_expiry: Some(3600),
+                    reinvite: false,
                     after_bye: false,
                 },
                 &DialogState::Trying,
@@ -1085,6 +1137,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Register),
                     code: 200,
                     granted_expiry: None,
+                    reinvite: false,
                     after_bye: false,
                 },
                 &DialogState::Trying,
@@ -1132,6 +1185,42 @@ mod tests {
         }
     }
 
+    /// A re-INVITE's answer decides nothing about the call (RFC 3261 14),
+    /// except that a capture that opened on the re-INVITE, still `Trying`,
+    /// has seen an established call. This was FS-3 in
+    /// docs/design/formal-sip-dialog.md: the 2xx to a re-INVITE answered a
+    /// call that had ended.
+    #[test]
+    fn a_reinvite_answer_decides_nothing_about_the_call() {
+        for code in [200, 302, 486, 487, 488] {
+            for state in &STATES {
+                let got = transition(
+                    Family::Invite,
+                    &Arrival::Response {
+                        cseq_method: Some(&SipMethod::Invite),
+                        code,
+                        granted_expiry: None,
+                        after_bye: false,
+                        reinvite: true,
+                    },
+                    state,
+                );
+                if code == 200 && *state == DialogState::Trying {
+                    assert_eq!(
+                        got,
+                        Cell::To(DialogState::InCall),
+                        "a capture that opened on a re-INVITE has seen an established call"
+                    );
+                } else {
+                    assert!(
+                        matches!(got, Cell::Stay(_)),
+                        "a {code} to a re-INVITE in {state:?} must change nothing, got {got:?}"
+                    );
+                }
+            }
+        }
+    }
+
     /// A 2xx to the INVITE after a BYE: the BYE crossed it, and the callee
     /// ends the call the 2xx answered (RFC 3261 15.1.2).
     #[test]
@@ -1143,6 +1232,7 @@ mod tests {
                     cseq_method: Some(&SipMethod::Invite),
                     code: 200,
                     granted_expiry: None,
+                    reinvite: false,
                     after_bye,
                 },
                 state,

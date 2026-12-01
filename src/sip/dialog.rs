@@ -320,7 +320,21 @@ pub struct SipDialog {
     /// that crossed the caller's early BYE answers a call that BYE ended
     /// ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
     pub(crate) bye_seen: bool,
+    /// The CSeq numbers of the re-INVITEs this dialog carried: INVITE
+    /// requests sent inside an established dialog, which carry a `To` tag
+    /// ([RFC 3261 section 12.2.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.2.1.1))
+    /// and arrive once the call has its answer.
+    /// A response to one of these renegotiates the session and does not
+    /// answer the call; the CSeq method alone cannot tell the two apart
+    /// (capped; see [`MAX_REINVITES_PER_DIALOG`]).
+    pub(crate) reinvite_cseqs: Vec<u32>,
 }
+
+/// Cap on the re-INVITE CSeq numbers one dialog remembers, for the same reason
+/// as [`MAX_SEEN_CSEQ_PER_DIALOG`]: a peer cycling CSeq numbers must not grow
+/// memory without bound. A re-INVITE past the cap is not remembered, and its
+/// response is read as the INVITE's, which every state guard still bounds.
+pub(crate) const MAX_REINVITES_PER_DIALOG: usize = 64;
 
 /// Cap on per-dialog seen-CSeq entries: a hostile peer cycling CSeq
 /// numbers must not grow memory without bound. Past the cap, new CSeq
@@ -680,8 +694,10 @@ impl SipDialog {
             refer_to: None,
             siprec_metadata: None,
             seen_cseq: seen_cseq_key(msg).into_iter().collect(),
-            // Set by `update_state`, which runs on the opening message too.
+            // Both filled by `update_state`, which runs on the opening message
+            // too.
             bye_seen: false,
+            reinvite_cseqs: Vec::new(),
         })
     }
 }
@@ -716,8 +732,9 @@ impl SipDialog {
 /// when this message's `To` tag is stronger evidence of the remote end than
 /// the one held (see `RemoteTagBasis`), or in `dialog.forked_answers` when it
 /// is another fork's `2xx` after the dialog's own. A BYE sets
-/// `dialog.bye_seen`, which a later 2xx to the INVITE reads. No other fields
-/// are touched.
+/// `dialog.bye_seen` and a re-INVITE's CSeq number goes to
+/// `dialog.reinvite_cseqs`, which later responses read. No other fields are
+/// touched.
 pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
     let family = family_of_seed(&dialog.method);
     let cseq_method = msg.cseq().map(|(_, m)| SipMethod::parse(m));
@@ -747,6 +764,9 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
                     code,
                     granted_expiry: crate::sip::registration_expiry(msg),
                     after_bye: dialog.bye_seen,
+                    reinvite: msg
+                        .cseq()
+                        .is_some_and(|(seq, _)| dialog.reinvite_cseqs.contains(&seq)),
                 },
                 dialog.state(),
             )
@@ -756,9 +776,29 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
         dialog.state = next;
     }
 
-    // A later 2xx to the INVITE reads whether a BYE came first.
-    if msg.is_request && msg.method.as_ref() == Some(&SipMethod::Bye) {
-        dialog.bye_seen = true;
+    // What later responses need to know about the requests this dialog has
+    // carried: which CSeq numbers are re-INVITEs, and whether a BYE was seen.
+    if msg.is_request {
+        match msg.method.as_ref() {
+            // A re-INVITE is sent inside an established dialog (RFC 3261
+            // section 14): it carries a `To` tag AND the call already has its
+            // answer. A `To` tag alone is not enough: some UAs put one on the
+            // call's own INVITE, and reading that as a re-INVITE left the
+            // call's final response deciding nothing.
+            Some(SipMethod::Invite)
+                if msg.to_tag().is_some()
+                    && !matches!(dialog.state, DialogState::Trying | DialogState::Ringing) =>
+            {
+                if let Some((seq, _)) = msg.cseq()
+                    && !dialog.reinvite_cseqs.contains(&seq)
+                    && dialog.reinvite_cseqs.len() < MAX_REINVITES_PER_DIALOG
+                {
+                    dialog.reinvite_cseqs.push(seq);
+                }
+            }
+            Some(SipMethod::Bye) => dialog.bye_seen = true,
+            _ => {}
+        }
     }
 
     // The remote tag, from the strongest evidence seen. A tag equal to the
@@ -2247,6 +2287,55 @@ mod tests {
                 d.state,
                 DialogState::Redirected,
                 "{method} should redirect on a 3xx"
+            );
+        }
+        Ok(())
+    }
+
+    /// An INVITE that carries a `To` tag before the call has any answer is
+    /// still the call's own INVITE, not a re-INVITE: a re-INVITE is sent in
+    /// an established dialog ([RFC 3261 section 14](https://www.rfc-editor.org/rfc/rfc3261.html#section-14)). Initial requests should
+    /// not carry the tag (8.1.1.2), but some do, and reading this one as a
+    /// re-INVITE left its 2xx, 486 or BYE deciding nothing.
+    #[test]
+    fn a_to_tag_on_the_calls_own_invite_does_not_make_it_a_reinvite() -> Result<(), TestError> {
+        let tagged_invite = || -> Result<SipMessage, TestError> {
+            let raw = build_sip(
+                "INVITE sip:bob@example.com SIP/2.0",
+                &[
+                    "From: \"Alice\" <sip:alice@example.com>;tag=t1",
+                    "To: \"Bob\" <sip:bob@example.com>;tag=t2",
+                    "Call-ID: dialog-test@example.com",
+                    "CSeq: 1 INVITE",
+                    "Content-Length: 0",
+                ],
+                b"",
+            );
+            Ok(parse_sip(
+                &raw,
+                ts()?,
+                localhost(),
+                localhost(),
+                5060,
+                5060,
+                TransportProto::Udp,
+            )?)
+        };
+        for (code, outcome) in [
+            (200, DialogState::InCall),
+            (486, DialogState::Failed),
+            (302, DialogState::Redirected),
+        ] {
+            let mut store = crate::sip::dialog_store::DialogStore::new(16, false);
+            store.process_message(tagged_invite()?);
+            store.process_message(make_tagged_response(code, "1 INVITE", "t1", "t2")?);
+            let dialog = store
+                .get("dialog-test@example.com")
+                .ok_or("the store holds the call")?;
+            assert_eq!(
+                dialog.state(),
+                &outcome,
+                "a {code} to the call's own INVITE decides the call, To tag or not"
             );
         }
         Ok(())

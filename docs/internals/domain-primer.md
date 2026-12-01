@@ -259,6 +259,8 @@ A `BYE` completes only a call the callee answered.
   - The callee answers the pending INVITE, normally with a 487, and that decides it: `Canceled`.
   - If the callee's 2xx crossed the `BYE`, the callee answered and the `BYE` then ended the call: `Completed`.
 - A `BYE` after a 486 or a 302 matches no dialog and draws a 481; the call stays `Failed` or `Redirected`.
+- sipnab matches a re-INVITE's answer to the re-INVITE by its CSeq number.
+  - It changes the session, not the call's state.
 
 ```mermaid
 sequenceDiagram

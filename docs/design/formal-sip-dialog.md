@@ -300,7 +300,11 @@ Groups: 6 (3 `prefix`, 3 `end`).
 
 **No longer reachable in legal traffic** once FS-1 is fixed: the CANCEL that
 moved the ended call to `Canceled` changes nothing now, and the conformance
-test no longer finds this group. The routing it exposed is fixed separately.
+test no longer finds this group. The routing it exposed is **fixed** by the
+commit "fix(sip): a re-INVITE's answer is matched to the re-INVITE": the
+dialog records the CSeq numbers of its re-INVITEs, and an answer under one
+of them decides nothing about the call. The test
+`fs3_a_reinvite_response_does_not_answer_the_call` holds it.
 
 `INV 100 200I ACK2 RINV BYEc 200Bc CAN 200R 481C RACK2`: RFC label
 `Completed`, sipnab `InCall`. The callee's BYE ended the call; the reordered
@@ -319,7 +323,7 @@ the 487 follows, both end `Canceled`. When a 2xx crossed the CANCEL, sipnab
 moves from the final state `Canceled` to `InCall`, which P1 forbids. When a
 486 or a 302 crossed it, as in this sequence, sipnab stays `Canceled` to the
 end, because those arms move only an undecided call
-([`dialog_state_machine.rs:531-544`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L531-L544)<!-- "ResponseClass::Redirect => {" -->),
+([`dialog_state_machine.rs:555-568`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_state_machine.rs#L555-L568)<!-- "ResponseClass::Redirect => {" -->),
 while the RFC outcome is `Failed` or `Redirected`: the INVITE's one final
 response was seen, and it was not a 487. That end result is wrong even by
 sipnab's own rationale. The first half, `Canceled` before any final, sipnab
