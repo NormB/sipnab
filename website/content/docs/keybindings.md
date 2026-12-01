@@ -336,7 +336,7 @@ renders every message of the selection as one scrollable document.
 | q | Quit, after a confirmation **(configurable: `quit`)** |
 | N | Name the selected stream's source address (map IP → host/FQDN) |
 | F1 / ? | Help **(configurable: `help`)** |
-| F2 | Save the selected stream's audio as WAV **(configurable: `save`)** |
+| F2 | Save the highlighted stream's audio, and only that stream's, as a mono WAV **(configurable: `save`)**. With no stream highlighted, sipnab saves nothing. The call list and the call flow save the whole call |
 | F7 | Open filter dialog **(configurable: `filter`)** |
 
 ## Stream detail
@@ -350,7 +350,7 @@ renders every message of the selection as one scrollable document.
 | Shift+P | Play / stop the stream's audio (G.711 or Opus; requires the `audio` build) |
 | L | Open the packet loss map (RTP loss pattern) — a single screen with nothing to scroll, so `Esc` or `q` is the only key it takes, and either returns here |
 | F1 / ? | Help **(configurable: `help`)** |
-| F2 | Save the stream's audio as WAV **(configurable: `save`)** |
+| F2 | Save this stream's audio, and only this stream's, as a mono WAV **(configurable: `save`)** |
 | q | Quit, after a confirmation **(configurable: `quit`)** |
 | Esc | Back to the view you came from (RTP Streams, Call Flow, or Quality Dashboard) |
 

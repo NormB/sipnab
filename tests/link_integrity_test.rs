@@ -1963,7 +1963,9 @@ fn wiki_intra_docs_links_resolve() -> Result<(), TestError> {
     // when sipnab cannot write standard output"; docs/output-formats.md 2 (the
     // NDJSON how-to's troubleshoot item links that how-to, and that how-to's
     // troubleshoot item links back).
-    const EXPECTED_WIKI_LINKS: usize = 2780;
+    // 2780 -> 2781 (#969, +1): docs/examples.md's "N of M stream(s)" row links
+    // "Export a WAV from the TUI".
+    const EXPECTED_WIKI_LINKS: usize = 2781;
     // Raised 459 -> 460 when SRC1 stage 1 shipped: docs/cli-reference.md's
     // `--hep-listen` row now points at cookbook recipe "Take signaling from HEP and media off the wire, in one process" in docs/examples.md
     // rather than restating how to pair `-L` with `-d`. Attributed per file

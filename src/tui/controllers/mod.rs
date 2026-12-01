@@ -50,7 +50,6 @@ pub(in crate::tui) use name_dialog::*;
 pub(in crate::tui) use note_editor::*;
 pub(in crate::tui) use quit_confirm::*;
 pub(in crate::tui) use save_dialog::*;
-#[cfg(test)]
 pub(in crate::tui) use stream::get_selected_stream_key;
 pub use stream::{StreamDetailAction, StreamListAction, stream_detail_action, stream_list_action};
 pub(in crate::tui) use stream::{handle_stream_detail_key, handle_stream_list_key};
