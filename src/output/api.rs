@@ -35,6 +35,8 @@
 //! Requests are rate-limited to 100 per second per source IP. Excess
 //! requests return 503 Service Unavailable.
 
+#[cfg(test)]
+mod audio_stream_tests;
 mod console;
 
 use crate::host_allowlist::HostAllowlist;
@@ -3173,8 +3175,30 @@ async fn captures_compare(
 }
 
 /// The `Content-Disposition` filename stem for a Call-ID's WAV: the rule
-/// `--export-audio` names its default file by too.
+/// `--export-audio` names its default file by too
+/// ([`crate::output::query::audio::wav_file_name`]).
+#[cfg(test)]
 use crate::rtp::audio_export::wav_filename_stem;
+
+/// Query parameters for `GET /v1/dialogs/{call_id}/audio`: one stream of the
+/// call instead of the whole call. None given, the whole call.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AudioStreamParams {
+    /// Only the RTP stream with this SSRC, in mono: hex, with or without
+    /// `0x`. When more than one stream of the call has it, the answer is a
+    /// 400 that lists them; narrow it with `src`, `dst` or `session`.
+    pub ssrc: Option<String>,
+    /// With `ssrc`: only the stream sent from this socket, `IP:port`
+    /// (`[IPv6]:port` for IPv6).
+    pub src: Option<String>,
+    /// With `ssrc`: only the stream sent to this socket, `IP:port`
+    /// (`[IPv6]:port` for IPv6).
+    pub dst: Option<String>,
+    /// With `ssrc`: only the stream of this session, the stream's `session`
+    /// field. 0 is the first stream on an SSRC and socket pair.
+    pub session: Option<u32>,
+}
 
 /// `GET /v1/dialogs/{call_id}/audio` — the call's decoded RTP as a WAV (PAR3:
 /// export_audio on REST).
@@ -3186,13 +3210,16 @@ use crate::rtp::audio_export::wav_filename_stem;
 /// * `headers` — Request headers (auth).
 /// * `call_id` — The call's Call-ID, from the path: a dialog's, or the one a
 ///   media relay named for its streams.
+/// * `params` — The optional stream selector: `ssrc`, `src`, `dst`, `session`.
 ///
 /// # Returns
 ///
 /// 200 with an `audio/wav` body (the same bytes the file export and the vCon
 /// inliner produce, provenance note embedded) and a `sipnab-dialog-seen`
-/// header saying whether the SIP dialog is held; 404 when neither a dialog nor
-/// any RTP stream carries that Call-ID; 422 when the call is held but sipnab
+/// header saying whether the SIP dialog is held; 400 for a stream selector
+/// that does not parse or matches more than one stream; 404 when neither a
+/// dialog nor any RTP stream carries that Call-ID, or no stream matches the
+/// selector; 422 when the call, or the selected stream, is held but sipnab
 /// retained no decodable audio for it; 401/503 from the guard.
 ///
 /// # Side effects
@@ -3204,15 +3231,17 @@ use crate::rtp::audio_export::wav_filename_stem;
     path = "/v1/dialogs/{call_id}/audio",
     tag = "dialogs",
     summary = "The call's decoded RTP as a WAV",
-    description = "The call's decoded RTP audio as a standalone `audio/wav` file — mono for one direction, stereo for two, with a provenance note embedded in the file naming what it is and every way it falls short of the call. The same bytes the MCP `export_audio` tool writes and the vCon inliner carries, from one decode, so a `.wav` exported here verifies against a container's `content_hash`.\n\nsipnab must have retained the payload (`--retain-audio`) for there to be anything to decode. A dialog that carries only undecodable codecs, or whose payload this run did not keep, is a 422 whose body explains which — never a silent empty file. The audio is bounded by where the capture point sat and by what retention kept; it is not a recording the endpoints made.\n\nOn a media-relay host, which sees the RTP and never the SIP, the call's streams carry the Call-ID the relay named and no dialog is held: the audio is still exported, and the `sipnab-dialog-seen` response header says `false`.",
+    description = "The call's decoded RTP audio as a standalone `audio/wav` file — mono for one direction, stereo for two, with a provenance note embedded in the file naming what it is and every way it falls short of the call. The same bytes the MCP `export_audio` tool writes and the vCon inliner carries, from one decode, so a `.wav` exported here verifies against a container's `content_hash`.\n\nsipnab must have retained the payload (`--retain-audio`) for there to be anything to decode. A dialog that carries only undecodable codecs, or whose payload this run did not keep, is a 422 whose body explains which — never a silent empty file. The audio is bounded by where the capture point sat and by what retention kept; it is not a recording the endpoints made.\n\nOn a media-relay host, which sees the RTP and never the SIP, the call's streams carry the Call-ID the relay named and no dialog is held: the audio is still exported, and the `sipnab-dialog-seen` response header says `false`.\n\nWith `ssrc`, the file holds only that one RTP stream of the call, in mono, and its name ends in `_0x` and the SSRC. The CLI's `--export-audio-ssrc` and the MCP `export_audio` tool's `ssrc` pick the stream by the same rule.",
     params(
         ("call_id" = String, Path, description = "The call's Call-ID: a dialog's, or the one a media relay named for its streams."),
+        AudioStreamParams,
     ),
     security(("bearer" = [])),
     responses(
         (status = 200, description = "The decoded audio, with its provenance note embedded.", content_type = "audio/wav", body = Vec<u8>),
+        (status = 400, description = "A stream selector part does not parse, `src`, `dst` or `session` came without `ssrc`, or more than one stream of the call matches; the body lists the matches.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 401, description = "No bearer credential, or one this server does not accept.", body = schema::ProblemJson, content_type = "application/problem+json"),
-        (status = 404, description = "No SIP dialog and no RTP stream carries that Call-ID in this capture.", body = schema::ProblemJson, content_type = "application/problem+json"),
+        (status = 404, description = "No SIP dialog and no RTP stream carries that Call-ID in this capture, or no stream of the call matches the selector; the body lists the call's streams.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 422, description = "The call is held but sipnab retained no decodable audio for it; the body names why.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 503, description = "Over the per-source-IP rate limit of 100 requests per second.", body = schema::ProblemJson, content_type = "application/problem+json"),
     )
@@ -3222,33 +3251,55 @@ async fn get_dialog_audio(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(call_id): Path<String>,
+    Query(params): Query<AudioStreamParams>,
 ) -> Result<impl IntoResponse, Problem> {
     guard(&state, &headers, addr.ip())?;
 
+    // The one parse every surface makes of the four parts; none given is the
+    // whole call.
+    let selector = crate::rtp::stream_select::StreamSelector::from_parts(
+        params.ssrc.as_deref(),
+        params.src.as_deref(),
+        params.dst.as_deref(),
+        params.session,
+    )
+    .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, format!("{e}")))?;
+
     let ds = state.dialog_store.read();
     let ss = state.stream_store.read();
-    let streams: Vec<&crate::rtp::stream::RtpStream> = ss.streams_for(&call_id).collect();
     // The audio is the streams'. A media-relay host carries them under the
     // Call-ID the relay named and never sees the dialog, so the dialog is
     // looked up only to say whether it was seen; 404 is for a Call-ID neither
-    // store holds.
-    let dialog_seen = ds.get(&call_id).is_some();
-    if !dialog_seen && streams.is_empty() {
-        return Err(Problem::detailed(
-            StatusCode::NOT_FOUND,
-            crate::rtp::stream_store::call_not_carried(&call_id),
-        ));
-    }
+    // store holds, and for a selector no stream of the call matches. A
+    // selector that matches more than one stream is the caller's to narrow:
+    // 400, listing them.
+    let picked = crate::output::query::audio::call_streams(&ds, &ss, &call_id, selector.as_ref())
+        .map_err(|e| {
+        use crate::output::query::audio::Refusal;
+        use crate::rtp::stream_select::SelectError;
+        let status = match e {
+            Refusal::NotCarried(_) | Refusal::Select(SelectError::NotFound(_)) => {
+                StatusCode::NOT_FOUND
+            }
+            Refusal::Select(SelectError::Ambiguous(_) | SelectError::Invalid { .. }) => {
+                StatusCode::BAD_REQUEST
+            }
+        };
+        Problem::detailed(status, e.to_string())
+    })?;
     // Decode while the lock is held — `streams` borrows the store. The decode is
     // shared with the file export and the vCon inliner, so this WAV is byte-for-
     // byte what those produce. A dialog with no decodable retained payload is a
     // 422 carrying `nothing_to_decode`'s explanation, never a silent empty file.
-    let audio = crate::rtp::audio_export::decode_dialog_audio(&streams)
+    let audio = picked
+        .decode()
         .map_err(|e| Problem::detailed(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+    let dialog_seen = picked.dialog_seen;
+    drop(picked);
     drop(ss);
     drop(ds);
 
-    let stem = wav_filename_stem(&call_id);
+    let name = crate::output::query::audio::wav_file_name(&call_id, selector.as_ref());
     // The provenance note lives inside the bytes (a RIFF comment chunk), so a
     // client that saves the file keeps it; `sipnab-audio-partial` surfaces the
     // one bit a program branches on without parsing RIFF.
@@ -3258,7 +3309,7 @@ async fn get_dialog_audio(
             ("content-type", "audio/wav".to_string()),
             (
                 "content-disposition",
-                format!("attachment; filename=\"{stem}.wav\""),
+                format!("attachment; filename=\"{name}\""),
             ),
             (
                 "sipnab-audio-partial",
@@ -5528,8 +5579,9 @@ async fn get_stream(
     let ds = state.dialog_store.read();
     let ss = state.stream_store.read();
     // Find stream by SSRC hex string (e.g., "0x12345678" or "12345678")
-    let needle = id.strip_prefix("0x").unwrap_or(&id);
-    let ssrc = u32::from_str_radix(needle, 16).map_err(|_| StatusCode::BAD_REQUEST)?;
+    // The one SSRC parse, which the audio export's `ssrc` reads by too.
+    let ssrc = crate::rtp::stream_select::parse_ssrc(&id)
+        .map_err(|why| Problem::detailed(StatusCode::BAD_REQUEST, why))?;
 
     // SSRC is not unique (the stream key is ssrc + src + dst), so several
     // streams can share it. Return the most-active one deterministically

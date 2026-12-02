@@ -9837,7 +9837,7 @@
     },
     "/v1/dialogs/{call_id}/audio": {
       "get": {
-        "description": "The call's decoded RTP audio as a standalone `audio/wav` file — mono for one direction, stereo for two, with a provenance note embedded in the file naming what it is and every way it falls short of the call. The same bytes the MCP `export_audio` tool writes and the vCon inliner carries, from one decode, so a `.wav` exported here verifies against a container's `content_hash`.\n\nsipnab must have retained the payload (`--retain-audio`) for there to be anything to decode. A dialog that carries only undecodable codecs, or whose payload this run did not keep, is a 422 whose body explains which — never a silent empty file. The audio is bounded by where the capture point sat and by what retention kept; it is not a recording the endpoints made.\n\nOn a media-relay host, which sees the RTP and never the SIP, the call's streams carry the Call-ID the relay named and no dialog is held: the audio is still exported, and the `sipnab-dialog-seen` response header says `false`.",
+        "description": "The call's decoded RTP audio as a standalone `audio/wav` file — mono for one direction, stereo for two, with a provenance note embedded in the file naming what it is and every way it falls short of the call. The same bytes the MCP `export_audio` tool writes and the vCon inliner carries, from one decode, so a `.wav` exported here verifies against a container's `content_hash`.\n\nsipnab must have retained the payload (`--retain-audio`) for there to be anything to decode. A dialog that carries only undecodable codecs, or whose payload this run did not keep, is a 422 whose body explains which — never a silent empty file. The audio is bounded by where the capture point sat and by what retention kept; it is not a recording the endpoints made.\n\nOn a media-relay host, which sees the RTP and never the SIP, the call's streams carry the Call-ID the relay named and no dialog is held: the audio is still exported, and the `sipnab-dialog-seen` response header says `false`.\n\nWith `ssrc`, the file holds only that one RTP stream of the call, in mono, and its name ends in `_0x` and the SSRC. The CLI's `--export-audio-ssrc` and the MCP `export_audio` tool's `ssrc` pick the stream by the same rule.",
         "operationId": "get_dialog_audio",
         "parameters": [
           {
@@ -9847,6 +9847,44 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Only the RTP stream with this SSRC, in mono: hex, with or without\n`0x`. When more than one stream of the call has it, the answer is a\n400 that lists them; narrow it with `src`, `dst` or `session`.",
+            "in": "query",
+            "name": "ssrc",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `ssrc`: only the stream sent from this socket, `IP:port`\n(`[IPv6]:port` for IPv6).",
+            "in": "query",
+            "name": "src",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `ssrc`: only the stream sent to this socket, `IP:port`\n(`[IPv6]:port` for IPv6).",
+            "in": "query",
+            "name": "dst",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `ssrc`: only the stream of this session, the stream's `session`\nfield. 0 is the first stream on an SSRC and socket pair.",
+            "in": "query",
+            "name": "session",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],
@@ -9866,6 +9904,16 @@
             },
             "description": "The decoded audio, with its provenance note embedded."
           },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A stream selector part does not parse, `src`, `dst` or `session` came without `ssrc`, or more than one stream of the call matches; the body lists the matches."
+          },
           "401": {
             "content": {
               "application/problem+json": {
@@ -9884,7 +9932,7 @@
                 }
               }
             },
-            "description": "No SIP dialog and no RTP stream carries that Call-ID in this capture."
+            "description": "No SIP dialog and no RTP stream carries that Call-ID in this capture, or no stream of the call matches the selector; the body lists the call's streams."
           },
           "422": {
             "content": {

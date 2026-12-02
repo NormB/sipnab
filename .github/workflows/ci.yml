@@ -309,6 +309,12 @@ jobs:
         # runs the same command.
         run: cargo test -p sipnab-bpf-types --no-fail-fast
 
+      - name: Test the sipnab-message-check crate
+        # The binary scripts/check-message-identity.sh runs on every commit
+        # message and pull request text. Its tests drive the binary and the
+        # script; the pre-commit hook runs the same command.
+        run: cargo test -p sipnab-message-check --no-fail-fast
+
       - name: Clippy
         # --all-targets so bench and test-target code is lint-gated too
         # (previously only the report-only SARIF job covered those).

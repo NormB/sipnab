@@ -9,9 +9,17 @@
 # copied in), and sources scripts/lib-git-sandbox.sh first for
 # require_own_git_dir.
 #
-# The stub cargo also reads three per-sandbox switches, all absent by default:
+# The stub cargo also reads four per-sandbox switches, all absent by default:
 #   fail-<subcommand>   exit 1 for that cargo subcommand (clippy, test, ...);
-#   sleep-<subcommand>  sleep that many seconds before it runs;
+#   hold-<subcommand>   once the invocation is logged, append it to
+#                       held-<subcommand> and wait until the file is removed;
+#                       the file names a bound in seconds, past which the stub
+#                       exits 97. A test that needs "the run is still going"
+#                       holds the stub (Sandbox.hold in
+#                       scripts/tests/test_gate_cache_hooks.py), never a sleep;
+#   sleep-<subcommand>  sleep that many seconds before it runs: for a test that
+#                       measures a duration, not one that waits for an event
+#                       (scripts/tests/test_no_fixed_stub_sleep.py);
 #   canned-replay-junit.xml  the report of a `nextest run` given `-E` (the
 #                       replay of the last failures); canned-junit.xml otherwise.
 # A `nextest list` prints, as nextest's JSON, every binary and test that
@@ -214,6 +222,18 @@ sandbox() { # sandbox <passed-per-binary...> ; echoes the sandbox dir
 		  echo "cargo-nextest \$(cat "$_h/nextest-version") (stub)"; exit 0
 		fi
 		echo "\$*" >> "$_h/cargo-invocations"
+		if [ -f "$_h/hold-\$1" ]; then
+		  _hold="$_h/hold-\$1"
+		  _bound=\$(cat "\$_hold" 2>/dev/null | tr -cd 0-9); _bound=\${_bound:-0}
+		  echo "\$*" >> "$_h/held-\$1"
+		  _ticks=0
+		  while [ -f "\$_hold" ]; do
+		    if [ "\$_ticks" -ge "\$((_bound * 10))" ]; then
+		      echo "stub cargo: \$_hold was not released within \$_bound s" >&2; exit 97
+		    fi
+		    sleep 0.1; _ticks=\$((_ticks + 1))
+		  done
+		fi
 		[ -f "$_h/sleep-\$1" ] && sleep "\$(cat "$_h/sleep-\$1")"
 		case "\$1" in
 		  nextest)

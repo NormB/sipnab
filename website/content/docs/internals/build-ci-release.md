@@ -958,11 +958,13 @@ gate every commit, from any worktree.
 
 - It then runs [`scripts/check-message-identity.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-message-identity.sh)
   on the commit message.
-- That script runs the private-identity rules of
-  [`tests/private_identity_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/private_identity_test.rs) over each line.
+- That script runs the private-identity rules over each line.
+  - The rules are [`tests/support/message_identity.rs`](https://github.com/NormB/sipnab/blob/main/tests/support/message_identity.rs), the predicates [`tests/private_identity_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/private_identity_test.rs) scans the tracked files with.
+  - The script runs them through the [`crates/sipnab-message-check`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-message-check/src/main.rs) binary, which needs only `regex`, so a commit never builds sipnab.
+  - A missing binary, an exit 0 without its clean line, or an unknown exit status leaves the message NOT CHECKED, and the commit fails.
 - It also refuses an email address in a trailer (class I).
   - The trailers are the lines `git interpret-trailers --parse --no-divider` reads as trailers.
-  - The test runs that command with no git configuration, outside any repository.
+  - The check runs that command with no git configuration, outside any repository.
   - A GitHub noreply alias and the GitHub support address Dependabot signs with name no person, so a trailer may carry them.
   - The noreply rule is `_NOREPLY` in [`scripts/check-dco.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-dco.py), read by the test, so the trailer rule and the `DCO` check accept the same addresses.
 - It skips with `NOT CHECKED` on a branch that does not carry the script.

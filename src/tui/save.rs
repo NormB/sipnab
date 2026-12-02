@@ -51,7 +51,13 @@ pub(super) fn export_outcome(msg: &str) -> &'static str {
     // "Save failed", "JSON serialization failed", "WAV export failed";
     // "Write error after N packets"; "No messages to save", "No dialogs to
     // save", "No RTP streams captured", "No dialog to export".
-    if msg.contains("failed") || msg.contains("error") || msg.starts_with("No ") {
+    // "Stream not found: ... Nothing saved." (a stream save whose stream left
+    // memory) is the one refusal worded without those markers.
+    if msg.contains("failed")
+        || msg.contains("error")
+        || msg.starts_with("No ")
+        || msg.contains("Nothing saved")
+    {
         "failed"
     } else {
         "ok"
@@ -743,12 +749,13 @@ pub(super) fn save_to_markdown_path(app: &App, path_str: &str) -> String {
 
 /// Export captured RTP audio to a WAV file.
 ///
-/// What the file holds is [`wav_export_scope`]'s answer for the current
+/// What the file holds is [`stream_export_scope`]'s answer for the current
 /// view: the selected stream alone from the RTP Streams list and Stream
 /// Detail, the whole call from the call list and the call flow. Every scope
-/// decodes through [`crate::rtp::audio_export::export_dialog_to_wav`], the
+/// decodes through [`crate::rtp::audio_export::decode_selected_audio`], the
 /// decoder the CLI, REST and MCP exports share; a single stream is handed to
-/// it alone, so it writes a mono file of that stream.
+/// it alone, so it writes a mono file of that stream, and its note judges
+/// the call's directions by [`scope_peers`].
 ///
 /// # Arguments
 ///
@@ -770,41 +777,24 @@ pub(super) fn save_to_markdown_path(app: &App, path_str: &str) -> String {
 /// creates or truncates the file at `path_str`.
 pub(super) fn save_to_wav_path(app: &App, path_str: &str) -> String {
     let path = PathBuf::from(path_str);
-
-    let scope = wav_export_scope(
-        &app.current_view,
-        crate::tui::controllers::get_selected_stream_key(app),
-        crate::tui::controllers::get_selected_call_id(app),
-    );
-
+    let scope = current_stream_scope(app);
     let stream_store = app.stream_store.read();
-
-    let (streams, lead): (Vec<&crate::rtp::stream::RtpStream>, String) = match &scope {
-        WavScope::NoStream => {
-            return "No RTP stream selected: the stream list shows no stream to save".to_string();
-        }
-        WavScope::Stream(key) => match stream_store.get(key) {
-            Some(stream) => (
-                vec![stream],
-                format!("Stream 0x{:08X} ({} -> {}): ", key.ssrc, key.src, key.dst),
-            ),
-            None => {
-                return "Stream not found: it is no longer in memory. Nothing saved.".to_string();
-            }
-        },
-        WavScope::Call(cid) => (stream_store.streams_for(cid).collect(), String::new()),
-        WavScope::All => (stream_store.iter().collect(), String::new()),
+    let streams = match scoped_streams(&scope, &stream_store) {
+        Ok(streams) => streams,
+        Err(why) => return why,
     };
+    let lead = scope_lead(&scope);
+    let seen = scope_peers(&scope, &stream_store, &streams);
 
-    if streams.is_empty() {
-        return if matches!(scope, WavScope::Call(_)) {
-            "No RTP streams associated with this dialog".to_string()
-        } else {
-            "No RTP streams captured".to_string()
-        };
-    }
-
-    match crate::rtp::audio_export::export_dialog_to_wav(&streams, &path) {
+    let written =
+        crate::rtp::audio_export::decode_selected_audio(&streams, &seen).and_then(|audio| {
+            crate::rtp::audio_export::write_dialog_audio(
+                &audio,
+                &path,
+                crate::new_file::CreateMode::Replace,
+            )
+        });
+    match written {
         Ok(msg) => format!("{lead}{msg}"),
         Err(e) => format!(
             "WAV export failed: {lead}{}",
@@ -813,9 +803,114 @@ pub(super) fn save_to_wav_path(app: &App, path_str: &str) -> String {
     }
 }
 
+/// The status a stream save gives when a stream view shows no stream.
+pub(super) const NO_STREAM_SELECTED: &str =
+    "No RTP stream selected: the stream list shows no stream to save";
+
+/// The status line's lead for a save of `scope`: which streams the file
+/// holds, before what was written. Empty for [`StreamScope::NoStream`],
+/// which writes nothing.
+pub(super) fn scope_lead(scope: &StreamScope) -> String {
+    match scope {
+        StreamScope::Stream(key) => {
+            format!("Stream 0x{:08X} ({} -> {}): ", key.ssrc, key.src, key.dst)
+        }
+        // Not the Call-ID: the action trail reads "error" or "failed" in a
+        // status as a failure (`export_outcome`), and a Call-ID may hold
+        // either word. The Save dialog names the call.
+        StreamScope::Call(_) => "Whole call: ".to_string(),
+        StreamScope::All => "Every stream: ".to_string(),
+        StreamScope::NoStream => String::new(),
+    }
+}
+
+/// The Save dialog's line for a WAV or RTP JSON save of `scope`: which
+/// streams the file will hold, before the operator presses Enter.
+pub(super) fn scope_dialog_line(scope: &StreamScope) -> String {
+    match scope {
+        StreamScope::Stream(key) => format!(
+            "  Streams: only stream 0x{:08X} ({} -> {})",
+            key.ssrc, key.src, key.dst
+        ),
+        StreamScope::Call(cid) => format!("  Streams: every stream of call {cid}"),
+        StreamScope::All => "  Streams: every stream sipnab holds".to_string(),
+        StreamScope::NoStream => {
+            "  Streams: none highlighted, so nothing will be saved".to_string()
+        }
+    }
+}
+
+/// The streams a save of `scope` writes, from `store`.
+///
+/// # Errors
+///
+/// The status line when there is nothing to write: [`NO_STREAM_SELECTED`],
+/// `"Stream not found ..."` for a stream no longer in memory, `"No RTP
+/// streams associated with this dialog"` for a call without streams, or
+/// `"No RTP streams captured"` for an empty store.
+pub(super) fn scoped_streams<'s>(
+    scope: &'s StreamScope,
+    store: &'s crate::rtp::stream_store::StreamStore,
+) -> Result<Vec<&'s crate::rtp::stream::RtpStream>, String> {
+    let streams: Vec<&crate::rtp::stream::RtpStream> = match scope {
+        StreamScope::NoStream => return Err(NO_STREAM_SELECTED.to_string()),
+        // The rule the CLI, REST and MCP pick one stream by, with every
+        // part of the key given, so it names at most one stream.
+        StreamScope::Stream(key) => match crate::rtp::stream_select::select(
+            &crate::rtp::stream_select::StreamSelector::exact(key),
+            store.iter(),
+            "memory",
+        ) {
+            Ok(stream) => vec![stream],
+            Err(_) => {
+                return Err(
+                    "Stream not found: it is no longer in memory. Nothing saved.".to_string(),
+                );
+            }
+        },
+        StreamScope::Call(cid) => store.streams_for(cid).collect(),
+        StreamScope::All => store.iter().collect(),
+    };
+    if streams.is_empty() {
+        return Err(if matches!(scope, StreamScope::Call(_)) {
+            "No RTP streams associated with this dialog".to_string()
+        } else {
+            "No RTP streams captured".to_string()
+        });
+    }
+    Ok(streams)
+}
+
+/// The streams a WAV save of `scope` is judged against for the file's note
+/// on directions: for one stream, every stream of its call, or every stream
+/// held when no call claims it; otherwise `streams` themselves.
+pub(super) fn scope_peers<'s>(
+    scope: &StreamScope,
+    store: &'s crate::rtp::stream_store::StreamStore,
+    streams: &[&'s crate::rtp::stream::RtpStream],
+) -> Vec<&'s crate::rtp::stream::RtpStream> {
+    match (scope, streams) {
+        (StreamScope::Stream(_), [one]) => match one.associated_dialog.as_deref() {
+            Some(call_id) => store.streams_for(call_id).collect(),
+            None => store.iter().collect(),
+        },
+        _ => streams.to_vec(),
+    }
+}
+
+/// [`stream_export_scope`] for `app` as it is now: the one place the WAV
+/// save, the RTP JSON save and the Save dialog read the scope from.
+pub(super) fn current_stream_scope(app: &App) -> StreamScope {
+    stream_export_scope(
+        &app.current_view,
+        crate::tui::controllers::get_selected_stream_key(app),
+        crate::tui::controllers::get_selected_call_id(app),
+    )
+}
+
 /// What a WAV save from the TUI carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum WavScope {
+pub(super) enum StreamScope {
     /// One RTP stream, by its key (SSRC, source and destination socket,
     /// session). Written mono, alone.
     Stream(crate::rtp::stream::StreamKey),
@@ -849,16 +944,16 @@ pub(super) enum WavScope {
 /// * `view` — the view the save was started from.
 /// * `selected_stream` — the RTP Streams list's highlighted stream.
 /// * `selected_call` — the call list's highlighted Call-ID.
-pub(super) fn wav_export_scope(
+pub(super) fn stream_export_scope(
     view: &View,
     selected_stream: Option<crate::rtp::stream::StreamKey>,
     selected_call: Option<String>,
-) -> WavScope {
+) -> StreamScope {
     match view {
-        View::StreamDetail(key) => WavScope::Stream(key.clone()),
-        View::StreamList => selected_stream.map_or(WavScope::NoStream, WavScope::Stream),
-        View::CallFlow(cid) => WavScope::Call(cid.clone()),
-        _ => selected_call.map_or(WavScope::All, WavScope::Call),
+        View::StreamDetail(key) => StreamScope::Stream(key.clone()),
+        View::StreamList => selected_stream.map_or(StreamScope::NoStream, StreamScope::Stream),
+        View::CallFlow(cid) => StreamScope::Call(cid.clone()),
+        _ => selected_call.map_or(StreamScope::All, StreamScope::Call),
     }
 }
 
@@ -1086,35 +1181,41 @@ pub(super) fn save_to_sipp_path(app: &App, path_str: &str) -> String {
 
 /// Export RTP/RTCP stream quality data as JSON.
 ///
-/// Serializes every tracked stream (no dialog filtering) as the
-/// canonical `StreamSummary` object extended with `duration_secs`
-/// (rounded to one decimal), `cn_frames`, and `silence_periods`; the
-/// file holds one JSON array.
+/// Which streams the file holds is the WAV save's rule,
+/// [`current_stream_scope`]: the selected stream alone from the RTP Streams
+/// list and Stream Detail, the whole call from the call list and the call
+/// flow, every stream from the call list with no call highlighted. Each
+/// stream is the canonical `StreamSummary` object extended with
+/// `duration_secs` (rounded to one decimal), `cn_frames`, and
+/// `silence_periods`; the file holds one JSON array.
 ///
 /// # Arguments
 ///
-/// * `app` — application state (stream store).
+/// * `app` — application state (current view, selections, stream store).
 /// * `path_str` — destination file path.
 ///
 /// # Returns
 ///
-/// `"Saved N RTP streams (JSON) to path"` on success; `"No RTP streams
-/// to save"` when the store is empty; `"JSON serialization failed ..."`
-/// or `"Save failed ..."` on serialization or write errors.
+/// `"<scope>: Saved N RTP stream(s) (JSON) to path"` on success, led by
+/// [`scope_lead`]; [`scoped_streams`]'s message when there is nothing to
+/// save; `"JSON serialization failed ..."` or `"Save failed ..."` on
+/// serialization or write errors.
 ///
 /// # Side effects
 ///
-/// Takes a read lock on `app.stream_store`. Atomically replaces the file
-/// at `path_str` (temp file + rename); a failed write leaves any prior
-/// file intact.
+/// May take a read lock on `app.dialog_store` (call-list selection) and
+/// takes a read lock on `app.stream_store`. Atomically replaces the file at
+/// `path_str` (temp file + rename); a failed write, or nothing to save,
+/// leaves any prior file intact.
 pub(super) fn save_to_rtp_json_path(app: &App, path_str: &str) -> String {
     let path = PathBuf::from(path_str);
+    let scope = current_stream_scope(app);
     let stream_store = app.stream_store.read();
-    let streams: Vec<&crate::rtp::stream::RtpStream> = stream_store.iter().collect();
-
-    if streams.is_empty() {
-        return "No RTP streams to save".to_string();
-    }
+    let streams = match scoped_streams(&scope, &stream_store) {
+        Ok(streams) => streams,
+        Err(why) => return why,
+    };
+    let lead = scope_lead(&scope);
 
     // The saved file must carry the same MOS the screen showed while it was
     // being saved, so the projection is handed the store's delay evidence
@@ -1152,8 +1253,9 @@ pub(super) fn save_to_rtp_json_path(app: &App, path_str: &str) -> String {
             match crate::capture::atomic::write_atomic(&path, |w| w.write_all(json_str.as_bytes()))
             {
                 Ok(()) => format!(
-                    "Saved {} RTP streams (JSON) to {}",
+                    "{lead}Saved {} RTP stream{} (JSON) to {}",
                     streams.len(),
+                    if streams.len() == 1 { "" } else { "s" },
                     path.display()
                 ),
                 Err(e) => format!("Save failed: {e}"),
@@ -1341,6 +1443,17 @@ mod tests {
 
     /// Build a minimal RTP packet (12-byte header + payload) and feed it to
     /// the app's stream store so RTP exports have something to serialize.
+    /// Show [`add_rtp_stream`]'s stream in Stream Detail: it is linked to no
+    /// call, so a stream view is where a save carries it.
+    fn show_the_added_stream(app: &mut App) {
+        app.current_view = View::StreamDetail(crate::rtp::stream::StreamKey {
+            ssrc: 0x1234_5678,
+            src: std::net::SocketAddr::new(addr_a(), 20000),
+            dst: std::net::SocketAddr::new(addr_b(), 30000),
+            session: 0,
+        });
+    }
+
     fn add_rtp_stream(app: &App) -> Result<(), TestError> {
         let mut data = vec![
             0x80, 0x00, // V=2, PT=0 (PCMU)
@@ -1827,8 +1940,9 @@ mod tests {
     /// RTP JSON export serializes the injected stream with its codec.
     #[test]
     fn rtp_json_saves_streams() -> Result<(), TestError> {
-        let app = app_with_dialogs()?;
+        let mut app = app_with_dialogs()?;
         add_rtp_stream(&app)?;
+        show_the_added_stream(&mut app);
         let p = tmp_path("rtp.json")?;
         let msg = save_to_rtp_json_path(&app, p.to_str().ok_or("to_str() returned None")?);
         assert!(msg.contains("Saved 1 RTP"), "got: {msg}");
@@ -1955,7 +2069,8 @@ mod tests {
         let app = App::new_test();
         assert_eq!(
             save_to_rtp_json_path(&app, "/tmp/x.json"),
-            "No RTP streams to save"
+            "No RTP streams captured",
+            "the WAV save's message, from the one scope rule"
         );
         // No call flow + no selected dialog -> "No RTP streams captured"
         let msg = save_to_wav_path(&app, "/tmp/x.wav");
@@ -2119,8 +2234,9 @@ mod tests {
     /// RTP JSON save into a missing directory surfaces "Save failed".
     #[test]
     fn rtp_json_write_failure_surfaces_error() -> Result<(), TestError> {
-        let app = app_with_dialogs()?;
+        let mut app = app_with_dialogs()?;
         add_rtp_stream(&app)?;
+        show_the_added_stream(&mut app);
         let msg = save_to_rtp_json_path(&app, BAD_PATH);
         assert!(msg.starts_with("Save failed"), "got: {msg}");
         Ok(())
@@ -2264,3 +2380,8 @@ mod tests {
 #[cfg(test)]
 #[path = "save_wav_tests.rs"]
 mod wav_selection_tests;
+
+/// Which streams a TUI RTP JSON save carries: the WAV save's rule.
+#[cfg(test)]
+#[path = "save_rtp_json_tests.rs"]
+mod rtp_json_selection_tests;

@@ -131,6 +131,9 @@ STEPS: dict[str, dict[str, tuple[str, str]]] = {
         "clippy": (BUILD, "cargo clippy --workspace --all-features --all-targets --color never -- -D warnings"),
         "tests": (ALL, "-- --features full --color never"),
         "bpf-types": (BUILD, "cargo test -p sipnab-bpf-types --no-fail-fast --color never"),
+        # ALL: the tests run scripts/check-message-identity.sh and read
+        # scripts/check-dco.py, neither a build input.
+        "message-check": (ALL, "cargo test -p sipnab-message-check --no-fail-fast --color never"),
         "script-tests": (ALL, "python3 -m pytest tests/ -q"),
     },
     "pre-push": {

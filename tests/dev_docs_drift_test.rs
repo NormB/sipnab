@@ -1112,10 +1112,14 @@ fn linked_code_targets_exist() -> Result<(), TestError> {
     // 924 -> 926 (CI-TRIVY-BINARY-LOOKUP-NETWORK, +2): build-ci-release.md's
     // "Pinned tool downloads" links tests/ci_local_fetch_gate_test.rs and
     // scripts/tests/test_pinned_tool_action.py, and removes no link.
-    // 926 -> 927 (GH-API-TRANSIENT-RETRY, +1): build-ci-release.md's section
+    // 926 -> 928 (the message check without a sipnab build, +2):
+    // build-ci-release.md's commit-msg section links
+    // tests/support/message_identity.rs, where the rules now live, and
+    // crates/sipnab-message-check/src/main.rs, the binary that runs them.
+    // 928 -> 929 (GH-API-TRANSIENT-RETRY, +1): build-ci-release.md's section
     // on a job no runner took links scripts/gh-retry.py. Measurement: the
-    // scan read 927 with the change staged.
-    const EXPECTED_CODE_LINKS: usize = 927;
+    // scan read 929 with main ec2b2042e merged and the change staged.
+    const EXPECTED_CODE_LINKS: usize = 929;
     assert_eq!(
         seen, EXPECTED_CODE_LINKS,
         "code-link extraction found {seen} links, expected {EXPECTED_CODE_LINKS}. \

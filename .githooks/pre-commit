@@ -889,6 +889,28 @@ else
     exit 1
 fi
 
+# ── 2c. The message check's own tests ───────────────────────────────
+# crates/sipnab-message-check is the binary scripts/check-message-identity.sh
+# runs on every commit message (COMMIT-MSG-HOOK-BUILDS-CARGO). Its tests drive
+# the binary and the script: a missing binary, a silent exit 0 or an unknown
+# status is NOT CHECKED, never a pass. Step 2 leaves the member out, as it does
+# sipnab-bpf-types. Keyed on the whole tree: the tests run the script and read
+# scripts/check-dco.py.
+step "sipnab-message-check tests"
+if [ "$RELEASE_ONLY" = 1 ]; then
+    echo -e "${YELLOW}SKIPPED${NC} (release-only commit; CI runs them)"
+elif gate_hit message-check; then
+    :
+elif MESSAGE_CHECK_OUT=$(cargo test -p sipnab-message-check --no-fail-fast --color never 2>&1); then
+    echo -e "${GREEN}OK${NC}"
+    gate_pass message-check
+else
+    echo -e "${RED}FAIL${NC}"
+    printf '%s\n' "$MESSAGE_CHECK_OUT" | grep -E 'FAILED|panicked|^error' | head -n 20 || true
+    echo "  Reproduce: cargo test -p sipnab-message-check --no-fail-fast"
+    exit 1
+fi
+
 # ── 3. No unwrap()/expect()/panic!/unreachable! in production code ─
 step "No unwrap/expect/panic in production"
 # The script's EXIT STATUS is the signal; it prints offenders to stderr.

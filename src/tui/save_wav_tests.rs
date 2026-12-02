@@ -19,7 +19,7 @@
 //! Addresses are RFC 5737 documentation addresses; the Call-ID is under
 //! example.com.
 
-use super::{WavScope, save_to_wav_path, wav_export_scope};
+use super::{StreamScope, save_to_wav_path, stream_export_scope};
 use crate::capture::parse::{InputOrigin, ParsedPacket, TransportProto};
 use crate::rtp::stream::StreamKey;
 use crate::sip::parser::parse_sip;
@@ -29,46 +29,46 @@ use crossterm::event::KeyCode;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 /// Any error a test can return; `?` converts into it.
-type TestError = Box<dyn std::error::Error>;
+pub(super) type TestError = Box<dyn std::error::Error>;
 
 /// The Call-ID every fixture call uses.
-const CALL: &str = "conf-969@example.com";
+pub(super) const CALL: &str = "conf-969@example.com";
 
 /// G.711 mu-law payload type.
-const PCMU: u8 = 0;
+pub(super) const PCMU: u8 = 0;
 /// G.711 A-law payload type.
-const PCMA: u8 = 8;
+pub(super) const PCMA: u8 = 8;
 /// G.722 payload type.
-const G722: u8 = 9;
+pub(super) const G722: u8 = 9;
 /// GSM payload type: a codec sipnab does not decode.
-const GSM: u8 = 3;
+pub(super) const GSM: u8 = 3;
 
 /// One RTP stream of a fixture call.
 #[derive(Clone, Copy)]
-struct Leg {
+pub(super) struct Leg {
     /// Sender socket.
-    src: SocketAddr,
+    pub(super) src: SocketAddr,
     /// Receiver socket.
-    dst: SocketAddr,
+    pub(super) dst: SocketAddr,
     /// SSRC.
-    ssrc: u32,
+    pub(super) ssrc: u32,
     /// RTP payload type.
-    pt: u8,
+    pub(super) pt: u8,
     /// The byte every payload is filled with.
-    byte: u8,
+    pub(super) byte: u8,
     /// Packets sent, 20 ms apart.
-    packets: u16,
+    pub(super) packets: u16,
     /// Milliseconds after the call's start at which the first packet arrives.
-    start_ms: i64,
+    pub(super) start_ms: i64,
 }
 
 /// A socket on an RFC 5737 documentation address.
-fn sock(a: u8, b: u8, c: u8, d: u8, port: u16) -> SocketAddr {
+pub(super) fn sock(a: u8, b: u8, c: u8, d: u8, port: u16) -> SocketAddr {
     SocketAddr::new(IpAddr::V4(Ipv4Addr::new(a, b, c, d)), port)
 }
 
 /// The n-th party's media socket, spread over the three RFC 5737 ranges.
-fn party(n: u8) -> SocketAddr {
+pub(super) fn party(n: u8) -> SocketAddr {
     match n % 3 {
         0 => sock(192, 0, 2, 10 + n, 40000 + u16::from(n) * 2),
         1 => sock(198, 51, 100, 10 + n, 40000 + u16::from(n) * 2),
@@ -77,12 +77,12 @@ fn party(n: u8) -> SocketAddr {
 }
 
 /// The conference bridge's media socket for party `n`.
-fn bridge(n: u8) -> SocketAddr {
+pub(super) fn bridge(n: u8) -> SocketAddr {
     sock(198, 51, 100, 200, 50000 + u16::from(n) * 2)
 }
 
 /// A PCMU stream from party `n` to the bridge, filled with `byte`.
-fn leg(n: u8, byte: u8) -> Leg {
+pub(super) fn leg(n: u8, byte: u8) -> Leg {
     Leg {
         src: party(n),
         dst: bridge(n),
@@ -95,7 +95,7 @@ fn leg(n: u8, byte: u8) -> Leg {
 }
 
 /// The bridge's stream back to party `n` (the other direction of leg `n`).
-fn back(n: u8, byte: u8) -> Leg {
+pub(super) fn back(n: u8, byte: u8) -> Leg {
     Leg {
         src: bridge(n),
         dst: party(n),
@@ -105,7 +105,7 @@ fn back(n: u8, byte: u8) -> Leg {
 }
 
 /// The fixed start of every fixture call.
-fn t0() -> Result<DateTime<Utc>, TestError> {
+pub(super) fn t0() -> Result<DateTime<Utc>, TestError> {
     Ok(Utc
         .with_ymd_and_hms(2026, 12, 1, 12, 0, 0)
         .single()
@@ -132,7 +132,7 @@ fn sip(first: &str, to_tag: &str, ts: DateTime<Utc>) -> Result<crate::sip::SipMe
 }
 
 /// An app holding the fixture call (when `dialog`) with audio retention on.
-fn empty_app(dialog: bool) -> Result<App, TestError> {
+pub(super) fn empty_app(dialog: bool) -> Result<App, TestError> {
     let start = t0()?;
     let app = if dialog {
         App::with_processed_messages(vec![
@@ -147,7 +147,7 @@ fn empty_app(dialog: bool) -> Result<App, TestError> {
 }
 
 /// Feed `l`'s packets through the stream store, as a capture does.
-fn feed(app: &App, l: &Leg) -> Result<(), TestError> {
+pub(super) fn feed(app: &App, l: &Leg) -> Result<(), TestError> {
     let start = t0()?;
     for i in 0..l.packets {
         let seq = 1000u16.wrapping_add(i);
@@ -186,7 +186,7 @@ fn feed(app: &App, l: &Leg) -> Result<(), TestError> {
 }
 
 /// Link `l`'s stream to the fixture call.
-fn link(app: &App, l: &Leg) {
+pub(super) fn link(app: &App, l: &Leg) {
     let mut store = app.stream_store.write();
     store.link_to_dialog(l.dst.ip(), l.dst.port(), CALL);
     store.link_to_dialog(l.src.ip(), l.src.port(), CALL);
@@ -194,7 +194,7 @@ fn link(app: &App, l: &Leg) {
 
 /// An app holding the fixture call and `legs`, each linked to it, with the
 /// caches synced as a tick does.
-fn call_app(legs: &[Leg]) -> Result<App, TestError> {
+pub(super) fn call_app(legs: &[Leg]) -> Result<App, TestError> {
     let mut app = empty_app(true)?;
     for l in legs {
         feed(&app, l)?;
@@ -205,7 +205,7 @@ fn call_app(legs: &[Leg]) -> Result<App, TestError> {
 }
 
 /// The key of `l`'s stream.
-fn key_of(l: &Leg) -> StreamKey {
+pub(super) fn key_of(l: &Leg) -> StreamKey {
     StreamKey {
         ssrc: l.ssrc,
         src: l.src,
@@ -215,7 +215,7 @@ fn key_of(l: &Leg) -> StreamKey {
 }
 
 /// Show the RTP Streams list and highlight `key`'s row.
-fn select_in_list(app: &mut App, key: &StreamKey) -> Result<(), TestError> {
+pub(super) fn select_in_list(app: &mut App, key: &StreamKey) -> Result<(), TestError> {
     app.current_view = View::StreamList;
     app.sync_caches();
     let row = app
@@ -311,11 +311,13 @@ fn assert_only(wav: &[u8], l: &Leg, what: &str) -> Result<(), TestError> {
     Ok(())
 }
 
-/// The WAV that decoding `key`'s stream alone produces.
+/// The WAV that decoding `key`'s stream alone produces, its note judged
+/// against the fixture call's streams, as a one-stream save judges it.
 fn alone(app: &App, key: &StreamKey) -> Result<Vec<u8>, TestError> {
     let store = app.stream_store.read();
     let s = store.get(key).ok_or("stream in store")?;
-    Ok(crate::rtp::audio_export::decode_dialog_audio(&[s])
+    let call: Vec<_> = store.streams_for(CALL).collect();
+    Ok(crate::rtp::audio_export::decode_selected_audio(&[s], &call)
         .map_err(|e| format!("decode alone: {e:?}"))?
         .wav)
 }
@@ -340,8 +342,8 @@ fn some_key() -> StreamKey {
 fn scope_stream_detail_is_its_stream() {
     let k = some_key();
     assert_eq!(
-        wav_export_scope(&View::StreamDetail(k.clone()), None, Some(CALL.to_string())),
-        WavScope::Stream(k),
+        stream_export_scope(&View::StreamDetail(k.clone()), None, Some(CALL.to_string())),
+        StreamScope::Stream(k),
         "Stream Detail must save the stream it shows"
     );
 }
@@ -351,8 +353,8 @@ fn scope_stream_detail_is_its_stream() {
 fn scope_stream_list_is_the_highlighted_stream() {
     let k = some_key();
     assert_eq!(
-        wav_export_scope(&View::StreamList, Some(k.clone()), Some(CALL.to_string())),
-        WavScope::Stream(k),
+        stream_export_scope(&View::StreamList, Some(k.clone()), Some(CALL.to_string())),
+        StreamScope::Stream(k),
         "the stream list must save the highlighted stream"
     );
 }
@@ -362,13 +364,13 @@ fn scope_stream_list_is_the_highlighted_stream() {
 #[test]
 fn scope_empty_stream_list_is_no_stream() {
     assert_eq!(
-        wav_export_scope(&View::StreamList, None, Some(CALL.to_string())),
-        WavScope::NoStream,
+        stream_export_scope(&View::StreamList, None, Some(CALL.to_string())),
+        StreamScope::NoStream,
         "an empty stream list must not export the call list's call"
     );
     assert_eq!(
-        wav_export_scope(&View::StreamList, None, None),
-        WavScope::NoStream,
+        stream_export_scope(&View::StreamList, None, None),
+        StreamScope::NoStream,
         "an empty stream list must not export every stream"
     );
 }
@@ -377,12 +379,12 @@ fn scope_empty_stream_list_is_no_stream() {
 #[test]
 fn scope_call_flow_is_the_whole_call() {
     assert_eq!(
-        wav_export_scope(
+        stream_export_scope(
             &View::CallFlow(CALL.to_string()),
             Some(some_key()),
             Some("other@example.com".to_string())
         ),
-        WavScope::Call(CALL.to_string()),
+        StreamScope::Call(CALL.to_string()),
         "the call flow saves its own call"
     );
 }
@@ -391,8 +393,8 @@ fn scope_call_flow_is_the_whole_call() {
 #[test]
 fn scope_call_list_is_the_highlighted_call() {
     assert_eq!(
-        wav_export_scope(&View::CallList, Some(some_key()), Some(CALL.to_string())),
-        WavScope::Call(CALL.to_string()),
+        stream_export_scope(&View::CallList, Some(some_key()), Some(CALL.to_string())),
+        StreamScope::Call(CALL.to_string()),
         "the call list saves the highlighted call, never a stream"
     );
 }
@@ -401,8 +403,8 @@ fn scope_call_list_is_the_highlighted_call() {
 #[test]
 fn scope_call_list_without_a_call_is_all() {
     assert_eq!(
-        wav_export_scope(&View::CallList, None, None),
-        WavScope::All,
+        stream_export_scope(&View::CallList, None, None),
+        StreamScope::All,
         "no call and no stream view: every stream"
     );
 }
@@ -595,6 +597,36 @@ fn status_names_the_saved_stream() -> Result<(), TestError> {
     assert!(
         !msg.contains("stereo"),
         "one stream is not a stereo export; got: {msg}"
+    );
+    Ok(())
+}
+
+/// One stream of a call whose other direction was captured: the status
+/// line and the file's note do not say the capture saw one direction only.
+#[test]
+fn one_stream_of_a_two_way_call_is_not_called_one_way() -> Result<(), TestError> {
+    let (a, b) = (leg(1, 0x11), back(1, 0x99));
+    let mut app = call_app(&[a, b])?;
+    select_in_list(&mut app, &key_of(&b))?;
+    let (msg, _) = save_file(&app)?;
+    assert!(
+        !msg.contains("ONE direction"),
+        "leg A goes the other way; got: {msg}"
+    );
+    Ok(())
+}
+
+/// One stream of a call that has no stream going back is still called
+/// one-way.
+#[test]
+fn one_stream_of_a_one_way_call_is_still_called_one_way() -> Result<(), TestError> {
+    let a = leg(1, 0x11);
+    let mut app = call_app(&[a])?;
+    select_in_list(&mut app, &key_of(&a))?;
+    let (msg, _) = save_file(&app)?;
+    assert!(
+        msg.contains("ONE direction"),
+        "nothing goes back to party 1; got: {msg}"
     );
     Ok(())
 }
