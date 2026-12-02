@@ -74,11 +74,13 @@ impl Answer {
 /// The clear confirmation preselects No, because its Yes discards packets a
 /// live capture cannot read again. The G.729 offer preselects No (Not now),
 /// as docs/g729.md's `[y/N]` documents: its Yes is an 18 MB download, which
-/// a stray Enter must never start. The others preselect Yes, the answer
-/// their Enter gave before they had a selection.
+/// a stray Enter must never start. The unsaved-notes prompt preselects No
+/// (Keep this capture), because its Yes drops notes that exist nowhere
+/// else. Only the quit confirmation preselects Yes: the operator asked to
+/// quit, and Ctrl-C quits without asking anyway.
 pub(in crate::tui) fn preselected(popup: &Popup) -> Answer {
     match popup {
-        Popup::ClearConfirm(_) | Popup::G729Install => Answer::No,
+        Popup::ClearConfirm(_) | Popup::G729Install | Popup::UnsavedNotes => Answer::No,
         _ => Answer::Yes,
     }
 }
@@ -463,12 +465,38 @@ mod tests {
 
     confirmation_navigation_tests!(quit, open_quit, quit_said_yes, true);
     confirmation_navigation_tests!(clear, open_clear, clear_said_yes, false);
+    // Keep this capture is preselected: Open anyway drops the notes, and an
+    // answer that loses data must never follow from a stray Enter.
     confirmation_navigation_tests!(
         unsaved_notes,
         open_unsaved_notes,
         unsaved_notes_said_yes,
-        true
+        false
     );
+
+    /// Failure: Enter on a fresh unsaved-notes prompt keeps the capture and
+    /// its notes. Enter opened the other capture, which drops the notes.
+    #[test]
+    fn enter_on_a_fresh_unsaved_notes_prompt_keeps_the_capture() {
+        let mut app = App::new_test();
+        app.pending_swap = Some(crate::tui::PendingSwap {
+            path: "/nonexistent.invalid/other.pcap".to_string(),
+            filter: None,
+        });
+        app.active_popup = Some(Popup::UnsavedNotes);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.active_popup, None, "Enter answers the prompt");
+        assert!(
+            app.pcap_load.is_none(),
+            "Enter on a fresh prompt must not start loading the other capture"
+        );
+        assert!(app.pending_swap.is_none(), "the swap is dropped, not run");
+        assert_eq!(
+            app.status_error.as_deref(),
+            Some(NOTES_KEPT),
+            "it says the capture and the notes are kept"
+        );
+    }
     // Not now is preselected: docs/g729.md documents `[y/N]`, and an 18 MB
     // download must never follow from a stray Enter.
     confirmation_navigation_tests!(g729, open_g729, g729_said_yes, false);
@@ -828,10 +856,11 @@ mod tests {
         }
     }
 
-    /// Edge: the clear confirmation and the G.729 offer preselect No; the
-    /// others Yes.
+    /// Edge: only the quit confirmation preselects Yes. The clear, G.729 and
+    /// unsaved-notes answers that lose data or act outward are never the
+    /// default.
     #[test]
-    fn the_clear_and_g729_confirmations_preselect_no() {
+    fn only_the_quit_confirmation_preselects_yes() {
         for kind in [
             crate::tui::ClearKind::Calls,
             crate::tui::ClearKind::Matching,
@@ -844,24 +873,27 @@ mod tests {
             );
         }
         assert_eq!(preselected(&Popup::G729Install), Answer::No, "G.729 offer");
-        for popup in [Popup::QuitConfirm, Popup::UnsavedNotes] {
-            assert_eq!(preselected(&popup), Answer::Yes, "{popup:?}");
-        }
+        assert_eq!(
+            preselected(&Popup::UnsavedNotes),
+            Answer::No,
+            "unsaved-notes prompt"
+        );
+        assert_eq!(preselected(&Popup::QuitConfirm), Answer::Yes, "quit");
     }
 
     /// Edge: a selection made in one popup is not read as another's.
     #[test]
     fn a_selection_belongs_to_its_popup() {
         let mut app = App::new_test();
-        app.confirm_choice = Some((Popup::QuitConfirm, Answer::No));
-        assert_eq!(
-            selected_answer(&app, &Popup::QuitConfirm),
-            Answer::No,
-            "the quit popup's own selection"
-        );
+        app.confirm_choice = Some((Popup::UnsavedNotes, Answer::Yes));
         assert_eq!(
             selected_answer(&app, &Popup::UnsavedNotes),
             Answer::Yes,
+            "the unsaved-notes popup's own selection"
+        );
+        assert_eq!(
+            selected_answer(&app, &Popup::G729Install),
+            Answer::No,
             "another popup starts on its preselected answer"
         );
         app.confirm_choice = Some((

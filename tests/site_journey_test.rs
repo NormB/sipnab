@@ -6988,7 +6988,10 @@ fn packaging_scripts_reference_existing_paths() -> Result<(), TestError> {
     // `uses: ./.github/actions/pinned-tool` lines follow a `/` and are not
     // candidates. Measurement: the scan read 351 with main's yanked-versions
     // change merged in.
-    const EXPECTED_REFERENCES: usize = 351;
+    // 351 -> 352 (the th_mapping_test macOS race): sanitizers.yml's push paths
+    // list `tests/support/drain.rs`, which hep_test now includes (+1).
+    // Measurement: the scan read 352 with the change staged.
+    const EXPECTED_REFERENCES: usize = 352;
     assert_eq!(
         checked, EXPECTED_REFERENCES,
         "packaging path scan saw {checked} references, expected \

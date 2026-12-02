@@ -25,7 +25,11 @@ entry that carries them.
   - Was: The quit dialog drew `[ Yes ]` and `[ No ]` buttons, but Tab and the arrows did nothing and Enter always quit.
   - Effect: Tab, Shift+Tab and the arrows move the selection, and Enter takes the selected answer.
   - Effect: The clear, unsaved-notes and G.729 dialogs work the same way; Tab also moves through settings and the column selector.
+  - Docs: [Confirmation dialogs](docs/keybindings.md#confirmation-dialogs)
+- **Enter no longer downloads the G.729 tables or discards unsaved notes.**
+  - Was: A plain Enter on the G.729 offer downloaded the tables, and on the unsaved-notes prompt it dropped the notes.
   - Effect: Enter on the G.729 offer no longer downloads; Not now is preselected, as documented.
+  - Effect: Enter on the unsaved-notes prompt no longer discards the notes; Keep this capture is preselected.
   - Docs: [Confirmation dialogs](docs/keybindings.md#confirmation-dialogs)
 - **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
   - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
