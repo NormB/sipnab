@@ -121,6 +121,10 @@ pub struct App {
     current_view: View,
     /// Active modal popup overlay (rendered on top of the current view).
     active_popup: Option<Popup>,
+    /// The answer moved to in an open two-answer confirmation, with the
+    /// popup it was moved in. `None` until a move: the popup's preselected
+    /// answer is selected. See `controllers::confirm`.
+    confirm_choice: Option<(Popup, controllers::Answer)>,
     /// State for the call list table.
     call_list: CallListState,
     /// State for the stream list table.
@@ -555,6 +559,7 @@ impl App {
             libpcap: crate::capture::libpcap::running().summary_line(),
             current_view: View::CallList,
             active_popup: None,
+            confirm_choice: None,
             call_list: {
                 // sngrep mode starts with autoscroll off; sipnab's own mode
                 // starts it on.

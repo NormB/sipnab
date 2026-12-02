@@ -532,6 +532,17 @@ fn stream_scope_text(app: &App) -> String {
     }
 }
 
+/// The key bar of a two-answer confirmation: the letter for each answer,
+/// then the keys that move between them and take the selected one. Pure.
+fn answer_bar(yes: &'static str, no: &'static str) -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("Y", yes),
+        ("N/Esc", no),
+        ("Tab/←→", "Move"),
+        ("Enter", "Choose"),
+    ]
+}
+
 /// Build the f-key bar item list for the current view/popup at the
 /// given terminal width. Items near the end are lower priority and
 /// dropped first on narrow terminals. Extracted from the renderer so
@@ -552,11 +563,12 @@ pub(in crate::tui) fn fkey_bar_items(
 ) -> Vec<(&'static str, &'static str)> {
     if let Some(p) = popup {
         match p {
-            Popup::QuitConfirm => vec![("Y/Enter", "Quit"), ("N/Esc", "Cancel")],
-            Popup::ClearConfirm(_) => vec![("Y", "Discard"), ("N/Esc/Enter", "Keep")],
-            Popup::G729Install => vec![("Y", "Download"), ("N/Esc", "Not now")],
+            // Enter takes the selected answer, so it is named on its own.
+            Popup::QuitConfirm => answer_bar("Quit", "Cancel"),
+            Popup::ClearConfirm(_) => answer_bar("Discard", "Keep"),
+            Popup::G729Install => answer_bar("Download", "Not now"),
             Popup::NoteEditor => vec![("Enter", "Keep"), ("Esc", "Cancel")],
-            Popup::UnsavedNotes => vec![("Y", "Open"), ("N/Esc", "Keep")],
+            Popup::UnsavedNotes => answer_bar("Open", "Keep"),
             Popup::CommandLine(_) => vec![("Esc/Enter", "Close")],
             Popup::ArchivePassword => vec![
                 ("Enter", "Try"),
@@ -1186,7 +1198,40 @@ mod tests {
         let popup = Some(Popup::ClearConfirm(crate::tui::ClearKind::Calls));
         let items = fkey_bar_items(&View::CallList, &popup, 120, false);
         let text: Vec<String> = items.iter().map(|(k, l)| format!("{k} {l}")).collect();
-        assert_eq!(text, ["Y Discard", "N/Esc/Enter Keep"], "the two answers");
+        assert_eq!(
+            text,
+            ["Y Discard", "N/Esc Keep", "Tab/←→ Move", "Enter Choose"],
+            "the two answers, and the keys that move and choose"
+        );
+    }
+
+    /// Success: every two-answer confirmation's key bar names the keys that
+    /// move between its answers and take the selected one. The quit bar
+    /// said `Y/Enter Quit`, which is wrong once No is selected.
+    #[test]
+    fn the_key_bar_names_moving_and_choosing_for_every_confirmation() {
+        for popup in [
+            Popup::QuitConfirm,
+            Popup::ClearConfirm(crate::tui::ClearKind::Calls),
+            Popup::G729Install,
+            Popup::UnsavedNotes,
+        ] {
+            let items = fkey_bar_items(&View::CallList, &Some(popup.clone()), 120, false);
+            assert!(
+                items.contains(&("Tab/←→", "Move")),
+                "{popup:?} names Tab and the arrows: {items:?}"
+            );
+            assert!(
+                items.contains(&("Enter", "Choose")),
+                "{popup:?} names Enter as choosing: {items:?}"
+            );
+            assert!(
+                !items
+                    .iter()
+                    .any(|(k, _)| k.contains("Enter") && *k != "Enter"),
+                "{popup:?} ties Enter to no fixed answer: {items:?}"
+            );
+        }
     }
 
     /// Status line 3 drawn `cols` wide, as text with trailing spaces removed.
