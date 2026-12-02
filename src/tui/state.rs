@@ -571,6 +571,8 @@ pub struct TuiOptions {
     /// The `[display]` preferences over the mode's defaults. `None` keeps
     /// the defaults of the mode the keymap is in.
     pub display: Option<DisplayPrefs>,
+    /// `[display] csv_columns`: which columns the CSV save writes.
+    pub csv_columns: super::CsvColumns,
     /// The capture-mode label the status bar opens with (`Online (eth0)`,
     /// `Offline (call.pcap)`). `None` keeps the built-in `Online (any)`.
     pub capture_mode: Option<String>,
@@ -682,6 +684,7 @@ impl TuiOptions {
         if let Some(prefs) = self.display {
             app.apply_display_prefs(prefs);
         }
+        app.csv_columns = self.csv_columns;
         // Last, once the action trail is attached, so the applied filter is
         // recorded the way one applied from the dialog is. The run's typed
         // filter goes in the Expression field first, so `-c` applies with it.

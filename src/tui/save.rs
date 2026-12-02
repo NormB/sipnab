@@ -397,9 +397,6 @@ pub(super) fn format_dialog_state(state: &crate::sip::dialog::DialogState) -> &'
     crate::tui::call_list::state_display_labeled(state, "Failed")
 }
 
-/// Escape a field for CSV output, by the one rule in [`crate::csv`].
-pub(super) use crate::csv::escape_field as csv_escape;
-
 /// Export all dialogs as pretty-printed JSON with parsed headers, timing, and state.
 ///
 /// Each dialog serializes as the canonical `DialogSummary` object
@@ -578,9 +575,12 @@ pub(super) fn save_to_ndjson_path(app: &App, path_str: &str) -> String {
 
 /// Export dialog summaries as CSV (one row per dialog).
 ///
-/// Columns: `call_id,method,state,from,to,src_ip,dst_ip,messages,
-/// pdd_ms,setup_ms,created_at`. Text fields go through `csv_escape`;
-/// missing PDD/setup values render as empty cells.
+/// Columns: `[display] csv_columns` picks them
+/// ([`super::csv_columns`]). The default, `fixed`, is
+/// `call_id,method,state,from,to,src_ip,dst_ip,messages,pdd_ms,setup_ms,created_at`;
+/// `call-list` is `call_id`, then the call list's visible columns in display
+/// order. Text fields go through [`crate::csv::escape_field`]; missing
+/// PDD/setup values render as empty cells.
 ///
 /// # Arguments
 ///
@@ -590,8 +590,10 @@ pub(super) fn save_to_ndjson_path(app: &App, path_str: &str) -> String {
 /// # Returns
 ///
 /// `"Saved N dialogs (CSV) to path"` on success; `"No dialogs to
-/// save"` when nothing is exportable; `"Save failed ..."` when the
-/// write fails.
+/// save"` when nothing is exportable;
+/// [`super::csv_columns::NO_VISIBLE_COLUMNS`] when `call-list` is set and
+/// every call-list column is hidden; `"Save failed ..."` when the write
+/// fails.
 ///
 /// # Side effects
 ///
@@ -607,28 +609,14 @@ pub(super) fn save_to_csv_path(app: &App, path_str: &str) -> String {
         return "No dialogs to save".to_string();
     }
 
-    let mut output = String::from(
-        "call_id,method,state,from,to,src_ip,dst_ip,messages,pdd_ms,setup_ms,created_at\n",
-    );
-
-    for d in &dialogs {
-        let row = format!(
-            "{},{},{},{},{},{},{},{},{},{},{}\n",
-            csv_escape(&d.call_id),
-            csv_escape(d.method.as_str()),
-            csv_escape(format_dialog_state(d.state())),
-            csv_escape(d.from_user.as_deref().unwrap_or("")),
-            csv_escape(d.to_user.as_deref().unwrap_or("")),
-            csv_escape(&d.src_addr.to_string()),
-            csv_escape(&d.dst_addr.to_string()),
-            d.messages.len(),
-            d.timing.pdd_ms().map_or(String::new(), |v| v.to_string()),
-            d.timing.setup_ms().map_or(String::new(), |v| v.to_string()),
-            d.created_at
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        );
-        output.push_str(&row);
-    }
+    let Some(fields) = super::csv_columns::csv_fields(
+        app.csv_columns,
+        &app.call_list.column_order,
+        &app.call_list.visible_columns,
+    ) else {
+        return super::csv_columns::NO_VISIBLE_COLUMNS.to_string();
+    };
+    let output = super::csv_columns::csv_text(&fields, &dialogs);
 
     match crate::capture::atomic::write_atomic(&path, |w| w.write_all(output.as_bytes())) {
         Ok(()) => format!(
@@ -1183,6 +1171,7 @@ pub(super) fn save_to_rtp_json_path(app: &App, path_str: &str) -> String {
 mod tests {
     use super::*;
     use crate::capture::parse::{ParsedPacket, TransportProto};
+    use crate::csv::escape_field as csv_escape;
     use crate::sip::SipMessage;
     use crate::sip::parser::parse_sip;
     use crate::tui::SaveFormat;

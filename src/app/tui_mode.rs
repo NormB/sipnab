@@ -215,6 +215,13 @@ fn tui_view_filter_detail(config: &Config) -> crate::tui::ViewFilterDetail {
         .unwrap_or_default()
 }
 
+/// Which columns the TUI's CSV save writes: `[display] csv_columns`. Unset
+/// keeps the fixed set. The config loader has already refused any other
+/// spelling.
+fn tui_csv_columns(config: &Config) -> crate::tui::CsvColumns {
+    crate::tui::CsvColumns::from_display(&config.display)
+}
+
 /// Run interactive TUI mode: wraps stores in `Arc<RwLock>`, spawns the
 /// packet-processing thread that drives the shared pipeline, starts the
 /// API/metrics companions when configured, and runs the terminal main loop
@@ -835,6 +842,7 @@ pub fn run_tui_mode(
                 &config.display,
                 cli.sngrep_mode(&config),
             )),
+            csv_columns: tui_csv_columns(&config),
         },
     )
     .err();
@@ -2283,6 +2291,31 @@ mod tests {
             p.sdp_display,
             SdpDisplayMode::Sngrep,
             "unset keys keep sngrep's"
+        );
+        Ok(())
+    }
+
+    /// `[display] csv_columns` picks the CSV save's column set, in any case;
+    /// unset is the fixed set.
+    #[test]
+    fn the_csv_columns_key_is_read_from_the_config_file() -> Result<(), TestError> {
+        use crate::tui::CsvColumns;
+        let call_list: Config = toml::from_str("[display]\ncsv_columns = \"Call-List\"\n")?;
+        assert_eq!(
+            super::tui_csv_columns(&call_list),
+            CsvColumns::CallList,
+            "Call-List in any case is the call-list set"
+        );
+        let fixed: Config = toml::from_str("[display]\ncsv_columns = \"fixed\"\n")?;
+        assert_eq!(
+            super::tui_csv_columns(&fixed),
+            CsvColumns::Fixed,
+            "fixed is the fixed set"
+        );
+        assert_eq!(
+            super::tui_csv_columns(&Config::default()),
+            CsvColumns::Fixed,
+            "unset is the fixed set"
         );
         Ok(())
     }

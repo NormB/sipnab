@@ -10,6 +10,13 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **The TUI's CSV save can write the call list's visible columns.**
+  - Effect: With `csv_columns = "call-list"` under `[display]`, the file holds `call_id`, then the shown columns in the call list's order.
+  - Limit: Without the key, the file keeps the fixed column set.
+  - Docs: [Save the call list's columns as CSV](docs/tui-walkthrough.md#save-the-call-lists-columns-as-csv)
+
 ### Fixed
 
 - **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**

@@ -179,6 +179,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "sdp_display",
             "color_mode",
             "extended_flow",
+            "csv_columns",
         ]
         .as_slice(),
     );
@@ -1905,6 +1906,11 @@ pub struct DisplayConfig {
     /// sngrep mode: the TUI takes sngrep's keys and colors on the screens
     /// sngrep has. `--sngrep-mode` also turns it on. Unset means off.
     pub sngrep_mode: Option<bool>,
+    /// Which columns the TUI's CSV save writes: `"fixed"` (the default:
+    /// `call_id,method,state,from,to,src_ip,dst_ip,messages,pdd_ms,setup_ms,created_at`)
+    /// or `"call-list"` (`call_id`, then the call list's visible columns in
+    /// display order). Matched without regard to case.
+    pub csv_columns: Option<String>,
 }
 
 impl DisplayConfig {
@@ -1927,7 +1933,8 @@ impl DisplayConfig {
     }
 
     /// The `[display]` keys only the TUI reads: `from_to`,
-    /// `view_filter_detail` and `visible_columns`. An unknown value used to be dropped when the TUI
+    /// `view_filter_detail`, `sdp_display`, `color_mode`, `csv_columns` and
+    /// `visible_columns`. An unknown value used to be dropped when the TUI
     /// started, with only a log warning the TUI screen covers; an unknown
     /// column label hid that column, and `["x"]` hid all of them.
     ///
@@ -1964,6 +1971,13 @@ impl DisplayConfig {
             {
                 return Err(crate::Error::ConfigInvalid(format!(
                     "[display] color_mode must be one of method, call_id, cseq, got {m:?}"
+                )));
+            }
+            if let Some(m) = &self.csv_columns
+                && crate::tui::CsvColumns::parse(m).is_none()
+            {
+                return Err(crate::Error::ConfigInvalid(format!(
+                    "[display] csv_columns must be one of fixed, call-list, got {m:?}"
                 )));
             }
             let labels = crate::tui::call_list::COLUMN_LABELS;
@@ -5542,6 +5556,29 @@ from_to = "user-host-port"
         assert!(
             bad.display.validate().is_err(),
             "an unknown color_mode is refused"
+        );
+        Ok(())
+    }
+
+    /// T10. `[display] csv_columns` takes `fixed` or `call-list`, in any
+    /// case; any other value is refused at load, naming both.
+    #[cfg(feature = "tui")]
+    #[test]
+    fn display_csv_columns_is_validated() -> Result<(), TestError> {
+        for ok in ["fixed", "call-list", "Call-List", "FIXED"] {
+            let config: Config = toml::from_str(&format!("[display]\ncsv_columns = \"{ok}\"\n"))?;
+            config.display.validate()?;
+        }
+        let bad: Config = toml::from_str("[display]\ncsv_columns = \"sorted\"\n")?;
+        let err = bad
+            .display
+            .validate()
+            .err()
+            .ok_or("\"sorted\" must be refused")?
+            .to_string();
+        assert!(
+            err.contains("csv_columns") && err.contains("fixed, call-list"),
+            "the refusal names the key and both values: {err}"
         );
         Ok(())
     }
