@@ -11,6 +11,7 @@
 use clap::Parser;
 
 mod aggregate_args;
+pub mod argv_order;
 mod call_query_args;
 mod file_job_args;
 pub mod fleet_args;
@@ -636,6 +637,8 @@ pub struct Cli {
     /// BPF capture filter expression (trailing positional arguments), handed
     /// to libpcap as typed. Not the display filter (`--filter`). Replaces
     /// `[capture] bpf_filter`; applies to `-I` files as well as live capture.
+    /// Options go before it: a word in it that starts with `-` and a letter
+    /// is refused; quote the filter to pass one.
     #[arg(trailing_var_arg = true, value_name = "BPF_FILTER")]
     pub bpf_filter: Vec<String>,
 }
@@ -8779,12 +8782,30 @@ impl Cli {
         // Not `Cli::parse`: clap prints `--help` and `--version` through
         // std's stdout, which reports a write to an unwritable standard
         // output as a success, and exits 0.
-        let mut cli = match Cli::try_parse() {
+        let mut cli = match Cli::checked(Cli::try_parse()) {
             Ok(cli) => cli,
             Err(e) => std::process::exit(crate::output::stdout::clap_exit_code(&e)),
         };
         cli.normalize();
         cli
+    }
+
+    /// clap's parse `parsed`, refused as a usage error when the capture
+    /// filter holds an option or starts with a subcommand
+    /// ([`argv_order::misplaced_filter_word`]), and without clap's tip to
+    /// pass an unknown option after `--`, which would put it in the filter
+    /// ([`argv_order::without_trailing_value_tip`]). The one check every
+    /// parse of the capture command line passes, before any capture opens.
+    ///
+    /// # Errors
+    /// clap's error, or the refusal as a `clap::Error` that exits 2.
+    fn checked(parsed: Result<Self, clap::Error>) -> Result<Self, clap::Error> {
+        use clap::CommandFactory as _;
+        let cli = parsed.map_err(argv_order::without_trailing_value_tip)?;
+        match argv_order::misplaced_filter_word(&cli.bpf_filter) {
+            None => Ok(cli),
+            Some(msg) => Err(Cli::command().error(clap::error::ErrorKind::ArgumentConflict, msg)),
+        }
     }
 
     /// Apply the "implies" relationships between flags, once, at the parse
@@ -9108,7 +9129,10 @@ impl Cli {
         I: IntoIterator<Item = T>,
         T: Into<std::ffi::OsString> + Clone,
     {
-        let mut cli = Cli::parse_from(args);
+        let mut cli = match Cli::checked(Cli::try_parse_from(args)) {
+            Ok(cli) => cli,
+            Err(e) => e.exit(),
+        };
         cli.normalize();
         cli
     }
@@ -9130,7 +9154,7 @@ impl Cli {
         I: IntoIterator<Item = T>,
         T: Into<std::ffi::OsString> + Clone,
     {
-        let mut cli = Cli::try_parse_from(args)?;
+        let mut cli = Cli::checked(Cli::try_parse_from(args))?;
         cli.normalize();
         Ok(cli)
     }

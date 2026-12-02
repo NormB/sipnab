@@ -29,8 +29,8 @@ pub struct G729Cli {
     /// The config file to read `[g729] tables` from, as `-f` for a run.
     #[arg(short = 'f', long = "config", value_name = "FILE", global = true)]
     pub config: Option<String>,
-    /// Read no config file.
-    #[arg(long = "no-config", global = true)]
+    /// Read no config file, as `-F` for a run.
+    #[arg(short = 'F', long = "no-config", global = true)]
     pub no_config: bool,
 }
 

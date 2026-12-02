@@ -22148,7 +22148,7 @@ sipnab -d eth0,eth1 --multi-device --delta-time
 | `--min-free-disk` | `<SIZE>` | warn under 1 GiB | 0.5.275 | Stop the capture when the free disk space under an output falls below SIZE, such as `2G` or `500M` (binary units: `1G` is 1024 MiB; sipnab refuses a bare number other than `0`, and `MB`/`GB`). sipnab reads the free space of the directory of `-O` (every `--split` file sits beside it), `--mcp-audit-file`, `--tui-audit-file`, `--evidence-out` and each vCon rule before the capture opens and every 5 seconds. Below SIZE before the capture opens, the run does not start; below it later, the run stops as `SIGTERM` stops it. Either way it exits `4`. Without the flag a directory under 1 GiB free gets one warning and the run goes on; `0` turns the check and the warning off. See [Stop a capture before the disk fills](run-as-a-service.md#stop-a-capture-before-the-disk-fills) |
 | `--replay` | -- | off | 0.3.0 | Replay packets from a pcap file at original timing |
 | `--pcapng` | -- | off | 0.3.0 | Use pcapng format for output files. [pcapng Metadata](#pcapng-metadata) covers the metadata sipnab writes into pcapng output |
-| `<BPF_FILTER>...` | positional | -- | 0.3.0 | BPF capture filter expression (trailing positional args), handed to libpcap as typed. Not the display filter (`--filter`). Replaces the filter sipnab would otherwise generate from `--portrange`. `--bpf-file` takes precedence, and either one replaces `[capture] bpf_filter`. The filter applies to `-I` capture files as well as live capture. When `[capture] bpf_filter` filters a file run, sipnab prints a warning naming the key, so a file whose calls fall outside the filter does not look empty. Unlike `sngrep` and `sipgrep`, sipnab takes no match expression here; match SIP text with `-e`. A filter typed here that does not compile says so, and sipnab refuses a lone argument that names an existing file, naming the `-I` it was missing. Config: `[capture] bpf_filter` |
+| `<BPF_FILTER>...` | positional | -- | 0.3.0 | BPF capture filter expression (trailing positional args), handed to libpcap as typed. Not the display filter (`--filter`). Replaces the filter sipnab would otherwise generate from `--portrange`. `--bpf-file` takes precedence, and either one replaces `[capture] bpf_filter`. The filter applies to `-I` capture files as well as live capture. When `[capture] bpf_filter` filters a file run, sipnab prints a warning naming the key, so a file whose calls fall outside the filter does not look empty. Unlike `sngrep` and `sipgrep`, sipnab takes no match expression here; match SIP text with `-e`. A filter typed here that does not compile says so, and sipnab refuses a lone argument that names an existing file, naming the `-I` it was missing. Options go before the filter: sipnab refuses, with exit status 2 and before any capture opens, a filter word that starts with `-` or `--` and a letter, such as `-q` typed after `udp`, and a filter whose first word is `g729` or `fleet`, which are commands of their own. Quote the filter to pass such a word to libpcap. A `-` inside a word (`portrange 5060-5080`) and a lone `-` are filter text. Config: `[capture] bpf_filter` |
 
 > **The auto-generated filter looks through VLAN, QinQ, PPPoE and MPLS.**
 > With no filter of your own on a live capture, sipnab builds one from
@@ -24768,7 +24768,7 @@ Run sipnab as a Model Context Protocol server so an AI agent can drive it.
 - `sipnab -N -I capture.pcap --mcp --mcp-allow-save-findings` — let an agent write its conclusions into the log while it works through a capture. Read them back with `journalctl -u sipnab`, never through a tool
 - `sudo sipnab -N -d eth0 --mcp --mcp-transport http --mcp-allow-save-findings` — a live triage session whose findings survive in the journal after the agent disconnects, without granting it any other write
 - `sipnab -N -I capture.pcap --mcp --mcp-file-root /var/spool/sipnab-exports --retain-audio` — hold call audio in memory so an agent can `export_audio` a WAV of a problem call
-- `sudo sipnab -N -d eth0 "portrange 5060-5061 or portrange 10000-20000" --mcp --retain-audio --mcp-file-root /var/spool/sipnab-exports` — live capture with media in scope AND retained. Without `--retain-audio` the same run measures quality but keeps no payload to export
+- `sudo sipnab -N -d eth0 --mcp --retain-audio --mcp-file-root /var/spool/sipnab-exports "portrange 5060-5061 or portrange 10000-20000"` — live capture with media in scope AND retained. Without `--retain-audio` the same run measures quality but keeps no payload to export
 - `sipnab -N -I dead-air.pcap --retain-audio --call-report <call-id> --json` — no MCP server involved: retain the samples so the media diagnosis can measure them, and read `diagnosis.amplitude` for dead-air spans and clip runs with the thresholds that produced them
 - `sudo sipnab -N -d eth0 --mcp --mcp-transport http --mcp-bind 127.0.0.1:8731 --mcp-max-concurrent 8` — a network-facing MCP server that runs at most eight tool calls at once and refuses the ninth with a retry-shortly error rather than queueing it
 - `sipnab -N -I capture.pcap --mcp --mcp-max-concurrent 0` — a stdio replay for one trusted agent with no concurrency cap (`0` = unlimited)
@@ -43554,6 +43554,12 @@ comes from a run on 2026-11-07 on one host, with a development build of
 
 Each output below comes from the same run, with one thing changed.
 
+- **``error: `fleet` is a subcommand, and `-F` before it is not one of its options``.**
+  `fleet` takes no option before its name: sipnab refuses the run with exit
+  status 2, before it opens a capture, and the message ends with the command
+  to type, such as ``run `sipnab fleet inventory --hosts hosts.toml` ``. Type
+  `fleet` first and its options after it.
+
 - **`unreachable` and `connection timed out`.** Nothing answered at that
   address within `--timeout`: the instance is down, the URL names the wrong
   address or port, or a firewall drops the controller's packets. The other
@@ -58038,8 +58044,8 @@ Several interfaces is `--multi-device` ([Which interfaces: `any` versus named](#
 sudo sipnab -N -d eth0 \
   -B 256 \
   --snaplen 1600 \
-  "port 5060 or port 5061 or (udp portrange 10000-20000)" \
-  --report
+  --report \
+  "port 5060 or port 5061 or (udp portrange 10000-20000)"
 ```
 
 Note that this already makes the interface choice from [Which interfaces: `any` versus named](#which-interfaces-any-versus-named).
@@ -65361,8 +65367,11 @@ G.729 not decoded: codebook tables not installed; run sipnab g729 install
 
 With the tables in place it prints `G.729 tables: installed`, the file it
 read, and `Values sha256:` with the hash of the values. It exits 0 when the
-file holds the tables and 1 when it does not. `--g729-tables`, `-f` and `--no-config` work as they do for a
+file holds the tables and 1 when it does not. `--g729-tables`, `-f` and `--no-config` (`-F`) work as they do for a
 run, so the command reports on the file a run with the same options reads.
+They can come before `g729` too: `sipnab -F g729 status` is
+`sipnab g729 -F status`. sipnab refuses an option typed before `g729` that
+`g729` does not take, with exit status 2 and the command to type.
 It checks that file as a run does: it names each key it does not know on
 stderr, and refuses a file a run refuses, with the run's message and exit
 status, without reporting on it. An empty `[g729] tables` is one such file:
@@ -67668,6 +67677,21 @@ under the capture's name. Download it again.
 `nosuch@example.com`. Copy the Call-ID from the first column of the
 `--report` table, and keep the single quotes around it: without them the shell
 reads characters such as `;` or `&` in a Call-ID as its own.
+
+These two end with exit status 2, before sipnab reads a file or opens a
+network interface:
+
+**``error: `-q` comes after the capture filter `udp`, and sipnab reads every word from the filter on as filter text``.**
+sipnab reads every word after its options as a capture (BPF) filter, so an
+option typed after the filter would be filter text. Move the options before
+the filter: `sipnab -I sample-call.pcap -N -q udp`, not
+`sipnab -I sample-call.pcap -N udp -q`. A filter that holds a word starting
+with `-` and a letter goes in quotes, as one word.
+
+**``error: `g729` is a subcommand, and `-N` before it is not one of its options``.**
+`g729` and `fleet` are commands of their own. Options they take, such as `-F`
+and `-f FILE` for `g729`, may come before them. Any other option goes after
+the command's name, as the message shows: `sipnab g729 status`.
 
 **The `--problems` table has a header and no rows.** That is the answer for a
 capture with no failed or impaired call, as
