@@ -1161,6 +1161,9 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     // the command stops on an interactive install prompt, so dropping it to
     // satisfy this gate would leave a fence that does not run unattended.
     ("yes", &["docs/rest-api.md", "website/content/docs/api.md"]),
+    // curl's `--next`, in the early-refusal check of the REST API page: it
+    // sends a second request on the same connection.
+    ("next", &["docs/rest-api.md", "website/content/docs/api.md"]),
     (
         "preserve",
         &[
@@ -6819,13 +6822,15 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1540 -> 1542 (CSV-CONFIGURED-COLUMNS): the column table of "Save the
     // call list's columns as CSV" in docs/tui-walkthrough.md and its site
     // mirror (+2).
-    // 1542 -> 1544 (TUI-RTP-JSON-SAVE-IGNORES-SELECTION): the view-to-contents
+    // 1542 -> 1544 (EXIT-POPUP-NAVIGATION): the "Confirmation dialogs" table
+    // of docs/keybindings.md and its site mirror (+2).
+    // 1544 -> 1546 (TUI-RTP-JSON-SAVE-IGNORES-SELECTION): the view-to-contents
     // table of "Save stream quality numbers from the TUI" in
     // docs/examples.md and its site mirror (+2).
-    // 1544 -> 1546 (AUDIO-EXPORT-ONE-STREAM): the stream-key table of
+    // 1546 -> 1548 (AUDIO-EXPORT-ONE-STREAM): the stream-key table of
     // "Listen to one stream of a call" in docs/call-quality.md and its site
     // mirror (+2).
-    const EXPECTED_TABLES: usize = 1546;
+    const EXPECTED_TABLES: usize = 1548;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;

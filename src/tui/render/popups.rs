@@ -403,6 +403,66 @@ pub(in crate::tui) fn render_name_popup(frame: &mut ratatui::Frame, area: Rect, 
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+/// A two-answer confirmation's buttons, Yes first, with the answer selected
+/// in `popup` drawn in reverse video. Pure.
+///
+/// Every confirmation draws its buttons here, from the selection the key
+/// handler keeps (`controllers::selected_answer`), so the highlight is where
+/// Enter will act.
+fn answer_buttons(
+    app: &App,
+    popup: &crate::tui::Popup,
+    yes: &'static str,
+    no: &'static str,
+) -> Line<'static> {
+    let selected = Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
+    let other = Style::default().fg(app.theme.muted);
+    let yes_selected = crate::tui::controllers::selected_answer(app, popup)
+        == crate::tui::controllers::Answer::Yes;
+    let (yes_style, no_style) = if yes_selected {
+        (selected, other)
+    } else {
+        (other, selected)
+    };
+    Line::from(vec![
+        Span::raw("  "),
+        Span::styled(yes, yes_style),
+        Span::raw("   "),
+        Span::styled(no, no_style),
+    ])
+}
+
+/// The keys of a two-answer confirmation, on two lines: the letter for each
+/// answer, then the keys that move and choose. Pure.
+fn answer_key_lines(
+    app: &App,
+    yes_key: &'static str,
+    yes: &'static str,
+    no_key: &'static str,
+    no: &'static str,
+) -> [Line<'static>; 2] {
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let muted = Style::default().fg(app.theme.muted);
+    [
+        Line::from(vec![
+            Span::raw("  "),
+            Span::styled(yes_key, bold),
+            Span::styled(yes, muted),
+            Span::raw("    "),
+            Span::styled(no_key, bold),
+            Span::styled(no, muted),
+        ]),
+        Line::from(vec![
+            Span::raw("  "),
+            Span::styled("Tab/arrows", bold),
+            Span::styled(" move", muted),
+            Span::raw("    "),
+            Span::styled("Enter", bold),
+            Span::styled(" chooses", muted),
+        ]),
+    ]
+}
+
 /// Render the "Quit sipnab?" confirmation as a centered popup overlay.
 ///
 /// Opened by the quit key and by Esc —
@@ -425,30 +485,16 @@ pub(in crate::tui) fn render_quit_confirm_popup(frame: &mut ratatui::Frame, area
             Style::default().fg(app.theme.header),
         )),
         Line::from(""),
-        // "Yes" is the preselected answer, drawn as the selected button:
-        // Enter takes it, so the operator who asked to quit confirms with
-        // the key every dialog default answers to.
-        Line::from(vec![
-            Span::raw("  "),
-            Span::styled(
-                "[ Yes ]",
-                Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD),
-            ),
-            Span::raw("   "),
-            Span::styled("[ No ]", Style::default().fg(app.theme.muted)),
-        ]),
+        // Yes is preselected: the operator who asked to quit confirms with
+        // Enter. Tab and the arrows move the selection to No.
+        answer_buttons(app, &crate::tui::Popup::QuitConfirm, "[ Yes ]", "[ No ]"),
         Line::from(""),
-        Line::from(vec![
-            Span::styled("  Enter/Y", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(" quit", Style::default().fg(app.theme.muted)),
-            Span::styled("    N/Esc", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(" cancel", Style::default().fg(app.theme.muted)),
-        ]),
-        Line::from(Span::styled(
-            "  Ctrl-C always quits without asking.",
-            Style::default().fg(app.theme.muted),
-        )),
     ];
+    lines.extend(answer_key_lines(app, "Y", " quit", "N/Esc", " cancel"));
+    lines.push(Line::from(Span::styled(
+        "  Ctrl-C always quits without asking.",
+        Style::default().fg(app.theme.muted),
+    )));
     // Notes the operator typed and has not saved exist nowhere else, so the
     // question says what quitting costs.
     if app.notes.is_unsaved() {
@@ -505,27 +551,25 @@ pub(in crate::tui) fn render_clear_confirm_popup(
     );
     // The answers are the second line, straight under the question, so a
     // terminal too short for the whole popup still shows how to answer: at
-    // the 6-row floor two lines are all that fit.
-    let lines: Vec<Line<'_>> = vec![
+    // the 6-row floor two lines are all that fit. Keep is preselected.
+    let mut lines: Vec<Line<'_>> = vec![
         Line::from(Span::styled(
             format!("  {summary}"),
             Style::default().fg(app.theme.header),
         )),
-        Line::from(vec![
-            Span::styled("  Y", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(" discard", Style::default().fg(app.theme.muted)),
-            Span::styled(
-                "    N/Esc/Enter",
-                Style::default().add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" keep (default)", Style::default().fg(app.theme.muted)),
-        ]),
-        Line::from(""),
-        Line::from(Span::styled(
-            "  They came from a live capture and cannot be read again.",
-            Style::default().fg(app.theme.muted),
-        )),
+        answer_buttons(
+            app,
+            &crate::tui::Popup::ClearConfirm(kind),
+            "[ Discard ]",
+            "[ Keep ]",
+        ),
     ];
+    lines.extend(answer_key_lines(app, "Y", " discard", "N/Esc", " keep"));
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "  They came from a live capture and cannot be read again.",
+        Style::default().fg(app.theme.muted),
+    )));
 
     // Sized to what it says, as `render_quit_confirm_popup` is: `Paragraph`
     // truncates in silence and the line that would go names the way out.
@@ -563,7 +607,7 @@ pub(in crate::tui) fn render_clear_confirm_popup(
 /// mutated.
 pub(in crate::tui) fn render_g729_install_popup(frame: &mut ratatui::Frame, area: Rect, app: &App) {
     let muted = Style::default().fg(app.theme.muted);
-    let lines: Vec<Line<'_>> = vec![
+    let mut lines: Vec<Line<'_>> = vec![
         Line::from(""),
         Line::from(Span::styled(
             format!("  {}", crate::tui::controllers::g729_offer::QUESTION),
@@ -583,13 +627,15 @@ pub(in crate::tui) fn render_g729_install_popup(frame: &mut ratatui::Frame, area
             muted,
         )),
         Line::from(""),
-        Line::from(vec![
-            Span::styled("  Y", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(" download", muted),
-            Span::styled("    N/Esc", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(" not now", muted),
-        ]),
+        answer_buttons(
+            app,
+            &crate::tui::Popup::G729Install,
+            "[ Download ]",
+            "[ Not now ]",
+        ),
+        Line::from(""),
     ];
+    lines.extend(answer_key_lines(app, "Y", " download", "N/Esc", " not now"));
     let title = " G.729 decoder tables ";
     let content = lines
         .iter()
@@ -798,7 +844,7 @@ pub(in crate::tui) fn render_unsaved_notes_popup(
     app: &App,
 ) {
     let [count, how] = unsaved_notes_lines(app);
-    let lines = vec![
+    let mut lines = vec![
         Line::from(""),
         count,
         Line::from(Span::styled(
@@ -807,13 +853,21 @@ pub(in crate::tui) fn render_unsaved_notes_popup(
         )),
         how,
         Line::from(""),
-        Line::from(vec![
-            Span::styled("  Y", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(" open anyway", Style::default().fg(app.theme.muted)),
-            Span::styled("    N/Esc", Style::default().add_modifier(Modifier::BOLD)),
-            Span::styled(" keep this capture", Style::default().fg(app.theme.muted)),
-        ]),
+        answer_buttons(
+            app,
+            &crate::tui::Popup::UnsavedNotes,
+            "[ Open anyway ]",
+            "[ Keep this capture ]",
+        ),
+        Line::from(""),
     ];
+    lines.extend(answer_key_lines(
+        app,
+        "Y",
+        " open anyway",
+        "N/Esc",
+        " keep this capture",
+    ));
     let title = " Unsaved notes ";
     let popup_area = sized_popup_area(area, title, &lines);
     frame.render_widget(Clear, popup_area);
@@ -2052,9 +2106,153 @@ mod tests {
             "Yes is drawn selected (reverse video)"
         );
         assert!(
-            rows.iter().any(|r| r.contains("Enter/Y")),
-            "Enter is named as the key that quits"
+            rows.iter().any(|r| r.contains("Enter chooses")),
+            "Enter is named as the key that takes the selected answer"
         );
+        Ok(())
+    }
+
+    /// A two-answer confirmation's renderer.
+    type ConfirmRenderer = fn(&mut ratatui::Frame, Rect, &App);
+
+    /// The four two-answer confirmations: the popup, its renderer, its two
+    /// buttons (Yes first), and whether Yes is preselected.
+    fn confirmations() -> [(Popup, ConfirmRenderer, &'static str, &'static str, bool); 4] {
+        [
+            (
+                Popup::QuitConfirm,
+                render_quit_confirm_popup,
+                "[ Yes ]",
+                "[ No ]",
+                true,
+            ),
+            (
+                Popup::ClearConfirm(crate::tui::ClearKind::Calls),
+                |f, a, app| render_clear_confirm_popup(f, a, app, crate::tui::ClearKind::Calls),
+                "[ Discard ]",
+                "[ Keep ]",
+                false,
+            ),
+            (
+                Popup::UnsavedNotes,
+                render_unsaved_notes_popup,
+                "[ Open anyway ]",
+                "[ Keep this capture ]",
+                false,
+            ),
+            (
+                Popup::G729Install,
+                render_g729_install_popup,
+                "[ Download ]",
+                "[ Not now ]",
+                false,
+            ),
+        ]
+    }
+
+    /// Whether the first cell of `label` on screen is drawn in reverse
+    /// video, the look of the selected button.
+    fn button_selected(buf: &ratatui::buffer::Buffer, label: &str) -> Result<bool, TestError> {
+        for y in 0..buf.area.height {
+            let row: String = (0..buf.area.width)
+                .filter_map(|x| buf.cell((x, y)).map(|c| c.symbol().to_string()))
+                .collect();
+            if let Some(at) = row.find(label) {
+                let x = u16::try_from(row[..at].chars().count())?;
+                let cell = buf.cell((x, y)).ok_or("the button's cell")?;
+                return Ok(cell.modifier.contains(Modifier::REVERSED));
+            }
+        }
+        Err(format!("no {label} button on screen").into())
+    }
+
+    /// `popup` drawn by `draw` at 80x24 after `moves` presses of Tab through
+    /// the real key handler.
+    fn confirmation_after_tabs(
+        popup: &Popup,
+        draw: ConfirmRenderer,
+        moves: usize,
+    ) -> Result<ratatui::buffer::Buffer, TestError> {
+        let mut app = app_with_dialog()?;
+        app.set_capture_mode("Online (eth0)".to_string());
+        app.active_popup = Some(popup.clone());
+        for _ in 0..moves {
+            crate::tui::controllers::handle_key_event(
+                &mut app,
+                crate::tui::KeyEvent::new(crate::tui::KeyCode::Tab, crate::tui::KeyModifiers::NONE),
+            );
+        }
+        assert_eq!(
+            app.active_popup.as_ref(),
+            Some(popup),
+            "Tab leaves {popup:?} open"
+        );
+        let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
+        terminal.draw(|frame| draw(frame, frame.area(), &app))?;
+        Ok(terminal.backend().buffer().clone())
+    }
+
+    /// Success: every confirmation draws its two answers as buttons, the
+    /// preselected one in reverse video.
+    #[test]
+    fn every_confirmation_draws_its_preselected_button() -> Result<(), TestError> {
+        for (popup, draw, yes, no, yes_first) in confirmations() {
+            let buf = confirmation_after_tabs(&popup, draw, 0)?;
+            assert_eq!(button_selected(&buf, yes)?, yes_first, "{popup:?}: {yes}");
+            assert_eq!(button_selected(&buf, no)?, !yes_first, "{popup:?}: {no}");
+        }
+        Ok(())
+    }
+
+    /// Success: after Tab the other button is drawn selected. The defect
+    /// reported on 0.5.280: the highlight never moved.
+    #[test]
+    fn the_selected_button_follows_tab() -> Result<(), TestError> {
+        for (popup, draw, yes, no, yes_first) in confirmations() {
+            let buf = confirmation_after_tabs(&popup, draw, 1)?;
+            assert_eq!(button_selected(&buf, yes)?, !yes_first, "{popup:?}: {yes}");
+            assert_eq!(button_selected(&buf, no)?, yes_first, "{popup:?}: {no}");
+        }
+        Ok(())
+    }
+
+    /// Edge: two Tabs bring the highlight back to the preselected button.
+    #[test]
+    fn two_tabs_bring_the_highlight_back() -> Result<(), TestError> {
+        for (popup, draw, yes, no, yes_first) in confirmations() {
+            let buf = confirmation_after_tabs(&popup, draw, 2)?;
+            assert_eq!(button_selected(&buf, yes)?, yes_first, "{popup:?}: {yes}");
+            assert_eq!(button_selected(&buf, no)?, !yes_first, "{popup:?}: {no}");
+        }
+        Ok(())
+    }
+
+    /// Success: every confirmation names the keys that move and choose.
+    #[test]
+    fn every_confirmation_names_the_moving_keys() -> Result<(), TestError> {
+        for (popup, draw, ..) in confirmations() {
+            let text = frame_text(&confirmation_after_tabs(&popup, draw, 0)?)?;
+            for part in ["Tab/arrows move", "Enter chooses"] {
+                assert!(text.contains(part), "{popup:?}: {part:?} missing:\n{text}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Failure: under NO_COLOR the selected button is still told apart, by
+    /// reverse video rather than by color.
+    #[test]
+    fn the_selected_button_shows_under_no_color() -> Result<(), TestError> {
+        for (popup, draw, yes, no, yes_first) in confirmations() {
+            let mut app = app_with_dialog()?;
+            app.theme = Theme::monochrome();
+            app.active_popup = Some(popup.clone());
+            let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
+            terminal.draw(|frame| draw(frame, frame.area(), &app))?;
+            let buf = terminal.backend().buffer();
+            assert_eq!(button_selected(buf, yes)?, yes_first, "{popup:?}: {yes}");
+            assert_eq!(button_selected(buf, no)?, !yes_first, "{popup:?}: {no}");
+        }
         Ok(())
     }
 
@@ -2327,8 +2525,10 @@ mod tests {
         for part in [
             "Discard the 1 dialog and 0 RTP streams?",
             "cannot be read again",
+            "[ Discard ]",
+            "[ Keep ]",
             "Y discard",
-            "N/Esc/Enter keep (default)",
+            "N/Esc keep",
         ] {
             assert!(text.contains(part), "{part:?} missing:\n{text}");
         }
@@ -2349,9 +2549,14 @@ mod tests {
     /// answer. With the answers on the last line they were cut off.
     #[test]
     fn the_clear_confirmation_shows_its_answers_at_the_floor() -> Result<(), TestError> {
-        let text = frame_text(&clear_confirm_buffer(Theme::default(), 40, 6)?)?;
-        assert!(text.contains("Y discard"), "{text}");
-        assert!(text.contains("N/Esc/Enter keep"), "{text}");
+        let buf = clear_confirm_buffer(Theme::default(), 40, 6)?;
+        let text = frame_text(&buf)?;
+        assert!(text.contains("[ Discard ]"), "{text}");
+        assert!(text.contains("[ Keep ]"), "{text}");
+        assert!(
+            button_selected(&buf, "[ Keep ]")?,
+            "Keep is drawn selected at the floor too:\n{text}"
+        );
         Ok(())
     }
 

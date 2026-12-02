@@ -7728,6 +7728,58 @@ For example, a repeated key sent to `POST /v1/persistence` answers:
 Requests are additionally rate-limited to 100 per second per source IP
 (`--api-rate-limit-per-peer`, `0` for no limit). Requests rejected by the rate limiter or connection cap return **`503 Service Unavailable`** (not 429).
 
+### A refusal sent before sipnab reads the body ends the connection
+
+sipnab can answer a request before it reads the request's body: a missing or
+wrong token (`401`), a `Host` it does not answer (`403`), a method the route
+does not take (`405`), a body that is not JSON (`400`) or too large (`413`),
+or the rate limit (`503`). Such an answer carries `Connection: close`, and
+sipnab then reads and drops the rest of the body before it closes the
+connection, so a client that reuses connections opens a new one for its next
+request. Over HTTPS the close ends with a TLS `close_notify`.
+
+The same holds on every sipnab HTTP listener: the REST API and its console,
+[MCP over HTTP](mcp.md), the [fleet center](fleet.md#run-a-fleet-center) and the
+[metrics endpoint](prometheus.md), plain and over TLS.
+
+Limits:
+
+- sipnab reads at most 8 MiB of a refused body, for at most 5 seconds. A
+  client that sends more, or sends more slowly, gets the answer and then a
+  closed connection with the rest of its body unread. No flag or
+  configuration setting changes either limit.
+- A request with `Expect: 100-continue` gets its refusal before it sends the
+  body. sipnab does not ask for the body, and closes the connection.
+
+Before you start: sipnab with `--api` and `--api-key`, as in
+[Getting started](#getting-started), and `curl`.
+
+1. Send a refused request with a body, then a second request on the same
+   connection, with `curl`'s `--next`:
+
+   ```sh
+   head -c 102400 /dev/zero | tr '\0' 'a' |
+     curl -sv -X POST -H 'Content-Type: application/json' \
+       --data-binary @- http://127.0.0.1:8080/v1/persistence \
+       --next -s http://127.0.0.1:8080/health
+   ```
+
+2. Read the first answer's headers in curl's output.
+
+To verify: the first answer is `401` and carries `connection: close`, curl
+says it closed the connection, and sipnab answers the second request `ok` on
+a new connection.
+
+Troubleshooting:
+
+- **The second request fails with `Connection reset by peer`,
+  `RemoteDisconnected` or `SSLEOFError`.** The server is older than this
+  change, or a proxy in front of sipnab answers for it. Check the version
+  with `sipnab --version`, and send the request to sipnab directly.
+- **The first answer has no `connection: close`.** sipnab read the whole
+  body before it answered, so the connection stays open, and sipnab answers
+  the second request on it.
+
 ## OpenAPI specification
 
 sipnab publishes an OpenAPI 3.1 document covering every endpoint on this page:
@@ -14777,7 +14829,7 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 | `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc` (plugin: `rodio`) |
 | `tls` | TLS/DTLS decryption and SRTP key extraction (pure Rust) | `ring`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc` |
 | `hep` | HEP v3 send + v1/v2/v3 receive (Homer Encapsulation Protocol) | `native`, `hmac`, `sha2`, `rustls`, `base64` |
-| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `hmac`, `sha2`, `utoipa`, `rustls`, `tokio-rustls`, `ring`, `hyper`, `hyper-util`, `futures-core`, `tower`, `webpki`, `zeroize` |
+| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `hmac`, `sha2`, `utoipa`, `rustls`, `tokio-rustls`, `ring`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize` |
 | `mcp` | Model Context Protocol server, stdio transport. Lets an AI agent, such as Claude Code or Claude Desktop, drive sipnab. | `native`, `tokio`, `rmcp`, `base64`, `hmac`, `sha2` |
 | `mcp-http` | MCP server over HTTP (Streamable-HTTP). Adds the `--mcp-transport http` option. | `mcp`, `api`, `rmcp/transport-streamable-http-server` |
 | `metrics` | Standalone Prometheus `/metrics` server on a plain TCP listener and threads. Needs neither the `api` feature nor an async runtime. Included by default. | `native`, `base64`, `rustls` |
@@ -20020,14 +20072,44 @@ Annotated screenshots of every view are in the [TUI visual tour](#tui-views) at 
 - `Esc` means "go back" in every other view.
 - It was ending captures that had been running for hours.
 
+The dialog shows two buttons, `[ Yes ]` and `[ No ]`, and opens with Yes
+selected.
+
 | Key | Action |
 |-----|--------|
-| Y, Enter | Quit |
+| Tab, Shift+Tab, Left, Right, Up, Down | Move the selection to the other button |
+| Enter | Take the selected button: Yes quits, No returns to the session |
+| Y | Quit |
 | N, Esc, q | Return to the session |
 | Ctrl+C | Quit at once, from anywhere, including this dialog |
 
 Any other key leaves the question on screen. A stray keypress must not dismiss
 the dialog, and it certainly must not answer it.
+
+### Confirmation dialogs
+
+Every confirmation with two answers works the same way: the quit, clear,
+unsaved-notes and G.729 download dialogs.
+
+- The two answers show as buttons. The selected one is in reverse video.
+- `Tab`, `Shift+Tab` and the arrow keys move the selection to the other
+  button. With two buttons, a second press comes back.
+- `Enter` takes the selected button.
+- `Y` and `N` answer directly, whichever button has the selection. `Esc` and
+  `q` answer No.
+- Each question opens on its preselected answer, even after you moved the
+  selection in an earlier one.
+
+| Dialog | Buttons | Selected when it opens |
+|--------|---------|------------------------|
+| Quit confirmation | Yes, No | Yes |
+| Clear confirmation | Discard, Keep | Keep |
+| Unsaved notes (opening another capture) | Open anyway, Keep this capture | Keep this capture |
+| G.729 decoder tables | Download, Not now | Not now |
+
+In every popup with a list of options, `Tab` and `Down` move to the next one
+and `Shift+Tab` and `Up` to the previous one. `Left` and `Right` move between
+buttons in a row. In a popup with a text field they move the text cursor.
 
 ### Clear confirmation
 
@@ -20038,10 +20120,15 @@ the dialog, and it certainly must not answer it.
   again. The dialog names what the clear discards and how much.
 - With nothing to discard, sipnab does not ask.
 
+The dialog shows two buttons, `[ Discard ]` and `[ Keep ]`, and opens with
+Keep selected, so `Enter` keeps everything.
+
 | Key | Action |
 |-----|--------|
+| Tab, Shift+Tab, Left, Right, Up, Down | Move the selection to the other button |
+| Enter | Take the selected button |
 | Y | Discard |
-| N, Esc, q, Enter | Keep everything. No is the default, so Enter keeps |
+| N, Esc, q | Keep everything |
 
 Any other key leaves the question on screen.
 
@@ -20653,8 +20740,8 @@ The help text can run past the screen, so it scrolls.
 |-----|--------|
 | Esc | Cancel and close |
 | Enter | Save to the specified path |
-| Tab | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON) |
-| Shift+Tab | Cycle format backward |
+| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON) |
+| Shift+Tab / Up | Cycle format backward |
 | Left / Right | Move cursor in filename |
 | Home / End | Jump to start/end of filename |
 | Backspace | Delete character before cursor |
@@ -20699,8 +20786,8 @@ or unchecks every method at once.
 | Key | Action |
 |-----|--------|
 | Esc | Close settings |
-| Up / k | Previous setting |
-| Down / j | Next setting |
+| Up / k / Shift+Tab | Previous setting (stops at the first) |
+| Down / j / Tab | Next setting (stops at the last) |
 | Enter / Space | Toggle or cycle the focused setting |
 
 Settings items: Colors, Timestamps, Autoscroll, Detail pane, SDP, Syntax colors.
@@ -20778,8 +20865,8 @@ of the password acts as a key.
 
 | Key | Action |
 |-----|--------|
-| Up / k | Move selection up |
-| Down / j | Move selection down |
+| Up / k / Shift+Tab | Move selection up |
+| Down / j / Tab | Move selection down |
 | Space | Toggle column visibility |
 | s | Save the current layout to `[display] visible_columns` in the config file this run loaded, or the user config file (`$XDG_CONFIG_HOME/sipnab/sipnab.toml`, by default `~/.config/sipnab/sipnab.toml`) when none was (persists across runs). Refused, with a message, when the settings came from `/etc/sipnab/sipnab.toml` |
 | Enter / Esc | Close selector |
@@ -20859,7 +20946,8 @@ call-flow message and press **`N`**.
 - A popup opens with the endpoints of that row or message. A call-list row
   offers its source and its destination.
 - Each endpoint is pre-filled with the name it has now.
-- **`Tab`** and **`Shift+Tab`** move between the endpoints.
+- **`Tab`** or **`Down`** and **`Shift+Tab`** or **`Up`** move between the
+  endpoints, wrapping at either end.
 - Type a host/FQDN and press Enter to apply every endpoint. An empty name
   clears that mapping.
 - **`Esc`** closes the popup without applying.
@@ -65364,8 +65452,14 @@ connection nobody asked for. The terminal UI asks once, the first time it
 shows a G.729 stream:
 
 ```text
-This call uses G.729. Download the decoder tables from itu.int now? [y/N]
+This call uses G.729. Download the decoder tables from itu.int now?
+[ Download ]   [ Not now ]
 ```
+
+The question opens with `Not now` selected, so `Enter` alone downloads
+nothing. `Tab` or an arrow key moves the selection and `Enter` takes it. `Y`
+downloads and `N` or `Esc` declines, whichever button has the selection. See
+[Confirmation dialogs](keybindings.md#confirmation-dialogs).
 
 With `[g729] auto_install = true`, the terminal UI downloads without asking.
 Nothing else reads that key.

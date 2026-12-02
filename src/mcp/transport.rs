@@ -625,7 +625,11 @@ mod http {
         // The bound address: the allowlist reads only its IP, which is the
         // one `--mcp-bind` named.
         let hosts = host_allowlist(actual, &extra_allowed_hosts);
-        let mcp_router = mcp_router(server, state, hosts)?;
+        // Outermost: an answer given before the body is read (the Host
+        // allowlist, the bearer guard, a method the route does not take)
+        // ends the connection cleanly, as on the REST API.
+        let mcp_router =
+            crate::early_answer::close_after_early_answers(mcp_router(server, state, hosts)?);
 
         if tls.is_some() {
             tracing::info!("MCP HTTP serves HTTPS only (TLS 1.2/1.3, ALPN http/1.1)");

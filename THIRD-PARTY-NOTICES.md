@@ -59,13 +59,13 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 |---|---|---|---|---|
 | `src/tui/input_parse.rs` | crossterm's Unix input parser: `src/event/sys/unix/parse.rs` and the `Parser` of `src/event/source/unix/mio.rs`, changed where the file's documentation says. The TUI reads its terminal itself and parses the bytes with it. | 0.29.0, commit 36d95b26a26e64b0f8c12edfe11f410a6d56a812 | <https://github.com/crossterm-rs/crossterm> | MIT |
 
-## Rust crates (442)
+## Rust crates (443)
 
 | Crate | Version | License |
 |---|---|---|
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | aes | 0.9.4 | MIT OR Apache-2.0 |
-| ahash | 0.8.12 | MIT OR Apache-2.0 |
+| ahash | 0.8.15 | MIT OR Apache-2.0 |
 | aho-corasick | 1.1.4 | Unlicense OR MIT |
 | allocator-api2 | 0.2.21 | MIT OR Apache-2.0 |
 | android_system_properties | 0.1.5 | MIT/Apache-2.0 |
@@ -74,7 +74,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | anstyle-parse | 1.0.0 | MIT OR Apache-2.0 |
 | anstyle-query | 1.1.5 | MIT OR Apache-2.0 |
 | anstyle-wincon | 3.0.11 | MIT OR Apache-2.0 |
-| anyhow | 1.0.104 | MIT OR Apache-2.0 |
+| anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | approx | 0.5.1 | Apache-2.0 |
 | arrayvec | 0.7.6 | MIT OR Apache-2.0 |
 | assert_matches | 1.5.0 | MIT/Apache-2.0 |
@@ -113,10 +113,10 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | chacha20 | 0.10.2 | MIT OR Apache-2.0 |
 | chrono | 0.4.45 | MIT OR Apache-2.0 |
 | cipher | 0.5.2 | MIT OR Apache-2.0 |
-| clap | 4.6.3 | MIT OR Apache-2.0 |
-| clap_builder | 4.6.2 | MIT OR Apache-2.0 |
-| clap_complete | 4.6.9 | MIT OR Apache-2.0 |
-| clap_derive | 4.6.3 | MIT OR Apache-2.0 |
+| clap | 4.6.7 | MIT OR Apache-2.0 |
+| clap_builder | 4.6.7 | MIT OR Apache-2.0 |
+| clap_complete | 4.6.12 | MIT OR Apache-2.0 |
+| clap_derive | 4.6.7 | MIT OR Apache-2.0 |
 | clap_lex | 1.1.0 | MIT OR Apache-2.0 |
 | cmake | 0.1.58 | MIT OR Apache-2.0 |
 | cmov | 0.5.4 | Apache-2.0 OR MIT |
@@ -165,7 +165,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | either | 1.15.0 | MIT OR Apache-2.0 |
 | elliptic-curve | 0.14.1 | Apache-2.0 OR MIT |
 | env_filter | 2.0.0 | MIT OR Apache-2.0 |
-| env_logger | 0.11.11 | MIT OR Apache-2.0 |
+| env_logger | 0.11.12 | MIT OR Apache-2.0 |
 | equivalent | 1.0.2 | Apache-2.0 OR MIT |
 | errno | 0.2.8 | MIT/Apache-2.0 |
 | errno | 0.3.14 | MIT OR Apache-2.0 |
@@ -216,7 +216,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | httparse | 1.10.1 | MIT OR Apache-2.0 |
 | httpdate | 1.0.3 | MIT OR Apache-2.0 |
 | hybrid-array | 0.4.15 | MIT OR Apache-2.0 |
-| hyper | 1.12.0 | MIT |
+| hyper | 1.13.0 | MIT |
 | hyper-util | 0.1.21 | MIT |
 | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 |
 | iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 |
@@ -229,8 +229,9 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | is_terminal_polyfill | 1.70.2 | MIT OR Apache-2.0 |
 | itertools | 0.14.0 | MIT OR Apache-2.0 |
 | itoa | 1.0.18 | MIT OR Apache-2.0 |
-| jiff | 0.2.23 | Unlicense OR MIT |
-| jiff-static | 0.2.23 | Unlicense OR MIT |
+| jiff | 1.0.3 | Unlicense OR MIT |
+| jiff-core | 1.0.2 | Unlicense OR MIT |
+| jiff-static | 1.0.3 | Unlicense OR MIT |
 | jobserver | 0.1.34 | MIT OR Apache-2.0 |
 | js-sys | 0.3.107 | MIT OR Apache-2.0 |
 | kasuari | 0.4.12 | MIT OR Apache-2.0 |
@@ -249,7 +250,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | lock_api | 0.5.0 | MIT OR Apache-2.0 |
 | log | 0.4.35 | MIT OR Apache-2.0 |
 | lru | 0.18.2 | MIT |
-| lzma-rust2 | 0.25.0 | Apache-2.0 |
+| lzma-rust2 | 0.26.0 | Apache-2.0 |
 | mac_address | 1.1.8 | MIT OR Apache-2.0 |
 | matchers | 0.2.0 | MIT |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause |
@@ -335,8 +336,8 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | ring | 0.17.14 | Apache-2.0 AND ISC |
-| rmcp | 3.11.0 | Apache-2.0 |
-| rmcp-macros | 3.11.0 | Apache-2.0 |
+| rmcp | 3.12.0 | Apache-2.0 |
+| rmcp-macros | 3.12.0 | Apache-2.0 |
 | rsa | 0.10.0 | MIT OR Apache-2.0 |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -361,7 +362,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | serde_spanned | 1.1.1 | MIT OR Apache-2.0 |
 | serde_urlencoded | 0.7.1 | MIT/Apache-2.0 |
 | serdect | 0.4.3 | Apache-2.0 OR MIT |
-| sevenz-rust2 | 0.25.0 | Apache-2.0 |
+| sevenz-rust2 | 0.27.0 | Apache-2.0 |
 | sha1 | 0.11.0 | MIT OR Apache-2.0 |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 |
 | sha2 | 0.11.1 | MIT OR Apache-2.0 |
@@ -388,7 +389,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | subtle | 2.6.1 | BSD-3-Clause |
 | syn | 1.0.109 | MIT OR Apache-2.0 |
 | syn | 2.0.117 | MIT OR Apache-2.0 |
-| syn | 3.0.1 | MIT OR Apache-2.0 |
+| syn | 3.0.10 | MIT OR Apache-2.0 |
 | sync_wrapper | 1.0.2 | Apache-2.0 |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 |
 | termina | 0.3.3 | MIT OR MPL-2.0 |
@@ -442,7 +443,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | valuable | 0.1.1 | MIT |
 | version_check | 0.9.5 | MIT/Apache-2.0 |
 | vtparse | 0.6.2 | MIT |
-| walkdir | 2.5.0 | Unlicense/MIT |
+| walkdir | 2.5.1 | Unlicense/MIT |
 | want | 0.3.2 | MIT |
 | wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | wasip2 | 1.0.2+wasi-0.2.9 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -451,10 +452,10 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | wasm-bindgen-macro-support | 0.2.130 | MIT OR Apache-2.0 |
 | wasm-bindgen-shared | 0.2.130 | MIT OR Apache-2.0 |
 | wasm-encoder | 0.263.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
-| wasmi | 2.0.3 | MIT/Apache-2.0 |
-| wasmi_collections | 2.0.3 | MIT/Apache-2.0 |
-| wasmi_core | 2.0.3 | MIT/Apache-2.0 |
-| wasmi_ir | 2.0.3 | MIT/Apache-2.0 |
+| wasmi | 2.0.4 | MIT/Apache-2.0 |
+| wasmi_collections | 2.0.4 | MIT/Apache-2.0 |
+| wasmi_core | 2.0.4 | MIT/Apache-2.0 |
+| wasmi_ir | 2.0.4 | MIT/Apache-2.0 |
 | wasmparser | 0.228.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | wasmparser | 0.263.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | wast | 263.0.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
@@ -499,7 +500,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | zerocopy-derive | 0.8.63 | BSD-2-Clause OR Apache-2.0 OR MIT |
 | zeroize | 1.9.2 | Apache-2.0 OR MIT |
 | zeroize_derive | 1.5.0 | Apache-2.0 OR MIT |
-| zip | 9.7.1 | MIT |
+| zip | 9.9.0 | MIT |
 | zlib-rs | 0.6.7 | Zlib |
 | zmij | 1.0.23 | MIT |
 | zstd | 0.14.4 | BSD-3-Clause |

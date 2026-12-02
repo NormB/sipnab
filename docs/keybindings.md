@@ -48,14 +48,44 @@ Annotated screenshots of every view are in the [TUI visual tour](#tui-views) at 
 - `Esc` means "go back" in every other view.
 - It was ending captures that had been running for hours.
 
+The dialog shows two buttons, `[ Yes ]` and `[ No ]`, and opens with Yes
+selected.
+
 | Key | Action |
 |-----|--------|
-| Y, Enter | Quit |
+| Tab, Shift+Tab, Left, Right, Up, Down | Move the selection to the other button |
+| Enter | Take the selected button: Yes quits, No returns to the session |
+| Y | Quit |
 | N, Esc, q | Return to the session |
 | Ctrl+C | Quit at once, from anywhere, including this dialog |
 
 Any other key leaves the question on screen. A stray keypress must not dismiss
 the dialog, and it certainly must not answer it.
+
+### Confirmation dialogs
+
+Every confirmation with two answers works the same way: the quit, clear,
+unsaved-notes and G.729 download dialogs.
+
+- The two answers show as buttons. The selected one is in reverse video.
+- `Tab`, `Shift+Tab` and the arrow keys move the selection to the other
+  button. With two buttons, a second press comes back.
+- `Enter` takes the selected button.
+- `Y` and `N` answer directly, whichever button has the selection. `Esc` and
+  `q` answer No.
+- Each question opens on its preselected answer, even after you moved the
+  selection in an earlier one.
+
+| Dialog | Buttons | Selected when it opens |
+|--------|---------|------------------------|
+| Quit confirmation | Yes, No | Yes |
+| Clear confirmation | Discard, Keep | Keep |
+| Unsaved notes (opening another capture) | Open anyway, Keep this capture | Keep this capture |
+| G.729 decoder tables | Download, Not now | Not now |
+
+In every popup with a list of options, `Tab` and `Down` move to the next one
+and `Shift+Tab` and `Up` to the previous one. `Left` and `Right` move between
+buttons in a row. In a popup with a text field they move the text cursor.
 
 ### Clear confirmation
 
@@ -66,10 +96,15 @@ the dialog, and it certainly must not answer it.
   again. The dialog names what the clear discards and how much.
 - With nothing to discard, sipnab does not ask.
 
+The dialog shows two buttons, `[ Discard ]` and `[ Keep ]`, and opens with
+Keep selected, so `Enter` keeps everything.
+
 | Key | Action |
 |-----|--------|
+| Tab, Shift+Tab, Left, Right, Up, Down | Move the selection to the other button |
+| Enter | Take the selected button |
 | Y | Discard |
-| N, Esc, q, Enter | Keep everything. No is the default, so Enter keeps |
+| N, Esc, q | Keep everything |
 
 Any other key leaves the question on screen.
 
@@ -681,8 +716,8 @@ The help text can run past the screen, so it scrolls.
 |-----|--------|
 | Esc | Cancel and close |
 | Enter | Save to the specified path |
-| Tab | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON) |
-| Shift+Tab | Cycle format backward |
+| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON) |
+| Shift+Tab / Up | Cycle format backward |
 | Left / Right | Move cursor in filename |
 | Home / End | Jump to start/end of filename |
 | Backspace | Delete character before cursor |
@@ -727,8 +762,8 @@ or unchecks every method at once.
 | Key | Action |
 |-----|--------|
 | Esc | Close settings |
-| Up / k | Previous setting |
-| Down / j | Next setting |
+| Up / k / Shift+Tab | Previous setting (stops at the first) |
+| Down / j / Tab | Next setting (stops at the last) |
 | Enter / Space | Toggle or cycle the focused setting |
 
 Settings items: Colors, Timestamps, Autoscroll, Detail pane, SDP, Syntax colors.
@@ -806,8 +841,8 @@ of the password acts as a key.
 
 | Key | Action |
 |-----|--------|
-| Up / k | Move selection up |
-| Down / j | Move selection down |
+| Up / k / Shift+Tab | Move selection up |
+| Down / j / Tab | Move selection down |
 | Space | Toggle column visibility |
 | s | Save the current layout to `[display] visible_columns` in the config file this run loaded, or the user config file (`$XDG_CONFIG_HOME/sipnab/sipnab.toml`, by default `~/.config/sipnab/sipnab.toml`) when none was (persists across runs). Refused, with a message, when the settings came from `/etc/sipnab/sipnab.toml` |
 | Enter / Esc | Close selector |
@@ -887,7 +922,8 @@ call-flow message and press **`N`**.
 - A popup opens with the endpoints of that row or message. A call-list row
   offers its source and its destination.
 - Each endpoint is pre-filled with the name it has now.
-- **`Tab`** and **`Shift+Tab`** move between the endpoints.
+- **`Tab`** or **`Down`** and **`Shift+Tab`** or **`Up`** move between the
+  endpoints, wrapping at either end.
 - Type a host/FQDN and press Enter to apply every endpoint. An empty name
   clears that mapping.
 - **`Esc`** closes the popup without applying.

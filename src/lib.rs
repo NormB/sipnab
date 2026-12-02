@@ -437,6 +437,10 @@ pub(crate) mod secret_files;
 // HTTP (which needs `api`).
 #[cfg(feature = "api")]
 pub(crate) mod tls_listener;
+// What follows an HTTP answer given before the request body was read: the
+// axum servers' middleware (`api`) and the metrics endpoint's close.
+#[cfg(any(feature = "api", feature = "metrics"))]
+pub(crate) mod early_answer;
 // Native only, alongside `rtpengine`, which together with the MCP surface is
 // its only caller: `reconcile` holds a `TransmitPermit`, which is itself
 // native-gated, and a browser analyzer has no control plane to reconcile

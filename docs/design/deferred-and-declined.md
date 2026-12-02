@@ -162,7 +162,7 @@ retains no record of which capture anything came from.**
   ([`dialog.rs:87-140`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/sip/dialog.rs#L87-L140)) have no source field. `tags` on
   `SipDialog` is the operator's `--tag` string, not provenance.
 - The TUI's only notion of where its data came from is one display string,
-  `capture_mode` ([`tui/mod.rs:278`](https://github.com/NormB/sipnab/blob/main/src/tui/mod.rs#L278)<!-- "/// Capture mode" -->), overwritten wholesale
+  `capture_mode` ([`tui/mod.rs:282`](https://github.com/NormB/sipnab/blob/main/src/tui/mod.rs#L282)<!-- "/// Capture mode" -->), overwritten wholesale
   on each in-TUI open ([`file_open.rs:834`](https://github.com/NormB/sipnab/blob/main/src/tui/controllers/file_open.rs#L834)<!-- "app.set_capture_mode(outcome.capture_mode);" -->).
   The `-I` set never reaches the TUI: `plan.source` is consumed by
   `bootstrap::launch` ([`main.rs:472-475`](https://github.com/NormB/sipnab/blob/main/src/main.rs#L472-L475)<!-- "let launched = bootstrap::launch(" -->) and `TuiOptions`
@@ -745,7 +745,7 @@ to MCP — the real cost of the feature, and it is not small.
 **The server's own idea of what it is holding is per-session and immutable.**
 `SipnabMcp` is cloned per HTTP session — [`transport.rs:587`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L587)<!-- "/// * `server` — the tool" -->
 documents *"the tool server; cloned per HTTP session"* and
-[`:736-737`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L736-L737)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
+[`:740-741`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L740-L741)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:633-658`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L633-L658)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`

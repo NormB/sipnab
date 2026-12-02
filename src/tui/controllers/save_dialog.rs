@@ -3,6 +3,7 @@
 
 //! The save dialog popup: opening and key handling.
 
+use crate::tui::controllers::{OptionAxis, Step, option_step};
 use crate::tui::{App, KeyCode, KeyEvent, PendingSave, Popup, SaveFormat, View};
 
 /// Open the save popup, pre-populating path and counts.
@@ -39,6 +40,45 @@ pub(in crate::tui) fn open_save_popup(app: &mut App) {
     app.active_popup = Some(Popup::SaveDialog);
 }
 
+/// Move the save format one `step` through the list, wrapping, and update
+/// the path's extension to match.
+///
+/// # Side effects
+/// Changes `app.save.format`, and `app.save.path` and `app.save.cursor`
+/// when the path still ends in the previous format's extension or the new
+/// format is the notes file a `--notes` run resumes from.
+fn cycle_format(app: &mut App, step: Step) {
+    let old_ext = app.save.format.extension();
+    app.save.format = match step {
+        Step::Prev => app.save.format.prev(),
+        Step::Next => app.save.format.next(),
+    };
+    let new_ext = app.save.format.extension();
+    // Replace the FULL old extension — it can span several dots
+    // (e.g. "rtp.json"); replacing only the text after the last
+    // dot left a stale ".rtp" behind on every lap through the
+    // list. A user-edited path that no longer ends in the old
+    // extension is left alone.
+    let base = app
+        .save
+        .path
+        .strip_suffix(old_ext)
+        .and_then(|p| p.strip_suffix('.'))
+        .map(str::to_string);
+    if let Some(base) = base {
+        app.save.path = format!("{base}.{new_ext}");
+        app.save.cursor = app.save.path.len();
+    }
+    // The notes file a `--notes` run resumes from is where its notes
+    // go back to, unless the operator types another path.
+    if app.save.format == SaveFormat::Notes
+        && let Some(ref resume) = app.notes_path
+    {
+        app.save.path = resume.display().to_string();
+        app.save.cursor = app.save.path.len();
+    }
+}
+
 /// Handle keys in the save dialog popup.
 ///
 /// # Arguments
@@ -55,6 +95,11 @@ pub(in crate::tui) fn open_save_popup(app: &mut App) {
 /// still matches the previous format. The editing keys mutate
 /// `app.save.path` and `app.save.cursor` on char boundaries.
 pub(in crate::tui) fn handle_save_popup_key(app: &mut App, key: KeyEvent) {
+    // Left/Right move the path cursor here, so the column rule.
+    if let Some(step) = option_step(key.code, OptionAxis::Column) {
+        cycle_format(app, step);
+        return;
+    }
     match key.code {
         KeyCode::Esc => {
             app.active_popup = None;
@@ -77,39 +122,6 @@ pub(in crate::tui) fn handle_save_popup_key(app: &mut App, key: KeyEvent) {
             });
             app.status_error = Some(format!("Saving {}…", app.save.path));
             app.active_popup = None;
-        }
-        KeyCode::Tab | KeyCode::BackTab | KeyCode::Down | KeyCode::Up => {
-            // Cycle save format and update file extension
-            let old_ext = app.save.format.extension();
-            app.save.format = if key.code == KeyCode::BackTab || key.code == KeyCode::Up {
-                app.save.format.prev()
-            } else {
-                app.save.format.next()
-            };
-            let new_ext = app.save.format.extension();
-            // Replace the FULL old extension — it can span several dots
-            // (e.g. "rtp.json"); replacing only the text after the last
-            // dot left a stale ".rtp" behind on every lap through the
-            // list. A user-edited path that no longer ends in the old
-            // extension is left alone.
-            let base = app
-                .save
-                .path
-                .strip_suffix(old_ext)
-                .and_then(|p| p.strip_suffix('.'))
-                .map(str::to_string);
-            if let Some(base) = base {
-                app.save.path = format!("{base}.{new_ext}");
-                app.save.cursor = app.save.path.len();
-            }
-            // The notes file a `--notes` run resumes from is where its notes
-            // go back to, unless the operator types another path.
-            if app.save.format == SaveFormat::Notes
-                && let Some(ref resume) = app.notes_path
-            {
-                app.save.path = resume.display().to_string();
-                app.save.cursor = app.save.path.len();
-            }
         }
         KeyCode::Backspace => {
             if app.save.cursor > 0 {

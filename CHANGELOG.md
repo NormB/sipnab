@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** the open-PR merge train lands first; 0.5.281 follows at once.
+
 ### Added
 
 - **The TUI's CSV save can write the call list's visible columns.**
@@ -33,6 +35,16 @@ entry that carries them.
 
 ### Fixed
 
+- **Tab and the arrow keys move between the answers of every TUI confirmation.**
+  - Was: The quit dialog drew `[ Yes ]` and `[ No ]` buttons, but Tab and the arrows did nothing and Enter always quit.
+  - Effect: Tab, Shift+Tab and the arrows move the selection, and Enter takes the selected answer.
+  - Effect: The clear, unsaved-notes and G.729 dialogs work the same way; Tab also moves through settings and the column selector.
+  - Docs: [Confirmation dialogs](docs/keybindings.md#confirmation-dialogs)
+- **Enter no longer downloads the G.729 tables or discards unsaved notes.**
+  - Was: A plain Enter on the G.729 offer downloaded the tables, and on the unsaved-notes prompt it dropped the notes.
+  - Effect: Enter on the G.729 offer no longer downloads; Not now is preselected, as documented.
+  - Effect: Enter on the unsaved-notes prompt no longer discards the notes; Keep this capture is preselected.
+  - Docs: [Confirmation dialogs](docs/keybindings.md#confirmation-dialogs)
 - **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
   - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
   - Effect: A record whose length does not fit the ring stops the read there, and sipnab no longer reads outside the ring.
@@ -41,6 +53,12 @@ entry that carries them.
   - Effect: The error says the new contents are in place but may not survive a crash.
   - Effect: This covers config, names, notes and TUI saves, `--strip-secrets`, `--redact-map`, `--notes` copies and `--vcon-fetch`.
   - Effect: The fleet member's spool and the fleet center's store files are synced the same way.
+- **A refused HTTP request no longer breaks the client's next request on that connection.**
+  - Was: An answer sent before the body was read (`401`, `403`, `405`, `413`, `503`) left the connection open, then reset it, so the next request failed.
+  - Effect: Such an answer carries `Connection: close`, and sipnab reads the rest of the body before a clean close, with `close_notify` over TLS.
+  - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
+  - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
+  - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
 - **The TUI action trail records a stream save that found no stream as failed.**
   - Was: A WAV save from Stream Detail whose stream had left memory said `Stream not found` and the trail recorded `ok`.
   - Effect: The trail records `failed` for it, for WAV and RTP JSON saves.
