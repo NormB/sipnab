@@ -2071,7 +2071,7 @@ mod tests {
                 render_unsaved_notes_popup,
                 "[ Open anyway ]",
                 "[ Keep this capture ]",
-                true,
+                false,
             ),
             (
                 Popup::G729Install,
