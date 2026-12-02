@@ -1161,6 +1161,9 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     // the command stops on an interactive install prompt, so dropping it to
     // satisfy this gate would leave a fence that does not run unattended.
     ("yes", &["docs/rest-api.md", "website/content/docs/api.md"]),
+    // curl's `--next`, in the early-refusal check of the REST API page: it
+    // sends a second request on the same connection.
+    ("next", &["docs/rest-api.md", "website/content/docs/api.md"]),
     (
         "preserve",
         &[

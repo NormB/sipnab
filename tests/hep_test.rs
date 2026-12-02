@@ -35,6 +35,7 @@ use sipnab::capture::hep::{HepEndpoint, HepProtocol, build_hep_v3, parse_hep};
 
 include!("support/timeout.rs");
 include!("support/teardown.rs");
+include!("support/drain.rs");
 
 use support::TestError;
 
@@ -372,7 +373,9 @@ fn sighup_stops_the_run_cleanly_and_exits_129() -> Result<(), TestError> {
         Some(129),
         "a SIGHUP stop exits 128 + 1, so systemd's Restart=on-failure restarts it: {status}"
     );
-    let stderr: Vec<String> = srv.stderr_rx.try_iter().collect();
+    // The run has exited, but its reader thread may still hold the summary:
+    // read until the thread hangs up, not what has arrived so far.
+    let stderr = drain_closed(&srv.stderr_rx, test_timeout(10));
     assert!(
         stderr.iter().any(|l| l.contains("packets captured")),
         "the stop must run the end-of-run summary, as SIGTERM does:\n{}",
@@ -732,6 +735,7 @@ fn a_sender_refused_on_every_packet_trips_the_silence_warning() -> Result<(), Te
     while warning.is_none() && Instant::now() < deadline {
         sock.send_to(&wrong, ("127.0.0.1", srv.port))?;
         thread::sleep(Duration::from_millis(50));
+        // gate: live because the listener is still running: each pass takes what it has said so far
         while let Ok(line) = srv.stderr_rx.try_recv() {
             if line.contains("every one was refused") {
                 warning = Some(line);

@@ -101,8 +101,9 @@ const AFTER_OR_WITHOUT_A_DROP: [&str; 26] = [
 ];
 
 /// Files that hold only test code and no test module of their own.
-const TEST_ONLY: [&str; 3] = [
+const TEST_ONLY: [&str; 4] = [
     "src/app/batch/run_stores_tests.rs",
+    "src/early_answer/rule_tests.rs",
     "src/test_engines.rs",
     "src/test_utils.rs",
 ];

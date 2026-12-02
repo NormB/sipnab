@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** the open-PR merge train lands first; 0.5.281 follows at once.
+
 ### Added
 
 - **The TUI's CSV save can write the call list's visible columns.**
@@ -37,6 +39,12 @@ entry that carries them.
   - Effect: The error says the new contents are in place but may not survive a crash.
   - Effect: This covers config, names, notes and TUI saves, `--strip-secrets`, `--redact-map`, `--notes` copies and `--vcon-fetch`.
   - Effect: The fleet member's spool and the fleet center's store files are synced the same way.
+- **A refused HTTP request no longer breaks the client's next request on that connection.**
+  - Was: An answer sent before the body was read (`401`, `403`, `405`, `413`, `503`) left the connection open, then reset it, so the next request failed.
+  - Effect: Such an answer carries `Connection: close`, and sipnab reads the rest of the body before a clean close, with `close_notify` over TLS.
+  - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
+  - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
+  - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
 
 ## [0.5.280] - 2026-12-01
 

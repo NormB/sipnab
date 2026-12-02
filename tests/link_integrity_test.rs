@@ -1974,7 +1974,10 @@ fn wiki_intra_docs_links_resolve() -> Result<(), TestError> {
     // found" and docs/errors.md.
     // 2787 -> 2788 (EXIT-POPUP-NAVIGATION, +1): docs/g729.md's G.729 offer
     // links "Confirmation dialogs" in docs/keybindings.md.
-    const EXPECTED_WIKI_LINKS: usize = 2788;
+    // 2788 -> 2792 (HTTP-EARLY-ANSWER, #976, +4): docs/rest-api.md's "A refusal
+    // sent before sipnab reads the body ends the connection" links mcp.md,
+    // fleet.md, prometheus.md and its own "Getting started".
+    const EXPECTED_WIKI_LINKS: usize = 2792;
     // Raised 459 -> 460 when SRC1 stage 1 shipped: docs/cli-reference.md's
     // `--hep-listen` row now points at cookbook recipe "Take signaling from HEP and media off the wire, in one process" in docs/examples.md
     // rather than restating how to pair `-L` with `-d`. Attributed per file
