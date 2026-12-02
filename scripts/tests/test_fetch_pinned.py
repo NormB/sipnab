@@ -1010,14 +1010,21 @@ def test_success_a_203_answer_with_the_pinned_bytes_is_a_download(server, tmp_pa
     assert "(HTTP 203)" in r.stdout, r.stdout
 
 
-def test_failure_618_for_the_whole_budget_exits_1_not_4(server, tmp_path):
+def test_failure_618_for_the_whole_budget_exits_1_not_4(server, tmp_path, clock):
+    # On the virtual clock, with every curl 0.317 s late in real time: the
+    # attempt that failed vcon-server's copy of this test at load 32 on
+    # 2026-12-02, when it asserted ">= 2 attempts" against a 0.1 s budget of
+    # wall-clock time. The delays 0.01, 0.02, 0.02, 0.02 and 0.02 sum to
+    # 0.09 s; one more 0.02 would pass 0.1, so six attempts at any load.
     url = server.plan("/a.tgz", {"status": 618, "body": b"?"})
     r = run(
         "--url", url, "--sha256", SHA, "--dest", str(tmp_path / "a.tgz"),
         "--first-delay", "0.01", "--max-delay", "0.02", "--budget", "0.1",
+        env=clock.env(extra_path=slow_curl(tmp_path, 0.317)),
     )
     assert r.returncode == 1, r.stderr
-    assert server.hits("/a.tgz") >= 2, r.stderr
+    assert server.hits("/a.tgz") == 6, r.stderr
+    assert clock.sleeps() == ["0.01", "0.02", "0.02", "0.02", "0.02"], r.stderr
     assert "HTTP 618" in r.stderr
     assert "A transient outage" in r.stderr
     assert not (tmp_path / "a.tgz").exists()
