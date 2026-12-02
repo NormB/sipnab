@@ -468,6 +468,46 @@ mod tui_e2e {
         Ok(())
     }
 
+    /// Tab moves the quit dialog's selection to No, and Enter takes it: the
+    /// dialog closes and the session keeps running.
+    ///
+    /// The defect reported on 0.5.280: the dialog drew `[ Yes ]` and
+    /// `[ No ]`, but Tab and the arrows did nothing and Enter always quit.
+    #[test]
+    #[ignore = "needs tmux on PATH; run by CI with --ignored"]
+    fn tui_quit_confirmation_tab_then_enter_declines() -> Result<(), TestError> {
+        let s = TuiSession::launch_sip_call()?;
+        s.wait_for("Dialogs:")?;
+        s.key("Escape")?;
+        s.wait_for("Tab/arrows move")?;
+        s.key("Tab")?;
+        s.key("Enter")?;
+        s.wait_until("the quit dialog to close", |screen| {
+            !screen.contains("Quit sipnab?")
+        })?;
+        assert!(
+            !s.ended(),
+            "Enter on the No button must return to the session, not quit"
+        );
+        Ok(())
+    }
+
+    /// Right then Left come back to Yes, and Enter quits.
+    #[test]
+    #[ignore = "needs tmux on PATH; run by CI with --ignored"]
+    fn tui_quit_confirmation_arrows_return_to_yes() -> Result<(), TestError> {
+        let s = TuiSession::launch_sip_call()?;
+        s.wait_for("Dialogs:")?;
+        s.key("Escape")?;
+        s.wait_for("Quit sipnab?")?;
+        s.key("Right")?;
+        s.key("Left")?;
+        assert!(!s.ended(), "moving the selection must not quit");
+        s.key("Enter")?;
+        s.wait_until_ended()?;
+        Ok(())
+    }
+
     // ── New-feature coverage ─────────────────────────────────────────────
 
     /// Tab in the call flow toggles the focus indicator Ladder, Detail, and back to Ladder.

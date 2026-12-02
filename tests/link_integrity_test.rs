@@ -1972,7 +1972,9 @@ fn wiki_intra_docs_links_resolve() -> Result<(), TestError> {
     // `csv_columns` row links "Save the call list's columns as CSV"; that
     // how-to in docs/tui-walkthrough.md links "File Locations", "Save what you
     // found" and docs/errors.md.
-    const EXPECTED_WIKI_LINKS: usize = 2787;
+    // 2787 -> 2788 (EXIT-POPUP-NAVIGATION, +1): docs/g729.md's G.729 offer
+    // links "Confirmation dialogs" in docs/keybindings.md.
+    const EXPECTED_WIKI_LINKS: usize = 2788;
     // Raised 459 -> 460 when SRC1 stage 1 shipped: docs/cli-reference.md's
     // `--hep-listen` row now points at cookbook recipe "Take signaling from HEP and media off the wire, in one process" in docs/examples.md
     // rather than restating how to pair `-L` with `-d`. Attributed per file

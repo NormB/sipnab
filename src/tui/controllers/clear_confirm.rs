@@ -10,7 +10,8 @@
 //! during a live capture, and only when it would discard something.
 
 use crate::tui::controllers::call_list::{clear_calls, clear_matching, clear_non_matching};
-use crate::tui::{App, ClearKind, KeyCode, KeyEvent, Popup};
+use crate::tui::controllers::{Answer, answer_confirmation};
+use crate::tui::{App, ClearKind, KeyEvent, Popup};
 
 /// Whether a clear of `held` dialogs must ask first: only when the data came
 /// from a live capture, which cannot be read again, and there is any. Pure.
@@ -86,28 +87,24 @@ pub(in crate::tui) fn request_clear(app: &mut App, kind: ClearKind) {
 /// Handle keys while the clear confirmation is open.
 ///
 /// # Side effects
-/// `y`/`Y` runs the clear. `n`/`N`/`q`/`Esc` and Enter close the popup and
-/// discard nothing: No is the default, so Enter is No. Every other key is
-/// ignored, so a stray keypress does not answer the question.
+/// `y`/`Y` runs the clear. `n`/`N`/`q`/`Esc` close the popup and discard
+/// nothing. Tab, Shift-Tab and the arrows move between Discard and Keep, and
+/// Enter takes the selected one: Keep is preselected, so Enter on a fresh
+/// question discards nothing. Every other key is ignored, so a stray
+/// keypress does not answer the question.
 pub(in crate::tui) fn handle_clear_confirm_key(app: &mut App, key: KeyEvent) {
     let Some(Popup::ClearConfirm(kind)) = app.active_popup else {
         return;
     };
-    match key.code {
-        KeyCode::Char('y' | 'Y') => {
-            app.active_popup = None;
-            run_clear(app, kind);
-        }
-        KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc | KeyCode::Enter => {
-            app.active_popup = None;
-        }
-        _ => {}
+    if answer_confirmation(app, key) == Some(Answer::Yes) {
+        run_clear(app, kind);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::KeyCode;
     use crate::tui::controllers::handle_key_event;
     use crate::tui::render::test_support::{TestError, app_with_dialog};
     use crossterm::event::KeyModifiers;
