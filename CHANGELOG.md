@@ -19,6 +19,12 @@ entry that carries them.
 
 ### Fixed
 
+- **Tab and the arrow keys move between the answers of every TUI confirmation.**
+  - Was: The quit dialog drew `[ Yes ]` and `[ No ]` buttons, but Tab and the arrows did nothing and Enter always quit.
+  - Effect: Tab, Shift+Tab and the arrows move the selection, and Enter takes the selected answer.
+  - Effect: The clear, unsaved-notes and G.729 dialogs work the same way; Tab also moves through settings and the column selector.
+  - Effect: Enter on the G.729 offer no longer downloads; Not now is preselected, as documented.
+  - Docs: [Confirmation dialogs](docs/keybindings.md#confirmation-dialogs)
 - **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
   - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
   - Effect: A record whose length does not fit the ring stops the read there, and sipnab no longer reads outside the ring.
