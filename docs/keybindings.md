@@ -80,7 +80,7 @@ unsaved-notes and G.729 download dialogs.
 |--------|---------|------------------------|
 | Quit confirmation | Yes, No | Yes |
 | Clear confirmation | Discard, Keep | Keep |
-| Unsaved notes (opening another capture) | Open anyway, Keep this capture | Open anyway |
+| Unsaved notes (opening another capture) | Open anyway, Keep this capture | Keep this capture |
 | G.729 decoder tables | Download, Not now | Not now |
 
 In every popup with a list of options, `Tab` and `Down` move to the next one

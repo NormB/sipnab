@@ -104,9 +104,9 @@ pub(in crate::tui) fn handle_note_editor_key(app: &mut App, key: KeyEvent) {
 /// # Side effects
 /// `y` drops the notes and opens the capture the swap asked for; `n`, Esc
 /// and `q` keep the session as it was. Tab, Shift-Tab and the arrows move
-/// between the two answers, and Enter takes the selected one (Open anyway
-/// when the popup opens). Any other key leaves the question standing, as
-/// the quit confirmation does.
+/// between the two answers, and Enter takes the selected one (Keep this
+/// capture when the popup opens, so a stray Enter drops no notes). Any other
+/// key leaves the question standing, as the quit confirmation does.
 pub(in crate::tui) fn handle_unsaved_notes_key(app: &mut App, key: KeyEvent) {
     match crate::tui::controllers::answer_confirmation(app, key) {
         Some(crate::tui::controllers::Answer::Yes) => {
