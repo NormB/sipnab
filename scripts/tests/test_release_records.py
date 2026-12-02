@@ -14,12 +14,13 @@ into the advertisement commit of the next release pull request.
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import tarfile
 
 import pytest
-from conftest import load
+from conftest import fake_gh, fake_gh_calls, load
 
 rr = load("release-records")
 
@@ -465,3 +466,41 @@ def test_a_gh_that_fails_is_a_refusal(monkeypatch, capsys):
         raise rr.RecordError("`gh run list` exited 1: HTTP 502")
     assert fetch(monkeypatch, gh) == 1
     assert "HTTP 502" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# GH-API-TRANSIENT-RETRY: every read this script makes goes through
+# scripts/gh-retry.py, so a 5xx or a lost connection on the release path is
+# retried and a 4xx is not. `gh` is a stub on PATH; the delays are zero.
+# ---------------------------------------------------------------------------
+
+
+def _fake(monkeypatch, tmp_path, *answers):
+    monkeypatch.setenv("PATH", f"{fake_gh(tmp_path, *answers)}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(rr.GH, "RETRY_DELAYS", (0, 0))
+
+
+def test_a_502_on_a_records_read_is_retried(monkeypatch, tmp_path):
+    _fake(monkeypatch, tmp_path, (1, "", "HTTP 502: Bad Gateway"), (0, '{"id": 1}', ""))
+    assert rr._gh("run", "view", "1", "-R", "o/r") == '{"id": 1}'
+    assert fake_gh_calls(tmp_path) == ["run view 1 -R o/r"] * 2
+
+
+def test_a_lost_connection_on_a_records_read_is_retried(monkeypatch, tmp_path):
+    _fake(monkeypatch, tmp_path, (1, "", "read: connection reset by peer"), (0, "[]", ""))
+    assert rr._gh("api", "repos/o/r/actions/runs/1/artifacts?per_page=100") == "[]"
+    assert len(fake_gh_calls(tmp_path)) == 2
+
+
+def test_a_404_on_a_records_read_is_refused_after_one_try(monkeypatch, tmp_path):
+    _fake(monkeypatch, tmp_path, (1, "", "HTTP 404: Not Found"))
+    with pytest.raises(rr.RecordError, match=r"`gh run view 1` exited 1: HTTP 404: Not Found"):
+        rr._gh("run", "view", "1")
+    assert len(fake_gh_calls(tmp_path)) == 1
+
+
+def test_a_records_read_that_keeps_answering_502_is_refused_after_the_retries(monkeypatch, tmp_path):
+    _fake(monkeypatch, tmp_path, (1, "", "HTTP 502: Bad Gateway"))
+    with pytest.raises(rr.RecordError, match="HTTP 502"):
+        rr._gh("run", "list", "-R", "o/r")
+    assert len(fake_gh_calls(tmp_path)) == 3

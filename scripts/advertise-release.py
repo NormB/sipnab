@@ -46,6 +46,7 @@ with a token that can read the repository's releases for resolve and site.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import pathlib
 import re
@@ -203,11 +204,27 @@ def write(root: pathlib.Path, version: str) -> int:
     return moved
 
 
+def _load_gh_retry():
+    """scripts/gh-retry.py, the one rule for retrying a gh call."""
+    path = pathlib.Path(__file__).resolve().parent / "gh-retry.py"
+    spec = importlib.util.spec_from_file_location("gh_retry", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, mod)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# The releases read goes through gh-retry.py: a 5xx or no answer is retried,
+# a 4xx is not (GH-API-TRANSIENT-RETRY).
+GH = _load_gh_retry()
+
+
 def read_releases(repo: str) -> list:
-    out = subprocess.run(["gh", "api", f"repos/{repo}/releases?per_page=30"], capture_output=True, text=True)
-    if out.returncode != 0:
-        raise AdvertiseError(f"`gh api repos/{repo}/releases` exited {out.returncode}: {out.stderr.strip()}")
-    return json.loads(out.stdout)
+    try:
+        text = GH.gh(["api", f"repos/{repo}/releases?per_page=30"], read=True)
+    except GH.GhError as err:
+        raise AdvertiseError(str(err)) from err
+    return json.loads(text)
 
 
 def resolve(repo: str, root: pathlib.Path, expect: str | None) -> str:

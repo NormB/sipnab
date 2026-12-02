@@ -190,11 +190,26 @@ def records_source(run: dict, artifacts: list, tag: str) -> str:
     )
 
 
+def _load_gh_retry():
+    """scripts/gh-retry.py, the one rule for retrying a gh call."""
+    path = pathlib.Path(__file__).resolve().parent / "gh-retry.py"
+    spec = importlib.util.spec_from_file_location("gh_retry", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, mod)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# Every call here is a read, so gh-retry.py retries one that answers 5xx or
+# gets no answer, and refuses at once on a 4xx (GH-API-TRANSIENT-RETRY).
+GH = _load_gh_retry()
+
+
 def _gh(*args: str) -> str:
-    out = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if out.returncode != 0:
-        raise RecordError(f"`gh {' '.join(args)}` exited {out.returncode}: {out.stderr.strip()}")
-    return out.stdout
+    try:
+        return GH.gh(list(args), read=True)
+    except GH.GhError as err:
+        raise RecordError(str(err)) from err
 
 
 def _advertise():
