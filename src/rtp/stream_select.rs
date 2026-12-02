@@ -261,5 +261,7 @@ pub fn select<'s>(
 #[path = "stream_select_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+// Read only by tests of `output` (the CLI's core and REST) and `mcp`, all
+// behind `native`, so it is built where they are.
+#[cfg(all(test, feature = "native"))]
 pub(crate) mod fixture;
