@@ -8,9 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
-
-**Held:** the open-PR merge train lands first; 0.5.281 follows at once.
+## [0.5.281] - 2026-12-02
 
 ### Added
 
