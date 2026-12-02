@@ -327,7 +327,7 @@ renders every message of the selection as one scrollable document.
 | q | Quit, after a confirmation **(configurable: `quit`)** |
 | N | Name the selected stream's source address (map IP → host/FQDN) |
 | F1 / ? | Help **(configurable: `help`)** |
-| F2 | Save the highlighted stream's audio, and only that stream's, as a mono WAV **(configurable: `save`)**. With no stream highlighted, sipnab saves nothing. The call list and the call flow save the whole call |
+| F2 | Save the highlighted stream's audio, and only that stream's, as a mono WAV **(configurable: `save`)**. An RTP JSON save from here also holds only the highlighted stream. With no stream highlighted, sipnab saves nothing. The call list and the call flow save the whole call |
 | F7 | Open filter dialog **(configurable: `filter`)** |
 
 ## Stream detail

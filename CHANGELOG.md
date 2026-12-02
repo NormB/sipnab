@@ -17,6 +17,14 @@ entry that carries them.
   - Limit: Without the key, the file keeps the fixed column set.
   - Docs: [Save the call list's columns as CSV](docs/tui-walkthrough.md#save-the-call-lists-columns-as-csv)
 
+### Changed
+
+- **The TUI's RTP JSON save holds only the selected stream from the stream views.**
+  - Effect: From the RTP Streams list and Stream Detail, the file holds the highlighted stream; the call list and call flow save the whole call.
+  - Effect: The Save dialog's `Streams:` line and the status line say which streams the file holds.
+  - Do: To save every stream, save from the call list with no call highlighted.
+  - Docs: [Save stream quality numbers from the TUI](docs/examples.md#save-stream-quality-numbers-from-the-tui)
+
 ### Fixed
 
 - **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
@@ -27,6 +35,9 @@ entry that carries them.
   - Effect: The error says the new contents are in place but may not survive a crash.
   - Effect: This covers config, names, notes and TUI saves, `--strip-secrets`, `--redact-map`, `--notes` copies and `--vcon-fetch`.
   - Effect: The fleet member's spool and the fleet center's store files are synced the same way.
+- **The TUI action trail records a stream save that found no stream as failed.**
+  - Was: A WAV save from Stream Detail whose stream had left memory said `Stream not found` and the trail recorded `ok`.
+  - Effect: The trail records `failed` for it, for WAV and RTP JSON saves.
 
 ## [0.5.280] - 2026-12-01
 

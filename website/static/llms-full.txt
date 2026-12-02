@@ -3451,6 +3451,47 @@ Troubleshoot:
   selected stream has nothing sipnab can decode. The other streams of the call
   are not written in its place.
 
+### Save stream quality numbers from the TUI
+
+The RTP JSON save writes each stream's jitter, packet loss, MOS and counters
+as one JSON array. It saves the same streams a WAV save from the same view
+would:
+
+| View | What the file holds |
+|---|---|
+| RTP Streams list | The highlighted stream only |
+| Stream Detail | The stream it shows only |
+| Call list | The highlighted call's streams; with no call highlighted, every stream |
+| Call flow | The call's streams |
+
+Prerequisites: a capture with RTP. RTP JSON decodes no audio, so it needs no
+payload and saves streams of any codec.
+
+Steps:
+
+1. Open the view whose streams you want, and highlight the stream or call.
+2. Press F2.
+3. Cycle the format to RTP JSON (Tab or Up/Down). The dialog's `Streams:` line
+   says which streams the file is to hold, for example
+   `Streams: only stream 0x0000B001 (198.51.100.200:50002 -> 198.51.100.11:40002)`.
+4. Press Enter.
+
+Verify: the status line names the streams sipnab saved, then the count, for example
+`Stream 0x0000B001 (198.51.100.200:50002 -> 198.51.100.11:40002): Saved 1 RTP stream (JSON) to out.rtp.json`,
+`Whole call: Saved 4 RTP streams (JSON) to out.rtp.json` or
+`Every stream: Saved 9 RTP streams (JSON) to out.rtp.json`.
+`jq length out.rtp.json` prints the count.
+
+Troubleshoot:
+
+- `No RTP stream selected`: the stream list shows no stream. Clear the search,
+  then save again. sipnab writes no file and keeps any file already at the path.
+- `Stream not found`: sipnab no longer holds the stream shown in Stream Detail.
+- `No RTP streams associated with this dialog`: the call has no stream sipnab
+  linked to it. Save from the RTP Streams list, which shows every stream.
+- You wanted every stream: save from the call list with no call highlighted,
+  or select each stream in turn.
+
 ### Live audio playback (TUI)
 
 You may have built with the `audio` feature (in default). Then:
@@ -20152,7 +20193,7 @@ renders every message of the selection as one scrollable document.
 | q | Quit, after a confirmation **(configurable: `quit`)** |
 | N | Name the selected stream's source address (map IP → host/FQDN) |
 | F1 / ? | Help **(configurable: `help`)** |
-| F2 | Save the highlighted stream's audio, and only that stream's, as a mono WAV **(configurable: `save`)**. With no stream highlighted, sipnab saves nothing. The call list and the call flow save the whole call |
+| F2 | Save the highlighted stream's audio, and only that stream's, as a mono WAV **(configurable: `save`)**. An RTP JSON save from here also holds only the highlighted stream. With no stream highlighted, sipnab saves nothing. The call list and the call flow save the whole call |
 | F7 | Open filter dialog **(configurable: `filter`)** |
 
 ## Stream detail

@@ -211,15 +211,24 @@ pub(in crate::tui) fn render_save_popup(frame: &mut ratatui::Frame, area: Rect, 
     // the list scrolls. The dialog used to scroll as one paragraph, so on a
     // 24-row terminal the count and the keys fell off the bottom, and
     // selecting a late format (WAV) pushed the path off the top.
-    let header: Vec<Line<'_>> = vec![
+    let mut header: Vec<Line<'_>> = vec![
         Line::from(""),
         Line::from(path_spans),
         Line::from(Span::styled(
             info_line,
             Style::default().fg(app.theme.muted),
         )),
-        Line::from(""),
     ];
+    // A WAV or RTP JSON save writes streams, by the view's scope: say which
+    // before Enter, as the status line says after.
+    if matches!(app.save.format, SaveFormat::Wav | SaveFormat::RtpJson) {
+        let scope = crate::tui::save::current_stream_scope(app);
+        header.push(Line::from(Span::styled(
+            crate::tui::save::scope_dialog_line(&scope),
+            Style::default().fg(app.theme.foreground),
+        )));
+    }
+    header.push(Line::from(""));
     let footer: Vec<Line<'_>> = vec![
         Line::from(""),
         Line::from(vec![
@@ -1953,6 +1962,64 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(80, 24))?;
         terminal.draw(|frame| render_name_popup(frame, frame.area(), &app))?;
         Ok(terminal.backend().buffer().content().to_vec())
+    }
+
+    /// The Save dialog's text with `format` chosen, at 100x40.
+    fn save_popup_text(app: &mut App, format: SaveFormat) -> Result<String, TestError> {
+        app.save.format = format;
+        let mut terminal = Terminal::new(TestBackend::new(100, 40))?;
+        terminal.draw(|frame| render_save_popup(frame, frame.area(), app))?;
+        let buf = terminal.backend().buffer();
+        Ok((0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .filter_map(|x| buf.cell((x, y)).map(|c| c.symbol().to_string()))
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n"))
+    }
+
+    /// The Save dialog says which streams a WAV or an RTP JSON save will
+    /// hold, before Enter: the store's every stream from a call list with
+    /// no call.
+    #[test]
+    fn the_save_dialog_names_the_stream_scope_for_both_stream_formats() -> Result<(), TestError> {
+        let mut app = App::new_test();
+        for format in [SaveFormat::Wav, SaveFormat::RtpJson] {
+            let text = save_popup_text(&mut app, format)?;
+            assert!(
+                text.contains("Streams: every stream sipnab holds"),
+                "{format:?}: the dialog names the scope:\n{text}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A stream view with no stream highlighted: the dialog says nothing
+    /// will be saved.
+    #[test]
+    fn the_save_dialog_warns_when_no_stream_is_highlighted() -> Result<(), TestError> {
+        let mut app = App::new_test();
+        app.current_view = crate::tui::View::StreamList;
+        app.sync_caches();
+        let text = save_popup_text(&mut app, SaveFormat::RtpJson)?;
+        assert!(
+            text.contains("nothing will be saved"),
+            "the dialog warns before Enter:\n{text}"
+        );
+        Ok(())
+    }
+
+    /// Formats that write no streams carry no `Streams:` line.
+    #[test]
+    fn the_save_dialog_has_no_stream_line_for_other_formats() -> Result<(), TestError> {
+        let mut app = App::new_test();
+        for format in [SaveFormat::Pcap, SaveFormat::Json, SaveFormat::Csv] {
+            let text = save_popup_text(&mut app, format)?;
+            assert!(!text.contains("Streams:"), "{format:?}:\n{text}");
+        }
+        Ok(())
     }
 
     /// The quit popup shows its preselected answer: a `[ Yes ]` button in

@@ -308,7 +308,7 @@ AssertWithoutMessage	src/tui/relay_stats.rs	9
 AssertWithoutMessage	src/tui/render/mod.rs	44
 AssertWithoutMessage	src/tui/render/popups.rs	18
 AssertWithoutMessage	src/tui/render/status.rs	41
-AssertWithoutMessage	src/tui/save.rs	34
+AssertWithoutMessage	src/tui/save.rs	33
 AssertWithoutMessage	src/tui/stream_detail.rs	46
 AssertWithoutMessage	src/tui/stream_list.rs	22
 AssertWithoutMessage	src/tui/theme.rs	7
