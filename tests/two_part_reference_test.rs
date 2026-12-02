@@ -742,23 +742,27 @@ const BINARY_EXT: &[&str] = &[
 /// This file, which must talk about the rule without becoming a violation.
 const SELF: &str = "tests/two_part_reference_test.rs";
 
-/// The gate that owns the account list, and the only file allowed to spell it.
+/// The gate that bans the account name, and carries its positive controls.
 const ACCOUNT_GATE: &str = "tests/private_identity_test.rs";
+
+/// The file that declares the account list: the rules that gate compiles,
+/// and the commit message check compiles too (COMMIT-MSG-HOOK-BUILDS-CARGO).
+const ACCOUNT_LIST: &str = "tests/support/message_identity.rs";
 
 /// The private account names, read from the ONE place that lists them.
 ///
-/// Parsed out of `private_identity_test::rule::PRIVATE_ACCOUNTS` rather than
+/// Parsed out of `message_identity::rule::PRIVATE_ACCOUNTS` rather than
 /// repeated here, for two reasons that both matter. A second copy would be a
 /// second rule about who is private, and this file would then have to CONTAIN
 /// the account name -- which is the disclosure it is written to prevent.
 fn private_accounts() -> Result<Vec<String>, TestError> {
-    let src = read(ACCOUNT_GATE)?;
+    let src = read(ACCOUNT_LIST)?;
     let list = Regex::new(r"PRIVATE_ACCOUNTS:\s*&\[&str\]\s*=\s*&\[([^\]]*)\]")
         .map_err(|e| format!("account list regex: {e}"))?
         .captures(&src)
         .ok_or_else(|| {
             format!(
-                "{ACCOUNT_GATE} no longer declares `PRIVATE_ACCOUNTS: &[&str]`. \
+                "{ACCOUNT_LIST} no longer declares `PRIVATE_ACCOUNTS: &[&str]`. \
                  That constant is where this file learns who is private; with \
                  it gone every scan below runs over an empty list and passes."
             )
@@ -834,9 +838,10 @@ fn tracked_text() -> Result<Vec<(String, String)>, TestError> {
 /// like an oversight -- and the next person widens it rather than questioning
 /// it. Each entry says what the file is doing with the name and what would
 /// make the exemption wrong.
-const ACCOUNT_NAME_EXEMPT: &[(&str, &str)] = &[(
-    ACCOUNT_GATE,
-    "The gate that BANS the account name has to spell it. `PRIVATE_ACCOUNTS` \
+const ACCOUNT_NAME_EXEMPT: &[(&str, &str)] = &[
+    (
+        ACCOUNT_GATE,
+        "The gate that BANS the account name has to spell it. `PRIVATE_ACCOUNTS` \
      is the list itself, and the E- and F-class controls prove the rule flags \
      the exact strings that leaked -- a rule with no positive control is a rule \
      nobody can tell from a rule that matches nothing. `scan` in that file \
@@ -844,7 +849,18 @@ const ACCOUNT_NAME_EXEMPT: &[(&str, &str)] = &[(
      `the_account_gate_carries_the_name_only_inside_a_control` below: every \
      occurrence must sit inside a string literal a test asserts on, never in \
      prose a reader could copy.",
-)];
+    ),
+    (
+        ACCOUNT_LIST,
+        "The rules file declares `PRIVATE_ACCOUNTS`, the list itself, so it has \
+         to spell the name. It moved out of the gate so the commit message \
+         check could compile the same rules without building sipnab; the \
+         gate's `RULE_FILES` skips it by path for the same reason. The same \
+         bound holds: \
+         `the_account_gate_carries_the_name_only_inside_a_control` requires \
+         every occurrence to sit inside a string literal.",
+    ),
+];
 
 /// No tracked file names a private account, except the gate that bans it.
 ///
@@ -975,41 +991,45 @@ fn every_account_name_exemption_is_still_used_and_still_explained() -> Result<()
 #[test]
 fn the_account_gate_carries_the_name_only_inside_a_control() -> Result<(), TestError> {
     let accounts = private_accounts()?;
-    let text = read(ACCOUNT_GATE)?;
 
+    // Every exempt file, the gate and the list it reads: each may spell the
+    // name only inside a string literal.
     let mut occurrences = 0usize;
     let mut loose = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        for acct in &accounts {
-            let Some(at) = word_at(line, acct) else {
-                continue;
-            };
-            occurrences += 1;
-            // Inside a string literal: an odd number of unescaped `"` before
-            // it on this line. Cheap, and exact for the one-line literals a
-            // control fixture is written as.
-            let quotes = line[..at]
-                .char_indices()
-                .filter(|(j, c)| *c == '"' && !line[..*j].ends_with('\\'))
-                .count();
-            if quotes % 2 == 0 || line.trim_start().starts_with("//") {
-                loose.push(format!("{ACCOUNT_GATE}:{}: {}", i + 1, line.trim()));
+    for (gate, _) in ACCOUNT_NAME_EXEMPT {
+        let text = read(gate)?;
+        for (i, line) in text.lines().enumerate() {
+            for acct in &accounts {
+                let Some(at) = word_at(line, acct) else {
+                    continue;
+                };
+                occurrences += 1;
+                // Inside a string literal: an odd number of unescaped `"`
+                // before it on this line. Cheap, and exact for the one-line
+                // literals a control fixture is written as.
+                let quotes = line[..at]
+                    .char_indices()
+                    .filter(|(j, c)| *c == '"' && !line[..*j].ends_with('\\'))
+                    .count();
+                if quotes % 2 == 0 || line.trim_start().starts_with("//") {
+                    loose.push(format!("{gate}:{}: {}", i + 1, line.trim()));
+                }
+                break;
             }
-            break;
         }
     }
 
     assert!(
         occurrences >= 5,
         "only {occurrences} occurrence(s) of a private account name found in \
-         {ACCOUNT_GATE}; it declares the list and carries the positive controls \
+         {ACCOUNT_GATE} and {ACCOUNT_LIST}; they declare the list and carry the positive controls \
          for it, so a number this low means the match broke and the check below \
          is empty"
     );
     assert!(
         loose.is_empty(),
-        "{ACCOUNT_GATE} is exempt from the account-name scan so that its \
-         controls can name what they ban. That exemption covers CONTROLS -- a \
+        "{ACCOUNT_GATE} and {ACCOUNT_LIST} are exempt from the account-name scan so that the \
+         list and its controls can name what they ban. That exemption covers CONTROLS -- a \
          string literal a test asserts on -- and nothing else. These are prose \
          or bare code:\n{}\n\n\
          Move the value into a control, or take the name out.",

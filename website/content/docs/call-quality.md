@@ -370,6 +370,89 @@ sort alerts.log
 - The command runs in `sh -c`. sipnab reports a failing command, never
   retries it, and never stops the capture for it.
 
+## Listen to one stream of a call
+
+A call's audio export writes the whole call: two streams at most, one per
+channel. To hear one party alone, or one stream of a call with more than
+two, name the stream by its SSRC. The file then holds that stream alone,
+mono. The CLI, REST and MCP pick the stream by the same rule, and the TUI's
+one-stream save uses it too.
+
+Prerequisites: the capture holds the call's RTP with its payload. On a live
+capture, use `--capture-profile full` or a `--snaplen` large enough for the
+packets. A server needs `--retain-audio`. Nothing changes on other systems.
+
+1. Find the stream's SSRC. A refusal lists the call's streams, so ask for
+   one the call does not have. Against
+   [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap):
+
+   ```bash
+   sipnab -N -I capture.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0 --no-cli-print
+   ```
+
+   ```text
+   --export-audio: no stream of call '1-1966@10.0.2.20' matches ssrc 0x00000000; its streams: 0x343DA99B 10.0.2.15:27942 -> 10.0.2.20:6000 session 0
+   ```
+
+   The RTP Streams list in the TUI and `GET /v1/streams` show the same
+   SSRCs.
+
+2. Export that stream:
+
+   ```bash
+   sipnab -N -I capture.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --no-cli-print
+   ```
+
+   Without `--export-audio-out`, the file is `1-1966_10.0.2.20_0x343DA99B.wav`
+   in the current directory. The SSRC is hex, with or without `0x`.
+
+3. Over REST, start the server with `--retain-audio` and add the same
+   selector as query parameters:
+
+   ```bash
+   sipnab -N -I capture.pcap --api 127.0.0.1:8080 --retain-audio --no-cli-print
+   ```
+
+   ```bash
+   curl -s -o stream.wav -w '%{http_code}\n' 'http://127.0.0.1:8080/v1/dialogs/1-1966@10.0.2.20/audio?ssrc=0x343DA99B'
+   ```
+
+   Over MCP, pass `ssrc` to `export_audio` beside `call_id` and `filename`.
+
+When two streams of the call share the SSRC, narrow it with the other parts
+of the stream key:
+
+| Part | CLI | REST and MCP |
+|---|---|---|
+| SSRC | `--export-audio-ssrc` | `ssrc` |
+| Sender's socket, `IP:port` | `--export-audio-src` | `src` |
+| Receiver's socket, `IP:port` | `--export-audio-dst` | `dst` |
+| Session, 0 for the first stream on an SSRC and socket pair | `--export-audio-session` | `session` |
+
+Verify: the file is mono.
+`ffprobe -v error -show_entries stream=channels -of csv=p=0 1-1966_10.0.2.20_0x343DA99B.wav`
+prints `1`. With `--json`, the answer's `channels` is `1`.
+
+Troubleshoot:
+
+- No stream matches: the refusal is the one step 1 shows. The call has no
+  stream with that SSRC, or none from that socket or in that session. REST
+  answers `404`.
+- More than one stream matches: the refusal starts with the number of
+  matches, lists them, and ends `Give src, dst or session to pick one`. REST
+  answers `400`.
+- A refusal lists at most 16 streams (`MAX_LISTED` in
+  [`src/rtp/stream_select.rs`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_select.rs)), then says how many more there are.
+- `ssrc 'zz' is not an SSRC` or `src '192.0.2.10' is not a socket address`:
+  fix the value. A socket needs its port, and an IPv6 address goes in
+  brackets, `[2001:db8::10]:5004`. REST answers `400`.
+- `src only narrows the stream an ssrc names: give the ssrc too`: `src`,
+  `dst` and `session` need `ssrc`.
+- `No stream on this call carries a codec that decodes to WAV`, or
+  `No audio payload retained`: the stream has nothing sipnab can decode. REST
+  answers `422`; MCP answers `internal_error` (-32603) with the same reason.
+  Another stream is never written in its place.
+
 ## Check that it worked
 
 sipnab scored the capture's media when every stream it found carries a `mos`.

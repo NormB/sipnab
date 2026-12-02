@@ -1977,7 +1977,11 @@ fn wiki_intra_docs_links_resolve() -> Result<(), TestError> {
     // 2788 -> 2792 (HTTP-EARLY-ANSWER, #976, +4): docs/rest-api.md's "A refusal
     // sent before sipnab reads the body ends the connection" links mcp.md,
     // fleet.md, prometheus.md and its own "Getting started".
-    const EXPECTED_WIKI_LINKS: usize = 2792;
+    // 2792 -> 2797 (AUDIO-EXPORT-ONE-STREAM, +5): docs/examples.md,
+    // docs/mcp-tools-media.md, docs/errors.md, docs/rest-api.md and
+    // docs/cli-reference.md each link "Listen to one stream of a call" in
+    // docs/call-quality.md.
+    const EXPECTED_WIKI_LINKS: usize = 2797;
     // Raised 459 -> 460 when SRC1 stage 1 shipped: docs/cli-reference.md's
     // `--hep-listen` row now points at cookbook recipe "Take signaling from HEP and media off the wire, in one process" in docs/examples.md
     // rather than restating how to pair `-L` with `-d`. Attributed per file

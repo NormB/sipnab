@@ -1,0 +1,26 @@
+[package]
+name = "sipnab-message-check"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+# A development tool of this repository, never shipped: no crate, package,
+# archive or SBOM carries it (tests/message_check_crate_test.rs holds that).
+publish = false
+description = "Checks one commit message or pull request description for the lab's private identities."
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "sipnab-message-check"
+path = "src/main.rs"
+
+[dependencies]
+# What the rules use. Nothing of sipnab is built, so a message check costs a
+# build of this crate, `regex` and `libc`, once per target. `libc` ties the
+# `git interpret-trailers` child to the thread that starts it
+# (tests/support/child_lifetime.rs, which the rules include); the tests'
+# tests/support/executable.rs uses it too.
+regex = "1"
+libc = "0.2"

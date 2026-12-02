@@ -750,14 +750,17 @@ Every such download now goes through one rule:
   - It hashes a file already at the destination first.
     On a match it uses that file and fetches nothing.
     On a mismatch it deletes the file with a warning, then fetches it again.
-  - It retries HTTP 408, 429 and 5xx, timeouts, refused or reset connections and short transfers.
+  - It retries every HTTP status except 404 and 410, and timeouts, refused or reset connections and short transfers.
+    That includes 5xx, 408, 429, 401 and 403: GitHub's rate limits answer 403 or 429.
+    It includes statuses no standard defines: on 2026-11-30 GitHub's asset host answered `HTTP 618` to downloads that worked minutes later.
     The delay starts at 5 seconds and doubles up to 60.
     It retries only while the time spent plus the next delay stays within 300 seconds.
   - curl's time limit bounds each attempt.
   - The exit status names the kind of failure: 1 is an outage, so a re-run can pass.
     3 is bytes that do not match the pin, so a re-run cannot.
-    4 is a permanent refusal such as HTTP 404, so the URL or the version is wrong.
-  - Each error names the URL and the last HTTP status or curl error.
+    4 is a permanent refusal (HTTP 404 or 410, a missing file, a bad URL), so the URL or the version is wrong.
+  - Each attempt's line names its HTTP status, or says it had none.
+    Each error names the URL and the last HTTP status or curl error.
 - [`.github/actions/pinned-download`](../../.github/actions/pinned-download/action.yml) runs that script between an `actions/cache` restore and save.
   - The key is the tool's name, its version and its sha256.
   - The script runs on every run, so it hashes a restored file before anything uses it.
@@ -937,11 +940,13 @@ gate every commit, from any worktree.
 
 - It then runs [`scripts/check-message-identity.sh`](../../scripts/check-message-identity.sh)
   on the commit message.
-- That script runs the private-identity rules of
-  [`tests/private_identity_test.rs`](../../tests/private_identity_test.rs) over each line.
+- That script runs the private-identity rules over each line.
+  - The rules are [`tests/support/message_identity.rs`](../../tests/support/message_identity.rs), the predicates [`tests/private_identity_test.rs`](../../tests/private_identity_test.rs) scans the tracked files with.
+  - The script runs them through the [`crates/sipnab-message-check`](../../crates/sipnab-message-check/src/main.rs) binary, which needs only `regex`, so a commit never builds sipnab.
+  - A missing binary, an exit 0 without its clean line, or an unknown exit status leaves the message NOT CHECKED, and the commit fails.
 - It also refuses an email address in a trailer (class I).
   - The trailers are the lines `git interpret-trailers --parse --no-divider` reads as trailers.
-  - The test runs that command with no git configuration, outside any repository.
+  - The check runs that command with no git configuration, outside any repository.
   - A GitHub noreply alias and the GitHub support address Dependabot signs with name no person, so a trailer may carry them.
   - The noreply rule is `_NOREPLY` in [`scripts/check-dco.py`](../../scripts/check-dco.py), read by the test, so the trailer rule and the `DCO` check accept the same addresses.
 - It skips with `NOT CHECKED` on a branch that does not carry the script.

@@ -16,7 +16,6 @@ import pathlib
 import re
 import signal
 import subprocess
-import time
 
 from conftest import load
 from test_gate_cache_hooks import git, junit, pc  # noqa: F401 - pc is the sandbox fixture
@@ -164,19 +163,19 @@ def test_failure_a_log_that_cannot_be_written_prints_no_error_line(pc):  # noqa:
 
 
 def test_failure_a_killed_run_has_step_lines_and_no_total(pc):  # noqa: F811
-    (pc.harness / "sleep-clippy").write_text("120\n")
-    env = pc.env(SIPNAB_HOOK_ANY_TREE="1")
-    p = subprocess.Popen(["bash", str(pc.hook)], cwd=pc.tree, env=env, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, start_new_session=True)
+    # Held inside clippy until it is killed (GATE-CACHE-TESTS-FIXED-STUB-SLEEP:
+    # a fixed `sleep-clippy` stood in for "the run is still going").
+    pc.hold("clippy")
+    p = pc.start()
     try:
-        # The hook closes a step when the next one starts: the formatting line
-        # is in the log once the hook is inside the Vale step or later.
-        deadline = time.monotonic() + 240
-        while time.monotonic() < deadline and not (log_of(pc).is_file() and log_of(pc).read_text()):
-            time.sleep(0.05)
+        pc.wait_held("clippy", procs=[p])
+        # The hook closes a step when the next one starts: the earlier steps'
+        # lines are in the log once the hook is inside clippy.
+        assert log_of(pc).is_file() and log_of(pc).read_text(), "no step line while the hook was in clippy"
     finally:
         os.killpg(p.pid, signal.SIGKILL)
-        p.wait(30)
+        p.communicate(timeout=30)
+        pc.release("clippy")
     rows = rows_of(pc)
     assert rows and "total" not in [r[1] for r in rows], rows
 

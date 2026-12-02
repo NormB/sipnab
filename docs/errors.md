@@ -487,10 +487,12 @@ before the run ends.
 - The capture holds neither a SIP dialog nor an RTP stream with that Call-ID. The message is `no SIP dialog and no RTP stream associated with call_id '{call_id}' in this capture`.
 - The call has no RTP streams, or none with audio sipnab can decode. The message names what sipnab measured and why it kept nothing to decode.
 - sipnab could not create the file. An existing file is one cause: sipnab never replaces one.
+- With `--export-audio-ssrc`: no stream of the call matches, or more than one does. The message lists the streams.
+- A stream selector flag does not parse, or `--export-audio-src`, `--export-audio-dst` or `--export-audio-session` came without `--export-audio-ssrc`. The message starts with the flag, such as `--export-audio-ssrc: ssrc 'zz' is not an SSRC`.
 
 sipnab writes no file in any of these cases.
 
-**What to do:** For an unknown Call-ID, run with `--report` to list the Call-IDs this run holds. For nothing to decode, check the message: a `--snaplen` too short for the payload is the usual cause. For a file that exists, name another with `--export-audio-out`, or remove the old one.
+**What to do:** For an unknown Call-ID, run with `--report` to list the Call-IDs this run holds. For nothing to decode, check the message: a `--snaplen` too short for the payload is the usual cause. For a file that exists, name another with `--export-audio-out`, or remove the old one. For a stream selector, pick a stream from the listed ones ([Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call)).
 
 **Exit code:** 1.
 
