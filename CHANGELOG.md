@@ -10,7 +10,15 @@ entry that carries them.
 
 ## [Unreleased]
 
-**Held:** the open-PR merge train lands first; 0.5.281 follows at once.
+### Fixed
+
+- **A CANCEL or BYE that crosses a call's final response no longer mislabels the call.**
+  - Was: a late CANCEL showed an answered, failed or redirected call as `Canceled`; an early BYE showed an unanswered call as `Completed`.
+  - Effect: the call's final response decides it, even when a CANCEL crossed it, and a BYE completes only an answered call.
+  - Effect: `Canceled` now means the cancel took effect: the 487 came back, or no final response followed the CANCEL within 32 s.
+  - Docs: [Dialog state machines](docs/sip-methods.md#dialog-state-machines)
+
+## [0.5.281] - 2026-12-02
 
 ### Added
 
@@ -45,11 +53,6 @@ entry that carries them.
   - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
   - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
   - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
-- **A CANCEL or BYE that crosses a call's final response no longer mislabels the call.**
-  - Was: a late CANCEL showed an answered, failed or redirected call as `Canceled`; an early BYE showed an unanswered call as `Completed`.
-  - Effect: the call's final response decides it, even when a CANCEL crossed it, and a BYE completes only an answered call.
-  - Effect: `Canceled` now means the cancel took effect: the 487 came back, or no final response followed the CANCEL within 32 s.
-  - Docs: [Dialog state machines](docs/sip-methods.md#dialog-state-machines)
 
 ## [0.5.280] - 2026-12-01
 
