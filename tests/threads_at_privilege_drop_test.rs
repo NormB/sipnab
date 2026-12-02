@@ -373,18 +373,21 @@ mod before_the_launch {
             &["--internal-kill-worker"],
         ),
         (
-            "run_g729_command()",
-            &["g729 install", "g729 internal-fetch", "g729 status"],
-        ),
-        (
-            "run_fleet_command()",
+            "Subcommand::G729 => run_g729_command(args),\nSubcommand::Fleet => run_fleet_command(args),",
             &[
+                "g729 install",
+                "g729 internal-fetch",
+                "g729 status",
                 "fleet inventory",
                 "fleet keygen",
                 "fleet serve",
                 "fleet verify",
             ],
         ),
+        // A subcommand word after an option the subcommand does not take:
+        // refused before the capture command line is parsed, as clap's
+        // argument errors are (`sipnab::cli::argv_order`).
+        ("Route::Refuse(msg)", &["argument error"]),
         ("bootstrap::apply_config(", &["config error"]),
         ("bootstrap::plan(", &["plan error"]),
         ("bootstrap::run_relay_holdings(", &["--relay-holdings"]),

@@ -77,20 +77,33 @@ fn main() {
         sipnab::capture::archive::release_run_and_exit(code);
     }
 
-    // 0b. `sipnab g729 install|status`: the G.729 codebook tables. A command
-    //     of its own, dispatched on the first argument before the capture
-    //     command line is parsed, because it shares none of its flags and the
-    //     trailing capture-filter positional would otherwise read `g729` as a
-    //     filter. It opens no capture and exits.
-    if std::env::args_os().nth(1).is_some_and(|a| a == "g729") {
-        std::process::exit(sipnab::output::stdout::exit_code(run_g729_command()));
-    }
-
-    // 0c. `sipnab fleet inventory`: read the inventory of many instances.
-    //     Dispatched before the capture command line is parsed, for the
-    //     reason `g729` is. It opens no capture and exits.
-    if std::env::args_os().nth(1).is_some_and(|a| a == "fleet") {
-        std::process::exit(sipnab::output::stdout::exit_code(run_fleet_command()));
+    // 0b. The subcommands, `sipnab g729 install|status` (the G.729 codebook
+    //     tables) and `sipnab fleet ...` (many instances): commands of their
+    //     own, dispatched before the capture command line is parsed, because
+    //     they share none of its flags and the trailing capture-filter
+    //     positional would otherwise read their words as a filter. The word
+    //     is found after the leading options too (`sipnab -F g729 status`),
+    //     by one rule for both; an option before it that the subcommand does
+    //     not take is refused, exit 2, naming the command to type. See
+    //     `sipnab::cli::argv_order`. Each opens no capture and exits.
+    {
+        use sipnab::cli::argv_order::{Route, Subcommand};
+        let argv: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        match sipnab::cli::argv_order::route(&argv) {
+            Route::Capture => {}
+            Route::Subcommand { which, args } => {
+                let code = match which {
+                    Subcommand::G729 => run_g729_command(args),
+                    Subcommand::Fleet => run_fleet_command(args),
+                };
+                std::process::exit(sipnab::output::stdout::exit_code(code));
+            }
+            Route::Refuse(msg) => {
+                use clap::CommandFactory as _;
+                let e = Cli::command().error(clap::error::ErrorKind::ArgumentConflict, msg);
+                std::process::exit(sipnab::output::stdout::clap_exit_code(&e));
+            }
+        }
     }
 
     // 0d. Raise the capture capabilities this process is permitted into its
@@ -217,18 +230,19 @@ fn start_disk_watch(cli: &Cli, rules: &[batch::VconRule]) -> Option<sipnab::disk
     }
 }
 
-/// Step 0c of [`main`]: `sipnab fleet ...`, with `sipnab fleet` as the
-/// command's own name in its help and errors.
-fn run_fleet_command() -> i32 {
+/// Step 0b of [`main`]: `sipnab fleet ...` with `args`, the words its own
+/// parser reads, and `sipnab fleet` as the command's own name in its help
+/// and errors.
+fn run_fleet_command(args: Vec<std::ffi::OsString>) -> i32 {
     #[cfg(feature = "api")]
     {
-        let args = std::iter::once(std::ffi::OsString::from("sipnab fleet"))
-            .chain(std::env::args_os().skip(2));
+        let args = std::iter::once(std::ffi::OsString::from("sipnab fleet")).chain(args);
         sipnab::app::fleet::main(args)
     }
     #[cfg(not(feature = "api"))]
     {
         use std::io::Write as _;
+        let _ = args;
         // `writeln!`, not `eprintln!`: a closed stderr must not panic.
         let _ = writeln!(
             std::io::stderr(),
@@ -238,18 +252,19 @@ fn run_fleet_command() -> i32 {
     }
 }
 
-/// Step 0b of [`main`]: `sipnab g729 ...`, with `sipnab g729` as the
-/// command's own name in its help and errors.
-fn run_g729_command() -> i32 {
+/// Step 0b of [`main`]: `sipnab g729 ...` with `args`, the words its own
+/// parser reads, and `sipnab g729` as the command's own name in its help
+/// and errors.
+fn run_g729_command(args: Vec<std::ffi::OsString>) -> i32 {
     #[cfg(feature = "g729")]
     {
-        let args = std::iter::once(std::ffi::OsString::from("sipnab g729"))
-            .chain(std::env::args_os().skip(2));
+        let args = std::iter::once(std::ffi::OsString::from("sipnab g729")).chain(args);
         sipnab::app::g729_install::main(args)
     }
     #[cfg(not(feature = "g729"))]
     {
         use std::io::Write as _;
+        let _ = args;
         // `writeln!`, not `eprintln!`: a closed stderr must not panic.
         let _ = writeln!(std::io::stderr(), "{}", sipnab::rtp::g729_tables::NOT_BUILT);
         1
