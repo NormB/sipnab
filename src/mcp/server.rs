@@ -2104,6 +2104,18 @@ pub struct ExportAudioParams {
     pub call_id: String,
     /// Bare filename inside `--mcp-file-root`, e.g. "call.wav".
     pub filename: String,
+    /// One stream's SSRC, hex, as rtp_stats gives it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssrc: Option<String>,
+    /// With ssrc: the sender's IP:port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub src: Option<String>,
+    /// With ssrc: the receiver's IP:port.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dst: Option<String>,
+    /// With ssrc: the stream's session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -8661,7 +8673,8 @@ impl SipnabMcp {
                        carry, undecodable codecs, or frames that failed to \
                        decode. A refusal describes what THIS RUN kept, not \
                        whether the call carried audio: most often payload \
-                       retention was off (--retain-audio).",
+                       retention was off (--retain-audio). With ssrc, writes \
+                       that one stream alone, mono.",
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8673,41 +8686,68 @@ impl SipnabMcp {
         &self,
         Parameters(params): Parameters<ExportAudioParams>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        use crate::output::query::audio::Refusal;
+        use crate::rtp::stream_select::{SelectError, StreamSelector};
+        // The one parse every surface makes of the four parts; none given is
+        // the whole call.
+        let selector = StreamSelector::from_parts(
+            params.ssrc.as_deref(),
+            params.src.as_deref(),
+            params.dst.as_deref(),
+            params.session,
+        )
+        .map_err(|e| match e {
+            SelectError::Invalid { param, message } => {
+                errors::refuse_param(Reason::InvalidValue, param, message)
+            }
+            other => errors::refuse_param(Reason::InvalidValue, "ssrc", other.to_string()),
+        })?;
         // WRITES a WAV file: the overwrite guard belongs here.
         let path = self.resolve_in_root_for_write(&params.filename)?;
         let (summary, absence) = {
             let ds = self.dialog_store.read();
             let ss = self.stream_store.read();
-            let streams: Vec<&crate::rtp::stream::RtpStream> =
-                ss.streams_for(&params.call_id).collect();
             // The audio is the streams'. A relay host carries them and never
             // the dialog, so the dialog is looked up only to say whether it
-            // was seen.
-            let dialog_seen = ds.get(&params.call_id).is_some();
-            if !dialog_seen && streams.is_empty() {
-                return Err(errors::refuse_param(
-                    Reason::NotFound,
-                    "call_id",
-                    crate::rtp::stream_store::call_not_carried(&params.call_id),
-                ));
-            }
-            if streams.is_empty() {
+            // was seen. The lookup, and the selector's one stream, are the
+            // ones the CLI and REST make.
+            let picked = crate::output::query::audio::call_streams(
+                &ds,
+                &ss,
+                &params.call_id,
+                selector.as_ref(),
+            )
+            .map_err(|e| match e {
+                Refusal::NotCarried(why) => errors::refuse_param(Reason::NotFound, "call_id", why),
+                Refusal::Select(SelectError::NotFound(why)) => {
+                    errors::refuse_param(Reason::NotFound, "ssrc", why)
+                }
+                Refusal::Select(other) => {
+                    errors::refuse_param(Reason::InvalidValue, "ssrc", other.to_string())
+                }
+            })?;
+            if picked.streams.is_empty() {
                 return Err(errors::refuse_param(
                     Reason::NoData,
                     "call_id",
                     format!("call '{}' has no RTP streams to export", params.call_id),
                 ));
             }
-            let absence =
-                (!dialog_seen).then(|| super::tools::relay::dialog_absence(&ss, &streams));
-            let summary = crate::rtp::audio_export::export_dialog_to_wav_with(
-                &streams,
+            let absence = (!picked.dialog_seen)
+                .then(|| super::tools::relay::dialog_absence(&ss, &picked.streams));
+            // Nothing decodable is an `internal_error`, as docs/mcp-tools.md
+            // and docs/mcp-tools-media.md give it, with the decoder's reason
+            // under the same "writing <path>:" lead as a failed write.
+            let writing = |e: anyhow::Error| {
+                rmcp::ErrorData::internal_error(format!("writing {}: {e}", path.display()), None)
+            };
+            let audio = picked.decode().map_err(writing)?;
+            let summary = crate::rtp::audio_export::write_dialog_audio(
+                &audio,
                 &path,
                 crate::new_file::CreateMode::NewOnly,
             )
-            .map_err(|e| {
-                rmcp::ErrorData::internal_error(format!("writing {}: {e}", path.display()), None)
-            })?;
+            .map_err(writing)?;
             (summary, absence)
         };
         let mut payload = serde_json::json!({
@@ -13361,7 +13401,10 @@ mod tests {
             // 10_000 -> 10_500 by the `named` argument on `top_talkers` (92
             // bytes): security measured 9,954 -> 10,046.
             ("security", 10_500),
-            ("media", 3_500),
+            // 3_500 -> 4_000 by `export_audio`'s one-stream selector (`ssrc`,
+            // `src`, `dst`, `session` and one description sentence, 373
+            // bytes): media measured 3,480 -> 3,853.
+            ("media", 4_000),
             // 4_500 -> 5_000 by `relay_stats_polled` (578 bytes): relay
             // measured 4,777 over 5 tools.
             // 5_000 -> 5_500 by `query_relay`'s `sessions` and `scan` (SG2,
@@ -13426,7 +13469,9 @@ mod tests {
             // signaling and security rows above say (core 12,648 -> 12,959
             // and vcon 10,714 -> 10,806 stay under theirs); full measured
             // 92,627 -> 93,644 over 80 tools.
-            ("full", 94_000),
+            // full 94_000 -> 94_500: `export_audio`'s one-stream selector, as
+            // the media row above says; full measured 93,644 -> 94,017.
+            ("full", 94_500),
         ];
         let measured = bundle_measure(false)?;
         let mut over = Vec::new();

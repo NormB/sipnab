@@ -113,11 +113,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          # tests/private_identity_test.rs uses nothing from the crate, so the
-          # test builds with no features: no `full`, and none of the system
-          # libraries it links. The commit-msg hook keeps `full`, to reuse the
-          # binary the pre-commit hook has just built.
-          SIPNAB_MESSAGE_FEATURES: none
+          # The script builds and runs crates/sipnab-message-check, which needs
+          # only `regex`: nothing of sipnab and none of the system libraries it
+          # links.
           SIPNAB_MESSAGE_WHOLE: '1'
         run: |
           dir="$RUNNER_TEMP/pr-text"
@@ -253,7 +251,6 @@ jobs:
       - name: Check the description
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          SIPNAB_MESSAGE_FEATURES: none
           SIPNAB_MESSAGE_WHOLE: '1'
         run: |
           text="$RUNNER_TEMP/pr-description.md"

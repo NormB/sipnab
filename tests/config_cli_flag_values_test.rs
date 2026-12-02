@@ -757,6 +757,42 @@ static SPECS: &[Spec] = &[
         },
         &["--export-audio", "x"],
     ),
+    // `--export-audio-ssrc`, `-src`, `-dst`: text read when the export runs,
+    // by the one stream selector parse (a malformed value exits 1 then, as
+    // tests/cli_export_audio_test.rs holds); each needs `--export-audio`.
+    (
+        "export-audio-ssrc",
+        Kind::Text {
+            accept: &["0x343DA99B", "a001"],
+            reject: &[],
+        },
+        &["--export-audio", "x"],
+    ),
+    (
+        "export-audio-src",
+        Kind::Text {
+            accept: &["192.0.2.10:40000"],
+            reject: &[],
+        },
+        &["--export-audio", "x"],
+    ),
+    (
+        "export-audio-dst",
+        Kind::Text {
+            accept: &["[2001:db8::10]:5004"],
+            reject: &[],
+        },
+        &["--export-audio", "x"],
+    ),
+    // `--export-audio-session`: a u32; needs `--export-audio`.
+    (
+        "export-audio-session",
+        Kind::Int {
+            lo: 0,
+            hi: 4294967295,
+        },
+        &["--export-audio", "x"],
+    ),
     // `--vcon-validate`: a path, read when the job runs, before any capture.
     (
         "vcon-validate",

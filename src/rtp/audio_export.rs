@@ -336,6 +336,21 @@ pub struct DialogAudio {
     pub summary_head: String,
 }
 
+/// [`decode_dialog_audio`] for `selected`, streams picked out of `seen`: the
+/// streams of the export's scope, which the file's note judges the call's
+/// directions by.
+///
+/// A one-stream export decodes one stream, and the note must not say the
+/// capture saw only one direction when the stream's reverse is in `seen`.
+/// For a whole-call export the two are the same streams.
+///
+/// # Errors
+///
+/// As [`decode_dialog_audio`].
+pub fn decode_selected_audio(selected: &[&RtpStream], seen: &[&RtpStream]) -> Result<DialogAudio> {
+    decode_audio(selected, seen)
+}
+
 /// Decode one dialog's retained RTP payload into a WAV held in memory.
 ///
 /// The shared core of every audio export. [`export_dialog_to_wav`] writes what
@@ -352,6 +367,12 @@ pub struct DialogAudio {
 /// `nothing_to_decode`, which reports what sipnab MEASURED and never claims
 /// the call was silent — the distinction a caller must be able to pass on.
 pub fn decode_dialog_audio(streams: &[&RtpStream]) -> Result<DialogAudio> {
+    decode_audio(streams, streams)
+}
+
+/// The decode behind [`decode_dialog_audio`] and [`decode_selected_audio`]:
+/// `streams` decoded, the direction note judged against `seen`.
+fn decode_audio(streams: &[&RtpStream], seen: &[&RtpStream]) -> Result<DialogAudio> {
     if streams.is_empty() {
         bail!("No RTP streams to export");
     }
@@ -466,7 +487,7 @@ pub fn decode_dialog_audio(streams: &[&RtpStream]) -> Result<DialogAudio> {
         not_decoded_clause(&skipped_codecs),
         decode_failure_clause(failures),
         timeline_clause(&placed),
-        direction_clause(streams)
+        direction_clause(streams, seen)
     ) + &undecrypted_clause(&carried);
     let note = provenance_note(AudioMechanism::SipnabCapture, &partial);
 
@@ -693,10 +714,16 @@ fn provenance_note(mechanism: AudioMechanism, partial: &str) -> String {
 
 /// A clause naming a direction of media that never reached this run.
 ///
-/// A call has two directions and a dialog export writes what it was given. Given
-/// one direction it produces a mono file whose summary is byte-identical to a
-/// deliberate single-stream export, so "we only ever saw one side" and "you
-/// asked for one side" read the same.
+/// A call has two directions and a dialog export writes what it was given.
+/// Given one direction it produces a mono file whose summary would otherwise
+/// read like a deliberate single-stream export, so "we only ever saw one side"
+/// and "you asked for one side" would read the same.
+///
+/// `streams` are the streams written; `seen` are the streams of the export's
+/// scope (the call). The clause is left out when a stream of `seen` goes the
+/// reverse way of a written one: a one-stream export of a two-way call is
+/// one side because it was asked for, not because the capture saw only one.
+/// For a whole-call export the two are the same streams.
 ///
 /// Worded as an OBSERVATION, not a verdict. sipnab detects genuine one-way
 /// audio elsewhere, against a `MediaContext` that knows whether the capture
@@ -708,18 +735,21 @@ fn provenance_note(mechanism: AudioMechanism, partial: &str) -> String {
 /// Paired by IP, not by socket: each direction negotiates its own port in SDP,
 /// so exact reverse-socket matching would report almost every real call as
 /// one-directional.
-fn direction_clause(streams: &[&RtpStream]) -> String {
+fn direction_clause(streams: &[&RtpStream], seen: &[&RtpStream]) -> String {
     use std::collections::BTreeSet;
 
-    let pairs: BTreeSet<(std::net::IpAddr, std::net::IpAddr)> = streams
-        .iter()
-        .map(|s| (s.key.src.ip(), s.key.dst.ip()))
-        .collect();
-    if pairs.is_empty() {
+    let pairs = |of: &[&RtpStream]| -> BTreeSet<(std::net::IpAddr, std::net::IpAddr)> {
+        of.iter()
+            .map(|s| (s.key.src.ip(), s.key.dst.ip()))
+            .collect()
+    };
+    let written = pairs(streams);
+    if written.is_empty() {
         return String::new();
     }
-    // Bidirectional when some pair's reverse is also present.
-    let bidirectional = pairs.iter().any(|(a, b)| pairs.contains(&(*b, *a)));
+    let observed = pairs(seen);
+    // Bidirectional when some written pair's reverse was observed.
+    let bidirectional = written.iter().any(|(a, b)| observed.contains(&(*b, *a)));
     if bidirectional {
         return String::new();
     }
@@ -2181,13 +2211,20 @@ mod tests {
         let there = directed([10, 0, 0, 1], [10, 0, 0, 2])?;
         let back = directed([10, 0, 0, 2], [10, 0, 0, 1])?;
         assert_eq!(
-            direction_clause(&[&there, &back]),
+            direction_clause(&[&there, &back], &[&there, &back]),
             "",
             "a call captured in both directions is not partial"
         );
 
+        // One stream of a call captured both ways: one side was asked for.
+        assert_eq!(
+            direction_clause(&[&there], &[&there, &back]),
+            "",
+            "a one-stream export of a two-way call is not one-way"
+        );
+
         // One way only.
-        let clause = direction_clause(&[&there]);
+        let clause = direction_clause(&[&there], &[&there]);
         assert!(
             clause.contains("only ONE direction"),
             "a one-directional capture must say so:\n{clause}"
@@ -2203,7 +2240,7 @@ mod tests {
         let mut back_odd_port = directed([10, 0, 0, 2], [10, 0, 0, 1])?;
         back_odd_port.key.src = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)), 41234);
         assert_eq!(
-            direction_clause(&[&there, &back_odd_port]),
+            direction_clause(&[&there, &back_odd_port], &[&there, &back_odd_port]),
             "",
             "each direction negotiates its own port; pairing by socket would \
              report almost every real call as one-directional"

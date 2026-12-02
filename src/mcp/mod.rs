@@ -52,6 +52,8 @@ pub mod completeness;
 pub mod completion;
 pub mod elicit;
 pub mod errors;
+#[cfg(test)]
+mod export_audio_stream_tests;
 pub mod live;
 pub mod load;
 // No outer doc comment on a module whose file already carries a `//!` one. The
