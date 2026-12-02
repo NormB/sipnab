@@ -39,11 +39,24 @@ fn render_export_audio(ctx: &QueryContext<'_>) -> bool {
         );
         return true;
     }
+    let selector = match crate::rtp::stream_select::StreamSelector::from_parts(
+        args.export_audio_ssrc.as_deref(),
+        args.export_audio_src.as_deref(),
+        args.export_audio_dst.as_deref(),
+        args.export_audio_session,
+    ) {
+        Ok(selector) => selector,
+        Err(refusal) => {
+            let why = cli_select_error(&refusal);
+            stderr_line!("--export-audio: {why}");
+            return false;
+        }
+    };
     let path = args
         .export_audio_out
         .clone()
-        .unwrap_or_else(|| audio::default_path(call_id));
-    match audio::export_audio(ctx.dialogs, ctx.streams, call_id, &path) {
+        .unwrap_or_else(|| audio::default_path(call_id, selector.as_ref()));
+    match audio::export_audio(ctx.dialogs, ctx.streams, call_id, selector.as_ref(), &path) {
         Ok(answer) => ctx.answer("--export-audio", &answer, |format| {
             audio::render(&answer, format)
         }),
@@ -51,6 +64,17 @@ fn render_export_audio(ctx: &QueryContext<'_>) -> bool {
             stderr_line!("--export-audio: {why}");
             false
         }
+    }
+}
+
+/// A selector refusal as the CLI writes it: a malformed part is named by
+/// its flag, `--export-audio-src` for REST's and MCP's `src`.
+fn cli_select_error(why: &crate::rtp::stream_select::SelectError) -> String {
+    match why {
+        crate::rtp::stream_select::SelectError::Invalid { param, message } => {
+            format!("--export-audio-{param}: {message}")
+        }
+        other => other.to_string(),
     }
 }
 

@@ -1954,9 +1954,26 @@ line up as they spoke.
 curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs/abc123@203.0.113.9/audio -o call.wav
 ```
 
+**One stream of the call:** add `?ssrc=` to get that RTP stream alone, in
+mono, instead of the whole call. The SSRC is hex, with or without `0x`.
+When more than one stream of the call has the SSRC, narrow it with `src`
+(the sender's `IP:port`), `dst` (the receiver's `IP:port`) or `session`
+(the stream's `session` field).
+
+```bash
+curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" 'http://127.0.0.1:8080/v1/dialogs/abc123@203.0.113.9/audio?ssrc=0x1A2B3C4D&src=203.0.113.9:40000' -o stream.wav
+```
+
+- No stream of the call matches: `404`, and the body lists the call's streams.
+- More than one matches, a part does not parse, or `src`, `dst` or `session`
+  came without `ssrc`: `400`. The body says which, and lists the matches.
+- The selected stream has nothing to decode: `422`, as for the whole call.
+- The how-to is [Listen to one stream of a call](@/docs/call-quality.md#listen-to-one-stream-of-a-call).
+
 **Response:** the WAV bytes, `Content-Type: audio/wav`.
 
-- A `Content-Disposition` names the download after a sanitized Call-ID.
+- A `Content-Disposition` names the download after a sanitized Call-ID, with
+  `_0x` and the SSRC added for one stream.
 - An `Sipnab-Audio-Partial` header carries one bit: `true` when the file falls
   short of the call. A program branches on it without parsing the RIFF chunks.
 - A `Sipnab-Dialog-Seen` header says whether this capture holds the call's SIP

@@ -6822,7 +6822,10 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1542 -> 1544 (TUI-RTP-JSON-SAVE-IGNORES-SELECTION): the view-to-contents
     // table of "Save stream quality numbers from the TUI" in
     // docs/examples.md and its site mirror (+2).
-    const EXPECTED_TABLES: usize = 1544;
+    // 1544 -> 1546 (AUDIO-EXPORT-ONE-STREAM): the stream-key table of
+    // "Listen to one stream of a call" in docs/call-quality.md and its site
+    // mirror (+2).
+    const EXPECTED_TABLES: usize = 1546;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;

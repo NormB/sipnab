@@ -3394,6 +3394,12 @@ Without `--retain-audio` the same request answers `422` with a body that
 starts `No audio payload retained`. The MCP `export_audio` tool writes the
 same file under `--mcp-file-root`.
 
+### Export one stream of a call
+
+To write one stream of a call instead of the whole call, name it by its
+SSRC: `--export-audio-ssrc` on the CLI, `?ssrc=` on REST, `ssrc` on the MCP
+tool. See [Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call).
+
 ### Export a WAV from the TUI
 
 The TUI saves either one RTP stream or a whole call. Which one depends on
@@ -9096,9 +9102,26 @@ line up as they spoke.
 curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" http://127.0.0.1:8080/v1/dialogs/abc123@203.0.113.9/audio -o call.wav
 ```
 
+**One stream of the call:** add `?ssrc=` to get that RTP stream alone, in
+mono, instead of the whole call. The SSRC is hex, with or without `0x`.
+When more than one stream of the call has the SSRC, narrow it with `src`
+(the sender's `IP:port`), `dst` (the receiver's `IP:port`) or `session`
+(the stream's `session` field).
+
+```bash
+curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" 'http://127.0.0.1:8080/v1/dialogs/abc123@203.0.113.9/audio?ssrc=0x1A2B3C4D&src=203.0.113.9:40000' -o stream.wav
+```
+
+- No stream of the call matches: `404`, and the body lists the call's streams.
+- More than one matches, a part does not parse, or `src`, `dst` or `session`
+  came without `ssrc`: `400`. The body says which, and lists the matches.
+- The selected stream has nothing to decode: `422`, as for the whole call.
+- The how-to is [Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call).
+
 **Response:** the WAV bytes, `Content-Type: audio/wav`.
 
-- A `Content-Disposition` names the download after a sanitized Call-ID.
+- A `Content-Disposition` names the download after a sanitized Call-ID, with
+  `_0x` and the SSRC added for one stream.
 - An `Sipnab-Audio-Partial` header carries one bit: `true` when the file falls
   short of the call. A program branches on it without parsing the RIFF chunks.
 - A `Sipnab-Dialog-Seen` header says whether this capture holds the call's SIP
@@ -18834,6 +18857,89 @@ sort alerts.log
 - The command runs in `sh -c`. sipnab reports a failing command, never
   retries it, and never stops the capture for it.
 
+## Listen to one stream of a call
+
+A call's audio export writes the whole call: two streams at most, one per
+channel. To hear one party alone, or one stream of a call with more than
+two, name the stream by its SSRC. The file then holds that stream alone,
+mono. The CLI, REST and MCP pick the stream by the same rule, and the TUI's
+one-stream save uses it too.
+
+Prerequisites: the capture holds the call's RTP with its payload. On a live
+capture, use `--capture-profile full` or a `--snaplen` large enough for the
+packets. A server needs `--retain-audio`. Nothing changes on other systems.
+
+1. Find the stream's SSRC. A refusal lists the call's streams, so ask for
+   one the call does not have. Against
+   [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap):
+
+   ```bash
+   sipnab -N -I capture.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0 --no-cli-print
+   ```
+
+   ```text
+   --export-audio: no stream of call '1-1966@10.0.2.20' matches ssrc 0x00000000; its streams: 0x343DA99B 10.0.2.15:27942 -> 10.0.2.20:6000 session 0
+   ```
+
+   The RTP Streams list in the TUI and `GET /v1/streams` show the same
+   SSRCs.
+
+2. Export that stream:
+
+   ```bash
+   sipnab -N -I capture.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --no-cli-print
+   ```
+
+   Without `--export-audio-out`, the file is `1-1966_10.0.2.20_0x343DA99B.wav`
+   in the current directory. The SSRC is hex, with or without `0x`.
+
+3. Over REST, start the server with `--retain-audio` and add the same
+   selector as query parameters:
+
+   ```bash
+   sipnab -N -I capture.pcap --api 127.0.0.1:8080 --retain-audio --no-cli-print
+   ```
+
+   ```bash
+   curl -s -o stream.wav -w '%{http_code}\n' 'http://127.0.0.1:8080/v1/dialogs/1-1966@10.0.2.20/audio?ssrc=0x343DA99B'
+   ```
+
+   Over MCP, pass `ssrc` to `export_audio` beside `call_id` and `filename`.
+
+When two streams of the call share the SSRC, narrow it with the other parts
+of the stream key:
+
+| Part | CLI | REST and MCP |
+|---|---|---|
+| SSRC | `--export-audio-ssrc` | `ssrc` |
+| Sender's socket, `IP:port` | `--export-audio-src` | `src` |
+| Receiver's socket, `IP:port` | `--export-audio-dst` | `dst` |
+| Session, 0 for the first stream on an SSRC and socket pair | `--export-audio-session` | `session` |
+
+Verify: the file is mono.
+`ffprobe -v error -show_entries stream=channels -of csv=p=0 1-1966_10.0.2.20_0x343DA99B.wav`
+prints `1`. With `--json`, the answer's `channels` is `1`.
+
+Troubleshoot:
+
+- No stream matches: the refusal is the one step 1 shows. The call has no
+  stream with that SSRC, or none from that socket or in that session. REST
+  answers `404`.
+- More than one stream matches: the refusal starts with the number of
+  matches, lists them, and ends `Give src, dst or session to pick one`. REST
+  answers `400`.
+- A refusal lists at most 16 streams (`MAX_LISTED` in
+  [`src/rtp/stream_select.rs`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_select.rs)), then says how many more there are.
+- `ssrc 'zz' is not an SSRC` or `src '192.0.2.10' is not a socket address`:
+  fix the value. A socket needs its port, and an IPv6 address goes in
+  brackets, `[2001:db8::10]:5004`. REST answers `400`.
+- `src only narrows the stream an ssrc names: give the ssrc too`: `src`,
+  `dst` and `session` need `ssrc`.
+- `No stream on this call carries a codec that decodes to WAV`, or
+  `No audio payload retained`: the stream has nothing sipnab can decode. REST
+  answers `422`; MCP answers `internal_error` (-32603) with the same reason.
+  Another stream is never written in its place.
+
 ## Check that it worked
 
 sipnab scored the capture's media when every stream it found carries a `mos`.
@@ -22833,6 +22939,10 @@ out the end-of-run summary on stderr.
 | `--endpoint-user` | `<USER>` | | 0.5.231 | Print everything one SIP user did, matched against the user part of each dialog's From and To: the `--endpoint-ip` rollup without the message counts. `--json` prints the shape of `GET /v1/endpoints`. Not with `--endpoint-ip` |
 | `--export-audio` | `<CALL-ID>` | | 0.5.231 | Write one call's decoded RTP audio to a WAV file, and print the export summary. Holds the call's audio payload for the run, as `--retain-audio` does. A Call-ID the capture does not hold, a call with nothing to decode, or an existing file exits 1 |
 | `--export-audio-out` | `<FILE>` | the Call-ID with `.wav`, each character other than a letter, a digit, `-`, `_` or `.` written as `_` | 0.5.231 | The file `--export-audio` writes. It must not exist. Needs `--export-audio` |
+| `--export-audio-ssrc` | `<SSRC>` | | Unreleased | Write only the RTP stream with this SSRC, in mono, instead of the whole call. Hex, with or without `0x`. An SSRC no stream of the call has, or one more than one stream has, exits 1 and lists the streams. The default file name ends in `_0x` and the SSRC. Needs `--export-audio` |
+| `--export-audio-src` | `<IP:PORT>` | | Unreleased | With `--export-audio-ssrc`: only the stream sent from this socket (`[IPv6]:port` for IPv6). Needs `--export-audio` |
+| `--export-audio-dst` | `<IP:PORT>` | | Unreleased | With `--export-audio-ssrc`: only the stream sent to this socket. Needs `--export-audio` |
+| `--export-audio-session` | `<N>` | | Unreleased | With `--export-audio-ssrc`: only the stream of this session, the stream's `session` field; 0 is the first stream on an SSRC and socket pair. Needs `--export-audio` |
 | `--vcon-validate` | `<FILE>` | | 0.5.231 | Check a vCon container file against sipnab's vendored schema and print the verdict and every finding. Exits 0 when valid and 3 when invalid, and 1 when sipnab cannot read or check the file. Needs no `-I`. `--json` prints the shape of `POST /v1/vcon/validate`. Needs the `vcon` feature |
 | `--compare-captures` | `<A> <B>` | | 0.5.231 | Compare two capture files: for each dimension, the dialogs per value in A (the baseline) and B, and the change, largest movement first. Needs no `-I`. `--json` prints the shape of `GET /v1/captures/compare`. The same file twice exits 2; a file that yields no dialogs exits 1 |
 | `--compare-dimensions` | `<DIMENSIONS>` | `state,response_code` | 0.5.231 | The dimensions `--compare-captures` diffs, comma-separated, from the `--count-by` set. Any other exits 2. Needs `--compare-captures` |
@@ -23360,6 +23470,70 @@ sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 -
 `partial` and `dialog_seen` are the two facts the REST route
 `GET /v1/dialogs/{call_id}/audio` sends as headers beside the same WAV bytes.
 The MCP tool `export_audio` writes the same file into its file root.
+
+### One stream of a call as a WAV file
+
+`--export-audio-ssrc` writes one RTP stream of the call alone, in mono.
+`--export-audio-src`, `--export-audio-dst` and `--export-audio-session` pick
+among streams that share the SSRC. The how-to is
+[Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call).
+
+**Examples**
+
+The stream by its SSRC and sender's socket:
+
+```sh
+sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --export-audio-src 10.0.2.15:27942 --export-audio-out stream.wav --no-cli-print --quiet
+```
+
+```text
+Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to stream.wav — PARTIAL: media in only ONE direction reached this capture; no stream going the other way was observed. That may be a one-way call, or a capture point that only sees one leg -- this file cannot tell you which.
+```
+
+The stream by its SSRC, receiver's socket and session, as JSON:
+
+```sh
+sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --export-audio-dst 10.0.2.20:6000 --export-audio-session 0 --export-audio-out stream2.wav --json --no-cli-print --quiet
+```
+
+```json
+{"schema_version":1,"path":"stream2.wav","summary":"Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to stream2.wav — PARTIAL: media in only ONE direction reached this capture; no stream going the other way was observed. That may be a one-way call, or a capture point that only sees one leg -- this file cannot tell you which.","partial":true,"dialog_seen":true,"duration_secs":8.5,"sample_rate":8000,"channels":1,"bytes":136516}
+```
+
+A sender's socket no stream of the call has exits 1 and lists the call's
+streams:
+
+```sh
+sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --export-audio-src 10.0.2.15:9 --no-cli-print --quiet
+```
+
+```text
+--export-audio: no stream of call '1-1966@10.0.2.20' matches ssrc 0x343DA99B, src 10.0.2.15:9; its streams: 0x343DA99B 10.0.2.15:27942 -> 10.0.2.20:6000 session 0
+```
+
+A session no stream has exits 1 the same way:
+
+```sh
+sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-ssrc 0x343DA99B --export-audio-session 1 --no-cli-print --quiet
+```
+
+```text
+--export-audio: no stream of call '1-1966@10.0.2.20' matches ssrc 0x343DA99B, session 1; its streams: 0x343DA99B 10.0.2.15:27942 -> 10.0.2.20:6000 session 0
+```
+
+`--export-audio-dst` without `--export-audio-ssrc` exits 1:
+
+```sh
+sipnab -I tests/pcap-samples/sip-rtp-g711.pcap --export-audio 1-1966@10.0.2.20 --export-audio-dst 10.0.2.20:6000 --no-cli-print --quiet
+```
+
+```text
+--export-audio: --export-audio-ssrc: dst only narrows the stream an ssrc names: give the ssrc too
+```
+
+The capture holds one direction of this call, so its one stream is still
+marked `PARTIAL`. In a call captured both ways, one stream's file carries no
+such note.
 
 ### Check a vCon file against the schema
 
@@ -25513,10 +25687,12 @@ before the run ends.
 - The capture holds neither a SIP dialog nor an RTP stream with that Call-ID. The message is `no SIP dialog and no RTP stream associated with call_id '{call_id}' in this capture`.
 - The call has no RTP streams, or none with audio sipnab can decode. The message names what sipnab measured and why it kept nothing to decode.
 - sipnab could not create the file. An existing file is one cause: sipnab never replaces one.
+- With `--export-audio-ssrc`: no stream of the call matches, or more than one does. The message lists the streams.
+- A stream selector flag does not parse, or `--export-audio-src`, `--export-audio-dst` or `--export-audio-session` came without `--export-audio-ssrc`. The message starts with the flag, such as `--export-audio-ssrc: ssrc 'zz' is not an SSRC`.
 
 sipnab writes no file in any of these cases.
 
-**What to do:** For an unknown Call-ID, run with `--report` to list the Call-IDs this run holds. For nothing to decode, check the message: a `--snaplen` too short for the payload is the usual cause. For a file that exists, name another with `--export-audio-out`, or remove the old one.
+**What to do:** For an unknown Call-ID, run with `--report` to list the Call-IDs this run holds. For nothing to decode, check the message: a `--snaplen` too short for the payload is the usual cause. For a file that exists, name another with `--export-audio-out`, or remove the old one. For a stream selector, pick a stream from the listed ones ([Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call)).
 
 **Exit code:** 1.
 
@@ -45872,13 +46048,13 @@ resource.
 | signaling | 22 | 24,046 | 80,515 |
 | captures | 11 | 12,723 | 30,259 |
 | security | 6 | 10,046 | 10,046 |
-| media | 4 | 3,480 | 16,122 |
+| media | 4 | 3,853 | 16,495 |
 | relay | 5 | 4,988 | 42,165 |
 | tfps | 7 | 5,717 | 16,267 |
 | server | 6 | 5,976 | 38,359 |
 | vcon | 7 | 10,806 | 34,674 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 80 | 93,644 | 336,168 |
+| full | 80 | 94,017 | 336,541 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -52308,6 +52484,19 @@ setting, not a finding that the call was silent.
 |---|---|---|---|
 | `call_id` | string | A Call-ID whose streams carry audio sipnab can decode. The capture need not hold the dialog: a media-relay host exports the streams the relay named. | Required — the call fails. |
 | `filename` | string | A bare filename inside `--mcp-file-root`, under the same rule `export_capture` applies. sipnab writes a WAV whatever extension you give it. | Required — the call fails. |
+| `ssrc` | string | The SSRC of one stream of the call, hex, with or without `0x`, as `rtp_stats` gives it. The file then holds that stream alone, mono. | The whole call. |
+| `src` | string | With `ssrc`: the sender's socket, `IP:port` (`[IPv6]:port`). Picks among streams sharing the SSRC. | Any sender. |
+| `dst` | string | With `ssrc`: the receiver's socket, `IP:port`. | Any receiver. |
+| `session` | integer | With `ssrc`: the stream's session; 0 is the first stream on an SSRC and socket pair. | Any session. |
+
+An `ssrc` no stream of the call has fails with `invalid_params` and
+`data.reason: "not_found"` and `data.param: "ssrc"`. The message lists the
+call's streams. An `ssrc` that more than one stream matches fails with
+`data.reason: "invalid_value"` and lists them: add `src`, `dst` or
+`session`. `src`, `dst` or `session` without `ssrc` fails on `ssrc`.
+`--export-audio-ssrc` on the command line and `?ssrc=` on REST pick the
+stream by the same rule
+([Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call)).
 
 Returns `path`, `summary`, `dialog_seen` and `schema_version`, plus
 `dialog_absent` when `dialog_seen` is `false` (see [`rtp_stats`](mcp-tools-core.md#rtp_stats)):

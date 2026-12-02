@@ -16,6 +16,12 @@ entry that carries them.
   - Effect: With `csv_columns = "call-list"` under `[display]`, the file holds `call_id`, then the shown columns in the call list's order.
   - Limit: Without the key, the file keeps the fixed column set.
   - Docs: [Save the call list's columns as CSV](docs/tui-walkthrough.md#save-the-call-lists-columns-as-csv)
+- **The CLI, REST and MCP audio exports can write one stream of a call.**
+  - Effect: `--export-audio-ssrc`, REST's `?ssrc=` and the MCP `export_audio` tool's `ssrc` write that stream alone, mono.
+  - Effect: `--export-audio-src`, `--export-audio-dst` and `--export-audio-session` pick among streams sharing an SSRC.
+  - Effect: REST and MCP take `src`, `dst` and `session`; an SSRC several streams share is refused with the list.
+  - Limit: Without an SSRC the export still writes the whole call.
+  - Docs: [Listen to one stream of a call](docs/call-quality.md#listen-to-one-stream-of-a-call)
 
 ### Changed
 
@@ -38,6 +44,9 @@ entry that carries them.
 - **The TUI action trail records a stream save that found no stream as failed.**
   - Was: A WAV save from Stream Detail whose stream had left memory said `Stream not found` and the trail recorded `ok`.
   - Effect: The trail records `failed` for it, for WAV and RTP JSON saves.
+- **A one-stream WAV save no longer calls a two-way call one-way.**
+  - Was: Saving one stream from the TUI marked the file PARTIAL, saying only one direction reached the capture.
+  - Effect: The note appears only when no stream of the call goes the other way.
 
 ## [0.5.280] - 2026-12-01
 

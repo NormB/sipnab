@@ -752,9 +752,10 @@ pub(super) fn save_to_markdown_path(app: &App, path_str: &str) -> String {
 /// What the file holds is [`stream_export_scope`]'s answer for the current
 /// view: the selected stream alone from the RTP Streams list and Stream
 /// Detail, the whole call from the call list and the call flow. Every scope
-/// decodes through [`crate::rtp::audio_export::export_dialog_to_wav`], the
+/// decodes through [`crate::rtp::audio_export::decode_selected_audio`], the
 /// decoder the CLI, REST and MCP exports share; a single stream is handed to
-/// it alone, so it writes a mono file of that stream.
+/// it alone, so it writes a mono file of that stream, and its note judges
+/// the call's directions by [`scope_peers`].
 ///
 /// # Arguments
 ///
@@ -783,8 +784,17 @@ pub(super) fn save_to_wav_path(app: &App, path_str: &str) -> String {
         Err(why) => return why,
     };
     let lead = scope_lead(&scope);
+    let seen = scope_peers(&scope, &stream_store, &streams);
 
-    match crate::rtp::audio_export::export_dialog_to_wav(&streams, &path) {
+    let written =
+        crate::rtp::audio_export::decode_selected_audio(&streams, &seen).and_then(|audio| {
+            crate::rtp::audio_export::write_dialog_audio(
+                &audio,
+                &path,
+                crate::new_file::CreateMode::Replace,
+            )
+        });
+    match written {
         Ok(msg) => format!("{lead}{msg}"),
         Err(e) => format!(
             "WAV export failed: {lead}{}",
@@ -844,9 +854,15 @@ pub(super) fn scoped_streams<'s>(
 ) -> Result<Vec<&'s crate::rtp::stream::RtpStream>, String> {
     let streams: Vec<&crate::rtp::stream::RtpStream> = match scope {
         StreamScope::NoStream => return Err(NO_STREAM_SELECTED.to_string()),
-        StreamScope::Stream(key) => match store.get(key) {
-            Some(stream) => vec![stream],
-            None => {
+        // The rule the CLI, REST and MCP pick one stream by, with every
+        // part of the key given, so it names at most one stream.
+        StreamScope::Stream(key) => match crate::rtp::stream_select::select(
+            &crate::rtp::stream_select::StreamSelector::exact(key),
+            store.iter(),
+            "memory",
+        ) {
+            Ok(stream) => vec![stream],
+            Err(_) => {
                 return Err(
                     "Stream not found: it is no longer in memory. Nothing saved.".to_string(),
                 );
@@ -863,6 +879,23 @@ pub(super) fn scoped_streams<'s>(
         });
     }
     Ok(streams)
+}
+
+/// The streams a WAV save of `scope` is judged against for the file's note
+/// on directions: for one stream, every stream of its call, or every stream
+/// held when no call claims it; otherwise `streams` themselves.
+pub(super) fn scope_peers<'s>(
+    scope: &StreamScope,
+    store: &'s crate::rtp::stream_store::StreamStore,
+    streams: &[&'s crate::rtp::stream::RtpStream],
+) -> Vec<&'s crate::rtp::stream::RtpStream> {
+    match (scope, streams) {
+        (StreamScope::Stream(_), [one]) => match one.associated_dialog.as_deref() {
+            Some(call_id) => store.streams_for(call_id).collect(),
+            None => store.iter().collect(),
+        },
+        _ => streams.to_vec(),
+    }
 }
 
 /// [`stream_export_scope`] for `app` as it is now: the one place the WAV

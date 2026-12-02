@@ -2120,6 +2120,12 @@ Without `--retain-audio` the same request answers `422` with a body that
 starts `No audio payload retained`. The MCP `export_audio` tool writes the
 same file under `--mcp-file-root`.
 
+### Export one stream of a call
+
+To write one stream of a call instead of the whole call, name it by its
+SSRC: `--export-audio-ssrc` on the CLI, `?ssrc=` on REST, `ssrc` on the MCP
+tool. See [Listen to one stream of a call](@/docs/call-quality.md#listen-to-one-stream-of-a-call).
+
 ### Export a WAV from the TUI
 
 The TUI saves either one RTP stream or a whole call. Which one depends on

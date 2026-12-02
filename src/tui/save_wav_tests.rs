@@ -311,11 +311,13 @@ fn assert_only(wav: &[u8], l: &Leg, what: &str) -> Result<(), TestError> {
     Ok(())
 }
 
-/// The WAV that decoding `key`'s stream alone produces.
+/// The WAV that decoding `key`'s stream alone produces, its note judged
+/// against the fixture call's streams, as a one-stream save judges it.
 fn alone(app: &App, key: &StreamKey) -> Result<Vec<u8>, TestError> {
     let store = app.stream_store.read();
     let s = store.get(key).ok_or("stream in store")?;
-    Ok(crate::rtp::audio_export::decode_dialog_audio(&[s])
+    let call: Vec<_> = store.streams_for(CALL).collect();
+    Ok(crate::rtp::audio_export::decode_selected_audio(&[s], &call)
         .map_err(|e| format!("decode alone: {e:?}"))?
         .wav)
 }
@@ -595,6 +597,36 @@ fn status_names_the_saved_stream() -> Result<(), TestError> {
     assert!(
         !msg.contains("stereo"),
         "one stream is not a stereo export; got: {msg}"
+    );
+    Ok(())
+}
+
+/// One stream of a call whose other direction was captured: the status
+/// line and the file's note do not say the capture saw one direction only.
+#[test]
+fn one_stream_of_a_two_way_call_is_not_called_one_way() -> Result<(), TestError> {
+    let (a, b) = (leg(1, 0x11), back(1, 0x99));
+    let mut app = call_app(&[a, b])?;
+    select_in_list(&mut app, &key_of(&b))?;
+    let (msg, _) = save_file(&app)?;
+    assert!(
+        !msg.contains("ONE direction"),
+        "leg A goes the other way; got: {msg}"
+    );
+    Ok(())
+}
+
+/// One stream of a call that has no stream going back is still called
+/// one-way.
+#[test]
+fn one_stream_of_a_one_way_call_is_still_called_one_way() -> Result<(), TestError> {
+    let a = leg(1, 0x11);
+    let mut app = call_app(&[a])?;
+    select_in_list(&mut app, &key_of(&a))?;
+    let (msg, _) = save_file(&app)?;
+    assert!(
+        msg.contains("ONE direction"),
+        "nothing goes back to party 1; got: {msg}"
     );
     Ok(())
 }
