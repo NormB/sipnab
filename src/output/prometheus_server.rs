@@ -235,19 +235,35 @@ pub fn start_metrics_server(
                                 &stream_store,
                                 basic_auth.as_deref(),
                                 capture_meter.as_ref(),
-                            );
+                            )
+                        };
+                        // A request body is never read: the connection ends
+                        // with a FIN after it is read and dropped, not with
+                        // the reset unread bytes cause.
+                        let linger = |sock: &mut std::net::TcpStream, after| {
+                            if after == crate::early_answer::AfterAnswer::CloseAndDrain {
+                                let _ = crate::early_answer::linger_close(
+                                    sock,
+                                    crate::early_answer::DRAIN_MAX_BYTES,
+                                    crate::early_answer::DRAIN_MAX_TIME,
+                                );
+                            }
                         };
                         match tls {
-                            None => serve(&mut stream),
+                            None => {
+                                let after = serve(&mut stream);
+                                linger(&mut stream, after);
+                            }
                             Some(config) => {
                                 let Ok(conn) = rustls::ServerConnection::new(config) else {
                                     return;
                                 };
                                 // The handshake runs inside the first read.
                                 let mut tls = rustls::StreamOwned::new(conn, stream);
-                                serve(&mut tls);
+                                let after = serve(&mut tls);
                                 tls.conn.send_close_notify();
                                 let _ = tls.flush();
+                                linger(&mut tls.sock, after);
                             }
                         }
                     });
@@ -337,6 +353,13 @@ fn write_simple(stream: &mut dyn Write, status_line: &str, body: &str) {
 /// * `basic_auth` — Expected `user:pass`, or `None` for no auth.
 /// * `capture_meter` — Optional capture-queue meter.
 ///
+/// # Returns
+///
+/// What follows the answer, by [`crate::early_answer::after_answer`]: the
+/// endpoint never reads a request body, so a request that declared one
+/// leaves it unread, and the caller ends the connection with
+/// [`crate::early_answer::linger_close`] rather than a reset.
+///
 /// # Side effects
 ///
 /// Reads the request from the connection, takes store read locks while collecting metrics, and
@@ -348,22 +371,66 @@ fn handle_metrics_connection(
     stream_store: &Arc<RwLock<StreamStore>>,
     basic_auth: Option<&str>,
     capture_meter: Option<&crate::capture::channel::CaptureMeter>,
-) {
-    // Read the HTTP request (just enough to get the path and headers).
+) -> crate::early_answer::AfterAnswer {
+    let request = read_request_head(stream);
+    let after = request.after_answer();
+    answer_metrics_request(
+        stream,
+        &request,
+        dialog_store,
+        stream_store,
+        basic_auth,
+        capture_meter,
+    );
+    after
+}
+
+/// What the metrics endpoint reads of a request: its head only.
+#[derive(Debug, Default)]
+struct RequestHead {
+    /// The request line was read; when it was not, nothing is answered.
+    line_read: bool,
+    /// The request target, empty when the line names none.
+    path: String,
+    /// The `Authorization` value, when present.
+    authorization: Option<String>,
+    /// The `Content-Length`, when it is one number.
+    content_length: Option<u64>,
+    /// A `Transfer-Encoding` was sent: a body of unknown length follows.
+    transfer_encoding: bool,
+    /// `Expect: 100-continue` was sent.
+    expects_continue: bool,
+}
+
+impl RequestHead {
+    /// What follows the answer to this request: its body is never read, so
+    /// any body it declared is left unread.
+    fn after_answer(&self) -> crate::early_answer::AfterAnswer {
+        let body_left = self.transfer_encoding || self.content_length.is_some_and(|n| n > 0);
+        crate::early_answer::after_answer(
+            body_left,
+            self.expects_continue,
+            self.content_length,
+            crate::early_answer::DRAIN_MAX_BYTES,
+        )
+    }
+}
+
+/// Read the request line and header lines from `stream`, up to the blank
+/// line. A read that fails ends the head where it stopped.
+fn read_request_head(stream: &mut dyn ReadWrite) -> RequestHead {
+    let mut head = RequestHead::default();
     let mut reader = BufReader::new(&mut *stream);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).is_err() {
-        return;
+        return head;
     }
-
-    let path = request_line
+    head.line_read = true;
+    head.path = request_line
         .split_whitespace()
         .nth(1)
         .unwrap_or("")
         .to_string();
-
-    // Read headers (looking for Authorization).
-    let mut auth_header = None;
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line) {
@@ -374,17 +441,42 @@ fn handle_metrics_connection(
                     break; // End of headers
                 }
                 if let Some(value) = strip_authorization(trimmed) {
-                    auth_header = Some(value.to_string());
+                    head.authorization = Some(value.to_string());
+                } else if let Some((name, value)) = trimmed.split_once(':') {
+                    let name = name.trim();
+                    if name.eq_ignore_ascii_case("content-length") {
+                        head.content_length = crate::early_answer::content_length(value.as_bytes());
+                    } else if name.eq_ignore_ascii_case("transfer-encoding") {
+                        head.transfer_encoding = true;
+                    } else if name.eq_ignore_ascii_case("expect") {
+                        head.expects_continue = crate::early_answer::is_continue(value.as_bytes());
+                    }
                 }
             }
         }
     }
+    head
+}
+
+/// Write the answer to `request`: 401 without the credentials, the metrics
+/// on `/metrics`, else 404.
+fn answer_metrics_request(
+    stream: &mut dyn ReadWrite,
+    request: &RequestHead,
+    dialog_store: &Arc<RwLock<DialogStore>>,
+    stream_store: &Arc<RwLock<StreamStore>>,
+    basic_auth: Option<&str>,
+    capture_meter: Option<&crate::capture::channel::CaptureMeter>,
+) {
+    let path = &request.path;
+    let auth_header = request.authorization.as_deref();
+    if !request.line_read {
+        return;
+    }
 
     // Check Basic auth if configured.
     if let Some(expected_creds) = basic_auth {
-        let authenticated = auth_header
-            .as_deref()
-            .is_some_and(|auth| check_basic_auth(auth, expected_creds));
+        let authenticated = auth_header.is_some_and(|auth| check_basic_auth(auth, expected_creds));
         if !authenticated {
             let body = "401 Unauthorized\n";
             let response = format!(

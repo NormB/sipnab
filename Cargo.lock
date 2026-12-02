@@ -4368,6 +4368,7 @@ dependencies = [
  "getrandom 0.4.3",
  "glob",
  "hmac",
+ "http-body",
  "http-body-util",
  "hyper",
  "hyper-util",

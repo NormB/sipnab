@@ -130,6 +130,7 @@ LISTING = "ls-" + "files"
 # line the census does not need.
 EXEMPT: dict[str, str] = {
     "tests/fleet_member_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
+    "tests/http_early_answer_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
     "tests/tui_e2e_test.rs": "its one read_dir, in tests/support/tmux_pane.rs, lists /proc/<pid>/task",
     "tests/tui_terminal_loss_test.rs": "its one read_dir, in tests/support/tmux_pane.rs, lists /proc/<pid>/task",
 }
