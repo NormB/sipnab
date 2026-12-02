@@ -10,14 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
-**Held:** the open-PR merge train lands first; 0.5.281 follows at once.
-
 ### Added
 
-- **The TUI's CSV save can write the call list's visible columns.**
-  - Effect: With `csv_columns = "call-list"` under `[display]`, the file holds `call_id`, then the shown columns in the call list's order.
-  - Limit: Without the key, the file keeps the fixed column set.
-  - Docs: [Save the call list's columns as CSV](docs/tui-walkthrough.md#save-the-call-lists-columns-as-csv)
 - **The CLI, REST and MCP audio exports can write one stream of a call.**
   - Effect: `--export-audio-ssrc`, REST's `?ssrc=` and the MCP `export_audio` tool's `ssrc` write that stream alone, mono.
   - Effect: `--export-audio-src`, `--export-audio-dst` and `--export-audio-session` pick among streams sharing an SSRC.
@@ -32,6 +26,24 @@ entry that carries them.
   - Effect: The Save dialog's `Streams:` line and the status line say which streams the file holds.
   - Do: To save every stream, save from the call list with no call highlighted.
   - Docs: [Save stream quality numbers from the TUI](docs/examples.md#save-stream-quality-numbers-from-the-tui)
+
+### Fixed
+
+- **The TUI action trail records a stream save that found no stream as failed.**
+  - Was: A WAV save from Stream Detail whose stream had left memory said `Stream not found` and the trail recorded `ok`.
+  - Effect: The trail records `failed` for it, for WAV and RTP JSON saves.
+- **A one-stream WAV save no longer calls a two-way call one-way.**
+  - Was: Saving one stream from the TUI marked the file PARTIAL, saying only one direction reached the capture.
+  - Effect: The note appears only when no stream of the call goes the other way.
+
+## [0.5.281] - 2026-12-02
+
+### Added
+
+- **The TUI's CSV save can write the call list's visible columns.**
+  - Effect: With `csv_columns = "call-list"` under `[display]`, the file holds `call_id`, then the shown columns in the call list's order.
+  - Limit: Without the key, the file keeps the fixed column set.
+  - Docs: [Save the call list's columns as CSV](docs/tui-walkthrough.md#save-the-call-lists-columns-as-csv)
 
 ### Fixed
 
@@ -59,12 +71,6 @@ entry that carries them.
   - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
   - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
   - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
-- **The TUI action trail records a stream save that found no stream as failed.**
-  - Was: A WAV save from Stream Detail whose stream had left memory said `Stream not found` and the trail recorded `ok`.
-  - Effect: The trail records `failed` for it, for WAV and RTP JSON saves.
-- **A one-stream WAV save no longer calls a two-way call one-way.**
-  - Was: Saving one stream from the TUI marked the file PARTIAL, saying only one direction reached the capture.
-  - Effect: The note appears only when no stream of the call goes the other way.
 
 ## [0.5.280] - 2026-12-01
 
