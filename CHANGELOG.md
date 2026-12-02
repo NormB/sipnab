@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** the 2026-12-02 merge train lands first, in the coordinator's order (the CLI-order PR, #982, the gh-retry PR, #983); the release follows at once.
+
 Not released. The commit message check runs a small development tool instead of building sipnab; no user of the released artifacts can see it.
 
 ### Added
