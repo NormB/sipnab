@@ -27,12 +27,13 @@
 #    HEX it is used and nothing is fetched. If it does not, it is deleted with
 #    a warning and treated as a miss: a cache entry is data another run wrote,
 #    and it is trusted no more than a download.
-# 2. On a miss, URL is fetched into a temporary file beside FILE. HTTP 408,
-#    429 and 5xx, timeouts, refused or reset connections and transfers cut
-#    short are retried after a delay that starts at --first-delay and doubles
-#    up to --max-delay. A retry is made only while the time spent so far plus
-#    the next delay stays within --budget. Each attempt is bounded by
-#    --attempt-timeout, so the worst case is about budget + attempt-timeout.
+# 2. On a miss, URL is fetched into a temporary file beside FILE. Every HTTP
+#    status except 404 and 410 (see is_permanent_status), timeouts, refused
+#    or reset connections and transfers cut short are retried after a delay
+#    that starts at --first-delay and doubles up to --max-delay. A retry is
+#    made only while the time spent so far plus the next delay stays within
+#    --budget. Each attempt is bounded by --attempt-timeout, so the worst case
+#    is about budget + attempt-timeout. Each attempt's line names its status.
 # 3. The downloaded bytes are hashed. A match is moved to FILE; anything else
 #    is deleted, and FILE is never left holding unverified bytes.
 #
@@ -41,8 +42,8 @@
 #   1  every attempt failed transiently: a re-run may pass
 #   2  the arguments are wrong
 #   3  the bytes served do not match HEX: do not re-run, check the pin
-#   4  a permanent refusal (HTTP 4xx other than 408 and 429, a missing file,
-#      an unsupported URL): fix the URL or the pin
+#   4  a permanent refusal (HTTP 404 or 410, a missing file, an unsupported
+#      URL): fix the URL or the pin
 #
 # Times are seconds with up to three decimals. The defaults allow 8 attempts,
 # 5, 10, 20, 40, 60, 60 and 60 s apart (255 s of waiting, inside 300 s).
@@ -119,6 +120,28 @@ fetch_once() {
     --proto '=https,http,file' --proto-redir '=https,http' \
     --connect-timeout "$connect_timeout" --max-time "$attempt_timeout" \
     --write-out '%{http_code}' --output "$tmp" -- "$url"
+}
+
+# The one rule for an HTTP status that ends the fetch: the file is not there
+# (404, 410). Every other status is retried inside the budget: 5xx, 408, 429,
+# 401, 403 (GitHub's rate limits answer 403 or 429) and statuses no standard
+# defines. On 2026-11-30 release-assets.githubusercontent.com answered
+# "HTTP 618" to three downloads that worked minutes later
+# (FETCH-PINNED-UNKNOWN-STATUS-NO-RETRY).
+is_permanent_status() {
+  case $1 in
+    404 | 410) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# How an attempt's log line names its status: "HTTP 618", or "no HTTP status"
+# when curl got no answer (000) or fetched a file:// URL.
+status_text() {
+  case $1 in
+    '' | 000) echo "no HTTP status" ;;
+    *) echo "HTTP $1" ;;
+  esac
 }
 
 sha256_of() {
@@ -207,27 +230,25 @@ while :; do
   attempt=$((attempt + 1))
   rc=0
   code=$(fetch_once 2>"$err") || rc=$?
+  status=$(status_text "$code")
   if [ "$rc" = 0 ]; then
     break
   fi
   msg=$(tr '\n' ' ' <"$err" | sed 's/ *$//')
   case $rc in
     22)
-      last="HTTP $code"
-      case $code in
-        408 | 429 | 5??) ;;
-        *)
-          echo "::error::fetch-pinned: $url answered $last on attempt $attempt. A permanent refusal, not an outage: check the URL and the pinned version." >&2
-          exit 4
-          ;;
-      esac
+      last=$status
+      if is_permanent_status "$code"; then
+        echo "::error::fetch-pinned: $url answered $last on attempt $attempt: the file is not there. A permanent refusal, not an outage: check the URL and the pinned version." >&2
+        exit 4
+      fi
       ;;
     1 | 3 | 37)
-      echo "::error::fetch-pinned: $url cannot be fetched (curl exit $rc: $msg). A permanent failure, not an outage: check the URL." >&2
+      echo "::error::fetch-pinned: $url cannot be fetched (curl exit $rc, $status: $msg). A permanent failure, not an outage: check the URL." >&2
       exit 4
       ;;
-    28) last="curl exit 28, timed out: $msg" ;;
-    *) last="curl exit $rc: $msg" ;;
+    28) last="curl exit 28, timed out, $status: $msg" ;;
+    *) last="curl exit $rc, $status: $msg" ;;
   esac
   elapsed=$(($(now_ms) - start))
   if [ "$next" -ge ${#delays[@]} ] || [ $((elapsed + delays[next])) -gt "$budget_ms" ]; then
@@ -251,4 +272,4 @@ if [ "$actual" != "$sha" ]; then
 fi
 chmod 0644 "$tmp"
 mv -f -- "$tmp" "$dest"
-echo "fetch-pinned: downloaded $url on attempt $attempt to $dest; sha256 verified"
+echo "fetch-pinned: downloaded $url on attempt $attempt ($status) to $dest; sha256 verified"

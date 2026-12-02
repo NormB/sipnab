@@ -455,12 +455,13 @@ def test_failure_404_is_permanent_after_one_attempt(server, tmp_path):
     assert url in r.stderr
 
 
-def test_failure_403_is_permanent_after_one_attempt(server, tmp_path):
-    url = server.plan("/a.tgz", {"status": 403, "body": b"Forbidden"})
+def test_failure_410_is_permanent_after_one_attempt(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 410, "body": b"Gone"})
     r = fetch(url, tmp_path / "a.tgz")
     assert r.returncode == 4, r.stderr
     assert server.hits("/a.tgz") == 1
-    assert "HTTP 403" in r.stderr
+    assert "HTTP 410" in r.stderr
+    assert url in r.stderr
 
 
 def test_failure_a_wrong_hash_exits_3_and_is_not_retried(server, tmp_path):
@@ -885,4 +886,280 @@ def test_edge_whole_second_clocks_still_bound_the_attempts(server, tmp_path, clo
     )
     assert r.returncode == 1, r.stderr
     assert server.hits("/a.tgz") == 4
+
+
+# ---------------------------------------------------------------------------
+# FETCH-PINNED-UNKNOWN-STATUS-NO-RETRY: only 404 and 410 are permanent
+# ---------------------------------------------------------------------------
+#
+# On 2026-11-30 release-assets.githubusercontent.com answered "HTTP 618", a
+# status no standard defines, to three downloads that each worked minutes
+# later: vcon-server's coverage job (cargo-llvm-cov v0.9.1) and sipnab's
+# 0.5.278 release job (cargo-cyclonedx 0.5.9). The script treated every
+# status other than 408, 429 and 5xx as permanent and exited 4 on the first
+# attempt. Now a status is permanent only when it says the file is not there
+# (404, 410); a checksum mismatch after a download stays permanent (exit 3).
+# 401 and 403 are retried: GitHub documents 403 as one of its two rate-limit
+# answers ("you will receive a 403 or 429 response", docs.github.com, REST
+# API rate limits, "Exceeding the rate limit"), and the asset host's signed
+# redirect URLs are fetched fresh on every attempt.
+
+
+def test_success_after_a_618_from_the_asset_host(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 618, "body": b"?"}, {"status": 200})
+    dest = tmp_path / "a.tgz"
+    r = fetch(url, dest)
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/a.tgz") == 2, r.stderr
+    assert dest.read_bytes() == PAYLOAD
+
+
+def test_success_after_a_618_behind_the_release_redirect(server, tmp_path):
+    # The 2026-11-30 shape: github.com answers 302, the asset host 618.
+    target = server.plan("/asset", {"status": 618, "body": b"?"}, {"status": 200})
+    url = server.plan("/release", {"status": 302, "body": b"", "location": target})
+    dest = tmp_path / "a.tgz"
+    r = fetch(url, dest)
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/release") == 2, r.stderr
+    assert server.hits("/asset") == 2, r.stderr
+    assert dest.read_bytes() == PAYLOAD
+
+
+def test_success_after_three_618s_in_a_row(server, tmp_path):
+    url = server.plan("/a.tgz", *[{"status": 618, "body": b"?"}] * 3, {"status": 200})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/a.tgz") == 4, r.stderr
+
+
+def test_success_after_a_403(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 403, "body": b"rate limited"}, {"status": 200})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/a.tgz") == 2, r.stderr
+
+
+def test_success_after_a_401(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 401, "body": b"x"}, {"status": 200})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/a.tgz") == 2, r.stderr
+
+
+def test_success_after_a_400(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 400, "body": b"x"}, {"status": 200})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/a.tgz") == 2, r.stderr
+
+
+def test_success_after_a_499_and_a_599(server, tmp_path):
+    url = server.plan(
+        "/a.tgz", {"status": 499, "body": b"x"}, {"status": 599, "body": b"x"}, {"status": 200}
+    )
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/a.tgz") == 3, r.stderr
+
+
+def test_success_after_a_999(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 999, "body": b"x"}, {"status": 200})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/a.tgz") == 2, r.stderr
+
+
+def test_success_after_a_mix_of_618_403_and_504(server, tmp_path):
+    url = server.plan(
+        "/a.tgz",
+        {"status": 618, "body": b"x"},
+        {"status": 403, "body": b"x"},
+        {"status": 504, "body": b"x"},
+        {"status": 200},
+    )
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert server.hits("/a.tgz") == 4, r.stderr
+
+
+def test_success_each_failed_attempt_names_its_status(server, tmp_path):
+    url = server.plan(
+        "/a.tgz", {"status": 618, "body": b"x"}, {"status": 403, "body": b"x"}, {"status": 200}
+    )
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    warnings = [line for line in r.stderr.splitlines() if line.startswith("::warning::")]
+    assert len(warnings) == 2, r.stderr
+    assert "attempt 1" in warnings[0] and "HTTP 618" in warnings[0], warnings
+    assert "attempt 2" in warnings[1] and "HTTP 403" in warnings[1], warnings
+
+
+def test_success_the_success_line_names_the_status(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 618, "body": b"x"}, {"status": 200})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert "on attempt 2 (HTTP 200)" in r.stdout, r.stdout
+
+
+def test_success_a_203_answer_with_the_pinned_bytes_is_a_download(server, tmp_path):
+    # A 2xx other than 200 carrying the pinned bytes is a download.
+    url = server.plan("/a.tgz", {"status": 203})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert "(HTTP 203)" in r.stdout, r.stdout
+
+
+def test_failure_618_for_the_whole_budget_exits_1_not_4(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 618, "body": b"?"})
+    r = run(
+        "--url", url, "--sha256", SHA, "--dest", str(tmp_path / "a.tgz"),
+        "--first-delay", "0.01", "--max-delay", "0.02", "--budget", "0.1",
+    )
+    assert r.returncode == 1, r.stderr
+    assert server.hits("/a.tgz") >= 2, r.stderr
+    assert "HTTP 618" in r.stderr
+    assert "A transient outage" in r.stderr
+    assert not (tmp_path / "a.tgz").exists()
+
+
+def test_failure_403_for_the_whole_budget_exits_1(server, tmp_path, clock):
+    url = server.plan("/a.tgz", {"status": 403, "body": b"x"})
+    r = run(
+        "--url", url, "--sha256", SHA, "--dest", str(tmp_path / "a.tgz"),
+        "--first-delay", "0.05", "--max-delay", "10", "--budget", "0.5",
+        env=clock.env(),
+    )
+    assert r.returncode == 1, r.stderr
+    assert server.hits("/a.tgz") == 4, r.stderr
+    assert "HTTP 403" in r.stderr
+
+
+def test_failure_404_after_618s_exits_4_on_the_404(server, tmp_path):
+    url = server.plan(
+        "/a.tgz", {"status": 618, "body": b"x"}, {"status": 618, "body": b"x"}, {"status": 404}
+    )
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 4, r.stderr
+    assert server.hits("/a.tgz") == 3, r.stderr
+    assert "HTTP 404 on attempt 3" in r.stderr
+
+
+def test_failure_410_after_a_618_exits_4(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 618, "body": b"x"}, {"status": 410})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 4, r.stderr
+    assert server.hits("/a.tgz") == 2, r.stderr
+
+
+def test_failure_404_behind_the_release_redirect_is_permanent(server, tmp_path):
+    target = server.plan("/asset", {"status": 404, "body": b"Not Found"})
+    url = server.plan("/release", {"status": 302, "body": b"", "location": target})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 4, r.stderr
+    assert server.hits("/release") == 1, r.stderr
+    assert "HTTP 404" in r.stderr
+
+
+def test_failure_wrong_bytes_after_a_618_exit_3_and_are_not_retried(server, tmp_path):
+    url = server.plan(
+        "/a.tgz", {"status": 618, "body": b"x"}, {"status": 200, "body": b"substituted bytes"}
+    )
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 3, r.stderr
+    assert server.hits("/a.tgz") == 2, r.stderr
+    assert not (tmp_path / "a.tgz").exists()
+
+
+def test_failure_a_404_names_no_retry(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 404})
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 4, r.stderr
+    assert "retrying" not in r.stderr, r.stderr
+
+
+def test_failure_618s_leave_no_temporary_file(server, tmp_path, clock):
+    url = server.plan("/a.tgz", {"status": 618, "body": b"x"})
+    r = run(
+        "--url", url, "--sha256", SHA, "--dest", str(tmp_path / "out" / "a.tgz"),
+        "--first-delay", "0.05", "--budget", "0.2",
+        env=clock.env(),
+    )
+    assert r.returncode == 1, r.stderr
+    assert server.hits("/a.tgz") == 3, r.stderr
+    assert leftovers(tmp_path / "out", "a.tgz") == []
+
+
+def test_edge_a_618_takes_the_same_delays_as_a_504(server, tmp_path, clock):
+    url = server.plan("/a.tgz", {"status": 618, "body": b"x"})
+    r = run(
+        "--url", url, "--sha256", SHA, "--dest", str(tmp_path / "a.tgz"),
+        "--first-delay", "0.05", "--max-delay", "10", "--budget", "0.5",
+        env=clock.env(),
+    )
+    assert r.returncode == 1, r.stderr
+    assert clock.sleeps() == ["0.05", "0.1", "0.2"]
+
+
+def test_edge_403_and_429_are_retried_alike(server, tmp_path, clock):
+    counts = {}
+    for status in (403, 429):
+        path = f"/{status}.tgz"
+        url = server.plan(path, {"status": status, "body": b"x"})
+        r = run(
+            "--url", url, "--sha256", SHA, "--dest", str(tmp_path / f"{status}.tgz"),
+            "--first-delay", "0.05", "--max-delay", "10", "--budget", "0.5",
+            env=clock.env(),
+        )
+        assert r.returncode == 1, r.stderr
+        counts[status] = server.hits(path)
+        clock.file.write_text(f"{VCLOCK_START_MS}\n")
+    assert counts == {403: 4, 429: 4}, counts
+
+
+def test_edge_every_4xx_but_404_and_410_is_retried(server, tmp_path):
+    for status in (400, 401, 402, 403, 405, 406, 409, 411, 418, 451):
+        path = f"/{status}.tgz"
+        url = server.plan(path, {"status": status, "body": b"x"}, {"status": 200})
+        r = fetch(url, tmp_path / f"{status}.tgz")
+        assert r.returncode == 0, (status, r.stderr)
+        assert server.hits(path) == 2, (status, r.stderr)
+
+
+def test_edge_404_and_410_are_the_only_permanent_statuses(server, tmp_path):
+    for status in (404, 410):
+        path = f"/{status}.tgz"
+        url = server.plan(path, {"status": status, "body": b"x"}, {"status": 200})
+        r = fetch(url, tmp_path / f"{status}.tgz")
+        assert r.returncode == 4, (status, r.stderr)
+        assert server.hits(path) == 1, (status, r.stderr)
+
+
+def test_edge_a_timed_out_attempt_says_it_had_no_http_status(server, tmp_path):
+    url = server.plan("/a.tgz", {"status": 200, "stall": 3}, {"status": 200})
+    r = run(
+        "--url", url, "--sha256", SHA, "--dest", str(tmp_path / "a.tgz"),
+        "--first-delay", "0.01", "--budget", "20", "--attempt-timeout", "1",
+    )
+    assert r.returncode == 0, r.stderr
+    assert "no HTTP status" in r.stderr, r.stderr
+
+
+def test_edge_a_transfer_cut_short_names_the_status_it_began_with(server, tmp_path):
+    url = server.plan(
+        "/a.tgz", {"status": 200, "body": PAYLOAD[:100], "truncate": True}, {"status": 200}
+    )
+    r = fetch(url, tmp_path / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    warnings = [line for line in r.stderr.splitlines() if line.startswith("::warning::")]
+    assert len(warnings) == 1 and "HTTP 200" in warnings[0], r.stderr
+
+
+def test_edge_a_file_url_success_says_it_had_no_http_status(tmp_path):
+    src = tmp_path / "src" / "a.tgz"
+    src.parent.mkdir()
+    src.write_bytes(PAYLOAD)
+    r = fetch(src.as_uri(), tmp_path / "out" / "a.tgz")
+    assert r.returncode == 0, r.stderr
+    assert "(no HTTP status)" in r.stdout, r.stdout
 
