@@ -338,6 +338,19 @@ setting, not a finding that the call was silent.
 |---|---|---|---|
 | `call_id` | string | A Call-ID whose streams carry audio sipnab can decode. The capture need not hold the dialog: a media-relay host exports the streams the relay named. | Required — the call fails. |
 | `filename` | string | A bare filename inside `--mcp-file-root`, under the same rule `export_capture` applies. sipnab writes a WAV whatever extension you give it. | Required — the call fails. |
+| `ssrc` | string | The SSRC of one stream of the call, hex, with or without `0x`, as `rtp_stats` gives it. The file then holds that stream alone, mono. | The whole call. |
+| `src` | string | With `ssrc`: the sender's socket, `IP:port` (`[IPv6]:port`). Picks among streams sharing the SSRC. | Any sender. |
+| `dst` | string | With `ssrc`: the receiver's socket, `IP:port`. | Any receiver. |
+| `session` | integer | With `ssrc`: the stream's session; 0 is the first stream on an SSRC and socket pair. | Any session. |
+
+An `ssrc` no stream of the call has fails with `invalid_params` and
+`data.reason: "not_found"` and `data.param: "ssrc"`. The message lists the
+call's streams. An `ssrc` that more than one stream matches fails with
+`data.reason: "invalid_value"` and lists them: add `src`, `dst` or
+`session`. `src`, `dst` or `session` without `ssrc` fails on `ssrc`.
+`--export-audio-ssrc` on the command line and `?ssrc=` on REST pick the
+stream by the same rule
+([Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call)).
 
 Returns `path`, `summary`, `dialog_seen` and `schema_version`, plus
 `dialog_absent` when `dialog_seen` is `false` (see [`rtp_stats`](mcp-tools-core.md#rtp_stats)):

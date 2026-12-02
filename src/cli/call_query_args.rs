@@ -112,6 +112,53 @@ pub struct CallQueryArgs {
         requires = "export_audio"
     )]
     pub export_audio_out: Option<std::path::PathBuf>,
+
+    /// Write only the RTP stream with this SSRC, in mono, instead of the
+    /// whole call.
+    ///
+    /// Hex, with or without `0x`. When more than one stream of the call has
+    /// the SSRC, the run exits with status 1 and lists them; narrow it with
+    /// `--export-audio-src`, `--export-audio-dst` or
+    /// `--export-audio-session`. The default file name ends in `_0x` and
+    /// the SSRC.
+    #[arg(
+        help_heading = "Queries",
+        long,
+        value_name = "SSRC",
+        requires = "export_audio"
+    )]
+    pub export_audio_ssrc: Option<String>,
+
+    /// With `--export-audio-ssrc`: only the stream sent from this socket,
+    /// as `IP:port` (`[IPv6]:port` for IPv6).
+    #[arg(
+        help_heading = "Queries",
+        long,
+        value_name = "IP:PORT",
+        requires = "export_audio"
+    )]
+    pub export_audio_src: Option<String>,
+
+    /// With `--export-audio-ssrc`: only the stream sent to this socket, as
+    /// `IP:port` (`[IPv6]:port` for IPv6).
+    #[arg(
+        help_heading = "Queries",
+        long,
+        value_name = "IP:PORT",
+        requires = "export_audio"
+    )]
+    pub export_audio_dst: Option<String>,
+
+    /// With `--export-audio-ssrc`: only the stream of this session, the
+    /// `session` field of the stream's JSON. 0 is the first stream on an
+    /// SSRC and socket pair; a later call that reuses both counts up.
+    #[arg(
+        help_heading = "Queries",
+        long,
+        value_name = "N",
+        requires = "export_audio"
+    )]
+    pub export_audio_session: Option<u32>,
 }
 
 /// Parse `--endpoint-ip` by the rule REST and MCP apply to `ip`.

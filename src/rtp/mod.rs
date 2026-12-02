@@ -48,6 +48,7 @@ pub mod rtcp;
 #[cfg(feature = "tls")]
 pub mod srtp;
 pub mod stream;
+pub mod stream_select;
 pub mod stream_store;
 pub mod timeline;
 pub mod wav;

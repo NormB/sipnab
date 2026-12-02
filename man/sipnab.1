@@ -1348,6 +1348,18 @@ Write one call's decoded RTP audio to a WAV file: mono for one stream, stereo fo
 \fB\-\-export\-audio\-out\fR \fIFILE\fR
 The file \fB\-\-export\-audio\fR writes. It must not exist.
 .TP
+\fB\-\-export\-audio\-ssrc\fR \fISSRC\fR
+Write only the RTP stream with this SSRC, in mono, instead of the whole call.
+.TP
+\fB\-\-export\-audio\-src\fR \fIIP:PORT\fR
+With \fB\-\-export\-audio\-ssrc\fR: only the stream sent from this socket, as \fBIP:port\fR (\fB[IPv6]:port\fR for IPv6).
+.TP
+\fB\-\-export\-audio\-dst\fR \fIIP:PORT\fR
+With \fB\-\-export\-audio\-ssrc\fR: only the stream sent to this socket, as \fBIP:port\fR (\fB[IPv6]:port\fR for IPv6).
+.TP
+\fB\-\-export\-audio\-session\fR \fIN\fR
+With \fB\-\-export\-audio\-ssrc\fR: only the stream of this session, the \fBsession\fR field of the stream's JSON. 0 is the first stream on an SSRC and socket pair; a later call that reuses both counts up.
+.TP
 \fB\-\-vcon\-validate\fR \fIFILE\fR
 Check a vCon container file against sipnab's vendored schema (draft\-ietf\-vcon\-vcon\-core\-04), and print the verdict and every finding.
 .TP

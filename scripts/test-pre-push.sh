@@ -42,13 +42,10 @@ HOOK="$REPO_ROOT/.githooks/pre-push"
 . "$REPO_ROOT/scripts/lib-git-sandbox.sh"
 clear_git_env
 
-# The hook's message gate (scripts/commit-message-check.sh) builds
-# private_identity_test to read each pushed message. Its rule uses nothing
-# from the crate, and CI's "Git hook scenarios" runner has no system
-# libraries to link the `full` feature set, so a scenario's push failed
-# closed at that gate instead of reaching the gate it was about. The
-# scenarios build it with no features, as .github/workflows/pr-text.yml does.
-export SIPNAB_MESSAGE_FEATURES=none
+# The hook's message gate (scripts/commit-message-check.sh) reads each pushed
+# message with crates/sipnab-message-check, which needs only `regex`, so a
+# scenario's push reaches the gate it is about on a runner without the system
+# libraries the `full` feature set links.
 
 PASS=0
 FAIL=0

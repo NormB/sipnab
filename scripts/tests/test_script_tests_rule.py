@@ -26,7 +26,7 @@ import time
 
 import pytest
 from conftest import load
-from test_gate_cache_hooks import git, pre_commit_sandbox
+from test_gate_cache_hooks import HOLD_DEADLINE, git, pre_commit_sandbox
 from test_precheck_hook import PRECHECK, add_source_gate
 
 gc = load("gate-cache")
@@ -280,10 +280,22 @@ def test_failure_a_precheck_that_fails_early_ends_the_script_tests(pre):
     ))
     stage(pre, "scripts/x.py", "x = 1\n")
     pre.switch("fail-clippy")
-    (pre.harness / "sleep-clippy").write_text("5")
-    rc, out = pre.run(**PRECHECK)
+    # clippy is held until the script test has started, then fails
+    # (GATE-CACHE-TESTS-FIXED-STUB-SLEEP: a fixed `sleep-clippy` of 5 s stood
+    # in for "the script tests have started", and a loaded host started them later).
+    pre.hold("clippy")
+    (pre.harness / "cargo-invocations").write_text("")
+    proc = pre.start(**PRECHECK)
+    try:
+        pre.wait_held("clippy", procs=[proc])
+        end = time.monotonic() + HOLD_DEADLINE
+        while not pidfile.exists() and proc.poll() is None and time.monotonic() < end:
+            time.sleep(0.05)
+        assert pidfile.exists(), "the script test did not start while clippy was held"
+    finally:
+        pre.release("clippy")
+    rc, out = pre.finish(proc)
     assert rc == 1, out
-    assert pidfile.exists(), "the script tests had started before clippy failed"
     pid = int(pidfile.read_text())
     try:
         assert gone(pid, time.monotonic() + 20), f"script test {pid} outlived the pre-check"

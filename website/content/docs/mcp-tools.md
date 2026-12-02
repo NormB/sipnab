@@ -138,13 +138,13 @@ resource.
 | signaling | 22 | 24,046 | 80,515 |
 | captures | 11 | 12,723 | 30,259 |
 | security | 6 | 10,046 | 10,046 |
-| media | 4 | 3,480 | 16,122 |
+| media | 4 | 3,853 | 16,495 |
 | relay | 5 | 4,988 | 42,165 |
 | tfps | 7 | 5,717 | 16,267 |
 | server | 6 | 5,976 | 38,359 |
 | vcon | 7 | 10,806 | 34,674 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 80 | 93,644 | 336,168 |
+| full | 80 | 94,017 | 336,541 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
