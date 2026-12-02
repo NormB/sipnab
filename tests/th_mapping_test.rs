@@ -23,6 +23,9 @@ use sipnab::sip::th_mapping::{EventRefusal, ThMapping};
 
 type TestError = Box<dyn std::error::Error>;
 
+include!("support/timeout.rs");
+include!("support/drain.rs");
+
 /// The datagram OpenSIPS 4.0.2 sent for call 1 of the fixture, byte for byte.
 const EVENT: &str = r#"{"jsonrpc":"2.0","method":"E_SIPNAB_TH_MAP","params":{"callee_call_id":"DLGCH_fl0RBn4kMSMPFR0PPjk8NmETCgM-","caller_call_id":"1-th-map@example.com"}}"#;
 
@@ -207,16 +210,39 @@ impl Listener {
     /// `sipnab -N --hep-listen 127.0.0.1:0 --api 127.0.0.1:0` plus `extra`,
     /// once both report the address they bound.
     fn start(extra: &[&str]) -> Result<Self, TestError> {
-        Self::launch(true, extra)
+        Self::launch(true, extra, std::time::Duration::ZERO)
     }
 
     /// The same with no REST API: a run that ends when `--duration` says,
     /// where a server would keep the process up.
     fn start_without_api(extra: &[&str]) -> Result<Self, TestError> {
-        Self::launch(false, extra)
+        Self::launch(false, extra, std::time::Duration::ZERO)
     }
 
-    fn launch(api: bool, extra: &[&str]) -> Result<Self, TestError> {
+    /// [`Self::start_without_api`] with a stderr reader that waits `lag`
+    /// before it forwards each line after the listener's start: the reader
+    /// a loaded host schedules late, which is why the end-of-run line of a run
+    /// that has already exited can still be on its way.
+    fn start_without_api_lagging(
+        extra: &[&str],
+        lag: std::time::Duration,
+    ) -> Result<Self, TestError> {
+        Self::launch(false, extra, lag)
+    }
+
+    /// The run's exit status and every line it wrote to stderr.
+    ///
+    /// The lines come through a reader thread, so the exit does not mean they
+    /// have all arrived: the thread may still hold the last of them. They are
+    /// read until the thread hangs up at end of file ([`drain_closed`]), not
+    /// taken as they stand the moment the run exits.
+    fn finish(mut self) -> Result<(std::process::ExitStatus, Vec<String>), TestError> {
+        let status = self.child.wait()?;
+        let log = drain_closed(&self.log, test_timeout(10));
+        Ok((status, log))
+    }
+
+    fn launch(api: bool, extra: &[&str], lag: std::time::Duration) -> Result<Self, TestError> {
         use std::io::BufRead;
         let api_args: &[&str] = if api { &["--api", "127.0.0.1:0"] } else { &[] };
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_sipnab"))
@@ -241,10 +267,15 @@ impl Listener {
         let stderr = child.stderr.take().ok_or("piped stderr")?;
         let (tx, log) = std::sync::mpsc::channel::<String>();
         std::thread::spawn(move || {
+            let mut started = false;
             for line in std::io::BufReader::new(stderr)
                 .lines()
                 .map_while(Result::ok)
             {
+                if started {
+                    std::thread::sleep(lag);
+                }
+                started |= line.contains("HEP listener started on ");
                 let _ = tx.send(line);
             }
         });
@@ -529,17 +560,37 @@ fn without_an_allowlist_events_are_refused_and_counted() -> Result<(), TestError
 #[test]
 fn a_live_run_ends_with_the_event_counts() -> Result<(), TestError> {
     let (sip, events) = sip_and_events()?;
-    let mut l = Listener::start_without_api(&["--hep-allow", "127.0.0.1/32", "--duration", "4"])?;
+    let l = Listener::start_without_api(&["--hep-allow", "127.0.0.1/32", "--duration", "4"])?;
     l.send(&sip, &events, false)?;
-    let status = l.child.wait()?;
+    assert_event_counts(l)
+}
+
+/// The end-of-run line is read even when the stderr reader forwards it a
+/// second after the run has exited, as a reader the host schedules late
+/// does. Main's CI on macOS (run 46779088276, 2026-12-01) collected the
+/// stderr the moment the run exited and found only the line before it.
+#[test]
+fn the_end_of_run_line_is_read_when_the_reader_lags() -> Result<(), TestError> {
+    let (sip, events) = sip_and_events()?;
+    let l = Listener::start_without_api_lagging(
+        &["--hep-allow", "127.0.0.1/32", "--duration", "4"],
+        std::time::Duration::from_secs(1),
+    )?;
+    l.send(&sip, &events, false)?;
+    assert_event_counts(l)
+}
+
+/// `l`'s run ends cleanly and its end-of-run line counts the three events,
+/// all accepted and none waiting.
+fn assert_event_counts(l: Listener) -> Result<(), TestError> {
+    let (status, log) = l.finish()?;
     assert!(status.success(), "the run ends cleanly: {status}");
-    let log: Vec<String> = l.log.try_iter().collect();
     let line = log
         .iter()
         .find(|line| line.contains("E_SIPNAB_TH_MAP event(s)"))
         .ok_or_else(|| format!("no end-of-run line in:\n{}", log.join("\n")))?;
-    assert!(line.contains("3 accepted"), "{line}");
-    assert!(line.contains("0 waiting"), "{line}");
+    assert!(line.contains("3 accepted"), "the three events: {line}");
+    assert!(line.contains("0 waiting"), "none waiting: {line}");
     Ok(())
 }
 

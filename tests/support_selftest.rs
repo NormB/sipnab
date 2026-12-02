@@ -721,6 +721,159 @@ fn drain_closed_with_a_zero_bound_reads_nothing() {
     drop(tx);
 }
 
+// ── early reads of a child's piped output ────────────────────────────
+
+/// The marker that lets a test read a child's output as it stands: the read
+/// is of a run still going, which [`drain_closed`] would wait out.
+const LIVE_MARK: &str = r"//\s*gate:\s*live\s+because\s+\S";
+
+/// What a file that pipes a child's output names. Written in two parts, as
+/// are the calls below, so this file's own fixtures are not read as its code.
+const PIPED: &str = concat!("Stdio::", "piped()");
+/// A non-blocking take of everything queued.
+const ITER: &str = concat!(".try_", "iter()");
+/// A non-blocking take of one item.
+const RECV: &str = concat!(".try_", "recv()");
+
+/// The 1-based lines of `text` that read a channel without waiting, in a file
+/// that pipes a child's output (it names `Stdio::piped()`): a `.try_iter()`,
+/// or a `while let Ok(..) = ...try_recv()` loop. Each takes only what the
+/// reader thread has forwarded so far, so after the child exits it can miss
+/// the last lines, which the thread still holds. A line is spared when it or
+/// one of the two lines above it carries `// gate: live because <reason>`.
+/// A comment line is not a read and is skipped.
+///
+/// `tests/th_mapping_test.rs` read the end-of-run line that way and failed
+/// on main's macOS CI (run 46779088276, 2026-12-01); `tests/hep_test.rs` did
+/// the same with its SIGHUP summary. The fix is [`drain_closed`].
+fn early_reads(text: &str) -> Result<Vec<usize>, TestError> {
+    if !text.contains(PIPED) {
+        return Ok(Vec::new());
+    }
+    let early = regex::Regex::new(r"\.try_iter\(\)|while\s+let\s+Ok\(.*\.try_recv\(\)")?;
+    let live = regex::Regex::new(LIVE_MARK)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if line.trim_start().starts_with("//") || !early.is_match(line) {
+            continue;
+        }
+        let spared = lines[i.saturating_sub(2)..=i]
+            .iter()
+            .any(|l| live.is_match(l));
+        if !spared {
+            out.push(i + 1);
+        }
+    }
+    Ok(out)
+}
+
+/// A `.try_iter()` after a child's exit, in a file that pipes its output, is
+/// found; so is a `try_recv` loop.
+#[test]
+fn early_reads_finds_a_try_iter_and_a_try_recv_loop() -> Result<(), TestError> {
+    let text = format!(
+        "let mut c = cmd.stderr({PIPED}).spawn()?;\n\
+         c.wait()?;\n\
+         let log: Vec<String> = rx{ITER}.collect();\n\
+         while let Ok(line) = rx{RECV} {{\n\
+         }}\n"
+    );
+    assert_eq!(early_reads(&text)?, [3, 4], "both early reads");
+    Ok(())
+}
+
+/// A read marked `gate: live because ...` on its line or the two above is
+/// spared; a mark three lines up is not.
+#[test]
+fn early_reads_spares_a_marked_live_read() -> Result<(), TestError> {
+    // Line 4 is spared by its own mark alone (none above it in reach), line 6
+    // by the mark on line 5; line 10's mark is three lines up.
+    let text = format!(
+        "cmd.stdout({PIPED});\n\
+         let a = 1;\n\
+         let b = 2;\n\
+         let more = rx{ITER}.count(); // gate: live because polled\n\
+         // gate: live because the run is still going\n\
+         let now: Vec<String> = rx{ITER}.collect();\n\
+         // gate: live because too far above\n\
+         let c = 3;\n\
+         let d = 4;\n\
+         let late: Vec<String> = rx{ITER}.collect();\n"
+    );
+    assert_eq!(early_reads(&text)?, [10], "only the unmarked read");
+    Ok(())
+}
+
+/// A mark without a reason does not spare the read.
+#[test]
+fn early_reads_needs_a_reason_after_the_mark() -> Result<(), TestError> {
+    let text = format!(
+        "cmd.stdout({PIPED});\n\
+         // gate: live because\n\
+         let now: Vec<String> = rx{ITER}.collect();\n"
+    );
+    assert_eq!(early_reads(&text)?, [3], "a bare mark is not a reason");
+    Ok(())
+}
+
+/// A file that pipes no child's output is not this rule's concern: its
+/// channels are fed by threads it controls.
+#[test]
+fn early_reads_ignores_a_file_that_pipes_nothing() -> Result<(), TestError> {
+    let text = format!("let packets: Vec<Packet> = rx{ITER}.collect();\n");
+    assert!(early_reads(&text)?.is_empty(), "no piped child");
+    Ok(())
+}
+
+/// A blocking read, a `try_recv` checked once for emptiness, and a comment
+/// that names the call are not early reads.
+#[test]
+fn early_reads_ignores_blocking_reads_single_checks_and_comments() -> Result<(), TestError> {
+    let text = format!(
+        "cmd.stdout({PIPED});\n\
+         let all = drain_closed(&rx, bound);\n\
+         assert!(rx{RECV}.is_err(), \"nothing sent\");\n\
+         let one = rx.recv_timeout(bound);\n\
+         /// Not `rx{ITER}`, which would stop early.\n\
+         // while let Ok(x) = rx{RECV} {{}}\n"
+    );
+    assert!(
+        early_reads(&text)?.is_empty(),
+        "none of these is an early read"
+    );
+    Ok(())
+}
+
+/// No test reads a piped child's output without waiting, unless it says the
+/// run is still going: after an exit, every reader is drained until it hangs
+/// up, through [`drain_closed`].
+#[test]
+fn no_test_reads_a_finished_childs_output_early() -> Result<(), TestError> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = tracked::ls_files(root, &["--", "tests/*.rs"])?;
+    assert!(
+        files.len() > 100,
+        "the listing found the tests: {}",
+        files.len()
+    );
+    let mut found = Vec::new();
+    for file in &files {
+        let text = std::fs::read_to_string(root.join(file))?;
+        for line in early_reads(&text)? {
+            found.push(format!("{file}:{line}"));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "these read a piped child's output without waiting for its reader to \
+         hang up; after the child exits use drain_closed (tests/support/drain.rs), \
+         or mark a read of a run still going `// gate: live because <reason>`:\n{}",
+        found.join("\n")
+    );
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // `tracked`: the one reader of `git ls-files`. An unmerged path is listed once
 // per index stage; the reader returns it once.

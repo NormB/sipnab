@@ -955,6 +955,9 @@ fn record_line(record: &MemberRecord) -> std::io::Result<Vec<u8>> {
 ///
 /// A record is an error, or the staged file cannot be sealed, written,
 /// synced, read back or renamed. The file at `path` is then as it was.
+/// The directory cannot be synced after the rename: then the new store is
+/// at `path` and the error says it may not survive a crash
+/// ([`crate::capture::atomic::sync_parent_dir`]).
 pub(super) fn write_sealed_reading(
     path: &Path,
     keys: &crate::app::fleet_seal::Keys,
@@ -984,6 +987,8 @@ pub(super) fn write_sealed_reading(
         // clear, is replaced only by one that is on disk and reads back.
         staged_reads_back(&read(&staged)?, keys, kind, count)?;
         std::fs::rename(&staged, path)?;
+        // The new store survives a crash only once its directory is synced.
+        crate::capture::atomic::sync_parent_dir(path)?;
         Ok(sealer)
     })();
     if result.is_err() {
@@ -8871,5 +8876,50 @@ mod rebuild_window_tests {
             );
             Ok(())
         }
+    }
+}
+
+/// A rewritten store is durable only once its directory is synced: the
+/// rename that publishes it can be lost by a crash until then.
+#[cfg(all(test, unix))]
+mod dir_sync_tests {
+    use super::*;
+    use crate::capture::atomic::unreadable::Unreadable;
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// A store rewritten into a directory the sync cannot open is an error,
+    /// and the new store is at its name.
+    #[test]
+    fn a_store_rewrite_whose_directory_cannot_be_synced_fails() -> Result<(), TestError> {
+        if !crate::test_prereq::not_root(crate::privilege::is_root()) {
+            return Ok(());
+        }
+        let dir = tempfile::tempdir()?;
+        let store = dir.path().join("store");
+        std::fs::create_dir(&store)?;
+        let path = store.join("center.store");
+        let result = {
+            let _guard = Unreadable::new(&store)?;
+            write_sealed_reading(
+                &path,
+                &test_keys(1),
+                crate::app::fleet_seal::Kind::Registry,
+                std::iter::empty(),
+                &|staged| std::fs::read(staged),
+            )
+        };
+        let err = match result {
+            Ok(_) => return Err("a store whose directory was not synced is not written".into()),
+            Err(e) => e,
+        };
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
+        assert!(path.is_file(), "the new store is at its name");
+        assert_eq!(
+            std::fs::read_dir(&store)?.count(),
+            1,
+            "only the store, no staged file"
+        );
+        Ok(())
     }
 }

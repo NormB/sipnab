@@ -2113,19 +2113,60 @@ same file under `--mcp-file-root`.
 
 ### Export a WAV from the TUI
 
+The TUI saves either one RTP stream or a whole call. Which one depends on
+the view you press F2 in:
+
+| View | What the WAV holds |
+|---|---|
+| RTP Streams list | The highlighted stream only, mono |
+| Stream Detail | The stream it shows only, mono |
+| Call list | The highlighted call's streams: mono for one, stereo for two |
+| Call flow | The call's streams: mono for one, stereo for two |
+
+Prerequisites: the capture must carry the RTP payload. On a live capture,
+use `--capture-profile full` or a `--snaplen` large enough for the packets.
+
+Save one stream:
+
 ```bash
 sipnab -I capture.pcap
-#   → select the call in the call list (Up/Down)
-#   → press Tab to switch to the RTP stream view
-#   → highlight a stream
-#   → F2 to open the Save dialog
-#   → cycle the format (Tab or Up/Down) until you reach the WAV row
+#   → press Tab to switch to the RTP Streams list
+#     (or press r in a call flow to list that call's streams)
+#   → highlight the stream (Up/Down); each direction of each party is its own row
+#   → F2 opens the Save dialog with WAV already chosen
 #   → Enter to save
 ```
+
+Save the whole call: highlight the call in the call list, or open its call
+flow, then press F2, cycle the format (Tab or Up/Down) to WAV and press Enter.
 
 A timestamped `.wav` lands at the path you choose.
 The Save dialog also exposes PCAP, PCAP-NG, TXT, JSON, NDJSON, CSV, HTML, Markdown, RTP JSON, SIPp XML and NOTES formats.
 WAV is the format you want for audio.
+
+Calls with more than two streams:
+
+- A conference, a re-INVITE that adds a party, an SSRC change or a transfer
+  gives a call more than two streams. The RTP Streams list shows every one.
+- A WAV carries two channels. A whole-call save writes the first two streams and
+  says in its status line and in the file's note how many it left out.
+- To keep every stream, save each one from the RTP Streams list.
+
+Verify: the status line of a one-stream save starts with the stream's SSRC
+and sockets, as the list shows them, for example
+`Stream 0x0000B001 (198.51.100.200:50002 -> 198.51.100.11:40002): Exported 0.2s of mu-law audio`.
+`ffprobe -v error -show_entries stream=channels -of csv=p=0 out.wav` prints `1`
+for a one-stream save.
+
+Troubleshoot:
+
+- `No RTP stream selected`: the list shows no stream, because the capture holds
+  none or a search or filter hides every row. Clear the search, then save again.
+- `Stream not found`: sipnab no longer holds the stream shown in Stream Detail.
+  Go back to the list and pick a stream it still shows.
+- `WAV export failed` naming the codec or `No audio payload retained`: the
+  selected stream has nothing sipnab can decode. The other streams of the call
+  are not written in its place.
 
 ### Live audio playback (TUI)
 
@@ -2163,7 +2204,7 @@ A partial one says `INCOMPLETE` and names the reason, because these are differen
 | `the payload ring wrapped and dropped N earlier frame(s)` | The call was longer than the `[limits] max_audio_frames` cap. The file holds the END of it. | Raise or remove `[limits] max_audio_frames` |
 | `the [limits] max_audio_bytes retention budget was reached and released N earlier frame(s)` | The audio retained across every call reached the budget, and the oldest stream gave up its earliest frames. The file holds the END of it. | Raise `[limits] max_audio_bytes` |
 | `N earlier frame(s) were released after this call's vCon container was written` | A live capture wrote this call's vCon, which carries the audio, and then released it | Read the audio from the vCon container |
-| `N of M stream(s) on this call are NOT in this file` | A WAV carries two channels; a three-legged call does not fit | Export the legs separately |
+| `N of M stream(s) on this call are NOT in this file` | A WAV carries two channels; a call of three or more streams does not fit | Save each stream from the RTP Streams list ([Export a WAV from the TUI](#export-a-wav-from-the-tui)) |
 | `(G729)` beside that | sipnab did not decode a G.729 stream: the host has no codebook tables, or the binary lacks the `g729` feature | Run `sipnab g729 install` ([G.729 decoding](g729.md)), then export again. `sipnab --version` lists `g729` when the binary carries it |
 | `N frame(s) failed to decode` | The decoder rejected individual Opus frames | Check for truncation (`--snaplen`) |
 | `media in only ONE direction reached this capture` | sipnab saw no stream going the other way. Either the call really was one-way, or the capture point only sees one leg | Check where the tap sits before treating it as a fault |

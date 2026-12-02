@@ -465,13 +465,22 @@ fn execute_call_list_action(app: &mut App, action: CallListAction) {
 /// * `key` - the key event, matched directly (no keymap bindings).
 ///
 /// # Side effects
-/// Up/Down (or k/j) move the selector cursor, Space toggles the cursor
-/// column's visibility, `s` persists the layout via `save_columns`, and
-/// Enter/Esc close the selector. Other keys are ignored.
+/// Tab/Down/j and Shift-Tab/Up/k move the selector cursor (`option_step`'s
+/// column rule), Space toggles the cursor column's visibility, `s` persists
+/// the layout via `save_columns`, and Enter/Esc close the selector. Other
+/// keys are ignored.
 pub(in crate::tui) fn handle_column_selector_key(app: &mut App, key: KeyEvent) {
+    use crate::tui::controllers::{OptionAxis, Step, option_step};
+    if let Some(step) = option_step(key.code, OptionAxis::Column) {
+        match step {
+            Step::Prev => app.call_list.column_selector_up(),
+            Step::Next => app.call_list.column_selector_down(),
+        }
+        return;
+    }
     match key.code {
-        KeyCode::Up | KeyCode::Char('k') => app.call_list.column_selector_up(),
-        KeyCode::Down | KeyCode::Char('j') => app.call_list.column_selector_down(),
+        KeyCode::Char('k') => app.call_list.column_selector_up(),
+        KeyCode::Char('j') => app.call_list.column_selector_down(),
         KeyCode::Char(' ') => app.call_list.toggle_column_visibility(),
         KeyCode::Char('s') => save_columns(app),
         KeyCode::Enter | KeyCode::Esc => {

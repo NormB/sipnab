@@ -1245,7 +1245,14 @@ fn read_answer(
 ///
 /// Without `overwrite` the move is a hard link, which fails when `path`
 /// exists, whatever is there; with it, a rename, which replaces a symbolic
-/// link rather than following it. Neither writes through a link.
+/// link rather than following it. Neither writes through a link. The
+/// directory is synced after the move, so the new name survives a crash.
+///
+/// # Errors
+///
+/// The staged file cannot be written, synced or moved, or the directory
+/// cannot be synced: then the file is at `path` and the error says it may
+/// not survive a crash ([`crate::capture::atomic::sync_parent_dir`]).
 pub(crate) fn write_private(path: &Path, bytes: &[u8], overwrite: bool) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let name = path
@@ -1268,7 +1275,9 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8], overwrite: bool) -> std::
             }
         });
     let _ = std::fs::remove_file(&staged);
-    result
+    // The new name survives a crash only once the directory is synced; the
+    // staged name is gone first, so the sync records the final state.
+    result.and_then(|()| crate::capture::atomic::sync_parent_dir(path))
 }
 
 /// Create `dir`, mode 0700, when it does not exist. `flag` names the
@@ -2550,5 +2559,69 @@ pub(crate) mod stub_store {
             .map(|b| format!("{b:02X}"))
             .collect::<Vec<_>>()
             .join(":"))
+    }
+}
+
+/// A fetched vCon or recording is durable only once its directory is
+/// synced: the rename or link that publishes it can be lost by a crash until
+/// then.
+#[cfg(all(test, unix))]
+mod dir_sync_tests {
+    use super::*;
+    use crate::capture::atomic::unreadable::Unreadable;
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// `write_private` into a directory the sync cannot open, by
+    /// `overwrite`: the error, and what is at the name afterwards.
+    fn write_unsynced(overwrite: bool) -> Result<(std::io::Error, Vec<u8>), TestError> {
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("out");
+        std::fs::create_dir(&out)?;
+        let path = out.join("call.vcon.json");
+        let result = {
+            let _guard = Unreadable::new(&out)?;
+            write_private(&path, b"{\"vcon\":\"0.3.0\"}", overwrite)
+        };
+        let err = match result {
+            Ok(()) => {
+                return Err(format!(
+                    "overwrite={overwrite}: a write whose directory was not synced is not done"
+                )
+                .into());
+            }
+            Err(e) => e,
+        };
+        let at_name = std::fs::read(&path)?;
+        let staged = std::fs::read_dir(&out)?
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".partial"))
+            .count();
+        assert_eq!(staged, 0, "overwrite={overwrite}: no staged file is left");
+        Ok((err, at_name))
+    }
+
+    /// The replacing write (`--overwrite`) reports a failed directory sync.
+    #[test]
+    fn a_replacing_write_whose_directory_cannot_be_synced_fails() -> Result<(), TestError> {
+        if !crate::test_prereq::not_root(crate::privilege::is_root()) {
+            return Ok(());
+        }
+        let (err, at_name) = write_unsynced(true)?;
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
+        assert_eq!(at_name, b"{\"vcon\":\"0.3.0\"}", "the file is at its name");
+        Ok(())
+    }
+
+    /// The write that never replaces (a hard link) reports it too.
+    #[test]
+    fn a_new_only_write_whose_directory_cannot_be_synced_fails() -> Result<(), TestError> {
+        if !crate::test_prereq::not_root(crate::privilege::is_root()) {
+            return Ok(());
+        }
+        let (err, at_name) = write_unsynced(false)?;
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
+        assert_eq!(at_name, b"{\"vcon\":\"0.3.0\"}", "the file is at its name");
+        Ok(())
     }
 }

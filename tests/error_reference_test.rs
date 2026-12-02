@@ -1073,7 +1073,9 @@ const EXPECTED_UNRESOLVED: usize = 86;
 // 695 -> 696 (IP fragments, #926): +1 in src/app/batch.rs, the
 // capture-quality part `incomplete_datagram_part` builds for datagrams whose
 // first fragment arrived and whose later fragments never did.
-const EXPECTED_TEMPLATES: usize = 696;
+// 696 -> 697 (CSV-CONFIGURED-COLUMNS): +1 in src/config.rs, the refusal of
+// a `[display] csv_columns` value other than fixed or call-list.
+const EXPECTED_TEMPLATES: usize = 697;
 
 // ---------------------------------------------------------------------------
 // The page gates

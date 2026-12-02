@@ -15,7 +15,8 @@
 //! buffer-then-write exporters (txt, mermaid, json, ndjson, csv,
 //! markdown, sipp, rtp-json) do so atomically via
 //! [`crate::capture::atomic::write_atomic`] — a failed write leaves any
-//! prior file intact — while the streaming pcap writer and the WAV
+//! prior file intact, and a failed directory sync after the rename is
+//! reported as a failed save — while the streaming pcap writer and the WAV
 //! exporter still write in place.
 
 use super::{App, ColorMode, PathBuf, SdpDisplayMode, TimestampMode, View, call_flow};
@@ -396,9 +397,6 @@ pub(super) fn format_dialog_state(state: &crate::sip::dialog::DialogState) -> &'
     crate::tui::call_list::state_display_labeled(state, "Failed")
 }
 
-/// Escape a field for CSV output, by the one rule in [`crate::csv`].
-pub(super) use crate::csv::escape_field as csv_escape;
-
 /// Export all dialogs as pretty-printed JSON with parsed headers, timing, and state.
 ///
 /// Each dialog serializes as the canonical `DialogSummary` object
@@ -577,9 +575,12 @@ pub(super) fn save_to_ndjson_path(app: &App, path_str: &str) -> String {
 
 /// Export dialog summaries as CSV (one row per dialog).
 ///
-/// Columns: `call_id,method,state,from,to,src_ip,dst_ip,messages,
-/// pdd_ms,setup_ms,created_at`. Text fields go through `csv_escape`;
-/// missing PDD/setup values render as empty cells.
+/// Columns: `[display] csv_columns` picks them
+/// ([`super::csv_columns`]). The default, `fixed`, is
+/// `call_id,method,state,from,to,src_ip,dst_ip,messages,pdd_ms,setup_ms,created_at`;
+/// `call-list` is `call_id`, then the call list's visible columns in display
+/// order. Text fields go through [`crate::csv::escape_field`]; missing
+/// PDD/setup values render as empty cells.
 ///
 /// # Arguments
 ///
@@ -589,8 +590,10 @@ pub(super) fn save_to_ndjson_path(app: &App, path_str: &str) -> String {
 /// # Returns
 ///
 /// `"Saved N dialogs (CSV) to path"` on success; `"No dialogs to
-/// save"` when nothing is exportable; `"Save failed ..."` when the
-/// write fails.
+/// save"` when nothing is exportable;
+/// [`super::csv_columns::NO_VISIBLE_COLUMNS`] when `call-list` is set and
+/// every call-list column is hidden; `"Save failed ..."` when the write
+/// fails.
 ///
 /// # Side effects
 ///
@@ -606,28 +609,14 @@ pub(super) fn save_to_csv_path(app: &App, path_str: &str) -> String {
         return "No dialogs to save".to_string();
     }
 
-    let mut output = String::from(
-        "call_id,method,state,from,to,src_ip,dst_ip,messages,pdd_ms,setup_ms,created_at\n",
-    );
-
-    for d in &dialogs {
-        let row = format!(
-            "{},{},{},{},{},{},{},{},{},{},{}\n",
-            csv_escape(&d.call_id),
-            csv_escape(d.method.as_str()),
-            csv_escape(format_dialog_state(d.state())),
-            csv_escape(d.from_user.as_deref().unwrap_or("")),
-            csv_escape(d.to_user.as_deref().unwrap_or("")),
-            csv_escape(&d.src_addr.to_string()),
-            csv_escape(&d.dst_addr.to_string()),
-            d.messages.len(),
-            d.timing.pdd_ms().map_or(String::new(), |v| v.to_string()),
-            d.timing.setup_ms().map_or(String::new(), |v| v.to_string()),
-            d.created_at
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-        );
-        output.push_str(&row);
-    }
+    let Some(fields) = super::csv_columns::csv_fields(
+        app.csv_columns,
+        &app.call_list.column_order,
+        &app.call_list.visible_columns,
+    ) else {
+        return super::csv_columns::NO_VISIBLE_COLUMNS.to_string();
+    };
+    let output = super::csv_columns::csv_text(&fields, &dialogs);
 
     match crate::capture::atomic::write_atomic(&path, |w| w.write_all(output.as_bytes())) {
         Ok(()) => format!(
@@ -754,51 +743,61 @@ pub(super) fn save_to_markdown_path(app: &App, path_str: &str) -> String {
 
 /// Export captured RTP audio to a WAV file.
 ///
-/// Finds G.711 streams associated with the current dialog (or all streams
-/// if no dialog is in focus) and exports them via `crate::rtp::audio_export`.
-/// Outside the call-flow view, the dialog is picked by the call list's
-/// selected index over the store's raw iteration order.
+/// What the file holds is [`wav_export_scope`]'s answer for the current
+/// view: the selected stream alone from the RTP Streams list and Stream
+/// Detail, the whole call from the call list and the call flow. Every scope
+/// decodes through [`crate::rtp::audio_export::export_dialog_to_wav`], the
+/// decoder the CLI, REST and MCP exports share; a single stream is handed to
+/// it alone, so it writes a mono file of that stream.
 ///
 /// # Arguments
 ///
-/// * `app` — application state (current view, dialog and stream stores).
+/// * `app` — application state (current view, selections, both stores).
 /// * `path_str` — destination file path.
 ///
 /// # Returns
 ///
-/// The status message from the audio exporter on success; `"No RTP
-/// streams associated with this dialog"` / `"No RTP streams captured"`
-/// when there is nothing to export; `"WAV export failed ..."` on error.
+/// The status message from the audio exporter on success, led by the saved
+/// stream's SSRC and sockets when one stream was saved; `"No RTP stream
+/// selected ..."`, `"Stream not found ..."`, `"No RTP streams associated
+/// with this dialog"` or `"No RTP streams captured"` when there is nothing
+/// to export; `"WAV export failed ..."` on error.
 ///
 /// # Side effects
 ///
-/// May take a read lock on `app.dialog_store` (call-list path) and
+/// May take a read lock on `app.dialog_store` (call-list selection) and
 /// always takes a read lock on `app.stream_store`. The audio exporter
 /// creates or truncates the file at `path_str`.
 pub(super) fn save_to_wav_path(app: &App, path_str: &str) -> String {
     let path = PathBuf::from(path_str);
 
-    // Determine the current dialog's Call-ID (if viewing a call flow)
-    let call_id = match &app.current_view {
-        View::CallFlow(cid) => Some(cid.clone()),
-        // Resolve the call-list selection against the DISPLAYED order (filter
-        // + search + sort), the same list the renderer draws, so an export
-        // under an active filter/sort saves the highlighted row's audio and
-        // not a wrong dialog picked by raw store order.
-        _ => crate::tui::controllers::get_selected_call_id(app),
-    };
+    let scope = wav_export_scope(
+        &app.current_view,
+        crate::tui::controllers::get_selected_stream_key(app),
+        crate::tui::controllers::get_selected_call_id(app),
+    );
 
     let stream_store = app.stream_store.read();
 
-    // Collect streams: filter by dialog if we have one, otherwise use all
-    let streams: Vec<&crate::rtp::stream::RtpStream> = if let Some(ref cid) = call_id {
-        stream_store.streams_for(cid).collect()
-    } else {
-        stream_store.iter().collect()
+    let (streams, lead): (Vec<&crate::rtp::stream::RtpStream>, String) = match &scope {
+        WavScope::NoStream => {
+            return "No RTP stream selected: the stream list shows no stream to save".to_string();
+        }
+        WavScope::Stream(key) => match stream_store.get(key) {
+            Some(stream) => (
+                vec![stream],
+                format!("Stream 0x{:08X} ({} -> {}): ", key.ssrc, key.src, key.dst),
+            ),
+            None => {
+                return "Stream not found: it is no longer in memory. Nothing saved.".to_string();
+            }
+        },
+        WavScope::Call(cid) => (stream_store.streams_for(cid).collect(), String::new()),
+        WavScope::All => (stream_store.iter().collect(), String::new()),
     };
 
     if streams.is_empty() {
-        return if call_id.is_some() {
+        return if matches!(scope, WavScope::Call(_)) {
             "No RTP streams associated with this dialog".to_string()
         } else {
             "No RTP streams captured".to_string()
@@ -806,11 +805,60 @@ pub(super) fn save_to_wav_path(app: &App, path_str: &str) -> String {
     }
 
     match crate::rtp::audio_export::export_dialog_to_wav(&streams, &path) {
-        Ok(msg) => msg,
+        Ok(msg) => format!("{lead}{msg}"),
         Err(e) => format!(
-            "WAV export failed: {}",
+            "WAV export failed: {lead}{}",
             crate::capture::writer::describe_output_error(&e, crate::privilege::dropped_to())
         ),
+    }
+}
+
+/// What a WAV save from the TUI carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum WavScope {
+    /// One RTP stream, by its key (SSRC, source and destination socket,
+    /// session). Written mono, alone.
+    Stream(crate::rtp::stream::StreamKey),
+    /// Every stream of one call (Call-ID), as the CLI, REST and MCP exports
+    /// write it: a WAV carries two channels, so a call of more than two
+    /// streams is written PARTIAL and says how many it left out.
+    Call(String),
+    /// Every stream sipnab holds: the call list with no call highlighted.
+    All,
+    /// A stream view with no stream highlighted (the list is empty or a
+    /// search hides every row). Nothing is saved.
+    NoStream,
+}
+
+/// Which streams a WAV save from `view` carries (#969).
+///
+/// The one rule for the TUI's WAV save:
+/// - Stream Detail: the stream it shows.
+/// - RTP Streams list: the highlighted stream, `selected_stream`; with no
+///   row highlighted, nothing. It never falls back to a call or to every
+///   stream: a stream view names a stream, and a file holding other streams
+///   would answer a question the operator did not ask.
+/// - Call flow: its whole call.
+/// - Any other view: the call list's highlighted call, `selected_call`, or
+///   every stream when no call is highlighted.
+///
+/// Pure, so each side of the rule is driven by its arguments in tests.
+///
+/// # Arguments
+///
+/// * `view` — the view the save was started from.
+/// * `selected_stream` — the RTP Streams list's highlighted stream.
+/// * `selected_call` — the call list's highlighted Call-ID.
+pub(super) fn wav_export_scope(
+    view: &View,
+    selected_stream: Option<crate::rtp::stream::StreamKey>,
+    selected_call: Option<String>,
+) -> WavScope {
+    match view {
+        View::StreamDetail(key) => WavScope::Stream(key.clone()),
+        View::StreamList => selected_stream.map_or(WavScope::NoStream, WavScope::Stream),
+        View::CallFlow(cid) => WavScope::Call(cid.clone()),
+        _ => selected_call.map_or(WavScope::All, WavScope::Call),
     }
 }
 
@@ -1123,6 +1171,7 @@ pub(super) fn save_to_rtp_json_path(app: &App, path_str: &str) -> String {
 mod tests {
     use super::*;
     use crate::capture::parse::{ParsedPacket, TransportProto};
+    use crate::csv::escape_field as csv_escape;
     use crate::sip::SipMessage;
     use crate::sip::parser::parse_sip;
     use crate::tui::SaveFormat;
@@ -2210,3 +2259,8 @@ mod tests {
         Ok(())
     }
 }
+
+/// Which streams a TUI WAV save carries (#969).
+#[cfg(test)]
+#[path = "save_wav_tests.rs"]
+mod wav_selection_tests;

@@ -135,13 +135,18 @@ impl HeadlessMetrics {
         }
     }
 
-    /// Every stderr line the run has written so far.
-    pub fn stderr(&mut self) -> String {
-        while let Ok(line) = self.lines.try_recv() {
-            self.seen.push(line);
-        }
+    /// Every stderr line the run wrote, once the caller has stopped it.
+    ///
+    /// The lines come through a reader thread, which may still hold the last
+    /// of them after the run exits, so they are read until it hangs up at end
+    /// of file ([`drain_closed`]), not taken as they stand.
+    pub fn stderr_after_exit(&mut self) -> String {
+        self.seen
+            .extend(drain_closed(&self.lines, test_timeout(10)));
         self.seen.join("\n")
     }
 }
 
+include!("timeout.rs");
+include!("drain.rs");
 include!("child_lifetime.rs");
