@@ -2,10 +2,10 @@
 name: Pinned tool
 description: >-
   Put one pinned, prebuilt tool on PATH: cargo-audit, cargo-deny,
-  cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx or cosign. The
-  archive comes through ./.github/actions/pinned-download, so its sha256 is
-  checked on every run, hit or miss, and an outage is retried for up to five
-  minutes.
+  cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx, cosign, trivy,
+  go or node. The archive comes through ./.github/actions/pinned-download, so
+  its sha256 is checked on every run, hit or miss, and an outage is retried
+  for up to five minutes.
 
 # WHY THIS EXISTS (RELEASE-FAST D, after CI-TOOL-DOWNLOAD-RESILIENCE)
 #
@@ -36,6 +36,29 @@ description: >-
 #   `every_pinned_tool_is_fetched_by_the_one_rule` requires this action in
 #   every job that runs one of these tools, and `the_pinned_tool_action_pins_
 #   every_tool_through_pinned_download` holds the table's shape.
+#
+# trivy, go and node (CI-TRIVY-BINARY-LOOKUP-NETWORK). They came from
+# aquasecurity/setup-trivy (inside trivy-action), actions/setup-go and
+# actions/setup-node. Each looks up the release at job time when its cache
+# misses: on main 6f717a557 (2026-11-27) setup-trivy's binary cache missed,
+# Trivy's install.sh asked github.com/aquasecurity/trivy/releases/v0.70.0 for
+# the release, got HTTP 504, and the Docker scan failed twice. setup-go and
+# setup-node missed the runner's tool cache on every run of that day's CI and
+# downloaded Go and Node.js from the actions/go-versions and
+# actions/node-versions releases after a manifest lookup, checked against
+# nothing this repository pins. Here each comes from one fixed URL:
+# - trivy 0.70.0, the version trivy-action ed142fd0 (v0.36.0) installed. The
+#   hashes match trivy_0.70.0_checksums.txt of the release and each asset's
+#   `digest` in `gh api repos/aquasecurity/trivy/releases/tags/v0.70.0`.
+# - go 1.27.1 from go.dev/dl. The hashes match go.dev's index
+#   (https://go.dev/dl/?mode=json&include=all) and the .sha256 file beside
+#   each archive on dl.google.com. GOTOOLCHAIN=local is exported as setup-go
+#   did, so a go.mod never makes `go` fetch a toolchain at job time.
+# - node 24.22.3 from nodejs.org/dist, the 24.x setup-node resolved on
+#   2026-11-27. The hashes match that release's SHASUMS256.txt.
+# The ARM64 archives were also downloaded and hashed on 2026-11-27, and each
+# matched. `tree` kinds unpack the whole archive and put its bin/ on PATH,
+# because Go and Node.js need their library trees beside the binary.
 #
 # Bumping a pin: change the VERSION and every SHA256 of the tool together,
 # taking each hash from the release's checksum file or `gh api
@@ -69,14 +92,29 @@ runs:
         CARGO_CYCLONEDX_SHA256_LINUX_X64: '9bd3e599314f50810c9d98b8b68a617ff9d3cc20873968d90b29d121f6b226ff'
         COSIGN_VERSION: '3.0.6'
         COSIGN_SHA256_LINUX_X64: 'c956e5dfcac53d52bcf058360d579472f0c1d2d9b69f55209e256fe7783f4c74'
+        TRIVY_VERSION: '0.70.0'
+        TRIVY_SHA256_LINUX_X64: '8b4376d5d6befe5c24d503f10ff136d9e0c49f9127a4279fd110b727929a5aa9'
+        TRIVY_SHA256_LINUX_ARM64: '2f6bb988b553a1bbac6bdd1ce890f5e412439564e17522b88a4541b4f364fc8d'
+        GO_VERSION: '1.27.1'
+        GO_SHA256_LINUX_X64: '63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445'
+        GO_SHA256_LINUX_ARM64: '3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec'
+        NODE_VERSION: '24.22.3'
+        NODE_SHA256_LINUX_X64: '4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb'
+        NODE_SHA256_LINUX_ARM64: '6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c'
       run: |
         set -euo pipefail
         case "$RUNNER_OS_NAME/$RUNNER_ARCH_NAME" in
-          Linux/X64) plat=LINUX_X64; arch=x86_64; deb=amd64 ;;
-          Linux/ARM64) plat=LINUX_ARM64; arch=aarch64; deb=arm64 ;;
+          Linux/X64) plat=LINUX_X64; arch=x86_64; deb=amd64; trivy_arch=64bit; node_arch=x64 ;;
+          Linux/ARM64) plat=LINUX_ARM64; arch=aarch64; deb=arm64; trivy_arch=ARM64; node_arch=arm64 ;;
           *) echo "::error::pinned-tool pins nothing for $RUNNER_OS_NAME/$RUNNER_ARCH_NAME"; exit 1 ;;
         esac
         member=""
+        # Set only for a tool that is not a GitHub release asset; for the
+        # others the fetch step builds the release asset URL from repo, tag
+        # and file, which such a tool leaves empty.
+        url=""
+        repo=""
+        tag=""
         case "$TOOL" in
           cargo-audit)
             v=$CARGO_AUDIT_VERSION; file="cargo-audit-$arch-unknown-linux-musl-v$v.tgz"
@@ -106,6 +144,18 @@ runs:
             v=$COSIGN_VERSION; file="cosign-linux-$deb"
             repo=sigstore/cosign; tag="v$v"
             kind=bin ;;
+          trivy)
+            v=$TRIVY_VERSION; file="trivy_${v}_Linux-$trivy_arch.tar.gz"
+            repo=aquasecurity/trivy; tag="v$v"
+            kind=tgz; member="trivy" ;;
+          go)
+            v=$GO_VERSION; file="go$v.linux-$deb.tar.gz"
+            url="https://go.dev/dl/$file"
+            kind=tgz-tree; member="go" ;;
+          node)
+            v=$NODE_VERSION; file="node-v$v-linux-$node_arch.tar.xz"
+            url="https://nodejs.org/dist/v$v/$file"
+            kind=txz-tree; member="node-v$v-linux-$node_arch" ;;
           *) echo "::error::pinned-tool has no pin for the tool '$TOOL'"; exit 1 ;;
         esac
         key=$(printf '%s' "$TOOL" | tr 'a-z-' 'A-Z_')
@@ -122,6 +172,7 @@ runs:
           echo "repo=$repo"
           echo "tag=$tag"
           echo "file=$file"
+          echo "url=$url"
           echo "kind=$kind"
           echo "member=$member"
         } >> "$GITHUB_OUTPUT"
@@ -133,7 +184,7 @@ runs:
         name: ${{ steps.pick.outputs.name }}
         version: ${{ steps.pick.outputs.version }}
         sha256: ${{ steps.pick.outputs.sha256 }}
-        url: https://github.com/${{ steps.pick.outputs.repo }}/releases/download/${{ steps.pick.outputs.tag }}/${{ steps.pick.outputs.file }}
+        url: ${{ steps.pick.outputs.url || format('https://github.com/{0}/releases/download/{1}/{2}', steps.pick.outputs.repo, steps.pick.outputs.tag, steps.pick.outputs.file) }}
         file: ${{ steps.pick.outputs.file }}
 
     - name: Put the tool on PATH
@@ -152,6 +203,28 @@ runs:
           tgz) tar xzf "$ARCHIVE" -C "$work" "$MEMBER"; src="$work/$MEMBER" ;;
           txz) tar xJf "$ARCHIVE" -C "$work" "$MEMBER"; src="$work/$MEMBER" ;;
           bin) src="$ARCHIVE" ;;
+          tgz-tree|txz-tree)
+            # The whole tree, under a directory of its own: Go finds GOROOT
+            # and Node.js finds npm relative to their binaries.
+            tree="$RUNNER_TEMP/sipnab-tools/$TOOL"
+            rm -rf "$tree"
+            mkdir -p "$tree"
+            case $KIND in
+              tgz-tree) tar xzf "$ARCHIVE" -C "$tree" "$MEMBER" ;;
+              txz-tree) tar xJf "$ARCHIVE" -C "$tree" "$MEMBER" ;;
+            esac
+            rm -rf "$work"
+            if [ ! -x "$tree/$MEMBER/bin/$TOOL" ]; then
+              echo "::error::pinned-tool: $ARCHIVE has no $MEMBER/bin/$TOOL"
+              exit 1
+            fi
+            echo "$tree/$MEMBER/bin" >> "$GITHUB_PATH"
+            if [ "$TOOL" = go ]; then
+              # As setup-go did: never fetch a toolchain a go.mod names.
+              echo "GOTOOLCHAIN=local" >> "$GITHUB_ENV"
+            fi
+            echo "pinned-tool: $TOOL installed at $tree/$MEMBER/bin/$TOOL"
+            exit 0 ;;
           *) echo "::error::pinned-tool: unknown archive kind '$KIND'"; exit 1 ;;
         esac
         install -m 0755 "$src" "$bin/$TOOL"

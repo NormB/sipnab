@@ -1577,6 +1577,10 @@ pub(crate) async fn serve_router(
     router: Router,
 ) -> Result<(), crate::Error> {
     let ApiListener { tcp, tls } = listener;
+    // Outermost: an answer any layer or route gives before the body is read
+    // ends the connection cleanly (the REST API, its console, and the fleet
+    // center, which serves through here too).
+    let router = crate::early_answer::close_after_early_answers(router);
     let listener = tokio::net::TcpListener::from_std(tcp)
         .map_err(|e| crate::Error::Server(format!("failed to register the API listener: {e}")))?;
     log_listening(&listener, tls.is_some());

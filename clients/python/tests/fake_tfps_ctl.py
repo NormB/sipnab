@@ -24,7 +24,12 @@ that commit:
 - `banned --json` prints one row per blocked address. A hand ban is not
   written to the audit log (`ban`: "NOT recorded in block_log,
   deliberately"), so its reason, detail and first_seen are null
-  (`banned_attribution`).
+  (`banned_attribution`). From `68628398`, the build docs/tfps.md installs,
+  `tfps_ctl` also keeps a record of hand bans; where it can read that
+  record, the row says reason `manual`, detail `no reason given` and an
+  added key `source`, `operator`. The fake does not model that row;
+  tests/tfps_contract_test.rs `a_manual_ban_row_with_its_source_parses`
+  holds that sipnab reads it.
 - `status --json` prints the pinned status document as it is.
 
 Anything else exits 2, so a caller never mistakes a subcommand the fake does

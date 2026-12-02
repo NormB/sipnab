@@ -230,11 +230,27 @@ jobs:
       # or zlib lives there, not in the crate graph. The image is the artifact
       # users `docker pull`, and until now it was the one published thing with
       # no vulnerability scan at all.
+      #
+      # The binary is the pinned one (CI-TRIVY-BINARY-LOOKUP-NETWORK). On main
+      # 6f717a557 (2026-11-27) trivy-action's own setup-trivy missed its binary
+      # cache and ran Trivy's install.sh, which looks the release up at
+      # github.com/aquasecurity/trivy/releases/v0.70.0; that answered HTTP 504
+      # and the scan failed twice. pinned-tool fetches a fixed URL instead and
+      # checks a sha256 pinned in this repository, on a cache hit and a miss.
+      # The local-fetch gate test holds both halves.
+      - name: Install the pinned Trivy
+        uses: ./.github/actions/pinned-tool
+        with:
+          tool: trivy
+
       - name: Scan the image for vulnerable OS packages
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           TRIVY_CACHE_DIR: ${{ github.workspace }}/.cache/trivy
         with:
+          # The step above put the pinned trivy on PATH; without this the
+          # action installs its own through setup-trivy.
+          skip-setup-trivy: true
           image-ref: sipnab:smoke
           format: sarif
           output: trivy.sarif
@@ -257,7 +273,7 @@ jobs:
       # non-zero exit is what should fail the job; this one has nothing to say.
       - name: Upload image scan results
         if: always() && hashFiles('trivy.sarif') != ''
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           sarif_file: trivy.sarif
           # Per leg: a second upload under the same category replaces the

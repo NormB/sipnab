@@ -102,22 +102,22 @@ pub(in crate::tui) fn handle_note_editor_key(app: &mut App, key: KeyEvent) {
 /// Keys while [`Popup::UnsavedNotes`] asks whether to open another capture.
 ///
 /// # Side effects
-/// `y`/Enter drops the notes and opens the capture the swap asked for; `n`,
-/// Esc and `q` keep the session as it was. Any other key leaves the question
-/// standing, as the quit confirmation does.
+/// `y` drops the notes and opens the capture the swap asked for; `n`, Esc
+/// and `q` keep the session as it was. Tab, Shift-Tab and the arrows move
+/// between the two answers, and Enter takes the selected one (Keep this
+/// capture when the popup opens, so a stray Enter drops no notes). Any other
+/// key leaves the question standing, as the quit confirmation does.
 pub(in crate::tui) fn handle_unsaved_notes_key(app: &mut App, key: KeyEvent) {
-    match key.code {
-        KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
-            app.active_popup = None;
+    match crate::tui::controllers::answer_confirmation(app, key) {
+        Some(crate::tui::controllers::Answer::Yes) => {
             if let Some(swap) = app.pending_swap.take() {
                 begin_pcap_load_confirmed(app, &swap.path, swap.filter.as_deref());
             }
         }
-        KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
-            app.active_popup = None;
+        Some(crate::tui::controllers::Answer::No) => {
             app.pending_swap = None;
             app.status_error = Some("Capture not changed; your notes are still here".to_string());
         }
-        _ => {}
+        None => {}
     }
 }

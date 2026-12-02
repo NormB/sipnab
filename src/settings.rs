@@ -1031,6 +1031,7 @@ pub const FILE_ONLY: &[(&str, &str, FileOnly)] = &[
     ("display", "sdp_display", FileOnly::Tui),
     ("display", "color_mode", FileOnly::Tui),
     ("display", "extended_flow", FileOnly::Tui),
+    ("display", "csv_columns", FileOnly::Tui),
     ("sip", "xcid_headers", FileOnly::Tuning),
     ("sip", "th_callid_secret_file", FileOnly::Tuning),
     ("sip", "th_callid_secret", FileOnly::Tuning),

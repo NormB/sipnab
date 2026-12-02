@@ -1047,6 +1047,8 @@ same check.
   - sipnab's own license is `MIT OR Apache-2.0`.
   - `[licenses]` in [`deny.toml`](https://github.com/NormB/sipnab/blob/main/deny.toml) lists the licenses a dependency
     may carry.
+  - The list allows no GPL, LGPL or AGPL license. A dual-licensed crate that
+    offers one of them as an alternative passes on its other license.
   - Adding a license to that list takes its own reviewed change, with the
     reason written next to it.
 - **It comes from crates.io.**

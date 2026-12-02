@@ -72,8 +72,9 @@ pub(in crate::tui) fn open_name_dialog_for(
     app.active_popup = Some(Popup::NameAddress);
 }
 
-/// Handle keys in the "Name Address" popup. `Tab`/`Shift-Tab` move between the
-/// offered endpoints; the other keys edit the active endpoint's name.
+/// Handle keys in the "Name Address" popup. `Tab`/`Down` and
+/// `Shift-Tab`/`Up` move between the offered endpoints, wrapping at either
+/// end; the other keys edit the active endpoint's name.
 ///
 /// # Arguments
 /// * `app` - the application state to mutate.
@@ -87,6 +88,15 @@ pub(in crate::tui) fn open_name_dialog_for(
 /// the active target's name and `app.name_dialog.cursor` on char
 /// boundaries.
 pub(in crate::tui) fn handle_name_popup_key(app: &mut App, key: KeyEvent) {
+    use crate::tui::controllers::{OptionAxis, Step, option_step};
+    // Left/Right move the text cursor here, so the column rule.
+    if let Some(step) = option_step(key.code, OptionAxis::Column) {
+        match step {
+            Step::Next => app.name_dialog.focus_next(),
+            Step::Prev => app.name_dialog.focus_prev(),
+        }
+        return;
+    }
     match key.code {
         KeyCode::Esc => {
             app.active_popup = None;
@@ -99,8 +109,6 @@ pub(in crate::tui) fn handle_name_popup_key(app: &mut App, key: KeyEvent) {
                 app.active_popup = None;
             }
         }
-        KeyCode::Tab => app.name_dialog.focus_next(),
-        KeyCode::BackTab => app.name_dialog.focus_prev(),
         KeyCode::Backspace => {
             let cur = app.name_dialog.cursor;
             if cur > 0

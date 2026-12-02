@@ -3396,19 +3396,60 @@ same file under `--mcp-file-root`.
 
 ### Export a WAV from the TUI
 
+The TUI saves either one RTP stream or a whole call. Which one depends on
+the view you press F2 in:
+
+| View | What the WAV holds |
+|---|---|
+| RTP Streams list | The highlighted stream only, mono |
+| Stream Detail | The stream it shows only, mono |
+| Call list | The highlighted call's streams: mono for one, stereo for two |
+| Call flow | The call's streams: mono for one, stereo for two |
+
+Prerequisites: the capture must carry the RTP payload. On a live capture,
+use `--capture-profile full` or a `--snaplen` large enough for the packets.
+
+Save one stream:
+
 ```bash
 sipnab -I capture.pcap
-#   → select the call in the call list (Up/Down)
-#   → press Tab to switch to the RTP stream view
-#   → highlight a stream
-#   → F2 to open the Save dialog
-#   → cycle the format (Tab or Up/Down) until you reach the WAV row
+#   → press Tab to switch to the RTP Streams list
+#     (or press r in a call flow to list that call's streams)
+#   → highlight the stream (Up/Down); each direction of each party is its own row
+#   → F2 opens the Save dialog with WAV already chosen
 #   → Enter to save
 ```
+
+Save the whole call: highlight the call in the call list, or open its call
+flow, then press F2, cycle the format (Tab or Up/Down) to WAV and press Enter.
 
 A timestamped `.wav` lands at the path you choose.
 The Save dialog also exposes PCAP, PCAP-NG, TXT, JSON, NDJSON, CSV, HTML, Markdown, RTP JSON, SIPp XML and NOTES formats.
 WAV is the format you want for audio.
+
+Calls with more than two streams:
+
+- A conference, a re-INVITE that adds a party, an SSRC change or a transfer
+  gives a call more than two streams. The RTP Streams list shows every one.
+- A WAV carries two channels. A whole-call save writes the first two streams and
+  says in its status line and in the file's note how many it left out.
+- To keep every stream, save each one from the RTP Streams list.
+
+Verify: the status line of a one-stream save starts with the stream's SSRC
+and sockets, as the list shows them, for example
+`Stream 0x0000B001 (198.51.100.200:50002 -> 198.51.100.11:40002): Exported 0.2s of mu-law audio`.
+`ffprobe -v error -show_entries stream=channels -of csv=p=0 out.wav` prints `1`
+for a one-stream save.
+
+Troubleshoot:
+
+- `No RTP stream selected`: the list shows no stream, because the capture holds
+  none or a search or filter hides every row. Clear the search, then save again.
+- `Stream not found`: sipnab no longer holds the stream shown in Stream Detail.
+  Go back to the list and pick a stream it still shows.
+- `WAV export failed` naming the codec or `No audio payload retained`: the
+  selected stream has nothing sipnab can decode. The other streams of the call
+  are not written in its place.
 
 ### Live audio playback (TUI)
 
@@ -3446,7 +3487,7 @@ A partial one says `INCOMPLETE` and names the reason, because these are differen
 | `the payload ring wrapped and dropped N earlier frame(s)` | The call was longer than the `[limits] max_audio_frames` cap. The file holds the END of it. | Raise or remove `[limits] max_audio_frames` |
 | `the [limits] max_audio_bytes retention budget was reached and released N earlier frame(s)` | The audio retained across every call reached the budget, and the oldest stream gave up its earliest frames. The file holds the END of it. | Raise `[limits] max_audio_bytes` |
 | `N earlier frame(s) were released after this call's vCon container was written` | A live capture wrote this call's vCon, which carries the audio, and then released it | Read the audio from the vCon container |
-| `N of M stream(s) on this call are NOT in this file` | A WAV carries two channels; a three-legged call does not fit | Export the legs separately |
+| `N of M stream(s) on this call are NOT in this file` | A WAV carries two channels; a call of three or more streams does not fit | Save each stream from the RTP Streams list ([Export a WAV from the TUI](#export-a-wav-from-the-tui)) |
 | `(G729)` beside that | sipnab did not decode a G.729 stream: the host has no codebook tables, or the binary lacks the `g729` feature | Run `sipnab g729 install` ([G.729 decoding](g729.md)), then export again. `sipnab --version` lists `g729` when the binary carries it |
 | `N frame(s) failed to decode` | The decoder rejected individual Opus frames | Check for truncation (`--snaplen`) |
 | `media in only ONE direction reached this capture` | sipnab saw no stream going the other way. Either the call really was one-way, or the capture point only sees one leg | Check where the tap sits before treating it as a fault |
@@ -7639,6 +7680,58 @@ For example, a repeated key sent to `POST /v1/persistence` answers:
 
 Requests are additionally rate-limited to 100 per second per source IP
 (`--api-rate-limit-per-peer`, `0` for no limit). Requests rejected by the rate limiter or connection cap return **`503 Service Unavailable`** (not 429).
+
+### A refusal sent before sipnab reads the body ends the connection
+
+sipnab can answer a request before it reads the request's body: a missing or
+wrong token (`401`), a `Host` it does not answer (`403`), a method the route
+does not take (`405`), a body that is not JSON (`400`) or too large (`413`),
+or the rate limit (`503`). Such an answer carries `Connection: close`, and
+sipnab then reads and drops the rest of the body before it closes the
+connection, so a client that reuses connections opens a new one for its next
+request. Over HTTPS the close ends with a TLS `close_notify`.
+
+The same holds on every sipnab HTTP listener: the REST API and its console,
+[MCP over HTTP](mcp.md), the [fleet center](fleet.md#run-a-fleet-center) and the
+[metrics endpoint](prometheus.md), plain and over TLS.
+
+Limits:
+
+- sipnab reads at most 8 MiB of a refused body, for at most 5 seconds. A
+  client that sends more, or sends more slowly, gets the answer and then a
+  closed connection with the rest of its body unread. No flag or
+  configuration setting changes either limit.
+- A request with `Expect: 100-continue` gets its refusal before it sends the
+  body. sipnab does not ask for the body, and closes the connection.
+
+Before you start: sipnab with `--api` and `--api-key`, as in
+[Getting started](#getting-started), and `curl`.
+
+1. Send a refused request with a body, then a second request on the same
+   connection, with `curl`'s `--next`:
+
+   ```sh
+   head -c 102400 /dev/zero | tr '\0' 'a' |
+     curl -sv -X POST -H 'Content-Type: application/json' \
+       --data-binary @- http://127.0.0.1:8080/v1/persistence \
+       --next -s http://127.0.0.1:8080/health
+   ```
+
+2. Read the first answer's headers in curl's output.
+
+To verify: the first answer is `401` and carries `connection: close`, curl
+says it closed the connection, and sipnab answers the second request `ok` on
+a new connection.
+
+Troubleshooting:
+
+- **The second request fails with `Connection reset by peer`,
+  `RemoteDisconnected` or `SSLEOFError`.** The server is older than this
+  change, or a proxy in front of sipnab answers for it. Check the version
+  with `sipnab --version`, and send the request to sipnab directly.
+- **The first answer has no `connection: close`.** sipnab read the whole
+  body before it answered, so the connection stays open, and sipnab answers
+  the second request on it.
 
 ## OpenAPI specification
 
@@ -13760,7 +13853,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.277 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.280 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -13783,7 +13876,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.277` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.280` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -13972,7 +14065,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.5.277) | Plugin | `Recommends` |
+| Artifact (0.5.280) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -14012,11 +14105,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.5.277 for the
+it first, in the same shell, to the release you want, e.g. 0.5.280 for the
 latest:
 
 ```bash
-VERSION=0.5.277
+VERSION=0.5.280
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -14156,13 +14249,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.5.277, as in
+you want, e.g. 0.5.280, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.5.277
+   VERSION=0.5.280
    ```
 
 - Download the package:
@@ -14283,25 +14376,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.277-1.x86_64.rpm
+sudo dnf install ./sipnab-0.5.280-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.5.277-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.280-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.277-1.aarch64.rpm
+sudo dnf install ./sipnab-0.5.280-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.5.277-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.280-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -14672,7 +14765,7 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 | `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc` (plugin: `rodio`) |
 | `tls` | TLS/DTLS decryption and SRTP key extraction (pure Rust) | `ring`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc` |
 | `hep` | HEP v3 send + v1/v2/v3 receive (Homer Encapsulation Protocol) | `native`, `hmac`, `sha2`, `rustls`, `base64` |
-| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `hmac`, `sha2`, `utoipa`, `rustls`, `tokio-rustls`, `ring`, `hyper`, `hyper-util`, `futures-core`, `tower`, `webpki`, `zeroize` |
+| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `hmac`, `sha2`, `utoipa`, `rustls`, `tokio-rustls`, `ring`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize` |
 | `mcp` | Model Context Protocol server, stdio transport. Lets an AI agent, such as Claude Code or Claude Desktop, drive sipnab. | `native`, `tokio`, `rmcp`, `base64`, `hmac`, `sha2` |
 | `mcp-http` | MCP server over HTTP (Streamable-HTTP). Adds the `--mcp-transport http` option. | `mcp`, `api`, `rmcp/transport-streamable-http-server` |
 | `metrics` | Standalone Prometheus `/metrics` server on a plain TCP listener and threads. Needs neither the `api` feature nor an async runtime. Included by default. | `native`, `base64`, `rustls` |
@@ -14787,14 +14880,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.277
+docker pull ghcr.io/normb/sipnab:0.5.280
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.5.277` | That release |
+| `0.5.280` | That release |
 | `0.5` | The newest release in the 0.5 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -14832,7 +14925,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.5.277 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.5.280 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -14845,11 +14938,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.5.277 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.5.280 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.5.277` that is
-`.github/workflows/docker.yml@refs/tags/v0.5.277`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.5.280` that is
+`.github/workflows/docker.yml@refs/tags/v0.5.280`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -15047,7 +15140,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.5.278 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.5.281 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -15271,7 +15364,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.277
+docker pull ghcr.io/normb/sipnab:0.5.280
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -19613,6 +19706,81 @@ nothing selected, it saves everything.
   arrows and notes.
 - Without the cap, a long call would export as a blank panel with no error.
 
+## Save the call list's columns as CSV
+
+The CSV save writes a fixed set of eleven columns. Set `csv_columns` to
+`"call-list"` and it writes the columns the call list shows instead, in the
+order the call list draws them.
+
+**Before you start**
+
+- A sipnab build with the `tui` feature.
+- A config file you can edit. sipnab reads the file you pass with `--config`,
+  else the first one it finds; [File Locations](config-reference.md#file-locations)
+  lists the order.
+- No other system needs a change. A program that reads the saved file must
+  accept the columns you choose. Without the key, the file keeps the fixed
+  set, so a program that reads it today keeps working.
+
+**Steps**
+
+1. Add the key under `[display]` in the config file:
+
+   ```toml
+   [display]
+   csv_columns = "call-list"
+   ```
+
+2. Start sipnab on a capture or an interface.
+3. Press `F10` and show or hide columns with `Space`.
+   - Press `s` in the selector to keep the layout for later runs.
+   - In sngrep mode, `-` and `+` in the selector move a column.
+4. Check the dialogs to save with `Space`, or filter or search the list.
+   With none checked, sipnab saves every dialog the list shows.
+5. Press `F2`, Tab to CSV, and press `Enter`.
+
+**What the file holds**
+
+The first column is always `call_id`. One column follows for each visible
+call-list column, in the order the call list draws them:
+
+| Call-list column | CSV column | Holds |
+|------------------|------------|-------|
+| `#` | `row` | The dialog's number, as the `#` column shows it |
+| `Method` | `method` | The initial SIP method |
+| `From` | `from` | The From user; empty when the URI has none |
+| `To` | `to` | The To user; empty when the URI has none |
+| `Source` | `src_ip` | The first message's source address |
+| `Destination` | `dst_ip` | The first message's destination address |
+| `State` | `state` | The dialog state, as the fixed set writes it |
+| `Msgs` | `messages` | The message count |
+| `Date` | `created_at` | The dialog's start, RFC 3339 in UTC, to the second |
+| `PDD` | `pdd_ms` | The post-dial delay in milliseconds; empty when unknown |
+| `Duration` | `duration_ms` | First to newest message, in milliseconds |
+
+- A column holds the value, not the drawn cell: no checkbox, no `ms` unit, no
+  host name, and no From/To or timestamp display mode.
+- A column both sets write holds the same value in both.
+- Text cells get the same formula guard as the fixed set, described under
+  [Save what you found](#save-what-you-found).
+
+**Verify**
+
+- The status line reads `Saved N dialogs (CSV) to` and the path.
+- The first line of the file is `call_id`, then the names of the columns you
+  show, in the call list's order.
+
+**Troubleshoot**
+
+- **`No call-list columns are visible`.** The call list hides every column,
+  so sipnab writes no file. Show a column with `F10`, or set
+  `csv_columns = "fixed"`.
+- **sipnab refuses to start and names `csv_columns`.** The value is not
+  `fixed` or `call-list`. [Errors](errors.md) has the message and the fix.
+- **The file still holds the fixed set.** The run did not read the key. Check
+  that the key sits under `[display]` in the file the run loaded.
+- **A column is missing.** The call list hides it. Show it with `F10`.
+
 ## Send your notes with the frames they are about
 
 Select the message that matters and press `C`. Type the note and press Enter.
@@ -19757,14 +19925,44 @@ Annotated screenshots of every view are in the [TUI visual tour](#tui-views) at 
 - `Esc` means "go back" in every other view.
 - It was ending captures that had been running for hours.
 
+The dialog shows two buttons, `[ Yes ]` and `[ No ]`, and opens with Yes
+selected.
+
 | Key | Action |
 |-----|--------|
-| Y, Enter | Quit |
+| Tab, Shift+Tab, Left, Right, Up, Down | Move the selection to the other button |
+| Enter | Take the selected button: Yes quits, No returns to the session |
+| Y | Quit |
 | N, Esc, q | Return to the session |
 | Ctrl+C | Quit at once, from anywhere, including this dialog |
 
 Any other key leaves the question on screen. A stray keypress must not dismiss
 the dialog, and it certainly must not answer it.
+
+### Confirmation dialogs
+
+Every confirmation with two answers works the same way: the quit, clear,
+unsaved-notes and G.729 download dialogs.
+
+- The two answers show as buttons. The selected one is in reverse video.
+- `Tab`, `Shift+Tab` and the arrow keys move the selection to the other
+  button. With two buttons, a second press comes back.
+- `Enter` takes the selected button.
+- `Y` and `N` answer directly, whichever button has the selection. `Esc` and
+  `q` answer No.
+- Each question opens on its preselected answer, even after you moved the
+  selection in an earlier one.
+
+| Dialog | Buttons | Selected when it opens |
+|--------|---------|------------------------|
+| Quit confirmation | Yes, No | Yes |
+| Clear confirmation | Discard, Keep | Keep |
+| Unsaved notes (opening another capture) | Open anyway, Keep this capture | Keep this capture |
+| G.729 decoder tables | Download, Not now | Not now |
+
+In every popup with a list of options, `Tab` and `Down` move to the next one
+and `Shift+Tab` and `Up` to the previous one. `Left` and `Right` move between
+buttons in a row. In a popup with a text field they move the text cursor.
 
 ### Clear confirmation
 
@@ -19775,10 +19973,15 @@ the dialog, and it certainly must not answer it.
   again. The dialog names what the clear discards and how much.
 - With nothing to discard, sipnab does not ask.
 
+The dialog shows two buttons, `[ Discard ]` and `[ Keep ]`, and opens with
+Keep selected, so `Enter` keeps everything.
+
 | Key | Action |
 |-----|--------|
+| Tab, Shift+Tab, Left, Right, Up, Down | Move the selection to the other button |
+| Enter | Take the selected button |
 | Y | Discard |
-| N, Esc, q, Enter | Keep everything. No is the default, so Enter keeps |
+| N, Esc, q | Keep everything |
 
 Any other key leaves the question on screen.
 
@@ -20036,7 +20239,7 @@ renders every message of the selection as one scrollable document.
 | q | Quit, after a confirmation **(configurable: `quit`)** |
 | N | Name the selected stream's source address (map IP → host/FQDN) |
 | F1 / ? | Help **(configurable: `help`)** |
-| F2 | Save the selected stream's audio as WAV **(configurable: `save`)** |
+| F2 | Save the highlighted stream's audio, and only that stream's, as a mono WAV **(configurable: `save`)**. With no stream highlighted, sipnab saves nothing. The call list and the call flow save the whole call |
 | F7 | Open filter dialog **(configurable: `filter`)** |
 
 ## Stream detail
@@ -20050,7 +20253,7 @@ renders every message of the selection as one scrollable document.
 | Shift+P | Play / stop the stream's audio (G.711 or Opus; requires the `audio` build) |
 | L | Open the packet loss map (RTP loss pattern) — a single screen with nothing to scroll, so `Esc` or `q` is the only key it takes, and either returns here |
 | F1 / ? | Help **(configurable: `help`)** |
-| F2 | Save the stream's audio as WAV **(configurable: `save`)** |
+| F2 | Save this stream's audio, and only this stream's, as a mono WAV **(configurable: `save`)** |
 | q | Quit, after a confirmation **(configurable: `quit`)** |
 | Esc | Back to the view you came from (RTP Streams, Call Flow, or Quality Dashboard) |
 
@@ -20390,8 +20593,8 @@ The help text can run past the screen, so it scrolls.
 |-----|--------|
 | Esc | Cancel and close |
 | Enter | Save to the specified path |
-| Tab | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON) |
-| Shift+Tab | Cycle format backward |
+| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON) |
+| Shift+Tab / Up | Cycle format backward |
 | Left / Right | Move cursor in filename |
 | Home / End | Jump to start/end of filename |
 | Backspace | Delete character before cursor |
@@ -20436,8 +20639,8 @@ or unchecks every method at once.
 | Key | Action |
 |-----|--------|
 | Esc | Close settings |
-| Up / k | Previous setting |
-| Down / j | Next setting |
+| Up / k / Shift+Tab | Previous setting (stops at the first) |
+| Down / j / Tab | Next setting (stops at the last) |
 | Enter / Space | Toggle or cycle the focused setting |
 
 Settings items: Colors, Timestamps, Autoscroll, Detail pane, SDP, Syntax colors.
@@ -20515,8 +20718,8 @@ of the password acts as a key.
 
 | Key | Action |
 |-----|--------|
-| Up / k | Move selection up |
-| Down / j | Move selection down |
+| Up / k / Shift+Tab | Move selection up |
+| Down / j / Tab | Move selection down |
 | Space | Toggle column visibility |
 | s | Save the current layout to `[display] visible_columns` in the config file this run loaded, or the user config file (`$XDG_CONFIG_HOME/sipnab/sipnab.toml`, by default `~/.config/sipnab/sipnab.toml`) when none was (persists across runs). Refused, with a message, when the settings came from `/etc/sipnab/sipnab.toml` |
 | Enter / Esc | Close selector |
@@ -20596,7 +20799,8 @@ call-flow message and press **`N`**.
 - A popup opens with the endpoints of that row or message. A call-list row
   offers its source and its destination.
 - Each endpoint is pre-filled with the name it has now.
-- **`Tab`** and **`Shift+Tab`** move between the endpoints.
+- **`Tab`** or **`Down`** and **`Shift+Tab`** or **`Up`** move between the
+  endpoints, wrapping at either end.
 - Type a host/FQDN and press Enter to apply every endpoint. An empty name
   clears that mapping.
 - **`Esc`** closes the popup without applying.
@@ -25978,6 +26182,19 @@ A `[diagnosis]` threshold is 0, negative, infinity or NaN (not-a-number).
 - The printed line starts with `invalid config value: `.
 
 **What to do:** Set `color_mode` to `method`, `call_id` or `cseq`, in lower case, or remove the key.
+
+**Exit code:** 1.
+
+### `[display] csv_columns must be one of fixed, call-list, got {m:?}`
+
+`[display] csv_columns` names a column set that the CSV save of the terminal UI does not have.
+
+- `{m:?}` is the value in the file.
+- `fixed` is the column set every earlier release wrote; `call-list` is the call list's visible columns. Case does not matter.
+- sipnab checks this key only in builds that include the terminal UI.
+- The printed line starts with `invalid config value: `.
+
+**What to do:** Set `csv_columns` to `fixed` or `call-list`, or remove the key.
 
 **Exit code:** 1.
 
@@ -37404,6 +37621,7 @@ Output and TUI display settings.
 | `sngrep_mode` | boolean | `false` | sngrep's keys and colors in the TUI. `--sngrep-mode` turns it on. `--no-sngrep-mode` forces it off |
 | `mouse_capture` | boolean | `true` | Whether the TUI captures the mouse when it starts. `false` opens it with capture off, so the terminal's own drag-to-select works; `F12` toggles capture at runtime. With capture on, the mouse wheel scrolls |
 | `view_filter_detail` | string | `"summary"` | How status line 3 shows the filter the F7 dialog built. `"summary"` names each selection in a few words, such as `F7: 7 methods, From~alice`. `"full"` shows the expression. A filter typed as an expression is always shown in full. The `filter_detail` key (default `F`) toggles it at runtime. sipnab refuses any other value, naming the key |
+| `csv_columns` | string | `"fixed"` | Which columns the TUI's CSV save writes. `"fixed"` writes `call_id,method,state,from,to,src_ip,dst_ip,messages,pdd_ms,setup_ms,created_at`, as every earlier release did. `"call-list"` writes `call_id`, then the call list's visible columns in the order the call list draws them. Matched without regard to case. sipnab refuses any other value, naming the key. See [Save the call list's columns as CSV](tui-walkthrough.md#save-the-call-lists-columns-as-csv) |
 | `visible_columns` | array of strings | all columns | Call-list columns to show, by name (case-insensitive): `"#"`, `"Method"`, `"From"`, `"To"`, `"Source"`, `"Destination"`, `"State"`, `"Msgs"`, `"Date"`, `"PDD"`, `"Duration"`. Adjust at runtime with F10; `s` in the column selector writes the layout into the config file this run loaded (or the user config file (`$XDG_CONFIG_HOME/sipnab/sipnab.toml`, by default `~/.config/sipnab/sipnab.toml`) when none was), so it persists across sessions. sipnab refuses that save when the settings came from `/etc/sipnab/sipnab.toml` |
 
 ```toml
@@ -39343,7 +39561,7 @@ that's the laptop itself):
    build came from:
 
    ```text
-   sipnab 0.5.278 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.5.281 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -40045,7 +40263,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.278"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.281"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -40730,7 +40948,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.5.278",
+  "version": "0.5.281",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls",
                "tui", "vcon", "wasm"],
@@ -41673,7 +41891,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.278"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.281"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -53382,7 +53600,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.278",
+  "version": "0.5.281",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp", "mcp-http",
                "metrics", "native", "opus", "plugins", "tls", "tui", "vcon", "wasm"],
   "can_decrypt": true,           // tls
@@ -65004,8 +65222,14 @@ connection nobody asked for. The terminal UI asks once, the first time it
 shows a G.729 stream:
 
 ```text
-This call uses G.729. Download the decoder tables from itu.int now? [y/N]
+This call uses G.729. Download the decoder tables from itu.int now?
+[ Download ]   [ Not now ]
 ```
+
+The question opens with `Not now` selected, so `Enter` alone downloads
+nothing. `Tab` or an arrow key moves the selection and `Enter` takes it. `Y`
+downloads and `N` or `Esc` declines, whichever button has the selection. See
+[Confirmation dialogs](keybindings.md#confirmation-dialogs).
 
 With `[g729] auto_install = true`, the terminal UI downloads without asking.
 Nothing else reads that key.
@@ -71292,6 +71516,8 @@ step, ran as written, in order, on 2026-09-28.
 - A second machine played the attacker.
 - TFPS came from a build of master at
   [`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
+  - The [Install TFPS](#install-tfps) step now builds a later commit,
+    `68628398`. The steps were not run again at that commit.
 - On Debian 13, causing each fault under
   [When something does not work](#when-something-does-not-work) produced what it
   describes.
@@ -71317,33 +71543,36 @@ it.
 ## Install TFPS
 
 Build TFPS from its master branch, at
-[`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
+[`68628398`](https://github.com/sippulse/tfps/commit/68628398).
 
+- On the SIP server's own machine, a build at `68628398` sees the SIP
+  server's answers. So it blocks a source after five rejected passwords in
+  ten minutes.
+- v0.3.1, the newest release, does not see those answers. On the SIP
+  server's own machine its failed-password rule never fires.
 - [Let sipnab see and control TFPS](tfps-sipnab.md) needs the `--json`
-  option of `tfps_ctl`.
-- TFPS v0.2.1 and earlier have no `--json` option.
-- Master has it, merged on 2026-09-18. TFPS v0.3.0, released on 2026-10-31,
-  is the first release that has it.
-- The steps below ran on the master build named above. They were not run
-  again on a release.
+  option of `tfps_ctl`. TFPS v0.2.1 and earlier have no `--json` option.
+- The steps below ran on a build at `984577dc`. They were not run again at
+  `68628398` or on a release.
 
 The installer compiles the XDP program on this machine.
 
-- It installs `clang` and `bpftool` for that.
-- It does not install the BPF headers the program includes.
-- So the first line installs them, with `git`:
+- It installs `clang`, `bpftool` and the libbpf headers the program
+  includes.
+- Installers older than v0.3.0 did not install those headers.
+- The first line installs them anyway, with `git`:
 
 ```bash
 # Run all of these, in order.
 sudo apt-get install -y git libbpf-dev
 sudo git clone https://github.com/sippulse/tfps.git /usr/local/src/tfps
-sudo git -C /usr/local/src/tfps checkout 984577dc
+sudo git -C /usr/local/src/tfps checkout 68628398
 cd /usr/local/src/tfps
 sudo TMPDIR=/var/tmp sh packaging/install.sh
 ```
 
-Without `libbpf-dev` the install stops at `fatal error: 'bpf/bpf_helpers.h' file
-not found`.
+Without `libbpf-dev`, an installer older than v0.3.0 stops at `fatal error:
+'bpf/bpf_helpers.h' file not found`.
 
 The build does these things:
 
@@ -71369,6 +71598,14 @@ It ends with `tfps is running`. What it installed:
 | `/etc/systemd/system/tfps.service` | the unit; the installer replaces it on upgrade |
 | `/etc/tfps/config.json` | settings, written once and never overwritten |
 | `/var/lib/tfps/tfps.db` | what TFPS has learned, and its audit log |
+| `/var/lib/tfps/manual_actions-YYYYMM.jsonl` | who placed each `tfps_ctl ban` and `unban`, and why; written on the first one |
+
+The settings the installer writes list the private range `10/8`, every address
+that starts with `10.`, in `ignoreip`.
+
+- TFPS never blocks a source in that range.
+- To change that, edit `ignoreip` in `/etc/tfps/config.json` and restart TFPS.
+  [Tell it which sources to trust](#tell-it-which-sources-to-trust) does both.
 
 ## Check that it is enforcing
 
@@ -71385,8 +71622,9 @@ The journal's startup report names:
 - the mode, `PREVENTION`,
 - where the XDP program went, for example `XDP native (DRV) on eth0`.
 
-It also lists the addresses it never blocks. Out of the box that is only this
-machine's own addresses.
+It also lists the addresses it never blocks. Out of the box those are this
+machine's own addresses and the private range `10/8`, every address that starts
+with `10.`. The installer's settings list that range.
 
 ## Tell it which sources to trust
 
@@ -71397,8 +71635,8 @@ Some sources should never lose access:
 - your own management network.
 
 List them in `ignoreip` in `/etc/tfps/config.json`, as single addresses or
-ranges. This adds a management range and one carrier to the settings the
-installer wrote:
+ranges. This replaces the settings the installer wrote. It trusts a management
+range and one carrier, in place of the installer's `10/8`:
 
 ```bash
 # Run all of these, in order.
@@ -71665,7 +71903,8 @@ sipnab reads `tfps_ctl`'s answers as JSON. It asks with `--json`.
   answer `--json` and still not in that form: a build installed on 2026-09-03
   answered `status`, but its `ban` gave `expires` as a date string, which
   sipnab cannot read. Build `984577dc` or later.
-- [Add TFPS to your voice stack](tfps.md) builds that commit.
+- [Add TFPS to your voice stack](tfps.md) builds a later commit,
+  `68628398`.
 - If your TFPS is v0.2.1 or earlier, run its
   [Install TFPS](tfps.md#install-tfps) step.
   - The installer builds from the checkout and upgrades the release in place.
@@ -71679,9 +71918,9 @@ sudo tfps_ctl status --json
 
 It prints one line of JSON. Its first member is `"enforcement":"active"`, and
 the members after it are `mode`, `interface`, `map`, `blocked_now`, `pairs`,
-`peers`, `last_checkpoint`, `db` and `version`. This build
-still calls itself `0.2.1` in that line. That is because master has not changed
-its version number since the release.
+`peers`, `last_checkpoint`, `db` and `version`. A build at `984577dc`
+calls itself `0.2.1` in that line, and a build at `68628398` calls itself
+`0.3.1`: each names the last release before its commit.
 
 ## Install sipnab
 
@@ -71786,7 +72025,11 @@ Know what you are granting.
 - `CAP_SYS_ADMIN` is a broad capability, and sipnab parses traffic from the
   Internet.
 - If you only want to *read* what TFPS decided, skip the capabilities.
-  - `labels` works without them.
+  - `labels` works without them, with TFPS older than v0.3.0.
+  - From v0.3.0, including the build at `68628398`, TFPS's unit keeps
+    `/var/lib/tfps` readable by root only (`StateDirectoryMode=0700`). So
+    `labels` cannot open TFPS's database as sipnab's user. That conclusion
+    comes from TFPS's unit file; no run on such a build checked it.
   - `status` still answers. It reports enforcement as `inactive`, because it
     cannot see the map.
 - The [different-machine setup](#sipnab-on-a-different-machine) below grants
@@ -85394,6 +85637,8 @@ same check.
   - sipnab's own license is `MIT OR Apache-2.0`.
   - `[licenses]` in [`deny.toml`](deny.toml) lists the licenses a dependency
     may carry.
+  - The list allows no GPL, LGPL or AGPL license. A dual-licensed crate that
+    offers one of them as an alternative passes on its other license.
   - Adding a license to that list takes its own reviewed change, with the
     reason written next to it.
 - **It comes from crates.io.**
@@ -89930,12 +90175,23 @@ Every such download now goes through one rule:
   That action downloads lychee from a release with one `curl` and no checksum, and on 2026-11-08 that download failed the Docs job.
   It also fails a step that uses `taiki-e/install-action` or `sigstore/cosign-installer`, which fetched their tools from GitHub releases
   in one live attempt (RELEASE-FAST D).
+  It also fails a step that uses `aquasecurity/setup-trivy`, `actions/setup-go` or `actions/setup-node` (CI-TRIVY-BINARY-LOOKUP-NETWORK).
+  Each one looks up the release at job time whenever its cache misses, then installs bytes that no pin in this repository names.
+  On 2026-11-27 setup-trivy's lookup of `github.com/aquasecurity/trivy/releases/v0.70.0` answered HTTP 504, and main's Docker scan failed twice.
 - [`.github/actions/pinned-tool`](../../.github/actions/pinned-tool/action.yml) installs those tools instead:
-  cargo-audit, cargo-deny, cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx and cosign.
+  cargo-audit, cargo-deny, cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx, cosign, `trivy`, `go` and `node`.
   - It holds one table, a version and a sha256 per platform for each tool, and fetches through `pinned-download`.
+  - `trivy`, `go` and `node` come from fixed URLs: the `aquasecurity/trivy` release asset, `go.dev/dl` and `nodejs.org/dist`.
+    The action unpacks Go and Node.js whole and puts their `bin` directory on `PATH`; Go runs with `GOTOOLCHAIN=local`.
   - `every_pinned_tool_is_fetched_by_the_one_rule` fails a job that runs one of these tools without it.
+  - [`tests/ci_local_fetch_gate_test.rs`](../../tests/ci_local_fetch_gate_test.rs) fails three things:
+    an `aquasecurity/trivy-action` step without `skip-setup-trivy: true`, a scan with no `pinned-tool` step for `trivy` before it in the same job,
+    and a step that looks up a third-party release at job time.
+  - [`scripts/tests/test_pinned_tool_action.py`](../../scripts/tests/test_pinned_tool_action.py) runs the action's own scripts against fake archives.
   - To bump one, change its `_VERSION` and every `_SHA256_` value together, taking each hash from the release's
     checksum file or the asset's `digest` in `gh api repos/<owner>/<repo>/releases/tags/<tag>`.
+    For Go, compare `https://go.dev/dl/?mode=json&include=all` with the `.sha256` file beside the archive on `dl.google.com`.
+    For Node.js, use the release's `SHASUMS256.txt`.
 - [`scripts/tests/test_fetch_pinned.py`](../../scripts/tests/test_fetch_pinned.py) drives the script against a local HTTP server.
 
 To bump a tool:
@@ -94963,6 +95219,9 @@ Each successful run gets a row here.
 | 0.5.275 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.115+deb13.1-amd64 | 2026-11-26 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.276 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.115+deb13.1-amd64 | 2026-11-26 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.277 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.115+deb13.1-amd64 | 2026-11-27 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.278 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.115+deb13.1-amd64 | 2026-11-30 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.279 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.115+deb13.1-amd64 | 2026-12-01 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.280 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.115+deb13.1-amd64 | 2026-12-01 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it

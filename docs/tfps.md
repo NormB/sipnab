@@ -57,6 +57,8 @@ step, ran as written, in order, on 2026-09-28.
 - A second machine played the attacker.
 - TFPS came from a build of master at
   [`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
+  - The [Install TFPS](#install-tfps) step now builds a later commit,
+    `68628398`. The steps were not run again at that commit.
 - On Debian 13, causing each fault under
   [When something does not work](#when-something-does-not-work) produced what it
   describes.
@@ -82,33 +84,36 @@ it.
 ## Install TFPS
 
 Build TFPS from its master branch, at
-[`984577dc`](https://github.com/sippulse/tfps/commit/984577dc).
+[`68628398`](https://github.com/sippulse/tfps/commit/68628398).
 
+- On the SIP server's own machine, a build at `68628398` sees the SIP
+  server's answers. So it blocks a source after five rejected passwords in
+  ten minutes.
+- v0.3.1, the newest release, does not see those answers. On the SIP
+  server's own machine its failed-password rule never fires.
 - [Let sipnab see and control TFPS](tfps-sipnab.md) needs the `--json`
-  option of `tfps_ctl`.
-- TFPS v0.2.1 and earlier have no `--json` option.
-- Master has it, merged on 2026-09-18. TFPS v0.3.0, released on 2026-10-31,
-  is the first release that has it.
-- The steps below ran on the master build named above. They were not run
-  again on a release.
+  option of `tfps_ctl`. TFPS v0.2.1 and earlier have no `--json` option.
+- The steps below ran on a build at `984577dc`. They were not run again at
+  `68628398` or on a release.
 
 The installer compiles the XDP program on this machine.
 
-- It installs `clang` and `bpftool` for that.
-- It does not install the BPF headers the program includes.
-- So the first line installs them, with `git`:
+- It installs `clang`, `bpftool` and the libbpf headers the program
+  includes.
+- Installers older than v0.3.0 did not install those headers.
+- The first line installs them anyway, with `git`:
 
 ```bash
 # Run all of these, in order.
 sudo apt-get install -y git libbpf-dev
 sudo git clone https://github.com/sippulse/tfps.git /usr/local/src/tfps
-sudo git -C /usr/local/src/tfps checkout 984577dc
+sudo git -C /usr/local/src/tfps checkout 68628398
 cd /usr/local/src/tfps
 sudo TMPDIR=/var/tmp sh packaging/install.sh
 ```
 
-Without `libbpf-dev` the install stops at `fatal error: 'bpf/bpf_helpers.h' file
-not found`.
+Without `libbpf-dev`, an installer older than v0.3.0 stops at `fatal error:
+'bpf/bpf_helpers.h' file not found`.
 
 The build does these things:
 
@@ -134,6 +139,14 @@ It ends with `tfps is running`. What it installed:
 | `/etc/systemd/system/tfps.service` | the unit; the installer replaces it on upgrade |
 | `/etc/tfps/config.json` | settings, written once and never overwritten |
 | `/var/lib/tfps/tfps.db` | what TFPS has learned, and its audit log |
+| `/var/lib/tfps/manual_actions-YYYYMM.jsonl` | who placed each `tfps_ctl ban` and `unban`, and why; written on the first one |
+
+The settings the installer writes list the private range `10/8`, every address
+that starts with `10.`, in `ignoreip`.
+
+- TFPS never blocks a source in that range.
+- To change that, edit `ignoreip` in `/etc/tfps/config.json` and restart TFPS.
+  [Tell it which sources to trust](#tell-it-which-sources-to-trust) does both.
 
 ## Check that it is enforcing
 
@@ -150,8 +163,9 @@ The journal's startup report names:
 - the mode, `PREVENTION`,
 - where the XDP program went, for example `XDP native (DRV) on eth0`.
 
-It also lists the addresses it never blocks. Out of the box that is only this
-machine's own addresses.
+It also lists the addresses it never blocks. Out of the box those are this
+machine's own addresses and the private range `10/8`, every address that starts
+with `10.`. The installer's settings list that range.
 
 ## Tell it which sources to trust
 
@@ -162,8 +176,8 @@ Some sources should never lose access:
 - your own management network.
 
 List them in `ignoreip` in `/etc/tfps/config.json`, as single addresses or
-ranges. This adds a management range and one carrier to the settings the
-installer wrote:
+ranges. This replaces the settings the installer wrote. It trusts a management
+range and one carrier, in place of the installer's `10/8`:
 
 ```bash
 # Run all of these, in order.

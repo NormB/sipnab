@@ -14,7 +14,8 @@
 //! its own kind of trap — scripts and stuck terminals need a way out that does
 //! not depend on the popup rendering correctly.
 
-use crate::tui::{App, KeyCode, KeyEvent, Popup};
+use crate::tui::controllers::{Answer, answer_confirmation};
+use crate::tui::{App, KeyEvent, Popup};
 
 /// Ask before quitting, rather than quitting.
 ///
@@ -36,26 +37,23 @@ pub(in crate::tui) fn request_quit(app: &mut App) {
 /// * `key` - the key event, matched directly.
 ///
 /// # Side effects
-/// `y`/`Y`/Enter quits. `n`/`N`/`Esc`/`q` closes the popup and returns to
-/// whatever view was underneath. Every other key is ignored rather than
-/// treated as a cancel: a stray keypress against an open dialog must not
-/// dismiss the question the dialog is asking.
+/// `y`/`Y` quits. `n`/`N`/`Esc`/`q` closes the popup and returns to
+/// whatever view was underneath. Tab, Shift-Tab and the arrows move between
+/// Yes and No, and Enter takes the selected one (Yes when the popup opens).
+/// Every other key is ignored rather than treated as a cancel: a stray
+/// keypress against an open dialog must not dismiss the question the dialog
+/// is asking. The rule is `confirm::confirm_key`, shared by every two-answer
+/// confirmation.
 pub(in crate::tui) fn handle_quit_confirm_key(app: &mut App, key: KeyEvent) {
-    match key.code {
-        KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
-            app.active_popup = None;
-            app.should_quit = true;
-        }
-        KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
-            app.active_popup = None;
-        }
-        _ => {}
+    if answer_confirmation(app, key) == Some(Answer::Yes) {
+        app.should_quit = true;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::KeyCode;
     use crossterm::event::KeyModifiers;
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -126,14 +124,15 @@ mod tests {
     /// A key that is neither yes nor no leaves the question standing.
     ///
     /// Treating any keypress as a cancel would make the dialog vanish under a
-    /// typist's hands; treating one as a yes would be worse.
+    /// typist's hands; treating one as a yes would be worse. Tab and the
+    /// arrows move between the answers; `confirm`'s tests hold them.
     #[test]
     fn an_unrelated_key_neither_quits_nor_dismisses() {
         for stray in [
             KeyCode::Char('x'),
             KeyCode::Char(' '),
-            KeyCode::Down,
-            KeyCode::Tab,
+            KeyCode::PageDown,
+            KeyCode::Home,
             KeyCode::Char('k'),
         ] {
             let mut app = App::with_processed_messages(Vec::new());

@@ -733,3 +733,477 @@ fn every_direct_download_in_the_release_workflow_retries_and_is_checksummed()
     );
     Ok(())
 }
+
+// ── Tool binaries: no release lookup at job time ─────────────────────────────
+//
+// CI-TRIVY-BINARY-LOOKUP-NETWORK. Docker run 46047562421 on main 6f717a557
+// (2026-11-27) failed twice in "Scan the image for vulnerable OS packages".
+// aquasecurity/trivy-action called aquasecurity/setup-trivy, whose binary
+// cache missed (`Cache not found for input keys:
+// trivy-binary-v0.70.0-Linux-X64`), so it ran Trivy's contrib/install.sh. That
+// script resolves the release with `GET
+// https://github.com/aquasecurity/trivy/releases/<tag>` and `Accept:
+// application/json`; github.com answered 504, the log read `unable to find
+// 'v0.70.0'`, and no scan ran. The DB was cached per day; the binary lookup
+// was not. The checksum install.sh checks comes from the same release, so no
+// pin in this repository ever named the bytes.
+//
+// The rule: a job gets its Trivy from `.github/actions/pinned-tool` (a fixed
+// URL, a sha256 pinned in the repository and checked on a cache hit and a
+// miss, by `scripts/fetch-pinned.sh`), and trivy-action runs with
+// `skip-setup-trivy: true`, so it never installs one itself. No workflow or
+// local action looks up a third-party tool's release at job time.
+// tests/workflow_supply_chain_test.rs lists setup-trivy, setup-go and
+// setup-node with the other actions that fetch their own tool, and requires
+// the pinned-tool step in each job that runs one.
+
+/// The action that scans the image, and the one it calls to install Trivy.
+const TRIVY_ACTION: &str = "aquasecurity/trivy-action";
+const SETUP_TRIVY: &str = "aquasecurity/setup-trivy";
+/// The local action every pinned tool comes from.
+const PINNED_TOOL: &str = "./.github/actions/pinned-tool";
+
+/// Every `steps:` list in a workflow or composite action, each step as its
+/// lines with comments dropped. One list is one job (or one action), so the
+/// order of its steps is the order they run in.
+fn step_lists(body: &str) -> Vec<Vec<String>> {
+    let mut lists: Vec<Vec<String>> = Vec::new();
+    // While inside a list: the indent of `steps:`, and of its items once seen.
+    let mut open: Option<(usize, Option<usize>)> = None;
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        if let Some((steps_indent, item_indent)) = open {
+            let item = item_indent.unwrap_or(indent);
+            // YAML lets the items sit at the key's own indent; anything else
+            // at or left of the key ends the list.
+            let inside = indent > steps_indent
+                || (indent == steps_indent && item == steps_indent && trimmed.starts_with("- "));
+            if inside {
+                if item_indent.is_none() {
+                    open = Some((steps_indent, Some(indent)));
+                }
+                if let Some(list) = lists.last_mut() {
+                    if indent == item && trimmed.starts_with("- ") {
+                        list.push(line.to_string());
+                    } else if let Some(step) = list.last_mut() {
+                        step.push('\n');
+                        step.push_str(line);
+                    }
+                }
+                continue;
+            }
+            open = None;
+        }
+        if trimmed == "steps:" {
+            open = Some((indent, None));
+            lists.push(Vec::new());
+        }
+    }
+    lists
+}
+
+/// The action a step uses, without its `@ref`, or `None` for a `run:` step.
+fn step_uses(step: &str) -> Option<&str> {
+    step.lines().find_map(|l| {
+        let t = l.trim_start().trim_start_matches("- ");
+        let used = t.strip_prefix("uses:")?.trim();
+        let used = used.split(" #").next().unwrap_or(used).trim();
+        Some(used.split('@').next().unwrap_or(used))
+    })
+}
+
+/// The value of one `with:` input of a step, quotes and comment removed.
+fn step_input<'a>(step: &'a str, name: &str) -> Option<&'a str> {
+    step.lines().find_map(|l| {
+        let t = l.trim_start().trim_start_matches("- ");
+        let v = t.strip_prefix(name)?.strip_prefix(':')?;
+        let v = v.split(" #").next().unwrap_or(v).trim();
+        Some(v.trim_matches(['\'', '"']))
+    })
+}
+
+/// The repositories that are this one: a release lookup of our own latest
+/// release is a reference by design (bench.yml measures against it, checked
+/// against the release's own .sha256), not a pinned tool.
+fn is_this_repository(repo: &str) -> bool {
+    matches!(
+        repo.trim_matches(['"', '\'']),
+        "NormB/sipnab" | "$GITHUB_REPOSITORY" | "${GITHUB_REPOSITORY}" | "${{ github.repository }}"
+    )
+}
+
+/// Why one step looks up a third-party tool's release at job time, or `None`.
+///
+/// A lookup is any request that asks GitHub which release a name means: a
+/// release page or the releases API, `gh release`, or Trivy's install.sh,
+/// which does the page lookup itself. A fixed `releases/download/<tag>/<file>`
+/// URL is not a lookup; tests/workflow_supply_chain_test.rs holds that every
+/// such download is checksum-checked.
+fn release_lookup(step: &str) -> Option<String> {
+    let code: String = step
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if code.contains("contrib/install.sh") {
+        return Some(
+            "runs Trivy's contrib/install.sh, which looks up \
+             github.com/aquasecurity/trivy/releases/<tag> at job time"
+                .to_string(),
+        );
+    }
+    for host in ["api.github.com/repos/", "github.com/", "gh api repos/"] {
+        let mut rest = code.as_str();
+        while let Some(at) = rest.find(host) {
+            // `api.github.com/repos/` also contains `github.com/`; the path
+            // after `github.com/` then starts with `repos/`, which the API
+            // pass already judged.
+            let path = &rest[at + host.len()..];
+            rest = path;
+            let mut parts = path.splitn(4, '/');
+            let (Some(owner), Some(name), Some(kind)) = (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            if host == "github.com/" && owner == "repos" {
+                continue;
+            }
+            if !kind.starts_with("releases") {
+                continue;
+            }
+            let tail = parts.next().unwrap_or("");
+            let kind_end = kind
+                .find(|c: char| !c.is_ascii_alphanumeric())
+                .unwrap_or(kind.len());
+            if &kind[..kind_end] != "releases" {
+                continue;
+            }
+            let fixed_download =
+                host == "github.com/" && kind == "releases" && tail.starts_with("download/");
+            let repo = format!("{owner}/{name}");
+            if !fixed_download && !is_this_repository(&repo) {
+                return Some(format!(
+                    "looks up a release of {repo} through {host} at job time"
+                ));
+            }
+        }
+    }
+    // `$(gh release ...)` and `(gh ...)` start the command after the bracket.
+    let words: Vec<&str> = code
+        .split_whitespace()
+        .map(|w| w.rsplit(['(', '`']).next().unwrap_or(w))
+        .collect();
+    for (i, w) in words.iter().enumerate() {
+        if *w != "gh" || words.get(i + 1) != Some(&"release") {
+            continue;
+        }
+        let repo = words[i..]
+            .iter()
+            .take_while(|w| !w.ends_with(';') && **w != "&&" && **w != "|" && **w != "||")
+            .zip(words[i + 1..].iter())
+            .find(|(flag, _)| **flag == "-R" || **flag == "--repo")
+            .map(|(_, r)| *r);
+        match repo {
+            Some(r) if is_this_repository(r) => {}
+            Some(r) => return Some(format!("runs `gh release` against {r} at job time")),
+            None => {
+                return Some(
+                    "runs `gh release` with no -R, so the repository it looks up is \
+                     whatever the checkout's remote says"
+                        .to_string(),
+                );
+            }
+        }
+    }
+    None
+}
+
+/// Every reason one job's steps get Trivy other than through the one rule.
+fn trivy_install_problems(steps: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, step) in steps.iter().enumerate() {
+        let first = step.lines().next().unwrap_or("").trim();
+        if let Some(why) = release_lookup(step) {
+            out.push(format!("`{first}` {why}"));
+        }
+        if step.contains("aquasec/trivy") && !step.contains("aquasec/trivy@sha256:") {
+            out.push(format!(
+                "`{first}` runs the aquasec/trivy image by tag, not by digest: an unpinned binary"
+            ));
+        }
+        match step_uses(step) {
+            Some(SETUP_TRIVY) => out.push(format!(
+                "`{first}` uses {SETUP_TRIVY}, which runs install.sh's release lookup on a \
+                 cache miss and checks the binary against nothing this repository pins"
+            )),
+            Some(TRIVY_ACTION) => {
+                if step_input(step, "skip-setup-trivy") != Some("true") {
+                    out.push(format!(
+                        "`{first}` lets {TRIVY_ACTION} install Trivy through {SETUP_TRIVY} \
+                         (a release lookup on a cache miss, no pinned checksum); \
+                         set `skip-setup-trivy: true`"
+                    ));
+                }
+                if step_input(step, "version").is_some() {
+                    out.push(format!(
+                        "`{first}` passes `version:`, which {TRIVY_ACTION} ignores when it skips \
+                         setup; the version scanned is TRIVY_VERSION in {PINNED_TOOL}"
+                    ));
+                }
+                let pinned_before = steps[..i].iter().any(|s| {
+                    step_uses(s) == Some(PINNED_TOOL) && step_input(s, "tool") == Some("trivy")
+                });
+                if !pinned_before {
+                    out.push(format!(
+                        "`{first}` runs whatever `trivy` is on PATH: no `uses: {PINNED_TOOL}` \
+                         step with `tool: trivy` comes before it in this job"
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The pinned install, then the scan: what docker.yml does.
+fn pinned_trivy_job(scan_with: &str) -> String {
+    format!(
+        "    steps:\n      - uses: actions/checkout@abc # v7\n      - name: Install the pinned Trivy\n        \
+         uses: {PINNED_TOOL}\n        with:\n          tool: trivy\n      - name: Scan\n        \
+         uses: {TRIVY_ACTION}@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0\n        \
+         with:\n          image-ref: sipnab:smoke\n{scan_with}"
+    )
+}
+
+/// One job's problems, from its YAML.
+fn job_problems(yaml: &str) -> Vec<String> {
+    step_lists(yaml)
+        .iter()
+        .flat_map(|s| trivy_install_problems(s))
+        .collect()
+}
+
+/// The shapes the rule accepts: a pinned install before a scan that skips
+/// setup, and steps that do not install Trivy at all.
+#[test]
+fn the_trivy_install_rule_accepts_the_pinned_install() {
+    let skip = "          skip-setup-trivy: true\n";
+    let cases: Vec<(&str, String)> = vec![
+        ("pinned install, then skip", pinned_trivy_job(skip)),
+        ("skip quoted with single quotes", pinned_trivy_job("          skip-setup-trivy: 'true'\n")),
+        ("skip quoted with double quotes", pinned_trivy_job("          skip-setup-trivy: \"true\"\n")),
+        ("skip with a trailing comment", pinned_trivy_job("          skip-setup-trivy: true # pinned-tool installs it\n")),
+        ("skip after other inputs", pinned_trivy_job("          format: sarif\n          output: trivy.sarif\n          skip-setup-trivy: true\n")),
+        ("a run step with no tool at all", "    steps:\n      - run: cargo build\n".to_string()),
+        (
+            "a fixed releases/download URL is not a lookup",
+            "    steps:\n      - uses: ./.github/actions/pinned-download\n        with:\n          sha256: abc\n          url: https://github.com/aquasecurity/trivy/releases/download/v0.70.0/trivy_0.70.0_Linux-64bit.tar.gz\n".to_string(),
+        ),
+        (
+            "our own latest release, as bench.yml reads it",
+            "    steps:\n      - run: |\n          tag=$(gh release view -R \"$GITHUB_REPOSITORY\" --json tagName --jq .tagName)\n".to_string(),
+        ),
+        (
+            "our own release page by name",
+            "    steps:\n      - run: echo https://github.com/NormB/sipnab/releases/latest\n".to_string(),
+        ),
+        (
+            "a lookup only in a comment",
+            "    steps:\n      # was: bash ./trivy/contrib/install.sh -b bin v0.70.0\n      - run: trivy --version\n".to_string(),
+        ),
+        (
+            "the image pinned by digest",
+            format!("    steps:\n      - run: docker run --rm aquasec/trivy@sha256:{} image x\n", "a".repeat(64)),
+        ),
+        (
+            "two jobs, each pinned",
+            format!("jobs:\n  a:\n{}  b:\n{}", pinned_trivy_job(skip), pinned_trivy_job(skip)),
+        ),
+        (
+            "a GitHub page that is not a release",
+            "    steps:\n      - run: echo https://github.com/aquasecurity/trivy/issues/1\n".to_string(),
+        ),
+    ];
+    assert!(
+        cases.len() >= 12,
+        "{} success cases; 12 is the floor",
+        cases.len()
+    );
+    for (what, yaml) in &cases {
+        let found = job_problems(yaml);
+        assert!(found.is_empty(), "{what}: refused\n{yaml}\n{found:#?}");
+    }
+}
+
+/// The shapes the rule refuses, each with the reason it names.
+#[test]
+fn the_trivy_install_rule_refuses_a_lookup_or_an_unpinned_binary() {
+    let main_before = "    steps:\n      - name: Scan the image for vulnerable OS packages\n        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0\n        with:\n          image-ref: sipnab:smoke\n";
+    let cases: Vec<(&str, String, &str)> = vec![
+        ("docker.yml on main 6f717a557: no skip", main_before.to_string(), "set `skip-setup-trivy: true`"),
+        ("docker.yml on main 6f717a557: nothing pinned", main_before.to_string(), "whatever `trivy` is on PATH"),
+        ("skip false", pinned_trivy_job("          skip-setup-trivy: false\n"), "set `skip-setup-trivy: true`"),
+        ("skip yes is not true", pinned_trivy_job("          skip-setup-trivy: yes\n"), "set `skip-setup-trivy: true`"),
+        ("pinned, no skip", pinned_trivy_job(""), "set `skip-setup-trivy: true`"),
+        (
+            "skip, but nothing pinned",
+            format!("    steps:\n      - uses: {TRIVY_ACTION}@abc\n        with:\n          skip-setup-trivy: true\n"),
+            "whatever `trivy` is on PATH",
+        ),
+        (
+            "setup-trivy used directly",
+            format!("    steps:\n      - uses: {SETUP_TRIVY}@3fb12ec12f41e471780db15c232d5dd185dcb514 # v0.2.6\n        with:\n          version: v0.70.0\n"),
+            "uses aquasecurity/setup-trivy",
+        ),
+        (
+            "install.sh run by hand",
+            "    steps:\n      - run: bash ./trivy/contrib/install.sh -b bin -c setup-trivy v0.70.0\n".to_string(),
+            "contrib/install.sh",
+        ),
+        (
+            "the release page install.sh requests",
+            "    steps:\n      - run: curl -H 'Accept: application/json' https://github.com/aquasecurity/trivy/releases/v0.70.0\n".to_string(),
+            "looks up a release of aquasecurity/trivy",
+        ),
+        (
+            "the latest release page",
+            "    steps:\n      - run: curl -sI https://github.com/aquasecurity/trivy/releases/latest\n".to_string(),
+            "looks up a release of aquasecurity/trivy",
+        ),
+        (
+            "the releases API",
+            "    steps:\n      - run: curl -s https://api.github.com/repos/aquasecurity/trivy/releases/latest\n".to_string(),
+            "through api.github.com/repos/",
+        ),
+        (
+            "gh api of the releases",
+            "    steps:\n      - run: gh api repos/aquasecurity/trivy/releases/tags/v0.70.0 --jq .assets\n".to_string(),
+            "through gh api repos/",
+        ),
+        (
+            "gh release download of a third-party repo",
+            "    steps:\n      - run: gh release download v0.70.0 -R aquasecurity/trivy -p '*Linux-64bit.tar.gz'\n".to_string(),
+            "against aquasecurity/trivy",
+        ),
+        (
+            "the image by tag",
+            "    steps:\n      - run: docker run --rm aquasec/trivy:0.70.0 image sipnab:smoke\n".to_string(),
+            "by tag, not by digest",
+        ),
+        (
+            "a version input the skipped setup ignores",
+            pinned_trivy_job("          skip-setup-trivy: true\n          version: v0.69.0\n"),
+            "passes `version:`",
+        ),
+    ];
+    assert!(
+        cases.len() >= 12,
+        "{} failure cases; 12 is the floor",
+        cases.len()
+    );
+    for (what, yaml, reason) in &cases {
+        let found = job_problems(yaml);
+        assert!(
+            found.iter().any(|p| p.contains(reason)),
+            "{what}: not refused for `{reason}`\n{yaml}\nfound: {found:#?}"
+        );
+    }
+}
+
+/// Order, scope and parsing edges.
+#[test]
+fn the_trivy_install_rule_edges() {
+    let skip = "          skip-setup-trivy: true\n";
+    let scan = format!("      - uses: {TRIVY_ACTION}@abc\n        with:\n{skip}");
+    let pin = format!("      - uses: {PINNED_TOOL}\n        with:\n          tool: trivy\n");
+    // (what, yaml, expected number of problems)
+    let cases: Vec<(&str, String, usize)> = vec![
+        ("pin after the scan is too late", format!("    steps:\n{scan}{pin}"), 1),
+        ("pin in another job does not count", format!("jobs:\n  a:\n    steps:\n{pin}  b:\n    steps:\n{scan}"), 1),
+        (
+            "pinned-tool for another tool does not count",
+            format!("    steps:\n      - uses: {PINNED_TOOL}\n        with:\n          tool: cosign\n{scan}"),
+            1,
+        ),
+        ("a pinned-download of trivy is not pinned-tool", format!("    steps:\n      - uses: ./.github/actions/pinned-download\n        with:\n          name: trivy\n{scan}"), 1),
+        ("two scans after one pin", format!("    steps:\n{pin}{scan}{scan}"), 0),
+        ("two scans, no pin, one problem each", format!("    steps:\n{scan}{scan}"), 2),
+        ("composite action steps", format!("runs:\n  using: composite\n  steps:\n{pin}{scan}"), 0),
+        ("a step whose first key is name", format!("    steps:\n{pin}      - name: Scan\n        uses: {TRIVY_ACTION}@abc\n        with:\n{skip}"), 0),
+        ("an empty steps list", "    steps:\n  other: 1\n".to_string(), 0),
+        ("no steps at all", "name: x\non: push\n".to_string(), 0),
+        ("both a lookup and no skip in one step", format!("    steps:\n{pin}      - uses: {TRIVY_ACTION}@abc\n        env:\n          X: https://github.com/aquasecurity/trivy/releases/latest\n"), 2),
+        ("gh release with no -R", "    steps:\n      - run: gh release view --json tagName\n".to_string(), 1),
+        ("gh release after a chained command uses its own -R", "    steps:\n      - run: git fetch -R x && gh release view -R \"$GITHUB_REPOSITORY\"\n".to_string(), 0),
+        ("a commented-out skip does not count", format!("    steps:\n{pin}      - uses: {TRIVY_ACTION}@abc\n        with:\n          # skip-setup-trivy: true\n          image-ref: x\n"), 1),
+    ];
+    assert!(
+        cases.len() >= 12,
+        "{} edge cases; 12 is the floor",
+        cases.len()
+    );
+    for (what, yaml, want) in &cases {
+        let found = job_problems(yaml);
+        assert_eq!(found.len(), *want, "{what}:\n{yaml}\nfound: {found:#?}");
+    }
+}
+
+/// Every workflow and local action gets Trivy through the one rule, and no
+/// step looks up a third-party tool's release at job time.
+#[test]
+fn no_job_installs_trivy_through_a_release_lookup() -> Result<(), TestError> {
+    let mut files: Vec<(String, String)> = Vec::new();
+    for dir in [".github/workflows", ".github/actions"] {
+        let dir =
+            test_prereq::required("tracked-file", test_prereq::path_exists(&repo().join(dir)))?;
+        for entry in std::fs::read_dir(&dir)? {
+            let path = entry?.path();
+            let path = if path.is_dir() {
+                path.join("action.yml")
+            } else {
+                path
+            };
+            if path.extension().and_then(|e| e.to_str()) != Some("yml") || !path.exists() {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(repo())
+                .unwrap_or(&path)
+                .display()
+                .to_string();
+            files.push((rel, std::fs::read_to_string(&path)?));
+        }
+    }
+    files.sort();
+    let mut scans = 0usize;
+    let mut found = Vec::new();
+    for (name, body) in &files {
+        for steps in step_lists(body) {
+            scans += steps
+                .iter()
+                .filter(|s| step_uses(s) == Some(TRIVY_ACTION))
+                .count();
+            for p in trivy_install_problems(&steps) {
+                found.push(format!("{name}: {p}"));
+            }
+        }
+    }
+    assert!(
+        files.iter().any(|(n, _)| n.ends_with("docker.yml")) && scans > 0,
+        "no {TRIVY_ACTION} step found in {} files; docker.yml scans the image, so the scan stopped matching",
+        files.len()
+    );
+    assert!(
+        found.is_empty(),
+        "these steps can fail on a GitHub outage, or run a Trivy no pin in this repository \
+         names (CI-TRIVY-BINARY-LOOKUP-NETWORK). Install it first with\n  - uses: {PINNED_TOOL}\n    \
+         with:\n      tool: trivy\nand give {TRIVY_ACTION} `skip-setup-trivy: true`:\n  {}",
+        found.join("\n  ")
+    );
+    Ok(())
+}

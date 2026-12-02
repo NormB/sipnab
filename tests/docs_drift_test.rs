@@ -1161,6 +1161,9 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     // the command stops on an interactive install prompt, so dropping it to
     // satisfy this gate would leave a fence that does not run unattended.
     ("yes", &["docs/rest-api.md", "website/content/docs/api.md"]),
+    // curl's `--next`, in the early-refusal check of the REST API page: it
+    // sends a second request on the same connection.
+    ("next", &["docs/rest-api.md", "website/content/docs/api.md"]),
     (
         "preserve",
         &[
@@ -6814,13 +6817,20 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1534 -> 1538 (SIP torture tests): the verdict and coverage tables of
     // "IETF SIP torture tests" in docs/internals/testing.md and its site
     // mirror (+4).
-    // 1538 -> 1531 (changelog outlines 0.5.164 down to 0.1.0-alpha): these
+    // 1538 -> 1540 (#969): the view-to-contents table of "Export a WAV from
+    // the TUI" in docs/examples.md and its site mirror (+2).
+    // 1540 -> 1542 (CSV-CONFIGURED-COLUMNS): the column table of "Save the
+    // call list's columns as CSV" in docs/tui-walkthrough.md and its site
+    // mirror (+2).
+    // 1542 -> 1544 (EXIT-POPUP-NAVIGATION): the "Confirmation dialogs" table
+    // of docs/keybindings.md and its site mirror (+2).
+    // 1544 -> 1537 (changelog outlines 0.5.164 down to 0.1.0-alpha): these
     // CHANGELOG.md tables become outline sub-bullets (-7): the 0.5.119
     // `--cores` throughput table; the 0.5.96 round-trip source table, the
     // 0.5.91 `--cores` table and the 0.5.88 P-Charging-Vector strategy
     // table; the 0.5.70 per-platform `-d` default table and the 0.5.53
     // output-error exit table; the 0.4.16 `--cores` before/after table.
-    const EXPECTED_TABLES: usize = 1531;
+    const EXPECTED_TABLES: usize = 1537;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;

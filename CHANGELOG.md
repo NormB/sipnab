@@ -16,6 +16,71 @@ entry that carries them.
   - Effect: each entry says what changed, what to do and where the detail is; entries about hooks, CI and tests are removed.
   - Docs: [The format of an entry](docs/internals/build-ci-release.md#the-format-of-an-entry).
 
+## [0.5.281] - 2026-12-02
+
+### Added
+
+- **The TUI's CSV save can write the call list's visible columns.**
+  - Effect: With `csv_columns = "call-list"` under `[display]`, the file holds `call_id`, then the shown columns in the call list's order.
+  - Limit: Without the key, the file keeps the fixed column set.
+  - Docs: [Save the call list's columns as CSV](docs/tui-walkthrough.md#save-the-call-lists-columns-as-csv)
+
+### Fixed
+
+- **Tab and the arrow keys move between the answers of every TUI confirmation.**
+  - Was: The quit dialog drew `[ Yes ]` and `[ No ]` buttons, but Tab and the arrows did nothing and Enter always quit.
+  - Effect: Tab, Shift+Tab and the arrows move the selection, and Enter takes the selected answer.
+  - Effect: The clear, unsaved-notes and G.729 dialogs work the same way; Tab also moves through settings and the column selector.
+  - Docs: [Confirmation dialogs](docs/keybindings.md#confirmation-dialogs)
+- **Enter no longer downloads the G.729 tables or discards unsaved notes.**
+  - Was: A plain Enter on the G.729 offer downloaded the tables, and on the unsaved-notes prompt it dropped the notes.
+  - Effect: Enter on the G.729 offer no longer downloads; Not now is preselected, as documented.
+  - Effect: Enter on the unsaved-notes prompt no longer discards the notes; Keep this capture is preselected.
+  - Docs: [Confirmation dialogs](docs/keybindings.md#confirmation-dialogs)
+- **Uprobe TLS capture on ARM reads each record only after the kernel finished writing it.**
+  - Was: On aarch64, sipnab could read a record's bytes before the kernel finished writing them, and decode a garbled or short TLS message.
+  - Effect: A record whose length does not fit the ring stops the read there, and sipnab no longer reads outside the ring.
+- **A saved file reports an error when its directory cannot be synced to disk.**
+  - Was: Several writes reported success without syncing the file's directory, so a crash could still lose the new file.
+  - Effect: The error says the new contents are in place but may not survive a crash.
+  - Effect: This covers config, names, notes and TUI saves, `--strip-secrets`, `--redact-map`, `--notes` copies and `--vcon-fetch`.
+  - Effect: The fleet member's spool and the fleet center's store files are synced the same way.
+- **A refused HTTP request no longer breaks the client's next request on that connection.**
+  - Was: An answer sent before the body was read (`401`, `403`, `405`, `413`, `503`) left the connection open, then reset it, so the next request failed.
+  - Effect: Such an answer carries `Connection: close`, and sipnab reads the rest of the body before a clean close, with `close_notify` over TLS.
+  - Effect: This covers the REST API, its console, MCP over HTTP, the fleet center and the metrics endpoint.
+  - Limit: sipnab reads at most 8 MiB of a refused body, for at most 5 seconds.
+  - Docs: [A refusal sent before sipnab reads the body ends the connection](docs/rest-api.md#a-refusal-sent-before-sipnab-reads-the-body-ends-the-connection)
+
+## [0.5.280] - 2026-12-01
+
+### Changed
+
+- **The TFPS guide builds `68628398`, which blocks password guessers on the SIP server's machine.**
+  - Effect: TFPS v0.3.1 never sees the answers a SIP server on the same machine sends, so its failed-password rule never fires there.
+  - Effect: The guide says TFPS's installer trusts `10/8` in `ignoreip`, and how to change that.
+  - Limit: The guide's steps last ran at `984577dc`; they were not run again at `68628398`.
+  - Docs: [Install TFPS](docs/tfps.md#install-tfps)
+
+### Fixed
+
+- **Save as WAV from the RTP Streams view saves only the selected stream.**
+  - Was: The TUI saved the whole call as a stereo file of its first two streams, whichever stream was selected (#969).
+  - Effect: The RTP Streams list and Stream Detail save the highlighted stream alone, as a mono file, in calls with any number of streams.
+  - Do: Save from the call list or the call flow to get the whole call in one file.
+  - Docs: [Export a WAV from the TUI](docs/examples.md#export-a-wav-from-the-tui)
+
+## [0.5.279] - 2026-12-01
+
+### Security
+
+- **The TypeScript client's lockfile advanced past the `cross-spawn` advisory GHSA-ghv9-86vm-4v8m.**
+  - Was: `cross-spawn` 7.0.6 allows command injection on Windows when it spawns a batch file (CVE-2026-137199).
+  - Effect: `clients/typescript/package-lock.json` resolves `cross-spawn` 7.1.2.
+  - Do: run `npm ci` again in `clients/typescript` if you installed the example client.
+  - Limit: no sipnab binary or package contains it; only the TypeScript example client installs it.
+  - Docs: [`docs/mcp-deploy.md`](docs/mcp-deploy.md).
+
 ## [0.5.278] - 2026-11-30
 
 ### Changed
