@@ -23,6 +23,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `PERF_TYPE_TRACEPOINT`.
 const PERF_TYPE_TRACEPOINT: u32 = 2;
@@ -102,6 +103,21 @@ struct PerfEventAttr {
 const MMAP_DATA_HEAD: usize = 1024;
 /// Byte offset of `data_tail` within `perf_event_mmap_page`.
 const MMAP_DATA_TAIL: usize = 1032;
+
+/// Whether a record whose header claims `size` bytes can be read and stepped
+/// over, with `published` bytes between the tail and the head and a data
+/// area of `data_size` bytes.
+///
+/// The kernel moves the head only past whole records, never laps unread data
+/// on a writable mapping, and sizes a record to at least its eight-byte
+/// header. A header that breaks any of these is malformed:
+/// * under 8 bytes, the walk would never advance;
+/// * past the head, the rest is not published and may be half-written;
+/// * over the data area (the size is a `u16`, up to 64 KiB, and one page is
+///   4 KiB on most hosts), a wrapped copy would read past the mapping.
+fn record_is_walkable(size: usize, published: u64, data_size: usize) -> bool {
+    size >= 8 && size <= data_size && (size as u64) <= published
+}
 
 /// One CPU's perf ring for a tracepoint.
 pub struct PerfRing {
@@ -237,10 +253,22 @@ impl PerfRing {
         self.lost
     }
 
-    /// Read the metadata page's head pointer.
+    /// Read the metadata page's head pointer, with acquire ordering.
+    ///
+    /// The kernel's protocol (linux/perf_event.h, on `data_head`): "User-space
+    /// reading the @data_head value should issue an smp_rmb(), after reading
+    /// this value." The kernel writes a record's bytes and then publishes the
+    /// new head; without the barrier a weakly ordered CPU (aarch64) may load
+    /// those bytes before the head and see them half-written. An acquire load
+    /// orders every later read of the data area after this one, which is what
+    /// the barrier is for. Every head read goes through here.
     fn head(&self) -> u64 {
-        // SAFETY: the metadata page is mapped and at least one page long.
-        unsafe { std::ptr::read_volatile(self.base.add(MMAP_DATA_HEAD).cast::<u64>()) }
+        // SAFETY: the metadata page is mapped, page-aligned and at least one
+        // page long, so `data_head` at byte 1024 is in bounds and 8-aligned.
+        // The kernel writes it concurrently; an atomic load is the access the
+        // memory model allows for that.
+        let head = unsafe { AtomicU64::from_ptr(self.base.add(MMAP_DATA_HEAD).cast::<u64>()) };
+        head.load(Ordering::Acquire)
     }
 
     /// Read the tail pointer.
@@ -260,12 +288,20 @@ impl PerfRing {
     }
 
     /// Copy `len` bytes out of the ring at `pos`, wrapping at the end.
-    fn copy_out(&self, pos: u64, len: usize) -> Vec<u8> {
+    ///
+    /// `None` when `len` is larger than the data area: such a copy would wrap
+    /// more than once and read past the end of the mapping.
+    fn copy_out(&self, pos: u64, len: usize) -> Option<Vec<u8>> {
+        if len > self.data_size {
+            return None;
+        }
         let mut out = vec![0u8; len];
         let start = (pos as usize) & (self.data_size - 1);
         let first = len.min(self.data_size - start);
-        // SAFETY: the data area begins one page in and is `data_size` long;
-        // both copies stay inside it by construction.
+        // SAFETY: the data area begins one page in and is `data_size` long.
+        // `start < data_size`, so the first copy of `first <= data_size -
+        // start` bytes stays inside it; the second copies `len - first <=
+        // data_size` bytes from its start, which the check above holds.
         unsafe {
             let data = self.base.add(self.map_len - self.data_size);
             std::ptr::copy_nonoverlapping(data.add(start), out.as_mut_ptr(), first);
@@ -273,7 +309,7 @@ impl PerfRing {
                 std::ptr::copy_nonoverlapping(data, out.as_mut_ptr().add(first), len - first);
             }
         }
-        out
+        Some(out)
     }
 
     /// Drain every record currently in the ring, handing each raw tracepoint
@@ -286,18 +322,21 @@ impl PerfRing {
         let mut seen = 0;
 
         while tail < head {
-            let hdr = self.copy_out(tail, 8);
+            let Some(hdr) = self.copy_out(tail, 8) else {
+                break;
+            };
             let ev_type = u32::from_le_bytes(hdr[0..4].try_into().unwrap_or_default());
             let size = u16::from_le_bytes(hdr[6..8].try_into().unwrap_or_default()) as usize;
-            if size < 8 {
-                // A zero-length record would spin this loop forever.
+            if !record_is_walkable(size, head - tail, self.data_size) {
+                // Malformed: stop at this header, deliver nothing from it and
+                // release nothing past it.
                 break;
             }
 
             match ev_type {
                 PERF_RECORD_SAMPLE => {
                     // PERF_SAMPLE_RAW: a u32 length, then that many bytes.
-                    let body = self.copy_out(tail + 8, size - 8);
+                    let body = self.copy_out(tail + 8, size - 8).unwrap_or_default();
                     if body.len() >= 4 {
                         let raw_len =
                             u32::from_le_bytes(body[0..4].try_into().unwrap_or_default()) as usize;
@@ -309,7 +348,7 @@ impl PerfRing {
                 }
                 PERF_RECORD_LOST => {
                     // Body is { u64 id, u64 lost }.
-                    let body = self.copy_out(tail + 8, size - 8);
+                    let body = self.copy_out(tail + 8, size - 8).unwrap_or_default();
                     if body.len() >= 16 {
                         self.lost = self.lost.saturating_add(u64::from_le_bytes(
                             body[8..16].try_into().unwrap_or_default(),
@@ -567,6 +606,229 @@ mod tests {
              lying one by its header size"
         );
         Ok(())
+    }
+
+    /// The kernel moves `data_head` only past whole records, so a header that
+    /// claims more bytes than lie between the tail and the head is malformed.
+    /// The bytes past the head are not published: they may be half-written or
+    /// stale. The walk stops at that header, delivers nothing from it, and
+    /// does not hand the unpublished space back to the kernel.
+    #[test]
+    fn a_record_longer_than_what_the_kernel_published_is_not_read() -> Result<(), TestError> {
+        // A sample whose header claims 32 bytes, of which 16 are published.
+        let mut short = fake::header(PERF_RECORD_SAMPLE, 32);
+        short.extend_from_slice(&4u32.to_le_bytes());
+        short.extend_from_slice(b"abcd");
+        assert_eq!(short.len(), 16, "fixture: 16 bytes published");
+        let (mut ring, _file) = fake::ring(1, 0, &short)?;
+
+        let mut got = Vec::new();
+        let n = ring.drain(|raw| got.push(raw.to_vec()));
+
+        assert_eq!(n, 0, "a record that runs past the head is not delivered");
+        assert!(got.is_empty(), "no bytes of it reach the caller: {got:?}");
+        assert_eq!(
+            ring.tail(),
+            0,
+            "the tail must not move past the head into space the kernel has not published"
+        );
+        Ok(())
+    }
+
+    /// Records before a malformed one are still delivered, and the tail stops
+    /// exactly at the malformed header.
+    #[test]
+    fn records_before_an_over_long_header_are_kept() -> Result<(), TestError> {
+        let mut records = fake::sample(b"kept")?;
+        let stuck_at = records.len() as u64;
+        records.extend(fake::header(PERF_RECORD_SAMPLE, 4000));
+        let (mut ring, _file) = fake::ring(1, 0, &records)?;
+
+        let mut got = Vec::new();
+        assert_eq!(
+            ring.drain(|raw| got.push(raw.to_vec())),
+            1,
+            "only the whole record"
+        );
+        assert_eq!(
+            got,
+            vec![b"kept".to_vec()],
+            "the record before is delivered"
+        );
+        assert_eq!(
+            ring.tail(),
+            stuck_at,
+            "the tail stops at the over-long header"
+        );
+        Ok(())
+    }
+
+    /// A record length is a `u16` from the ring, so it can claim up to 64 KiB,
+    /// and a one-page data area is 4 KiB on most hosts. A length larger than
+    /// the data area would make the wrapped copy run past the end of the
+    /// mapping. It is refused before any copy, even when the head (here
+    /// corrupted to sit 64 KiB ahead) would cover it.
+    #[test]
+    fn a_record_longer_than_the_data_area_is_never_copied() -> Result<(), TestError> {
+        use std::os::unix::fs::FileExt;
+        let data_size = fake::page() as u64;
+        let claimed: u16 = 0xFFF8;
+        assert!(
+            u64::from(claimed) > data_size,
+            "fixture: the claim must exceed this host's {data_size}-byte data area"
+        );
+        let mut records = fake::header(PERF_RECORD_SAMPLE, claimed);
+        records.extend_from_slice(&4u32.to_le_bytes());
+        records.extend_from_slice(b"abcd");
+        // Start near the end, so an unchecked copy wraps and runs on.
+        let start = data_size - 8;
+        let (mut ring, file) = fake::ring(1, start, &records)?;
+        file.write_at(
+            &(start + u64::from(claimed)).to_le_bytes(),
+            MMAP_DATA_HEAD as u64,
+        )
+        .map_err(|e| format!("corrupt data_head: {e}"))?;
+
+        let mut got = Vec::new();
+        let n = ring.drain(|raw| got.push(raw.to_vec()));
+
+        assert_eq!(n, 0, "nothing longer than the data area is delivered");
+        assert!(got.is_empty(), "no bytes of it reach the caller");
+        assert_eq!(
+            ring.tail(),
+            start,
+            "the tail stops at the impossible header"
+        );
+        Ok(())
+    }
+
+    /// A record that ends exactly at the head is whole and is delivered: the
+    /// bound is "no further than the head", not "short of it".
+    #[test]
+    fn a_record_ending_exactly_at_the_head_is_delivered() -> Result<(), TestError> {
+        let records = fake::sample(b"exact")?;
+        let (mut ring, _file) = fake::ring(1, 0, &records)?;
+        assert_eq!(
+            ring.head(),
+            records.len() as u64,
+            "fixture: head at the end"
+        );
+
+        let mut got = Vec::new();
+        assert_eq!(
+            ring.drain(|raw| got.push(raw.to_vec())),
+            1,
+            "the record is whole"
+        );
+        assert_eq!(got, vec![b"exact".to_vec()], "its payload, whole");
+        assert_eq!(ring.tail(), ring.head(), "and its space is released");
+        Ok(())
+    }
+
+    /// The walk rule at each of its edges: the smallest record, a record that
+    /// fills exactly what is published, one byte past it, the whole data area
+    /// and one byte over it.
+    #[test]
+    fn a_record_is_walkable_only_inside_the_published_bytes_and_the_data_area() {
+        let data = 4096usize;
+        let cases: [(usize, u64, bool, &str); 10] = [
+            (8, 8, true, "the smallest record, exactly published"),
+            (7, 64, false, "shorter than its own header"),
+            (0, 64, false, "a zero size never advances"),
+            (16, 16, true, "ends exactly at the head"),
+            (24, 16, false, "runs past the head"),
+            (16, 0, false, "nothing published"),
+            (data, data as u64, true, "the whole data area"),
+            (data + 8, u64::MAX, false, "larger than the data area"),
+            (
+                usize::from(u16::MAX),
+                u64::MAX,
+                false,
+                "the largest u16 size",
+            ),
+            (
+                64,
+                u64::MAX,
+                true,
+                "a head far ahead does not shrink the bound",
+            ),
+        ];
+        for (size, published, want, why) in cases {
+            assert_eq!(
+                record_is_walkable(size, published, data),
+                want,
+                "size {size}, published {published}, data {data}: {why}"
+            );
+        }
+    }
+
+    /// `copy_out` itself refuses a length larger than the data area, so no
+    /// caller can make it read past the mapping; up to the whole area, and
+    /// across the wrap, it copies.
+    #[test]
+    fn copy_out_refuses_more_than_the_data_area_and_copies_up_to_it() -> Result<(), TestError> {
+        let data_size = fake::page();
+        let (ring, _file) = fake::ring(1, 0, &[])?;
+        assert!(
+            ring.copy_out(0, data_size + 1).is_none(),
+            "one byte over the data area is refused"
+        );
+        assert!(
+            ring.copy_out(data_size as u64 - 1, usize::from(u16::MAX))
+                .is_none(),
+            "a u16-sized length from the last byte is refused"
+        );
+        assert_eq!(
+            ring.copy_out(5, data_size).map(|v| v.len()),
+            Some(data_size),
+            "the whole data area, wrapped, is copied"
+        );
+        assert_eq!(
+            ring.copy_out(0, 0),
+            Some(Vec::new()),
+            "an empty copy is an empty copy"
+        );
+        Ok(())
+    }
+
+    /// `data_head` must be read with acquire ordering, the kernel's documented
+    /// protocol (linux/perf_event.h: "User-space reading the @data_head value
+    /// should issue an smp_rmb(), after reading this value"). Without it a
+    /// weakly ordered CPU (aarch64, the build host and a release target) may
+    /// load record bytes from before the kernel finished writing them.
+    ///
+    /// Why this reads the source instead of observing the race: the writer is
+    /// the kernel on another CPU, and the reordering is a hardware effect no
+    /// test on a file-backed ring can drive; a test that passes with or
+    /// without the barrier proves nothing. What can be held is that the one
+    /// function every head read goes through keeps its acquire load, and that
+    /// `drain` reads the head through it.
+    #[test]
+    fn the_head_is_read_with_acquire_ordering() {
+        let src = include_str!("perf.rs");
+        // The text of the function that starts with `sig`, or "" when the
+        // file has no such function, which then fails the assertions below.
+        let body = |sig: &str| -> &str {
+            src.find(sig).map_or("", |start| {
+                let rest = &src[start..];
+                let end = rest.find("\n    }\n").unwrap_or(rest.len());
+                &rest[..end]
+            })
+        };
+        let head = body("    fn head(&self) -> u64 {");
+        assert!(
+            head.contains(".load(Ordering::Acquire)"),
+            "PerfRing::head must load data_head with Ordering::Acquire:\n{head}"
+        );
+        assert!(
+            !head.contains("read_volatile"),
+            "a volatile read carries no ordering; head must not use one:\n{head}"
+        );
+        let drain = body("    pub fn drain<");
+        assert!(
+            drain.contains("let head = self.head();"),
+            "drain must read the head through PerfRing::head:\n{drain}"
+        );
     }
 
     /// The kernel writes a record across the end of the data area when that is

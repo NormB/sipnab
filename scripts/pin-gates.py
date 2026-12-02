@@ -97,6 +97,7 @@ _PIN_MARK = re.compile(r"\bEXPECTED_[A-Z0-9_]+:\s*usize\b|\bls-files\b|support/t
 _RUNS_SIPNAB = re.compile(r"CARGO_BIN_EXE|\bsipnab::|\buse\s+sipnab\b|\bextern\s+crate\s+sipnab\b")
 _PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]\s*')
 _MOD_DECL = re.compile(r"(?:pub(?:\([^)]*\))?\s+)?mod\s+([a-z0-9_]+)\s*;")
+_INCLUDE = re.compile(r'\binclude!\(\s*"([^"]+)"\s*\)')
 
 
 def _parallel_tests():
@@ -186,20 +187,26 @@ def drift(run: list[str], excluded: dict[str, str], texts: dict[str, str]) -> li
     return problems
 
 
-def _module_dir(rel: str) -> str:
-    """The directory a `mod name;` with no `#[path]` in `rel` resolves against."""
+def _module_dir(rel: str, crate_root: bool = False) -> str:
+    """The directory a `mod name;` with no `#[path]` in `rel` resolves against.
+
+    A crate root (each tests/*.rs, and each crates/<c>/tests/*.rs) resolves in
+    its own directory, as a mod.rs does.
+    """
     directory, name = posixpath.split(rel)
-    if name == "mod.rs" or directory == "tests":
+    if crate_root or name == "mod.rs" or directory == "tests":
         return directory
     return posixpath.join(directory, name.removesuffix(".rs"))
 
 
-def includes(rel: str, text: str) -> list[str]:
+def includes(rel: str, text: str, crate_root: bool = False) -> list[str]:
     """The repository paths `rel` includes as modules, in order.
 
     A `#[path = "..."]` module is its path, against the directory of `rel`; a
-    plain `mod name;` is both places Rust looks, `name.rs` and `name/mod.rs`.
-    An inline `mod name { ... }` and a comment that shows the syntax are none.
+    plain `mod name;` is both places Rust looks, `name.rs` and `name/mod.rs`;
+    an `include!("...")` of a literal is its path, against the directory of
+    `rel`. An inline `mod name { ... }` and a comment that shows the syntax are
+    none.
     """
     found: list[str] = []
     pending = None
@@ -207,6 +214,8 @@ def includes(rel: str, text: str) -> list[str]:
         rest = raw.strip()
         if rest.startswith("//"):
             continue
+        for macro in _INCLUDE.finditer(rest):
+            found.append(posixpath.normpath(posixpath.join(posixpath.dirname(rel), macro.group(1))))
         attr = _PATH_ATTR.match(rest)
         if attr:
             pending = attr.group(1)
@@ -217,7 +226,7 @@ def includes(rel: str, text: str) -> list[str]:
         if decl and pending:
             found.append(posixpath.normpath(posixpath.join(posixpath.dirname(rel), pending)))
         elif decl:
-            base = _module_dir(rel)
+            base = _module_dir(rel, crate_root)
             found += [posixpath.join(base, f"{decl.group(1)}.rs"), posixpath.join(base, decl.group(1), "mod.rs")]
         if decl or not rest.startswith("#["):
             pending = None
@@ -225,7 +234,10 @@ def includes(rel: str, text: str) -> list[str]:
 
 
 def reach(root: str, read: typing.Callable[[str], str | None]) -> dict[str, str]:
-    """{path: text} of `root` and every file it includes, at any depth, that exists."""
+    """{path: text} of `root` and every file it includes, at any depth, that exists.
+
+    `root` is a crate root: its own `mod name;` resolves in its directory.
+    """
     seen: dict[str, str] = {}
     todo = [root]
     while todo:
@@ -236,7 +248,7 @@ def reach(root: str, read: typing.Callable[[str], str | None]) -> dict[str, str]
         if text is None:
             continue
         seen[rel] = text
-        todo.extend(includes(rel, text))
+        todo.extend(includes(rel, text, crate_root=rel == root))
     return seen
 
 

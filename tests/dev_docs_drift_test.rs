@@ -1109,11 +1109,14 @@ fn linked_code_targets_exist() -> Result<(), TestError> {
     // lives.
     // 923 -> 924 (yanked versions, +1): build-ci-release.md's list of
     // pre-push gates links scripts/deny-yanked-probe.py.
-    // 924 -> 926 (the message check without a sipnab build, +2):
+    // 924 -> 926 (CI-TRIVY-BINARY-LOOKUP-NETWORK, +2): build-ci-release.md's
+    // "Pinned tool downloads" links tests/ci_local_fetch_gate_test.rs and
+    // scripts/tests/test_pinned_tool_action.py, and removes no link.
+    // 926 -> 928 (the message check without a sipnab build, +2):
     // build-ci-release.md's commit-msg section links
     // tests/support/message_identity.rs, where the rules now live, and
     // crates/sipnab-message-check/src/main.rs, the binary that runs them.
-    const EXPECTED_CODE_LINKS: usize = 926;
+    const EXPECTED_CODE_LINKS: usize = 928;
     assert_eq!(
         seen, EXPECTED_CODE_LINKS,
         "code-link extraction found {seen} links, expected {EXPECTED_CODE_LINKS}. \

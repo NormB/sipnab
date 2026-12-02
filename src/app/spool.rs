@@ -103,7 +103,15 @@ pub fn classify(status: u16, can_replace: bool, delivered: (u16, u16)) -> Verdic
 }
 
 /// Write `bytes` to `path` by staging a dot-prefixed sibling and renaming it,
-/// so a reader never sees half a record.
+/// so a reader never sees half a record, then sync the directory, so the
+/// rename survives a crash.
+///
+/// # Errors
+///
+/// The staged file cannot be written, synced or renamed (it is then
+/// removed), or the directory cannot be synced: then the record is at `path`
+/// and the error says it may not survive a crash
+/// ([`crate::capture::atomic::sync_parent_dir`]).
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let name = path
         .file_name()
@@ -111,7 +119,8 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()>
     let staged = path.with_file_name(format!(".{name}.partial"));
     let result = std::fs::File::create(&staged)
         .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
-        .and_then(|()| std::fs::rename(&staged, path));
+        .and_then(|()| std::fs::rename(&staged, path))
+        .and_then(|()| crate::capture::atomic::sync_parent_dir(path));
     if result.is_err() {
         let _ = std::fs::remove_file(&staged);
     }
@@ -130,4 +139,64 @@ pub(crate) fn sleep_unless_stopped(interval: Duration, stop: &dyn Fn() -> bool) 
         std::thread::sleep(STOP_POLL_STEP.min(until.saturating_duration_since(Instant::now())));
     }
     !stop()
+}
+
+/// A spool write is durable only once its directory is synced: the rename
+/// that publishes it can be lost by a crash until then.
+#[cfg(all(test, unix))]
+mod dir_sync_tests {
+    use super::*;
+    use crate::capture::atomic::unreadable::Unreadable;
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// A spool directory the sync cannot open fails the write, and the
+    /// record is at its name all the same (the rename happened).
+    #[test]
+    fn a_spool_write_whose_directory_cannot_be_synced_fails() -> Result<(), TestError> {
+        if !crate::test_prereq::not_root(crate::privilege::is_root()) {
+            return Ok(());
+        }
+        let dir = tempfile::tempdir()?;
+        let spool = dir.path().join("spool");
+        std::fs::create_dir(&spool)?;
+        let path = spool.join("00000001.json");
+        let result = {
+            let _guard = Unreadable::new(&spool)?;
+            write_atomically(&path, b"{\"n\":1}")
+        };
+        let err = match result {
+            Ok(()) => return Err("a spool write whose directory was not synced is not done".into()),
+            Err(e) => e,
+        };
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::PermissionDenied,
+            "the open's error: {err}"
+        );
+        assert_eq!(
+            std::fs::read(&path)?,
+            b"{\"n\":1}",
+            "the record is at its name"
+        );
+        let staged: Vec<_> = std::fs::read_dir(&spool)?
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name())
+            .filter(|n| n.to_string_lossy().ends_with(".partial"))
+            .collect();
+        assert!(staged.is_empty(), "no staged file is left: {staged:?}");
+        Ok(())
+    }
+
+    /// A spool write into a readable directory succeeds and leaves only
+    /// the record.
+    #[test]
+    fn a_spool_write_into_a_readable_directory_succeeds() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("00000002.json");
+        write_atomically(&path, b"{}")?;
+        assert_eq!(std::fs::read(&path)?, b"{}", "written");
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1, "only the record");
+        Ok(())
+    }
 }

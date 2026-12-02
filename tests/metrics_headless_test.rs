@@ -217,7 +217,7 @@ fn scrape_with(extra: &[&str]) -> Result<String, TestError> {
         }
     }
     let _ = terminate(child);
-    let stderr = run.stderr();
+    let stderr = run.stderr_after_exit();
     assert!(!body.is_empty(), "{}", scrape_failure(&addr, died, &stderr));
     Ok(body)
 }

@@ -6983,7 +6983,15 @@ fn packaging_scripts_reference_existing_paths() -> Result<(), TestError> {
     // 349 -> 350 (yanked versions): ci.yml's audit step "Yanked crate
     // versions fail" runs `scripts/deny-yanked-probe.py` (+1). Measurement:
     // the scan read 350 with the change staged.
-    const EXPECTED_REFERENCES: usize = 350;
+    // 350 -> 351 (CI-TRIVY-BINARY-LOOKUP-NETWORK): ci.yml's comment above the
+    // pinned Go and Node.js steps names `.github/actions/pinned-tool` (+1); the
+    // `uses: ./.github/actions/pinned-tool` lines follow a `/` and are not
+    // candidates. Measurement: the scan read 351 with main's yanked-versions
+    // change merged in.
+    // 351 -> 352 (the th_mapping_test macOS race): sanitizers.yml's push paths
+    // list `tests/support/drain.rs`, which hep_test now includes (+1).
+    // Measurement: the scan read 352 with the change staged.
+    const EXPECTED_REFERENCES: usize = 352;
     assert_eq!(
         checked, EXPECTED_REFERENCES,
         "packaging path scan saw {checked} references, expected \

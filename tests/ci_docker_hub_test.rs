@@ -90,8 +90,6 @@ const ACTIONS: &[(&str, Runs)] = &[
     ("actions/checkout", Runs::Node),
     ("actions/deploy-pages", Runs::Node),
     ("actions/download-artifact", Runs::Node),
-    ("actions/setup-go", Runs::Node),
-    ("actions/setup-node", Runs::Node),
     ("actions/upload-artifact", Runs::Node),
     ("actions/upload-pages-artifact", Runs::Composite),
     ("aquasecurity/trivy-action", Runs::Composite),
