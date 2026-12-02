@@ -39,6 +39,15 @@ gc = load("gate-cache")
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
+# The one bound, in seconds, for every wait of a handshake with the stub
+# cargo (GATE-CACHE-TESTS-FIXED-STUB-SLEEP): how long a test waits for a held
+# stub to say so, how long a held stub waits to be released, and how long a
+# released hook may take to end. These tests once gave the stub a fixed sleep
+# ("3", "60", "2" seconds) as a stand-in for "the run is still going"; under
+# host load the event the test waited for fell outside that window. A held stub
+# waits for the test instead, however late the test is, up to this bound.
+HOLD_DEADLINE = 300
+
 
 def clean_env(**extra):
     """The test's environment without any GIT_* variable a calling hook exported."""
@@ -90,6 +99,56 @@ class Sandbox:
 
     def unswitch(self, name):
         (self.harness / name).unlink(missing_ok=True)
+
+    def hold(self, sub, bound=HOLD_DEADLINE):
+        """Make the stub's `cargo <sub>` stop, once it has logged itself, until
+        `release(sub)`. It records each held invocation in held-<sub>, and fails
+        with exit status 97 when it is not released within `bound` seconds."""
+        (self.harness / f"hold-{sub}").write_text(f"{bound}\n")
+
+    def release(self, sub):
+        (self.harness / f"hold-{sub}").unlink(missing_ok=True)
+
+    def held(self, sub):
+        """The invocations of `cargo <sub>` that have reached the hold, in order."""
+        f = self.harness / f"held-{sub}"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def wait_held(self, sub, count=1, procs=(), deadline=HOLD_DEADLINE):
+        """Return once `count` invocations of `cargo <sub>` are held. Fails at
+        once when one of `procs` has ended first, and at `deadline` seconds."""
+        end = time.monotonic() + deadline
+        while len(self.held(sub)) < count:
+            ended = [p.returncode for p in procs if p.poll() is not None]
+            if ended:
+                raise AssertionError(
+                    f"a run ended (exit {ended}) before {count} `cargo {sub}` were held: {self.held(sub)}"
+                )
+            if time.monotonic() >= end:
+                raise AssertionError(
+                    f"{len(self.held(sub))} of {count} `cargo {sub}` held after {deadline} s: {self.held(sub)}"
+                )
+            time.sleep(0.05)
+        return self.held(sub)
+
+    def start(self, tree=None, **extra):
+        """Start the hook in a session of its own; end it with `finish`."""
+        return subprocess.Popen(
+            ["bash", str(self.hook)], cwd=tree or self.tree, env=self.env(SIPNAB_HOOK_ANY_TREE="1", **extra),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+        )
+
+    @staticmethod
+    def finish(proc, deadline=HOLD_DEADLINE):
+        """(exit status, output) of a started hook; its whole session is ended
+        when it passes `deadline` seconds."""
+        try:
+            out, _ = proc.communicate(timeout=deadline)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            out, _ = proc.communicate(timeout=30)
+            raise AssertionError(f"the hook ran past {deadline} s: {ANSI.sub('', out)}") from None
+        return proc.returncode, ANSI.sub("", out)
 
 
 def write_rustc_stub(harness, version="rustc 1.90.0 (stub)\nhost: aarch64-unknown-linux-gnu"):
@@ -368,38 +427,333 @@ def test_a_cache_that_cannot_compute_keys_runs_everything_and_says_so(pc):
 
 
 def test_an_edit_during_the_run_leaves_no_stamp(pc):
-    (pc.harness / "sleep-nextest").write_text("3")
-    proc = subprocess.Popen(
-        ["bash", str(PRE_COMMIT)], cwd=pc.tree, env=pc.env(SIPNAB_HOOK_ANY_TREE="1"),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
-    log = pc.harness / "cargo-invocations"
-    deadline = time.time() + 120
-    while "nextest run" not in log.read_text() and time.time() < deadline:
-        time.sleep(0.1)
-    (pc.tree / "src/lib.rs").write_text("pub fn prod() -> u8 { 9 }\n")
-    out, _ = proc.communicate(timeout=300)
-    assert proc.returncode == 0, out
+    pc.hold("nextest")
+    proc = pc.start()
+    try:
+        pc.wait_held("nextest", procs=[proc])
+        (pc.tree / "src/lib.rs").write_text("pub fn prod() -> u8 { 9 }\n")
+    finally:
+        pc.release("nextest")
+    rc, out = pc.finish(proc)
+    assert rc == 0, out
     assert "No pass stamp for tests: its inputs changed while it ran (changed: files)." in out, out
-    assert "tests" not in pc.stamps() and "hook" not in pc.stamps(), pc.stamps()
+    assert "tests" not in pc.stamps() and "hook" not in pc.stamps(), (pc.stamps(), out)
 
 
 def test_a_run_killed_mid_way_leaves_no_stamp_for_what_it_did_not_finish(pc):
-    (pc.harness / "sleep-nextest").write_text("60")
-    proc = subprocess.Popen(
-        ["bash", str(PRE_COMMIT)], cwd=pc.tree, env=pc.env(SIPNAB_HOOK_ANY_TREE="1"),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-    )
-    log = pc.harness / "cargo-invocations"
-    deadline = time.time() + 120
-    while "nextest run" not in log.read_text() and time.time() < deadline:
-        time.sleep(0.1)
-    os.killpg(proc.pid, signal.SIGKILL)
-    proc.wait(timeout=30)
+    pc.hold("nextest")
+    proc = pc.start()
+    try:
+        pc.wait_held("nextest", procs=[proc])
+    finally:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate(timeout=30)
+        pc.release("nextest")
     assert "tests" not in pc.stamps() and "hook" not in pc.stamps(), pc.stamps()
-    (pc.harness / "sleep-nextest").unlink()
     rc, out = pc.run()
     assert rc == 0 and any(c.startswith("nextest run") for c in pc.cargo()), out
+
+
+# ── The stub's hold: a handshake in place of a fixed sleep ──────────────────
+# GATE-CACHE-TESTS-FIXED-STUB-SLEEP. A test that needs "the run is still going"
+# holds the stub and releases it when it has done what it came to do. These
+# drive the stub cargo directly, and the hook once, to pin that contract.
+
+# Longer than every fixed window the stub was once given for an event (3 s,
+# the longest of the "3", "2" windows a test acted inside): an observer this
+# late lost the race with a fixed sleep, and must not with a hold.
+SLOW_OBSERVER = 4
+
+
+def start_stub(sb, *args):
+    return subprocess.Popen(
+        [str(sb.harness / "bin/cargo"), *args], cwd=sb.tree, env=sb.env(),
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+    )
+
+
+def end_stub(proc, deadline=HOLD_DEADLINE):
+    try:
+        out, err = proc.communicate(timeout=deadline)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate(timeout=30)
+        raise AssertionError(f"the stub ran past {deadline} s") from None
+    return proc.returncode, out, err
+
+
+def test_success_a_held_stub_records_itself_and_waits(pc):
+    pc.hold("nextest")
+    p = start_stub(pc, "nextest", "run", "--profile", "suite")
+    try:
+        assert pc.wait_held("nextest", procs=[p]) == ["nextest run --profile suite"], pc.held("nextest")
+        assert p.poll() is None, "the held stub ended before it was released"
+    finally:
+        pc.release("nextest")
+    rc, _out, err = end_stub(p)
+    assert rc == 0, err
+
+
+def test_success_a_released_stub_does_what_it_does_unheld(pc):
+    report = stub_report(pc, pc.tree)
+    report.unlink(missing_ok=True)
+    pc.hold("nextest")
+    p = start_stub(pc, "nextest", "run", "--profile", "suite")
+    try:
+        pc.wait_held("nextest", procs=[p])
+        assert not report.exists(), "the held stub wrote its report before it was released"
+    finally:
+        pc.release("nextest")
+    rc, _out, err = end_stub(p)
+    assert rc == 0 and report.read_text().startswith("<"), (rc, err)
+
+
+def test_success_a_hold_on_one_subcommand_leaves_the_others_running(pc):
+    pc.hold("clippy")
+    try:
+        rc, _out, err = end_stub(start_stub(pc, "nextest", "run", "--profile", "suite"))
+        assert rc == 0, err
+        assert pc.held("nextest") == [] and pc.held("clippy") == [], (pc.held("nextest"), pc.held("clippy"))
+    finally:
+        pc.release("clippy")
+
+
+def test_success_two_stubs_are_held_at_the_same_time(pc):
+    pc.hold("nextest")
+    procs = [start_stub(pc, "nextest", "run", "--profile", "suite") for _ in range(2)]
+    try:
+        assert len(pc.wait_held("nextest", count=2, procs=procs)) == 2, pc.held("nextest")
+        assert all(p.poll() is None for p in procs), "a held stub ended while the other was held"
+    finally:
+        pc.release("nextest")
+    assert [end_stub(p)[0] for p in procs] == [0, 0]
+
+
+def test_success_the_hold_record_names_the_whole_invocation(pc):
+    pc.hold("clippy")
+    p = start_stub(pc, "clippy", "--workspace", "--", "-D", "warnings")
+    try:
+        assert pc.wait_held("clippy", procs=[p]) == ["clippy --workspace -- -D warnings"], pc.held("clippy")
+    finally:
+        pc.release("clippy")
+    end_stub(p)
+
+
+def test_success_an_unheld_stub_writes_no_hold_record(pc):
+    rc, _out, err = end_stub(start_stub(pc, "nextest", "run", "--profile", "suite"))
+    assert rc == 0, err
+    assert not (pc.harness / "held-nextest").exists(), pc.held("nextest")
+
+
+def test_success_a_held_hook_is_still_running_until_released(pc):
+    pc.hold("nextest")
+    proc = pc.start()
+    try:
+        pc.wait_held("nextest", procs=[proc])
+        assert proc.poll() is None, "the hook ended while its suite was held"
+        assert not any(c.startswith("test --features full") for c in pc.cargo()), pc.cargo()
+    finally:
+        pc.release("nextest")
+    rc, out = pc.finish(proc)
+    assert rc == 0, out
+    assert any(c.startswith("test --features full") for c in pc.cargo()), (pc.cargo(), out)
+
+
+def test_success_wait_held_returns_the_records_it_waited_for(pc):
+    pc.hold("nextest")
+    p = start_stub(pc, "nextest", "run", "-E", "x")
+    try:
+        got = pc.wait_held("nextest", procs=[p])
+        assert got == pc.held("nextest") == ["nextest run -E x"], got
+    finally:
+        pc.release("nextest")
+    end_stub(p)
+
+
+def test_success_the_stub_waits_the_bound_the_hold_file_names(pc):
+    pc.hold("nextest", bound=7)
+    assert (pc.harness / "hold-nextest").read_text() == "7\n"
+    pc.release("nextest")
+    assert not (pc.harness / "hold-nextest").exists()
+
+
+def test_failure_a_hold_never_released_fails_the_stub_at_its_bound(pc):
+    pc.hold("nextest", bound=1)
+    try:
+        start = time.monotonic()
+        rc, _out, err = end_stub(start_stub(pc, "nextest", "run", "--profile", "suite"))
+        took = time.monotonic() - start
+    finally:
+        pc.release("nextest")
+    assert rc == 97, (rc, err)
+    assert took >= 1, f"the stub gave up after {took:.2f} s, before its 1 s bound"
+
+
+def test_failure_an_expired_hold_names_its_file_and_bound(pc):
+    pc.hold("clippy", bound=1)
+    try:
+        rc, _out, err = end_stub(start_stub(pc, "clippy"))
+    finally:
+        pc.release("clippy")
+    assert rc == 97, (rc, err)
+    assert f"{pc.harness}/hold-clippy was not released within 1 s" in err, err
+
+
+def test_failure_a_hook_whose_hold_expires_fails(pc):
+    pc.hold("nextest", bound=1)
+    try:
+        rc, out = pc.finish(pc.start())
+    finally:
+        pc.release("nextest")
+    assert rc != 0, out
+    assert "tests" not in pc.stamps() and "hook" not in pc.stamps(), (pc.stamps(), out)
+
+
+def test_failure_an_expired_hold_writes_no_suite_report(pc):
+    report = stub_report(pc, pc.tree)
+    report.unlink(missing_ok=True)
+    pc.hold("nextest", bound=1)
+    try:
+        rc, _out, err = end_stub(start_stub(pc, "nextest", "run", "--profile", "suite"))
+    finally:
+        pc.release("nextest")
+    assert rc == 97 and not report.exists(), (rc, err)
+
+
+def test_failure_wait_held_fails_at_its_deadline_naming_the_count(pc):
+    with pytest.raises(AssertionError, match=r"0 of 1 `cargo nextest` held after 0.2 s"):
+        pc.wait_held("nextest", deadline=0.2)
+
+
+def test_failure_wait_held_fails_at_once_when_the_run_ended_first(pc):
+    p = start_stub(pc, "nextest", "run", "--profile", "suite")
+    end_stub(p)
+    start = time.monotonic()
+    with pytest.raises(AssertionError, match=r"a run ended \(exit \[0\]\) before 1 `cargo nextest` were held"):
+        pc.wait_held("nextest", procs=[p], deadline=60)
+    assert time.monotonic() - start < 30, "wait_held waited for a run that had ended"
+
+
+def test_failure_wait_held_counts_only_the_subcommand_it_names(pc):
+    pc.hold("clippy")
+    p = start_stub(pc, "clippy")
+    try:
+        pc.wait_held("clippy", procs=[p])
+        with pytest.raises(AssertionError, match="0 of 1 `cargo nextest` held"):
+            pc.wait_held("nextest", deadline=0.2)
+    finally:
+        pc.release("clippy")
+    end_stub(p)
+
+
+def test_failure_finish_ends_a_hook_that_passes_its_deadline(pc):
+    pc.hold("nextest")
+    proc = pc.start()
+    try:
+        pc.wait_held("nextest", procs=[proc])
+        with pytest.raises(AssertionError, match="the hook ran past 0.5 s"):
+            pc.finish(proc, deadline=0.5)
+        assert proc.returncode is not None, "finish left the hook running"
+    finally:
+        pc.release("nextest")
+
+
+def test_failure_a_hold_file_without_a_number_fails_the_stub_at_once(pc):
+    (pc.harness / "hold-nextest").write_text("soon\n")
+    try:
+        rc, _out, err = end_stub(start_stub(pc, "nextest", "run"), deadline=60)
+    finally:
+        pc.release("nextest")
+    assert rc == 97 and "was not released within 0 s" in err, (rc, err)
+
+
+def test_edge_a_slow_observer_still_finds_the_run_held(pc):
+    """The defect itself: an observer later than any fixed window. With the
+    stub's old `sleep-nextest` of 3 s, the suite had ended before this one
+    looked; the hold waits for it."""
+    pc.hold("nextest")
+    proc = pc.start()
+    try:
+        pc.wait_held("nextest", procs=[proc])
+        time.sleep(SLOW_OBSERVER)
+        assert proc.poll() is None, f"the hook ended {SLOW_OBSERVER} s into a held suite"
+        (pc.tree / "src/lib.rs").write_text("pub fn prod() -> u8 { 9 }\n")
+    finally:
+        pc.release("nextest")
+    rc, out = pc.finish(proc)
+    assert rc == 0, out
+    assert "No pass stamp for tests: its inputs changed while it ran (changed: files)." in out, out
+
+
+def test_edge_a_hold_released_before_the_stub_starts_is_no_hold(pc):
+    pc.hold("nextest")
+    pc.release("nextest")
+    rc, _out, err = end_stub(start_stub(pc, "nextest", "run"), deadline=60)
+    assert rc == 0 and pc.held("nextest") == [], (rc, err, pc.held("nextest"))
+
+
+def test_edge_a_bound_of_zero_fails_a_held_stub_at_once(pc):
+    pc.hold("nextest", bound=0)
+    try:
+        start = time.monotonic()
+        rc, _out, err = end_stub(start_stub(pc, "nextest", "run"), deadline=60)
+    finally:
+        pc.release("nextest")
+    assert rc == 97, (rc, err)
+    assert time.monotonic() - start < 30, "a bound of 0 waited"
+
+
+def test_edge_hold_records_add_up_over_invocations(pc):
+    pc.hold("nextest")
+    try:
+        for n in (1, 2, 3):
+            p = start_stub(pc, "nextest", "run", f"--n{n}")
+            pc.wait_held("nextest", count=n, procs=[p])
+            pc.release("nextest")
+            end_stub(p)
+            pc.hold("nextest")
+    finally:
+        pc.release("nextest")
+    assert pc.held("nextest") == ["nextest run --n1", "nextest run --n2", "nextest run --n3"], pc.held("nextest")
+
+
+def test_edge_a_hold_for_a_subcommand_the_hook_never_runs_changes_nothing(pc):
+    pc.hold("bench")
+    try:
+        rc, out = pc.finish(pc.start())
+    finally:
+        pc.release("bench")
+    assert rc == 0 and pc.held("bench") == [], (pc.held("bench"), out)
+
+
+def test_edge_the_stub_logs_a_held_invocation_before_it_holds(pc):
+    pc.hold("nextest")
+    p = start_stub(pc, "nextest", "run", "--profile", "suite")
+    try:
+        pc.wait_held("nextest", procs=[p])
+        assert pc.cargo() == ["nextest run --profile suite"], pc.cargo()
+    finally:
+        pc.release("nextest")
+    end_stub(p)
+
+
+def test_edge_every_wait_defaults_to_the_one_shared_deadline():
+    import inspect
+
+    for fn in (Sandbox.hold, Sandbox.wait_held, Sandbox.finish, end_stub):
+        params = inspect.signature(fn).parameters
+        bound = params.get("bound") or params.get("deadline")
+        assert bound is not None and bound.default == HOLD_DEADLINE, (fn.__name__, bound)
+
+
+def test_edge_the_version_probe_is_never_held(pc):
+    (pc.harness / "nextest-version").write_text("0.9.100\n")
+    pc.hold("nextest")
+    try:
+        rc, out, err = end_stub(start_stub(pc, "nextest", "--version"), deadline=60)
+    finally:
+        pc.release("nextest")
+    assert rc == 0 and "cargo-nextest 0.9.100" in out and pc.held("nextest") == [], (rc, err)
 
 
 def test_two_worktrees_get_target_directories_of_their_own(pc):
@@ -431,29 +785,30 @@ def test_concurrent_runs_in_two_worktrees_share_valid_stamps_in_the_common_dir(p
     second = pc.tree.parent / (pc.tree.name + "-wt2")
     git(pc.tree, "worktree", "add", "-q", str(second))
     try:
-        (pc.harness / "sleep-nextest").write_text("2")
-        env = pc.env(SIPNAB_HOOK_ANY_TREE="1")
-        procs = [
-            subprocess.Popen(["bash", str(PRE_COMMIT)], cwd=t, env=env, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True)
-            for t in (pc.tree, second)
-        ]
-        outs = [p.communicate(timeout=300)[0] for p in procs]
-        assert all(p.returncode == 0 for p in procs), outs
+        # Both runs are held inside the suite at once, so they overlap however
+        # late either one starts.
+        pc.hold("nextest")
+        procs = [pc.start(tree=t) for t in (pc.tree, second)]
+        try:
+            pc.wait_held("nextest", count=2, procs=procs)
+        finally:
+            pc.release("nextest")
+        ran = [pc.finish(p) for p in procs]
+        outs = [out for _rc, out in ran]
+        assert all(rc == 0 for rc, _out in ran), outs
         wt_git = pathlib.Path(git(second, "rev-parse", "--absolute-git-dir").strip())
         assert wt_git != pc.tree / ".git"
-        assert pc.stamps(wt_git) == [], "a stamp landed in the worktree's own git dir"
-        assert pc.stamps() == ["bpf-types", "clippy", "hook", "tests"], pc.stamps()
+        assert pc.stamps(wt_git) == [], ("a stamp landed in the worktree's own git dir", outs)
+        assert pc.stamps() == ["bpf-types", "clippy", "hook", "tests"], (pc.stamps(), outs)
         for t in (pc.tree, second):
             listing = subprocess.run(
                 ["python3", str(REPO / "scripts/gate-cache.py"), "list"],
                 cwd=t, env=pc.env(), capture_output=True, text=True, check=True,
             ).stdout
-            assert "INVALID" not in listing and listing.count("\n") == 4, listing
-        (pc.harness / "sleep-nextest").unlink()
+            assert "INVALID" not in listing and listing.count("\n") == 4, (listing, outs)
         for t in (pc.tree, second):
-            out = subprocess.run(["bash", str(PRE_COMMIT)], cwd=t, env=env, capture_output=True, text=True)
-            assert "PASSED before on these exact inputs" in out.stdout, out.stdout
+            rc, out = run_in(pc, t)
+            assert "PASSED before on these exact inputs" in out, (out, outs)
     finally:
         git(pc.tree, "worktree", "remove", "--force", str(second))
 

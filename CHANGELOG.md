@@ -8,6 +8,34 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **The CLI, REST and MCP audio exports can write one stream of a call.**
+  - Effect: `--export-audio-ssrc`, REST's `?ssrc=` and the MCP `export_audio` tool's `ssrc` write that stream alone, mono.
+  - Effect: `--export-audio-src`, `--export-audio-dst` and `--export-audio-session` pick among streams sharing an SSRC.
+  - Effect: REST and MCP take `src`, `dst` and `session`; an SSRC several streams share is refused with the list.
+  - Limit: Without an SSRC the export still writes the whole call.
+  - Docs: [Listen to one stream of a call](docs/call-quality.md#listen-to-one-stream-of-a-call)
+
+### Changed
+
+- **The TUI's RTP JSON save holds only the selected stream from the stream views.**
+  - Effect: From the RTP Streams list and Stream Detail, the file holds the highlighted stream; the call list and call flow save the whole call.
+  - Effect: The Save dialog's `Streams:` line and the status line say which streams the file holds.
+  - Do: To save every stream, save from the call list with no call highlighted.
+  - Docs: [Save stream quality numbers from the TUI](docs/examples.md#save-stream-quality-numbers-from-the-tui)
+
+### Fixed
+
+- **The TUI action trail records a stream save that found no stream as failed.**
+  - Was: A WAV save from Stream Detail whose stream had left memory said `Stream not found` and the trail recorded `ok`.
+  - Effect: The trail records `failed` for it, for WAV and RTP JSON saves.
+- **A one-stream WAV save no longer calls a two-way call one-way.**
+  - Was: Saving one stream from the TUI marked the file PARTIAL, saying only one direction reached the capture.
+  - Effect: The note appears only when no stream of the call goes the other way.
+
 ## [0.5.281] - 2026-12-02
 
 ### Added

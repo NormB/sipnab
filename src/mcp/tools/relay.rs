@@ -6226,6 +6226,10 @@ mod relay_handler_tests {
             .export_audio(Parameters(crate::mcp::server::ExportAudioParams {
                 call_id: call_id.to_string(),
                 filename: "call.wav".to_string(),
+                ssrc: None,
+                src: None,
+                dst: None,
+                session: None,
             }))
             .await
             .map_err(|e| e.message.to_string())
