@@ -85104,8 +85104,11 @@ email address at a domain somebody owns, and an email address in a trailer.
 
 - These are classes A to E and G to I of
   [Never publish a machine, an account, or a network](#never-publish-a-machine-an-account-or-a-network).
-- The rules are the same predicates in `tests/private_identity_test.rs`, run
-  through `scripts/check-message-identity.sh`.
+- The rules are the same predicates `tests/private_identity_test.rs` scans the
+  tracked files with, in `tests/support/message_identity.rs`. The script
+  `scripts/check-message-identity.sh` runs them through the small
+  `crates/sipnab-message-check` binary, which builds in seconds and never
+  builds sipnab.
 - The hook checks every line of the message, including lines that start with
   `#`.
   - git removes those only from a message written in an editor.
@@ -90574,11 +90577,13 @@ gate every commit, from any worktree.
 
 - It then runs [`scripts/check-message-identity.sh`](../../scripts/check-message-identity.sh)
   on the commit message.
-- That script runs the private-identity rules of
-  [`tests/private_identity_test.rs`](../../tests/private_identity_test.rs) over each line.
+- That script runs the private-identity rules over each line.
+  - The rules are [`tests/support/message_identity.rs`](../../tests/support/message_identity.rs), the predicates [`tests/private_identity_test.rs`](../../tests/private_identity_test.rs) scans the tracked files with.
+  - The script runs them through the [`crates/sipnab-message-check`](../../crates/sipnab-message-check/src/main.rs) binary, which needs only `regex`, so a commit never builds sipnab.
+  - A missing binary, an exit 0 without its clean line, or an unknown exit status leaves the message NOT CHECKED, and the commit fails.
 - It also refuses an email address in a trailer (class I).
   - The trailers are the lines `git interpret-trailers --parse --no-divider` reads as trailers.
-  - The test runs that command with no git configuration, outside any repository.
+  - The check runs that command with no git configuration, outside any repository.
   - A GitHub noreply alias and the GitHub support address Dependabot signs with name no person, so a trailer may carry them.
   - The noreply rule is `_NOREPLY` in [`scripts/check-dco.py`](../../scripts/check-dco.py), read by the test, so the trailer rule and the `DCO` check accept the same addresses.
 - It skips with `NOT CHECKED` on a branch that does not carry the script.

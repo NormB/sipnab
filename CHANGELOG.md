@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+Not released. The commit message check runs a small development tool instead of building sipnab; no user of the released artifacts can see it.
+
 ### Added
 
 - **The CLI, REST and MCP audio exports can write one stream of a call.**

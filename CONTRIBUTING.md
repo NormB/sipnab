@@ -276,8 +276,11 @@ email address at a domain somebody owns, and an email address in a trailer.
 
 - These are classes A to E and G to I of
   [Never publish a machine, an account, or a network](#never-publish-a-machine-an-account-or-a-network).
-- The rules are the same predicates in `tests/private_identity_test.rs`, run
-  through `scripts/check-message-identity.sh`.
+- The rules are the same predicates `tests/private_identity_test.rs` scans the
+  tracked files with, in `tests/support/message_identity.rs`. The script
+  `scripts/check-message-identity.sh` runs them through the small
+  `crates/sipnab-message-check` binary, which builds in seconds and never
+  builds sipnab.
 - The hook checks every line of the message, including lines that start with
   `#`.
   - git removes those only from a message written in an editor.

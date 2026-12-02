@@ -261,7 +261,7 @@ def test_a_rerun_on_an_unchanged_tree_prints_one_line_and_runs_nothing(pc_shared
 def test_the_first_pass_stamps_every_cached_step(pc_shared):
     first = pc_shared.first
     assert first.rc == 0, first.out
-    assert first.stamps == ["bpf-types", "clippy", "hook", "tests"], first.stamps
+    assert first.stamps == ["bpf-types", "clippy", "hook", "message-check", "tests"], first.stamps
     assert "Pass stamp " in first.out and "written" in first.out
 
 
@@ -799,13 +799,13 @@ def test_concurrent_runs_in_two_worktrees_share_valid_stamps_in_the_common_dir(p
         wt_git = pathlib.Path(git(second, "rev-parse", "--absolute-git-dir").strip())
         assert wt_git != pc.tree / ".git"
         assert pc.stamps(wt_git) == [], ("a stamp landed in the worktree's own git dir", outs)
-        assert pc.stamps() == ["bpf-types", "clippy", "hook", "tests"], (pc.stamps(), outs)
+        assert pc.stamps() == ["bpf-types", "clippy", "hook", "message-check", "tests"], (pc.stamps(), outs)
         for t in (pc.tree, second):
             listing = subprocess.run(
                 ["python3", str(REPO / "scripts/gate-cache.py"), "list"],
                 cwd=t, env=pc.env(), capture_output=True, text=True, check=True,
             ).stdout
-            assert "INVALID" not in listing and listing.count("\n") == 4, (listing, outs)
+            assert "INVALID" not in listing and listing.count("\n") == len(pc.stamps()), (listing, outs)
         for t in (pc.tree, second):
             rc, out = run_in(pc, t)
             assert "PASSED before on these exact inputs" in out, (out, outs)
