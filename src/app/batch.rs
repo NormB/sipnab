@@ -10343,7 +10343,9 @@ fn write_container_atomically(destination: &std::path::Path, bytes: &[u8]) -> st
     // case that leaves litter and then keeps leaving it.
     let result = stage_container(&staged, bytes)
         .and_then(|()| std::fs::rename(&staged, destination))
-        .and_then(|()| sync_directory_of(destination));
+        // Put the rename on the disk, not only the bytes it made visible: until
+        // the directory is synced a crash can lose the entry and keep the data.
+        .and_then(|()| crate::capture::atomic::sync_parent_dir(destination));
     if result.is_err() {
         let _ = std::fs::remove_file(&staged);
     }
@@ -10360,30 +10362,6 @@ fn stage_container(staged: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
     // Durability before visibility: a rename that beats its own data to disk
     // leaves the spool naming a container that is not there yet.
     file.sync_all()
-}
-
-/// Put the RENAME on the disk, not just the bytes it made visible.
-///
-/// `sync_all` on the file covers its contents. The directory entry the rename
-/// created is separate metadata, and until the directory itself is synced a
-/// crash can lose the entry while keeping the data — the spool then has no
-/// container under a name it briefly had, which is the same defect one level
-/// up from the truncation this function exists to prevent.
-///
-/// A filesystem that refuses `fsync` on a directory is not an error to report:
-/// some network and virtual filesystems answer `EINVAL`, and the write itself
-/// succeeded. Refusing the container over it would turn a durability nicety
-/// into a hard failure on those mounts.
-#[cfg(feature = "vcon")]
-fn sync_directory_of(destination: &std::path::Path) -> std::io::Result<()> {
-    let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) else {
-        return Ok(());
-    };
-    let dir = std::fs::File::open(parent)?;
-    match dir.sync_all() {
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput) => Ok(()),
-        other => other,
-    }
 }
 
 /// The Call-ID a container's spool file is named after: the container's own.
@@ -23342,6 +23320,47 @@ mod polled_publish_order_tests {
             ok,
             vec![true, false],
             "the late engine's reading first, the cut one second"
+        );
+        Ok(())
+    }
+}
+
+/// An exported container is durable only once its directory is synced.
+/// This held before the shared rule too; the test keeps it held now that
+/// the sync is [`crate::capture::atomic::sync_parent_dir`].
+#[cfg(all(test, unix, feature = "vcon"))]
+mod container_dir_sync_tests {
+    use super::*;
+    use crate::capture::atomic::unreadable::Unreadable;
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// A container written into a directory the sync cannot open is an
+    /// error, and the container is at its name with no staged file beside
+    /// it.
+    #[test]
+    fn a_container_whose_directory_cannot_be_synced_fails() -> Result<(), TestError> {
+        if !crate::test_prereq::not_root(crate::privilege::is_root()) {
+            return Ok(());
+        }
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("vcons");
+        std::fs::create_dir(&out)?;
+        let path = out.join("call.vcon.json");
+        let result = {
+            let _guard = Unreadable::new(&out)?;
+            write_container_atomically(&path, b"{}")
+        };
+        let err = match result {
+            Ok(()) => return Err("a container whose directory was not synced is not done".into()),
+            Err(e) => e,
+        };
+        assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
+        assert_eq!(std::fs::read(&path)?, b"{}", "the container is at its name");
+        assert_eq!(
+            std::fs::read_dir(&out)?.count(),
+            1,
+            "no staged file is left"
         );
         Ok(())
     }

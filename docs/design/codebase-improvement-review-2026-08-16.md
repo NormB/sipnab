@@ -438,7 +438,7 @@ post-open identity, and show no startup refusal in the journal.
 ([`Dockerfile:77-80`](https://github.com/NormB/sipnab/blob/main/Dockerfile#L77-L80)<!-- "RUN useradd -r -s" -->). The live-capture recipe supplies only host networking
 ([`docs/install.md:521-527`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L521-L527)), while capture requires raw capability or root
 (`docs/install.md:397-406,544-546`). Docker CI tests only an offline pcap
-([`.github/workflows/docker.yml:267-285`](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml#L267-L285)<!-- "- name: Smoke test" -->).
+([`.github/workflows/docker.yml:283-301`](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml#L283-L301)<!-- "- name: Smoke test" -->).
 
 **Impact:** the documented live-container command fails with permission denied.
 
@@ -476,8 +476,8 @@ either finds a Sipnab span in Tempo or explicitly says traces are unavailable.
 **Priority / type / effort:** P2 / capability improvement / M
 
 **Evidence:** REST health always returns literal `ok`
-([`src/output/api.rs:595-597`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L595-L597); [`docs/rest-api.md:818-820`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L818-L820)<!-- "### GET /health" -->), and MCP health is also
-unconditional ([`src/mcp/transport.rs:742-745`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L742-L745)<!-- "let mcp_router = Router::new()" -->). Existing capture state is not
+([`src/output/api.rs:595-597`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L595-L597); [`docs/rest-api.md:870-872`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L870-L872)<!-- "### GET /health" -->), and MCP health is also
+unconditional ([`src/mcp/transport.rs:746-749`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L746-L749)<!-- "let mcp_router = Router::new()" -->). Existing capture state is not
 consulted by these probes.
 
 **Impact:** an orchestrator can route to or retain a process whose worker/source
@@ -521,7 +521,7 @@ credential-file type.
 
 **Evidence:** [`packaging/sipnab.service:9-13`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/packaging/sipnab.service#L9-L13) runs as root and comments about
 `--user sipnab`, but does not pass it. The documented default internal drop target
-is `nobody` ([`docs/install.md:417-420`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L417-L420); [`docs/config-reference.md:1215`](https://github.com/NormB/sipnab/blob/main/docs/config-reference.md#L1215)<!-- "User to drop privileges" -->). Package
+is `nobody` ([`docs/install.md:417-420`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L417-L420); [`docs/config-reference.md:1216`](https://github.com/NormB/sipnab/blob/main/docs/config-reference.md#L1216)<!-- "User to drop privileges" -->). Package
 scripts create a dedicated `sipnab` user
 ([`packaging/deb/build-deb.sh:137-140`](https://github.com/NormB/sipnab/blob/main/packaging/deb/build-deb.sh#L137-L140)<!-- "# Create sipnab user for privilege drop" -->; [`packaging/rpm/build-rpm.sh:215-218`](https://github.com/NormB/sipnab/blob/main/packaging/rpm/build-rpm.sh#L215-L218)<!-- "# Create sipnab user" -->).
 

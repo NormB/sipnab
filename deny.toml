@@ -29,8 +29,6 @@ allow = [
     "Unicode-3.0",
     "Unicode-DFS-2016",
     "Zlib",
-    "GPL-3.0",
-    "GPL-3.0-only",
     "OpenSSL",
 ]
 confidence-threshold = 0.8

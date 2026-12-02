@@ -391,3 +391,45 @@ fn unsaved_notes_ask_before_a_capture_swap() -> Result<(), TestError> {
     assert_eq!(app.notes_for_test().len(), 0, "and drops the old notes");
     Ok(())
 }
+
+/// Enter on a fresh unsaved-notes prompt keeps the capture on screen and its
+/// notes. Keep this capture is preselected: Enter opened the other capture
+/// and dropped the notes.
+#[test]
+fn enter_on_the_unsaved_notes_prompt_keeps_the_notes() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sip_call.pcap"),
+        dir.path().join("next.pcap"),
+    )?;
+    let mut app = app_with_a_framed_call()?;
+    note_first_message(&mut app, SENTINEL);
+    app.handle_key(KeyCode::Esc); // back to the call list
+
+    app.set_open_dir_for_test(dir.path().to_path_buf());
+    app.handle_key(KeyCode::Char('O'));
+    let names = app.open_entry_names_for_test();
+    let at = names
+        .iter()
+        .position(|n| n == "next.pcap")
+        .ok_or("listed")?;
+    for _ in 0..at {
+        app.handle_key(KeyCode::Down);
+    }
+    app.handle_key(KeyCode::Enter);
+    assert_eq!(
+        app.active_popup(),
+        Some(&Popup::UnsavedNotes),
+        "an unsaved note must stop the swap and ask"
+    );
+
+    app.handle_key(KeyCode::Enter);
+    app.settle_background_work();
+    assert_eq!(app.active_popup(), None, "Enter answers the prompt");
+    assert!(
+        app.dialog_store_ref().read().get("notes-1@test").is_some(),
+        "Enter keeps the capture on screen"
+    );
+    assert_eq!(app.notes_for_test().len(), 1, "and its note");
+    Ok(())
+}

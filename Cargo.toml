@@ -50,7 +50,7 @@ workspace = true
 
 [package]
 name = "sipnab"
-version = "0.5.278"
+version = "0.5.280"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Norm Brandinger"]
@@ -280,6 +280,9 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 hyper = { version = "1", optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 futures-core = { version = "0.3", optional = true }
+# The request body wrapper of src/early_answer/watch.rs names http-body's
+# Frame and SizeHint. Already built under `api`, through axum and hyper.
+http-body = { version = "1", optional = true }
 # The fleet center's routes while it opens its store: each request goes to
 # the center's router once it is open (tower's `oneshot`). Already built
 # under `api`, through axum, with the same feature.
@@ -306,10 +309,13 @@ unicode-normalization = { version = "0.1", optional = true }
 # features off, so no encoder, bzip2 or PPMd: LZMA and LZMA2 decode plus the
 # AES-256 key derivation, which the crate caps at 7-Zip's own NumCyclesPower
 # of 24 so a crafted archive cannot make one attempt take hours.
-sevenz-rust2 = { version = "0.25", default-features = false, features = ["aes256"], optional = true }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256"], optional = true }
 
 # Phase 8.1: MCP server (Model Context Protocol)
-rmcp = { version = "3", default-features = false, features = ["server", "transport-io", "macros", "schemars"], optional = true }
+# `chrono` gives schemars its chrono04 feature, which the tool schemas need for
+# their DateTime fields. Since rmcp 3.12.0 that is a default feature, and
+# default features are off here, so it is named.
+rmcp = { version = "3", default-features = false, features = ["server", "transport-io", "macros", "schemars", "chrono"], optional = true }
 
 # WASM browser integration (feature-gated)
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -345,7 +351,7 @@ mimalloc = { version = "0.1", default-features = false }
 wat = "1"
 # Writes 7-Zip fixtures, AES-encrypted ones included, inside the tests that
 # read them: no encrypted blob is committed. The encoder is DEV ONLY.
-sevenz-rust2 = { version = "0.25", default-features = false, features = ["aes256", "compress"] }
+sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256", "compress"] }
 # Generates the private CA and the end-entity server certificate the HEP TLS
 # tests hand to rustls. DEV ONLY -- sipnab issues no certificates. It replaces
 # shelling out to `openssl`, whose x509 subcommands differ between the OpenSSL
@@ -358,7 +364,7 @@ bytes = "1"
 unicode-width = "0.2"
 parking_lot = "0.13"
 proptest = "1"
-jsonschema = "0.61"
+jsonschema = "0.63"
 # Decodes the COSE_Sign1 statements the vCon forwarder registers with a
 # SCITT transparency service, in tests/vcon_scitt_test.rs: a CBOR reader
 # independent of the encoder in src/app/vcon_scitt.rs. DEV ONLY.
@@ -423,7 +429,7 @@ audio = ["dep:libloading", "dep:libc"]
 # (src/output/websocket.rs); rustls already builds it, so it adds no crate.
 # `webpki` reads a verified client certificate's names
 # (`--api-tls-client-ca`); rustls already builds it too.
-api = ["native", "dep:axum", "dep:tokio", "dep:base64", "dep:hmac", "dep:sha2", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:ring", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:tower", "dep:webpki", "dep:zeroize"]
+api = ["native", "dep:axum", "dep:tokio", "dep:base64", "dep:hmac", "dep:sha2", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:ring", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki", "dep:zeroize"]
 mcp = ["native", "dep:tokio", "dep:rmcp", "dep:base64", "dep:hmac", "dep:sha2"]
 mcp-http = ["mcp", "api", "rmcp/transport-streamable-http-server"]
 wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:console_error_panic_hook"]

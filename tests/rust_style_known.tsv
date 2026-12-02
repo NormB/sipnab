@@ -335,7 +335,6 @@ AssertWithoutMessage	tests/archive_password_prompt_test.rs	3
 AssertWithoutMessage	tests/archive_password_test.rs	3
 AssertWithoutMessage	tests/batch_run_paths_test.rs	1
 AssertWithoutMessage	tests/bootstrap_test.rs	13
-AssertWithoutMessage	tests/build_git_triggers_test.rs	1
 AssertWithoutMessage	tests/capability_matrix_test.rs	3
 AssertWithoutMessage	tests/capture_test.rs	13
 AssertWithoutMessage	tests/ci_curl_retry_test.rs	3

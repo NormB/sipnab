@@ -12,7 +12,7 @@
 //! is made once per session, so a refusal is not asked again. The command
 //! line, REST, MCP and vCon export never download (docs/g729.md).
 
-use crate::tui::{App, KeyCode, KeyEvent, Popup};
+use crate::tui::{App, KeyEvent, Popup};
 
 /// The question, word for word.
 pub(in crate::tui) const QUESTION: &str =
@@ -131,24 +131,24 @@ fn downloading() -> String {
     "Downloading the G.729 decoder tables from itu.int...".to_string()
 }
 
-/// Handle keys while the question is open: `y`/`Y`/Enter downloads; `n`,
-/// `N`, `q` and Esc decline. Every other key is ignored.
+/// Handle keys while the question is open: `y`/`Y` downloads; `n`, `N`, `q`
+/// and Esc decline; Tab, Shift-Tab and the arrows move between Download and
+/// Not now, and Enter takes the selected one (Not now when the popup opens,
+/// so a stray Enter downloads nothing). Every other key is ignored.
 ///
 /// # Side effects
 /// Closes the popup on an answer; a yes queues the download, a no puts the
 /// command on the status line.
 pub(in crate::tui) fn handle_g729_install_key(app: &mut App, key: KeyEvent) {
-    match key.code {
-        KeyCode::Char('y' | 'Y') | KeyCode::Enter => {
-            app.active_popup = None;
+    match crate::tui::controllers::answer_confirmation(app, key) {
+        Some(crate::tui::controllers::Answer::Yes) => {
             app.g729_offer.pending_install = true;
             app.status_error = Some(downloading());
         }
-        KeyCode::Char('n' | 'N' | 'q') | KeyCode::Esc => {
-            app.active_popup = None;
+        Some(crate::tui::controllers::Answer::No) => {
             app.status_error = Some(crate::rtp::g729_tables::NOT_INSTALLED.to_string());
         }
-        _ => {}
+        None => {}
     }
 }
 
@@ -187,6 +187,7 @@ fn install_now(_app: &mut App) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::KeyCode;
     use crossterm::event::KeyModifiers;
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -254,16 +255,23 @@ mod tests {
     }
 
     /// Yes queues the download; no closes the question and names the command.
+    /// Enter on a fresh offer is no: Not now is preselected, as
+    /// docs/g729.md's `[y/N]` says.
     #[test]
     fn one_key_answers() {
-        for yes in [KeyCode::Char('y'), KeyCode::Char('Y'), KeyCode::Enter] {
+        for yes in [KeyCode::Char('y'), KeyCode::Char('Y')] {
             let mut app = App::new_test();
             app.active_popup = Some(Popup::G729Install);
             crate::tui::controllers::handle_popup_key(&mut app, key(yes));
             assert_eq!(app.active_popup, None);
             assert!(app.g729_offer.pending_install, "{yes:?}");
         }
-        for no in [KeyCode::Char('n'), KeyCode::Esc, KeyCode::Char('q')] {
+        for no in [
+            KeyCode::Char('n'),
+            KeyCode::Esc,
+            KeyCode::Char('q'),
+            KeyCode::Enter,
+        ] {
             let mut app = App::new_test();
             app.active_popup = Some(Popup::G729Install);
             crate::tui::controllers::handle_popup_key(&mut app, key(no));

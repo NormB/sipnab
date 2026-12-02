@@ -57,6 +57,7 @@ use crate::config::{KeybindingsConfig, ThemeConfig, parse_color, parse_keycode};
 
 mod clipboard;
 mod controllers;
+mod csv_columns;
 mod expression_history;
 mod filter_command;
 mod filter_help;
@@ -90,6 +91,7 @@ use controllers::{
     filtered_dialog_count, get_selected_call_id, get_selected_dialog_endpoints, handle_key_event,
     open_file_dialog, open_name_dialog_for, open_note_editor, open_save_popup,
 };
+pub use csv_columns::CsvColumns;
 use render::{RenderFeedback, render_app};
 use save::{
     save_to_csv_path, save_to_json_path, save_to_markdown_path, save_to_mermaid_path,
@@ -119,6 +121,10 @@ pub struct App {
     current_view: View,
     /// Active modal popup overlay (rendered on top of the current view).
     active_popup: Option<Popup>,
+    /// The answer moved to in an open two-answer confirmation, with the
+    /// popup it was moved in. `None` until a move: the popup's preselected
+    /// answer is selected. See `controllers::confirm`.
+    confirm_choice: Option<(Popup, controllers::Answer)>,
     /// State for the call list table.
     call_list: CallListState,
     /// State for the stream list table.
@@ -195,6 +201,8 @@ pub struct App {
     /// Whether status line 3 shows the dialog's filter as its summary or as
     /// the full expression. Lives on the session, so it holds across views.
     view_filter_detail: ViewFilterDetail,
+    /// Which columns the CSV save writes (`[display] csv_columns`).
+    csv_columns: csv_columns::CsvColumns,
     /// Active time-window lower bound (inclusive) — the filter dialog's `After`
     /// field, applied to the call list beside `active_filter`.
     active_time_after: Option<chrono::DateTime<chrono::Utc>>,
@@ -551,6 +559,7 @@ impl App {
             libpcap: crate::capture::libpcap::running().summary_line(),
             current_view: View::CallList,
             active_popup: None,
+            confirm_choice: None,
             call_list: {
                 // sngrep mode starts with autoscroll off; sipnab's own mode
                 // starts it on.
@@ -580,6 +589,7 @@ impl App {
             active_filter_text: String::new(),
             active_filter_summary: None,
             view_filter_detail: ViewFilterDetail::default(),
+            csv_columns: csv_columns::CsvColumns::default(),
             active_time_after: None,
             active_time_before: None,
             status_error: None,
@@ -2756,8 +2766,8 @@ fn refresh_text<K: PartialEq>(
 #[cfg(test)]
 mod tests {
     use super::render::fkey_bar_items;
-    use super::save::csv_escape;
     use super::*;
+    use crate::csv::escape_field as csv_escape;
     type TestError = Box<dyn std::error::Error>;
 
     fn stores() -> (Arc<RwLock<DialogStore>>, Arc<RwLock<StreamStore>>) {

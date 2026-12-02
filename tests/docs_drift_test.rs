@@ -1161,6 +1161,9 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     // the command stops on an interactive install prompt, so dropping it to
     // satisfy this gate would leave a fence that does not run unattended.
     ("yes", &["docs/rest-api.md", "website/content/docs/api.md"]),
+    // curl's `--next`, in the early-refusal check of the REST API page: it
+    // sends a second request on the same connection.
+    ("next", &["docs/rest-api.md", "website/content/docs/api.md"]),
     (
         "preserve",
         &[
@@ -6817,10 +6820,17 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1534 -> 1538 (SIP torture tests): the verdict and coverage tables of
     // "IETF SIP torture tests" in docs/internals/testing.md and its site
     // mirror (+4).
-    // 1538 -> 1550 (TLA+ pilot): the twelve tables of
+    // 1538 -> 1540 (#969): the view-to-contents table of "Export a WAV from
+    // the TUI" in docs/examples.md and its site mirror (+2).
+    // 1540 -> 1542 (CSV-CONFIGURED-COLUMNS): the column table of "Save the
+    // call list's columns as CSV" in docs/tui-walkthrough.md and its site
+    // mirror (+2).
+    // 1542 -> 1544 (EXIT-POPUP-NAVIGATION): the "Confirmation dialogs" table
+    // of docs/keybindings.md and its site mirror (+2).
+    // 1544 -> 1556 (TLA+ pilot): the twelve tables of
     // docs/design/formal-sip-dialog.md, which has no site mirror (+12; the
     // page has twelve `|---` separator rows).
-    const EXPECTED_TABLES: usize = 1550;
+    const EXPECTED_TABLES: usize = 1556;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;

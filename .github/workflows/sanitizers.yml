@@ -47,6 +47,7 @@ on:
       - 'tests/mcp_stdio_test.rs'
       - 'tests/support/capture_probe.rs'
       - 'tests/support/child_lifetime.rs'
+      - 'tests/support/drain.rs'
       - 'tests/support/mod.rs'
       - 'tests/support/pcap_build.rs'
       - 'tests/support/ports.rs'

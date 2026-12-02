@@ -15,6 +15,7 @@ mod call_flow;
 mod call_list;
 mod clear_confirm;
 mod command_line;
+mod confirm;
 mod dashboard;
 mod file_open;
 mod filter_dialog;
@@ -42,6 +43,9 @@ pub(in crate::tui) use call_flow::{
 pub(in crate::tui) use call_list::handle_call_list_key;
 pub use call_list::{CallListAction, call_list_action};
 pub(in crate::tui) use clear_confirm::*;
+pub(in crate::tui) use confirm::{
+    Answer, OptionAxis, Step, answer_confirmation, option_step, selected_answer,
+};
 pub use dashboard::{DashboardAction, dashboard_action};
 pub(in crate::tui) use file_open::*;
 pub(in crate::tui) use filter_dialog::*;
@@ -50,7 +54,6 @@ pub(in crate::tui) use name_dialog::*;
 pub(in crate::tui) use note_editor::*;
 pub(in crate::tui) use quit_confirm::*;
 pub(in crate::tui) use save_dialog::*;
-#[cfg(test)]
 pub(in crate::tui) use stream::get_selected_stream_key;
 pub use stream::{StreamDetailAction, StreamListAction, stream_detail_action, stream_list_action};
 pub(in crate::tui) use stream::{handle_stream_detail_key, handle_stream_list_key};
@@ -650,25 +653,29 @@ impl SettingsItem {
 /// * `key` - the key event, matched directly (no keymap bindings).
 ///
 /// # Side effects
-/// Esc closes the popup. Up/Down (or k/j) move `focused_item` within
-/// `SETTINGS_ITEM_COUNT`. Enter/Space activates the focused item: color
+/// Esc closes the popup. Tab/Down/j and Shift-Tab/Up/k move `focused_item`
+/// within `SETTINGS_ITEM_COUNT`, stopping at either end (`option_step`'s
+/// column rule). Enter/Space activates the focused item: color
 /// mode, timestamp mode, call-list autoscroll, raw preview, SDP display
 /// mode, or syntax highlighting (in that order) — resolved through
 /// `SettingsItem` so the row→toggle mapping stays named.
 pub(in crate::tui) fn handle_settings_popup_key(app: &mut App, key: KeyEvent) {
+    let step = match key.code {
+        KeyCode::Char('k') => Some(Step::Prev),
+        KeyCode::Char('j') => Some(Step::Next),
+        code => option_step(code, OptionAxis::Column),
+    };
+    if let Some(step) = step {
+        let at = app.settings_dialog.focused_item;
+        app.settings_dialog.focused_item = match step {
+            Step::Prev => at.saturating_sub(1),
+            Step::Next => (at + 1).min(SETTINGS_ITEM_COUNT - 1),
+        };
+        return;
+    }
     match key.code {
         KeyCode::Esc => {
             app.active_popup = None;
-        }
-        KeyCode::Up | KeyCode::Char('k') => {
-            if app.settings_dialog.focused_item > 0 {
-                app.settings_dialog.focused_item -= 1;
-            }
-        }
-        KeyCode::Down | KeyCode::Char('j') => {
-            if app.settings_dialog.focused_item + 1 < SETTINGS_ITEM_COUNT {
-                app.settings_dialog.focused_item += 1;
-            }
         }
         KeyCode::Enter | KeyCode::Char(' ') => {
             match SettingsItem::from_index(app.settings_dialog.focused_item) {
