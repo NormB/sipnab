@@ -280,6 +280,21 @@ under the capture's name. Download it again.
 `--report` table, and keep the single quotes around it: without them the shell
 reads characters such as `;` or `&` in a Call-ID as its own.
 
+These two end with exit status 2, before sipnab reads a file or opens a
+network interface:
+
+**``error: `-q` comes after the capture filter `udp`, and sipnab reads every word from the filter on as filter text``.**
+sipnab reads every word after its options as a capture (BPF) filter, so an
+option typed after the filter would be filter text. Move the options before
+the filter: `sipnab -I sample-call.pcap -N -q udp`, not
+`sipnab -I sample-call.pcap -N udp -q`. A filter that holds a word starting
+with `-` and a letter goes in quotes, as one word.
+
+**``error: `g729` is a subcommand, and `-N` before it is not one of its options``.**
+`g729` and `fleet` are commands of their own. Options they take, such as `-F`
+and `-f FILE` for `g729`, may come before them. Any other option goes after
+the command's name, as the message shows: `sipnab g729 status`.
+
 **The `--problems` table has a header and no rows.** That is the answer for a
 capture with no failed or impaired call, as
 [Find the calls that went wrong](#find-the-calls-that-went-wrong) shows.

@@ -867,8 +867,8 @@ Several interfaces is `--multi-device` ([Which interfaces: `any` versus named](#
 sudo sipnab -N -d eth0 \
   -B 256 \
   --snaplen 1600 \
-  "port 5060 or port 5061 or (udp portrange 10000-20000)" \
-  --report
+  --report \
+  "port 5060 or port 5061 or (udp portrange 10000-20000)"
 ```
 
 Note that this already makes the interface choice from [Which interfaces: `any` versus named](#which-interfaces-any-versus-named).

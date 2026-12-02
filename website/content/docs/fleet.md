@@ -207,6 +207,12 @@ comes from a run on 2026-11-07 on one host, with a development build of
 
 Each output below comes from the same run, with one thing changed.
 
+- **``error: `fleet` is a subcommand, and `-F` before it is not one of its options``.**
+  `fleet` takes no option before its name: sipnab refuses the run with exit
+  status 2, before it opens a capture, and the message ends with the command
+  to type, such as ``run `sipnab fleet inventory --hosts hosts.toml` ``. Type
+  `fleet` first and its options after it.
+
 - **`unreachable` and `connection timed out`.** Nothing answered at that
   address within `--timeout`: the instance is down, the URL names the wrong
   address or port, or a firewall drops the controller's packets. The other

@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **A misplaced subcommand or option no longer starts a live capture.**
+  - Was: `sipnab -F g729 status` and `sipnab -N udp -I call.pcap` read the words as a capture filter and tried to open the `any` interface.
+  - Effect: `sipnab -F g729 status` runs `g729 status`; an option before `g729` or `fleet` that it does not take is refused, naming the command.
+  - Effect: An option after the capture filter is refused with exit status 2; an unknown option's error no longer suggests typing it after `--`.
+  - Do: Put options before the capture filter, or quote a filter that holds a word starting with `-`.
+  - Docs: [When something does not work](docs/first-cli-triage.md#when-something-does-not-work)
+
 ## [0.5.281] - 2026-12-02
 
 ### Added

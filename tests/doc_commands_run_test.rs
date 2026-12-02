@@ -312,15 +312,11 @@ fn classify(cmd: &str) -> Result<Plan, TestError> {
     // into the user's config directory; `sipnab g729 status` reports on this
     // host's installed file. Both are about the host, not a capture, and
     // `tests/g729_e2e_test.rs` runs them against a data directory of its own.
-    let g729_command = regex::Regex::new(r"(^|\s)sipnab\s+g729(\s|$)")?;
-    if g729_command.is_match(cmd) {
-        return Ok(Plan::SideEffects);
-    }
     // `sipnab fleet inventory` connects to every instance its hosts file
     // names, on other hosts. `tests/fleet_inventory_test.rs` runs it against
-    // instances of its own.
-    let fleet_command = regex::Regex::new(r"(^|\s)sipnab\s+fleet(\s|$)")?;
-    if fleet_command.is_match(cmd) {
+    // instances of its own. Both are found by the rule the binary dispatches
+    // them by, so `sipnab -F g729 status` is one too.
+    if dispatches_a_subcommand(cmd) {
         return Ok(Plan::SideEffects);
     }
     // `$(…)`, `$VAR`, or a line that opens a loop: the shell is doing the work.
@@ -543,15 +539,46 @@ fn run_side_by_side(commands: &[(Invocation, Prepared)]) -> Result<Vec<Option<St
     Ok(verdicts)
 }
 
+/// Whether `cmd` runs a subcommand (`g729`, `fleet`): its words from
+/// `sipnab` on, read by `sipnab::cli::argv_order::route`, the rule
+/// `src/main.rs` dispatches by. A command that rule refuses is not one: it
+/// is run, and its refusal is reported like any other.
+fn dispatches_a_subcommand(cmd: &str) -> bool {
+    use sipnab::cli::argv_order::{Route, route};
+    let Some(words) = shell_words(cmd) else {
+        return false;
+    };
+    let Some(at) = words.iter().position(|w| w == "sipnab") else {
+        return false;
+    };
+    let argv: Vec<std::ffi::OsString> = words[at..].iter().map(Into::into).collect();
+    matches!(route(&argv), Route::Subcommand { .. })
+}
+
+/// The part of `cmd` that is sipnab's own command line: what comes before
+/// the first shell control operator (`|`, `&&`, `||`, `;`, or a trailing
+/// `&`). The words after one belong to another program, and handed to
+/// sipnab they would sit after its capture filter, where it refuses an
+/// option.
+fn first_command(cmd: &str) -> &str {
+    let head = [" | ", " && ", " || ", "; "]
+        .iter()
+        .filter_map(|op| cmd.find(op))
+        .min()
+        .map_or(cmd, |at| &cmd[..at]);
+    let head = head.trim_end_matches(';').trim_end();
+    head.strip_suffix(" &").unwrap_or(head).trim_end()
+}
+
 /// Build the argv actually run, with every substitution this test declares.
 fn prepare(cmd: &str, sandbox: &Path, n: usize) -> Result<Option<Prepared>, TestError> {
     // `sudo` is the shell's word, not sipnab's argument, and this suite must
     // never escalate. Dropping it leaves the flags, which are what is under
     // test.
     let cmd = cmd.strip_prefix("sudo ").unwrap_or(cmd);
-    // A pipeline's later stages are jq's business, not sipnab's.
-    let head = cmd.split(" | ").next().unwrap_or(cmd).trim();
-    let head = head.trim_end_matches(';');
+    // A pipeline's later stages are jq's business, not sipnab's, and so is
+    // what follows `&&`, `||`, `;` or a trailing `&`.
+    let head = first_command(cmd.trim());
     let head = strip_redirection(head);
     let head = head.as_str();
     let mut env = Vec::new();
@@ -678,13 +705,15 @@ fn prepare(cmd: &str, sandbox: &Path, n: usize) -> Result<Option<Prepared>, Test
             || a == "--vcon-resign"
             || a == "--vcon-audio-fetch"
     });
+    // The options this test adds go first, after the program name: a page's
+    // command can end in a capture filter, and sipnab refuses an option
+    // typed after one.
     if !names_device && !forwards && !argv.iter().any(|a| a == "-I" || a == "--input") {
-        argv.push("-I".to_owned());
-        argv.push(fixture);
+        argv.splice(1..1, ["-I".to_owned(), fixture]);
     }
     // Never open a TUI from a test: it would take the terminal.
     if !argv.iter().any(|a| a == "-N" || a == "--no-tui") {
-        argv.push("-N".to_owned());
+        argv.insert(1, "-N".to_owned());
     }
     Ok(Some(Prepared { argv, env, cwd }))
 }
