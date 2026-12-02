@@ -304,7 +304,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | phf_generator | 0.11.3 | MIT |
 | phf_macros | 0.11.3 | MIT |
 | phf_shared | 0.11.3 | MIT |
-| pin-project-lite | 0.2.17 | Apache-2.0 OR MIT |
+| pin-project-lite | 0.2.19 | Apache-2.0 OR MIT |
 | pkcs1 | 0.8.0 | Apache-2.0 OR MIT |
 | pkcs8 | 0.11.0 | Apache-2.0 OR MIT |
 | pkg-config | 0.3.32 | MIT OR Apache-2.0 |
