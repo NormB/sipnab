@@ -352,24 +352,42 @@ def _end_session(proc) -> None:
 
 def run_in_session(argv, cwd, env, budget: float) -> int:
     """Run `argv` in a session of its own; end the whole session at `budget`
-    seconds (status 124) or when this process receives SIGTERM, SIGINT or SIGHUP."""
+    seconds (status 124) or when this process receives SIGTERM, SIGINT or SIGHUP
+    (SystemExit(128 + the signal), raised after the handlers are restored).
+
+    The handler does not wait. The main thread is inside `proc.wait(timeout=)`,
+    and on Python 3.12 each of its polls holds Popen's non-reentrant
+    `_waitpid_lock`: a handler that waited (`_end_session` ends in an untimed
+    `proc.wait()`) took the same lock and deadlocked the run. So the handler
+    only kills the child's process group, while the child is unreaped (its
+    zombie keeps the group id its own), and records the signal; the main
+    thread's wait then returns and reaps it.
+    """
     proc = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True)
+    received = []
 
     def end(signum, _frame):
-        _end_session(proc)
-        raise SystemExit(128 + signum)
+        received.append(signum)
+        if proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     caught = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
     old = {sig: signal.signal(sig, end) for sig in caught}
     try:
         try:
-            return proc.wait(timeout=budget)
+            rc = proc.wait(timeout=budget)
         except subprocess.TimeoutExpired:
             _end_session(proc)
-            return 124
+            rc = 124
     finally:
         for sig, handler in old.items():
             signal.signal(sig, handler)
+    if received:
+        raise SystemExit(128 + received[0])
+    return rc
 
 
 def script_test_shard(root, env, index: int, count: int, *, budget: float = SHARD_BUDGET,
