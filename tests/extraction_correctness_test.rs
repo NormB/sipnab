@@ -13,9 +13,8 @@
 //!    it never came back down, so the stripper stayed "inside the module" for
 //!    the rest of the file and swallowed most of the source tree. The
 //!    environment-variable scan running behind it reported 2 reads where the
-//!    tree has 10. `scripts/check-unwrap.py` had already written the lesson
-//!    down in its own comments — "brace COUNTING is not brace matching" — and
-//!    lexes strings, comments and char literals instead.
+//!    tree has 10. Brace COUNTING is not brace matching: a scanner has to lex
+//!    strings, comments and char literals.
 //!
 //! 2. **Raw-string state machine.** `if 'r#"' in line: inraw = True`, cleared
 //!    on a line containing `"#`. A single-line raw string sets the flag and
@@ -64,10 +63,9 @@ use absence_scan::split_raw_strings;
 
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file directly under `tests/`, sorted.
 fn test_files() -> Vec<PathBuf> {

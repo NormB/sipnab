@@ -43,7 +43,7 @@
 //!    `scripts/requirements-codespell.txt`, and CI and the local hooks both
 //!    run that version through `scripts/prose-gates.sh`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 type TestError = Box<dyn std::error::Error>;
@@ -51,9 +51,9 @@ type TestError = Box<dyn std::error::Error>;
 #[path = "support/executable.rs"]
 mod executable;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The mirror Docker Hub images are fetched through.
 const MIRROR: &str = "mirror.gcr.io";

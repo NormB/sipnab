@@ -10,6 +10,7 @@ use std::fmt::Write;
 
 use crate::rtp::stream::RtpStream;
 use crate::sip::dialog::{DialogState, SipDialog};
+use crate::text::truncate_bytes;
 
 /// The SIPREC block for one recorded dialog, or `None` for a dialog no
 /// recorder described.
@@ -215,7 +216,7 @@ pub fn print_dialog_report_as(
     }
 
     for dialog in dialogs {
-        let call_id = truncate_str(&dialog.call_id, 30);
+        let call_id = truncate_bytes(&dialog.call_id, 30);
         let from = dialog.from_user.as_deref().unwrap_or("-");
         let to = dialog.to_user.as_deref().unwrap_or("-");
         let state = state_str(dialog.state());
@@ -409,7 +410,7 @@ pub fn print_dialog_report_as(
             let shown = if md {
                 (*call_id).to_string()
             } else {
-                truncate_str(call_id, 60)
+                truncate_bytes(call_id, 60)
             };
             out.push_str(&row(md, &widths, &[shown, count.to_string()]));
         }
@@ -637,30 +638,6 @@ fn format_seconds(secs: i64) -> String {
     } else {
         format!("{}h {}m {}s", secs / 3600, (secs % 3600) / 60, secs % 60)
     }
-}
-
-/// Truncate a string to a maximum length, appending "..." if needed.
-/// Uses char boundaries to avoid panics on multi-byte UTF-8 input.
-fn truncate_str(s: &str, max_len: usize) -> String {
-    if s.len() <= max_len {
-        return s.to_string();
-    }
-    // Too small to fit the 3-byte "..." ellipsis plus any content: drop the
-    // ellipsis and keep as many whole chars as fit within `max_len` *bytes*,
-    // so the result never exceeds the byte budget (a single multi-byte char
-    // may be wider than `max_len`, in which case nothing is kept).
-    if max_len < 4 {
-        let mut end = max_len;
-        while end > 0 && !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        return s[..end].to_string();
-    }
-    let mut end = max_len - 3;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}...", &s[..end])
 }
 
 // ── vCon containers ──────────────────────────────────────────────────
@@ -1705,18 +1682,6 @@ mod tests {
         Ok(())
     }
 
-    /// A long Call-ID is truncated within the limit and ends with "...".
-    #[test]
-    fn truncate_long_call_id() -> Result<(), TestError> {
-        let result = truncate_str(
-            "this-is-a-very-long-call-id-string-that-needs-truncation",
-            22,
-        );
-        assert!(result.len() <= 22);
-        assert!(result.ends_with("..."));
-        Ok(())
-    }
-
     /// `format_seconds` renders seconds, minutes, and hours variants.
     #[test]
     fn format_seconds_variants() -> Result<(), TestError> {
@@ -1724,61 +1689,6 @@ mod tests {
         assert_eq!(format_seconds(45), "45s");
         assert_eq!(format_seconds(153), "2m 33s");
         assert_eq!(format_seconds(3661), "1h 1m 1s");
-        Ok(())
-    }
-
-    // ── UTF-8 safe truncate_str ────────────────────────────────────────
-
-    /// A string within the limit is returned unchanged.
-    #[test]
-    fn truncate_str_short_string_unchanged() -> Result<(), TestError> {
-        assert_eq!(truncate_str("hello", 10), "hello");
-        Ok(())
-    }
-
-    /// Truncation to 8 keeps 5 chars plus the "..." suffix.
-    #[test]
-    fn truncate_str_exact_ellipsis() -> Result<(), TestError> {
-        assert_eq!(truncate_str("hello world", 8), "hello...");
-        Ok(())
-    }
-
-    /// 2-byte UTF-8 input truncates on a char boundary without panicking.
-    #[test]
-    fn truncate_str_multibyte_latin_no_panic() -> Result<(), TestError> {
-        // "héllo wörld" contains 2-byte UTF-8 chars
-        let result = truncate_str("héllo wörld", 8);
-        assert!(result.ends_with("..."));
-        Ok(())
-    }
-
-    /// 3-byte CJK input truncates without panicking or emptying the result.
-    #[test]
-    fn truncate_str_cjk_no_panic() -> Result<(), TestError> {
-        // "日本語テスト" — each char is 3 bytes in UTF-8
-        let result = truncate_str("日本語テスト", 6);
-        assert!(!result.is_empty());
-        Ok(())
-    }
-
-    /// Tiny `max_len` values (0..=3, too small for the 3-byte "..." ellipsis)
-    /// must never produce a result exceeding `max_len` bytes, even for
-    /// multi-byte input where a single char is wider than the budget.
-    #[test]
-    fn truncate_str_tiny_max_len_respects_byte_contract() -> Result<(), TestError> {
-        // Each CJK char is 3 bytes; 3 chars = 9 bytes total.
-        let s = "日本語";
-        for max_len in 0..=3 {
-            let out = truncate_str(s, max_len);
-            assert!(
-                out.len() <= max_len,
-                "max_len={max_len} produced {} bytes ({out:?})",
-                out.len()
-            );
-        }
-        // ASCII sanity: whole chars that fit, no ellipsis when there is no room.
-        assert_eq!(truncate_str("hello", 0), "");
-        assert_eq!(truncate_str("hello", 3), "hel");
         Ok(())
     }
 

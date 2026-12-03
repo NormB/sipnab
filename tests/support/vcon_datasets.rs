@@ -32,10 +32,9 @@ pub type TestError = Box<dyn std::error::Error>;
 /// The committed subset's root, relative to the repository.
 pub const SUBSET_DIR: &str = "tests/fixtures/vcon-datasets";
 
-/// The repository root.
-pub fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "repo.rs"]
+mod repo_root;
+pub use repo_root::repo;
 
 /// One dataset, as `PINS.tsv` names it.
 #[derive(Debug, Clone, PartialEq, Eq)]

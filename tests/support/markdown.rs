@@ -37,7 +37,6 @@
 pub mod tracked;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// One fenced code block.
@@ -354,11 +353,9 @@ pub fn linkable_prose(md: &str) -> String {
     blank_html_comments(&blank_inline_code(&blank_fences(strip_frontmatter(md))))
 }
 
-/// The repository root.
-pub fn repo_root() -> &'static Path {
-    static ROOT: OnceLock<PathBuf> = OnceLock::new();
-    ROOT.get_or_init(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
-}
+#[path = "repo.rs"]
+mod repo_root;
+pub use repo_root::repo;
 
 /// The shared code-tree list, verbatim.
 ///
@@ -420,7 +417,7 @@ pub fn code_trees() -> &'static BTreeSet<String> {
 ///
 /// The truth [`code_trees`] is checked against, not a second source of it.
 pub fn tracked_top_level_dirs() -> std::io::Result<BTreeSet<String>> {
-    Ok(tracked::ls_files(repo_root(), &[])
+    Ok(tracked::ls_files(repo(), &[])
         .map_err(|e| std::io::Error::other(e.to_string()))?
         .iter()
         .filter_map(|p| p.split_once('/'))

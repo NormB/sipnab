@@ -98,7 +98,7 @@ AssertWithoutMessage	src/cli/aggregate_args.rs	4
 AssertWithoutMessage	src/cli/one_shot.rs	6
 AssertWithoutMessage	src/config.rs	200
 AssertWithoutMessage	src/crash.rs	42
-AssertWithoutMessage	src/crash/frames.rs	16
+AssertWithoutMessage	src/crash/frames.rs	15
 AssertWithoutMessage	src/crypto.rs	16
 AssertWithoutMessage	src/cursor.rs	15
 AssertWithoutMessage	src/expect.rs	87
@@ -120,7 +120,6 @@ AssertWithoutMessage	src/mcp/load.rs	2
 AssertWithoutMessage	src/mcp/metrics.rs	5
 AssertWithoutMessage	src/mcp/progress.rs	2
 AssertWithoutMessage	src/mcp/prompts.rs	3
-AssertWithoutMessage	src/mcp/sampling.rs	1
 AssertWithoutMessage	src/mcp/schema.rs	24
 AssertWithoutMessage	src/mcp/server.rs	305
 AssertWithoutMessage	src/mcp/shape.rs	31
@@ -150,7 +149,7 @@ AssertWithoutMessage	src/net.rs	12
 AssertWithoutMessage	src/new_file.rs	7
 AssertWithoutMessage	src/output/api.rs	418
 AssertWithoutMessage	src/output/call_report.rs	7
-AssertWithoutMessage	src/output/dialog_report.rs	34
+AssertWithoutMessage	src/output/dialog_report.rs	26
 AssertWithoutMessage	src/output/event_exec.rs	27
 AssertWithoutMessage	src/output/group.rs	14
 AssertWithoutMessage	src/output/hexdump.rs	1
@@ -278,7 +277,7 @@ AssertWithoutMessage	src/tls_files.rs	1
 AssertWithoutMessage	src/tui/action_trail.rs	7
 AssertWithoutMessage	src/tui/archive_password.rs	23
 AssertWithoutMessage	src/tui/bpf_editor.rs	10
-AssertWithoutMessage	src/tui/call_flow/arrows.rs	22
+AssertWithoutMessage	src/tui/call_flow/arrows.rs	14
 AssertWithoutMessage	src/tui/call_flow/export.rs	2
 AssertWithoutMessage	src/tui/call_flow/mod.rs	14
 AssertWithoutMessage	src/tui/call_flow/prepare.rs	63

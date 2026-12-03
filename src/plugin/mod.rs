@@ -43,6 +43,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::text::truncate_bytes;
+
 /// ABI version this host speaks. A plugin reporting anything else is refused at
 /// load time.
 ///
@@ -400,8 +402,9 @@ impl Plugin {
 
         let text = String::from_utf8(buf)
             .map_err(|e| PluginError::BadOutput(format!("output is not UTF-8: {e}")))?;
-        let parsed: PluginOutput = serde_json::from_str(&text)
-            .map_err(|e| PluginError::BadOutput(format!("{e}; got: {}", truncate(&text, 200))))?;
+        let parsed: PluginOutput = serde_json::from_str(&text).map_err(|e| {
+            PluginError::BadOutput(format!("{e}; got: {}", truncate_bytes(&text, 200)))
+        })?;
 
         let mut findings = parsed.findings;
         for f in &mut findings {
@@ -472,18 +475,6 @@ pub fn plugin_input_json(dialog: &crate::sip::dialog::SipDialog, dialog_json: &s
         .collect();
 
     json!({ "dialog": base, "messages": messages }).to_string()
-}
-
-/// Shorten a string for an error message without splitting a character.
-fn truncate(s: &str, max: usize) -> String {
-    if s.len() <= max {
-        return s.to_string();
-    }
-    let mut end = max;
-    while end > 0 && !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}…", &s[..end])
 }
 
 #[cfg(test)]

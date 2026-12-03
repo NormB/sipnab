@@ -419,6 +419,124 @@ pub fn dialog_rows(
         .collect()
 }
 
+/// The browser analyzer's diagram of one dialog: [`dialog_rows`] drawn by
+/// [`sequence_diagram_rows`] with each endpoint as its own label, capped at
+/// [`MAX_MESSAGES`].
+///
+/// `wasm::Analyzer::export_mermaid` compiles only for wasm32, so the native
+/// suite cannot call it; it delegates here, and this is what the tests drive.
+#[must_use]
+pub fn messages_diagram(
+    messages: &[crate::sip::message::SipMessage],
+    pdd_ms: Option<i64>,
+) -> String {
+    sequence_diagram_rows(
+        &dialog_rows(messages, pdd_ms),
+        &|endpoint: &str| endpoint.to_string(),
+        MAX_MESSAGES,
+    )
+}
+
+/// Both Mermaid generators (the TUI export and the browser analyzer) build
+/// their source with [`sequence_diagram_rows`], so these properties hold for
+/// whatever text a capture puts in a label, a note or an endpoint.
+#[cfg(test)]
+mod injection_properties {
+    use super::*;
+
+    /// `out` with every Mermaid entity (`#<digits>;`) and both arrow tokens
+    /// removed: what is left must hold no character Mermaid gives a meaning.
+    fn without_entities_and_arrows(out: &str) -> String {
+        let arrows = out.replace("->>", "");
+        let mut kept = String::with_capacity(arrows.len());
+        let mut rest = arrows.as_str();
+        while let Some(i) = rest.find('#') {
+            kept.push_str(&rest[..i]);
+            let after = &rest[i + 1..];
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            if digits > 0 && after.as_bytes().get(digits) == Some(&b';') {
+                rest = &after[digits + 1..];
+            } else {
+                kept.push('#');
+                rest = after;
+            }
+        }
+        kept.push_str(rest);
+        kept
+    }
+
+    fn rows_strategy() -> impl proptest::strategy::Strategy<Value = Vec<DiagramRow>> {
+        use proptest::prelude::{Just, Strategy, any, prop_oneof};
+        let endpoint = prop_oneof![
+            Just("198.51.100.1:5060".to_string()),
+            Just("[2001:db8::1]:5060".to_string()),
+            any::<String>(),
+        ];
+        proptest::collection::vec(
+            (
+                endpoint.clone(),
+                endpoint,
+                any::<String>(),
+                any::<bool>(),
+                proptest::option::of(any::<String>()),
+            )
+                .prop_map(|(from, to, label, is_request, note)| DiagramRow {
+                    from,
+                    to,
+                    label,
+                    is_request,
+                    note,
+                }),
+            1..8,
+        )
+    }
+
+    proptest::proptest! {
+        /// No label, note or endpoint name can add a statement: the line
+        /// count is fixed by the rows alone.
+        #[test]
+        fn capture_text_cannot_add_a_statement(rows in rows_strategy()) {
+            let out = sequence_diagram_rows(&rows, &|e: &str| e.to_string(), MAX_MESSAGES);
+            let mut participants: Vec<&str> = Vec::new();
+            for r in &rows {
+                for e in [r.from.as_str(), r.to.as_str()] {
+                    if !participants.contains(&e) {
+                        participants.push(e);
+                    }
+                }
+            }
+            let notes = rows.iter().filter(|r| r.note.as_ref().is_some_and(|n| !n.is_empty())).count();
+            let expected = 2 + participants.len() + 1 + rows.len() + notes;
+            proptest::prop_assert_eq!(out.lines().count(), expected, "{}", out);
+        }
+
+        /// Every character Mermaid reads as syntax reaches the source only as
+        /// an entity, whichever field of the capture carried it.
+        #[test]
+        fn capture_text_reaches_the_source_only_as_entities(rows in rows_strategy()) {
+            let out = sequence_diagram_rows(&rows, &|e: &str| e.to_string(), MAX_MESSAGES);
+            let left = without_entities_and_arrows(&out);
+            for special in ['#', '%', ';', '<', '>', '\r'] {
+                proptest::prop_assert!(
+                    !left.contains(special),
+                    "{:?} reached the diagram source unescaped: {}",
+                    special,
+                    out
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_entity_stripper_keeps_a_bare_introducer() {
+        assert_eq!(
+            without_entities_and_arrows("a#59;b#c#;d->>e"),
+            "ab#c#;de",
+            "an entity and an arrow are removed; a lone # and a #; that is not an entity stay"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -728,6 +846,31 @@ mod dialog_rows_tests {
         let rows = dialog_rows(&msgs, None);
         assert_eq!(rows[0].note.as_deref(), Some("+0.000s"));
         assert_eq!(rows[1].note.as_deref(), Some("+0.015s"));
+        Ok(())
+    }
+
+    /// The browser analyzer's diagram escapes a reason phrase the sender wrote.
+    #[test]
+    fn the_analyzer_diagram_escapes_a_crafted_reason_phrase() -> Result<(), TestError> {
+        let reason = "Busy#;<b>%x";
+        let msgs = vec![
+            msg("INVITE sip:b@y SIP/2.0", 0, None, A, B)?,
+            msg(&format!("SIP/2.0 486 {reason}"), 20, None, B, A)?,
+        ];
+        let out = messages_diagram(&msgs, None);
+        assert!(
+            !out.contains(reason),
+            "the raw reason reached the diagram: {out}"
+        );
+        assert!(
+            out.contains(&escape_mermaid_label(reason)),
+            "the reason is drawn, escaped: {out}"
+        );
+        assert_eq!(
+            out.lines().filter(|l| l.contains("->>")).count(),
+            2,
+            "two messages, two arrows: {out}"
+        );
         Ok(())
     }
 

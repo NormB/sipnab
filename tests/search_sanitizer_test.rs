@@ -29,15 +29,13 @@
 
 #![cfg(feature = "full")]
 
-use std::path::PathBuf;
 use std::process::Command;
 
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The search script's source.
 fn source() -> Result<String, TestError> {

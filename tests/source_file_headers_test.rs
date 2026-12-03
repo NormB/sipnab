@@ -16,16 +16,16 @@
 #[path = "support/tracked.rs"]
 mod tracked;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// The error a test returns: any error, boxed, so `?` works on I/O, parse and
 /// UTF-8 errors alike.
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 const CONFIG: &str = ".config/source-headers.txt";
 const FIXER: &str = "scripts/add-source-headers.py";

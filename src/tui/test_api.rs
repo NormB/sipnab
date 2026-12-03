@@ -98,6 +98,10 @@ impl App {
     /// Settle everything the real event loop would process across ticks:
     /// wait for an in-flight background pcap load and apply its outcome,
     /// execute a deferred save, and drain detached-worker messages.
+    #[expect(
+        clippy::panic,
+        reason = "a test helper whose only callers are the integration suites; a load or copy that never settles must fail the test, not hang it"
+    )]
     pub fn settle_background_work(&mut self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         // A pcap load and a clipboard copy both finish on another thread; wait
@@ -110,9 +114,6 @@ impl App {
                 break;
             }
             if std::time::Instant::now() >= deadline {
-                // gate: panic because this is a test helper whose only callers
-                // are the integration suites, and a load or a copy that never
-                // settles must fail the test rather than hang it.
                 panic!("background pcap load or clipboard copy did not settle within 30s");
             }
             std::thread::sleep(std::time::Duration::from_millis(2));

@@ -13,6 +13,17 @@
 //! SIPNAB_URL sets the API base URL (default http://localhost:8080) and
 //! SIPNAB_API_KEY the bearer token, which is required.
 
+// No abort on a production path; tests are exempt through clippy.toml.
+// tests/production_abort_lints_test.rs checks every crate root states this.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
+
 use anyhow::{Result, anyhow, bail};
 use reqwest::Url;
 use reqwest::blocking::Client;

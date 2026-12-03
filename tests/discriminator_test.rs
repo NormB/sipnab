@@ -40,16 +40,10 @@
 //! * The **MCP tool counter** certifies the number on the homepage by regex
 //!   over `src/mcp/**`. It is not string-aware, and a registration-shaped line
 //!   inside a raw string is counted — demonstrated below, then gated.
-//! * The **unwrap ban** is the counter-example, and the reason the pattern is
-//!   worth naming: `scripts/check-unwrap.py` lexes Rust and strips comments,
-//!   char literals and every string form BEFORE searching, precisely so a
-//!   mention is not a violation. It gets both directions right, and pinning
-//!   that means the good pattern cannot regress silently either.
 
 #![cfg(feature = "full")]
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[path = "support/absence_scan.rs"]
 mod absence_scan;
@@ -58,10 +52,9 @@ use absence_scan::{defines, ratchet_pins, split_raw_strings, test_fns};
 
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a file, or the empty string.
 fn read(p: &Path) -> String {
@@ -351,7 +344,6 @@ fn a_rule_reading_a_missing_file_does_not_pass_silently() -> Result<(), TestErro
     for required in [
         "tests/support/absence_scan.rs",
         "tests/site_journey_test.rs",
-        "scripts/check-unwrap.py",
     ] {
         assert!(
             !read(&repo().join(required)).is_empty(),
@@ -495,217 +487,6 @@ fn the_mcp_counter_ignores_a_commented_registration() -> Result<(), TestError> {
         0,
         "a commented-out registration is being counted; the homepage number \
          would include tools that are not registered"
-    );
-    Ok(())
-}
-
-// ── D. the unwrap ban, which gets both directions right ─────────────
-
-/// The unwrap ban passes on the tree as it stands.
-///
-/// The control for the three below: they claim things about how the scanner
-/// treats mentions, and none of that means anything if it is failing.
-#[test]
-fn the_unwrap_ban_passes_on_the_tree_as_it_stands() -> Result<(), TestError> {
-    let out = Command::new("python3")
-        .arg(repo().join("scripts/check-unwrap.py"))
-        .current_dir(repo())
-        .output()
-        .map_err(|e| format!("python3 must be available to run the unwrap ban: {e}"))?;
-    assert!(
-        out.status.success(),
-        "scripts/check-unwrap.py failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Ok(())
-}
-
-/// Production code mentions `.unwrap()` in comments, and the ban allows it.
-///
-/// Demonstrated on real data rather than a fixture, which is the stronger
-/// form: the exemption is exercised by the tree every time the gate runs, so
-/// it cannot rot into a branch nothing reaches.
-#[test]
-fn the_unwrap_ban_allows_a_mention_in_a_comment() -> Result<(), TestError> {
-    // Assembled so this file's own source holds no call-shaped text for the
-    // unwrap ratchet's line scan to count.
-    const UNWRAP_CALL: &str = concat!(".unw", "rap()");
-    const EXPECT_CALL: &str = concat!(".expe", "ct(");
-    let mut mentions = 0usize;
-    let mut stack = vec![repo().join("src")];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-                continue;
-            }
-            if !p.extension().is_some_and(|x| x == "rs") {
-                continue;
-            }
-            for line in read(&p).lines() {
-                let t = line.trim_start();
-                if (t.starts_with("//") || t.starts_with('*'))
-                    && (t.contains(UNWRAP_CALL) || t.contains(EXPECT_CALL))
-                {
-                    mentions += 1;
-                }
-            }
-        }
-    }
-    assert!(
-        mentions > 0,
-        "no comment under src/ mentions {UNWRAP_CALL} or {EXPECT_CALL}, so the \
-         scanner's comment exemption is not exercised by the tree and this \
-         test proves nothing about it"
-    );
-    // And the gate passes anyway -- checked by the control above.
-    Ok(())
-}
-
-/// The unwrap ban strips before it searches.
-///
-/// The property that makes the two directions work, asserted against the
-/// script's own source. It is the one scanner in this repository that lexes
-/// its input instead of grepping it, and that decision is what this file is
-/// recommending everywhere else -- so it should not be able to disappear
-/// quietly.
-#[test]
-fn the_unwrap_ban_strips_before_it_searches() -> Result<(), TestError> {
-    let src = read(&repo().join("scripts/check-unwrap.py"));
-    assert!(!src.is_empty(), "scripts/check-unwrap.py must be readable");
-    // Word-boundary, not substring: renaming the state to `_RAWX` leaves
-    // `_RAW` present as a prefix, and a `contains` check passed while the
-    // lexer had lost the state entirely. A mutation survived on exactly that.
-    let names_symbol = |sym: &str| {
-        src.match_indices(sym).any(|(i, _)| {
-            src[i + sym.len()..]
-                .chars()
-                .next()
-                .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
-        })
-    };
-    for required in ["_RAW", "_BLOCK", "_STR"] {
-        assert!(
-            names_symbol(required),
-            "check-unwrap.py no longer tracks {required}; it has stopped \
-             lexing and a mention in a comment or a panic message is a \
-             violation again"
-        );
-    }
-    Ok(())
-}
-
-/// The unwrap ban refuses to run against a corpus it cannot see.
-///
-/// Its own vacuity guards, pinned. This is the scanner that got the hard part
-/// right, and it also got this right: it exits non-zero when it derives fewer
-/// source roots than the workspace has, and when the walk reads no files at
-/// all. A gate that reports OK after scanning nothing is the failure this
-/// whole file is about.
-#[test]
-fn the_unwrap_ban_refuses_to_run_against_a_corpus_it_cannot_see() -> Result<(), TestError> {
-    let src = read(&repo().join("scripts/check-unwrap.py"));
-    assert!(
-        src.contains("derived only") && src.contains("scanned no files"),
-        "check-unwrap.py has lost one of its vacuity guards. Without them a \
-         broken walk reports OK, which is indistinguishable from a clean tree."
-    );
-    let exits = src.matches("raise SystemExit(2)").count();
-    assert!(
-        exits >= 2,
-        "only {exits} hard exit(s) left in check-unwrap.py; the guards are \
-         printing a warning and continuing, which is the same as not having \
-         them"
-    );
-    Ok(())
-}
-
-/// The unwrap ban also bans the macro spellings of "abort here".
-///
-/// `panic!`, `unreachable!`, `todo!` and `unimplemented!` end the process the
-/// way an unwrap does, and the scanner never looked at them: a clippy
-/// restriction-lint measurement found zero unwraps under `src/` beside nine
-/// such sites. Pinned by name so the widening cannot quietly narrow again.
-#[test]
-fn the_unwrap_ban_names_the_four_abort_macros_and_the_gate_marker() -> Result<(), TestError> {
-    let src = read(&repo().join("scripts/check-unwrap.py"));
-    assert!(!src.is_empty(), "scripts/check-unwrap.py must be readable");
-    let pattern = src
-        .lines()
-        .find(|l| l.starts_with("_ABORT = "))
-        .ok_or("check-unwrap.py no longer defines _ABORT, the abort-macro pattern")?;
-    for macro_name in ["panic", "unreachable", "todo", "unimplemented"] {
-        assert!(
-            pattern.contains(macro_name),
-            "check-unwrap.py's abort pattern no longer names {macro_name}!: {pattern}"
-        );
-    }
-    assert!(
-        src.contains("gate:") && src.contains("because"),
-        "check-unwrap.py has lost the `// gate: <macro> because <reason>` marker; \
-         every documented exception in src/ is now a violation, or the whole \
-         check is gone"
-    );
-    Ok(())
-}
-
-/// The abort-macro marker does not exempt a site that gives no reason.
-///
-/// The exception mechanism's one hard rule, held from the suite the hook runs
-/// on every commit rather than only from `scripts/tests/`, which it runs when
-/// `scripts/` changed. A marker that exempted a site with no reason would be
-/// a magic word, and a gate with a magic word is a gate with a hole in it.
-/// The control runs first: with a reason, the same site is accepted, so a
-/// scanner that rejects everything cannot pass this.
-#[test]
-fn the_unwrap_ban_does_not_exempt_an_abort_site_with_no_reason() -> Result<(), TestError> {
-    let dir = tempfile::tempdir().map_err(|e| format!("a scratch workspace: {e}"))?;
-    let root = dir.path();
-    std::fs::create_dir_all(root.join("src")).map_err(|e| format!("src: {e}"))?;
-    std::fs::create_dir_all(root.join("crates/sipnab-audio/src"))
-        .map_err(|e| format!("member src: {e}"))?;
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nmembers = [\".\", \"crates/sipnab-audio\"]\n",
-    )
-    .map_err(|e| format!("manifest: {e}"))?;
-    std::fs::write(
-        root.join("crates/sipnab-audio/src/lib.rs"),
-        "pub fn audio() -> u8 { 1 }\n",
-    )
-    .map_err(|e| format!("member lib.rs: {e}"))?;
-    let scan = |marker: &str| -> Result<(Option<i32>, String), TestError> {
-        let body = format!(
-            "pub fn prod(x: u8) -> u8 {{\n    match x {{\n        0 => 1,\n        \
-             {marker}\n        _ => unreachable!(),\n    }}\n}}\n"
-        );
-        std::fs::write(root.join("src/lib.rs"), body).map_err(|e| format!("lib.rs: {e}"))?;
-        let out = Command::new("python3")
-            .arg(repo().join("scripts/check-unwrap.py"))
-            .current_dir(root)
-            .output()
-            .map_err(|e| format!("python3 must be available to run the unwrap ban: {e}"))?;
-        Ok((
-            out.status.code(),
-            String::from_utf8_lossy(&out.stderr).into_owned(),
-        ))
-    };
-    let (rc, err) = scan("// gate: unreachable because the caller masks every other value")?;
-    assert_eq!(
-        rc,
-        Some(0),
-        "a marker with a reason must exempt the site:\n{err}"
-    );
-    let (rc, err) = scan("// gate: unreachable because")?;
-    assert_eq!(
-        rc,
-        Some(1),
-        "a marker with no reason must not exempt the site:\n{err}"
-    );
-    assert!(
-        err.contains("src/lib.rs:5:") && err.contains("no reason"),
-        "the report must name the site and say the marker gave no reason:\n{err}"
     );
     Ok(())
 }

@@ -43,7 +43,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
-use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
@@ -59,9 +58,7 @@ type TestError = Box<dyn std::error::Error>;
 /// A release number, `(major, minor, patch)`.
 type Version = (u32, u32, u32);
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+use markdown::repo;
 
 /// The file the flags are read from.
 const CLI_SOURCE: &str = "src/cli.rs";

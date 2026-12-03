@@ -354,7 +354,7 @@ the configured deadline. Shutdown performs bounded cleanup.
 **Priority / type / effort:** P2 / verified resource-bound gap / S–M
 
 **Evidence:** runtime linear memory and output are capped
-([`src/plugin/mod.rs:75-121`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L75-L121)<!-- "/// Linear-memory" -->), but loading performs unbounded `std::fs::read`
+([`src/plugin/mod.rs:77-123`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L77-L123)<!-- "/// Linear-memory" -->), but loading performs unbounded `std::fs::read`
 before validation/compilation ([`src/plugin/mod.rs:221-230`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/plugin/mod.rs#L221-L230)).
 
 **Impact:** an oversized or sparse Wasm file can force host allocation and compile

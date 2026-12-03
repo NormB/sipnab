@@ -50,10 +50,7 @@ mod markdown;
 
 type TestError = Box<dyn std::error::Error>;
 
-/// Repository root.
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+use markdown::repo;
 
 /// The capture substituted for a documented placeholder path.
 ///

@@ -92,7 +92,6 @@ pub struct FlowDisplayOptions<'a> {
 }
 
 // Re-export everything that external code uses.
-pub use arrows::truncate;
 pub use prepare::{
     LayoutOptions, LayoutRow, StyleOptions, delta_style, format_message_label, format_sdp_codecs,
     layout, message_style, prepare_messages, style,

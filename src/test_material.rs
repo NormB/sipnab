@@ -53,9 +53,7 @@ fn minted() -> &'static Mutex<HashMap<String, Vec<u8>>> {
 /// on whether two of them match.
 #[must_use]
 pub fn key_for(label: &str) -> Vec<u8> {
-    // The lock is recovered rather than unwrapped. This module lives under
-    // `src/`, so the unwrap ban reads it as production code however
-    // `#[cfg(test)]` is spelled, and recovering is the better answer anyway: a
+    // The lock is recovered rather than unwrapped: a
     // poisoned mint means some other test panicked, and failing every
     // subsequent test with a second panic hides the first one.
     let mut m = minted().lock().unwrap_or_else(|p| p.into_inner());

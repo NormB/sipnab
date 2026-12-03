@@ -65,10 +65,9 @@ use std::path::{Path, PathBuf};
 
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// A path shown to a reader: repo-relative, with the repo root trimmed off.
 fn show(p: &Path) -> String {

@@ -10,6 +10,18 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Changed
+
+- **The MCP `generate_wireshark_filter` command leaves a plain file name unquoted.**
+  - Effect: A plain name such as `capture.pcap` follows `tshark -r` bare, where it was `'capture.pcap'`. A name with spaces or shell characters is still quoted.
+
+### Removed
+
+- **`--mcp-sampling-budget` is gone; it has done nothing since 0.5.233.**
+  - Effect: A command line that still carries the flag is refused as an unknown argument.
+  - Do: Delete `--mcp-sampling-budget` from service files and scripts.
+  - Effect: The library's `sipnab::mcp::sampling` module, which nothing called, is removed.
+
 ### Fixed
 
 - **The MCP docs no longer state tool counts the server does not have.**

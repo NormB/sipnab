@@ -143,9 +143,9 @@ const NOT_SYMBOLS: &[&str] = &[
 /// The repository root.
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The local backlog, or `None` where this clone has none.
 fn backlog_text() -> Option<String> {

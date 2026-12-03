@@ -26,7 +26,6 @@
 #![cfg(feature = "full")]
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::process::Command;
 
 #[path = "support/release_logic.rs"]
@@ -46,10 +45,9 @@ use release_logic::{
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a repository file, panicking with the path on failure.
 fn read(rel: &str) -> Result<String, TestError> {
@@ -106,7 +104,7 @@ fn crate_version() -> Result<(u32, u32, u32), TestError> {
 /// Every `vX.Y.Z` tag that counts for this checkout
 /// (`tests/support/release_tags.rs`), ascending.
 fn tags() -> Vec<(u32, u32, u32)> {
-    let out = release_tags::reachable_release_tags(&repo()).unwrap_or_default();
+    let out = release_tags::reachable_release_tags(repo()).unwrap_or_default();
     let mut v: Vec<_> = out.iter().filter_map(|t| parse_version(t)).collect();
     v.sort_unstable();
     v

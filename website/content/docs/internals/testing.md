@@ -504,7 +504,7 @@ A run whose source gates passed also leaves a note in the log, a line of three f
 
 - `cargo test` bounds no single test, so one hung test held the hook's suite until its 30-minute watchdog fired, with no name attached.
   nextest's `slow-timeout` stops a test after three 60-second periods and fails it by name.
-- [`.config/nextest.toml`](https://github.com/NormB/sipnab/blob/main/.config/nextest.toml) defines three profiles:
+- [`.config/nextest.toml`](https://github.com/NormB/sipnab/blob/main/.config/nextest.toml) defines two profiles:
   - `default` (no retries, 60 s slow timeout, stopped after 180 s), for local runs.
   - `suite`, what `parallel-tests.py` runs: the same deadline, no retries, no fail-fast, and a JUnit report.
     Three tests have a deadline of their own. `every_documented_command_runs_or_says_why_not`, whose binary took 191.85 s on CI's `macos-latest` runner, has six periods.
@@ -512,7 +512,6 @@ A run whose source gates passed also leaves a note in the log, a line of three f
     Their run time is that work divided by the share of a core the host gives them, so no number of seconds fits every load: the suite stopped both at 180 s at a load average of 44 to 50, and at 300 s at a load average of 38.
     The two tests end a harness themselves when its log stops growing for 120 s or passes 4 MiB (`HookLimits` in [`tests/hook_test_scripts_git_env_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/hook_test_scripts_git_env_test.rs)), which does not depend on the load.
     Their nextest deadline is 30 periods, and only covers a failure of that watch.
-  - `e2e` (2 retries, 60 s timeout) for the timing-sensitive tmux tests.
 - nextest does not run doctests, so `parallel-tests.py` runs them after it with `cargo test --doc`.
 - The script renders nextest's JUnit report as `cargo test`'s text, one block per test binary.
   The hook's failure report and [`scripts/published-test-count.py`](https://github.com/NormB/sipnab/blob/main/scripts/published-test-count.py) read that text unchanged.

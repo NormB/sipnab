@@ -83,10 +83,3 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 [[profile.suite.overrides]]
 filter = "binary(=hook_test_scripts_git_env_test) & (test(=test_pre_commit_sh_leaves_the_hooks_repository_alone) | test(=test_pre_push_sh_leaves_the_hooks_repository_alone))"
 slow-timeout = { period = "60s", terminate-after = 30 }
-
-# PTY / terminal E2E tests (tests/tui_e2e_test.rs) can be timing-flaky; allow a
-# couple of retries here ONLY. Per spec §13.4 they must also pass a no-retry
-# stability check before the `continue-on-error` CI shim is removed.
-[profile.e2e]
-retries = 2
-slow-timeout = { period = "60s", terminate-after = 2 }

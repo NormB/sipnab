@@ -18,7 +18,6 @@
 mod tracked;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
@@ -36,9 +35,9 @@ fn semver(v: &str) -> Option<(u64, u64, u64)> {
     Some((it.next()?.ok()?, it.next()?.ok()?, it.next()?.ok()?))
 }
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every tracked `package-lock.json`.
 fn tracked_npm_lockfiles() -> Result<Vec<String>, TestError> {

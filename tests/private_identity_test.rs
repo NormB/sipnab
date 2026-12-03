@@ -94,9 +94,9 @@ const RULE_FILES: &[&str] = &[
 
 // -- Harness ---------------------------------------------------------
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Extensions whose bytes are not prose and must not be scanned as prose.
 ///

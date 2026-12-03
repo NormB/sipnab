@@ -36,10 +36,9 @@ const HOOK: &str = ".githooks/pre-push";
 const BEGIN: &str = "# >>> BEGIN corpus-gate";
 const END: &str = "# <<< END corpus-gate";
 
-/// Repository root.
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The corpus gate, exactly as it ships.
 ///
@@ -50,7 +49,7 @@ fn repo_root() -> PathBuf {
 /// extraction would make every assertion below pass against nothing.
 fn extract_gate() -> Result<String, TestError> {
     let hook =
-        std::fs::read_to_string(repo_root().join(HOOK)).map_err(|e| format!("read {HOOK}: {e}"))?;
+        std::fs::read_to_string(repo().join(HOOK)).map_err(|e| format!("read {HOOK}: {e}"))?;
 
     let start = hook.find(BEGIN).ok_or_else(|| {
         format!("{HOOK} no longer carries {BEGIN:?} — the corpus gate has been moved or deleted")
@@ -186,7 +185,7 @@ fn run_gate_seeded(
         .arg(&script)
         // The block derives its target list from `tests/*.rs`, so it must run
         // where those live ...
-        .current_dir(repo_root())
+        .current_dir(repo())
         // ... but its log must NOT land there. See the note above.
         .env("GIT_DIR", &gitdir)
         .env("PATH", path)
@@ -436,7 +435,7 @@ fn corpus_readers(root: &Path) -> Result<CorpusReaders, TestError> {
 
 /// Every test binary that reads the corpus — the set the hook must derive.
 fn corpus_binaries() -> Result<Vec<String>, TestError> {
-    Ok(corpus_readers(&repo_root())?.binaries)
+    Ok(corpus_readers(repo())?.binaries)
 }
 
 /// The `--test` targets the gate hands `cargo` when run with `tree` as its
@@ -511,7 +510,7 @@ fn gate_targets(tree: &Path) -> Result<Vec<String>, TestError> {
 /// compared with the `--test` targets the gate actually handed `cargo`.
 #[test]
 fn the_gate_drives_every_corpus_reader_in_the_tree() -> Result<(), TestError> {
-    let readers = corpus_readers(&repo_root())?;
+    let readers = corpus_readers(repo())?;
     assert!(
         readers.undrivable.is_empty(),
         "these files read the corpus, but no `cargo test --test` target holds them, so \
@@ -519,7 +518,7 @@ fn the_gate_drives_every_corpus_reader_in_the_tree() -> Result<(), TestError> {
          one into a tests/*.rs binary: {:?}",
         readers.undrivable
     );
-    let driven = gate_targets(&repo_root())?;
+    let driven = gate_targets(repo())?;
     let missing: Vec<&String> = readers
         .binaries
         .iter()
@@ -643,7 +642,7 @@ fn the_bypass_is_loud_and_separate_from_the_blanket_skip() -> Result<(), TestErr
     std::fs::write(&script, runnable_gate()?)?;
     let out = Command::new("sh")
         .arg(&script)
-        .current_dir(repo_root())
+        .current_dir(repo())
         .env("SKIP_CORPUS_HOOK", "1")
         .env_remove("SIPNAB_CORPUS")
         .output()?;
@@ -670,7 +669,7 @@ fn an_unset_corpus_is_announced_rather_than_passed_over() -> Result<(), TestErro
     std::fs::write(&script, runnable_gate()?)?;
     let out = Command::new("sh")
         .arg(&script)
-        .current_dir(repo_root())
+        .current_dir(repo())
         .env_remove("SIPNAB_CORPUS")
         .env_remove("SKIP_CORPUS_HOOK")
         .output()?;

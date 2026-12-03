@@ -2287,30 +2287,6 @@ ones included:
 - An audit file that sipnab cannot open stops it at startup with exit `2`, for
   example `mcp-audit-file /nonexistent-dir/audit.jsonl: No such file or directory (os error 2). sipnab refuses to serve MCP without the audit trail it was asked for`.
 
-### Sampling: what `--mcp-sampling-budget` does today
-
-MCP lets a server ask the client's model to write text, a request called
-sampling. In sipnab 0.5.232 the server sends no sampling request. The budget
-flag parses and sipnab records it, and sipnab reads whether the client advertised
-the capability, but no feature uses it: the code that would narrate a finding
-through the client's model is not armed ([`src/mcp/server.rs`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), the comment on
-`on_initialized`). The MCP project merged
-[SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577),
-"Deprecate Roots, Sampling, and Logging", on 2026-05-15, and the `rmcp`
-crate sipnab uses (3.8.0) marks its sampling types deprecated.
-
-- Setting `--mcp-sampling-budget` changes nothing an agent sees.
-- `--mcp-sampling-budget 0` records a policy of no sampling, which is also
-  what happens without it.
-- This page names no third-party client as supporting sampling, because no
-  test here ran one. sipnab's own tests,
-  [`tests/mcp_sampling_wiring_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/mcp_sampling_wiring_test.rs), check that the flag reaches the budget
-  and that a client which did not advertise sampling is never asked. They
-  build the server in-process and set the client's advertised capability
-  directly. No MCP client takes part in them.
-- The CLI reference describes the flag as narrating alerts. That description
-  is a known defect, and a fix is in progress.
-
 ### Start it at boot with systemd
 
 Create `/etc/systemd/system/sipnab-mcp.service` using this example, fed by a

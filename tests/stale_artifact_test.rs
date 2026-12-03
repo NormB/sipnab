@@ -39,10 +39,9 @@ use std::process::Command;
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-/// Repository root, as cargo knows it.
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The version string `Cargo.toml` declares for the `sipnab` package.
 ///
@@ -50,7 +49,7 @@ fn repo_root() -> PathBuf {
 /// dependency tables also contain `version = "..."` lines, and taking the
 /// first match in the file would pick up whichever one moved.
 fn cargo_toml_version() -> Result<String, TestError> {
-    let path = repo_root().join("Cargo.toml");
+    let path = repo().join("Cargo.toml");
     let text =
         std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
 
@@ -113,7 +112,7 @@ fn sipnab_on_path() -> Vec<PathBuf> {
 
 /// Read a file under the repository root, panicking with its path on failure.
 fn read_repo_file(rel: &str) -> Result<String, TestError> {
-    let path = repo_root().join(rel);
+    let path = repo().join(rel);
     Ok(std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?)
 }
 
@@ -308,7 +307,7 @@ fn cargo_bin_exe_is_the_binary_this_tree_builds() -> Result<(), TestError> {
 /// count would not say where.
 #[test]
 fn no_test_reaches_sipnab_through_path() -> Result<(), TestError> {
-    let dir = repo_root().join("tests");
+    let dir = repo().join("tests");
     let bare = regex::Regex::new(r#"Command::new\(\s*"sipnab"\s*\)"#)?;
 
     let mut scanned = 0usize;
@@ -365,7 +364,7 @@ fn no_test_reaches_sipnab_through_path() -> Result<(), TestError> {
 /// absent from the list.
 #[test]
 fn demo_scripts_that_execute_sipnab_are_enumerated_and_pinned() -> Result<(), TestError> {
-    let dir = repo_root().join("demos");
+    let dir = repo().join("demos");
     // Either an explicit override, or a bare command invocation at the head of
     // a line -- the shape `demos/mcp-stdio.sh` had before it was fixed.
     let runs = regex::Regex::new(r"(?m)SIPNAB_BIN|^\s*(?:coproc\s+\w+\s*\{\s*)?sipnab\s+-")?;

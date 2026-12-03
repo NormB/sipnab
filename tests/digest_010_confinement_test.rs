@@ -24,7 +24,6 @@
 mod tracked;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
@@ -37,9 +36,9 @@ const FORMER_EXCEPTIONS: [&str; 4] = [
     "GHSA-qwgh-2vcv-g2f7",
 ];
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Tracked Rust sources under `src/` and `crates/`.
 fn tracked_rust_sources() -> Result<Vec<String>, TestError> {

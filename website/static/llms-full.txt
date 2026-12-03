@@ -24720,7 +24720,6 @@ Run sipnab as a Model Context Protocol server so an AI agent can drive it.
 | `--mcp-sweep-max-running` | `<N>` | `4` | 0.5.208 | MCP `find_in_captures` sweeps one server runs at once, from `1` to `64`. Each running sweep is an operating system thread reading capture files. sipnab refuses a start past this many with a message that reports the bound and names this flag, rather than queueing it. Config: `[limits] mcp_sweep_max_running` |
 | `--mcp-sweep-max-held-results` | `<N>` | `16` | 0.5.208 | Finished MCP `find_in_captures` results one server holds for collection, from `1` to `256`. Past this many, sipnab drops the result of the earliest-started sweep first. Config: `[limits] mcp_sweep_max_held_results` |
 | `--mcp-sweep-result-retention-secs` | `<SECS>` | `600` | 0.5.208 | Seconds a finished MCP `find_in_captures` result waits for its poll, from `1` to `43200` (twelve hours), counted from the moment the sweep finished. After it, the job id is unknown. Config: `[limits] mcp_sweep_result_retention_secs` |
-| `--mcp-sampling-budget` | `<PER_HOUR>` | off | 0.5.130 | Deprecated, and has no effect: sipnab never sends an MCP sampling request. [SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577) deprecates MCP sampling, and the loop that would have asked the client's model to narrate alerts was never armed. The flag is still accepted, so a command line that carries it keeps working, and the run warns at startup. No value, `0` included, sends any observation to a model. A later release removes it. Feature: `mcp` |
 | `--mcp-rate-limit-per-peer` | `<N>` | `100` | 0.5.87 | Maximum tool calls one peer may make per second (`0` = unlimited). `--mcp-max-concurrent` caps calls *in flight*; this caps their *arrival rate*. A call over the cap gets the same retry-shortly error, never a queue slot. A peer is the source IP over HTTP (the address, not the socket, so reconnecting mints no fresh allowance) and the pipe itself over stdio. Shares its per-peer accounting with `--hep-rate-limit-per-peer`. Feature: `mcp` |
 | `--mcp-allowed-host` | `<HOST>` | -- | 0.3.2 | Additional `Host` header values the HTTP MCP server accepts (repeatable). DNS-rebind protection accepts `localhost`, `127.0.0.1`, `::1` and the address `--mcp-bind` binds, on any port, and any IP address when it binds `0.0.0.0` or `::`: the same rule as [`--api-allowed-host`](#network-listeners). Add the public hostname when clients connect by that name. Use `*` to disable host checking entirely (not recommended; pair the resulting open binding with a network-level source-IP allowlist). Feature: `mcp-http` |
 | `--mcp-resource-url` | `<URL>` | -- | 0.5.141 | Public URL clients reach this MCP server at, published as the OAuth 2.0 protected-resource identifier ([RFC 9728](https://www.rfc-editor.org/rfc/rfc9728.html)). Setting it turns on discovery: the `401` challenge gains a `resource_metadata` parameter and sipnab serves the metadata document unauthenticated at the path [RFC 9728 section 3.1](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.1) derives from this value, so `https://sipnab.example.com/mcp` publishes at `/.well-known/oauth-protected-resource/mcp`. Leave it unset and the challenge still appears — only the metadata half is off. sipnab does not derive it from the request: behind a TLS-terminating proxy that would name `http://` for a resource the client reached over `https://`, which [RFC 9728 section 3.3](https://www.rfc-editor.org/rfc/rfc9728.html#section-3.3) makes a conformant client discard. Discovery only: sipnab issues and validates no OAuth tokens, so the document advertises no `authorization_servers`, and the bearer tokens it accepts are still its own. Must be absolute, `http` or `https`, with no userinfo, query or fragment; a rejected value is a startup error. Feature: `mcp-http` |
@@ -41904,30 +41903,6 @@ ones included:
 - An audit file that sipnab cannot open stops it at startup with exit `2`, for
   example `mcp-audit-file /nonexistent-dir/audit.jsonl: No such file or directory (os error 2). sipnab refuses to serve MCP without the audit trail it was asked for`.
 
-### Sampling: what `--mcp-sampling-budget` does today
-
-MCP lets a server ask the client's model to write text, a request called
-sampling. In sipnab 0.5.232 the server sends no sampling request. The budget
-flag parses and sipnab records it, and sipnab reads whether the client advertised
-the capability, but no feature uses it: the code that would narrate a finding
-through the client's model is not armed ([`src/mcp/server.rs`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), the comment on
-`on_initialized`). The MCP project merged
-[SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577),
-"Deprecate Roots, Sampling, and Logging", on 2026-05-15, and the `rmcp`
-crate sipnab uses (3.8.0) marks its sampling types deprecated.
-
-- Setting `--mcp-sampling-budget` changes nothing an agent sees.
-- `--mcp-sampling-budget 0` records a policy of no sampling, which is also
-  what happens without it.
-- This page names no third-party client as supporting sampling, because no
-  test here ran one. sipnab's own tests,
-  [`tests/mcp_sampling_wiring_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/mcp_sampling_wiring_test.rs), check that the flag reaches the budget
-  and that a client which did not advertise sampling is never asked. They
-  build the server in-process and set the client's advertised capability
-  directly. No MCP client takes part in them.
-- The CLI reference describes the flag as narrating alerts. That description
-  is a known defect, and a fix is in progress.
-
 ### Start it at boot with systemd
 
 Create `/etc/systemd/system/sipnab-mcp.service` using this example, fed by a
@@ -50236,7 +50211,7 @@ it to hand a call to someone who reads the capture in Wireshark.
   "schema_version": 1,
   "call_id": "1-1966@10.0.2.20",
   "display_filter": "sip.Call-ID == \"1-1966@10.0.2.20\" || rtp.ssrc == 0x343da99b",
-  "tshark": "tshark -r 'tests/pcap-samples/sip-rtp-g711.pcap' -Y 'sip.Call-ID == \"1-1966@10.0.2.20\" || rtp.ssrc == 0x343da99b'",
+  "tshark": "tshark -r tests/pcap-samples/sip-rtp-g711.pcap -Y 'sip.Call-ID == \"1-1966@10.0.2.20\" || rtp.ssrc == 0x343da99b'",
   "streams_included": 1,
   "notes": [
     "rtp.ssrc matches only once Wireshark is decoding those packets as RTP. Enable 'Try to decode RTP outside of conversations', or use Decode As on the media ports, if the SSRC terms select nothing."
@@ -85561,14 +85536,11 @@ This project enforces consistent style through tooling and convention:
   - The library surface returns typed `thiserror` errors (`Error`,
     `ParseError`, `CaptureError` in `src/error.rs`).
   - `anyhow` is for binary/`app/` orchestration only.
-  - `clippy::unwrap_used` bans `.unwrap()`/`.expect()` on library production
-    paths. They are acceptable only on compile-time-known values (regex
-    literals) or in tests.
-  - `scripts/check-unwrap.py` bans `panic!`, `unreachable!`, `todo!` and
-    `unimplemented!` there too.
-  - A site that no input can reach keeps the macro only with a
-    `// gate: <macro> because <reason>` comment directly above it.
-  - The scanner reports a marker that names no reason.
+  - Every crate root turns on `clippy::unwrap_used`, `expect_used`, `panic`,
+    `unreachable`, `todo` and `unimplemented`, and `-D warnings` makes each an
+    error on production paths. Tests are exempt through `clippy.toml`.
+  - A site that no input can reach keeps the call only under
+    `#[expect(clippy::<lint>, reason = "<why no input reaches it>")]`.
 - **Rustdoc on public types.** Every `pub fn`, `pub struct`, and `pub enum` must have a `///` doc comment.
 - **No `unsafe` without justification.** Where code needs `unsafe`, add a `// SAFETY:` comment explaining the invariant.
 
@@ -87539,10 +87511,11 @@ They do not decide what a packet means.
 
 A duplicate agrees with the original right up to the moment the original moves.
 
-- [`rtcp_one_rule_test`](../../tests/rtcp_one_rule_test.rs) fails on a second
-  site computing that arithmetic.
-- `the_muxed_verdict_is_the_public_classifiers_verdict` fails if the two ever
-  answer differently.
+- `the_muxed_verdict_is_the_rtcp_modules_verdict_for_any_datagram`, a property
+  test in [`src/pipeline.rs`](../../src/pipeline.rs), fails if the two answer
+  differently for any datagram on a muxed port.
+- `the_muxed_verdict_is_the_public_classifiers_verdict` holds the same rule on
+  named fixtures.
 
 ## Every attacker-keyed map has a bound and a stated eviction policy
 
@@ -88737,7 +88710,7 @@ A run whose source gates passed also leaves a note in the log, a line of three f
 
 - `cargo test` bounds no single test, so one hung test held the hook's suite until its 30-minute watchdog fired, with no name attached.
   nextest's `slow-timeout` stops a test after three 60-second periods and fails it by name.
-- [`.config/nextest.toml`](../../.config/nextest.toml) defines three profiles:
+- [`.config/nextest.toml`](../../.config/nextest.toml) defines two profiles:
   - `default` (no retries, 60 s slow timeout, stopped after 180 s), for local runs.
   - `suite`, what `parallel-tests.py` runs: the same deadline, no retries, no fail-fast, and a JUnit report.
     Three tests have a deadline of their own. `every_documented_command_runs_or_says_why_not`, whose binary took 191.85 s on CI's `macos-latest` runner, has six periods.
@@ -88745,7 +88718,6 @@ A run whose source gates passed also leaves a note in the log, a line of three f
     Their run time is that work divided by the share of a core the host gives them, so no number of seconds fits every load: the suite stopped both at 180 s at a load average of 44 to 50, and at 300 s at a load average of 38.
     The two tests end a harness themselves when its log stops growing for 120 s or passes 4 MiB (`HookLimits` in [`tests/hook_test_scripts_git_env_test.rs`](../../tests/hook_test_scripts_git_env_test.rs)), which does not depend on the load.
     Their nextest deadline is 30 periods, and only covers a failure of that watch.
-  - `e2e` (2 retries, 60 s timeout) for the timing-sensitive tmux tests.
 - nextest does not run doctests, so `parallel-tests.py` runs them after it with `cargo test --doc`.
 - The script renders nextest's JUnit report as `cargo test`'s text, one block per test binary.
   The hook's failure report and [`scripts/published-test-count.py`](../../scripts/published-test-count.py) read that text unchanged.
@@ -90575,11 +90547,6 @@ starting at 0, in order:
     622 seconds) and Vale (60 to 69 seconds) left the hook the same day.
 - the `sipnab-bpf-types` crate's own tests and doctests (gate 2b)
   - Gate 2 tests the sipnab package only.
-- no `unwrap()`, `expect()` or abort macro (`panic!`,
-  `unreachable!`, `todo!`, `unimplemented!`) in production code, as
-  [`scripts/check-unwrap.py`](../../scripts/check-unwrap.py) reads it
-  - A `// gate: <macro> because <reason>` line above an abort macro excuses that one site.
-  - The four macro names are the only ones that marker takes.
 - a generated file staged with the inputs it derives from
 - every feature declaring what its own modules import
 - the privilege-drop path still dropping privileges

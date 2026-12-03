@@ -30,9 +30,9 @@ use std::path::{Path, PathBuf};
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Names that make a literal argument or assignment cryptographic material.
 const MATERIAL: &[&str] = &[

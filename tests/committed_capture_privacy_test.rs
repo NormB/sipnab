@@ -37,10 +37,9 @@ type TestError = Box<dyn std::error::Error>;
 #[path = "support/corpus.rs"]
 mod corpus_support;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Byte patterns that mean a real subscriber, and why each one does.
 ///
@@ -74,7 +73,7 @@ const SUBSCRIBER_IDENTIFIERS: &[(&str, &str)] = &[
 /// would cost minutes and find the same files a second time.
 fn committed_captures() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let mut stack = vec![repo()];
+    let mut stack = vec![repo().to_path_buf()];
     while let Some(dir) = stack.pop() {
         for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let p = e.path();

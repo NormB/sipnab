@@ -23,13 +23,13 @@
 //! future edit cannot add a second, earlier `read` that blocks a manual run
 //! before any gate has even printed.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn read(rel: &str) -> Result<String, TestError> {
     let p: PathBuf = repo().join(rel);

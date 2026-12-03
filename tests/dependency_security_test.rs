@@ -42,15 +42,12 @@
 #[path = "support/tracked.rs"]
 mod tracked;
 
-use std::path::PathBuf;
-
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a repository file, panicking with the path on failure.
 fn read(rel: &str) -> Result<String, TestError> {

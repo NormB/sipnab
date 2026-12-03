@@ -27,6 +27,8 @@
 use std::path::Path;
 use std::process::Command;
 
+#[path = "support/executable.rs"]
+mod executable;
 #[path = "support/mod.rs"]
 mod support;
 
@@ -289,42 +291,72 @@ fn the_loopback_mapping_is_right_on_every_platform() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Nothing decides the answer before the binary is asked.
+/// A stand-in for sipnab that records its argv and prints `stderr_line` on
+/// standard error, so `probe` can be driven to each answer on any platform.
+fn stub_binary(stderr_line: &str) -> Result<(tempfile::TempDir, String), TestError> {
+    let dir = tempfile::tempdir()?;
+    let here = dir.path().display();
+    // Quoted as one shell word: the line itself holds single quotes.
+    let line = sipnab::text::shell_quote(stderr_line);
+    let script =
+        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{here}/argv\"\nprintf '%s\\n' {line} >&2\n");
+    let path = dir.path().join("sipnab-stub");
+    executable::write_executable(&path, &script)?;
+    let bin = path.to_str().ok_or("a UTF-8 temp path")?.to_string();
+    Ok((dir, bin))
+}
+
+/// The binary decides the answer: nothing decides it before the binary runs.
 ///
 /// The shipped defect was a `/sys/class/net/<dev>` existence check: a
 /// Linux-only path, absent on macOS, so the probe returned "cannot tell"
-/// without running anything. A probe whose whole argument is "ask the binary
-/// rather than model the rules" must not open with a platform assumption of
-/// its own.
+/// without running anything. Here the stub is the only thing that knows the
+/// answer, so a probe that answered before running it fails on every
+/// platform where the pre-check differs.
 #[test]
-fn no_platform_path_decides_before_the_binary_is_asked() -> Result<(), TestError> {
-    let src = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/capture_probe.rs"),
-    )?;
-    let code: String = src
-        .lines()
-        .filter(|l| {
-            let t = l.trim_start();
-            !t.starts_with("//") && !t.starts_with("///") && !t.starts_with("//!")
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    for platform_path in ["/sys/", "/proc/", "/dev/", "/etc/"] {
-        assert!(
-            !code.contains(platform_path),
-            "the probe consults {platform_path:?} before asking the binary. \
-             That path exists on some platforms and not others, and the answer \
-             it produces on the others is \"cannot tell\" for no real reason."
-        );
-    }
-    let spawn_at = code
-        .find("Command::new(binary)")
-        .ok_or("the probe must still run the binary")?;
-    let body_at = code.find("pub fn probe(").ok_or("probe() exists")?;
-    let before_spawn = &code[body_at..spawn_at];
+fn the_probe_answers_yes_when_the_binary_opens_the_device() -> Result<(), TestError> {
+    let device = probe_device();
+    let (dir, bin) = stub_binary(&format!("Capturing on '{device}'"))?;
+    assert_eq!(probe(&bin), Some(true), "the binary opened the device");
+    let argv = std::fs::read_to_string(dir.path().join("argv"))?;
     assert!(
-        !before_spawn.contains("return "),
-        "probe() returns before it runs the binary:\n{before_spawn}"
+        argv.lines().any(|l| l == device),
+        "the probe asked the binary about {device}: {argv}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_probe_answers_no_when_the_binary_is_refused() -> Result<(), TestError> {
+    let (dir, bin) = stub_binary("capture: Operation not permitted")?;
+    assert_eq!(probe(&bin), Some(false), "the binary was refused");
+    assert!(
+        dir.path().join("argv").exists(),
+        "the answer came from running the binary"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_probe_cannot_tell_when_the_binary_says_neither() -> Result<(), TestError> {
+    let (dir, bin) = stub_binary("some other startup failure")?;
+    assert_eq!(probe(&bin), None, "neither opened nor refused");
+    assert!(
+        dir.path().join("argv").exists(),
+        "the binary was run before the probe gave up"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_probe_cannot_tell_when_the_binary_does_not_exist() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let missing = dir.path().join("no-such-sipnab");
+    let missing = missing.to_str().ok_or("a UTF-8 temp path")?;
+    assert_eq!(
+        probe(missing),
+        None,
+        "a binary that cannot start settles nothing"
     );
     Ok(())
 }

@@ -41,6 +41,17 @@
 //!   -p sipnab-plugin-example
 //! ```
 
+// No abort on a production path; tests are exempt through clippy.toml.
+// tests/production_abort_lints_test.rs checks every crate root states this.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
+
 use std::alloc::{Layout, alloc as raw_alloc, dealloc as raw_dealloc};
 
 /// Answered calls shorter than this are reported.

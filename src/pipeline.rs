@@ -3457,6 +3457,7 @@ mod quiet_bad_parse_tests {
     use super::*;
     use crate::capture::parse::{ParsedPacket, TransportProto};
     use chrono::Utc;
+    use proptest::strategy::Strategy as _;
     use std::net::{IpAddr, Ipv4Addr};
 
     /// Any error a test can return; `?` converts into it.
@@ -4471,6 +4472,44 @@ mod quiet_bad_parse_tests {
             );
         }
         Ok(())
+    }
+
+    proptest::proptest! {
+        /// On every even (muxed) port, `is_rtcp_packet` gives
+        /// `rtp::rtcp::looks_like_rtcp`'s verdict for any datagram, so no
+        /// second copy of the content rules can live in the pipeline.
+        ///
+        /// Half the cases are RTCP-shaped (version 2, a packet type in
+        /// 192-223, a small length field), because uniform bytes almost never
+        /// reach the length rule.
+        #[test]
+        fn the_muxed_verdict_is_the_rtcp_modules_verdict_for_any_datagram(
+            data in proptest::prop_oneof![
+                proptest::collection::vec(proptest::prelude::any::<u8>(), 0..64),
+                (
+                    proptest::prelude::any::<bool>(),
+                    192_u8..=223,
+                    0_u16..16,
+                    proptest::collection::vec(proptest::prelude::any::<u8>(), 0..96),
+                )
+                    .prop_map(|(padded, pt, words, tail)| {
+                        let mut d = vec![if padded { 0xA0 } else { 0x80 }, pt];
+                        d.extend_from_slice(&words.to_be_bytes());
+                        d.extend_from_slice(&tail);
+                        d
+                    }),
+            ],
+            half_port in 0_u16..=u16::MAX / 2,
+        ) {
+            let port = half_port * 2;
+            proptest::prop_assert_eq!(
+                is_rtcp_packet(&data, port),
+                crate::rtp::rtcp::looks_like_rtcp(&data),
+                "the muxed arm and rtp::rtcp::looks_like_rtcp disagree about {:02x?} on port {}",
+                data,
+                port
+            );
+        }
     }
 
     /// The classic odd-port arm did not tighten.

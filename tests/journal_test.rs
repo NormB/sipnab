@@ -348,27 +348,6 @@ fn a_journal_missing_its_beginning_is_detected() -> Result<(), TestError> {
     Ok(())
 }
 
-/// `append` syncs the line before it returns.
-///
-/// Durability cannot be observed from a test: a line reaches the page cache,
-/// and every read sees it, whether or not it was synced. Only a power loss
-/// tells the difference. So this pins the call in the one function every
-/// record goes through, and the spec's reason for it: an intent must be on
-/// disk before the action it describes starts.
-#[test]
-fn append_syncs_each_record_before_returning() -> Result<(), TestError> {
-    let src = include_str!("../src/journal.rs");
-    let start = src.find("pub fn append(").ok_or("append exists")?;
-    let body = &src[start..];
-    let end = body.find("\n    }\n").ok_or("append ends")?;
-    let body = &body[..end];
-    let write = body.find(".write_all(").ok_or("append writes")?;
-    let sync = body.find(".sync_data()").ok_or("append syncs")?;
-    let ok = body.find("Ok(seq)").ok_or("append returns the sequence")?;
-    assert!(write < sync && sync < ok, "write, then sync, then return");
-    Ok(())
-}
-
 #[test]
 fn an_edited_sequence_number_on_the_last_record_is_detected() -> Result<(), TestError> {
     // The chain protects every record by the hash in the one after it, which

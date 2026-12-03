@@ -115,6 +115,16 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 #![deny(clippy::missing_errors_doc, clippy::missing_panics_doc)]
+// No abort on a production path; tests are exempt through clippy.toml.
+// tests/production_abort_lints_test.rs checks every crate root states this.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
 
 #[cfg(feature = "std")]
 extern crate std;

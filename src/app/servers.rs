@@ -512,6 +512,13 @@ fn hep_delivery_posture(
 /// until each finishes. Auth resolution may read signing-key/token files
 /// from disk (and exits the process on unreadable files — see
 /// `read_signing_key_file`).
+#[cfg_attr(
+    not(any(feature = "api", feature = "mcp")),
+    expect(
+        clippy::unreachable,
+        reason = "Prepared has no variants without those features, so the early return has already fired"
+    )
+)]
 pub fn start_servers(
     cli: &Cli,
     dialog_store: &Arc<RwLock<DialogStore>>,
@@ -1132,9 +1139,6 @@ pub fn start_servers(
             mcp_http_addr,
         }))
     }
-    // gate: unreachable because `Prepared` has no variants without those
-    // features, so the vector is always empty and the early return above
-    // has already fired.
     #[cfg(not(any(feature = "api", feature = "mcp")))]
     unreachable!("prepared is uninstantiable without the api/mcp features")
 }

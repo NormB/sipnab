@@ -23,7 +23,7 @@
 //!   the copies as Scorecard does and reports what Scorecard reports.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[path = "support/tracked.rs"]
 mod tracked;
@@ -53,9 +53,9 @@ const SCANNED_ON_MAIN: &[&str] = &[
     "scripts/requirements-yang.txt",
 ];
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Whether osv-scanner reads the file at `path` as a lockfile: the file names
 /// of its extractors for the ecosystems a repository like this one can hold,

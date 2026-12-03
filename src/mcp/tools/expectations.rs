@@ -24,6 +24,7 @@
 use crate::expect::{ExpectRule, Inputs, RuleError, Suite, evaluate};
 use crate::mcp::errors::{self, Reason};
 use crate::mcp::server::SipnabMcp;
+use crate::text::shell_quote;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::JsonSchema;
@@ -1371,15 +1372,6 @@ fn escape_display_filter_string(s: &str) -> Result<String, rmcp::ErrorData> {
     Ok(s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Quote a value for a POSIX shell command line.
-///
-/// Single quotes, with any embedded single quote closed and re-opened around an
-/// escaped one — the only form that survives arbitrary text, and the answer
-/// carries a Call-ID the sender chose.
-fn shell_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2120,8 +2112,8 @@ mod tests {
     /// The shell quoter closes and reopens around an embedded quote.
     #[test]
     fn shell_quoting_survives_an_embedded_single_quote() {
-        assert_eq!(shell_quote("plain"), "'plain'");
-        assert_eq!(shell_quote("it's"), "'it'\\''s'");
+        assert_eq!(shell_quote("plain"), "plain");
+        assert_eq!(shell_quote("call 'x'"), "'call '\\''x'\\'''");
     }
 
     /// Control characters are removed and tabs kept.

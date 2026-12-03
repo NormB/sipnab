@@ -15,6 +15,10 @@
 //! The count is a text scan, not clippy's analysis: it matches the call
 //! syntax on lines that are not comments. Clippy is the final check, once the
 //! lints are denied and this file is deleted.
+//!
+//! `src/` is not counted: its crate roots turn on clippy's abort lints,
+//! denied by `-D warnings`, and `tests/production_abort_lints_test.rs` holds
+//! every root to them.
 
 #[path = "support/tracked.rs"]
 mod tracked;
@@ -33,32 +37,6 @@ const EXPECTED: &[(&str, usize, usize, usize)] = &[
     ("fuzz", 0, 0, 0),
     // ops/memcheck/leak_probe.rs, the memcheck workflow's leak probe: none.
     ("ops", 0, 0, 0),
-    // src panic 7 -> 10: the three `panic!` probes in src/crash.rs tests that
-    // `crash::contain` exists to catch (a contained panic, then one that
-    // escapes after it). A panic is the input under test there, not error
-    // handling, so it cannot become `?`.
-    // src panic 10 -> 15: one probe in each containment test of the offline
-    // readers (PANIC-ABORT-HOSTILE-INPUT): the frame decoder and the record
-    // reader (src/capture/mod.rs, src/capture/frames.rs), an archive member
-    // (src/capture/archive/mod.rs), a vCon container
-    // (src/capture/vcon_input.rs), and `contain` counting without sipnab's
-    // hook (src/crash.rs). Each is the panic the reader must contain.
-    // src panic 15 -> 16: the probe in src/capture/hep.rs's test that a
-    // received HEP packet whose parser panics is refused as malformed.
-    // src panic 16 -> 18: the probes in the tests that a SIP message whose
-    // parse panics is dropped (src/pipeline.rs) and that an RTP frame whose
-    // decoder panics is a decode error (src/rtp/audio_export.rs).
-    // src panic 18 -> 19: the probe in src/relay/fan_out.rs's test that a
-    // panicking ask is raised again after every other ask has finished. The
-    // panic is the input under test, not error handling.
-    // src panic 19 -> 20: the probe in src/app/fleet_center.rs's test that a
-    // fleet center whose start panics in its own thread exits 2. The panic
-    // is the input under test, not error handling.
-    // src panic 20 -> 21: `test_prereq::decide` (src/test_prereq.rs, compiled
-    // for tests only), the one place a missing prerequisite fails a test that
-    // has no error to return (an `if` guard, a helper returning `Option`).
-    // Every such failure routes through it instead of a panic per test file.
-    ("src", 5, 3, 21),
     // tests panic 2 -> 5: the three probes in tests/temp_path_isolation_test.rs
     // that a test directory is removed when its test body panics (TEMP-PATH-
     // GATE-ACCEPTS-PID). The panic is the input under test, not error handling.
@@ -101,8 +79,8 @@ fn unwrap_expect_and_panic_calls_only_fall() {
     assert!(files.len() > 300, "only {} tracked .rs files", files.len());
     let mut measured: BTreeMap<String, (usize, usize, usize)> = BTreeMap::new();
     for file in &files {
-        // This file names the three calls in its own scan.
-        if file == "tests/unwrap_ratchet_test.rs" {
+        // This file names the three calls in its own scan; clippy holds src/.
+        if file == "tests/unwrap_ratchet_test.rs" || area(file) == "src" {
             continue;
         }
         let text = std::fs::read_to_string(root.join(file)).unwrap_or_default();

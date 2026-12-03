@@ -13359,10 +13359,8 @@ mod tests {
     /// What each bundle costs a client on `tools/list` by default (output
     /// schemas off), in bytes of compact JSON, stays under its ceiling.
     ///
-    /// A ratchet: the ceilings are the sizes measured on 0.5.196 rounded up to
-    /// the next 500 bytes. A tool that grows past one is a cost every client of
-    /// that bundle pays before asking anything, so raise the ceiling in the same
-    /// commit, deliberately, and update the table in docs/mcp-tools.md.
+    /// A cap, not a ratchet: a tool that does not fit shrinks its own text, or
+    /// another tool in the bundle shrinks; the ceilings are not raised.
     #[cfg(all(
         feature = "mcp-http",
         feature = "tls",
@@ -13372,105 +13370,16 @@ mod tests {
     #[test]
     fn each_bundle_stays_within_its_byte_budget() -> Result<(), TestError> {
         const CEILINGS: &[(&str, usize)] = &[
-            // core 11_000 -> 12_500, signaling 22_000 -> 22_500 and full
-            // 81_000 -> 83_000 by `max_response_bytes` on the seven paged tools
-            // and the string `get_dialog` cursor (measured on the parent
-            // commit: core 10,981, signaling 21,922, full 80,612; after: core
-            // 12,223, signaling 22,349, full 82,649). media held under its
-            // 3_500 at 3,480, up from 3,112, by `reconcile_orphans`' cursor
-            // and byte budget.
-            // core 12_500 -> 13_000 and full 92_500 -> 93_000 by `regex` on
-            // `search_messages` (MCP-SEARCH-REGEX): its entry grew 1,254 ->
-            // 1,586 bytes, +332 after the wording was trimmed from +424: the
-            // `regex` property with its limits +285, the tool description
-            // +54, the `query` description -7. Measured by this test: core
-            // 12,316 -> 12,648, full 92,295 -> 92,627.
             ("core", 13_000),
-            // 22_500 -> 24_000 and full 90_000 -> 91_500 by `th_mappings`,
-            // the OpenSIPS topology-hiding mapping listing (1,102 bytes):
-            // signaling measured 23,576 over 21 tools and full 91,074 over 77.
-            // 24_000 -> 24_500 by `list_named_filters` and the `named`
-            // argument (92 bytes on each tool that takes `filter`): signaling
-            // measured 23,524 -> 24,046 over 22 tools.
             ("signaling", 24_500),
-            // 11_000 -> 13_000 and full 79_000 -> 81_000 by
-            // `find_in_captures_status` and `cancel_find_in_captures`, the
-            // poll and cancel of the background sweep job (captures measured
-            // 12,542, full 80,864).
             ("captures", 13_000),
-            // 10_000 -> 10_500 by the `named` argument on `top_talkers` (92
-            // bytes): security measured 9,954 -> 10,046.
             ("security", 10_500),
-            // 3_500 -> 4_000 by `export_audio`'s one-stream selector (`ssrc`,
-            // `src`, `dst`, `session` and one description sentence, 373
-            // bytes): media measured 3,480 -> 3,853.
             ("media", 4_000),
-            // 4_500 -> 5_000 by `relay_stats_polled` (578 bytes): relay
-            // measured 4,777 over 5 tools.
-            // 5_000 -> 5_500 by `query_relay`'s `sessions` and `scan` (SG2,
-            // +332 bytes): relay measured 5,109 over 5 tools, full 92,468.
             ("relay", 5_500),
             ("tfps", 6_000),
-            // 5_500 -> 6_000: `fleet_inventory`, the fleet inventory record,
-            // joins the server bundle; server measured 5,976 over six tools.
             ("server", 6_000),
-            // 5_000 -> 7_000 and full 81_000 -> 83_500 by `vcon_spool_status`
-            // and `export_vcon`'s `cursor`, `media` and `next_cursor` (vcon
-            // measured 6,627, full 83,052).
-            // 7_000 -> 8_500 and full 85_500 -> 87_000 when feat/vcon-input's
-            // `analyze_vcon` met the 0.5.213 batch: vcon measured 8,369 (the
-            // five tools `analyze_vcon`, `export_vcon`, `siprec_metadata`,
-            // `validate_vcon` and `vcon_spool_status`), full 86,969 over 74
-            // tools, on the merged tree.
-            // 8_500 -> 8_700 and full 87_000 -> 87_300: `vcon_spool_status`
-            // took a `rule` parameter naming which export rule's spool to
-            // read; vcon measured 8,525 and full 87,125, both +156.
-            // 8_700 -> 9_700 and full 87_500 -> 88_400: `fetch_vcon`, the
-            // opt-in read of the operator's vCon store; vcon measured 9,516
-            // and full 88,234.
-            // 9_700 -> 11_000 and full 88_400 -> 89_500 when
-            // `vcon_directory_report` (8_700 -> 10_000 on its own branch, vcon
-            // 9,844) met `fetch_vcon` in the 0.5.221 batch: vcon measured
-            // 10,683 over seven tools and full 89,360 over 76, on the merged
-            // tree.
             ("vcon", 11_000),
             ("tls", 3_000),
-            // full 83_500 -> 85_500: the three changes above together, the
-            // paged-tool byte budget, the response schemas and the vCon
-            // paging and spool tool, measured 85,447 on the merged tree.
-            // full 85_500 -> 87_000: `analyze_vcon`, as the vcon row above
-            // says, measured 86,969 on the merged tree.
-            // full 87_000 -> 87_300: the `rule` parameter, as the vcon row
-            // above says.
-            // full 87_300 -> 87_500: `list_captures` and `find_in_captures`
-            // name the vCon containers they list and sweep; captures measured
-            // 12,696 and full 87,395.
-            // full 87_500 -> 88_400: `fetch_vcon`, as the vcon row above says.
-            // full 88_400 -> 89_500: `vcon_directory_report`, as the vcon row
-            // above says.
-            // full 89_500 -> 90_000: "Values may be bare or quoted." on the ten
-            // `filter` parameters, once bare filter values parse (measured:
-            // full 89,667; core 12,316, signaling 22,474 and security 9,954
-            // stay under theirs).
-            // full 90_000 -> 90_500: `fleet_inventory` (#635), as the server
-            // row above says; full measured 90,456 over 77 tools.
-            // full 90_000 -> 91_500: `th_mappings` (#636), as the signaling
-            // row above says; full measured 91,074 over 77 tools.
-            // full -> 92_000 when the two met in one train: full measured
-            // 91,558 over 78 tools on the merged tree, the 89,972 the two
-            // branches share plus 484 (`fleet_inventory`, server 5,492 ->
-            // 5,976) and 1,102 (`th_mappings`, signaling 22,474 -> 23,576).
-            // full 92_000 -> 92_500: `relay_stats_polled`, as the relay row
-            // above says; full measured 92,136 over 79 tools.
-            // full 92_500 -> 93_000: `regex` on `search_messages`, as the
-            // core row above says; full measured 92,627 over 79 tools.
-            // full 93_000 -> 94_000: `list_named_filters` and the `named`
-            // argument on the seven tools that take `filter`, as the
-            // signaling and security rows above say (core 12,648 -> 12,959
-            // and vcon 10,714 -> 10,806 stay under theirs); full measured
-            // 92,627 -> 93,644 over 80 tools.
-            // full 94_000 -> 94_500: `export_audio`'s one-stream selector, as
-            // the media row above says; full measured 93,644 -> 94,017.
             ("full", 94_500),
         ];
         let measured = bundle_measure(false)?;
@@ -13485,7 +13394,11 @@ mod tests {
             crate::mcp_profile::BUNDLES.len() + 1 == CEILINGS.len(),
             "every bundle and full carry a ceiling"
         );
-        assert!(over.is_empty(), "bundles over their byte budget: {over:?}");
+        assert!(
+            over.is_empty(),
+            "bundles over their byte budget: {over:?}; shrink a tool in the bundle, \
+             the ceilings are caps"
+        );
         Ok(())
     }
 

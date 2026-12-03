@@ -519,19 +519,19 @@ VALE = "# Paths vale runs over.\ndocs/\nREADME.md\n"
 HOOK_STEPS = """\
 #!/bin/sh
 # python3 scripts/commented-out.py is no step
-if ! python3 scripts/check-unwrap.py 2>"$err"; then
+if ! python3 scripts/walk-src.py 2>"$err"; then
     echo "  Fix: python3 scripts/backlog-status.py --apply, then stage it"
 fi
 python3 scripts/rfc-links.py --check 2>&1 | tail -3
 python3 scripts/pin-gates.py --source-gates >"$log" 2>&1
 """
-UNWRAP_WALK = 'import pathlib\nREPO = pathlib.Path(".")\nfor p in (REPO / "src").rglob("*.rs"):\n    pass\n'
+WALK_SRC_SCRIPT = 'import pathlib\nREPO = pathlib.Path(".")\nfor p in (REPO / "src").rglob("*.rs"):\n    pass\n'
 RFC_PLAIN = 'print("no walk here")\n'
 
 
 def step_tree(extra=None):
     files = {".config/codespell-paths.txt": CODESPELL, ".config/vale-paths.txt": VALE,
-             ".githooks/pre-commit": HOOK_STEPS, "scripts/check-unwrap.py": UNWRAP_WALK,
+             ".githooks/pre-commit": HOOK_STEPS, "scripts/walk-src.py": WALK_SRC_SCRIPT,
              "scripts/rfc-links.py": RFC_PLAIN, **(extra or {})}
     return tree(files)
 
@@ -554,8 +554,8 @@ def test_success_a_page_change_runs_vale_and_codespell():
 
 
 def test_success_a_hook_step_that_walks_src_runs_for_a_src_change():
-    steps = [j for j in jobs_for(["src/cli.rs"]) if j.name == "scripts/check-unwrap.py"]
-    assert [(j.kind, j.command) for j in steps] == [("hook-step", "heavy-run --quick -- python3 scripts/check-unwrap.py")]
+    steps = [j for j in jobs_for(["src/cli.rs"]) if j.name == "scripts/walk-src.py"]
+    assert [(j.kind, j.command) for j in steps] == [("hook-step", "heavy-run --quick -- python3 scripts/walk-src.py")]
 
 
 def test_success_a_touched_step_script_runs_its_step():
@@ -586,7 +586,7 @@ def test_failure_a_test_runner_of_the_hook_is_no_step():
 
 
 def test_failure_check_refuses_a_runner_entry_the_hook_no_longer_runs():
-    problems = tfp.check(step_tree({".githooks/pre-commit": "python3 scripts/check-unwrap.py\n"}), exempt={})
+    problems = tfp.check(step_tree({".githooks/pre-commit": "python3 scripts/walk-src.py\n"}), exempt={})
     assert any("RUNNERS names scripts/pin-gates.py" in p for p in problems), problems
 
 
@@ -598,7 +598,7 @@ def test_failure_check_finds_a_hook_step_walk_the_rule_does_not_know():
 
 def test_edge_a_hook_line_is_read_without_its_redirections_and_condition():
     assert [s.command for s in tfp.hook_steps(step_tree())] == [
-        "python3 scripts/check-unwrap.py", "python3 scripts/rfc-links.py --check"]
+        "python3 scripts/walk-src.py", "python3 scripts/rfc-links.py --check"]
 
 
 def test_edge_a_list_entry_with_a_trailing_slash_covers_its_files():

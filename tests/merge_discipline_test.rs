@@ -43,7 +43,6 @@
 #![cfg(feature = "full")]
 
 use std::fs;
-use std::path::PathBuf;
 
 #[path = "support/release_logic.rs"]
 mod release_logic;
@@ -65,10 +64,9 @@ const GATE_FILE: &str = "tests/release_delivery_test.rs";
 /// The support module the gate takes its decision logic from.
 const LOGIC_FILE: &str = "tests/support/release_logic.rs";
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a repository file, naming the file when it cannot be read.
 fn read(rel: &str) -> Result<String, TestError> {

@@ -38,10 +38,9 @@ use std::process::Command;
 /// I/O, parse and JSON errors alike.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> std::path::PathBuf {
-    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn read(rel: &str) -> Result<String, TestError> {
     Ok(std::fs::read_to_string(repo().join(rel)).map_err(|e| format!("read {rel}: {e}"))?)
@@ -69,7 +68,7 @@ fn published_version() -> Result<String, TestError> {
 /// Every release tag that counts for this checkout
 /// (`tests/support/release_tags.rs`), newest last.
 fn release_tags() -> Result<Vec<(u32, u32, u32)>, TestError> {
-    let names = tag_rule::reachable_release_tags(&repo())
+    let names = tag_rule::reachable_release_tags(repo())
         .ok_or("git could not list the release tags reachable from HEAD")?;
     let mut v: Vec<(u32, u32, u32)> = names.iter().filter_map(|t| release_tag(t)).collect();
     v.sort_unstable();

@@ -7924,14 +7924,9 @@ fn warn_live_rtp(rules: &[crate::app::batch::VconRule], mode: &RunMode) {
 }
 
 /// Log, once at startup, each setting this run accepts and does nothing
-/// with: a config-file key for a HEP side the run does not start, and a
-/// deprecated flag.
+/// with: a config-file key for a HEP side the run does not start.
 fn warn_settings_with_no_effect(cli: &Cli, config: &Config) {
-    for msg in cli
-        .inert_key_warnings(config)
-        .into_iter()
-        .chain(cli.deprecated_flag_warnings())
-    {
+    for msg in cli.inert_key_warnings(config) {
         tracing::warn!("{msg}");
     }
 }
