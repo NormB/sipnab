@@ -356,10 +356,16 @@ rm -rf "${CRATE:?}/yang"
 # tree; the hook must now allow the push, so a gate added back by mistake
 # shows here.
 
-# clippy: `-D warnings` promotes the default-warn `unused_variables`.
+# clippy: a lint clippy alone reports (`len_zero`), which rustc compiles
+# cleanly even under CI's RUSTFLAGS=-Dwarnings. A rustc warning such as an
+# unused variable would fail the release-delivery test's build of the
+# fixture instead, under CI's flags, and block the push for another reason.
 cat >"$CRATE/src/main.rs" <<'EOF'
 fn main() {
-    let unused_binding = 1;
+    let v = vec![1];
+    if v.len() == 0 {
+        println!("empty");
+    }
     println!("hi");
 }
 EOF

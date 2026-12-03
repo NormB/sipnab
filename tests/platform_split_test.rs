@@ -610,6 +610,37 @@ fn the_non_linux_check_treats_dead_code_as_an_error() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The shim's builds allow the sentinel cfg in every crate cargo compiles,
+/// whatever RUSTFLAGS the caller set.
+///
+/// CI runs with `RUSTFLAGS=-Dwarnings`. clippy's `-- -A unexpected_cfgs`
+/// reaches only the crates clippy lints, so the build script, compiled with
+/// RUSTFLAGS alone, failed on the sentinel `target_os` value (run
+/// 47146758063, ci.yml's first run of this check, 2026-12-03). Each shim cargo
+/// line must append `-A unexpected_cfgs` to the caller's RUSTFLAGS, not
+/// replace them: the caller's `-D warnings` is what makes dead code an error.
+#[test]
+fn the_shim_builds_allow_the_sentinel_under_a_callers_rustflags() -> Result<(), TestError> {
+    let script = std::fs::read_to_string(repo().join("scripts/check-non-linux.sh"))?;
+    let shim: Vec<&str> = script
+        .lines()
+        .filter(|l| l.contains("CARGO_TARGET_DIR=\"$SHIM/target\""))
+        .collect();
+    assert_eq!(
+        shim.len(),
+        2,
+        "the shim's clippy and rustdoc lines: {shim:?}"
+    );
+    for line in shim {
+        assert!(
+            line.contains("RUSTFLAGS=\"${RUSTFLAGS:-} -A unexpected_cfgs\""),
+            "a shim build does not add `-A unexpected_cfgs` to the caller's RUSTFLAGS, so \
+             a caller's -Dwarnings fails the build script on the sentinel: {line}"
+        );
+    }
+    Ok(())
+}
+
 /// The class this check exists for is written down where a reader will find it.
 ///
 /// Two breaks in one day, both "an item used only by Linux-gated code, declared
