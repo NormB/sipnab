@@ -6845,7 +6845,9 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 0.5.91 `--cores` table and the 0.5.88 P-Charging-Vector strategy
     // table; the 0.5.70 per-platform `-d` default table and the 0.5.53
     // output-error exit table; the 0.4.16 `--cores` before/after table.
-    const EXPECTED_TABLES: usize = 1553;
+    // 1553 -> 1554 (post-quantum key exchange): SECURITY.md's table of what
+    // stays classical (+1).
+    const EXPECTED_TABLES: usize = 1554;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;

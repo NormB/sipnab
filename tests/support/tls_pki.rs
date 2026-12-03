@@ -372,6 +372,31 @@ pub struct HttpsResponse {
     pub head: String,
     /// The body.
     pub body: String,
+    /// The key-exchange group the handshake agreed.
+    pub kx_group: Option<rustls::NamedGroup>,
+    /// The protocol version the handshake agreed.
+    pub version: Option<rustls::ProtocolVersion>,
+}
+
+/// The crypto provider of every test peer: rustls on aws-lc-rs, with the
+/// features sipnab builds rustls with. A test client therefore offers what a
+/// current rustls peer offers, X25519MLKEM768 first.
+///
+/// One rule for every test that builds its own TLS peer, so no test peer
+/// names a provider of its own.
+pub fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+}
+
+/// [`provider`] without X25519MLKEM768: X25519, secp256r1 and secp384r1,
+/// as a peer without the hybrid group (an OpenSSL before 3.5, or a sipnab
+/// built on ring) offers them.
+pub fn classical_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    std::sync::Arc::new(rustls::crypto::CryptoProvider {
+        kx_groups: vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+        ..rustls::crypto::aws_lc_rs::default_provider()
+    })
 }
 
 /// Send `request` (a complete HTTP/1.1 request without a `Host` header line,
@@ -419,6 +444,7 @@ pub fn https_exchange_as(
             ca,
             client,
             tls12_only: false,
+            classical: false,
             timeout,
         },
     )
@@ -438,6 +464,9 @@ pub struct Exchange<'a> {
     pub client: Option<&'a ClientCert>,
     /// Offer TLS 1.2 only, rather than TLS 1.2 and 1.3.
     pub tls12_only: bool,
+    /// Offer only the classical groups ([`classical_provider`]), as a peer
+    /// without X25519MLKEM768 does.
+    pub classical: bool,
     /// The read timeout.
     pub timeout: std::time::Duration,
 }
@@ -451,13 +480,18 @@ pub fn https_exchange_on(addr: &str, x: Exchange<'_>) -> Result<HttpsResponse, S
         ca,
         client,
         tls12_only,
+        classical,
         timeout,
     } = x;
     let mut roots = rustls::RootCertStore::empty();
     roots
         .add(ca.clone())
         .map_err(|e| format!("trust store: {e}"))?;
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let provider = if classical {
+        classical_provider()
+    } else {
+        provider()
+    };
     let versions: &[&rustls::SupportedProtocolVersion] = if tls12_only {
         &[&rustls::version::TLS12]
     } else {
@@ -493,6 +527,8 @@ pub fn https_exchange_on(addr: &str, x: Exchange<'_>) -> Result<HttpsResponse, S
     tls.write_all(out.as_bytes())
         .and_then(|()| tls.write_all(body))
         .map_err(|e| format!("handshake or write: {e}"))?;
+    let kx_group = tls.conn.negotiated_key_exchange_group().map(|g| g.name());
+    let version = tls.conn.protocol_version();
     let mut raw = Vec::new();
     match tls.read_to_end(&mut raw) {
         Ok(_) => {}
@@ -511,7 +547,13 @@ pub fn https_exchange_on(addr: &str, x: Exchange<'_>) -> Result<HttpsResponse, S
         .split_once("\r\n\r\n")
         .map(|(h, b)| (h.to_string(), b.to_string()))
         .unwrap_or_else(|| (text.to_string(), String::new()));
-    Ok(HttpsResponse { status, head, body })
+    Ok(HttpsResponse {
+        status,
+        head,
+        body,
+        kx_group,
+        version,
+    })
 }
 
 /// `GET path` over HTTPS, trusting only `ca`: `(status, body)`, or the error

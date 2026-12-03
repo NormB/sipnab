@@ -2164,7 +2164,9 @@ fn root_community_file_links_resolve() -> Result<(), TestError> {
     // 177 -> 182 (AI policy): AI_POLICY.md joins ROOT_FILES with 4 relative
     // .md links (MAINTAINERS.md and three CONTRIBUTING.md sections), and
     // README.md links it (+1).
-    const EXPECTED_COMMUNITY_LINKS: usize = 182;
+    // 182 -> 183 (post-quantum key exchange): SECURITY.md's legacy-crypto
+    // section links #post-quantum-key-exchange (+1).
+    const EXPECTED_COMMUNITY_LINKS: usize = 183;
     const ROOT_FILES: &[&str] = &[
         "README.md",
         "SUPPORT.md",

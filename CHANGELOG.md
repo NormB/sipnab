@@ -8,6 +8,15 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Security
+
+- **TLS connections offer and prefer the post-quantum X25519MLKEM768 key exchange.**
+  - Effect: every sipnab listener and client agrees on the hybrid group with a peer that has it.
+  - Limit: TLS 1.2, and a peer without X25519MLKEM768, still use a classical group such as X25519.
+  - Docs: [Post-quantum key exchange](SECURITY.md#post-quantum-key-exchange).
+
 ## [0.5.282] - 2026-12-03
 
 ### Added

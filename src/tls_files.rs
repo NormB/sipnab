@@ -24,11 +24,17 @@ use anyhow::{Context, Result, ensure};
 
 /// The crypto provider every TLS configuration sipnab builds is based on.
 ///
+/// aws-lc-rs, built with rustls's `prefer-post-quantum` feature, so its
+/// key-exchange groups are X25519MLKEM768 first, then X25519, secp256r1 and
+/// secp384r1. A sipnab client offers the hybrid group first; a sipnab server
+/// takes the first group in the client's list that it supports. The
+/// `post_quantum` tests below hold the order.
+///
 /// Named explicitly rather than taken from the process default, which
 /// `ClientConfig::builder()` panics on when no provider is installed. A capture
 /// tool must not abort a run inside a builder.
 pub(crate) fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
-    std::sync::Arc::new(rustls::crypto::ring::default_provider())
+    std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// CA bundles a host may keep, tried in order when no CA file is named
@@ -668,6 +674,945 @@ mod tests {
         let pem = b"-----BEGIN NOTE-----\ntext\n-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n";
         let blocks = pem_blocks(pem)?;
         assert_eq!(blocks, vec![("CERTIFICATE".to_string(), vec![0, 1, 2])]);
+        Ok(())
+    }
+}
+
+/// The certificates the lib's handshake tests use (these post-quantum tests
+/// and `tls_listener`'s): the private CA and the `127.0.0.1` leaf the
+/// integration tests serve. Mounted here once; a second `#[path]` mount of
+/// the same file is refused by clippy.
+#[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
+#[path = "../tests/support/tls_pki.rs"]
+pub(crate) mod tls_pki;
+
+/// Post-quantum key exchange: every TLS configuration sipnab builds offers and
+/// prefers the hybrid group X25519MLKEM768, and still agrees on a classical
+/// group with a peer that lacks it.
+///
+/// Each test runs one handshake in memory, between a sipnab configuration and
+/// a peer whose groups and protocol versions the test chooses, and reads what
+/// each end agreed. The peer is a rustls endpoint on aws-lc-rs: the host's
+/// OpenSSL (3.0) has no X25519MLKEM768, so it cannot be the peer.
+#[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
+pub(crate) mod post_quantum {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use rustls::crypto::aws_lc_rs::kx_group;
+    use rustls::crypto::{
+        ActiveKeyExchange, CompletedKeyExchange, CryptoProvider, SharedSecret, SupportedKxGroup,
+    };
+    use rustls::{
+        ClientConfig, ClientConnection, Connection, HandshakeKind, NamedGroup, ProtocolVersion,
+        ServerConfig, ServerConnection, SupportedProtocolVersion,
+    };
+
+    use super::tls_pki::{TestPki, test_pki};
+
+    /// The error a fallible test returns.
+    type TestError = Box<dyn std::error::Error>;
+
+    /// The hybrid group every sipnab endpoint prefers.
+    pub(crate) const HYBRID: NamedGroup = NamedGroup::X25519MLKEM768;
+    /// TLS 1.3 and TLS 1.2, as sipnab offers them.
+    pub(crate) const BOTH: &[&SupportedProtocolVersion] =
+        &[&rustls::version::TLS13, &rustls::version::TLS12];
+    /// TLS 1.2 alone: a peer that cannot use the hybrid group.
+    pub(crate) const TLS12_ONLY: &[&SupportedProtocolVersion] = &[&rustls::version::TLS12];
+
+    /// What one handshake agreed, as each end saw it.
+    #[derive(Debug)]
+    pub(crate) struct Agreed {
+        /// The key-exchange group the server agreed.
+        pub(crate) server: Option<NamedGroup>,
+        /// The key-exchange group the client agreed.
+        pub(crate) client: Option<NamedGroup>,
+        /// The protocol version.
+        pub(crate) version: Option<ProtocolVersion>,
+        /// Full, full after a HelloRetryRequest, or resumed.
+        pub(crate) kind: Option<HandshakeKind>,
+    }
+
+    /// Move every record `from` wants to write into `to`, and let `to`
+    /// process them. `who` names `to` in an error. Whether anything moved.
+    fn deliver(from: &mut Connection, to: &mut Connection, who: &str) -> Result<bool, String> {
+        let mut wire = Vec::new();
+        while from.wants_write() {
+            from.write_tls(&mut wire)
+                .map_err(|e| format!("{who}'s peer, writing: {e}"))?;
+        }
+        let mut rest = &wire[..];
+        while !rest.is_empty() {
+            to.read_tls(&mut rest)
+                .map_err(|e| format!("{who}, reading: {e}"))?;
+            to.process_new_packets()
+                .map_err(|e| format!("{who}: {e}"))?;
+        }
+        Ok(!wire.is_empty())
+    }
+
+    /// One handshake between `server` and `client`, in memory. The error
+    /// names the end that refused: `server: ...` or `client: ...`.
+    pub(crate) fn handshake(
+        server: Arc<ServerConfig>,
+        client: Arc<ClientConfig>,
+    ) -> Result<Agreed, String> {
+        let name = rustls::pki_types::ServerName::try_from("127.0.0.1")
+            .map_err(|e| format!("server name: {e}"))?;
+        let mut client = Connection::Client(
+            ClientConnection::new(client, name).map_err(|e| format!("client: {e}"))?,
+        );
+        let mut server =
+            Connection::Server(ServerConnection::new(server).map_err(|e| format!("server: {e}"))?);
+        for _ in 0..16 {
+            let sent = deliver(&mut client, &mut server, "server")?;
+            let answered = deliver(&mut server, &mut client, "client")?;
+            if !client.is_handshaking() && !server.is_handshaking() {
+                return Ok(Agreed {
+                    server: server.negotiated_key_exchange_group().map(|g| g.name()),
+                    client: client.negotiated_key_exchange_group().map(|g| g.name()),
+                    version: client.protocol_version(),
+                    kind: client.handshake_kind(),
+                });
+            }
+            if !sent && !answered {
+                return Err("the handshake stalled with nothing to send".to_string());
+            }
+        }
+        Err("the handshake did not finish in 16 rounds".to_string())
+    }
+
+    /// The aws-lc-rs provider, limited to `groups` in that order.
+    pub(crate) fn peer_provider(groups: &[&'static dyn SupportedKxGroup]) -> Arc<CryptoProvider> {
+        Arc::new(CryptoProvider {
+            kx_groups: groups.to_vec(),
+            ..rustls::crypto::aws_lc_rs::default_provider()
+        })
+    }
+
+    /// A peer client trusting `pki`'s CA, offering `groups` in that order.
+    fn peer_client(
+        pki: &TestPki,
+        groups: &[&'static dyn SupportedKxGroup],
+        versions: &[&'static SupportedProtocolVersion],
+    ) -> Result<Arc<ClientConfig>, TestError> {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(pki.ca.clone())?;
+        Ok(Arc::new(
+            ClientConfig::builder_with_provider(peer_provider(groups))
+                .with_protocol_versions(versions)?
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        ))
+    }
+
+    /// A peer server with `pki`'s certificate, accepting `groups`: the far
+    /// end of the client tests, which need a sipnab HTTPS client.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    fn peer_server(
+        pki: &TestPki,
+        groups: &[&'static dyn SupportedKxGroup],
+        versions: &[&'static SupportedProtocolVersion],
+    ) -> Result<Arc<ServerConfig>, TestError> {
+        let chain = super::pem_certificates(Path::new(&pki.cert))?;
+        let key = super::pem_private_key(Path::new(&pki.key), "peer TLS")?;
+        Ok(Arc::new(
+            ServerConfig::builder_with_provider(peer_provider(groups))
+                .with_protocol_versions(versions)?
+                .with_no_client_auth()
+                .with_single_cert(chain, key)?,
+        ))
+    }
+
+    /// The server configuration the REST API, MCP over HTTP and the fleet
+    /// center build, asking for no client certificate.
+    fn sipnab_server(pki: &TestPki) -> Result<Arc<ServerConfig>, TestError> {
+        Ok(super::server_config_with_clients(
+            Path::new(&pki.cert),
+            Path::new(&pki.key),
+            "test TLS",
+            ("--test-tls-cert", "--test-tls-key"),
+            Vec::new(),
+            None,
+        )?)
+    }
+
+    /// The client configuration every sipnab HTTPS client builds, trusting
+    /// only `pki`'s CA.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    fn sipnab_client(pki: &TestPki) -> Result<Arc<ClientConfig>, TestError> {
+        Ok(crate::app::https_client::client_config(
+            Some(Path::new(&pki.ca_file)),
+            None,
+            &super::TrustNames {
+                ca: "--test-ca",
+                extra: "--test-extra-ca",
+                issuer: "the test server's issuer",
+            },
+        )?)
+    }
+
+    /// Assert that both ends agreed on `group`.
+    fn assert_group(agreed: &Agreed, group: NamedGroup, what: &str) {
+        assert_eq!(
+            agreed.server,
+            Some(group),
+            "{what}: the server's group, in {agreed:?}"
+        );
+        assert_eq!(
+            agreed.client,
+            Some(group),
+            "{what}: the client's group, in {agreed:?}"
+        );
+    }
+
+    /// A key-exchange group that only pretends: its key share is `share`
+    /// whatever the peer sent, and its secret is all zeros. It stands for a
+    /// group sipnab does not know (`UNKNOWN`) and for a peer that sends a
+    /// malformed share under a real group's name.
+    #[derive(Debug)]
+    pub(crate) struct FakeGroup {
+        /// The group's name on the wire.
+        name: NamedGroup,
+        /// The key share it sends.
+        share: &'static [u8],
+    }
+
+    /// One exchange of a [`FakeGroup`].
+    #[derive(Debug)]
+    struct FakeShare {
+        /// The group's name on the wire.
+        name: NamedGroup,
+        /// The key share it sends.
+        share: &'static [u8],
+    }
+
+    impl SupportedKxGroup for FakeGroup {
+        fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, rustls::Error> {
+            Ok(Box::new(FakeShare {
+                name: self.name,
+                share: self.share,
+            }))
+        }
+
+        fn start_and_complete(&self, _peer: &[u8]) -> Result<CompletedKeyExchange, rustls::Error> {
+            Ok(CompletedKeyExchange {
+                group: self.name,
+                pub_key: self.share.to_vec(),
+                secret: SharedSecret::from(&[0_u8; 32][..]),
+            })
+        }
+
+        fn name(&self) -> NamedGroup {
+            self.name
+        }
+    }
+
+    impl ActiveKeyExchange for FakeShare {
+        fn complete(self: Box<Self>, _peer: &[u8]) -> Result<SharedSecret, rustls::Error> {
+            Ok(SharedSecret::from(&[0_u8; 32][..]))
+        }
+
+        fn pub_key(&self) -> &[u8] {
+            self.share
+        }
+
+        fn group(&self) -> NamedGroup {
+            self.name
+        }
+    }
+
+    /// A group no sipnab endpoint knows.
+    static UNKNOWN: FakeGroup = FakeGroup {
+        name: NamedGroup::Unknown(0x7777),
+        share: &[0x42; 32],
+    };
+    /// X25519MLKEM768 by name, with a 32-byte share (a real one is 1216 bytes
+    /// from a client, 1120 from a server).
+    pub(crate) static SHORT_HYBRID: FakeGroup = FakeGroup {
+        name: HYBRID,
+        share: &[0x42; 32],
+    };
+    /// X25519 by name, one byte short of a real 32-byte share.
+    static SHORT_X25519: FakeGroup = FakeGroup {
+        name: NamedGroup::X25519,
+        share: &[0x42; 31],
+    };
+
+    /// The groups of [`super::provider`], in its order.
+    fn provider_groups() -> Vec<NamedGroup> {
+        super::provider()
+            .kx_groups
+            .iter()
+            .map(|g| g.name())
+            .collect()
+    }
+
+    // ---- The provider ----
+
+    /// The one provider every surface uses lists X25519MLKEM768 first, so a
+    /// sipnab client offers it first and sends its key share.
+    #[test]
+    fn the_provider_lists_the_hybrid_group_first() {
+        let groups = provider_groups();
+        assert_eq!(
+            groups.first(),
+            Some(&HYBRID),
+            "X25519MLKEM768 must lead the key-exchange list: {groups:?}"
+        );
+    }
+
+    /// After the hybrid group come the classical groups, X25519 first, so a
+    /// peer without the hybrid group still meets sipnab on X25519.
+    #[test]
+    fn the_provider_lists_the_classical_groups_after_it_in_order() {
+        let groups = provider_groups();
+        assert_eq!(
+            groups,
+            vec![
+                HYBRID,
+                NamedGroup::X25519,
+                NamedGroup::secp256r1,
+                NamedGroup::secp384r1
+            ],
+            "the key-exchange list, in order"
+        );
+    }
+
+    /// The hybrid group is a TLS 1.3 group; TLS 1.2 keeps the classical ones.
+    #[test]
+    fn the_provider_offers_the_hybrid_group_for_tls13_only() {
+        let provider = super::provider();
+        let hybrid = provider.kx_groups.iter().find(|g| g.name() == HYBRID);
+        assert!(
+            hybrid.is_some(),
+            "the provider must have X25519MLKEM768: {:?}",
+            provider_groups()
+        );
+        if let Some(hybrid) = hybrid {
+            assert!(
+                hybrid.usable_for_version(ProtocolVersion::TLSv1_3),
+                "the hybrid group is for TLS 1.3"
+            );
+            assert!(
+                !hybrid.usable_for_version(ProtocolVersion::TLSv1_2),
+                "the hybrid group is not for TLS 1.2"
+            );
+        }
+    }
+
+    // ---- sipnab as the server ----
+
+    /// A peer that prefers the hybrid group gets it from a sipnab server.
+    #[test]
+    fn the_server_agrees_on_the_hybrid_group_with_a_peer_that_prefers_it() -> Result<(), TestError>
+    {
+        let pki = test_pki("pq-srv-1")?;
+        let client = peer_client(&pki, &[kx_group::X25519MLKEM768, kx_group::X25519], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_eq!(
+            agreed.server,
+            Some(HYBRID),
+            "the server's group, in {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// The peer sees the same hybrid group the server chose.
+    #[test]
+    fn the_peer_client_sees_the_hybrid_group_too() -> Result<(), TestError> {
+        let pki = test_pki("pq-srv-2")?;
+        let client = peer_client(&pki, &[kx_group::X25519MLKEM768, kx_group::X25519], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_eq!(
+            agreed.client,
+            Some(HYBRID),
+            "the client's group, in {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// The client's first key share is for the hybrid group, so the server
+    /// answers it at once, with no HelloRetryRequest.
+    #[test]
+    fn the_server_answers_a_hybrid_first_client_without_a_retry() -> Result<(), TestError> {
+        let pki = test_pki("pq-srv-3")?;
+        let client = peer_client(&pki, &[kx_group::X25519MLKEM768, kx_group::X25519], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, HYBRID, "a hybrid-first client");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::Full),
+            "no HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// A client that offers nothing but the hybrid group is served.
+    #[test]
+    fn a_client_that_offers_only_the_hybrid_group_is_served() -> Result<(), TestError> {
+        let pki = test_pki("pq-srv-4")?;
+        let client = peer_client(&pki, &[kx_group::X25519MLKEM768], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, HYBRID, "a hybrid-only client");
+        Ok(())
+    }
+
+    /// The hybrid handshake is TLS 1.3.
+    #[test]
+    fn the_hybrid_handshake_is_tls13() -> Result<(), TestError> {
+        let pki = test_pki("pq-srv-5")?;
+        let client = peer_client(&pki, &[kx_group::X25519MLKEM768, kx_group::X25519], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, HYBRID, "a hybrid-first client");
+        assert_eq!(
+            agreed.version,
+            Some(ProtocolVersion::TLSv1_3),
+            "the version, in {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// The HEP listener and the metrics endpoint build theirs with
+    /// [`super::server_config`]: the same hybrid group.
+    #[cfg(any(feature = "hep", feature = "metrics"))]
+    #[test]
+    fn the_hep_and_metrics_server_config_agrees_on_the_hybrid_group() -> Result<(), TestError> {
+        let pki = test_pki("pq-srv-6")?;
+        let server = super::server_config(
+            Path::new(&pki.cert),
+            Path::new(&pki.key),
+            "test TLS",
+            ("--test-tls-cert", "--test-tls-key"),
+            Vec::new(),
+        )?;
+        let client = peer_client(&pki, &[kx_group::X25519MLKEM768, kx_group::X25519], BOTH)?;
+        let agreed = handshake(server, client)?;
+        assert_group(&agreed, HYBRID, "server_config");
+        Ok(())
+    }
+
+    /// A listener that asks for client certificates (`--api-tls-client-ca`)
+    /// agrees on the hybrid group with a client that presents one.
+    #[cfg(feature = "api")]
+    #[test]
+    fn the_server_asking_for_client_certificates_agrees_on_the_hybrid_group()
+    -> Result<(), TestError> {
+        let pki = test_pki("pq-srv-7")?;
+        let clients = super::tls_pki::client_ca("pq-srv-7-clients")?;
+        let member = clients.issue("member-1", super::tls_pki::Validity::Current)?;
+        let verifier = super::client_verifier(
+            Path::new(&clients.ca_file),
+            crate::config::ClientAuthMode::Required,
+            "test TLS",
+        )?;
+        let server = super::server_config_with_clients(
+            Path::new(&pki.cert),
+            Path::new(&pki.key),
+            "test TLS",
+            ("--test-tls-cert", "--test-tls-key"),
+            Vec::new(),
+            verifier,
+        )?;
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(pki.ca.clone())?;
+        let client = Arc::new(
+            ClientConfig::builder_with_provider(peer_provider(&[
+                kx_group::X25519MLKEM768,
+                kx_group::X25519,
+            ]))
+            .with_protocol_versions(BOTH)?
+            .with_root_certificates(roots)
+            .with_client_auth_cert(member.chain.clone(), member.key())?,
+        );
+        let agreed = handshake(server, client)?;
+        assert_group(&agreed, HYBRID, "a client with a certificate");
+        Ok(())
+    }
+
+    // ---- sipnab as the server: classical peers ----
+
+    /// A peer limited to X25519 (an OpenSSL before 3.5, say) gets X25519.
+    #[test]
+    fn a_client_with_only_x25519_gets_x25519() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-1")?;
+        let client = peer_client(&pki, &[kx_group::X25519], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, NamedGroup::X25519, "an X25519-only client");
+        Ok(())
+    }
+
+    /// A peer limited to secp256r1 gets secp256r1.
+    #[test]
+    fn a_client_with_only_secp256r1_gets_secp256r1() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-2")?;
+        let client = peer_client(&pki, &[kx_group::SECP256R1], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, NamedGroup::secp256r1, "a secp256r1-only client");
+        Ok(())
+    }
+
+    /// A peer limited to secp384r1 gets secp384r1.
+    #[test]
+    fn a_client_with_only_secp384r1_gets_secp384r1() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-3")?;
+        let client = peer_client(&pki, &[kx_group::SECP384R1], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, NamedGroup::secp384r1, "a secp384r1-only client");
+        Ok(())
+    }
+
+    /// A peer with the ring provider's list (sipnab before this change)
+    /// gets X25519, with no HelloRetryRequest.
+    #[test]
+    fn a_client_with_the_classical_list_gets_x25519() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-4")?;
+        let client = peer_client(
+            &pki,
+            &[kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+            BOTH,
+        )?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, NamedGroup::X25519, "a classical client");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::Full),
+            "no HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// The server follows the client's order: a client that lists the
+    /// hybrid group last gets its first choice, X25519.
+    #[test]
+    fn the_server_follows_a_client_that_lists_the_hybrid_group_last() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-5")?;
+        let client = peer_client(
+            &pki,
+            &[
+                kx_group::X25519,
+                kx_group::SECP256R1,
+                kx_group::SECP384R1,
+                kx_group::X25519MLKEM768,
+            ],
+            BOTH,
+        )?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, NamedGroup::X25519, "a hybrid-last client");
+        Ok(())
+    }
+
+    /// A client whose only key share is for a group sipnab does not know is
+    /// asked to retry, and the retry takes its next choice, the hybrid group.
+    #[test]
+    fn a_retry_request_moves_the_client_to_the_hybrid_group() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-6")?;
+        let client = peer_client(
+            &pki,
+            &[&UNKNOWN, kx_group::X25519MLKEM768, kx_group::X25519],
+            BOTH,
+        )?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, HYBRID, "after a HelloRetryRequest");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::FullWithHelloRetryRequest),
+            "a HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// The same retry, for a client whose next choice is X25519.
+    #[test]
+    fn a_retry_request_moves_a_classical_client_to_x25519() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-7")?;
+        let client = peer_client(&pki, &[&UNKNOWN, kx_group::X25519], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, NamedGroup::X25519, "after a HelloRetryRequest");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::FullWithHelloRetryRequest),
+            "a HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// A client that lists secp256r1 before the hybrid group and sends a
+    /// share for secp256r1 only gets secp256r1, with no retry: the server
+    /// does not ask for a group the client ranked lower.
+    #[test]
+    fn a_client_that_ranks_secp256r1_first_keeps_it() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-8")?;
+        let client = peer_client(&pki, &[kx_group::SECP256R1, kx_group::X25519MLKEM768], BOTH)?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, NamedGroup::secp256r1, "a secp256r1-first client");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::Full),
+            "no HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// A TLS 1.2 client gets a classical group: the hybrid group is TLS 1.3
+    /// only.
+    #[test]
+    fn a_tls12_client_gets_a_classical_group() -> Result<(), TestError> {
+        let pki = test_pki("pq-fb-9")?;
+        let client = peer_client(
+            &pki,
+            &[kx_group::X25519MLKEM768, kx_group::X25519],
+            TLS12_ONLY,
+        )?;
+        let agreed = handshake(sipnab_server(&pki)?, client)?;
+        assert_group(&agreed, NamedGroup::X25519, "a TLS 1.2 client");
+        assert_eq!(
+            agreed.version,
+            Some(ProtocolVersion::TLSv1_2),
+            "the version, in {agreed:?}"
+        );
+        Ok(())
+    }
+
+    // ---- sipnab as the server: refusals ----
+
+    /// A client with no group in common is refused, not served without a key
+    /// exchange.
+    #[test]
+    fn a_client_with_no_group_in_common_is_refused() -> Result<(), TestError> {
+        let pki = test_pki("pq-no-1")?;
+        let client = peer_client(&pki, &[&UNKNOWN], BOTH)?;
+        let refused = handshake(sipnab_server(&pki)?, client);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("server:")),
+            "the server must refuse: {refused:?}"
+        );
+        Ok(())
+    }
+
+    /// A TLS 1.2 client that offers only the hybrid group has no usable group
+    /// and is refused.
+    #[test]
+    fn a_tls12_client_with_only_the_hybrid_group_is_refused() -> Result<(), TestError> {
+        let pki = test_pki("pq-no-2")?;
+        let client = peer_client(&pki, &[kx_group::X25519MLKEM768], TLS12_ONLY)?;
+        let refused = handshake(sipnab_server(&pki)?, client);
+        assert!(refused.is_err(), "no handshake is possible: {refused:?}");
+        Ok(())
+    }
+
+    /// A hybrid key share of the wrong length is refused.
+    #[test]
+    fn a_short_hybrid_key_share_is_refused() -> Result<(), TestError> {
+        let pki = test_pki("pq-no-3")?;
+        let client = peer_client(&pki, &[&SHORT_HYBRID], BOTH)?;
+        let refused = handshake(sipnab_server(&pki)?, client);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("server:")),
+            "the server must refuse a 32-byte X25519MLKEM768 share: {refused:?}"
+        );
+        Ok(())
+    }
+
+    /// An X25519 key share of the wrong length is refused.
+    #[test]
+    fn a_short_x25519_key_share_is_refused() -> Result<(), TestError> {
+        let pki = test_pki("pq-no-4")?;
+        let client = peer_client(&pki, &[&SHORT_X25519], BOTH)?;
+        let refused = handshake(sipnab_server(&pki)?, client);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("server:")),
+            "the server must refuse a 31-byte X25519 share: {refused:?}"
+        );
+        Ok(())
+    }
+
+    /// The HEP and metrics configuration refuses a short hybrid share too.
+    #[cfg(any(feature = "hep", feature = "metrics"))]
+    #[test]
+    fn the_hep_and_metrics_server_config_refuses_a_short_hybrid_share() -> Result<(), TestError> {
+        let pki = test_pki("pq-no-5")?;
+        let server = super::server_config(
+            Path::new(&pki.cert),
+            Path::new(&pki.key),
+            "test TLS",
+            ("--test-tls-cert", "--test-tls-key"),
+            Vec::new(),
+        )?;
+        let client = peer_client(&pki, &[&SHORT_HYBRID], BOTH)?;
+        let refused = handshake(server, client);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("server:")),
+            "the server must refuse a 32-byte X25519MLKEM768 share: {refused:?}"
+        );
+        Ok(())
+    }
+
+    /// The hybrid key exchange does not stand in for a client certificate:
+    /// a listener that requires one still refuses a client without one.
+    #[cfg(feature = "api")]
+    #[test]
+    fn a_required_client_certificate_is_still_required() -> Result<(), TestError> {
+        let pki = test_pki("pq-no-6")?;
+        let clients = super::tls_pki::client_ca("pq-no-6-clients")?;
+        let verifier = super::client_verifier(
+            Path::new(&clients.ca_file),
+            crate::config::ClientAuthMode::Required,
+            "test TLS",
+        )?;
+        let server = super::server_config_with_clients(
+            Path::new(&pki.cert),
+            Path::new(&pki.key),
+            "test TLS",
+            ("--test-tls-cert", "--test-tls-key"),
+            Vec::new(),
+            verifier,
+        )?;
+        let client = peer_client(&pki, &[kx_group::X25519MLKEM768, kx_group::X25519], BOTH)?;
+        let refused = handshake(server, client);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("server:")),
+            "a client without a certificate must be refused: {refused:?}"
+        );
+        Ok(())
+    }
+
+    /// A client certificate from another CA is still refused.
+    #[cfg(feature = "api")]
+    #[test]
+    fn a_client_certificate_from_another_ca_is_still_refused() -> Result<(), TestError> {
+        let pki = test_pki("pq-no-7")?;
+        let clients = super::tls_pki::client_ca("pq-no-7-clients")?;
+        let stranger = super::tls_pki::self_signed_client("stranger")?;
+        let verifier = super::client_verifier(
+            Path::new(&clients.ca_file),
+            crate::config::ClientAuthMode::Required,
+            "test TLS",
+        )?;
+        let server = super::server_config_with_clients(
+            Path::new(&pki.cert),
+            Path::new(&pki.key),
+            "test TLS",
+            ("--test-tls-cert", "--test-tls-key"),
+            Vec::new(),
+            verifier,
+        )?;
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(pki.ca.clone())?;
+        let client = Arc::new(
+            ClientConfig::builder_with_provider(peer_provider(&[
+                kx_group::X25519MLKEM768,
+                kx_group::X25519,
+            ]))
+            .with_protocol_versions(BOTH)?
+            .with_root_certificates(roots)
+            .with_client_auth_cert(stranger.chain.clone(), stranger.key())?,
+        );
+        let refused = handshake(server, client);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("server:")),
+            "a certificate from another CA must be refused: {refused:?}"
+        );
+        Ok(())
+    }
+
+    // ---- sipnab as the client ----
+
+    /// A sipnab client against a server with every group gets the hybrid
+    /// group: the client ranks it first.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_agrees_on_the_hybrid_group() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-1")?;
+        let server = peer_server(
+            &pki,
+            &[
+                kx_group::X25519,
+                kx_group::SECP256R1,
+                kx_group::SECP384R1,
+                kx_group::X25519MLKEM768,
+            ],
+            BOTH,
+        )?;
+        let agreed = handshake(server, sipnab_client(&pki)?)?;
+        assert_group(&agreed, HYBRID, "the HTTPS client");
+        Ok(())
+    }
+
+    /// The first ClientHello carries a hybrid key share: a server with only
+    /// the hybrid group needs no retry.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_sends_a_hybrid_share_in_its_first_hello() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-2")?;
+        let server = peer_server(&pki, &[kx_group::X25519MLKEM768], BOTH)?;
+        let agreed = handshake(server, sipnab_client(&pki)?)?;
+        assert_group(&agreed, HYBRID, "a hybrid-only server");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::Full),
+            "no HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// sipnab to sipnab (a fleet member and its center, a forwarder and a
+    /// sipnab-served endpoint): the hybrid group on both ends, no retry.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn sipnab_to_sipnab_agrees_on_the_hybrid_group() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-3")?;
+        let agreed = handshake(sipnab_server(&pki)?, sipnab_client(&pki)?)?;
+        assert_group(&agreed, HYBRID, "sipnab to sipnab");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::Full),
+            "no HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// A resumed session runs a fresh key exchange on the hybrid group.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn a_resumed_session_agrees_on_the_hybrid_group_again() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-4")?;
+        let server = sipnab_server(&pki)?;
+        let client = sipnab_client(&pki)?;
+        let first = handshake(Arc::clone(&server), Arc::clone(&client))?;
+        assert_group(&first, HYBRID, "the first session");
+        let again = handshake(server, client)?;
+        assert_eq!(
+            again.kind,
+            Some(HandshakeKind::Resumed),
+            "the second session resumes: {again:?}"
+        );
+        assert_group(&again, HYBRID, "the resumed session");
+        Ok(())
+    }
+
+    // ---- sipnab as the client: classical peers ----
+
+    /// A server with only X25519 is met on X25519 with no retry: the first
+    /// ClientHello carries an X25519 share beside the hybrid one.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_meets_an_x25519_only_server_without_a_retry() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-5")?;
+        let server = peer_server(&pki, &[kx_group::X25519], BOTH)?;
+        let agreed = handshake(server, sipnab_client(&pki)?)?;
+        assert_group(&agreed, NamedGroup::X25519, "an X25519-only server");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::Full),
+            "no HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// A server with only secp256r1 asks for a retry, and gets secp256r1.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_retries_for_a_secp256r1_only_server() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-6")?;
+        let server = peer_server(&pki, &[kx_group::SECP256R1], BOTH)?;
+        let agreed = handshake(server, sipnab_client(&pki)?)?;
+        assert_group(&agreed, NamedGroup::secp256r1, "a secp256r1-only server");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::FullWithHelloRetryRequest),
+            "a HelloRetryRequest: {agreed:?}"
+        );
+        Ok(())
+    }
+
+    /// A server with only secp384r1 gets secp384r1.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_meets_a_secp384r1_only_server() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-7")?;
+        let server = peer_server(&pki, &[kx_group::SECP384R1], BOTH)?;
+        let agreed = handshake(server, sipnab_client(&pki)?)?;
+        assert_group(&agreed, NamedGroup::secp384r1, "a secp384r1-only server");
+        Ok(())
+    }
+
+    /// A TLS 1.2 server is met on TLS 1.2 with a classical group.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_meets_a_tls12_server_on_x25519() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-8")?;
+        let server = peer_server(
+            &pki,
+            &[kx_group::X25519MLKEM768, kx_group::X25519],
+            TLS12_ONLY,
+        )?;
+        let agreed = handshake(server, sipnab_client(&pki)?)?;
+        assert_group(&agreed, NamedGroup::X25519, "a TLS 1.2 server");
+        assert_eq!(
+            agreed.version,
+            Some(ProtocolVersion::TLSv1_2),
+            "the version, in {agreed:?}"
+        );
+        Ok(())
+    }
+
+    // ---- sipnab as the client: refusals ----
+
+    /// A server that answers the hybrid group with a share of the wrong
+    /// length is refused by the client.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_refuses_a_short_hybrid_share_from_the_server() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-no-1")?;
+        let server = peer_server(&pki, &[&SHORT_HYBRID], BOTH)?;
+        let refused = handshake(server, sipnab_client(&pki)?);
+        assert!(
+            refused.as_ref().is_err_and(|e| e.starts_with("client:")),
+            "the client must refuse a 32-byte X25519MLKEM768 share: {refused:?}"
+        );
+        Ok(())
+    }
+
+    /// A server with no group in common is refused.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_has_no_handshake_without_a_common_group() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-no-2")?;
+        let server = peer_server(&pki, &[&UNKNOWN], BOTH)?;
+        let refused = handshake(server, sipnab_client(&pki)?);
+        assert!(refused.is_err(), "no handshake is possible: {refused:?}");
+        Ok(())
+    }
+
+    /// A TLS 1.2 server that has only the hybrid group has no usable group.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_has_no_handshake_with_a_hybrid_only_tls12_server() -> Result<(), TestError>
+    {
+        let pki = test_pki("pq-cli-no-3")?;
+        let server = peer_server(&pki, &[kx_group::X25519MLKEM768], TLS12_ONLY)?;
+        let refused = handshake(server, sipnab_client(&pki)?);
+        assert!(refused.is_err(), "no handshake is possible: {refused:?}");
+        Ok(())
+    }
+
+    /// The hybrid key exchange does not stand in for the server's
+    /// certificate: one from another CA is still refused.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_still_refuses_an_untrusted_certificate() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-no-4")?;
+        let other = test_pki("pq-cli-no-4-other")?;
+        let server = peer_server(&other, &[kx_group::X25519MLKEM768], BOTH)?;
+        let refused = handshake(server, sipnab_client(&pki)?);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.starts_with("client:") && e.contains("certificate")),
+            "the client must refuse the certificate: {refused:?}"
+        );
         Ok(())
     }
 }
