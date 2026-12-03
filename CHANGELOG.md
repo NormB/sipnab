@@ -10,6 +10,13 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The MCP docs no longer state tool counts the server does not have.**
+  - Was: The deployment guide and the README gave tool counts from earlier releases.
+  - Effect: Every page that states a tool count matches the server; some pages no longer give a number.
+  - Docs: [Load only the tools an agent needs](docs/mcp-deploy.md#load-only-the-tools-an-agent-needs)
+
 ### Security
 
 - **TLS connections offer and prefer the post-quantum X25519MLKEM768 key exchange.**

@@ -13616,7 +13616,7 @@ it does these things:
 It does for this surface what <https://sipnab.com/api-reference/> does for the
 [REST API](rest-api.md).
 
-sipnab registers 80 MCP tools. That is more than anyone reads in a table. The
+sipnab registers more MCP tools than anyone reads in a table. The
 Tools tab is the fastest way to find the one you want.
 
 The MCP project maintains Inspector, not sipnab. When a tool
@@ -41821,7 +41821,7 @@ sipnab --mcp -N --mcp-transport http --mcp-bind 0.0.0.0:8731 \
 
 ### Load only the tools an agent needs
 
-By default the server loads all ten bundles, 76 tools. Each tool's schema
+By default the server loads every bundle, so every tool. Each tool's schema
 costs the agent context on every turn, and an agent cannot call a tool the
 server did not load. `--mcp-tools` (or `[mcp] tools` in the config file) names the
 bundles, or single tools, to load:
@@ -41837,7 +41837,7 @@ Check what a client sees with `tools/list`. Against
 
 | `--mcp-tools` | Tools listed |
 |---|---|
-| not given | 76 |
+| not given | 80 |
 | `core` | 9 |
 | `core,vcon` | 16 |
 
@@ -62907,6 +62907,22 @@ host whose public roots should still count. sipnab refuses the two together,
 and refuses the second form on a host with no CA bundle to add to. In the
 config file the keys are `ca` and `extra_ca` in `[vcon_forward]` and
 `[vcon_fetch]`. A flag of either form replaces both keys of its section.
+
+### Post-quantum key exchange to the store
+
+Over `https://`, the forwarder and the fetcher offer the hybrid
+post-quantum group X25519MLKEM768 first, as every sipnab TLS client does
+(see [SECURITY.md](../SECURITY.md#post-quantum-key-exchange)).
+
+- **To NormB's vcon-server:** its listener has the same groups in the same
+  order (vcon-server's SECURITY.md, "Post-quantum key exchange"). So the
+  link agrees on X25519MLKEM768 every time over TLS 1.3. A classical group
+  there means one side is an older build.
+- **To a store without the hybrid group** (an OpenSSL before 3.5, for
+  example): the link agrees on X25519, with no extra round trip.
+- **To check it:** read the vcon-server log (releases after 0.4.20). It logs, once per group since
+  it started, `the first TLS connection since the start to agree on this
+  key-exchange group` with `group=X25519MLKEM768` or the classical group.
 
 ### What it guarantees, and what it does not
 
@@ -99630,7 +99646,7 @@ fails with "tool not found" in the middle of the workflow.
 ### Result envelope and stdio: design reasons
 
 - **sipnab attaches `structuredContent` centrally**, on the way out of every
-  tool call, not per tool: fifty-odd tools build results in fifty-odd places,
+  tool call, not per tool: every tool builds its result in a place of its own,
   and a per-tool helper is a rule the next author has to remember. sipnab
   parses it from the text block rather than serializing a second time, so
   there is no second serialization to drift.

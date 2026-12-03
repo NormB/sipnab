@@ -1981,7 +1981,9 @@ fn wiki_intra_docs_links_resolve() -> Result<(), TestError> {
     // docs/mcp-tools-media.md, docs/errors.md, docs/rest-api.md and
     // docs/cli-reference.md each link "Listen to one stream of a call" in
     // docs/call-quality.md.
-    const EXPECTED_WIKI_LINKS: usize = 2797;
+    // 2797 -> 2798 (post-quantum key exchange, +1): docs/vcon.md's
+    // "Post-quantum key exchange to the store" links SECURITY.md.
+    const EXPECTED_WIKI_LINKS: usize = 2798;
     // Raised 459 -> 460 when SRC1 stage 1 shipped: docs/cli-reference.md's
     // `--hep-listen` row now points at cookbook recipe "Take signaling from HEP and media off the wire, in one process" in docs/examples.md
     // rather than restating how to pair `-L` with `-d`. Attributed per file

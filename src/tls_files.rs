@@ -1440,6 +1440,42 @@ pub(crate) mod post_quantum {
         Ok(())
     }
 
+    /// The vCon forwarder to NormB's vcon-server: a server with that
+    /// listener's provider settings exactly (aws-lc-rs, groups named in this
+    /// order: X25519MLKEM768, X25519, secp256r1, secp384r1). The link agrees
+    /// on the hybrid group with no retry. A test across both real builds
+    /// waits for both releases; this is the peer built with the other side's
+    /// exact settings.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_agrees_on_the_hybrid_group_with_vcon_servers_settings()
+    -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-vcon")?;
+        let server = peer_server(
+            &pki,
+            &[
+                kx_group::X25519MLKEM768,
+                kx_group::X25519,
+                kx_group::SECP256R1,
+                kx_group::SECP384R1,
+            ],
+            BOTH,
+        )?;
+        let agreed = handshake(server, sipnab_client(&pki)?)?;
+        assert_group(&agreed, HYBRID, "sipnab to vcon-server");
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::Full),
+            "no HelloRetryRequest: {agreed:?}"
+        );
+        assert_eq!(
+            agreed.version,
+            Some(ProtocolVersion::TLSv1_3),
+            "the version, in {agreed:?}"
+        );
+        Ok(())
+    }
+
     /// The first ClientHello carries a hybrid key share: a server with only
     /// the hybrid group needs no retry.
     #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
