@@ -725,10 +725,6 @@ const REVIEWED_PIPEFAIL_MENTIONS: &[(&str, &str)] = &[
         "doc comments describing the race; it runs split-debuginfo.sh, which the gate scans",
     ),
     (
-        "tests/dev_docs_drift_test.rs",
-        "a link-count ratchet comment that names this gate's two files",
-    ),
-    (
         "tests/tag_signature_gate_test.rs",
         "doc comments describing the race; it runs tag-signature-check.sh, which the gate scans",
     ),
