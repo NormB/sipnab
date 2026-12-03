@@ -259,11 +259,12 @@ pt = load("parallel-tests")
 
 
 def test_success_a_quick_line_runs_a_binary_under_the_hooks_own_runner():
-    # The hook runs the suite through scripts/parallel-tests.py, as nextest under the `suite`
-    # profile; a quick line under `cargo test` ran unit tests as threads of one process and
-    # met a race (REASSEMBLY-TALLY-TEST-RACE, 2026-11-26) the hook cannot meet.
+    # The hook runs its source gates through scripts/pin-gates.py, and CI's shards run the
+    # suite through scripts/parallel-tests.py, both as nextest under the `suite` profile; a
+    # quick line under `cargo test` ran unit tests as threads of one process and met a race
+    # (REASSEMBLY-TALLY-TEST-RACE, 2026-11-26) neither can meet.
     hook = (REPO / ".githooks" / "pre-commit").read_text(encoding="utf-8")
-    assert "python3 scripts/parallel-tests.py" in hook and "-- --features full --color never" in hook
+    assert "python3 scripts/pin-gates.py --source-gates" in hook
     assert pt.suite_commands(pg_cargo_args())[0][:4] == ["nextest", "run", "--profile", pt.PROFILE]
     target = tfp.Target("tests/a_test.rs", "a_test", None, "")
     assert tfp.cargo_command(target) == "heavy-run --quick -- cargo " + " ".join(

@@ -286,8 +286,14 @@ fi
 # an error (verified -- 101 errors without the allow, none with it). The lint
 # still runs for real on the real tree, in the clippy gate above this one in
 # .githooks/pre-push; nothing is lost by suppressing it in the copy.
+#
+# The allow goes into RUSTFLAGS as well, appended to the caller's: clippy's
+# `-- -A unexpected_cfgs` reaches only the crates clippy lints, and build.rs
+# is compiled with RUSTFLAGS alone. Under CI's RUSTFLAGS=-Dwarnings the build
+# script failed on the sentinel (run 47146758063, 2026-12-03). Appended, not
+# replaced: the caller's -Dwarnings is what makes dead code off Linux an error.
 cd "$TREE"
-CARGO_TARGET_DIR="$SHIM/target" \
+CARGO_TARGET_DIR="$SHIM/target" RUSTFLAGS="${RUSTFLAGS:-} -A unexpected_cfgs" \
 	cargo clippy --all-features --all-targets -- -D warnings -A unexpected_cfgs || exit 1
 
 # -- ...and rustdoc over the same inverted tree -------------------------------
@@ -329,7 +335,7 @@ CARGO_TARGET_DIR="$SHIM/target" \
 # trusting a push through it: a pre-existing rustdoc warning in the inverted
 # tree would surface here as a new hard block, and the right response to that
 # is to fix the link, not to drop this phase.
-CARGO_TARGET_DIR="$SHIM/target" RUSTDOCFLAGS="-D warnings -A unexpected_cfgs" \
+CARGO_TARGET_DIR="$SHIM/target" RUSTFLAGS="${RUSTFLAGS:-} -A unexpected_cfgs" RUSTDOCFLAGS="-D warnings -A unexpected_cfgs" \
 	cargo doc --no-deps --all-features --workspace || exit 1
 
 # -- Phase 2: a genuinely different target ------------------------------------

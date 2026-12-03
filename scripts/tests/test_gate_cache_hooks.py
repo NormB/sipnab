@@ -261,7 +261,7 @@ def test_a_rerun_on_an_unchanged_tree_prints_one_line_and_runs_nothing(pc_shared
 def test_the_first_pass_stamps_every_cached_step(pc_shared):
     first = pc_shared.first
     assert first.rc == 0, first.out
-    assert first.stamps == ["bpf-types", "clippy", "hook", "message-check", "tests"], first.stamps
+    assert first.stamps == ["bpf-types", "clippy", "hook", "message-check", "source-gates"], first.stamps
     assert "Pass stamp " in first.out and "written" in first.out
 
 
@@ -370,7 +370,7 @@ def test_a_failed_suite_writes_no_suite_or_hook_stamp(pc):
     (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "t1", False), ("sipnab::bin1", "t2", True)))
     rc, out = pc.run()
     assert rc != 0, out
-    assert "tests" not in pc.stamps() and "hook" not in pc.stamps(), pc.stamps()
+    assert "source-gates" not in pc.stamps() and "hook" not in pc.stamps(), pc.stamps()
     assert "clippy" in pc.stamps(), "clippy passed before the suite failed, and its stamp stands"
 
 
@@ -436,8 +436,8 @@ def test_an_edit_during_the_run_leaves_no_stamp(pc):
         pc.release("nextest")
     rc, out = pc.finish(proc)
     assert rc == 0, out
-    assert "No pass stamp for tests: its inputs changed while it ran (changed: files)." in out, out
-    assert "tests" not in pc.stamps() and "hook" not in pc.stamps(), (pc.stamps(), out)
+    assert "No pass stamp for source-gates: its inputs changed while it ran (changed: files)." in out, out
+    assert "source-gates" not in pc.stamps() and "hook" not in pc.stamps(), (pc.stamps(), out)
 
 
 def test_a_run_killed_mid_way_leaves_no_stamp_for_what_it_did_not_finish(pc):
@@ -449,7 +449,7 @@ def test_a_run_killed_mid_way_leaves_no_stamp_for_what_it_did_not_finish(pc):
         os.killpg(proc.pid, signal.SIGKILL)
         proc.communicate(timeout=30)
         pc.release("nextest")
-    assert "tests" not in pc.stamps() and "hook" not in pc.stamps(), pc.stamps()
+    assert "source-gates" not in pc.stamps() and "hook" not in pc.stamps(), pc.stamps()
     rc, out = pc.run()
     assert rc == 0 and any(c.startswith("nextest run") for c in pc.cargo()), out
 
@@ -551,12 +551,12 @@ def test_success_a_held_hook_is_still_running_until_released(pc):
     try:
         pc.wait_held("nextest", procs=[proc])
         assert proc.poll() is None, "the hook ended while its suite was held"
-        assert not any(c.startswith("test --features full") for c in pc.cargo()), pc.cargo()
+        assert not any(c.startswith("test -p sipnab-bpf-types") for c in pc.cargo()), pc.cargo()
     finally:
         pc.release("nextest")
     rc, out = pc.finish(proc)
     assert rc == 0, out
-    assert any(c.startswith("test --features full") for c in pc.cargo()), (pc.cargo(), out)
+    assert any(c.startswith("test -p sipnab-bpf-types") for c in pc.cargo()), (pc.cargo(), out)
 
 
 def test_success_wait_held_returns_the_records_it_waited_for(pc):
@@ -606,7 +606,7 @@ def test_failure_a_hook_whose_hold_expires_fails(pc):
     finally:
         pc.release("nextest")
     assert rc != 0, out
-    assert "tests" not in pc.stamps() and "hook" not in pc.stamps(), (pc.stamps(), out)
+    assert "source-gates" not in pc.stamps() and "hook" not in pc.stamps(), (pc.stamps(), out)
 
 
 def test_failure_an_expired_hold_writes_no_suite_report(pc):
@@ -682,7 +682,7 @@ def test_edge_a_slow_observer_still_finds_the_run_held(pc):
         pc.release("nextest")
     rc, out = pc.finish(proc)
     assert rc == 0, out
-    assert "No pass stamp for tests: its inputs changed while it ran (changed: files)." in out, out
+    assert "No pass stamp for source-gates: its inputs changed while it ran (changed: files)." in out, out
 
 
 def test_edge_a_hold_released_before_the_stub_starts_is_no_hold(pc):
@@ -799,7 +799,7 @@ def test_concurrent_runs_in_two_worktrees_share_valid_stamps_in_the_common_dir(p
         wt_git = pathlib.Path(git(second, "rev-parse", "--absolute-git-dir").strip())
         assert wt_git != pc.tree / ".git"
         assert pc.stamps(wt_git) == [], ("a stamp landed in the worktree's own git dir", outs)
-        assert pc.stamps() == ["bpf-types", "clippy", "hook", "message-check", "tests"], (pc.stamps(), outs)
+        assert pc.stamps() == ["bpf-types", "clippy", "hook", "message-check", "source-gates"], (pc.stamps(), outs)
         for t in (pc.tree, second):
             listing = subprocess.run(
                 ["python3", str(REPO / "scripts/gate-cache.py"), "list"],
@@ -922,106 +922,6 @@ def test_other_ignored_content_in_another_worktree_runs_fully(pc):
         git(pc.tree, "worktree", "remove", "--force", str(second))
 
 
-def test_the_failed_test_record_stays_with_its_worktree(pc):
-    (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "t1", False), ("sipnab::bin1", "t2", True)))
-    pc.run()
-    assert (pc.tree / ".git/sipnab-pre-commit-failed-tests.json").exists()
-    second = add_worktree(pc)
-    try:
-        (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "t1", True), ("sipnab::bin1", "t2", True)))
-        rc, out = run_in(pc, second)
-        assert rc == 0, out
-        assert "Tests that failed last run" not in out and not any(" -E " in c for c in pc.cargo()), out
-    finally:
-        git(pc.tree, "worktree", "remove", "--force", str(second))
-
-
-# ── pre-commit: the tests that failed last run run first ─────────────────────
-
-
-def failing_run(pc):
-    (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "t1", False), ("sipnab::bin1", "t2", True)))
-    rc, out = pc.run()
-    assert rc != 0, out
-    return out
-
-
-def test_a_failed_suite_records_the_tests_it_named(pc):
-    out = failing_run(pc)
-    record = json.loads((pc.tree / ".git/sipnab-pre-commit-failed-tests.json").read_text())
-    assert record["failures"] == [["sipnab::bin1", "t1"]], record
-    assert "The next run replays these first" in out, out
-
-
-def test_the_next_run_replays_the_failures_first_and_stops_at_one(pc):
-    failing_run(pc)
-    (pc.harness / "canned-replay-junit.xml").write_text(junit(("sipnab::bin1", "t1", False)))
-    rc, out = pc.run()
-    assert rc != 0, out
-    assert "Tests that failed last run, first... " in out and "FAIL" in out, out
-    assert "Stopped at the first failure: clippy and the full suite did not run." in out, out
-    assert "t1" in out
-    calls = pc.cargo()
-    nextest = [c for c in calls if c.startswith("nextest run")]
-    assert len(nextest) == 1 and "-E (binary_id(=sipnab::bin1) & test(=t1))" in nextest[0], calls
-    assert "--fail-fast" in nextest[0] and "--no-tests pass" in nextest[0], nextest
-    assert not any(c.startswith("clippy") for c in calls), calls
-
-
-def test_a_replay_that_passes_goes_on_to_clippy_and_the_full_suite(pc):
-    failing_run(pc)
-    (pc.harness / "canned-replay-junit.xml").write_text(junit(("sipnab::bin1", "t1", True)))
-    (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "t1", True), ("sipnab::bin1", "t2", True)))
-    rc, out = pc.run()
-    assert rc == 0, out
-    assert "they pass now; the full suite still runs" in out, out
-    # Clippy passed in the failing run, on these build inputs, so its stamp
-    # stands; the replay still comes before it and before the full suite.
-    replay = out.index("Tests that failed last run, first... OK")
-    assert replay < out.index("Clippy (CI's exact scope)... CACHED") < out.index("  Tests... OK"), out
-    calls = [c for c in pc.cargo() if c.startswith("nextest run")]
-    assert len(calls) == 2 and " -E " in calls[0] and " -E " not in calls[1], calls
-    assert not (pc.tree / ".git/sipnab-pre-commit-failed-tests.json").exists()
-
-
-def test_a_replay_that_passes_cannot_hide_a_new_failure_in_the_full_suite(pc):
-    failing_run(pc)
-    (pc.harness / "canned-replay-junit.xml").write_text(junit(("sipnab::bin1", "t1", True)))
-    (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "t1", True), ("sipnab::bin1", "t2", False)))
-    rc, out = pc.run()
-    assert rc != 0, out
-    record = json.loads((pc.tree / ".git/sipnab-pre-commit-failed-tests.json").read_text())
-    assert record["failures"] == [["sipnab::bin1", "t2"]], record
-
-
-def test_a_replay_of_a_test_the_fix_renamed_drops_it_and_runs_the_suite(pc):
-    # HOOK-REPLAY-OF-REMOVED-TEST, 2026-11-22: the fix renamed the failing
-    # test, and the replay ended "without naming a test (exit 1)".
-    failing_run(pc)
-    (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "t1_renamed", True), ("sipnab::bin1", "t2", True)))
-    rc, out = pc.run()
-    assert rc == 0, out
-    assert "dropped from the replay, nextest no longer lists it: sipnab::bin1 t1" in out, out
-    calls = [c for c in pc.cargo() if c.startswith("nextest run")]
-    assert len(calls) == 1 and " -E " not in calls[0], calls
-    assert not (pc.tree / ".git/sipnab-pre-commit-failed-tests.json").exists()
-
-
-def test_the_sandbox_lists_what_its_canned_report_holds(pc):
-    (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "a", True), ("sipnab::bin2", "b", False)))
-    listing = json.loads(stub_cargo(pc, pc.tree, "nextest", "list", "--message-format", "json"))
-    assert set(listing["rust-binaries"]) == {"sipnab::bin1", "sipnab::bin2"}, listing
-    assert listing["rust-suites"]["sipnab::bin2"]["testcases"]["b"]["filter-match"]["status"] == "matches", listing
-
-
-def test_a_corrupt_failure_record_replays_nothing_and_runs_the_suite(pc):
-    (pc.tree / ".git/sipnab-pre-commit-failed-tests.json").write_text("{nope")
-    rc, out = pc.run()
-    assert rc == 0, out
-    assert not any(" -E " in c for c in pc.cargo()), pc.cargo()
-    assert any(c.startswith("nextest run --profile suite") for c in pc.cargo())
-
-
 # ── pre-push ────────────────────────────────────────────────────────────────
 
 
@@ -1051,7 +951,6 @@ def pre_push_sandbox(tmp_path):
     stubs = {
         "scripts/commit-signature-check.sh": "cat >/dev/null; exit 0\n",
         "scripts/commit-message-check.sh": "cat >/dev/null; exit 0\n",
-        "scripts/cross-arch-target.sh": "echo x86_64-unknown-linux-gnu\n",
         "scripts/check-non-linux.sh": f'echo "nonlinux" >> "{log}"; [ -f "{harness}/nonlinux-rc" ] && exit "$(cat "{harness}/nonlinux-rc")"; exit 0\n',
         "scripts/check-yang.py": "import sys\nprint('YANG: NOT CHECKED -- stub')\nsys.exit(2)\n",
         "scripts/tag-signature-check.sh": f'echo "tagsig $1" >> "{log}"; echo "tag $1: signed (stub)"\n',
@@ -1144,172 +1043,9 @@ def pp_tag_shared(tmp_path_factory):
     return Ran(sb, *push_tag(sb))
 
 
-BUILD_STEPS = ["bpf-clippy", "check-api", "check-tls", "clippy", "clippy-no-default", "cross-arch", "doc",
-               "fuzz-clippy", "lint-api", "lint-tls--api", "non-linux", "wasm"]
-
-
 def push(sb, **extra):
     head = git(sb.tree, "rev-parse", "HEAD").strip()
     return sb.run(stdin=f"refs/heads/main {head} refs/heads/main {'0' * 40}\n", own=True, **extra)
-
-
-def cargo_steps(sb):
-    """What the last push ran of the cached steps, as the stub logged it."""
-    return steps_in(sb.cargo())
-
-
-def steps_in(lines):
-    """The cached steps a push ran, from the lines the stub logged for it."""
-    ran = []
-    for line in lines:
-        where, _, args = line.partition(" ")
-        if args.startswith("clippy --workspace"):
-            ran.append("clippy")
-        elif args.startswith("doc "):
-            ran.append("doc")
-        elif where == "fuzz" and args.startswith("clippy"):
-            ran.append("fuzz-clippy")
-        elif where == "bpf" and args.startswith("clippy"):
-            ran.append("bpf-clippy")
-        elif args.startswith("check --no-default-features --features"):
-            ran.append("check-" + args.split()[3])
-        elif args.startswith("clippy --no-default-features --features"):
-            ran.append("lint-" + args.split()[3].replace(",", "--"))
-        elif args.startswith("clippy --no-default-features"):
-            ran.append("clippy-no-default")
-        elif args.startswith("check --target"):
-            ran.append("wasm")
-        elif args.startswith("clippy --target"):
-            ran.append("cross-arch")
-        elif line in ("nonlinux", "vale", "codespell"):
-            ran.append("non-linux" if line == "nonlinux" else line)
-    return sorted(ran)
-
-
-def test_the_first_push_runs_and_stamps_every_cached_step(pp_shared):
-    first = pp_shared.first
-    assert first.rc == 0, first.out
-    assert steps_in(first.cargo) == sorted(BUILD_STEPS + ["codespell", "vale"]), first.cargo
-    assert first.stamps == sorted(BUILD_STEPS + ["codespell", "vale"]), first.stamps
-
-
-def test_a_second_push_of_the_same_tree_runs_no_cached_step(pp_shared):
-    again = pp_shared.again
-    assert again.rc == 0, again.out
-    assert steps_in(again.cargo) == [], again.cargo
-    assert again.out.count("CACHED (passed on these inputs") == len(BUILD_STEPS) + 2, again.out
-    assert any(line.startswith("crate test --features full --test release_delivery_test") for line in again.cargo), (
-        "the release-delivery test reads tags and is never cached"
-    )
-
-
-def test_a_source_change_reruns_every_cached_step(pp):
-    push(pp)
-    (pp.tree / "src/lib.rs").write_text("pub fn b() {}\n")
-    git(pp.tree, "commit", "-qam", "change")
-    rc, out = push(pp)
-    assert rc == 0, out
-    assert cargo_steps(pp) == sorted(BUILD_STEPS + ["codespell", "vale"]), pp.cargo()
-
-
-def test_a_docs_change_reruns_only_the_prose_linters(pp):
-    push(pp)
-    (pp.tree / "docs/a.md").write_text("# A, revised\n")
-    git(pp.tree, "commit", "-qam", "docs")
-    rc, out = push(pp)
-    assert rc == 0, out
-    assert cargo_steps(pp) == ["codespell", "vale"], pp.cargo()
-
-
-def test_a_push_blocked_at_one_step_keeps_the_stamps_before_it(pp):
-    pp.switch("fail-doc")
-    rc, out = push(pp)
-    assert rc != 0 and "Push blocked: rustdoc" in out, out
-    assert "clippy" in pp.stamps() and "doc" not in pp.stamps(), pp.stamps()
-    pp.unswitch("fail-doc")
-    rc, out = push(pp)
-    assert rc == 0, out
-    ran = cargo_steps(pp)
-    assert "clippy" not in ran and "doc" in ran, ran
-
-
-def test_a_step_that_could_not_run_is_not_stamped(pp):
-    (pp.harness / "nonlinux-rc").write_text("2")
-    rc, out = push(pp)
-    assert rc == 0, out
-    assert "non-linux" not in pp.stamps(), pp.stamps()
-    (pp.harness / "nonlinux-rc").unlink()
-    push(pp)
-    assert "non-linux" in cargo_steps(pp), pp.cargo()
-
-
-def test_a_failing_build_step_is_never_skipped_on_the_same_tree(pp):
-    pp.switch("fail-clippy")
-    rc, out = push(pp)
-    assert rc != 0, out
-    rc, out = push(pp)
-    assert rc != 0 and "Push blocked: clippy" in out, out
-
-
-def test_a_marked_row_and_the_single_rows_are_linted_with_cis_command_and_a_multi_row_is_not(pp_shared):
-    first = pp_shared.first
-    assert first.rc == 0, first.out
-    lints = [c for c in first.cargo if " clippy --no-default-features --features " in c]
-    assert lints == ["crate clippy --no-default-features --features tls,api --tests -- -D warnings",
-                     "crate clippy --no-default-features --features api --tests -- -D warnings"], first.cargo
-    assert "cargo clippy --no-default-features --features tls,api --tests -- -D warnings ... OK" in first.out, first.out
-    assert ("feature rows: the pushed changes could not be read; linting the 1 single-feature row and the "
-            "1 row marked `hook`; the other 1 combination stays in CI") in first.out, first.out
-
-
-def test_a_marked_feature_row_that_fails_its_lint_blocks_the_push(pp):
-    pp.switch("fail-tls,api")
-    rc, out = push(pp)
-    assert rc != 0 and "Push blocked: the feature set tls,api does not pass clippy." in out, out
-    assert "    cargo clippy --no-default-features --features tls,api --tests -- -D warnings" in out, out
-    # The steps before it keep their stamps; the row has none, and runs again.
-    assert "cross-arch" in pp.stamps() and "lint-tls--api" not in pp.stamps(), pp.stamps()
-    rc, out = push(pp)
-    assert rc != 0 and "Push blocked: the feature set tls,api does not pass clippy." in out, out
-    pp.unswitch("fail-tls,api")
-    rc, out = push(pp)
-    assert rc == 0, out
-    assert "lint-tls--api" in cargo_steps(pp) and "cross-arch" not in cargo_steps(pp), pp.cargo()
-    assert "lint-tls--api" in pp.stamps(), pp.stamps()
-
-
-def test_marking_another_feature_row_lints_it_on_the_next_push(pp):
-    push(pp)
-    (pp.tree / ".github/feature-combos.txt").write_text("tls,api hook\napi hook\n")
-    git(pp.tree, "commit", "-qam", "mark api")
-    rc, out = push(pp)
-    assert rc == 0, out
-    assert {"lint-tls--api", "lint-api"} <= set(cargo_steps(pp)), pp.cargo()
-    assert {"lint-tls--api", "lint-api"} <= set(pp.stamps()), pp.stamps()
-
-
-def test_a_feature_matrix_with_no_marked_row_lints_only_the_single_rows(pp):
-    (pp.tree / ".github/feature-combos.txt").write_text("tls,api\napi\n")
-    git(pp.tree, "commit", "-qam", "unmark")
-    rc, out = push(pp)
-    assert rc == 0, out
-    assert [s for s in cargo_steps(pp) if s.startswith("lint-")] == ["lint-api"], pp.cargo()
-
-
-def test_a_crate_without_a_feature_matrix_lints_no_row(pp):
-    git(pp.tree, "rm", "-q", ".github/feature-combos.txt")
-    git(pp.tree, "commit", "-qm", "no matrix")
-    rc, out = push(pp)
-    assert rc == 0, out
-    assert not [s for s in cargo_steps(pp) if s.startswith("lint-")], pp.cargo()
-
-
-def test_a_feature_matrix_the_script_cannot_read_blocks_the_push(pp):
-    (pp.tree / ".github/feature-combos.txt").write_text("tls,api hook hook\n")
-    git(pp.tree, "commit", "-qam", "malformed")
-    rc, out = push(pp)
-    assert rc != 0 and "Push blocked: .github/feature-combos.txt could not be read." in out, out
-    assert "line 1" in out, out
 
 
 def test_the_hook_notices_a_finished_suite_within_about_a_second(pc):
@@ -1324,12 +1060,12 @@ def test_the_hook_notices_a_finished_suite_within_about_a_second(pc):
     seen = {}
     for line in proc.stdout:
         line = ANSI.sub("", line)
-        for mark in ("Clippy (CI's exact scope)... OK", "Tests... OK"):
+        for mark in ("Clippy (CI's exact scope)... OK", "Source gates... OK"):
             if mark in line:
                 seen[mark] = time.monotonic()
     proc.wait(timeout=120)
     assert proc.returncode == 0
-    assert seen["Tests... OK"] - seen["Clippy (CI's exact scope)... OK"] < 4.0, seen
+    assert seen["Source gates... OK"] - seen["Clippy (CI's exact scope)... OK"] < 4.0, seen
 
 
 def test_a_changed_ignored_input_is_a_full_run(pc):
@@ -1359,12 +1095,6 @@ def test_a_pre_commit_run_takes_one_snapshot_for_its_keys_and_one_for_its_stamps
     assert pc_shared.first.snapshots == 2
 
 
-def test_a_push_takes_one_snapshot_for_its_keys_and_one_for_its_stamps(pp_shared):
-    assert pp_shared.first.rc == 0, pp_shared.first.out
-    assert pp_shared.first.snapshots == 2
-
-
-
 # ── pre-push: a push of tags only, of a commit GitHub already proved ─────────
 
 
@@ -1380,7 +1110,6 @@ def test_a_tag_only_push_of_a_proven_commit_skips_the_tree_gates(pp_tag_shared):
     rc, out = pp_tag_shared.rc, pp_tag_shared.out
     assert rc == 0, out
     assert "tag-only push:" in out and "is on origin/main and passed all 2 required checks" in out, out
-    assert steps_in(pp_tag_shared.cargo) == [], pp_tag_shared.cargo
     assert "scripts/check-rustfmt.sh ..." not in out
 
 
@@ -1416,31 +1145,31 @@ def test_a_tag_only_push_without_github_runs_every_gate(pp):
     pp.switch("gh-down")
     rc, out = push_tag(pp)
     assert "the full gates run" in out, out
-    assert "clippy" in cargo_steps(pp), pp.cargo()
+    assert "scripts/check-rustfmt.sh ..." in out, out
 
 
 def test_a_tag_on_a_commit_not_on_main_runs_every_gate(pp):
     (pp.harness / "gh-compare").write_text("diverged\n")
     rc, out = push_tag(pp)
-    assert "is not on origin/main" in out and "clippy" in cargo_steps(pp), out
+    assert "is not on origin/main" in out and "scripts/check-rustfmt.sh ..." in out, out
 
 
 def test_a_tag_whose_ci_failed_runs_every_gate(pp):
     (pp.harness / "gh-ci").write_text("failure\n")
     rc, out = push_tag(pp)
-    assert "CI success: failure" in out and "clippy" in cargo_steps(pp), out
+    assert "CI success: failure" in out and "scripts/check-rustfmt.sh ..." in out, out
 
 
 def test_a_tag_pushed_with_a_branch_runs_every_gate(pp):
     head = git(pp.tree, "rev-parse", "HEAD").strip()
     rc, out = push_tag(pp, also=f"refs/heads/main {head} refs/heads/main {'0' * 40}\n")
     assert rc == 0, out
-    assert "the push also updates refs/heads/main" in out and "clippy" in cargo_steps(pp), out
+    assert "the push also updates refs/heads/main" in out and "scripts/check-rustfmt.sh ..." in out, out
 
 
 def test_no_cache_makes_a_tag_only_push_run_every_gate(pp):
     rc, out = push_tag(pp, SIPNAB_GATE_NO_CACHE="1")
-    assert "clippy" in cargo_steps(pp), out
+    assert "scripts/check-rustfmt.sh ..." in out, out
 
 
 def test_a_branch_push_never_asks_github_for_a_proof(pp_shared):

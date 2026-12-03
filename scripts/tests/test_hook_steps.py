@@ -28,7 +28,7 @@ CLIPPY = "Clippy (CI's exact scope)"
 HEADING = re.compile(r"^  (\S.*?)\.\.\. ", re.M)
 # A one-line notice in the shape of a heading, for two steps the sandbox does
 # not have (scripts/prose-gates.sh is not copied into it): not a timed step.
-NOTICES = {"Vale/Codespell"}
+NOTICES = {"Codespell"}
 
 
 def printed(out: str) -> list:
@@ -123,7 +123,7 @@ def test_success_a_second_run_appends_under_a_name_of_its_own(pc):  # noqa: F811
 
 def test_success_the_hook_prints_each_step_name_as_before(pc):  # noqa: F811
     _, out, _ = ran(pc)
-    for name in ("Formatting", CLIPPY, "Tests", "Script tests", "Developer-docs coupling"):
+    for name in ("Formatting", CLIPPY, "Source gates", "Developer-docs coupling"):
         assert f"  {name}... " in out, out
 
 
@@ -139,14 +139,14 @@ def test_failure_the_steps_before_a_failed_one_ended_0(pc):  # noqa: F811
     (pc.harness / "canned-junit.xml").write_text(junit(("sipnab::bin1", "t1", False), ("sipnab::bin1", "t2", True)))
     rc, out, rows = ran(pc)
     assert rc == 1, out
-    assert [r[1] for r in rows] == ["Formatting", CLIPPY, "Tests", "total"], rows
+    assert [r[1] for r in rows] == ["Formatting", CLIPPY, "Source gates", "total"], rows
     assert [r[3] for r in rows] == ["0", "0", "1", "1"], rows
 
 
 def test_failure_no_step_after_the_failed_one_is_in_the_log(pc):  # noqa: F811
     pc.switch("fail-clippy")
     _, _, rows = ran(pc)
-    assert "Tests" not in [r[1] for r in rows], rows
+    assert "Source gates" not in [r[1] for r in rows], rows
 
 
 def test_failure_a_log_that_cannot_be_written_does_not_fail_the_hook(pc):  # noqa: F811
@@ -265,10 +265,10 @@ def test_success_the_note_carries_the_name_of_its_run(pc):  # noqa: F811
     assert [n[0] for n in notes_of(pc)] == [rows[0][0]], lines_of(pc)
 
 
-def test_success_the_note_is_written_inside_the_tests_step(pc):  # noqa: F811
+def test_success_the_note_is_written_inside_the_source_gates_step(pc):  # noqa: F811
     ran(pc)
     names = [fields[1] for fields in lines_of(pc)]
-    assert names.index("nextest") + 1 == names.index("Tests"), names
+    assert names.index("nextest") + 1 == names.index("Source gates"), names
 
 
 def test_success_the_default_sandbox_summary_counts_its_tests(pc):  # noqa: F811

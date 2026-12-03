@@ -1,5 +1,5 @@
 # The test binaries scripts/pin-gates.py runs: the gates that count tracked
-# files. One name a line; `!name reason` leaves a pin gate to the hook.
+# files. One name a line; `!name reason` leaves a pin gate to CI's suite.
 # scripts/pin-gates.py and scripts/tests/test_pin_gates.py refuse this list
 # when a test under tests/ that counts tracked files is on neither side.
 docs_drift_test

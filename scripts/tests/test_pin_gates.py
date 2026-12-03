@@ -211,19 +211,16 @@ def test_the_command_is_the_suite_command_for_the_listed_binaries(jobs):
     assert "-E" not in command and "--tests" not in command, "a filterset alone builds every test target"
 
 
-def test_the_cargo_arguments_are_the_hooks():
-    """One feature set: the binaries the hook built are the ones this runs, with no rebuild."""
+def test_the_hook_runs_the_source_gates_through_this_script():
+    """The pre-commit hook's step 2 is this script, so its feature set and
+    environment are the hook's by construction (since 2026-12-02)."""
     hook = (REPO / ".githooks" / "pre-commit").read_text(encoding="utf-8")
-    line = re.search(r"python3 scripts/parallel-tests\.py [^\n]*\\\n\s*-- ([^>\n]+?) >", hook)
-    assert line, "the pre-commit hook no longer runs scripts/parallel-tests.py in the form read here"
-    assert line.group(1).split() == pg.CARGO_ARGS
+    assert re.search(r"^\s*python3 scripts/pin-gates\.py --source-gates --allow-untracked ", hook, re.M), hook
+    assert pg.CARGO_ARGS == ["--features", "full", "--color", "never"]
 
 
-def test_the_environment_is_the_hooks():
-    hook = (REPO / ".githooks" / "pre-commit").read_text(encoding="utf-8")
-    removed = re.search(r"env ((?:-u [A-Z_]+ )+)python3 scripts/parallel-tests\.py", hook)
-    assert removed, "the pre-commit hook no longer removes variables in the form read here"
-    assert sorted(re.findall(r"-u ([A-Z_]+)", removed.group(1))) == sorted(pg.REMOVED_ENV)
+def test_the_environment_leaves_out_the_corpus():
+    assert sorted(pg.REMOVED_ENV) == ["SIPNAB_CORPUS", "SIPNAB_VCON_DATASETS"]
     env = pg.suite_env({"PATH": "/bin", "SIPNAB_CORPUS": "/c", "SIPNAB_VCON_DATASETS": "", "HOME": "/h"})
     assert env == {"PATH": "/bin", "HOME": "/h"}
     assert pg.suite_env({}) == {}
@@ -384,8 +381,8 @@ def test_source_gates_names_every_source_gate_and_only_those():
         ("", {}, []),
         ("!slow_test runs the hook harness, 110 s\n", {"slow_test": "runs the hook harness, 110 s"}, []),
         ("# why\n!slow_test runs a shell, 50 s\n", {"slow_test": "runs a shell, 50 s"}, []),
-        # failure: every line names a binary the pre-check leaves to the hook
-        ("slow_test\n", {}, ["line 1", "leaves to the hook"]),
+        # failure: every line names a binary --source-gates leaves to CI
+        ("slow_test\n", {}, ["line 1", "leaves to CI"]),
         ("!slow_test\n", {}, ["no reason"]),
         ("!Slow\n", {}, ["not a test binary name"]),
     ],

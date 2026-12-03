@@ -64,7 +64,6 @@
 0.116	tests/test_pages_live_workflow.py
 0.107	tests/test_parallel_tests_macos_weight.py
 0.450	tests/test_parallel_tests_nextest.py
-0.045	tests/test_parallel_tests_rerun.py
 1.115	tests/test_parallel_tests_shards.py
 0.055	tests/test_parallel_tests_skip_ledger.py
 2.789	tests/test_pick_tag_proof.py
@@ -90,7 +89,6 @@
 2.126	tests/test_runner_listeners.py
 0.652	tests/test_script_imports.py
 43.963	tests/test_script_test_shards.py
-29.669	tests/test_script_tests_rule.py
 0.042	tests/test_site_doc_images.py
 0.044	tests/test_site_leads.py
 0.141	tests/test_smoke_expect.py
