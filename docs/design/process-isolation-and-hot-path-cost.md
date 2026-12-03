@@ -65,7 +65,7 @@ process-level isolation" — until R3 below made it true
 
 The REST API became a tokio task on a shared thread reading the same
 `Arc<RwLock<..>>` stores as the capture loop
-([`src/app/servers.rs:697-708`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L697-L708)<!-- "let api_door = if selection.api" -->).
+([`src/app/servers.rs:704-715`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L704-L715)<!-- "let api_door = if selection.api" -->).
 
 **This is the honest finding for "is there a documented rationale?"** — there is
 not. The design demanded processes, the implementation substituted threads, and

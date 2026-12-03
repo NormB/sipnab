@@ -687,14 +687,11 @@ This project enforces consistent style through tooling and convention:
   - The library surface returns typed `thiserror` errors (`Error`,
     `ParseError`, `CaptureError` in `src/error.rs`).
   - `anyhow` is for binary/`app/` orchestration only.
-  - `clippy::unwrap_used` bans `.unwrap()`/`.expect()` on library production
-    paths. They are acceptable only on compile-time-known values (regex
-    literals) or in tests.
-  - `scripts/check-unwrap.py` bans `panic!`, `unreachable!`, `todo!` and
-    `unimplemented!` there too.
-  - A site that no input can reach keeps the macro only with a
-    `// gate: <macro> because <reason>` comment directly above it.
-  - The scanner reports a marker that names no reason.
+  - Every crate root turns on `clippy::unwrap_used`, `expect_used`, `panic`,
+    `unreachable`, `todo` and `unimplemented`, and `-D warnings` makes each an
+    error on production paths. Tests are exempt through `clippy.toml`.
+  - A site that no input can reach keeps the call only under
+    `#[expect(clippy::<lint>, reason = "<why no input reaches it>")]`.
 - **Rustdoc on public types.** Every `pub fn`, `pub struct`, and `pub enum` must have a `///` doc comment.
 - **No `unsafe` without justification.** Where code needs `unsafe`, add a `// SAFETY:` comment explaining the invariant.
 

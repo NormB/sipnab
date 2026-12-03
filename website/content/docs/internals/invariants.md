@@ -285,10 +285,11 @@ They do not decide what a packet means.
 
 A duplicate agrees with the original right up to the moment the original moves.
 
-- [`rtcp_one_rule_test`](https://github.com/NormB/sipnab/blob/main/tests/rtcp_one_rule_test.rs) fails on a second
-  site computing that arithmetic.
-- `the_muxed_verdict_is_the_public_classifiers_verdict` fails if the two ever
-  answer differently.
+- `the_muxed_verdict_is_the_rtcp_modules_verdict_for_any_datagram`, a property
+  test in [`src/pipeline.rs`](https://github.com/NormB/sipnab/blob/main/src/pipeline.rs), fails if the two answer
+  differently for any datagram on a muxed port.
+- `the_muxed_verdict_is_the_public_classifiers_verdict` holds the same rule on
+  named fixtures.
 
 ## Every attacker-keyed map has a bound and a stated eviction policy
 
