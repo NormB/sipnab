@@ -2365,13 +2365,13 @@ and refuses the second form on a host with no CA bundle to add to. In the
 config file the keys are `ca` and `extra_ca` in `[vcon_forward]` and
 `[vcon_fetch]`. A flag of either form replaces both keys of its section.
 
-### Post-quantum key exchange to the store
+### Key exchange with the store
 
 Over `https://`, the forwarder and the fetcher offer the hybrid
 post-quantum group X25519MLKEM768 first, as every sipnab TLS client does
 (see [SECURITY.md](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange)).
 
-- **To NormB's vcon-server:** its listener has the same groups in the same
+- **To [vcon-server](https://github.com/NormB/vcon-server):** its listener has the same groups in the same
   order (vcon-server's SECURITY.md, "Post-quantum key exchange"). So the
   link agrees on X25519MLKEM768 every time over TLS 1.3. A classical group
   there means one side is an older build.
