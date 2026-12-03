@@ -9,7 +9,14 @@
 
 // Same production-path panic policy as the library (tests exempt via
 // clippy.toml).
-#![warn(clippy::unwrap_used, clippy::expect_used)]
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
 
 // Faster general-purpose allocator: sipnab's offline ingestion does one heap
 // allocation per captured packet, so the allocator is on the hot path.
@@ -397,6 +404,10 @@ fn run_validation_steps(cli: &Cli) -> Result<sipnab::config::LoadedConfig, boots
 /// Steps 5b to 6b of [`main`]: the crash policy, then the commands that need
 /// the loaded config and exit (`--panic-selftest`, `--dump-config`,
 /// `--journal-show`/`--revert-actions`, `--uprobe-list`).
+#[expect(
+    clippy::panic,
+    reason = "--panic-selftest exists to exercise the crash hook this installs; the panic is the feature"
+)]
 fn run_config_steps(cli: &Cli, loaded: &sipnab::config::LoadedConfig) {
     // 5b. Crash policy: from here on, a panic restores the terminal,
     //     writes a crash report per [crash], and exits or dumps core.
@@ -404,8 +415,6 @@ fn run_config_steps(cli: &Cli, loaded: &sipnab::config::LoadedConfig) {
         &loaded.config.crash,
     ));
     if cli.config_args.panic_selftest {
-        // gate: panic because --panic-selftest exists to exercise the crash
-        // hook installed just above; the panic is the feature.
         panic!("panic-selftest: intentional panic to verify crash handling");
     }
 
@@ -544,8 +553,10 @@ fn launch_and_dispatch(
             },
             plan.policy,
         )),
-        // gate: unreachable because step 8 in `main` returns for CoresFile
-        // before this function is called, so this match never sees it.
+        #[expect(
+            clippy::unreachable,
+            reason = "step 8 in main returns for CoresFile before this function is called"
+        )]
         RunMode::CoresFile => unreachable!("handled before launch"),
     }
 }

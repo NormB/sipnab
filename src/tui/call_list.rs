@@ -1149,9 +1149,10 @@ pub fn render_call_list(
                     10 => Cell::from(Span::raw(format_duration_ms(
                         dialog.duration().num_milliseconds(),
                     ))),
-                    // gate: unreachable because `i` is drawn from
-                    // `0..COLUMN_LABELS.len()` and each of those eleven indices
-                    // has an arm above; the snapshot suite renders them all.
+                    #[expect(
+                        clippy::unreachable,
+                        reason = "i is drawn from 0..COLUMN_LABELS.len() and each of those indices has an arm above"
+                    )]
                     _ => unreachable!("column index {i} out of range"),
                 })
                 .collect();

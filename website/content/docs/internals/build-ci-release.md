@@ -869,11 +869,6 @@ starting at 0, in order:
     622 seconds) and Vale (60 to 69 seconds) left the hook the same day.
 - the `sipnab-bpf-types` crate's own tests and doctests (gate 2b)
   - Gate 2 tests the sipnab package only.
-- no `unwrap()`, `expect()` or abort macro (`panic!`,
-  `unreachable!`, `todo!`, `unimplemented!`) in production code, as
-  [`scripts/check-unwrap.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-unwrap.py) reads it
-  - A `// gate: <macro> because <reason>` line above an abort macro excuses that one site.
-  - The four macro names are the only ones that marker takes.
 - a generated file staged with the inputs it derives from
 - every feature declaring what its own modules import
 - the privilege-drop path still dropping privileges

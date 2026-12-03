@@ -22,14 +22,12 @@
 #![cfg(feature = "full")]
 
 use clap::CommandFactory as _;
-use std::path::PathBuf;
 
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Wording that says a capability does not exist yet.
 ///

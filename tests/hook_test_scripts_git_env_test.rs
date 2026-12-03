@@ -31,9 +31,9 @@ type TestError = Box<dyn std::error::Error>;
 #[path = "support/executable.rs"]
 mod executable;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// A `git` for the scratch repository itself, with every `GIT_*` variable
 /// this process inherited removed: this test may itself be running under a

@@ -1168,34 +1168,4 @@ fn a_config_without_a_rule_does_not_authorize_persistence() -> Result<(), TestEr
     Ok(())
 }
 
-// ── A deprecated flag says so ────────────────────────────────────────────
-
-/// `--mcp-sampling-budget` is still accepted, and the run says at startup
-/// that it has no effect.
-///
-/// sipnab never sends an MCP sampling request: SEP-2577 deprecated sampling,
-/// and the narration loop the flag once budgeted was never armed. The flag's
-/// help and the CLI reference promised that sipnab would ask the client's
-/// model to narrate alerts, and the run said nothing to the contrary.
-#[test]
-fn the_sampling_budget_flag_warns_at_startup() -> Result<(), TestError> {
-    let home = tempfile::tempdir()?;
-    let mut run = Spawned::start(
-        &["--mcp", "-N", "-I", CAPTURE, "--mcp-sampling-budget", "5"],
-        home.path(),
-        Stdio::null(),
-        Stdio::null(),
-    )?;
-    let warning = run
-        .after("--mcp-sampling-budget", Duration::from_secs(30))
-        .ok_or_else(|| format!("no warning naming the flag:\n{}", run.seen.join("\n")))?;
-    assert!(
-        warning.contains("no effect"),
-        "the warning says the flag does nothing: {warning}"
-    );
-    let (code, log) = run.terminate();
-    assert_eq!(code, Some(0), "the flag is still accepted:\n{log}");
-    Ok(())
-}
-
 include!("support/child_lifetime.rs");

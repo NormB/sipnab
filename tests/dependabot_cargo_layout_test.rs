@@ -27,16 +27,15 @@
 #[path = "../src/test_scratch.rs"]
 mod test_scratch;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a repository file, naming the path on failure.
 fn read(rel: &str) -> Result<String, TestError> {

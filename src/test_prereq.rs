@@ -478,7 +478,7 @@ pub fn required<T>(prereq: &str, probe: Result<T, String>) -> Result<T, PrereqEr
 pub fn decide<T>(prereq: &str, need: Need, probe: Result<T, String>) -> Option<T> {
     match check(prereq, need, probe) {
         Ok(found) => found,
-        Err(e) => panic!("{e}"), // gate: panic because a bool or Option caller has no error to return, and failing loudly is this helper's contract
+        Err(e) => panic!("{e}"),
     }
 }
 

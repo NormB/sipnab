@@ -38,9 +38,9 @@ use std::process::Command;
 /// I/O, parse and JSON errors alike.
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Logs the pre-commit and pre-push hooks write on purpose.
 ///
@@ -561,7 +561,7 @@ fn no_worktree_is_abandoned_with_nothing_worth_keeping() -> Result<(), TestError
 
     let mut abandoned = Vec::new();
     let cwds = process_cwds();
-    for path in reportable_worktrees(&listing, &repo()) {
+    for path in reportable_worktrees(&listing, repo()) {
         let path = path.as_str();
         let dirty_lines = worktree_git(path)
             .args(["status", "--porcelain"])

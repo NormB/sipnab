@@ -20,7 +20,7 @@
 //! error. See docs guidance on copy-safe code blocks.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The error a test returns: any error, boxed, so `?` works on I/O,
 /// parse and JSON errors alike.
@@ -31,9 +31,7 @@ mod markdown;
 
 use markdown::tracked;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+use markdown::repo;
 
 fn tracked() -> Result<BTreeSet<String>, TestError> {
     Ok(tracked::ls_files(repo(), &[])?.into_iter().collect())

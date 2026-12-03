@@ -32,9 +32,9 @@ const HOMEPAGE: &str = include_str!("../website/templates/index.html");
 const INSTALLER: &str = include_str!("../website/static/install.sh");
 const INSTALL_DOC: &str = include_str!("../docs/install.md");
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The text of the home page section with this `id`, from its opening tag to
 /// the next `<section`.

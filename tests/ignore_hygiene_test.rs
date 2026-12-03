@@ -174,9 +174,9 @@ fn violation(
     }
 }
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file under `dir`, recursively, as repo-relative paths.
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -328,7 +328,7 @@ fn every_ignore_in_the_tree_has_a_reason_and_a_runner() -> Result<(), TestError>
     for path in &files {
         let src = std::fs::read_to_string(path)?;
         let rel = path
-            .strip_prefix(&root)?
+            .strip_prefix(root)?
             .to_string_lossy()
             .replace('\\', "/");
         for ig in ignores_in(&src) {

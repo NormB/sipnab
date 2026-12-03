@@ -47,17 +47,15 @@
 #![cfg(feature = "full")]
 
 use std::io::Write as _;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// The error a test returns: any error, boxed, so `?` works on I/O,
 /// parse and JSON errors alike.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Run one script's `--classify` half, returning `(exit code, output)`.
 fn classify(script: &str, args: &[&str], stdin: Option<&str>) -> Result<(i32, String), TestError> {

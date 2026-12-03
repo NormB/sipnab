@@ -22,7 +22,6 @@
 0.172	tests/test_check_rustfmt_list.py
 0.108	tests/test_check_suite_fetch.py
 0.076	tests/test_check_test_claim.py
-1.047	tests/test_check_unwrap.py
 0.071	tests/test_check_yang.py
 0.062	tests/test_ci_cancel_on_close.py
 0.666	tests/test_client_examples.py

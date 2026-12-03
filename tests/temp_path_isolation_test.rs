@@ -122,9 +122,9 @@ fn refused(site: Site) -> bool {
 /// The calls that name a directory other processes share.
 const SHARED_ROOTS: [&str; 2] = ["temp_dir()", "env!(\"CARGO_TARGET_TMPDIR\")"];
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn rs_files() -> Vec<PathBuf> {
     let mut out = Vec::new();

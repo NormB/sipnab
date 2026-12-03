@@ -42,7 +42,6 @@
 #![cfg(feature = "full")]
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use regex::Regex;
 
@@ -93,10 +92,9 @@ const EMPTINESS_GUARD: &str =
 /// How many lines either side of a loop the guard may sit on.
 const GUARD_WINDOW: usize = 10;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `tests/*.rs` except this one, as `(file name, text)`.
 fn test_sources() -> Result<Vec<(String, String)>, TestError> {

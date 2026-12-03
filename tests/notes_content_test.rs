@@ -17,7 +17,7 @@
 //! The commands a note shows are run by `doc_commands_run_test`, which walks
 //! the notes as it walks the guides.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[path = "support/markdown.rs"]
 mod markdown;
@@ -25,10 +25,7 @@ mod markdown;
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-/// Repository root.
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+use markdown::repo;
 
 /// Every note file, excluding the section index.
 fn notes() -> Result<Vec<PathBuf>, TestError> {

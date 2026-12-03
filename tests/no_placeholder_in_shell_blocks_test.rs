@@ -33,13 +33,13 @@
 
 #![cfg(feature = "full")]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Fence languages the reader runs in a shell.
 const SHELL_FENCES: &[&str] = &["bash", "sh", "shell", "console"];

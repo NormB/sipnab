@@ -30,7 +30,6 @@
 //! require both to be above pip's defaults and the same at every site.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 type TestError = Box<dyn std::error::Error>;
 
@@ -41,9 +40,9 @@ const PIP_DEFAULT_RETRIES: u32 = 5;
 /// `default=15`).
 const PIP_DEFAULT_TIMEOUT_SECS: f64 = 15.0;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// One `pip install` command and the values pip will use for it.
 #[derive(Debug)]

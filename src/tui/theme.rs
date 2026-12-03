@@ -368,9 +368,10 @@ impl Keymap {
             "clear_calls" => self.clear_calls = code,
             "column_selector" => self.column_selector = code,
             "filter_detail" => self.filter_detail = code,
-            // gate: unreachable because every caller iterates `Self::fields`,
-            // and `set_field_accepts_every_name_fields_produces` holds the
-            // two lists together.
+            #[expect(
+                clippy::unreachable,
+                reason = "every caller iterates Self::fields, and a test holds the two lists together"
+            )]
             _ => unreachable!("unknown keymap field {name}"),
         }
     }

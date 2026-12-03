@@ -65,7 +65,6 @@ pub use crate::mcp_profile as profile;
 pub mod progress;
 pub mod prompts;
 pub mod reference;
-pub mod sampling;
 pub mod schema;
 pub(crate) mod search;
 pub mod server;

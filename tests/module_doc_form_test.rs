@@ -42,9 +42,9 @@
 
 use std::path::{Path, PathBuf};
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The trees rustdoc renders, or would render. `tests/` is deliberately out:
 /// integration tests are never documented, so a doc form there cannot produce
@@ -202,7 +202,7 @@ fn declarations() -> Vec<Decl> {
                 .any(|l| l.trim().starts_with("//!"));
 
             let rel = |p: &Path| {
-                p.strip_prefix(&root)
+                p.strip_prefix(root)
                     .unwrap_or(p)
                     .to_string_lossy()
                     .into_owned()

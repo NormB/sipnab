@@ -41,10 +41,9 @@ use std::path::PathBuf;
 
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file under `dir`, sorted.
 fn rs_files(dir: &str) -> Vec<PathBuf> {

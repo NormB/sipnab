@@ -44,9 +44,7 @@ mod markdown;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+use markdown::repo;
 
 /// Every `examples/*.rs` program, by name, sorted.
 fn example_names() -> Result<Vec<String>, TestError> {

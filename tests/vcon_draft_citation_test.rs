@@ -25,8 +25,6 @@
 #[path = "support/tracked.rs"]
 mod tracked;
 
-use std::path::Path;
-
 type TestError = Box<dyn std::error::Error>;
 
 /// The URL prefix of a revision of the core draft on the IETF Datatracker.
@@ -192,9 +190,9 @@ const EARLIER_REVISION_ALLOWED: &[(&str, &[&str])] = &[
     ("website/static/llms-full.txt", &["02"]),
 ];
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every tracked file, as text; files that are not UTF-8 are skipped.
 fn tracked_texts() -> Result<Vec<(String, String)>, TestError> {

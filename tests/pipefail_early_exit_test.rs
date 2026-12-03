@@ -25,7 +25,6 @@
 //! `tests/split_debuginfo_test.rs` and `tests/private_identity_test.rs` hold
 //! their own scripts to the same matcher.
 
-use std::path::Path;
 use std::process::Command;
 
 #[path = "support/tracked.rs"]
@@ -40,9 +39,9 @@ use pipefail_scan::{
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The 1-based lines a pipefail shell flags in `text`.
 fn flagged(text: &str) -> Vec<usize> {
@@ -724,10 +723,6 @@ const REVIEWED_PIPEFAIL_MENTIONS: &[(&str, &str)] = &[
     (
         "tests/split_debuginfo_test.rs",
         "doc comments describing the race; it runs split-debuginfo.sh, which the gate scans",
-    ),
-    (
-        "tests/dev_docs_drift_test.rs",
-        "a link-count ratchet comment that names this gate's two files",
     ),
     (
         "tests/tag_signature_gate_test.rs",

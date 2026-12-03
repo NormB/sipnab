@@ -21,13 +21,13 @@
 #[path = "support/tracked.rs"]
 mod tracked;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn read(rel: &str) -> Result<String, TestError> {
     let p = repo().join(rel);

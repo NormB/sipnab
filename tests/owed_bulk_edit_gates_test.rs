@@ -26,7 +26,7 @@
 //! by an audit of my own diff. These gates make the invariants explicit so the
 //! next bulk edit is checked rather than trusted.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 #[path = "../src/test_prereq.rs"]
@@ -34,9 +34,9 @@ mod test_prereq;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 // ── 1. The changelog's function-call forms ──────────────────────────────────
 

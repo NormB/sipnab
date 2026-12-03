@@ -601,19 +601,12 @@ else
     exit 1
 fi
 
-# ── 3. No unwrap()/expect()/panic!/unreachable! in production code ─
-step "No unwrap/expect/panic in production"
-# The script's EXIT STATUS is the signal; it prints offenders to stderr.
-if ! UNWRAP_OUT=$(python3 scripts/check-unwrap.py 2>&1); then
-    echo -e "${RED}FAIL${NC}"
-    echo "$UNWRAP_OUT"
-    echo "Found unwrap()/expect()/panic!/unreachable!/todo!/unimplemented! in"
-    echo "production code. Return an error instead, or -- for a site that"
-    echo "genuinely cannot be reached -- say why on the line above it:"
-    echo "  // gate: <macro> because <reason>"
-    exit 1
-fi
-echo -e "${GREEN}OK${NC}"
+# ── 3. (removed) No unwrap/expect/panic in production ─────────────
+# A Python scanner (check-unwrap) read the source text for the six abort spellings.
+# Every crate root now turns on clippy's unwrap_used, expect_used, panic,
+# unreachable, todo and unimplemented lints, step 1 denies them, and
+# tests/production_abort_lints_test.rs checks every root names all six. A site
+# that cannot be reached carries #[expect(clippy::<lint>, reason = "...")].
 
 # ── 3z. A generated file is staged with the inputs it derives from ─
 # Runs FIRST of the source-reading gates, because it is the only one that can

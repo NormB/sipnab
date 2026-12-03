@@ -28,9 +28,9 @@ use std::process::Command;
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn script() -> PathBuf {
     repo().join("scripts/check-generated-inputs-staged.py")
@@ -206,7 +206,7 @@ impl Scratch {
 /// 1. The real repository satisfies the rule.
 #[test]
 fn this_repository_stages_generated_files_with_their_inputs() -> Result<(), TestError> {
-    let (code, text) = run_in(&repo())?;
+    let (code, text) = run_in(repo())?;
     assert!(
         code == 0 || code == 1,
         "the checker did not run cleanly (exit {code}):\n{text}"

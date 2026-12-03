@@ -1952,7 +1952,7 @@ it to hand a call to someone who reads the capture in Wireshark.
   "schema_version": 1,
   "call_id": "1-1966@10.0.2.20",
   "display_filter": "sip.Call-ID == \"1-1966@10.0.2.20\" || rtp.ssrc == 0x343da99b",
-  "tshark": "tshark -r 'tests/pcap-samples/sip-rtp-g711.pcap' -Y 'sip.Call-ID == \"1-1966@10.0.2.20\" || rtp.ssrc == 0x343da99b'",
+  "tshark": "tshark -r tests/pcap-samples/sip-rtp-g711.pcap -Y 'sip.Call-ID == \"1-1966@10.0.2.20\" || rtp.ssrc == 0x343da99b'",
   "streams_included": 1,
   "notes": [
     "rtp.ssrc matches only once Wireshark is decoding those packets as RTP. Enable 'Try to decode RTP outside of conversations', or use Decode As on the media ports, if the SSRC terms select nothing."

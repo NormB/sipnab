@@ -16,6 +16,8 @@
 //! them (`dl_iterate_phdr`, the dyld image list, the unwinder) is thin and is
 //! exercised by the `--panic-selftest` integration test.
 
+use crate::text::hex;
+
 /// One image (the executable or a shared library) mapped into this process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
@@ -169,17 +171,6 @@ pub fn locate(addr: usize, images: &[Image]) -> Option<(usize, usize)> {
             .any(|&(start, end)| (start..end).contains(&addr))
             .then(|| (i, addr.wrapping_sub(img.base)))
     })
-}
-
-/// Lowercase hex of `bytes`.
-pub fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut s, b| {
-            let _ = write!(s, "{b:02x}");
-            s
-        })
 }
 
 /// The file name part of an image path, for the `image+0x…` frame labels.
@@ -599,13 +590,6 @@ mod tests {
         assert_eq!(locate(0x7f00_0002_0010, &imgs), Some((1, 0x2_0010)));
         assert_eq!(locate(0x5555_0010_0000, &imgs), None);
         assert_eq!(locate(0x10, &imgs), None);
-        Ok(())
-    }
-
-    /// Hex is lowercase and zero-padded per byte.
-    #[test]
-    fn hex_is_lowercase_and_padded() -> Result<(), TestError> {
-        assert_eq!(hex(&[0x0a, 0xff, 0x00]), "0aff00");
         Ok(())
     }
 

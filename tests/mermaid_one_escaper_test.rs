@@ -19,12 +19,14 @@
 //! to live in an ungated module, and this gate is what keeps a third copy from
 //! appearing the next time someone needs one.
 //!
-//! # Why a source gate rather than a behavioral test
+//! # Where the behavior is tested
 //!
 //! `wasm::Analyzer::export_mermaid` builds on `wasm_bindgen` types and only
-//! compiles for wasm32, so the native test suite cannot call it. The
-//! behavioral assertions live on the shared escaper, which both call. This
-//! test proves they actually call it.
+//! compiles for wasm32, so the native test suite cannot call it. It delegates
+//! to `mermaid::messages_diagram`, and the property tests in `src/mermaid.rs`
+//! (`injection_properties`) hold every label, note and endpoint name that
+//! reaches `sequence_diagram_rows` to entities. The gates left here read the
+//! two generator files for a hand-rolled diagram header.
 #![cfg(feature = "native")]
 
 use std::path::Path;
@@ -138,51 +140,6 @@ fn no_mermaid_generator_interpolates_an_unescaped_reason_phrase() -> Result<(), 
     Ok(())
 }
 
-/// Exactly one escaper exists.
-///
-/// A second definition is how the first divergence happened. The shared one
-/// lives in an ungated module so both `native` and `wasm32` builds can reach
-/// it; a `fn escape_mermaid_label` defined anywhere else is a fork.
-#[test]
-fn the_mermaid_escaper_has_exactly_one_definition() -> Result<(), TestError> {
-    let mut definitions: Vec<String> = Vec::new();
-    let mut stack = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
-    while let Some(dir) = stack.pop() {
-        for entry in std::fs::read_dir(&dir).map_err(|e| format!("src/ is readable: {e}"))? {
-            let path = entry?.path();
-            if path.is_dir() {
-                stack.push(path);
-                continue;
-            }
-            if path.extension().is_none_or(|e| e != "rs") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&path)
-                .map_err(|e| format!("{} readable: {e}", path.display()))?;
-            for line in text.lines() {
-                let t = line.trim_start();
-                // Exact, not a prefix. The first version of this check used
-                // `starts_with("fn escape_label")`, which matched
-                // `escape_label_value` in the Prometheus exporter -- an
-                // unrelated function -- so the assertion passed while the
-                // Mermaid escaper it was written for did not yet exist.
-                if t.starts_with("fn escape_mermaid_label(")
-                    || t.starts_with("pub fn escape_mermaid_label(")
-                    || t.starts_with("pub(crate) fn escape_mermaid_label(")
-                {
-                    definitions.push(path.display().to_string());
-                }
-            }
-        }
-    }
-    assert_eq!(
-        definitions.len(),
-        1,
-        "the Mermaid escaper must have exactly one definition, found: {definitions:?}"
-    );
-    Ok(())
-}
-
 /// No generator builds Mermaid source itself; every one delegates.
 ///
 /// RTF3. `src/mermaid.rs` owns the cap, the positional ids and the truncation
@@ -223,24 +180,6 @@ fn no_generator_emits_the_diagram_header_itself() -> Result<(), TestError> {
          positional ids do not reach them:\n{}",
         offenders.join("\n")
     );
-    Ok(())
-}
-
-/// Every generator names the shared entry point.
-///
-/// The other half: a file that emitted no header AND called nothing would pass
-/// the gate above while producing no diagram at all, and a file that stopped
-/// exporting entirely would look identical to one that was fixed.
-#[test]
-fn every_generator_calls_the_shared_diagram_builder() -> Result<(), TestError> {
-    for rel in GENERATORS {
-        let src = read(rel)?;
-        assert!(
-            src.contains("sequence_diagram"),
-            "{rel} generates Mermaid but never calls the shared builder, so \
-             nothing gives it a cap"
-        );
-    }
     Ok(())
 }
 

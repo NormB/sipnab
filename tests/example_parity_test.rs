@@ -168,9 +168,9 @@ const GAP_COUNT: usize = 29;
 /// What the page writes in a cell that is a gap.
 const GAP_CELL: &str = "Not yet";
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 #[test]
 fn every_language_has_every_step_as_a_program_or_a_declared_gap() -> Result<(), TestError> {

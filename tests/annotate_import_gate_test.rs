@@ -59,9 +59,9 @@ const FORBIDDEN: &[&str] = &[
 /// declaration.
 const DECLARATION: (&str, &str) = ("src/lib.rs", "pub mod annotate;");
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file under `src/`, as a repo-relative `/`-separated path.
 fn sources() -> Result<Vec<(String, String)>, TestError> {

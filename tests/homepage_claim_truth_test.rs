@@ -26,10 +26,9 @@ use std::path::Path;
 /// Any error, boxed, so `?` works on I/O, parse and lookup failures alike.
 type TestError = Box<dyn std::error::Error>;
 
-/// Repository root, taken from `CARGO_MANIFEST_DIR`.
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a repo-relative file; the error names the path.
 fn read(rel: &str) -> Result<String, TestError> {

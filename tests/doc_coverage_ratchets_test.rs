@@ -32,15 +32,13 @@
 mod tracked;
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 /// Any error, boxed, so `?` works on I/O, parse and lookup failures alike.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file under `src/`, concatenated.
 fn source() -> String {
@@ -89,9 +87,8 @@ fn documentation() -> Result<String, TestError> {
 /// of this file hand-rolled one by counting braces, and it swallowed most of
 /// the tree -- 2 environment reads found instead of 10, which read as "the
 /// pattern broke" and would have read as "everything is documented" had the
-/// guard below not been there. `scripts/check-unwrap.py` records the same
-/// lesson in its own comments: brace COUNTING is not brace matching, and it
-/// lexes properly rather than approximating. A four-entry table needs neither.
+/// guard below not been there: brace COUNTING is not brace matching. A
+/// four-entry table needs neither.
 const TEST_ONLY_ENV: &[(&str, &str)] = &[
     (
         "SIPNAB_FANOUT_DEV",

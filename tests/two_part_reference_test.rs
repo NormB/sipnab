@@ -67,9 +67,9 @@ type TestError = Box<dyn std::error::Error>;
 
 // -- Harness ---------------------------------------------------------
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn read(rel: impl AsRef<Path>) -> Result<String, TestError> {
     let p = repo().join(rel.as_ref());

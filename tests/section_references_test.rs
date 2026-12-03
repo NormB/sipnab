@@ -20,13 +20,11 @@
 #[path = "support/tracked.rs"]
 mod tracked;
 
-use std::path::Path;
-
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn tracked(pattern: &str) -> Result<Vec<String>, TestError> {
     tracked::ls_files(repo(), &["--", pattern])

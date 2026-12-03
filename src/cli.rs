@@ -4356,23 +4356,6 @@ pub struct McpArgs {
     )]
     pub mcp_evidence_ring: Option<usize>,
 
-    /// Deprecated, and has no effect: sipnab never sends an MCP sampling
-    /// request. Still accepted, so a command line that carries it keeps
-    /// working; the run warns at startup.
-    ///
-    /// It once set an hourly budget for asking the connected client's model to
-    /// narrate alerts. The loop that would have sent those requests was never
-    /// armed: SEP-2577 deprecates MCP sampling, and the MCP library sipnab
-    /// builds on marks the sampling request deprecated, for removal. So no
-    /// value of this flag, `0` included, sends any observation to a model.
-    /// It will be removed in a later release.
-    #[arg(
-        help_heading = "MCP (Model Context Protocol)",
-        long = "mcp-sampling-budget",
-        value_name = "PER_HOUR"
-    )]
-    pub mcp_sampling_budget: Option<u32>,
-
     /// Allow the `shutdown_server` MCP tool to stop this process.
     ///
     /// Off by default, so a stock server cannot be stopped by an agent. Even
@@ -7964,25 +7947,6 @@ impl Cli {
             .or_else(|| config.filter.to.as_deref().map(|p| (p, "[filter] to")))
     }
 
-    /// One warning for each deprecated flag this run was given.
-    ///
-    /// A deprecated flag is still accepted, so a command line that carries it
-    /// keeps working; the warning is how the operator learns it does nothing.
-    #[must_use]
-    pub fn deprecated_flag_warnings(&self) -> Vec<String> {
-        self.mcp_args
-            .mcp_sampling_budget
-            .map(|_| {
-                "--mcp-sampling-budget is deprecated and has no effect: sipnab never sends \
-                 an MCP sampling request, because SEP-2577 deprecates MCP sampling. No \
-                 observation goes to the client's model. Drop the flag; a later release \
-                 removes it"
-                    .to_string()
-            })
-            .into_iter()
-            .collect()
-    }
-
     /// One warning for each config-file key set for a HEP side this run does
     /// not start.
     ///
@@ -10687,13 +10651,11 @@ mod tests {
         Ok(())
     }
 
-    /// `--mcp-sampling-budget` is accepted and warned about, because it does
-    /// nothing: sipnab never sends an MCP sampling request (SEP-2577
-    /// deprecated sampling). It once promised narration it never delivered,
-    /// with no word on any surface.
+    /// `--mcp-sampling-budget` is gone: it did nothing since sipnab stopped
+    /// planning MCP sampling (SEP-2577), and the parser now refuses it.
     #[test]
-    fn the_sampling_budget_flag_warns_that_it_has_no_effect() -> Result<(), TestError> {
-        let given = Cli::try_parse_from([
+    fn the_removed_sampling_budget_flag_is_refused() -> Result<(), TestError> {
+        let err = Cli::try_parse_from([
             "sipnab",
             "-N",
             "-I",
@@ -10701,65 +10663,14 @@ mod tests {
             "--mcp",
             "--mcp-sampling-budget",
             "20",
-        ])?;
-        let warnings = given.deprecated_flag_warnings();
+        ])
+        .err()
+        .ok_or("the parser accepted --mcp-sampling-budget")?;
         assert_eq!(
-            warnings.len(),
-            1,
-            "one warning for the one deprecated flag: {warnings:?}"
+            err.kind(),
+            clap::error::ErrorKind::UnknownArgument,
+            "the flag is unknown: {err}"
         );
-        let warning = &warnings[0];
-        for needle in ["--mcp-sampling-budget", "no effect", "SEP-2577"] {
-            assert!(
-                warning.contains(needle),
-                "the warning names `{needle}`: {warning}"
-            );
-        }
-
-        let zero = Cli::try_parse_from([
-            "sipnab",
-            "-N",
-            "-I",
-            "x.pcap",
-            "--mcp",
-            "--mcp-sampling-budget",
-            "0",
-        ])?;
-        assert_eq!(
-            zero.deprecated_flag_warnings().len(),
-            1,
-            "a budget of 0 is the flag given too, and it does nothing either"
-        );
-
-        let absent = Cli::try_parse_from(["sipnab", "-N", "-I", "x.pcap", "--mcp"])?;
-        assert!(
-            absent.deprecated_flag_warnings().is_empty(),
-            "a run without the flag has nothing to be warned about"
-        );
-        Ok(())
-    }
-
-    /// `--mcp-sampling-budget`'s help says the flag has no effect, and makes
-    /// no promise of narration.
-    #[test]
-    fn the_sampling_budget_help_says_it_has_no_effect() -> Result<(), TestError> {
-        use clap::CommandFactory;
-        let cmd = Cli::command();
-        let arg = cmd
-            .get_arguments()
-            .find(|a| a.get_id() == "mcp_sampling_budget")
-            .ok_or("no --mcp-sampling-budget argument")?;
-        for help in [arg.get_help(), arg.get_long_help()] {
-            let help = help.map(ToString::to_string).unwrap_or_default();
-            assert!(
-                help.contains("Deprecated") && help.contains("no effect"),
-                "the help says the flag is deprecated and does nothing:\n{help}"
-            );
-            assert!(
-                !help.contains("may ask"),
-                "the help still promises a request to the client's model:\n{help}"
-            );
-        }
         Ok(())
     }
 

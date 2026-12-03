@@ -30,7 +30,6 @@
 //! without a redirect, measured with `curl` when each row was added.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 /// Any error, boxed, so `?` works on I/O, parse and lookup failures alike.
 type TestError = Box<dyn std::error::Error>;
@@ -520,10 +519,9 @@ const EXTERNAL: &[&str] = &[
     "https://www.rfc-editor.org/rfc/rfc3550.html",
 ];
 
-/// Repository root, taken from `CARGO_MANIFEST_DIR`.
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The homepage template with HTML and Tera comments removed: a comment is
 /// not something a visitor reads.

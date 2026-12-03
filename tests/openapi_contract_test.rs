@@ -40,7 +40,6 @@
 #![cfg(all(feature = "api", feature = "vcon", feature = "native"))]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 use serde_json::Value;
 use server::TestError;
@@ -48,10 +47,9 @@ use server::TestError;
 #[path = "support/server.rs"]
 mod server;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The published document, served at `https://sipnab.com/openapi.json`.
 const ARTIFACT: &str = "website/static/openapi.json";

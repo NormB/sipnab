@@ -1331,7 +1331,7 @@ mod tests {
             5060,
             crate::net::TransportProto::Udp,
         )
-        .unwrap_or_else(|e| unreachable!("the test's own message parses: {e:?}"))
+        .unwrap_or_else(|e| panic!("the test's own message parses: {e:?}"))
     }
 
     /// How a test call ends.

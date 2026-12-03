@@ -23,7 +23,6 @@
 #[path = "../src/test_prereq.rs"]
 mod test_prereq;
 
-use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The error a test returns: any error, boxed, so `?` works on I/O,
@@ -42,10 +41,9 @@ const DECLARED_SIGN_OFF_CHECK: &str = "DCO";
 /// The status the retired CLA posted; main must no longer require it.
 const RETIRED_CLA_CHECK: &str = "license/cla";
 
-fn repo() -> &'static Path {
-    static ONCE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn read(rel: &str) -> Result<String, TestError> {
     Ok(std::fs::read_to_string(repo().join(rel)).map_err(|e| format!("cannot read {rel}: {e}"))?)

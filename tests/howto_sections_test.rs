@@ -37,7 +37,6 @@
 //! | Troubleshoot | A level 2 or 3 heading that starts with "Troubleshoot", or starts with "When" and contains "does not" |
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 #[path = "support/howto_parts.rs"]
 mod howto_parts;
@@ -458,9 +457,9 @@ fn entry_gap(
     Some(reasons.join("; "))
 }
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn page_text(stem: &str) -> Result<String, TestError> {
     let path = repo().join("docs").join(format!("{stem}.md"));

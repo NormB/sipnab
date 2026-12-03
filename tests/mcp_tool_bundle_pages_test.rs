@@ -294,7 +294,7 @@ fn pages_on_disk(root: &Path, bundles: &[(&str, &[&str])]) -> BTreeMap<String, O
 
 /// The repository's tree, read by the real-tree tests.
 fn real_tree() -> Result<(String, BTreeMap<String, Option<String>>), TestError> {
-    let root = markdown::repo_root();
+    let root = markdown::repo();
     let index = std::fs::read_to_string(root.join(INDEX))
         .map_err(|e| format!("{INDEX} is readable: {e}"))?;
     Ok((index, pages_on_disk(root, sipnab::mcp_profile::BUNDLES)))
@@ -343,7 +343,7 @@ fn the_index_lists_every_bundle_and_finds_every_tool() -> Result<(), TestError> 
 /// documenting tools under a name `--mcp-tools` refuses.
 #[test]
 fn no_page_is_left_for_a_bundle_the_code_does_not_have() -> Result<(), TestError> {
-    let docs = markdown::repo_root().join("docs");
+    let docs = markdown::repo().join("docs");
     let known: BTreeSet<String> = sipnab::mcp_profile::BUNDLES
         .iter()
         .map(|(b, _)| bundle_file(b))

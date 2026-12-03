@@ -35,6 +35,8 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use crate::text::hex;
+
 /// Wire-format version of [`Inventory`].
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -131,16 +133,6 @@ pub fn effective_digest(parsed_sha256: Option<&str>, argv_sha256: &str) -> Optio
         hasher.update(part.as_bytes());
     }
     Some(hex(&hasher.finalize()))
-}
-
-/// `bytes` as lowercase hexadecimal.
-fn hex(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{b:02x}");
-    }
-    out
 }
 
 /// What this run recorded about its configuration when it started.

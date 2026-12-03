@@ -39,7 +39,6 @@
 #![cfg(feature = "full")]
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 type TestError = Box<dyn std::error::Error>;
 
@@ -48,10 +47,9 @@ mod release_logic;
 
 use release_logic::{DEPENDENCY_PATHS, dependency_path, is_dependency_bump};
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a repository file, or the empty string.
 fn read(rel: &str) -> String {

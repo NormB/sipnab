@@ -2249,14 +2249,6 @@ static SPECS: &[Spec] = &[
         },
         &[],
     ),
-    (
-        "mcp-sampling-budget",
-        Kind::Int {
-            lo: 0,
-            hi: 4294967295,
-        },
-        &[],
-    ),
     ("mcp-allow-shutdown", Kind::Switch, &[]),
     ("retain-audio", Kind::Switch, &[]),
     ("mcp-allow-open-capture", Kind::Switch, &[]),

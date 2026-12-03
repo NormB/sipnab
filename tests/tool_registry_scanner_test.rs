@@ -21,9 +21,9 @@ use std::path::{Path, PathBuf};
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file under `src/mcp/`.
 fn mcp_sources() -> String {
