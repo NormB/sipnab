@@ -66,7 +66,7 @@ On those binaries `--uprobe-backend bpf` still refuses.
 |---|---|---|
 | `native` | — | Everything that cannot compile to WASM: libpcap capture, clap, the pcap file writer, the tracing subscriber. Most other features imply it. |
 | `tui` | `native` | The ratatui/crossterm terminal UI. |
-| `tls` | — | TLS/SRTP decryption: `ring`, `rustls`, keylog parsing, and `zeroize` for key material. **Does not imply `native`** — decryption is useful in the WASM analyzer too. |
+| `tls` | — | TLS/SRTP decryption: `aws-lc-rs`, `rustls`, keylog parsing, and `zeroize` for key material. **Does not imply `native`** — decryption is useful in the WASM analyzer too. |
 | `hep` | `native` | HEP/EEP capture source, with HMAC auth. |
 | `metrics` | `native` | The standalone Prometheus `/metrics` listener. Raw TCP and threads, deliberately independent of `api` — you can ship metrics without the axum stack. |
 | `audio` | — | The `sipnab-audio` plugin loader for TUI playback. **Does not imply `native`**; it is a `dlopen` of a separate cdylib. |

@@ -1287,7 +1287,7 @@ impl SrtpContext {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
-    use crate::crypto::{CryptoBackend, RingCryptoBackend};
+    use crate::crypto::{AwsLcCryptoBackend, CryptoBackend};
 
     /// Any error a fixture builder can fail with; `?` converts into it.
     pub(crate) type TestError = Box<dyn std::error::Error>;
@@ -1314,7 +1314,7 @@ pub(crate) mod test_support {
         roc: u32,
         plaintext: &[u8],
     ) -> Result<Vec<u8>, TestError> {
-        let crypto = RingCryptoBackend;
+        let crypto = AwsLcCryptoBackend;
 
         let mut header = vec![0x80, 0x00];
         header.extend_from_slice(&seq.to_be_bytes());
@@ -1838,7 +1838,7 @@ mod tests {
     /// tag, and counts the packet.
     #[test]
     fn srtp_context_authenticates_and_decrypts() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
         let mk =
             crate::test_material::bytes_for("srtp-srtp-context-authenticates-and-decrypts-mk", 16);
         let ms = vec![0x44u8; 14];
@@ -1855,7 +1855,7 @@ mod tests {
             media_addr: None,
             media_port: None,
         };
-        let mut ctx = SrtpContext::new(vec![material], Box::new(RingCryptoBackend));
+        let mut ctx = SrtpContext::new(vec![material], Box::new(AwsLcCryptoBackend));
         let out = ctx
             .decrypt(&packet, 12)
             .ok_or("authenticated packet decrypts")?;
@@ -1872,7 +1872,7 @@ mod tests {
     /// SrtpContext holding only an unrelated key never yields plaintext.
     #[test]
     fn srtp_context_rejects_wrong_key() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
         let packet = build_valid_srtp_packet(
             &crate::test_material::array_for::<16>("srtp-srtp-context-rejects-wrong-key-arg"),
             &crate::test_material::array_for::<14>("srtp-srtp-context-rejects-wrong-key-arg-2"),
@@ -1897,7 +1897,7 @@ mod tests {
             media_addr: None,
             media_port: None,
         };
-        let mut ctx = SrtpContext::new(vec![wrong], Box::new(RingCryptoBackend));
+        let mut ctx = SrtpContext::new(vec![wrong], Box::new(AwsLcCryptoBackend));
         assert!(ctx.decrypt(&packet, 12).is_none());
         assert_eq!(ctx.decrypted_count, 0);
         Ok(())
@@ -1907,7 +1907,7 @@ mod tests {
     /// matching packet.
     #[test]
     fn srtp_context_add_sdes_then_decrypts() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
         // SDES inline key||salt for AES_CM_128_HMAC_SHA1_80.
         let mk = crate::test_material::bytes_for("srtp-srtp-context-add-sdes-then-decrypts-mk", 16);
         let ms = vec![0x02u8; 14];
@@ -1920,7 +1920,7 @@ mod tests {
             key_params: format!("inline:{b64}"),
         };
 
-        let mut ctx = SrtpContext::new(Vec::new(), Box::new(RingCryptoBackend));
+        let mut ctx = SrtpContext::new(Vec::new(), Box::new(AwsLcCryptoBackend));
         assert!(ctx.is_empty());
         let added = ctx.add_sdes(Some("10.0.0.5".into()), Some(40000), &[sdp_crypto]);
         assert_eq!(added, 1);
@@ -1936,7 +1936,7 @@ mod tests {
     /// sequence wrap, and None for a forged tag.
     #[test]
     fn verify_roc_returns_authenticating_roc() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
         let mk =
             crate::test_material::bytes_for("srtp-verify-roc-returns-authenticating-roc-mk", 16);
         let ms = vec![0x44u8; 14];
@@ -1949,7 +1949,7 @@ mod tests {
             media_addr: None,
             media_port: None,
         };
-        let crypto = RingCryptoBackend;
+        let crypto = AwsLcCryptoBackend;
         let mut tr = SrtpRocTracker::new();
         // First packet for the SSRC authenticates at ROC 0.
         let p0 = build_valid_srtp_packet(&mk, &ms, 0xABCD, 65000, 0, b"a")?;
@@ -1994,7 +1994,7 @@ mod tests {
     /// makes verification fail.
     #[test]
     fn verify_auth_tag_with_known_key() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let key = crate::test_material::bytes_for("srtp-verify-auth-tag-with-known-key-key", 16);
         let salt = crate::test_material::bytes_for("srtp-verify-auth-tag-with-known-key-salt", 14);
@@ -2008,7 +2008,7 @@ mod tests {
             media_port: None,
         };
 
-        let crypto = RingCryptoBackend;
+        let crypto = AwsLcCryptoBackend;
 
         // Build a fake SRTP packet: 12-byte RTP header + 8 bytes payload + 10-byte auth tag
         let mut packet = vec![0x80, 0x00]; // V=2, PT=0
@@ -2047,7 +2047,7 @@ mod tests {
     /// A tag computed under a different master key does not verify.
     #[test]
     fn verify_auth_tag_wrong_key_fails() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let key = crate::test_material::bytes_for("srtp-verify-auth-tag-wrong-key-fails-key", 16);
         let wrong_key =
@@ -2063,7 +2063,7 @@ mod tests {
             media_port: None,
         };
 
-        let crypto = RingCryptoBackend;
+        let crypto = AwsLcCryptoBackend;
 
         // Build packet with auth tag computed using the correct key's derived session auth key
         let mut packet = vec![
@@ -2101,7 +2101,7 @@ mod tests {
     /// rejects stale-ROC tags, and rejects tampered tags.
     #[test]
     fn roc_tracker_follows_sequence_rollover() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let key =
             crate::test_material::bytes_for("srtp-roc-tracker-follows-sequence-rollover-key", 16);
@@ -2116,7 +2116,7 @@ mod tests {
             media_addr: None,
             media_port: None,
         };
-        let crypto = RingCryptoBackend;
+        let crypto = AwsLcCryptoBackend;
         let session_auth_key = derive_session_key(&key, &salt, SRTP_LABEL_AUTH, SRTP_AUTH_KEY_LEN)?;
 
         // Build an SRTP packet with a valid 80-bit tag for the given seq/ROC.
@@ -2270,9 +2270,9 @@ mod tests {
     /// end-to-end through verify_srtp_auth_tag.
     #[test]
     fn verify_auth_tag_with_derived_key() -> Result<(), TestError> {
-        use crate::crypto::{CryptoBackend, RingCryptoBackend};
+        use crate::crypto::{AwsLcCryptoBackend, CryptoBackend};
 
-        let crypto = RingCryptoBackend;
+        let crypto = AwsLcCryptoBackend;
         let key = crate::test_material::bytes_for("srtp-verify-auth-tag-with-derived-key-key", 16);
         let salt =
             crate::test_material::bytes_for("srtp-verify-auth-tag-with-derived-key-salt", 14);

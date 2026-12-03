@@ -365,7 +365,7 @@ fn derive_key_iv(
 /// A(i) = HMAC(secret, A(i-1))
 /// ```
 ///
-/// `_crypto` is unused: the PRF's HMAC-SHA256 uses `ring` directly (the
+/// `_crypto` is unused: the PRF's HMAC-SHA256 uses `aws-lc-rs` directly (the
 /// `CryptoBackend` trait only exposes SHA1). The parameter is retained because
 /// the backend is threaded from the public `DtlsSrtpExtractor` constructors and
 /// the TLS 1.2 derivation entry points down to here for API symmetry; those
@@ -398,7 +398,7 @@ pub(crate) fn tls12_prf(
     Ok(result)
 }
 
-/// HMAC under `hash`, using ring directly (the `hmac_sha1` method on
+/// HMAC under `hash`, using aws-lc-rs directly (the `hmac_sha1` method on
 /// `CryptoBackend` is SHA-1 only).
 ///
 /// `hash` comes from the cipher suite, never from a constant. This was fixed at
@@ -406,7 +406,7 @@ pub(crate) fn tls12_prf(
 /// suite — including `ECDHE-RSA-AES256-GCM-SHA384`, OpenSSL's default for
 /// TLS 1.2.
 fn hmac_hash(key: &[u8], data: &[u8], hash: HashAlg) -> Result<Vec<u8>> {
-    use ring::hmac;
+    use aws_lc_rs::hmac;
     let algorithm = match hash {
         HashAlg::Sha256 => hmac::HMAC_SHA256,
         HashAlg::Sha384 => hmac::HMAC_SHA384,
@@ -2294,7 +2294,7 @@ fn try_decrypt_with_session(
     // verify the record MAC, so emitting CBC plaintext would surface
     // unauthenticated data — a crafted capture could inject forged
     // "decrypted" SIP. AEAD suites (AES-GCM), which are authenticated by
-    // `ring`'s `open_in_place`, remain fully supported.
+    // `aws-lc-rs`'s `open_in_place`, remain fully supported.
     if session.cipher_suite.is_cbc() {
         tracing::debug!(
             "TLS 1.2 CBC record not decrypted (suite {:?}): MAC verification \
@@ -2873,6 +2873,42 @@ mod tests {
         }
     }
 
+    /// The TLS 1.2 PRF ([RFC 5246 section 5](https://www.rfc-editor.org/rfc/rfc5246.html#section-5)) equals one computed with ring,
+    /// an implementation other than the one sipnab ships, under SHA-256 and
+    /// SHA-384, for lengths that end inside and on a hash block.
+    #[cfg(feature = "tls")]
+    #[test]
+    fn tls12_prf_matches_an_independent_implementation() -> Result<(), TestError> {
+        let secret = crate::test_material::bytes_for("decrypt-prf-cross-check-secret", 48);
+        let seed = crate::test_material::bytes_for("decrypt-prf-cross-check-seed", 64);
+        let label = b"key expansion";
+        let unused = MockCrypto {
+            decrypt_result: None,
+        };
+        for (hash, algorithm) in [
+            (HashAlg::Sha256, ring::hmac::HMAC_SHA256),
+            (HashAlg::Sha384, ring::hmac::HMAC_SHA384),
+        ] {
+            let key = ring::hmac::Key::new(algorithm, &secret);
+            let label_seed = [&label[..], &seed].concat();
+            let mut a = ring::hmac::sign(&key, &label_seed).as_ref().to_vec();
+            let mut expected = Vec::new();
+            while expected.len() < 136 {
+                let block = ring::hmac::sign(&key, &[a.as_slice(), &label_seed].concat());
+                expected.extend_from_slice(block.as_ref());
+                a = ring::hmac::sign(&key, &a).as_ref().to_vec();
+            }
+            for len in [12, 32, 48, 104, 136] {
+                assert_eq!(
+                    tls12_prf(&unused, &secret, label, &seed, len, hash)?,
+                    expected[..len],
+                    "{hash:?}, {len} bytes"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// A key store holding `entries` as a key log read at startup would.
     fn keylog_of(entries: Vec<KeyLogEntry>) -> KeylogStore {
         KeylogStore::from_startup(entries, MAX_KEYLOG_ENTRIES)
@@ -3406,7 +3442,7 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn tls_key_rsa_handshake_decrypts_tls12_gcm_appdata() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
         use ring::aead;
 
         let client_random = [0xAAu8; 32];
@@ -3417,7 +3453,7 @@ mod tests {
 
         // Independently derive the session keys from the known fixture premaster,
         // mirroring what the decryptor will compute from the RSA ciphertext.
-        let backend = RingCryptoBackend;
+        let backend = AwsLcCryptoBackend;
         let seed = [client_random.as_slice(), server_random.as_slice()].concat();
         let master = tls12_prf(
             &backend,
@@ -3562,14 +3598,14 @@ mod tests {
     /// together with the client write key and IV those secrets derive to.
     #[cfg(feature = "tls")]
     fn tls13_decryptor_and_client_keys() -> Result<(TlsDecryptor, Vec<u8>, Vec<u8>), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
-            &RingCryptoBackend,
+            &AwsLcCryptoBackend,
             &crate::test_material::bytes_for("decrypt-client-traffic-secret", 32),
             CipherSuite::Aes128Gcm,
         )?;
-        let mut d = decryptor_with(Box::new(RingCryptoBackend));
+        let mut d = decryptor_with(Box::new(AwsLcCryptoBackend));
         // These tests describe a WATCHED keylog: keys arrive after the
         // record does. Without saying so the hold is disabled, exactly as
         // it is for a plain `--keylog` file that can never grow.
@@ -3813,7 +3849,7 @@ mod tests {
     #[cfg(all(feature = "tls", feature = "native"))]
     #[test]
     fn a_keylog_on_disk_opens_a_connection_that_predates_the_capture() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
         use std::io::Write;
 
         // Secrets an extractor would have logged for a live connection.
@@ -3847,7 +3883,7 @@ mod tests {
             )?;
         }
 
-        let mut d = TlsDecryptor::new(Some(&path), Box::new(RingCryptoBackend))
+        let mut d = TlsDecryptor::new(Some(&path), Box::new(AwsLcCryptoBackend))
             .map_err(|e| format!("decryptor from a keylog path: {e:?}"))?;
         // `new` loads what is already there, so a poll straight after reports
         // no NEW lines. Assert on what was loaded, not on the delta.
@@ -3860,7 +3896,7 @@ mod tests {
         );
 
         // The connection was already running: this record is not record zero.
-        let (key, iv) = derive_key_iv(&RingCryptoBackend, &client_secret, CipherSuite::Aes128Gcm)?;
+        let (key, iv) = derive_key_iv(&AwsLcCryptoBackend, &client_secret, CipherSuite::Aes128Gcm)?;
         let sip = b"INVITE sip:carrier@example.net SIP/2.0\r\nCSeq: 1 INVITE\r\n\r\n";
         let client: IpAddr = "10.0.0.1".parse()?;
         let server: IpAddr = "10.0.0.2".parse()?;
@@ -3969,7 +4005,7 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn a_key_update_ratchets_the_secret_and_resets_the_counter() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let (mut d, key, iv) = tls13_decryptor_and_client_keys()?;
         let client: IpAddr = "10.0.0.1".parse()?;
@@ -3991,7 +4027,7 @@ mod tests {
         // The peer now seals under the ratcheted secret, from sequence zero.
         let next_secret = {
             let info = hkdf_expand_label_info(b"traffic upd", &[], 32);
-            RingCryptoBackend
+            AwsLcCryptoBackend
                 .hkdf_expand(
                     &crate::test_material::bytes_for("decrypt-client-traffic-secret", 32),
                     &info,
@@ -4000,7 +4036,7 @@ mod tests {
                 )
                 .map_err(|e| format!("ratchet must derive: {e:?}"))?
         };
-        let (nk, niv) = derive_key_iv(&RingCryptoBackend, &next_secret, CipherSuite::Aes128Gcm)?;
+        let (nk, niv) = derive_key_iv(&AwsLcCryptoBackend, &next_secret, CipherSuite::Aes128Gcm)?;
         let after = seal_tls13_inner(&nk, &niv, 0, sip, 23)?;
 
         assert_eq!(
@@ -4155,11 +4191,11 @@ mod tests {
     #[test]
     fn both_directions_decrypt_when_the_addresses_cannot_tell_them_apart() -> Result<(), TestError>
     {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let (mut d, client_key, client_iv) = tls13_decryptor_and_client_keys()?;
         let (server_key, server_iv) = derive_key_iv(
-            &RingCryptoBackend,
+            &AwsLcCryptoBackend,
             &crate::test_material::bytes_for("decrypt-server-traffic-secret", 32),
             CipherSuite::Aes128Gcm,
         )?;
@@ -4210,14 +4246,14 @@ mod tests {
     #[test]
     fn a_record_that_arrived_before_its_keys_is_decrypted_once_they_load() -> Result<(), TestError>
     {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
-            &RingCryptoBackend,
+            &AwsLcCryptoBackend,
             &crate::test_material::bytes_for("decrypt-client-traffic-secret", 32),
             CipherSuite::Aes128Gcm,
         )?;
-        let mut d = decryptor_with(Box::new(RingCryptoBackend));
+        let mut d = decryptor_with(Box::new(AwsLcCryptoBackend));
         // These tests describe a WATCHED keylog: keys arrive after the
         // record does. Without saying so the hold is disabled, exactly as
         // it is for a plain `--keylog` file that can never grow.
@@ -4261,14 +4297,14 @@ mod tests {
     #[test]
     fn a_record_that_still_has_no_key_stays_held_rather_than_being_dropped() -> Result<(), TestError>
     {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
-            &RingCryptoBackend,
+            &AwsLcCryptoBackend,
             &crate::test_material::bytes_for("decrypt-client-traffic-secret", 32),
             CipherSuite::Aes128Gcm,
         )?;
-        let mut d = decryptor_with(Box::new(RingCryptoBackend));
+        let mut d = decryptor_with(Box::new(AwsLcCryptoBackend));
         // These tests describe a WATCHED keylog: keys arrive after the
         // record does. Without saying so the hold is disabled, exactly as
         // it is for a plain `--keylog` file that can never grow.
@@ -4325,14 +4361,14 @@ mod tests {
     #[test]
     fn a_replay_that_cannot_open_does_not_bury_the_record_it_was_written_to_recover()
     -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
-            &RingCryptoBackend,
+            &AwsLcCryptoBackend,
             &crate::test_material::bytes_for("decrypt-client-traffic-secret", 32),
             CipherSuite::Aes128Gcm,
         )?;
-        let mut d = decryptor_with(Box::new(RingCryptoBackend));
+        let mut d = decryptor_with(Box::new(AwsLcCryptoBackend));
         // These tests describe a WATCHED keylog: keys arrive after the
         // record does. Without saying so the hold is disabled, exactly as
         // it is for a plain `--keylog` file that can never grow.
@@ -4396,10 +4432,10 @@ mod tests {
     #[test]
     fn handshake_epoch_junk_does_not_bury_seq_zero_when_the_handshake_was_seen()
     -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
-            &RingCryptoBackend,
+            &AwsLcCryptoBackend,
             &crate::test_material::bytes_for("decrypt-client-traffic-secret", 32),
             CipherSuite::Aes128Gcm,
         )?;
@@ -4449,9 +4485,9 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn the_rewind_hold_is_bounded_in_bytes_and_counts_what_it_dropped() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
-        let mut d = decryptor_with(Box::new(RingCryptoBackend));
+        let mut d = decryptor_with(Box::new(AwsLcCryptoBackend));
         // These tests describe a WATCHED keylog: keys arrive after the
         // record does. Without saying so the hold is disabled, exactly as
         // it is for a plain `--keylog` file that can never grow.
@@ -4495,10 +4531,10 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn undecryptable_application_data_is_counted_not_silently_dropped() -> Result<(), TestError> {
-        use crate::crypto::RingCryptoBackend;
+        use crate::crypto::AwsLcCryptoBackend;
 
         let (key, iv) = derive_key_iv(
-            &RingCryptoBackend,
+            &AwsLcCryptoBackend,
             &crate::test_material::array_for::<32>(
                 "decrypt-undecryptable-application-data-is-counted-not-silently-dropped-arg",
             ), // a secret the decryptor does NOT hold
@@ -4556,7 +4592,7 @@ mod tests {
     #[cfg(feature = "tls")]
     #[test]
     fn a_key_log_of_another_connection_matches_no_client_hello_seen() -> Result<(), TestError> {
-        let mut d = decryptor_with(Box::new(crate::crypto::RingCryptoBackend));
+        let mut d = decryptor_with(Box::new(crate::crypto::AwsLcCryptoBackend));
         d.keylog = keylog_of(make_keylog_entries()); // client random 0xAA
         offer_handshake_and_one_sealed_record(&mut d, &[0x11; 32])?;
 
@@ -4582,7 +4618,7 @@ mod tests {
     #[test]
     fn one_line_of_another_connection_builds_no_session_and_matches_none() -> Result<(), TestError>
     {
-        let mut d = decryptor_with(Box::new(crate::crypto::RingCryptoBackend));
+        let mut d = decryptor_with(Box::new(crate::crypto::AwsLcCryptoBackend));
         let added = d.add_keylog_text(&format!(
             "CLIENT_TRAFFIC_SECRET_0 {} {}\n",
             "11".repeat(32),

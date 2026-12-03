@@ -206,10 +206,16 @@ sha2 = { version = "0.11", optional = true }
 
 # Phase 5: TLS/Crypto (feature-gated)
 zeroize = { version = "1", features = ["derive"], optional = true }
-# `ring` is not the TLS provider: it is the crypto sipnab calls directly
-# (vCon JOSE, the fleet seal, capture decryption, random numbers, the
-# WebSocket handshake's SHA-1) and the one rustls-webpki checks with.
-ring = { version = "0.17", optional = true }
+# The one crypto library of the shipped build. It is the TLS provider below,
+# the library rustls-webpki checks certificates with, and the crypto sipnab
+# calls directly (vCon JOSE, the fleet seal, capture decryption, random
+# numbers, the WebSocket handshake's SHA-1). Those calls used ring until
+# rustls moved to aws-lc-rs for X25519MLKEM768; with both, the binary carried
+# two crypto libraries and the x86_64 musl release binary passed its size
+# ceiling. The features are the ones rustls turns on (`aws_lc_rs`), so this
+# line adds no code of its own. ring is a dev-dependency only.
+# tests/config_wiring_test.rs holds the rule.
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"], optional = true }
 # Every TLS endpoint's one provider (src/tls_files.rs `provider`): aws-lc-rs,
 # with `prefer-post-quantum` so the hybrid X25519MLKEM768 group is offered
 # and preferred first (SECURITY.md, "Post-quantum key exchange"). ring has no
@@ -239,14 +245,14 @@ rsa = { version = "0.10", default-features = false, features = ["std", "encoding
 # that no SHA-1 of the older `digest` 0.10 line comes back.
 sha1 = { version = "0.11", optional = true }
 # P-256 key agreement with a STATIC private key, for decrypting a JWE
-# `ECDH-ES+A256KW` recipient (RFC 7518 section 4.6). ring agrees only with
+# `ECDH-ES+A256KW` recipient (RFC 7518 section 4.6). aws-lc-rs agrees with
 # an ephemeral key, which covers encrypting, and signs ES256 itself.
 p256 = { version = "0.14", default-features = false, features = ["ecdh", "pkcs8", "std"], optional = true }
 # X.509 path validation of a fetched vCon's signer (`--vcon-fetch-signer-ca`),
 # and the subject alternative names of a verified client certificate on the
 # REST and MCP HTTPS listeners (`--api-tls-client-ca`). rustls already builds
 # this crate for its certificate checks, so it adds none to the build.
-webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"], optional = true }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["aws-lc-rs", "std"], optional = true }
 
 # Audio playback (feature-gated). The rodio/ALSA dependency lives in the
 # `sipnab-audio` cdylib plugin (crates/sipnab-audio); the main binary only
@@ -366,6 +372,11 @@ sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256
 # on the Linux runners and the LibreSSL on the macOS one, and whose absence
 # would turn a transport test into a skipped one.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+# The implementation the crypto tests check sipnab's against. The shipped
+# build uses aws-lc-rs (see `aws-lc-rs` above), so a test that computes its
+# expected bytes with ring compares two libraries, not one with itself.
+# DEV ONLY: tests/config_wiring_test.rs refuses it in [dependencies].
+ring = "0.17"
 base64 = "0.23"
 sha2 = "0.11"
 bytes = "1"
@@ -417,7 +428,7 @@ default = ["native", "tui", "audio", "metrics"]
 # Native platform deps (not available in WASM)
 native = ["dep:pcap", "dep:clap", "dep:clap_complete", "dep:env_logger", "dep:crossbeam-channel", "dep:libc", "dep:pcap-file", "dep:memmap2", "dep:tracing-subscriber", "dep:tracing-log", "dep:tempfile"]
 tui = ["native", "dep:ratatui", "dep:crossterm", "dep:signal-hook", "dep:unicode-width", "dep:base64"]
-tls = ["dep:zeroize", "dep:ring", "dep:rustls", "dep:aes", "dep:cbc", "dep:base64", "dep:rsa", "dep:libc"]
+tls = ["dep:zeroize", "dep:aws-lc-rs", "dep:rustls", "dep:aes", "dep:cbc", "dep:base64", "dep:rsa", "dep:libc"]
 # `rustls` and `base64` arrived with `--hep-send-transport tls` /
 # `--hep-listen-transport tls`: the TLS session itself, and the base64 a
 # PEM certificate or key is wrapped in. Both were already in the tree under
@@ -433,11 +444,11 @@ metrics = ["native", "dep:base64", "dep:rustls"]
 audio = ["dep:libloading", "dep:libc"]
 # `rustls` and `tokio-rustls` are HTTPS for the API (`--api-tls-cert`). Not
 # `tls`: that feature is capture-side decryption and would drag rsa/aes/cbc in.
-# `ring` is the SHA-1 of the live audio route's WebSocket handshake
+# `aws-lc-rs` is the SHA-1 of the live audio route's WebSocket handshake
 # (src/output/websocket.rs); rustls already builds it, so it adds no crate.
 # `webpki` reads a verified client certificate's names
 # (`--api-tls-client-ca`); rustls already builds it too.
-api = ["native", "dep:axum", "dep:tokio", "dep:base64", "dep:hmac", "dep:sha2", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:ring", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki", "dep:zeroize"]
+api = ["native", "dep:axum", "dep:tokio", "dep:base64", "dep:hmac", "dep:sha2", "dep:utoipa", "dep:rustls", "dep:tokio-rustls", "dep:aws-lc-rs", "dep:hyper", "dep:hyper-util", "dep:futures-core", "dep:http-body", "dep:tower", "dep:webpki", "dep:zeroize"]
 mcp = ["native", "dep:tokio", "dep:rmcp", "dep:base64", "dep:hmac", "dep:sha2"]
 mcp-http = ["mcp", "api", "rmcp/transport-streamable-http-server"]
 wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "dep:console_error_panic_hook"]
@@ -464,7 +475,7 @@ bpf = ["native", "dep:aya", "sipnab-bpf-types/pod"]
 # `rustls` is HTTPS for the forwarder (`--vcon-forward`), the separate process
 # that delivers the spool to a vCon store; the capture process never connects
 # anywhere for a container.
-vcon = ["native", "dep:sha2", "dep:hmac", "dep:base64", "dep:rustls", "dep:rsa", "dep:ring", "dep:aes", "dep:cbc", "dep:sha1", "dep:webpki", "dep:p256"]
+vcon = ["native", "dep:sha2", "dep:hmac", "dep:base64", "dep:rustls", "dep:rsa", "dep:aws-lc-rs", "dep:aes", "dep:cbc", "dep:sha1", "dep:webpki", "dep:p256"]
 # Password-protected capture archives: ZIP (none, ZipCrypto, WinZip AES)
 # opened in memory with a password the operator supplies. NON-DEFAULT, and IN
 # `full`, so the pre-commit hook's `cargo test --features full` covers it.

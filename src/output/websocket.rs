@@ -62,7 +62,7 @@ pub fn accept_key(key: &str) -> String {
     use base64::Engine as _;
     let mut input = key.trim().as_bytes().to_vec();
     input.extend_from_slice(GUID.as_bytes());
-    let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, &input);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY, &input);
     base64::engine::general_purpose::STANDARD.encode(digest.as_ref())
 }
 

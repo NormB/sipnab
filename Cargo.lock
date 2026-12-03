@@ -4346,6 +4346,7 @@ dependencies = [
  "aes",
  "ahash",
  "anyhow",
+ "aws-lc-rs",
  "axum",
  "aya",
  "base64 0.23.1",

@@ -16,6 +16,10 @@ entry that carries them.
   - Was: The deployment guide and the README gave tool counts from earlier releases.
   - Effect: Every page that states a tool count matches the server; some pages no longer give a number.
   - Docs: [Load only the tools an agent needs](docs/mcp-deploy.md#load-only-the-tools-an-agent-needs)
+- **A vCon RSA signing key of 4097 to 8192 bits now signs.**
+  - Was: A signing key over 4096 bits was refused with an error that named 8192 as the limit.
+  - Limit: A key whose public exponent is under 65537 is still refused.
+  - Docs: [Encrypt what a rule writes](docs/vcon.md#encrypt-what-a-rule-writes)
 
 ### Security
 

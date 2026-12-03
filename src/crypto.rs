@@ -5,8 +5,9 @@
 //!
 //! Defines the `CryptoBackend` trait that decouples the TLS/SRTP code from a
 //! concrete crypto implementation. When the `tls` feature is enabled,
-//! `RingCryptoBackend` provides the real implementation using the pure-Rust
-//! `ring` crate. Without `tls`, only the `StubCryptoBackend` is available
+//! `AwsLcCryptoBackend` provides the real implementation using the
+//! `aws-lc-rs` crate, the build's one crypto library. Without `tls`, only the
+//! `StubCryptoBackend` is available
 //! (returns errors for all operations).
 
 use anyhow::Result;
@@ -35,8 +36,8 @@ pub enum HashAlg {
 /// Trait abstracting cryptographic operations for TLS and SRTP decryption.
 ///
 /// Two implementations exist:
-/// - `RingCryptoBackend` (pure-Rust `ring` crate) — the real backend, compiled
-///   when the `tls` feature is enabled.
+/// - `AwsLcCryptoBackend` (`aws-lc-rs`) — the real backend, compiled when the
+///   `tls` feature is enabled.
 /// - `StubCryptoBackend` — compiled without `tls`; every operation returns an
 ///   error.
 ///
@@ -112,20 +113,20 @@ impl CryptoBackend for StubCryptoBackend {
 }
 
 // ---------------------------------------------------------------------------
-// ring-based crypto backend (feature = "tls")
+// aws-lc-rs crypto backend (feature = "tls")
 // ---------------------------------------------------------------------------
 
-/// Pure-Rust crypto backend powered by `ring` (GCM, HMAC, HKDF) and the
+/// Crypto backend powered by `aws-lc-rs` (GCM, HMAC, HKDF) and the
 /// RustCrypto `aes`+`cbc` crates (AES-CBC for TLS 1.2 CBC cipher suites).
 ///
 /// Supports AES-128-GCM, AES-256-GCM, AES-128-CBC, AES-256-CBC,
 /// HMAC-SHA1, and HKDF under either SHA-256 or SHA-384 (see [`HashAlg`] —
 /// the caller picks, because the cipher suite is what decides).
 #[cfg(feature = "tls")]
-pub struct RingCryptoBackend;
+pub struct AwsLcCryptoBackend;
 
 #[cfg(feature = "tls")]
-impl CryptoBackend for RingCryptoBackend {
+impl CryptoBackend for AwsLcCryptoBackend {
     fn aes_gcm_decrypt(
         &self,
         key: &[u8],
@@ -133,7 +134,7 @@ impl CryptoBackend for RingCryptoBackend {
         aad: &[u8],
         ciphertext: &[u8],
     ) -> Result<Vec<u8>> {
-        use ring::aead;
+        use aws_lc_rs::aead;
 
         let algo = match key.len() {
             16 => &aead::AES_128_GCM,
@@ -197,7 +198,7 @@ impl CryptoBackend for RingCryptoBackend {
     }
 
     fn hmac_sha1(&self, key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
-        use ring::hmac;
+        use aws_lc_rs::hmac;
 
         let signing_key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key);
         let tag = hmac::sign(&signing_key, data);
@@ -205,7 +206,7 @@ impl CryptoBackend for RingCryptoBackend {
     }
 
     fn hkdf_expand(&self, prk: &[u8], info: &[u8], len: usize, hash: HashAlg) -> Result<Vec<u8>> {
-        use ring::hkdf;
+        use aws_lc_rs::hkdf;
 
         let algorithm = match hash {
             HashAlg::Sha256 => hkdf::HKDF_SHA256,
@@ -223,13 +224,13 @@ impl CryptoBackend for RingCryptoBackend {
     }
 }
 
-/// Helper for ring's HKDF output length specification.
+/// Helper for aws-lc-rs's HKDF output length specification.
 #[cfg(feature = "tls")]
 struct HkdfLen(usize);
 
 #[cfg(feature = "tls")]
-impl ring::hkdf::KeyType for HkdfLen {
-    /// Output key-material length in bytes that `ring` should produce.
+impl aws_lc_rs::hkdf::KeyType for HkdfLen {
+    /// Output key-material length in bytes that `aws-lc-rs` should produce.
     fn len(&self) -> usize {
         self.0
     }
@@ -237,12 +238,12 @@ impl ring::hkdf::KeyType for HkdfLen {
 
 /// Create the default crypto backend for the current feature set.
 ///
-/// Returns `RingCryptoBackend` when `tls` is enabled, `StubCryptoBackend`
+/// Returns `AwsLcCryptoBackend` when `tls` is enabled, `StubCryptoBackend`
 /// otherwise.
 pub fn default_backend() -> Box<dyn CryptoBackend> {
     #[cfg(feature = "tls")]
     {
-        Box::new(RingCryptoBackend)
+        Box::new(AwsLcCryptoBackend)
     }
     #[cfg(not(feature = "tls"))]
     {
@@ -275,7 +276,7 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    //! Stub-backend error tests plus, under `tls`, `RingCryptoBackend`
+    //! Stub-backend error tests plus, under `tls`, `AwsLcCryptoBackend`
     //! round-trip and known-answer tests.
     use super::*;
     use crate::test_material::key_for;
@@ -339,12 +340,15 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // RingCryptoBackend tests (feature = "tls")
+    // AwsLcCryptoBackend tests (feature = "tls")
     // -----------------------------------------------------------------------
 
     #[cfg(feature = "tls")]
-    mod ring_tests {
-        //! Round-trip and known-answer tests for the `ring`-backed backend.
+    mod backend_tests {
+        //! Round-trip and known-answer tests for the `aws-lc-rs` backend.
+        //! ring seals and computes the expected values: an implementation
+        //! other than the one sipnab ships, so each check compares two
+        //! libraries rather than one with itself.
         use super::*;
         use crate::test_material::{array_for, bytes_for};
 
@@ -373,7 +377,7 @@ mod tests {
                 .map_err(|e| format!("{e:?}"))?;
 
             // Decrypt
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             let decrypted = backend.aes_gcm_decrypt(key, &nonce_bytes, aad_bytes, &in_out)?;
             assert_eq!(decrypted, plaintext);
             Ok(())
@@ -413,7 +417,7 @@ mod tests {
                 .seal_in_place_append_tag(nonce, aead::Aad::from(&b""[..]), &mut in_out)
                 .map_err(|e| format!("{e:?}"))?;
 
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             let result = backend.aes_gcm_decrypt(&wrong_key, &nonce_bytes, b"", &in_out);
             assert!(result.is_err(), "Wrong key should produce an error");
             Ok(())
@@ -422,7 +426,7 @@ mod tests {
         /// A 24-byte AES-GCM key is rejected with a length error.
         #[test]
         fn aes_gcm_invalid_key_length() -> Result<(), TestError> {
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             let result = backend.aes_gcm_decrypt(
                 &bytes_for("crypto-gcm-24", 24),
                 &bytes_for("crypto-gcm-24-nonce", 12),
@@ -451,9 +455,122 @@ mod tests {
                 0x8c, 0x8e, 0xf1, 0x46, 0xbe, 0x00,
             ];
 
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             let result = backend.hmac_sha1(&key, data)?;
             assert_eq!(result, expected);
+            Ok(())
+        }
+
+        /// The bytes a published vector writes in hex.
+        fn unhex(text: &str) -> Result<Vec<u8>, TestError> {
+            (0..text.len())
+                .step_by(2)
+                .map(|i| {
+                    text.get(i..i + 2)
+                        .ok_or_else(|| TestError::from("odd hex length"))
+                        .and_then(|pair| u8::from_str_radix(pair, 16).map_err(TestError::from))
+                })
+                .collect()
+        }
+
+        /// AES-GCM opens test cases 4 (AES-128) and 16 (AES-256) of McGrew
+        /// and Viega, "The Galois/Counter Mode of Operation (GCM)", the
+        /// vectors NIST SP 800-38D cites, and refuses each with one bit of
+        /// its tag changed.
+        #[test]
+        fn aes_gcm_opens_the_published_test_cases() -> Result<(), TestError> {
+            // Every value below is from the paper.
+            let plain = unhex(concat!(
+                "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72",
+                "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+            ))?;
+            let aad = unhex("feedfacedeadbeeffeedfacedeadbeefabaddad2")?;
+            let iv = unhex("cafebabefacedbaddecaf888")?;
+            let cases = [
+                (
+                    "feffe9928665731c6d6a8f9467308308",
+                    concat!(
+                        "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e",
+                        "21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091",
+                        "5bc94fbc3221a5db94fae95ae7121a47"
+                    ),
+                ),
+                (
+                    "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308",
+                    concat!(
+                        "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa",
+                        "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662",
+                        "76fc6ece0f4e1768cddf8853bb2d551b"
+                    ),
+                ),
+            ];
+            let backend = AwsLcCryptoBackend;
+            for (key, sealed) in cases {
+                let (key, mut sealed) = (unhex(key)?, unhex(sealed)?);
+                assert_eq!(
+                    backend.aes_gcm_decrypt(&key, &iv, &aad, &sealed)?,
+                    plain,
+                    "the {}-byte key opens its published case",
+                    key.len()
+                );
+                let last = sealed.len() - 1;
+                sealed[last] ^= 1;
+                assert!(
+                    backend.aes_gcm_decrypt(&key, &iv, &aad, &sealed).is_err(),
+                    "a changed tag bit must fail the {}-byte case",
+                    key.len()
+                );
+            }
+            Ok(())
+        }
+
+        /// HKDF-Expand under SHA-256 gives the OKM of RFC 5869 Appendix A.1
+        /// from its PRK and info.
+        #[test]
+        fn hkdf_sha256_expand_matches_rfc_5869_a_1() -> Result<(), TestError> {
+            // Every value below is from the RFC.
+            let prk = unhex("077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5")?;
+            let info = unhex("f0f1f2f3f4f5f6f7f8f9")?;
+            let okm = unhex(concat!(
+                "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf",
+                "34007208d5b887185865"
+            ))?;
+            let backend = AwsLcCryptoBackend;
+            assert_eq!(
+                backend.hkdf_expand(&prk, &info, 42, HashAlg::Sha256)?,
+                okm,
+                "the 42-byte OKM of RFC 5869 Appendix A.1"
+            );
+            Ok(())
+        }
+
+        /// HKDF-Expand under SHA-384, which RFC 5869 gives no vector for,
+        /// equals the expansion ring computes: an implementation other than
+        /// the one sipnab ships.
+        #[test]
+        fn hkdf_sha384_expand_matches_an_independent_implementation() -> Result<(), TestError> {
+            /// ring's output-length parameter.
+            struct Len(usize);
+            impl ring::hkdf::KeyType for Len {
+                fn len(&self) -> usize {
+                    self.0
+                }
+            }
+            let prk = bytes_for("crypto-hkdf-384-prk", 48);
+            let info = b"tls13 c hs traffic";
+            for len in [12, 32, 48, 49, 100] {
+                let mut expected = vec![0u8; len];
+                ring::hkdf::Prk::new_less_safe(ring::hkdf::HKDF_SHA384, &prk)
+                    .expand(&[&info[..]], Len(len))
+                    .and_then(|okm| okm.fill(&mut expected))
+                    .map_err(|e| format!("{e:?}"))?;
+                let backend = AwsLcCryptoBackend;
+                assert_eq!(
+                    backend.hkdf_expand(&prk, info, len, HashAlg::Sha384)?,
+                    expected,
+                    "{len} bytes"
+                );
+            }
             Ok(())
         }
 
@@ -461,7 +578,7 @@ mod tests {
         /// and produces distinct output for distinct `info`.
         #[test]
         fn hkdf_expand_produces_correct_length() -> Result<(), TestError> {
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             // Use a 32-byte PRK (minimum for SHA-256)
             let prk = [0x07u8; 32];
             let info = b"tls13 key";
@@ -488,7 +605,7 @@ mod tests {
         /// HKDF-Expand is deterministic for the same PRK/info/length.
         #[test]
         fn hkdf_expand_deterministic() -> Result<(), TestError> {
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             let prk = [0x42u8; 32];
             let info = b"test info";
 
@@ -498,12 +615,12 @@ mod tests {
             Ok(())
         }
 
-        /// `RingCryptoBackend` is `Send + Sync` (compile-time assertion).
+        /// `AwsLcCryptoBackend` is `Send + Sync` (compile-time assertion).
         #[test]
-        fn ring_is_send_and_sync() -> Result<(), TestError> {
+        fn backend_is_send_and_sync() -> Result<(), TestError> {
             /// Compiles only if `T: Send + Sync` (the actual assertion).
             fn assert_send_sync<T: Send + Sync>() {}
-            assert_send_sync::<RingCryptoBackend>();
+            assert_send_sync::<AwsLcCryptoBackend>();
             Ok(())
         }
 
@@ -523,7 +640,7 @@ mod tests {
                 encryptor.encrypt_padded_vec::<cbc::cipher::block_padding::Pkcs7>(plaintext);
 
             // Decrypt
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             let decrypted = backend.aes_cbc_decrypt(&key, &iv, &ciphertext)?;
             assert_eq!(decrypted, plaintext);
             Ok(())
@@ -543,7 +660,7 @@ mod tests {
             let ciphertext =
                 encryptor.encrypt_padded_vec::<cbc::cipher::block_padding::Pkcs7>(plaintext);
 
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             let decrypted = backend.aes_cbc_decrypt(&key, &iv, &ciphertext)?;
             assert_eq!(decrypted, plaintext);
             Ok(())
@@ -552,7 +669,7 @@ mod tests {
         /// A 24-byte AES-CBC key is rejected with a length error.
         #[test]
         fn aes_cbc_invalid_key_length() -> Result<(), TestError> {
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             let result = backend.aes_cbc_decrypt(
                 &bytes_for("crypto-cbc-24", 24),
                 &bytes_for("crypto-cbc-24-iv", 16),
@@ -572,7 +689,7 @@ mod tests {
         /// AES-CBC ciphertext that is not a multiple of the block size errors.
         #[test]
         fn aes_cbc_invalid_ciphertext_length() -> Result<(), TestError> {
-            let backend = RingCryptoBackend;
+            let backend = AwsLcCryptoBackend;
             // Not a multiple of 16
             let result = backend.aes_cbc_decrypt(
                 &bytes_for("crypto-cbc-short-key", 16),
