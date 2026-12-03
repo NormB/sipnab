@@ -213,7 +213,6 @@ Totals: CLI 421, TUI 25, REST 53, MCP 80.
 - `--mcp-rate-limit-per-peer`
 - `--mcp-resource-url`
 - `--mcp-revoked-file`
-- `--mcp-sampling-budget`
 - `--mcp-signing-key`
 - `--mcp-signing-key-file`
 - `--mcp-sweep-deadline-ms`
