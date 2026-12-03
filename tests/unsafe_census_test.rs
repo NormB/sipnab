@@ -35,15 +35,14 @@
 mod unsafe_census;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use unsafe_census::census;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The census counts a block outside a test module.
 ///

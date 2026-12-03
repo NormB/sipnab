@@ -85,7 +85,7 @@ const MARKER_OPEN: &str = "<!-- snippet: ";
 const MARKER_CLOSE: &str = " -->";
 
 fn read(rel: &str) -> Result<String, TestError> {
-    Ok(std::fs::read_to_string(markdown::repo_root().join(rel))
+    Ok(std::fs::read_to_string(markdown::repo().join(rel))
         .map_err(|e| format!("read {rel}: {e}"))?)
 }
 
@@ -229,7 +229,7 @@ fn region(source: &str, name: &str) -> Result<String, String> {
 
 /// Every region name declared in the client trees, as `(file, region)`.
 fn declared_regions() -> Result<BTreeSet<(String, String)>, TestError> {
-    let root = markdown::repo_root();
+    let root = markdown::repo();
     let mut out = BTreeSet::new();
     for tree in CLIENT_TREES {
         walk(&root.join(tree), &mut |path| {
@@ -313,7 +313,7 @@ fn every_client_fence_is_its_program_region_byte_for_byte() -> Result<(), TestEr
         let Some((file, name)) = &f.source else {
             continue;
         };
-        let Ok(source) = std::fs::read_to_string(markdown::repo_root().join(file)) else {
+        let Ok(source) = std::fs::read_to_string(markdown::repo().join(file)) else {
             continue; // every_snippet_marker_resolves_to_one_region reports it
         };
         let Ok(expected) = region(&source, name) else {
@@ -373,7 +373,7 @@ fn every_snippet_marker_resolves_to_one_region() -> Result<(), TestError> {
                     "  {doc}:{line}: {file} is outside {CLIENT_TREES:?}, where CI builds clients"
                 ));
             }
-            match std::fs::read_to_string(markdown::repo_root().join(&file)) {
+            match std::fs::read_to_string(markdown::repo().join(&file)) {
                 Err(e) => bad.push(format!("  {doc}:{line}: {file}: {e}")),
                 Ok(source) => {
                     if let Err(why) = region(&source, &name) {

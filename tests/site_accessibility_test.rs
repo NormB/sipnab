@@ -43,9 +43,9 @@ const ANALYZE: &str = include_str!("../website/templates/analyze.html");
 const DIAGRAM_VIEWER: &str = include_str!("../website/static/js/diagram-viewer.js");
 const STYLE: &str = include_str!("../website/sass/style.scss");
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every Markdown file under `dir`, recursively, sorted.
 fn markdown_under(dir: &Path, out: &mut Vec<PathBuf>) {

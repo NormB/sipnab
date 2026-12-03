@@ -6,8 +6,9 @@
 //! Provides the unified `format_arrow` function that draws arrows between
 //! arbitrary column positions, as well as the legacy `format_arrow_right`
 //! and `format_arrow_left` wrappers for the Paragraph-based rendering path.
-//! Also home of the UTF-8-safe `truncate` helper used for labels throughout
-//! the call-flow view.
+//! Labels are shortened with [`crate::text::truncate_columns`].
+
+use crate::text::truncate_columns;
 
 /// Format an arrow between two column positions.
 ///
@@ -91,7 +92,7 @@ pub fn format_arrow_with_shaft(
         Some(label) if label_fits(label, src_x, dst_x) => Some(label.to_string()),
         Some(label) => {
             let avail = width.saturating_sub(4);
-            (avail >= 8).then(|| truncate(label, avail))
+            (avail >= 8).then(|| truncate_columns(label, avail))
         }
     };
     let arrow = match fit_label {
@@ -176,39 +177,6 @@ pub fn format_arrow_left(label: &str, width: usize, is_response: bool) -> String
     format!("{arrow_head}{left_str} {label} {right_str}")
 }
 
-/// Truncate a string to at most `max_len` DISPLAY COLUMNS, appending "..."
-/// if truncated (for ASCII input one column equals one char). A `max_len` of
-/// 3 or less keeps the leading chars that fit in `max_len` columns with no
-/// ellipsis. Width is measured with `unicode-width`, so CJK/emoji glyphs
-/// (2 columns) are counted correctly and never split mid-codepoint — the
-/// result may come in under the limit when a wide glyph straddles the cut.
-/// Returns the (possibly shortened) owned string.
-pub fn truncate(s: &str, max_len: usize) -> String {
-    use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-    if s.width() <= max_len {
-        return s.to_string();
-    }
-    // Take leading whole chars up to a column budget (never splitting a glyph).
-    let take_cols = |budget: usize| -> String {
-        let mut cols = 0usize;
-        let mut out = String::new();
-        for ch in s.chars() {
-            let w = ch.width().unwrap_or(0);
-            if cols + w > budget {
-                break;
-            }
-            cols += w;
-            out.push(ch);
-        }
-        out
-    };
-    if max_len <= 3 {
-        return take_cols(max_len);
-    }
-    // Reserve 3 columns for the "..." ellipsis.
-    format!("{}...", take_cols(max_len - 3))
-}
-
 // ── Tests ───────────────────────────────────────────────────────────
 
 /// Tests for arrow formatting and UTF-8-safe label truncation.
@@ -272,19 +240,6 @@ mod tests {
         assert!(arrow.starts_with('\u{25C0}')); // ◀
     }
 
-    /// Short input passes through; long input truncates to `max_len` with "...".
-    #[test]
-    fn truncate_long_string() {
-        assert_eq!(truncate("hello", 10), "hello");
-        assert_eq!(truncate("hello world foo", 10), "hello w...");
-    }
-
-    /// `max_len <= 3` keeps the first chars without an ellipsis.
-    #[test]
-    fn truncate_short_max() {
-        assert_eq!(truncate("hello", 3), "hel");
-    }
-
     /// `dst_x > src_x` renders a rightward arrow starting at `src_x + 1`.
     #[test]
     fn format_arrow_right_goes_right() {
@@ -311,71 +266,6 @@ mod tests {
         // Very narrow: width = 3
         let (arrow, _) = format_arrow("X", 10, 13, false);
         assert!(arrow.contains('\u{25B6}') || arrow.contains('\u{25C0}'));
-    }
-
-    // ── UTF-8 safe truncation ──────────────────────────────────────────
-
-    /// Input shorter than the limit is returned unchanged.
-    #[test]
-    fn truncate_short_string_unchanged() {
-        assert_eq!(truncate("hello", 10), "hello");
-    }
-
-    /// The ellipsis is counted inside the limit: 11 chars into 8 keeps 5 + "...".
-    #[test]
-    fn truncate_exact_fit() {
-        assert_eq!(truncate("hello world", 8), "hello...");
-    }
-
-    /// 2-byte Latin chars near the cut point truncate without panicking.
-    #[test]
-    fn truncate_multibyte_latin_no_panic() {
-        // "héllo wörld" contains 2-byte UTF-8 chars (é = 0xC3 0xA9, ö = 0xC3 0xB6)
-        let result = truncate("héllo wörld", 8);
-        assert!(result.len() <= 11); // Output bytes may vary due to multibyte
-        assert!(result.ends_with("..."));
-    }
-
-    /// 3-byte CJK chars truncate on a char boundary without panicking.
-    #[test]
-    fn truncate_cjk_no_panic() {
-        // "日本語テスト" — each char is 3 bytes in UTF-8
-        let result = truncate("日本語テスト", 6);
-        // Should not panic. The result length in bytes may be <= 6 or just the
-        // chars that fit plus "...", depending on boundary walking.
-        assert!(!result.is_empty());
-    }
-
-    /// Truncation is measured in DISPLAY COLUMNS, not bytes. Six wide CJK
-    /// chars (2 cols each, 3 bytes each) truncated to 8 columns must keep
-    /// exactly the two chars that fit before a 3-column ellipsis — byte
-    /// counting stopped after a single char ("日...").
-    #[test]
-    fn truncate_cjk_is_display_width_aware() {
-        use unicode_width::UnicodeWidthStr;
-        let out = truncate("日本語テスト", 8);
-        assert!(out.width() <= 8, "must fit the column budget: {out}");
-        assert!(
-            out.starts_with("日本"),
-            "display-width truncation keeps 2 CJK chars, got: {out}"
-        );
-        assert!(out.ends_with("..."), "ellipsis kept: {out}");
-    }
-
-    /// Width-2 emoji are truncated by columns, never split mid-codepoint,
-    /// and the result never overflows the column budget.
-    #[test]
-    fn truncate_emoji_is_display_width_aware() {
-        use unicode_width::UnicodeWidthStr;
-        let out = truncate("😀😀😀😀😀 x", 8);
-        assert!(out.width() <= 8, "must fit the column budget: {out}");
-        assert!(out.ends_with("..."), "ellipsis kept: {out}");
-        // No lone surrogate/half-codepoint: the string is valid UTF-8 by
-        // construction, and each retained glyph is a whole emoji.
-        assert!(
-            out.starts_with("😀😀"),
-            "two width-2 emoji fit in 8 - 3: {out}"
-        );
     }
 
     /// A wide CJK label must make the arrow span the FULL pipe gap so the

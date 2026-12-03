@@ -35,14 +35,16 @@ type TestError = Box<dyn std::error::Error>;
 
 const SCRIPT: &str = "scripts/reproducible-build.sh";
 
-fn repo() -> Result<PathBuf, TestError> {
+/// The repository root with symlinks resolved.
+fn canonical_repo() -> Result<PathBuf, TestError> {
     // Canonical: rustc sees the directory cargo was started in as the kernel
     // reports it, with symlinks resolved, so that is the prefix to remap.
     Ok(Path::new(env!("CARGO_MANIFEST_DIR")).canonicalize()?)
 }
 
 fn read(rel: &str) -> Result<String, TestError> {
-    Ok(std::fs::read_to_string(repo()?.join(rel)).map_err(|e| format!("read {rel}: {e}"))?)
+    Ok(std::fs::read_to_string(canonical_repo()?.join(rel))
+        .map_err(|e| format!("read {rel}: {e}"))?)
 }
 
 fn text(out: &Output) -> String {
@@ -57,9 +59,9 @@ fn text(out: &Output) -> String {
 /// Run the script from the checkout with `CARGO_HOME` set to `cargo_home`.
 fn script(args: &[&str], cargo_home: &str) -> Result<Output, TestError> {
     Ok(Command::new("bash")
-        .arg(repo()?.join(SCRIPT))
+        .arg(canonical_repo()?.join(SCRIPT))
         .args(args)
-        .current_dir(repo()?)
+        .current_dir(canonical_repo()?)
         .env("CARGO_HOME", cargo_home)
         .output()?)
 }
@@ -75,7 +77,7 @@ fn stdout(out: &Output) -> String {
 #[test]
 fn the_rustflags_remap_the_checkout_and_the_cargo_home() -> Result<(), TestError> {
     let flags = stdout(&script(&["--rustflags"], "/opt/some-cargo-home")?);
-    let root = repo()?.display().to_string();
+    let root = canonical_repo()?.display().to_string();
     for want in [
         format!("--remap-path-prefix={root}=/sipnab"),
         "--remap-path-prefix=/opt/some-cargo-home=/cargo".to_string(),
@@ -152,9 +154,9 @@ fn build_runs_the_release_command_with_every_flag() -> Result<(), TestError> {
         std::env::var("PATH").unwrap_or_default()
     );
     let out = Command::new("bash")
-        .arg(repo()?.join(SCRIPT))
+        .arg(canonical_repo()?.join(SCRIPT))
         .args(["build", "x86_64-unknown-linux-gnu", "full,bpf"])
-        .current_dir(repo()?)
+        .current_dir(canonical_repo()?)
         .env("PATH", path)
         .env("CARGO_HOME", "/opt/some-cargo-home")
         .env("RUSTFLAGS", "-Dwarnings")
@@ -206,7 +208,7 @@ fn build_runs_the_release_command_with_every_flag() -> Result<(), TestError> {
     // it is set, and the commit's own time is the one every rebuild agrees on.
     let commit_time = Command::new("git")
         .args(["log", "-1", "--format=%ct", "HEAD"])
-        .current_dir(repo()?)
+        .current_dir(canonical_repo()?)
         .output()?;
     let want = String::from_utf8_lossy(&commit_time.stdout)
         .trim()
@@ -237,7 +239,7 @@ fn compare_passes_identical_files_and_fails_differing_ones_with_evidence() -> Re
     std::fs::write(&c, b"same bytes /home/xx/src/main.rs")?;
     let run = |x: &Path, y: &Path| -> Result<std::process::Output, TestError> {
         Ok(Command::new("bash")
-            .arg(repo()?.join(SCRIPT))
+            .arg(canonical_repo()?.join(SCRIPT))
             .arg("compare")
             .arg(x)
             .arg(y)
@@ -494,9 +496,9 @@ fn build_switches_every_compiler_wrapper_off() -> Result<(), TestError> {
         std::env::var("PATH").unwrap_or_default()
     );
     let mut cmd = Command::new("bash");
-    cmd.arg(repo()?.join(SCRIPT))
+    cmd.arg(canonical_repo()?.join(SCRIPT))
         .args(["build", "x86_64-unknown-linux-gnu", "full"])
-        .current_dir(repo()?)
+        .current_dir(canonical_repo()?)
         .env("PATH", path)
         .env("CARGO_HOME", "/opt/some-cargo-home");
     for var in WRAPPER_VARS {

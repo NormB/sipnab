@@ -41,10 +41,9 @@ use std::process::{Command, Stdio};
 /// Any error, boxed, so `?` works on I/O, parse and lookup failures alike.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The script under test.
 fn script() -> PathBuf {

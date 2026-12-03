@@ -15,26 +15,7 @@ use std::path::Path;
 
 use crate::sip::dsl::FilterExpr;
 
-/// `word` as one POSIX shell word: as it is when every character is one no
-/// shell treats specially, else inside single quotes, each `'` in it written
-/// `'\''`.
-///
-/// Inside single quotes a POSIX shell gives no character a special meaning
-/// (`$`, `` ` ``, `\`, `"`, spaces and newlines included), so only the single
-/// quote itself needs the close-escape-reopen form.
-pub(in crate::tui) fn shell_quote(word: &str) -> String {
-    if !word.is_empty() && word.chars().all(is_plain_shell_char) {
-        return word.to_owned();
-    }
-    format!("'{}'", word.replace('\'', "'\\''"))
-}
-
-/// Whether a POSIX shell reads `c` as itself anywhere in a word: ASCII
-/// letters, digits and `_ @ % + = : , . / -`. A leading `~` (tilde expansion)
-/// and every other punctuation mark are left to the quoted form.
-fn is_plain_shell_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "_@%+=:,./-".contains(c)
-}
+pub(in crate::tui) use crate::text::shell_quote;
 
 /// The command line: `sipnab`, the source words, `--filter` and the filter,
 /// each word quoted by [`shell_quote`] and joined by one space.

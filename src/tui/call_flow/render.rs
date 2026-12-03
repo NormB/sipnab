@@ -18,15 +18,14 @@ use crate::sip::SipMessage;
 use crate::sip::dialog::SipDialog;
 use crate::sip::dialog_store::DialogStore;
 
+use crate::text::truncate_columns;
 use crate::tui::ColorMode;
 use crate::tui::SdpDisplayMode;
 use crate::tui::Theme;
 use crate::tui::TimestampMode;
 
 use super::FlowDisplayOptions;
-use super::arrows::{
-    format_arrow_left, format_arrow_right, format_arrow_with_shaft, label_fits, truncate,
-};
+use super::arrows::{format_arrow_left, format_arrow_right, format_arrow_with_shaft, label_fits};
 use super::prepare::{delta_style, format_message_label, format_sdp_codecs, message_style};
 use super::{
     ENDPOINT_COL_WIDTH, FormattedMessage, MIN_ARROW_WIDTH, Participant, SelectionState,
@@ -83,7 +82,7 @@ fn push_correlated_legs(lines: &mut Vec<Line<'static>>, correlated: &[&SipDialog
         lines.push(Line::from(Span::styled(
             format!(
                 "   \u{2194} Call-ID: {} ({})",
-                truncate(&leg.call_id, 40),
+                truncate_columns(&leg.call_id, 40),
                 leg.method
             ),
             Style::default().fg(theme.accent),
@@ -279,7 +278,7 @@ pub fn build_extended_flow_lines(
         Line::from(Span::styled(
             format!(
                 " Extended flow: {} + {}",
-                truncate(call_id, 40),
+                truncate_columns(call_id, 40),
                 crate::tui::count_noun(correlated.len(), "correlated leg", "correlated legs")
             ),
             Style::default()
@@ -842,7 +841,7 @@ impl Ladder<'_> {
                     self.area,
                     start,
                     y,
-                    truncate(&text, room),
+                    truncate_columns(&text, room),
                     style,
                 );
             }
@@ -1283,7 +1282,7 @@ fn draw_participant_labels(
         if cell_w == 0 {
             continue;
         }
-        let lbl = truncate(&p.label, cell_w.min(max_label));
+        let lbl = truncate_columns(&p.label, cell_w.min(max_label));
         let lbl_len = lbl.chars().count() as u16;
         if lbl_len == 0 {
             continue;
@@ -1777,8 +1776,8 @@ pub fn format_ladder(
 
     let mut lines: Vec<Line<'static>> = Vec::new();
 
-    let left_label = truncate(&left_addr, 25);
-    let right_label = truncate(&right_addr, 25);
+    let left_label = truncate_columns(&left_addr, 25);
+    let right_label = truncate_columns(&right_addr, 25);
 
     lines.push(ladder_header(
         &left_label,
@@ -1886,8 +1885,8 @@ fn format_ladder_with_options(
     let right_pipe_col = left_pipe_col + 1 + arrow_width;
 
     let mut lines: Vec<Line<'static>> = Vec::new();
-    let left_label = truncate(&left_addr, 25);
-    let right_label = truncate(&right_addr, 25);
+    let left_label = truncate_columns(&left_addr, 25);
+    let right_label = truncate_columns(&right_addr, 25);
 
     lines.push(ladder_header(
         &left_label,
@@ -3452,7 +3451,7 @@ mod tests {
                     .iter()
                     .map(|l| Participant {
                         addr: l.to_string(),
-                        label: truncate(l, 20),
+                        label: truncate_columns(l, 20),
                     })
                     .collect();
                 let msgs = vec![fmt_msg("12:00:00.000", SelectionState::Normal, 0, 1)?];

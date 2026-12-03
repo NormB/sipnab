@@ -48,15 +48,12 @@
 #[path = "../src/test_prereq.rs"]
 mod test_prereq;
 
-use std::path::Path;
-
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-/// Repository root, taken from `CARGO_MANIFEST_DIR`.
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a repo-relative file, panicking with the path on failure.
 fn read(rel: &str) -> Result<String, TestError> {

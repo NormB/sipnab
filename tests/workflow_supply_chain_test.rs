@@ -29,13 +29,13 @@
 //! fails the job instead of running.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn workflows() -> Result<Vec<(String, String)>, TestError> {
     let dir = repo().join(".github/workflows");

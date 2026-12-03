@@ -59,9 +59,9 @@ const CASES: &[(&str, &str, &[&str])] = &[
     ("sip_call", "tests/fixtures/sip_call.pcap", &[]),
 ];
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Write one export for `scripts/check-yang.py`, when it asked for them.
 fn export(door: &str, case: &str, doc: &Value) -> Result<(), TestError> {

@@ -166,9 +166,9 @@ mod fleet_center;
 // `tied_to_test`, so that a server a test starts ends with the test.
 include!("support/child_lifetime.rs");
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Runs sipnab from the repository root with no terminal and no config file.
 fn sipnab(args: &[&str]) -> Result<Output, TestError> {

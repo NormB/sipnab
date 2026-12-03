@@ -656,9 +656,7 @@ fn is_filename(text: &str) -> Result<bool, TestError> {
 // Walking the trees
 // ---------------------------------------------------------------------------
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+use markdown::repo;
 
 /// The published documentation: the wiki tree's top-level pages plus
 /// `internals/`, and everything under the website's `docs/`.

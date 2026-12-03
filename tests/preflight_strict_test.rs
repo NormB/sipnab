@@ -32,10 +32,9 @@ mod executable;
 /// The script under test.
 const SCRIPT: &str = "scripts/preflight.sh";
 
-/// Repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// One marked block of the script, exactly as it ships.
 ///
@@ -194,7 +193,7 @@ impl<'a> Case<'a> {
             pre: String::new(),
             tail: "",
             env: Vec::new(),
-            cwd: repo(),
+            cwd: repo().to_path_buf(),
         }
     }
 

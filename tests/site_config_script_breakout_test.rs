@@ -25,14 +25,11 @@
 //! script element, none of them legitimately needs `</`, and a sweep cannot
 //! be bypassed by wiring a fifth value into the template.
 
-use std::path::Path;
-
 type TestError = Box<dyn std::error::Error>;
 
-/// Repository root, taken from `CARGO_MANIFEST_DIR`.
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every string value in a parsed TOML document, as `(dotted.path, value)`.
 fn string_values(prefix: &str, value: &toml::Value, out: &mut Vec<(String, String)>) {

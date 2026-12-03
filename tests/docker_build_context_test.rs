@@ -21,13 +21,13 @@
 //! the workflow, not listed here, so renaming the report or moving the cache
 //! cannot slip past.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn read(rel: &str) -> Result<String, TestError> {
     Ok(std::fs::read_to_string(repo().join(rel)).map_err(|e| format!("read {rel}: {e}"))?)

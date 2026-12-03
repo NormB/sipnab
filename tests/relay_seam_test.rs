@@ -38,10 +38,9 @@ use std::path::PathBuf;
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file under one directory.
 fn rust_files(rel: &str) -> Vec<PathBuf> {

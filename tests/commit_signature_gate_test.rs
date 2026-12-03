@@ -23,9 +23,9 @@ type TestError = Box<dyn std::error::Error>;
 /// What git sends for the missing side of a ref update.
 const ZERO: &str = "0000000000000000000000000000000000000000";
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn script() -> PathBuf {
     repo().join("scripts/commit-signature-check.sh")

@@ -45,7 +45,6 @@
 #![cfg(feature = "full")]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 
 #[path = "support/mcp_reference.rs"]
 mod mcp_reference;
@@ -53,10 +52,9 @@ mod mcp_reference;
 /// Any error, boxed, so `?` works on I/O, parse and lookup failures alike.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every tool name registered under `src/mcp/`.
 ///
@@ -98,7 +96,7 @@ fn registered_tools() -> Result<BTreeSet<String>, TestError> {
 /// section called "Timing".
 fn tool_groups() -> Result<BTreeMap<String, Vec<String>>, TestError> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (_, src) in mcp_reference::read_pages(&repo())? {
+    for (_, src) in mcp_reference::read_pages(repo())? {
         let mut group: Option<String> = None;
         let mut in_fence = false;
         for line in src.lines() {

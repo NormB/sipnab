@@ -35,9 +35,9 @@ type TestError = Box<dyn std::error::Error>;
 /// The regeneration switch.
 const BLESS: &str = "SIPNAB_BLESS_YANG";
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Where the current revision is committed.
 fn committed() -> PathBuf {

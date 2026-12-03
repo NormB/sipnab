@@ -40,7 +40,7 @@ use clap::CommandFactory as _;
 mod test_prereq;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 type TestError = Box<dyn std::error::Error>;
 
@@ -50,10 +50,9 @@ const APPLY_ENV: &str = "SIPNAB_MAN_APPLY";
 /// The command that regenerates the page, quoted in every failure.
 const FIXER: &str = "SIPNAB_MAN_APPLY=1 cargo test --features full --test man_page_test";
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The man page as committed.
 fn man_page() -> Result<String, TestError> {

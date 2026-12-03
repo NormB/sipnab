@@ -47,10 +47,9 @@ use absence_scan::{
     test_fns,
 };
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file directly under `tests/`, excluding shared support modules.
 ///

@@ -29,9 +29,9 @@ use std::process::Command;
 /// Any error, boxed, so `?` works on I/O, parse and lookup failures alike.
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn keycast() -> PathBuf {
     repo().join("demos/keycast.py")

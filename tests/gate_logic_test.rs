@@ -41,8 +41,6 @@
 
 #![cfg(feature = "full")]
 
-use std::path::PathBuf;
-
 #[path = "support/release_logic.rs"]
 mod release_logic;
 
@@ -55,10 +53,9 @@ use release_logic::{
 /// Any error, boxed, so `?` works on every error type alike.
 type TestError = Box<dyn std::error::Error>;
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// A version triple standing in for "the newest tag", chosen so the tests do
 /// not depend on what this checkout is tagged at.

@@ -63,8 +63,6 @@
 
 #![cfg(feature = "full")]
 
-use std::path::PathBuf;
-
 use regex::Regex;
 use serde_json::Value;
 
@@ -108,10 +106,9 @@ const RETRACTION_MARKERS: &[&str] = &[
     "no longer",
 ];
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The golden-answer corpus, parsed.
 fn corpus() -> Result<Value, TestError> {

@@ -5216,15 +5216,7 @@ fn capture_identity_key(capture_id: &str) -> std::borrow::Cow<'_, str> {
 
 /// Render 16 bytes in the canonical `8-4-4-4-12` hyphenated hex form.
 fn format_uuid(bytes: &[u8; 16]) -> String {
-    let hex = |slice: &[u8]| -> String {
-        use std::fmt::Write as _;
-        slice.iter().fold(String::new(), |mut out, b| {
-            // Writing into a String cannot fail; the result is discarded
-            // because there is no error to propagate.
-            let _ = write!(out, "{b:02x}");
-            out
-        })
-    };
+    use crate::text::hex;
     format!(
         "{}-{}-{}-{}-{}",
         hex(&bytes[0..4]),

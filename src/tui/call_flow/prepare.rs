@@ -19,8 +19,8 @@ use crate::tui::Theme;
 use crate::tui::TimestampMode;
 
 use super::FlowDisplayOptions;
-use super::arrows::truncate;
 use super::{FormattedMessage, Participant, RtpFlowStream, SelectionState, TS_COL_WIDTH};
+use crate::text::truncate_columns;
 
 /// Compute a color-coded style for a delta timestamp based on its magnitude.
 ///
@@ -519,7 +519,7 @@ fn discover_participants(
             if i >= signaling {
                 return Participant {
                     addr: ip.to_string(),
-                    label: truncate(&opts.resolver.label_ip(ip, opts.name_mode), 20),
+                    label: truncate_columns(&opts.resolver.label_ip(ip, opts.name_mode), 20),
                 };
             }
             // Bracketed for IPv6: `2001:db8::1:5060` cannot be read back
@@ -529,7 +529,7 @@ fn discover_participants(
             let display = opts.resolver.label(ip, port, opts.name_mode);
             Participant {
                 addr,
-                label: truncate(&display, 20),
+                label: truncate_columns(&display, 20),
             }
         })
         .collect();

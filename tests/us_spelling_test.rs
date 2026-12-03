@@ -29,7 +29,6 @@
 //! carry is a file where misspellings are allowed.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 #[path = "support/tracked.rs"]
 mod tracked;
@@ -263,9 +262,9 @@ fn wire_contexts() -> Vec<String> {
     vec![format!("\"{}\"", british_form("cance", "lled"))]
 }
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every British-suffixed word in `text`, lowercased.
 ///

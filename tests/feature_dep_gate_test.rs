@@ -21,16 +21,16 @@
 #[path = "../src/test_scratch.rs"]
 mod test_scratch;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// The error a fallible test returns: any error, boxed, so `?` works on
 /// I/O, parse and JSON errors alike.
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// 1. The tree currently satisfies the check.
 ///

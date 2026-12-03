@@ -8,6 +8,13 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The MCP `generate_wireshark_filter` command leaves a plain file name unquoted.**
+  - Effect: A plain name such as `capture.pcap` follows `tshark -r` bare, where it was `'capture.pcap'`. A name with spaces or shell characters is still quoted.
+
 ## [0.5.282] - 2026-12-03
 
 ### Added

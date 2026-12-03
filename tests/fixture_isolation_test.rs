@@ -58,10 +58,9 @@ mod absence_scan;
 
 use absence_scan::{cross_reference, defines, ratchet_pins, split_raw_strings, test_fns};
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Every `.rs` file directly under `tests/`.
 fn test_files() -> Vec<PathBuf> {

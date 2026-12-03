@@ -13,15 +13,14 @@
 //! the file that actually wires it: `deny.toml`, the tracked lockfiles,
 //! `.github/dependabot.yml`, and the two workflows that run the scanners.
 
-use std::path::Path;
 use std::process::Command;
 
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn read(rel: &str) -> Result<String, TestError> {
     let p = repo().join(rel);

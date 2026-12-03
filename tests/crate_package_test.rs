@@ -26,9 +26,9 @@ type TestError = Box<dyn std::error::Error>;
 /// crates.io's default `max_upload_size` for a `.crate` file.
 const CRATES_IO_MAX_UPLOAD_BYTES: u64 = 10 * 1024 * 1024;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// `sipnab-bpf-types`' own version, read from its manifest.
 fn bpf_types_version() -> Result<String, TestError> {

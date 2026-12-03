@@ -20,6 +20,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "g729")]
+use crate::text::hex;
+
 /// The table file's name in the default directory.
 pub const TABLE_FILE_NAME: &str = "g729-tables.bin";
 
@@ -203,17 +206,6 @@ pub fn values_hash(bytes: &[u8]) -> Option<String> {
         at += 2 * count;
     }
     Some(hex(&hasher.finalize()))
-}
-
-/// Lowercase hex.
-#[cfg(feature = "g729")]
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes.iter().fold(String::new(), |mut s, b| {
-        // Writing to a String cannot fail.
-        let _ = write!(s, "{b:02x}");
-        s
-    })
 }
 
 /// The tables loaded once for the process, after the first successful load.

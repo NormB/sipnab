@@ -19,15 +19,15 @@
 //! Scope note: this does not verify sipnab *deserves* the badge. It verifies
 //! the sheet does not claim things that stopped being true.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use regex::Regex;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 fn read(rel: &str) -> Result<String, TestError> {
     let p = repo().join(rel);

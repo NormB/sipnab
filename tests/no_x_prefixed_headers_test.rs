@@ -37,9 +37,9 @@ use std::path::PathBuf;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The only `X-` name sipnab may send, lower-cased for comparison.
 const ALLOWED: &[&str] = &["x-content-type-options"];

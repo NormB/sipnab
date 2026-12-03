@@ -16,14 +16,14 @@
 #[path = "../src/test_scratch.rs"]
 mod test_scratch;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 type TestError = Box<dyn std::error::Error>;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 fn script() -> PathBuf {
     repo().join("scripts/code-scanning-clean.py")
 }

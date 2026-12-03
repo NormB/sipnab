@@ -68,10 +68,9 @@ mod source_scan;
 // Tree access
 // ---------------------------------------------------------------------------
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Read a file, naming it on failure.
 fn read(p: &Path) -> Result<String, TestError> {

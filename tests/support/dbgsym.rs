@@ -17,10 +17,9 @@ use std::process::{Command, Output};
 /// on I/O and parse errors alike.
 pub type TestError = Box<dyn std::error::Error>;
 
-/// Repository root, taken from `CARGO_MANIFEST_DIR`.
-pub fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "repo.rs"]
+mod repo_root;
+pub use repo_root::repo;
 
 /// `scripts/split-debuginfo.sh`.
 pub fn script() -> PathBuf {

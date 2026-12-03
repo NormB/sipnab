@@ -23,7 +23,6 @@
 //! cheap to fix.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 /// The error a test returns: any error, boxed, so `?` works on I/O,
 /// parse and JSON errors alike.
@@ -32,9 +31,9 @@ type TestError = Box<dyn std::error::Error>;
 #[path = "support/source_scan.rs"]
 mod source_scan;
 
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// Source text of a file or a whole directory, with comments removed.
 ///

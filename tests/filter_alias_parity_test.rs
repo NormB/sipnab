@@ -36,9 +36,9 @@ type TestError = Box<dyn std::error::Error>;
 
 const FIXTURE: &str = "website/static/demos/sample-call.pcap";
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The `sipnab` cargo built for this test, wherever the layout puts it.
 fn bin() -> PathBuf {

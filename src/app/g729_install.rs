@@ -23,7 +23,8 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use crate::cli::g729_args::{G729Cli, G729Command};
-use crate::rtp::g729_tables::{TABLE_FILE_NAME, TableLocation, hex};
+use crate::rtp::g729_tables::{TABLE_FILE_NAME, TableLocation};
+use crate::text::hex;
 
 /// The ITU-T G.729 (06/2012) software package, Release 3: the public link,
 /// which needs no login.

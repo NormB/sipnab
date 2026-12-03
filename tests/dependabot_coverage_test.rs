@@ -32,7 +32,6 @@
 mod tracked;
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 /// Any error a test can return.
 type TestError = Box<dyn std::error::Error>;
@@ -54,10 +53,9 @@ struct Update {
     dirs: Vec<String>,
 }
 
-/// The repository root.
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
+#[path = "support/repo.rs"]
+mod repo;
+use repo::repo;
 
 /// The value after `key:` on `line`, unquoted, or `None` when the line does not
 /// set `key`. A trailing comment is dropped.
