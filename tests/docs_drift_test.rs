@@ -5869,7 +5869,13 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // one markdown file added.
     // 347 -> 349 (WC2a): docs/stability.md, the stability how-to, and its
     // generated mirror website/content/docs/stability.md.
-    const EXPECTED_MARKDOWN_FILES: usize = 349;
+    // 349 -> 350 (TLA+ pilot): docs/design/formal-sip-dialog.md, a design
+    // page with no site mirror. Attributed against the staged diff:
+    // `--diff-filter=A` lists it as the one markdown file added.
+    // 350 -> 351 (AI policy): AI_POLICY.md, which has no site mirror;
+    // `--diff-filter=A` on the staged diff lists it as the one markdown
+    // file added. (#989 counted 349 -> 350 on its own; train 3 holds both.)
+    const EXPECTED_MARKDOWN_FILES: usize = 351;
     /// How many tables this gate expects to walk.
     ///
     /// Named rather than written twice. The count and the failure message
@@ -6830,7 +6836,16 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1546 -> 1548 (AUDIO-EXPORT-ONE-STREAM): the stream-key table of
     // "Listen to one stream of a call" in docs/call-quality.md and its site
     // mirror (+2).
-    const EXPECTED_TABLES: usize = 1548;
+    // 1548 -> 1560 (TLA+ pilot): the twelve tables of
+    // docs/design/formal-sip-dialog.md, which has no site mirror (+12; the
+    // page has twelve `|---` separator rows).
+    // 1560 -> 1553 (changelog outlines 0.5.164 down to 0.1.0-alpha): these
+    // CHANGELOG.md tables become outline sub-bullets (-7): the 0.5.119
+    // `--cores` throughput table; the 0.5.96 round-trip source table, the
+    // 0.5.91 `--cores` table and the 0.5.88 P-Charging-Vector strategy
+    // table; the 0.5.70 per-platform `-d` default table and the 0.5.53
+    // output-error exit table; the 0.4.16 `--cores` before/after table.
+    const EXPECTED_TABLES: usize = 1553;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;

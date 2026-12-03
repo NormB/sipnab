@@ -35150,6 +35150,17 @@ states. A state that no machine reaches is a state that no filter can select:
 - `Expired` is a de-registration. It is a 2xx to a `REGISTER` whose `Contact` granted
   zero seconds.
 - `Redirected` is a 3xx. Every machine can draw it.
+- `Canceled` means the cancel took effect: the callee's 487 came back, or no final response followed the `CANCEL` within 32 s.
+  - A `CANCEL` alone changes nothing; the call keeps its label until then
+    ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1)).
+  - A 2xx, 486 or 302 that crossed the `CANCEL` decides the call: `InCall`, `Failed` or `Redirected`.
+  - One captured after the 2xx, 486 or 302 changes nothing
+    ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
+  - The 32 s run on the capture clock: they show once a later message of the call arrives, or in a view that shows the state at a time, such as the TUI call list.
+- A `BYE` makes a call `Completed` only after the callee answered it.
+  - A caller's `BYE` while it rings leaves it `Ringing`; the callee's 487 then makes it `Canceled`
+    ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
+- A re-INVITE's answer changes the session, not the call's state.
 
 <!-- vale off -->
 
@@ -86559,21 +86570,31 @@ The transition table in
 [`dialog_state_machine.rs`](../../src/sip/dialog_state_machine.rs) resolves this
 by CSeq method.
 
-- A CANCEL request moves the dialog to `Canceled`.
-- So does the 487 on its own.
-- Either is sufficient.
+- `Canceled` means the cancel took effect.
+- A CANCEL request alone changes nothing: it only asks
+  ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1)).
+  - The call keeps its label, `Trying` or `Ringing`.
+- The 487 to the INVITE makes the call `Canceled`, with or without the CANCEL in the capture.
   - A CANCEL can travel a different path from the response.
   - A capture can begin mid-dialog.
-  - Requiring both once left a canceled call sitting in `Ringing` forever.
-- The 487 is the reported outcome.
+- When no final response follows the CANCEL within 64*T1 (32 s) of capture time, the call is `Canceled` too.
+  - RFC 3261 9.1 has the caller consider the INVITE canceled then.
+  - The capture clock decides: a later message of the call, or a view that asks for the state at a time.
+- A final response that crossed the CANCEL decides the call.
+  - A 2xx makes it `InCall`; a 486 makes it `Failed`; a 302 makes it `Redirected`.
+- A CANCEL after the final response changes nothing
+  ([RFC 3261 section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
+  - It crossed that response on the wire; the callee answers it with a 481 or a 200.
 - The 200 that merely acknowledged the CANCEL transaction drops out.
   It belongs to a different CSeq.
+- So a final label, once shown, never changes.
 
 The transaction is a coordinate of the table, not a filter the code applies afterwards.
 This exchange shows why.
 
 - A capture may open on any of these five messages.
-- Open on the `CANCEL` or the `487`, and the caller gave up.
+- Open on the `487`, and the caller gave up.
+- Open on the `CANCEL`, and the caller asked to give up; the 487, or 64*T1 with no final response, says it did.
 - Open on the `200`, and nothing yet says how the call ended.
   - It is the same family and the same code that establishes a call one line above.
   - It has the opposite meaning.
@@ -86583,6 +86604,17 @@ The sibling case runs the other way.
 - A `2xx` answering a `BYE` *is* evidence the session ended
   ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
 - So a call whose `BYE` fell outside the capture still leaves `InCall`.
+
+A `BYE` completes only a call the callee answered.
+
+- The caller may send a `BYE` while the call is still ringing
+  ([RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15)).
+  - No session exists yet, so the call stays `Ringing`.
+  - The callee answers the pending INVITE, normally with a 487, and that decides it: `Canceled`.
+  - If the callee's 2xx crossed the `BYE`, the callee answered and the `BYE` then ended the call: `Completed`.
+- A `BYE` after a 486 or a 302 matches no dialog and draws a 481; the call stays `Failed` or `Redirected`.
+- sipnab matches a re-INVITE's answer to the re-INVITE by its CSeq number.
+  - It changes the session, not the call's state.
 
 ```mermaid
 sequenceDiagram
@@ -90248,6 +90280,15 @@ A run gets at most three attempts this way.
 The script re-runs attempts 1 and 2, and leaves attempt 3 as it ended.
 The limit is `MAX_ATTEMPTS` in the script, and the workflow file holds no second copy of it.
 
+When GitHub answers a read with HTTP 5xx, or the read gets no answer at all, the script tries it again after 5, 15 and 45 seconds.
+It makes a 4xx read only once, because a 4xx answer is about the request.
+It also makes the request that starts the re-run only once: a 5xx does not say the re-run did not start.
+On 2026-12-02 run 46920485127 failed on one jobs read that answered HTTP 502, and attempt 3 of the run it watched never started.
+
+[`scripts/gh-retry.py`](../../scripts/gh-retry.py) holds that rule, and every `gh` read in CI goes through it.
+The DCO check in `pr-text.yml` reads each commit by running `python3 scripts/gh-retry.py api` with the arguments it gave `gh api` before.
+`rerun-not-acquired.py`, `release-records.py` and `advertise-release.py` import it.
+
 The script leaves these cases for a person:
 
 - A job that failed or timed out, in a run where another job never started.
@@ -92746,7 +92787,7 @@ What goes into an entry:
 [`changelog_format_test`](../../tests/changelog_format_test.rs) holds the format.
 
 - It reads `[Unreleased]` and every release section down to the one that its `CONVERTED_DOWN_TO` names.
-- The sections below that one keep the old form until a later change rewrites them and lowers the constant.
+- That constant names 0.1.0, the release of the oldest heading `0.1.0-alpha`, so the test judges every section of the file; a pre-release label counts as its release.
 - It prints the section, the lead and the rule for each entry that departs from the format.
 - A `Not released.` paragraph and a `**Held:**` line are the only text it allows outside an entry.
 

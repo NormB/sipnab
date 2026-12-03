@@ -14,12 +14,13 @@ GitHub is not reachable from a test, so the resolution is tested as a pure
 function over the shape `gh api repos/OWNER/NAME/releases` returns.
 """
 
+import os
 import pathlib
 import subprocess
 import sys
 
 import pytest
-from conftest import load
+from conftest import fake_gh, fake_gh_calls, load
 
 ad = load("advertise-release")
 
@@ -275,3 +276,40 @@ def test_the_shared_marker_file_is_the_one_the_rust_gate_reads():
     # cannot move a set of lines the gate does not check.
     src = (REPO / "tests/docs_drift_test.rs").read_text()
     assert 'include_str!("../scripts/download-markers.txt")' in src
+
+
+# ---------------------------------------------------------------------------
+# GH-API-TRANSIENT-RETRY: the releases read goes through scripts/gh-retry.py,
+# so a 5xx or a lost connection is retried and a 4xx is not. `gh` is a stub
+# on PATH; the delays are zero.
+# ---------------------------------------------------------------------------
+
+
+def _fake(monkeypatch, tmp_path, *answers):
+    monkeypatch.setenv("PATH", f"{fake_gh(tmp_path, *answers)}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(ad.GH, "RETRY_DELAYS", (0, 0))
+
+
+def test_a_502_on_the_releases_read_is_retried(monkeypatch, tmp_path):
+    _fake(monkeypatch, tmp_path, (1, "", "HTTP 502: Bad Gateway"), (0, '[{"tag_name": "v1.0.0"}]', ""))
+    assert ad.read_releases("o/r") == [{"tag_name": "v1.0.0"}]
+    assert fake_gh_calls(tmp_path) == ["api repos/o/r/releases?per_page=30"] * 2
+
+
+def test_a_tls_timeout_on_the_releases_read_is_retried(monkeypatch, tmp_path):
+    _fake(monkeypatch, tmp_path, (1, "", "net/http: TLS handshake timeout"), (0, "[]", ""))
+    assert ad.read_releases("o/r") == []
+
+
+def test_a_404_on_the_releases_read_is_refused_after_one_try(monkeypatch, tmp_path):
+    _fake(monkeypatch, tmp_path, (1, "", "HTTP 404: Not Found"))
+    with pytest.raises(ad.AdvertiseError, match="HTTP 404"):
+        ad.read_releases("o/r")
+    assert len(fake_gh_calls(tmp_path)) == 1
+
+
+def test_a_releases_read_that_keeps_answering_503_is_refused_after_the_retries(monkeypatch, tmp_path):
+    _fake(monkeypatch, tmp_path, (1, "", "HTTP 503: Service Unavailable"))
+    with pytest.raises(ad.AdvertiseError, match=r"`gh api repos/o/r/releases\?per_page=30` exited 1"):
+        ad.read_releases("o/r")
+    assert len(fake_gh_calls(tmp_path)) == 3

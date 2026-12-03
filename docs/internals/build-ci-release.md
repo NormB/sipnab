@@ -587,6 +587,15 @@ A run gets at most three attempts this way.
 The script re-runs attempts 1 and 2, and leaves attempt 3 as it ended.
 The limit is `MAX_ATTEMPTS` in the script, and the workflow file holds no second copy of it.
 
+When GitHub answers a read with HTTP 5xx, or the read gets no answer at all, the script tries it again after 5, 15 and 45 seconds.
+It makes a 4xx read only once, because a 4xx answer is about the request.
+It also makes the request that starts the re-run only once: a 5xx does not say the re-run did not start.
+On 2026-12-02 run 46920485127 failed on one jobs read that answered HTTP 502, and attempt 3 of the run it watched never started.
+
+[`scripts/gh-retry.py`](../../scripts/gh-retry.py) holds that rule, and every `gh` read in CI goes through it.
+The DCO check in `pr-text.yml` reads each commit by running `python3 scripts/gh-retry.py api` with the arguments it gave `gh api` before.
+`rerun-not-acquired.py`, `release-records.py` and `advertise-release.py` import it.
+
 The script leaves these cases for a person:
 
 - A job that failed or timed out, in a run where another job never started.
@@ -3085,7 +3094,7 @@ What goes into an entry:
 [`changelog_format_test`](../../tests/changelog_format_test.rs) holds the format.
 
 - It reads `[Unreleased]` and every release section down to the one that its `CONVERTED_DOWN_TO` names.
-- The sections below that one keep the old form until a later change rewrites them and lowers the constant.
+- That constant names 0.1.0, the release of the oldest heading `0.1.0-alpha`, so the test judges every section of the file; a pre-release label counts as its release.
 - It prints the section, the lead and the rule for each entry that departs from the format.
 - A `Not released.` paragraph and a `**Held:**` line are the only text it allows outside an entry.
 

@@ -33,6 +33,11 @@ MAX_ATTEMPTS attempts made without a person.
 
 Usage:
     rerun-not-acquired.py --repo OWNER/NAME --run-id N [--attempt N] [--apply]
+                          [--retry-delays S,S,...]
+
+A read that GitHub answers with 5xx, or that gets no answer at all, is
+retried after each of the --retry-delays (default 5,15,45 seconds); a 4xx is
+not retried, and neither is the POST that starts a re-run.
 
 Without --apply the decision is printed and nothing is changed. --attempt is
 the attempt the caller was told about; when the run has since moved to a
@@ -45,10 +50,13 @@ re-run a workflow (GH_TOKEN with `actions: write` in a workflow).
 """
 
 import argparse
+import importlib.util
 import json
+import pathlib
 import re
 import subprocess
 import sys
+import time
 
 # The annotation GitHub puts on a job that no hosted runner took.
 NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
@@ -209,22 +217,43 @@ def decide(run, jobs, annotations, max_attempts=MAX_ATTEMPTS):
     return "rerun", "no hosted runner took: " + "; ".join(never)
 
 
-def gh_api(*args) -> str:
-    out = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
-    if out.returncode != 0:
-        raise ApiError(f"gh api {' '.join(args)}: {out.stderr.strip()}")
-    return out.stdout
+def _load_gh_retry():
+    """scripts/gh-retry.py, the one rule for retrying a gh call."""
+    path = pathlib.Path(__file__).resolve().parent / "gh-retry.py"
+    spec = importlib.util.spec_from_file_location("gh_retry", path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault(spec.name, mod)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def gh_json(*args):
-    text = gh_api(*args)
+# Every gh call goes through gh-retry.py (GH-API-TRANSIENT-RETRY): run
+# 46920485127 failed on 2026-12-02 when one jobs read answered HTTP 502 and
+# was made once, and the attempt it would have started never ran.
+GH = _load_gh_retry()
+RETRY_DELAYS = GH.RETRY_DELAYS
+MAX_RETRY_DELAYS = 8
+
+
+def gh_api(*args, delays=None, sleep=time.sleep, runner=subprocess.run) -> str:
+    """`gh api ARGS`'s output. gh-retry.py retries a read that fails transiently;
+    a write, such as the POST that starts a re-run, is made once."""
+    call = ["api", *args]
+    try:
+        return GH.gh(call, read=GH.is_read(call), delays=delays, sleep=sleep, runner=runner)
+    except GH.GhError as err:
+        raise ApiError(f"gh api {' '.join(args)}: {err.stderr}") from err
+
+
+def gh_json(*args, delays=None):
+    text = gh_api(*args, delays=delays)
     try:
         return json.loads(text)
     except json.JSONDecodeError as err:
         raise ApiError(f"gh api {' '.join(args)}: not JSON ({err})") from err
 
 
-def read_jobs(repo, run_id, attempt):
+def read_jobs(repo, run_id, attempt, delays=None):
     """Every job of the attempt, or ApiError when the pages do not add up."""
     jobs = []
     total = None
@@ -233,7 +262,7 @@ def read_jobs(repo, run_id, attempt):
             f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}"
             f"/jobs?per_page={PER_PAGE}&page={page}"
         )
-        answer = gh_json(path)
+        answer = gh_json(path, delays=delays)
         if not isinstance(answer, dict) or not isinstance(answer.get("jobs"), list):
             raise ApiError(f"{path}: no jobs list")
         if total is None:
@@ -246,11 +275,11 @@ def read_jobs(repo, run_id, attempt):
     return jobs
 
 
-def read_annotations(repo, job_id):
+def read_annotations(repo, job_id, delays=None):
     notes = []
     for page in range(1, MAX_PAGES + 1):
         path = f"repos/{repo}/check-runs/{job_id}/annotations?per_page={PER_PAGE}&page={page}"
-        answer = gh_json(path)
+        answer = gh_json(path, delays=delays)
         if not isinstance(answer, list):
             raise ApiError(f"{path}: not a list")
         notes.extend(answer)
@@ -271,16 +300,28 @@ def _repo(text):
     return text
 
 
+def _delays(text):
+    """argparse type for --retry-delays: up to MAX_RETRY_DELAYS whole seconds, comma-separated."""
+    parts = text.split(",")
+    if len(parts) > MAX_RETRY_DELAYS or not all(re.fullmatch(r"[0-9]{1,4}", p) for p in parts):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a list of at most {MAX_RETRY_DELAYS} whole seconds, comma-separated"
+        )
+    return tuple(int(p) for p in parts)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--repo", required=True, type=_repo)
     ap.add_argument("--run-id", required=True, type=_count)
     ap.add_argument("--attempt", type=_count)
     ap.add_argument("--apply", action="store_true")
+    ap.add_argument("--retry-delays", type=_delays, default=RETRY_DELAYS)
     args = ap.parse_args(argv)
+    delays = args.retry_delays
 
     try:
-        run = gh_json(f"repos/{args.repo}/actions/runs/{args.run_id}")
+        run = gh_json(f"repos/{args.repo}/actions/runs/{args.run_id}", delays=delays)
         latest = run.get("run_attempt") if isinstance(run, dict) else None
         blocked = run_blocks(run)
         if blocked is None and args.attempt is not None and latest != args.attempt:
@@ -288,9 +329,9 @@ def main(argv=None) -> int:
         if blocked:
             verdict, reason = "leave", blocked
         else:
-            jobs = read_jobs(args.repo, args.run_id, latest)
+            jobs = read_jobs(args.repo, args.run_id, latest, delays)
             annotations = {
-                job["id"]: read_annotations(args.repo, job["id"])
+                job["id"]: read_annotations(args.repo, job["id"], delays)
                 for job in jobs
                 if is_candidate(job) and _is_count(job.get("id"))
             }
@@ -303,7 +344,9 @@ def main(argv=None) -> int:
         if not args.apply:
             print("not applied: --apply was not given")
             return 0
-        # The answer to this request has no body to read.
+        # The answer to this request has no body to read. As a write it is
+        # made once: a 5xx does not say the re-run was not started, and a
+        # second POST could start one more attempt than the limit allows.
         gh_api("-X", "POST", f"repos/{args.repo}/actions/runs/{args.run_id}/rerun-failed-jobs")
         print(
             f"::notice::Re-ran the failed jobs of run {args.run_id} after attempt "

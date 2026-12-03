@@ -22,6 +22,8 @@
 //!   where a vulnerability is reported. It links the rules `MAINTAINERS.md`
 //!   and `SECURITY.md` already state instead of copying them, and the pages a
 //!   contributor reads first link it.
+//! - AI policy: `README.md` links `AI_POLICY.md`, which links the No AI Slop
+//!   manifesto and names no AI product or company.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -420,6 +422,70 @@ fn s16_support_links_governance_md() -> Result<(), TestError> {
         "SUPPORT.md must link GOVERNANCE.md"
     );
     Ok(())
+}
+
+/// The manifesto `AI_POLICY.md` says the project follows.
+const MANIFESTO_URL: &str = "https://www.slopmanifesto.com/";
+
+/// Names that would credit one AI product or company rather than describe
+/// how the project works. Lowercase; matched against lowercased text.
+const AI_PRODUCT_WORDS: &[&str] = &[
+    "claude",
+    "anthropic",
+    "openai",
+    "chatgpt",
+    "copilot",
+    "gemini",
+    "co-authored-by",
+    "generated with",
+];
+
+/// The words of `AI_PRODUCT_WORDS` that `text` contains, in list order.
+fn ai_product_words(text: &str) -> Vec<&'static str> {
+    let lower = text.to_lowercase();
+    AI_PRODUCT_WORDS
+        .iter()
+        .copied()
+        .filter(|w| lower.contains(w))
+        .collect()
+}
+
+#[test]
+fn s18_readme_links_ai_policy_md() -> Result<(), TestError> {
+    assert!(
+        gov::links_to(&read("README.md")?, "AI_POLICY.md"),
+        "README.md must link AI_POLICY.md"
+    );
+    Ok(())
+}
+
+#[test]
+fn s19_ai_policy_md_links_the_manifesto() -> Result<(), TestError> {
+    assert!(
+        gov::links_to(&read("AI_POLICY.md")?, MANIFESTO_URL),
+        "AI_POLICY.md must link {MANIFESTO_URL}"
+    );
+    Ok(())
+}
+
+#[test]
+fn s20_ai_policy_md_names_no_ai_product() -> Result<(), TestError> {
+    let found = ai_product_words(&read("AI_POLICY.md")?);
+    assert!(
+        found.is_empty(),
+        "AI_POLICY.md describes how the project works and credits no tool; it names {found:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn f23_a_product_name_in_any_case_is_found() {
+    let found = ai_product_words("Text.\n\nDrafted with COPILOT, then OpenAI.\n");
+    assert_eq!(
+        found,
+        ["openai", "copilot"],
+        "a product name must be found whatever its case"
+    );
 }
 
 /// The fixtures the failure tests break pass every rule unbroken, so each

@@ -58,11 +58,15 @@
 //!
 //! The reason is that the advancing transitions in the INVITE family of
 //! `sip::dialog_state_machine` are guarded by a precondition on the *current*
-//! state, while only the terminal ones are unconditional:
+//! state:
 //!
 //! * `180`/`183` advance only from `Trying` or `Ringing`.
-//! * A 2xx to INVITE advances only from `Trying`, `Ringing` or `Canceled`.
-//! * `BYE` → `Completed` and `CANCEL` → `Canceled` are unconditional.
+//! * Every final response to the INVITE advances only from `Trying` or
+//!   `Ringing`, so a final state is never replaced.
+//! * `BYE` → `Completed` only where a session may be up (`Trying`, `InCall`,
+//!   `Transferring`); a `CANCEL` alone changes nothing, and the `487` (or 64*T1
+//!   with no final response) makes the call `Canceled`. Both rules came from
+//!   the TLA+ conformance test, `docs/design/formal-sip-dialog.md`.
 //!
 //! So a late provisional or a late 2xx arriving *after* the call already ended
 //! cannot pull a terminal state backwards — which is exactly the reordering a

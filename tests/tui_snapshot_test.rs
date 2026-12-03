@@ -1439,12 +1439,20 @@ mod tui_snapshots {
     }
 
     /// Snapshot: `Y` in the call list after an Expression was applied: the
-    /// command line it copied, shown over the list.
+    /// command line it copied, shown over the list, and the copy's outcome on
+    /// the status line.
+    ///
+    /// The copy runs on a worker thread. This snapshot used to show
+    /// "Copying…" or the outcome depending on which finished first, and
+    /// failed CI that way (TUI-SNAPSHOT-COPY-RACE). The fake copy here is
+    /// slow on purpose, so the frame shows the outcome only because
+    /// `handle_key` waits for the worker.
     #[test]
     fn call_list_copied_command_line_popup() -> Result<(), TestError> {
         let backend = TestBackend::new(80, 24);
         let mut terminal = Terminal::new(backend)?;
         let mut app = test_app_with_dialogs()?;
+        app.use_slow_test_clipboard_for_test();
         app.handle_key(crossterm::event::KeyCode::F(7));
         for _ in 0..9 {
             app.handle_key(crossterm::event::KeyCode::Tab);

@@ -21,7 +21,8 @@ use crate::tui::{App, KeyCode, KeyEvent, Popup, StatusMessage};
 /// Without one, or for text no shell word can carry: sets the status line
 /// error and opens nothing.
 pub(in crate::tui) fn copy_filter_command(app: &mut App) {
-    copy_filter_command_with(app, crate::tui::clipboard::copy_to_clipboard);
+    let copy = app.clipboard_copy;
+    copy_filter_command_with(app, copy);
 }
 
 /// [`copy_filter_command`] with the copy passed in; tests pass one that never

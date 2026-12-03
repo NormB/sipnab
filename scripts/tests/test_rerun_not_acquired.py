@@ -379,7 +379,9 @@ def _stub_gh(tmp_path, run_, pages, annotations):
     """A `gh` that answers the run, jobs and annotations reads from files.
 
     `pages` is the list of jobs pages. A file named `fail` holds a text;
-    a call whose arguments contain it exits 1.
+    a call whose arguments contain it exits 1, writing the text of the file
+    `fail_message` (default "HTTP 502: stub failure") to stderr. A file
+    `fail_times` holding N limits that to the first N such calls.
     """
     (tmp_path / "run.json").write_text(json.dumps(run_))
     for n, page in enumerate(pages, start=1):
@@ -398,8 +400,14 @@ line = " ".join(a)
 (d / "calls.log").open("a").write(line + "\\n")
 fail = d / "fail"
 if fail.exists() and fail.read_text() in line:
-    sys.stderr.write("HTTP 502: stub failure\\n")
-    sys.exit(1)
+    times = d / "fail_times"
+    left = int(times.read_text()) if times.exists() else -1
+    if left != 0:
+        if left > 0:
+            times.write_text(str(left - 1))
+        message = d / "fail_message"
+        sys.stderr.write((message.read_text() if message.exists() else "HTTP 502: stub failure") + "\\n")
+        sys.exit(1)
 if a[0] != "api":
     sys.exit("unexpected gh call: " + line)
 if a[1:3] == ["-X", "POST"]:
@@ -552,10 +560,16 @@ def test_the_third_attempt_is_left_before_any_job_is_read(tmp_path):
 def test_a_failed_api_call_is_an_error_and_not_a_decision(tmp_path, failing):
     bindir = _stub_gh(tmp_path, run(), [_page([never_ran(3)])], acquired_never(3))
     (tmp_path / "fail").write_text(failing.strip())
-    out, calls = _cli(tmp_path, bindir, "--run-id", "500", "--attempt", "1", "--apply")
+    out, calls = _cli(
+        tmp_path, bindir, "--run-id", "500", "--attempt", "1", "--apply", "--retry-delays", "0,0"
+    )
     assert out.returncode == 1
     assert "decision:" not in out.stdout or failing == "POST"
     assert "stub failure" in out.stderr
+    hits = [c for c in calls if failing.strip() in c]
+    # A read that keeps answering 502 is tried once and retried twice; the
+    # POST is never retried, because a 502 does not say it was not taken.
+    assert len(hits) == (1 if failing == "POST" else 3), calls
     if failing != "POST":
         assert _posts(calls) == []
 
@@ -766,3 +780,153 @@ def test_only_the_run_completed_event_applies_the_decision():
 def test_the_workflow_runs_the_script_under_test():
     ran = re.findall(r"python3 (\S+)", _code(_workflow()))
     assert ran == ["scripts/rerun-not-acquired.py", "scripts/rerun-not-acquired.py"]
+
+
+# ---------------------------------------------------------------------------
+# RERUN-NOT-ACQUIRED-NO-API-RETRY: a read that GitHub answers with 5xx, or
+# that never reaches GitHub, is retried a bounded number of times.
+#
+# Run 46920485127 of the rerun-not-acquired workflow failed on 2026-12-02:
+# one `gh api .../runs/<id>/attempts/2/jobs` read answered HTTP 502, the
+# script exited 1 on it, and attempt 3 of the run it watched never started.
+# A 4xx is an answer about the request, so it is never retried. The POST that
+# starts a re-run is never retried either: a 502 does not say the re-run was
+# not started, and a second POST could start another attempt. The rule itself
+# is scripts/gh-retry.py's, and scripts/tests/test_gh_retry.py holds it; these
+# tests hold that this script's calls go through it.
+# ---------------------------------------------------------------------------
+
+
+class _Gh:
+    """A runner for gh_api: answers from a list of (returncode, stdout, stderr)."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = []
+
+    def __call__(self, cmd, **kw):
+        self.calls.append(cmd)
+        code, out, err = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        return subprocess.CompletedProcess(cmd, code, out, err)
+
+
+def test_gh_api_retries_a_502_and_returns_the_answer():
+    gh, slept = _Gh((1, "", "HTTP 502: Bad Gateway"), (0, '{"ok": 1}', "")), []
+    assert rerun.gh_api("repos/o/r", delays=(5, 15), sleep=slept.append, runner=gh) == '{"ok": 1}'
+    assert len(gh.calls) == 2
+    assert slept == [5]
+
+
+def test_gh_api_waits_each_delay_in_turn_before_it_gives_up():
+    gh, slept = _Gh((1, "", "HTTP 503: Service Unavailable")), []
+    with pytest.raises(rerun.ApiError, match="HTTP 503"):
+        rerun.gh_api("repos/o/r", delays=(5, 15, 45), sleep=slept.append, runner=gh)
+    assert len(gh.calls) == 4
+    assert slept == [5, 15, 45]
+
+
+def test_gh_api_does_not_retry_a_404():
+    gh, slept = _Gh((1, "", "HTTP 404: Not Found")), []
+    with pytest.raises(rerun.ApiError, match="HTTP 404"):
+        rerun.gh_api("repos/o/r", delays=(5, 15), sleep=slept.append, runner=gh)
+    assert len(gh.calls) == 1
+    assert slept == []
+
+
+def test_gh_api_does_not_retry_a_403():
+    gh, slept = _Gh((1, "", "HTTP 403: Resource not accessible by integration")), []
+    with pytest.raises(rerun.ApiError):
+        rerun.gh_api("repos/o/r", delays=(5,), sleep=slept.append, runner=gh)
+    assert len(gh.calls) == 1
+
+
+def test_gh_api_retries_a_connection_reset():
+    gh, slept = _Gh((1, "", "read: connection reset by peer"), (0, "[]", "")), []
+    assert rerun.gh_api("repos/o/r", delays=(2,), sleep=slept.append, runner=gh) == "[]"
+    assert slept == [2]
+
+
+def test_gh_api_stops_retrying_when_the_answer_turns_to_a_4xx():
+    gh, slept = _Gh((1, "", "HTTP 502: Bad Gateway"), (1, "", "HTTP 404: Not Found")), []
+    with pytest.raises(rerun.ApiError, match="HTTP 404"):
+        rerun.gh_api("repos/o/r", delays=(5, 15, 45), sleep=slept.append, runner=gh)
+    assert len(gh.calls) == 2
+    assert slept == [5]
+
+
+def test_gh_api_with_no_delays_tries_once():
+    gh, slept = _Gh((1, "", "HTTP 502: Bad Gateway")), []
+    with pytest.raises(rerun.ApiError):
+        rerun.gh_api("repos/o/r", delays=(), sleep=slept.append, runner=gh)
+    assert len(gh.calls) == 1
+
+
+def test_gh_api_names_each_retry_on_stderr(capsys):
+    gh = _Gh((1, "", "HTTP 502: Bad Gateway"), (0, "{}", ""))
+    rerun.gh_api("repos/o/r", delays=(5,), sleep=lambda s: None, runner=gh)
+    err = capsys.readouterr().err
+    assert "HTTP 502" in err and "retrying in 5 s" in err, err
+
+
+def test_the_default_retry_delays_are_bounded():
+    # The workflow job must end well inside its timeout: three retries,
+    # 5 + 15 + 45 s of waiting at most.
+    assert rerun.RETRY_DELAYS == (5, 15, 45)
+
+
+def test_a_502_on_the_jobs_read_is_retried_and_the_run_is_rerun(tmp_path):
+    # Run 46920485127: one jobs read answered 502 and no attempt 3 started.
+    bindir = _stub_gh(tmp_path, run(attempt=2), [_page([job(1), never_ran(3)])], acquired_never(3))
+    (tmp_path / "fail").write_text("/jobs?")
+    (tmp_path / "fail_times").write_text("1")
+    out, calls = _cli(
+        tmp_path, bindir, "--run-id", "500", "--attempt", "2", "--apply", "--retry-delays", "0,0"
+    )
+    assert out.returncode == 0, out.stderr
+    assert len([c for c in calls if "/jobs?" in c]) == 2, calls
+    assert _posts(calls) == ["api -X POST repos/example/project/actions/runs/500/rerun-failed-jobs"]
+    assert "decision: rerun" in out.stdout
+
+
+def test_a_502_on_the_run_read_is_retried(tmp_path):
+    bindir = _stub_gh(tmp_path, run(), [_page([job(1), never_ran(3)])], acquired_never(3))
+    (tmp_path / "fail").write_text("/actions/runs/500")
+    (tmp_path / "fail_times").write_text("2")
+    out, calls = _cli(tmp_path, bindir, "--run-id", "500", "--attempt", "1", "--retry-delays", "0,0")
+    assert out.returncode == 0, out.stderr
+    assert "decision: rerun" in out.stdout
+
+
+def test_a_404_on_the_jobs_read_is_an_error_after_one_try(tmp_path):
+    bindir = _stub_gh(tmp_path, run(), [_page([job(1), never_ran(3)])], acquired_never(3))
+    (tmp_path / "fail").write_text("/jobs?")
+    (tmp_path / "fail_message").write_text("HTTP 404: Not Found")
+    out, calls = _cli(
+        tmp_path, bindir, "--run-id", "500", "--attempt", "1", "--apply", "--retry-delays", "0,0"
+    )
+    assert out.returncode == 1
+    assert len([c for c in calls if "/jobs?" in c]) == 1, calls
+    assert _posts(calls) == []
+
+
+def test_a_502_on_the_post_is_not_retried(tmp_path):
+    bindir = _stub_gh(tmp_path, run(), [_page([job(1), never_ran(3)])], acquired_never(3))
+    (tmp_path / "fail").write_text("POST")
+    (tmp_path / "fail_times").write_text("1")
+    out, calls = _cli(
+        tmp_path, bindir, "--run-id", "500", "--attempt", "1", "--apply", "--retry-delays", "0,0"
+    )
+    assert out.returncode == 1
+    assert len(_posts(calls)) == 1, calls
+
+
+@pytest.mark.parametrize("delays", ["x", "5,-1", "5,,15", "1,2,3,4,5,6,7,8,9", "5;id"])
+def test_retry_delays_that_are_not_a_short_list_of_seconds_are_refused(tmp_path, delays):
+    bindir = _stub_gh(tmp_path, run(), [_page([job(1)])], {})
+    out, calls = _cli(tmp_path, bindir, "--run-id", "500", "--retry-delays", delays)
+    assert out.returncode == 2, out.stderr
+    assert calls == []
+
+
+def test_the_workflow_uses_the_default_retry_delays():
+    assert "--retry-delays" not in _code(_workflow())
