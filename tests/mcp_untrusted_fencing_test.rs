@@ -11,11 +11,7 @@
 //!
 //! This gate lives in `tests/` rather than beside the code, alongside the
 //! project's other source-scanning gates (`dev_docs_drift_test`,
-//! `shard_peek_parity_test`). It also has to: the scan needs a `"\n}"` needle to
-//! find the end of a struct, and `scripts/check-unwrap.py` counts braces
-//! literally, so that one character inside a string collapses its depth and ends
-//! the enclosing `#[cfg(test)]` exemption early. Keeping the scan out of `src/`
-//! sidesteps a brace-counting bug rather than encoding a workaround into it.
+//! `shard_peek_parity_test`).
 
 #![cfg(feature = "mcp")]
 

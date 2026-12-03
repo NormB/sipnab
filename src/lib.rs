@@ -310,7 +310,15 @@
 // `-D warnings`, so both doc lints are hard gates in practice.
 #![warn(missing_docs)]
 #![warn(clippy::missing_docs_in_private_items)]
-#![warn(clippy::unwrap_used, clippy::expect_used)]
+// tests/production_abort_lints_test.rs checks every crate root states these.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
 
 /// Write one line to stderr, as `eprintln!` does, and ignore a failed write.
 ///

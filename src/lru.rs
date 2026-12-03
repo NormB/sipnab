@@ -410,7 +410,7 @@ mod tests {
         *map.get_or_insert_with(1, || 10) += 1;
         assert_eq!(map.peek(&1), Some(&11));
         map.get_or_insert_with(2, || 20);
-        let touched = map.get_or_insert_with(1, || unreachable!("1 is present"));
+        let touched = map.get_or_insert_with(1, || panic!("1 is present"));
         assert_eq!(*touched, 11);
         map.get_or_insert_with(3, || 30);
         assert_eq!(map.len(), 2, "the cap holds");

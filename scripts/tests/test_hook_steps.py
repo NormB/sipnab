@@ -229,7 +229,8 @@ def test_edge_every_step_heading_in_the_hook_goes_through_step():
     hook = (REPO / ".githooks/pre-commit").read_text()
     bare = [line for line in hook.splitlines() if re.match(r'\s*echo -n "  \S.*\.\.\. "', line)]
     assert bare == [], bare
-    assert len(re.findall(r'^\s*step "[^"\t]+"$', hook, re.M)) >= 20
+    # A floor, so the pattern still reads the hook; removing a step is not a failure.
+    assert len(re.findall(r'^\s*step "[^"\t]+"$', hook, re.M)) >= 17
 
 
 def test_edge_the_table_script_reads_what_the_hook_wrote(pc):  # noqa: F811

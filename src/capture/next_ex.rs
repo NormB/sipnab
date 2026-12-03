@@ -294,7 +294,7 @@ mod tests {
                     *h = header_ptr;
                     1
                 },
-                || unreachable!("no error was reported"),
+                || panic!("no error was reported"),
             )
         };
         // Deliberately not formatting `got`: were it `Some`, printing it would

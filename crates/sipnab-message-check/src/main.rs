@@ -19,6 +19,17 @@
 //! `SIPNAB_MESSAGE_WHOLE=1` reads past a scissors line; unset or empty, the
 //! scan stops there; any other value is an error.
 
+// No abort on a production path; tests are exempt through clippy.toml.
+// tests/production_abort_lints_test.rs checks every crate root states this.
+#![warn(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
+
 use std::process::ExitCode;
 
 #[path = "../../../tests/support/ai_attribution.rs"]
