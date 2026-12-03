@@ -8,11 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
-
-**Held:** the 2026-12-02 merge train lands first, in the coordinator's order (the CLI-order PR, #982, the gh-retry PR, #983); the release follows at once.
-
-Not released. The commit message check runs a small development tool instead of building sipnab; no user of the released artifacts can see it.
+## [0.5.282] - 2026-12-03
 
 ### Added
 
