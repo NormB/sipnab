@@ -149,6 +149,128 @@ fn a_long_lived_tool_keeps_its_first_release() {
     );
 }
 
+/// The release each tool first shipped in, as `CHANGELOG.md` recorded it when
+/// the released sections were rewritten as outlines (0.5.78 down to 0.5.52).
+///
+/// A rewrite or a bulk edit of an old section moves a tool's answer when it
+/// drops the tool's first mention, or when it strips the `()` that keeps a
+/// function such as `explain_response_code()` apart from the tool of that
+/// name: the function's older section then reads as the tool's release. A
+/// count of `()` spans cannot see either, and the outline format removes
+/// function names on purpose, so the answer itself is pinned here.
+const FIRST_RELEASES: &[(&str, &str)] = &[
+    ("actions_revert", "0.5.196"),
+    ("aggregate_dialogs", "0.5.123"),
+    ("await_condition", "0.5.141"),
+    ("build_evidence_package", "0.5.130"),
+    ("cancel_find_in_captures", "0.5.207"),
+    ("capture_health", "0.5.81"),
+    ("capture_status", "0.5.70"),
+    ("check_codec_negotiation", "0.5.70"),
+    ("compare_captures", "0.5.130"),
+    ("compare_dialogs", "0.5.70"),
+    ("decode_evidence", "0.5.130"),
+    ("decode_ng", "0.5.139"),
+    ("describe_endpoint", "0.5.130"),
+    ("diagnose_registration", "0.5.70"),
+    ("evaluate_expectations", "0.5.130"),
+    ("explain_attribution", "0.5.139"),
+    ("explain_response_code", "0.5.70"),
+    ("explain_rule", "0.5.75"),
+    ("export_audio", "0.5.70"),
+    ("export_capture", "0.5.70"),
+    ("export_vcon", "0.5.125"),
+    ("find_correlated", "0.5.81"),
+    ("find_in_captures", "0.5.160"),
+    ("find_in_captures_status", "0.5.207"),
+    ("find_problems", "0.3.2"),
+    ("generate_fail2ban_rule", "0.5.130"),
+    ("generate_repro", "0.5.130"),
+    ("generate_wireshark_filter", "0.5.130"),
+    ("get_call_tree", "0.5.130"),
+    ("get_capture_report", "0.5.123"),
+    ("get_dialog", "0.3.2"),
+    ("get_dialog_report", "0.3.2"),
+    ("get_message", "0.3.2"),
+    ("get_sdp_timeline", "0.5.70"),
+    ("group_dialogs", "0.5.130"),
+    ("hep_senders", "0.5.185"),
+    ("lint_dialog", "0.5.75"),
+    ("list_captures", "0.5.70"),
+    ("list_dialogs", "0.3.2"),
+    ("list_tls_libraries", "0.5.102"),
+    ("media_diagnostics", "0.5.100"),
+    ("open_capture", "0.5.74"),
+    ("query_relay", "0.5.139"),
+    ("reconcile_orphans", "0.5.139"),
+    ("relay_compare", "0.5.170"),
+    ("relay_stats", "0.5.170"),
+    ("render_ladder", "0.3.2"),
+    ("rtp_stats", "0.3.2"),
+    ("runtime_stats", "0.5.156"),
+    ("save_findings", "0.5.81"),
+    ("search_by_time", "0.5.70"),
+    ("search_messages", "0.3.2"),
+    ("security_findings", "0.3.2"),
+    ("server_capabilities", "0.5.70"),
+    ("show_evidence", "0.5.84"),
+    ("shutdown_server", "0.5.70"),
+    ("siprec_metadata", "0.5.151"),
+    ("start_tls_capture", "0.5.102"),
+    ("stop_tls_capture", "0.5.102"),
+    ("tail_dialogs", "0.3.2"),
+    ("tfps_ban", "0.5.148"),
+    ("tfps_banned", "0.5.148"),
+    ("tfps_dropped", "0.5.148"),
+    ("tfps_labels", "0.5.148"),
+    ("tfps_status", "0.5.148"),
+    ("tfps_unban", "0.5.148"),
+    ("timeline", "0.5.130"),
+    ("top_talkers", "0.5.130"),
+    ("triage_call", "0.5.70"),
+    ("validate_filter", "0.5.130"),
+    ("validate_message", "0.5.75"),
+    ("validate_vcon", "0.5.142"),
+];
+
+/// Every pinned tool keeps the first release `FIRST_RELEASES` records, and a
+/// registered tool the table does not list resolves to a release newer than
+/// every pinned one (it shipped after the pin), or to `Unreleased`.
+#[test]
+fn every_tool_keeps_its_recorded_first_release() {
+    let mut moved = Vec::new();
+    for (tool, expected) in FIRST_RELEASES {
+        let found = since_version(tool);
+        if found != Some(*expected) {
+            moved.push(format!("{tool}: recorded {expected}, now {found:?}"));
+        }
+    }
+    let newest = FIRST_RELEASES
+        .iter()
+        .map(|(_, version)| numeric(version))
+        .max()
+        .unwrap_or_default();
+    for tool in registered() {
+        if FIRST_RELEASES.iter().any(|(pinned, _)| *pinned == tool) {
+            continue;
+        }
+        match since_version(&tool) {
+            Some("Unreleased") => {}
+            Some(version) if numeric(version) > newest => {}
+            other => moved.push(format!(
+                "{tool}: not in FIRST_RELEASES and resolves to {other:?}, which is not \
+                 newer than every pinned release"
+            )),
+        }
+    }
+    assert!(
+        moved.is_empty(),
+        "a tool's first release moved: an edit of CHANGELOG.md dropped its first \
+         mention, or stripped the `()` of a function that shares its name:\n{}",
+        moved.join("\n")
+    );
+}
+
 /// The index knows names that are no longer registered, and callers must
 /// intersect rather than treat it as the tool list.
 ///

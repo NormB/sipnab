@@ -655,7 +655,22 @@ def test_the_largest_section_of_the_changelog_is_under_the_bound():
     sizes = sorted(((len(text), version) for version, text in rn.every_release_text(changelog, "NormB/sipnab")), reverse=True)
     largest, version = sizes[0]
     assert largest <= rn.BOUND, f"the section of {version} is {largest} characters"
-    assert largest > 30000, f"the census read {largest} for {version}: the sections are no longer measured"
+    # The census must measure the section it names, not a fragment of it. A
+    # fixed floor (it was 30000) measured the size of the biggest section, which
+    # the outline rewrite of the old sections shrinks on purpose. The section is
+    # cut from the file here independently instead: the release text joins
+    # wrapped lines and makes links absolute, so it can lose whitespace but
+    # never a visible character.
+    text = dict(rn.every_release_text(changelog, "NormB/sipnab"))[version]
+    raw = re.search(
+        rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)", changelog, re.S | re.M
+    ).group(1)
+    shown = len(re.sub(r"\s", "", text))
+    cut = len(re.sub(r"\s", "", raw))
+    assert cut > 0 and shown >= cut, (
+        f"the census read {shown} visible characters for {version}, and the file holds {cut}: "
+        "the sections are no longer measured"
+    )
 
 
 def test_no_link_of_any_release_text_is_relative():

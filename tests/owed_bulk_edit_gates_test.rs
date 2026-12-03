@@ -72,22 +72,28 @@ fn every_registered_tool_resolves_a_since_version() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The changelog must still contain function-call forms at all.
+/// The changelog still holds the function form the `\(\)` edit stripped.
 ///
-/// This is the invariant `\(\)` destroyed, stated directly. If a future edit
-/// strips `()` from every code span again, the distinction between "a fix to
-/// the function" and "the release that added the tool" silently collapses, and
-/// `since_version` starts answering with releases that predate the tool.
+/// This is the invariant `\(\)` destroyed, stated on the instance it hit:
+/// `explain_response_code()` (0.5.68, the function) must keep its parentheses,
+/// or `since_version` answers 0.5.68 for the tool that shipped in 0.5.70.
+///
+/// It used to be a floor of more than 50 `()` spans. The outline rewrite of
+/// the released sections removes function names on purpose (format rule 3), so
+/// a count measures that rewrite rather than an edit's damage. The whole
+/// surface is pinned instead: `every_tool_keeps_its_recorded_first_release` in
+/// `tests/mcp_since_version_test.rs` records each tool's first release, and
+/// `scripts/check-changelog-merge.py` refuses any change to the released part
+/// that does not move `.config/changelog-released.sha256`.
 #[test]
 fn the_changelog_still_distinguishes_a_function_from_a_tool() -> Result<(), TestError> {
     let text = std::fs::read_to_string(repo().join("CHANGELOG.md"))
         .map_err(|e| format!("CHANGELOG.md: {e}"))?;
-    let call_forms = text.matches("()`").count();
     assert!(
-        call_forms > 50,
-        "only {call_forms} function-call code spans left in the changelog. An edit \
-         has stripped the parentheses that separate `name()` (the function) from \
-         `name` (the tool), which is the pair mcp::since reads"
+        text.contains("`explain_response_code()`"),
+        "CHANGELOG.md no longer holds `explain_response_code()` in call form. An \
+         edit has stripped the parentheses that separate `name()` (the function) \
+         from `name` (the tool), which is the pair mcp::since reads"
     );
     Ok(())
 }

@@ -92787,7 +92787,7 @@ What goes into an entry:
 [`changelog_format_test`](../../tests/changelog_format_test.rs) holds the format.
 
 - It reads `[Unreleased]` and every release section down to the one that its `CONVERTED_DOWN_TO` names.
-- The sections below that one keep the old form until a later change rewrites them and lowers the constant.
+- That constant names 0.1.0, the release of the oldest heading `0.1.0-alpha`, so the test judges every section of the file; a pre-release label counts as its release.
 - It prints the section, the lead and the rule for each entry that departs from the format.
 - A `Not released.` paragraph and a `**Held:**` line are the only text it allows outside an entry.
 

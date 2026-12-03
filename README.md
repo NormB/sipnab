@@ -587,6 +587,8 @@ We welcome contributions.
   It also says what we have decided not to build.
 - [GOVERNANCE.md](GOVERNANCE.md) says how someone becomes a committer and how
   the project makes decisions.
+- [AI_POLICY.md](AI_POLICY.md) says how AI coding agents take part in the
+  work and which gates every change passes.
 
 ## Security
 
