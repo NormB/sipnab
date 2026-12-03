@@ -185,8 +185,9 @@ impl Confirm {
     ///
     /// `message` is what they read; `label` titles the single checkbox and
     /// `consequence` describes what saying yes does. All three are sipnab's own
-    /// words — no captured text reaches this, for the reason
-    /// [`super::sampling`] spells out at length about the other direction.
+    /// words — no captured text reaches this: a `From` or `User-Agent` holds
+    /// whatever a scanner chose to send, and a question built from it would
+    /// let the sender write what the person is asked to approve.
     ///
     /// # Why every failure is a refusal
     ///
