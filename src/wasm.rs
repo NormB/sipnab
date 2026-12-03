@@ -278,12 +278,7 @@ impl SipnabSession {
         let Some(dialog) = self.dialog_store.get(call_id) else {
             return String::new();
         };
-        let rows = crate::mermaid::dialog_rows(&dialog.messages, dialog.timing.pdd_ms());
-        crate::mermaid::sequence_diagram_rows(
-            &rows,
-            &|endpoint: &str| endpoint.to_string(),
-            crate::mermaid::MAX_MESSAGES,
-        )
+        crate::mermaid::messages_diagram(&dialog.messages, dialog.timing.pdd_ms())
     }
 
     /// Number of SIP dialogs in the loaded capture.

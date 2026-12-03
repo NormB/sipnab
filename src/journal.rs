@@ -169,6 +169,19 @@ fn io(what: &str, path: &Path, e: std::io::Error) -> JournalError {
     JournalError::Io(format!("{what} {}: {e}", path.display()))
 }
 
+/// What [`Journal::append`] writes a record to and syncs: the segment file,
+/// or, in a unit test, a recorder of the calls it receives.
+trait Segment: Write + Send + Sync + std::fmt::Debug {
+    /// Flush the written bytes to the device, as [`File::sync_data`] does.
+    fn sync_data(&mut self) -> std::io::Result<()>;
+}
+
+impl Segment for File {
+    fn sync_data(&mut self) -> std::io::Result<()> {
+        File::sync_data(self)
+    }
+}
+
 /// An open, locked journal.
 #[derive(Debug)]
 pub struct Journal {
@@ -177,7 +190,7 @@ pub struct Journal {
     /// Held for the lock's lifetime; dropping it releases the journal.
     _lock: File,
     /// The open segment, appended to.
-    file: File,
+    file: Box<dyn Segment>,
     /// Its path.
     segment: PathBuf,
     /// Its number.
@@ -258,7 +271,7 @@ impl Journal {
         let mut journal = Self {
             dir: dir.to_path_buf(),
             _lock: lock,
-            file,
+            file: Box::new(file),
             segment,
             segment_no,
             segment_len,
@@ -355,7 +368,7 @@ impl Journal {
     pub fn roll_over(&mut self, state: serde_json::Value) -> Result<u64, JournalError> {
         let no = self.segment_no + 1;
         let path = segment_path(&self.dir, no);
-        self.file = open_segment(&path, true)?;
+        self.file = Box::new(open_segment(&path, true)?);
         sync_dir(&self.dir)?;
         self.segment = path;
         self.segment_no = no;
@@ -604,6 +617,169 @@ fn sync_dir(dir: &Path) -> Result<(), JournalError> {
     File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|e| io("syncing", dir, e))
+}
+
+#[cfg(test)]
+mod append_order_tests {
+    //! `append` writes a record, syncs it, and only then returns. A test
+    //! cannot see durability on a real file (the page cache answers every read
+    //! whether or not the line was synced), so these swap the segment for one
+    //! that records the calls it receives.
+
+    use super::{Journal, Segment};
+    use std::sync::{Arc, Mutex};
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// One call a [`Recorder`] received.
+    #[derive(Debug, PartialEq)]
+    enum Call {
+        Write(Vec<u8>),
+        Flush,
+        Sync,
+    }
+
+    /// The calls a [`Recorder`] received, in order, shared with the test.
+    type CallLog = Arc<Mutex<Vec<Call>>>;
+
+    /// A segment that logs each call, and fails the write or the sync on request.
+    #[derive(Debug)]
+    struct Recorder {
+        log: CallLog,
+        fail_write: bool,
+        fail_sync: bool,
+    }
+
+    impl std::io::Write for Recorder {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.fail_write {
+                return Err(std::io::Error::other("write refused"));
+            }
+            self.log
+                .lock()
+                .map_err(|_| std::io::Error::other("poisoned"))?
+                .push(Call::Write(buf.to_vec()));
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.log
+                .lock()
+                .map_err(|_| std::io::Error::other("poisoned"))?
+                .push(Call::Flush);
+            Ok(())
+        }
+    }
+
+    impl Segment for Recorder {
+        fn sync_data(&mut self) -> std::io::Result<()> {
+            if self.fail_sync {
+                return Err(std::io::Error::other("sync refused"));
+            }
+            self.log
+                .lock()
+                .map_err(|_| std::io::Error::other("poisoned"))?
+                .push(Call::Sync);
+            Ok(())
+        }
+    }
+
+    /// A journal in a fresh directory whose segment is a [`Recorder`].
+    fn recorded(
+        fail_write: bool,
+        fail_sync: bool,
+    ) -> Result<(tempfile::TempDir, Journal, CallLog), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut journal, _) = Journal::open(dir.path(), "run-seam")?;
+        let log = Arc::new(Mutex::new(Vec::new()));
+        journal.file = Box::new(Recorder {
+            log: Arc::clone(&log),
+            fail_write,
+            fail_sync,
+        });
+        Ok((dir, journal, log))
+    }
+
+    fn calls(log: &CallLog) -> Result<Vec<Call>, TestError> {
+        Ok(std::mem::take(&mut *log.lock().map_err(|_| "poisoned")?))
+    }
+
+    #[test]
+    fn append_writes_the_record_then_syncs_it_then_returns() -> Result<(), TestError> {
+        let (_d, mut j, log) = recorded(false, false)?;
+        let seq = j.append("action_intent", serde_json::json!({"id": "a-1"}))?;
+        let got = calls(&log)?;
+        assert_eq!(got.len(), 2, "one write and one sync: {got:?}");
+        assert!(
+            matches!(&got[0], Call::Write(b) if b.ends_with(b"\n")),
+            "the whole record line is written first: {got:?}"
+        );
+        assert_eq!(
+            got[1],
+            Call::Sync,
+            "then it is synced, before append returns"
+        );
+        assert_eq!(seq, 1, "append returns the record's sequence number");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_sync_fails_the_append_and_does_not_advance_the_sequence() -> Result<(), TestError> {
+        let (_d, mut j, _log) = recorded(false, true)?;
+        let err = j
+            .append("action_intent", serde_json::json!({"id": "a-1"}))
+            .err()
+            .ok_or("append succeeded although the sync failed")?;
+        assert!(
+            err.to_string().contains("syncing"),
+            "the error names the sync: {err}"
+        );
+        assert_eq!(j.seq, 0, "a record whose sync failed is not counted");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failed_write_is_not_synced_and_fails_the_append() -> Result<(), TestError> {
+        let (_d, mut j, log) = recorded(true, false)?;
+        let err = j
+            .append("action_intent", serde_json::json!({"id": "a-1"}))
+            .err()
+            .ok_or("append succeeded although the write failed")?;
+        assert!(
+            err.to_string().contains("writing"),
+            "the error names the write: {err}"
+        );
+        assert_eq!(
+            calls(&log)?,
+            Vec::new(),
+            "nothing is synced after a failed write"
+        );
+        assert_eq!(j.seq, 0, "a record that was not written is not counted");
+        Ok(())
+    }
+
+    #[test]
+    fn each_of_several_appends_is_synced_before_the_next_is_written() -> Result<(), TestError> {
+        let (_d, mut j, log) = recorded(false, false)?;
+        for i in 1..=3_u64 {
+            let seq = j.append("action_intent", serde_json::json!({"id": i}))?;
+            assert_eq!(seq, i, "sequence numbers count up from 1");
+        }
+        let got = calls(&log)?;
+        let shape: Vec<&str> = got
+            .iter()
+            .map(|c| match c {
+                Call::Write(_) => "write",
+                Call::Flush => "flush",
+                Call::Sync => "sync",
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            ["write", "sync", "write", "sync", "write", "sync"],
+            "every record is synced before the next one starts"
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]
