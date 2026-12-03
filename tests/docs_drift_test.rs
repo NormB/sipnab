@@ -5869,7 +5869,10 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // one markdown file added.
     // 347 -> 349 (WC2a): docs/stability.md, the stability how-to, and its
     // generated mirror website/content/docs/stability.md.
-    const EXPECTED_MARKDOWN_FILES: usize = 349;
+    // 349 -> 350 (TLA+ pilot): docs/design/formal-sip-dialog.md, a design
+    // page with no site mirror. Attributed against the staged diff:
+    // `--diff-filter=A` lists it as the one markdown file added.
+    const EXPECTED_MARKDOWN_FILES: usize = 350;
     /// How many tables this gate expects to walk.
     ///
     /// Named rather than written twice. The count and the failure message
@@ -6830,7 +6833,10 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // 1546 -> 1548 (AUDIO-EXPORT-ONE-STREAM): the stream-key table of
     // "Listen to one stream of a call" in docs/call-quality.md and its site
     // mirror (+2).
-    const EXPECTED_TABLES: usize = 1548;
+    // 1548 -> 1560 (TLA+ pilot): the twelve tables of
+    // docs/design/formal-sip-dialog.md, which has no site mirror (+12; the
+    // page has twelve `|---` separator rows).
+    const EXPECTED_TABLES: usize = 1560;
 
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = tracked::ls_files(repo, &["--", "*.md"])?;

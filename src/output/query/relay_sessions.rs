@@ -2505,11 +2505,23 @@ mod tests {
             "gone@example.invalid",
             1,
         )?);
+        // The 487 is what ends a canceled call (RFC 3261 9.2); a CANCEL alone
+        // only asks, and leaves the call open until then.
         store.process_message(sip(
             "CANCEL sip:bob@example.com SIP/2.0",
             "CANCEL",
             "gone@example.invalid",
             2,
+        )?);
+        assert!(
+            !sip_saw_end(&store, "gone@example.invalid"),
+            "a CANCEL alone does not end the call"
+        );
+        store.process_message(sip(
+            "SIP/2.0 487 Request Terminated",
+            "INVITE",
+            "gone@example.invalid",
+            3,
         )?);
         assert!(
             sip_saw_end(&store, "gone@example.invalid"),

@@ -45,6 +45,11 @@ Not released. The commit message check runs a small development tool instead of 
   - Effect: An option after the capture filter is refused with exit status 2; an unknown option's error no longer suggests typing it after `--`.
   - Do: Put options before the capture filter, or quote a filter that holds a word starting with `-`.
   - Docs: [When something does not work](docs/first-cli-triage.md#when-something-does-not-work)
+- **A CANCEL or BYE that crosses a call's final response no longer mislabels the call.**
+  - Was: a late CANCEL showed an answered, failed or redirected call as `Canceled`; an early BYE showed an unanswered call as `Completed`.
+  - Effect: the call's final response decides it, even when a CANCEL crossed it, and a BYE completes only an answered call.
+  - Effect: `Canceled` now means the cancel took effect: the 487 came back, or no final response followed the CANCEL within 32 s.
+  - Docs: [Dialog state machines](docs/sip-methods.md#dialog-state-machines)
 
 ## [0.5.281] - 2026-12-02
 

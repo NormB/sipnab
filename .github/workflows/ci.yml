@@ -404,6 +404,15 @@ jobs:
           tmux -V
           cargo test --features tui --test tui_e2e_test -- --ignored
 
+      # Every behavior of the TLA+ model docs/design/formal/SipDialogObserver.tla,
+      # 342,354 traces, replayed through the dialog tracker. About four minutes
+      # in a debug build, past the suite's 180 s limit, so the suite replays
+      # only the short traces and this step replays them all. See
+      # docs/design/formal-sip-dialog.md.
+      - name: Formal model conformance, every trace (Linux)
+        if: runner.os == 'Linux'
+        run: cargo test --test formal_sip_dialog_conformance_test -- --ignored --nocapture
+
       # What a pane's process sees after each way the TUI tests lose its
       # terminal, and how long sipnab takes to end after each, printed under
       # --nocapture so a passing run carries the numbers
