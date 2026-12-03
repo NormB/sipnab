@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** post-quantum TLS, #993, lands first, with the size ceiling raised to 27 MB; the release follows at once.
+
 ### Changed
 
 - **The MCP `generate_wireshark_filter` command leaves a plain file name unquoted.**
@@ -38,6 +40,7 @@ entry that carries them.
 - **TLS connections offer and prefer the post-quantum X25519MLKEM768 key exchange.**
   - Effect: every sipnab listener and client agrees on the hybrid group with a peer that has it.
   - Limit: TLS 1.2, and a peer without X25519MLKEM768, still use a classical group such as X25519.
+  - Effect: The binary grew about 1.3 MB for the post-quantum TLS code; the published size limit is now 27 MB.
   - Docs: [Post-quantum key exchange](SECURITY.md#post-quantum-key-exchange).
 
 ## [0.5.282] - 2026-12-03
