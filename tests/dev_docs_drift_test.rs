@@ -1116,7 +1116,13 @@ fn linked_code_targets_exist() -> Result<(), TestError> {
     // build-ci-release.md's commit-msg section links
     // tests/support/message_identity.rs, where the rules now live, and
     // crates/sipnab-message-check/src/main.rs, the binary that runs them.
-    const EXPECTED_CODE_LINKS: usize = 928;
+    // 928 -> 924 (the hooks leave CI's gates to CI, -4): build-ci-release.md
+    // no longer links bpf/rust-toolchain.toml, .githooks/pre-push (the
+    // pre-push list), .github/feature-combos.txt, scripts/gate-cache.py or
+    // scripts/parallel-tests.py where those gates were described (-5), and
+    // links scripts/preflight.sh for Vale by hand (+1); testing.md swaps a
+    // scripts/gate-cache.py link for .github/feature-combos.txt (0).
+    const EXPECTED_CODE_LINKS: usize = 924;
     assert_eq!(
         seen, EXPECTED_CODE_LINKS,
         "code-link extraction found {seen} links, expected {EXPECTED_CODE_LINKS}. \

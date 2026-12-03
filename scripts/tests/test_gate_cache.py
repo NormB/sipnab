@@ -171,7 +171,7 @@ def snap(**over):
     return gc.Snapshot(**fields)
 
 
-def key(snapshot, step="tests", hook="pre-commit"):
+def key(snapshot, step="source-gates", hook="pre-commit"):
     return gc.key_of(gc.step_parts(hook, step, snapshot))
 
 
@@ -188,14 +188,14 @@ def test_the_same_inputs_give_the_same_key():
 
 def test_a_stamp_key_for_tree_a_is_never_the_key_for_tree_b():
     b = snap(files=with_file("src/lib.rs", "9" * 40))
-    for step in ("tests", "clippy", "hook"):
+    for step in ("source-gates", "clippy", "hook"):
         assert key(snap(), step) != key(b, step), step
 
 
 def test_a_docs_change_keeps_the_build_key_and_changes_the_suite_key():
     b = snap(files=with_file("docs/fleet.md", "9" * 40))
     assert key(snap(), "clippy") == key(b, "clippy")
-    assert key(snap(), "tests") != key(b, "tests")
+    assert key(snap(), "source-gates") != key(b, "source-gates")
 
 
 def test_a_change_to_the_hook_or_a_script_it_calls_changes_every_key():
@@ -216,7 +216,7 @@ def test_a_toolchain_change_changes_the_key():
 
 def test_a_nextest_version_change_changes_the_key():
     b = snap(tools={**snap().tools, "nextest": "cargo-nextest 0.9.149"})
-    assert key(snap(), "tests") != key(b, "tests")
+    assert key(snap(), "source-gates") != key(b, "source-gates")
 
 
 def test_a_rustflags_change_changes_the_key():
@@ -240,13 +240,13 @@ def test_variables_that_cannot_change_a_verdict_stay_out_of_the_key():
 def test_the_index_and_head_are_in_the_suite_key_and_not_the_build_key():
     for field in ("index_tree", "head", "tags"):
         b = snap(**{field: "f" * 40})
-        assert key(snap(), "tests") != key(b, "tests"), field
+        assert key(snap(), "source-gates") != key(b, "source-gates"), field
         assert key(snap(), "clippy") == key(b, "clippy"), field
 
 
 def test_an_ignored_file_a_test_reads_is_in_the_suite_key():
     b = snap(ignored={**snap().ignored, "docs/design/backlog.local.md": "11:3"})
-    assert key(snap(), "tests") != key(b, "tests")
+    assert key(snap(), "source-gates") != key(b, "source-gates")
 
 
 def test_two_steps_never_share_a_key():
@@ -260,74 +260,20 @@ def test_every_step_command_is_spelled_in_its_hook():
         text = (root / ".githooks" / hook).read_text(encoding="utf-8")
         for step, (_cls, command) in steps.items():
             assert command in text, f"{hook} {step}: {command!r} is not in .githooks/{hook}"
-            assert f"gate_hit {step}" in text or f'gate_hit "{step}' in text or (
-                step.startswith("check-") and 'gate_hit "check-$combo"' in text
-            ), f"{hook} never asks for a {step} stamp"
+            assert f"gate_hit {step}" in text, f"{hook} never asks for a {step} stamp"
 
 
-# ── The rows of the feature matrix marked `hook` ───────────────────────────
-
-ROWS = {
-    "lint-native": "cargo clippy --no-default-features --features native --tests -- -D warnings",
-    "lint-native--tui": "cargo clippy --no-default-features --features native,tui --tests -- -D warnings",
-}
-
-
-def test_a_marked_row_is_a_build_step_of_pre_push_with_its_command():
-    parts = gc.step_parts("pre-push", "lint-native", snap(rows=ROWS))
-    assert parts["reads"] == gc.BUILD and parts["command"] == ROWS["lint-native"]
-    assert "index_tree" not in parts and "head" not in parts
+def test_only_pre_commit_caches_steps():
+    # pre-push's tree gates went to CI on 2026-12-02; what it kept reads
+    # state a key cannot hold, so it has no step to cache.
+    assert set(gc.STEPS) == {"pre-commit"}
+    assert not gc.is_step_name("pre-push", "clippy")
 
 
-def test_the_fixed_steps_keep_their_keys_when_a_row_is_marked():
-    for step in gc.STEPS["pre-push"]:
-        assert key(snap(), step, "pre-push") == key(snap(rows=ROWS), step, "pre-push"), step
-
-
-def test_two_rows_never_share_a_key():
-    assert key(snap(rows=ROWS), "lint-native", "pre-push") != key(snap(rows=ROWS), "lint-native--tui", "pre-push")
-
-
-def test_a_row_key_follows_the_source_and_not_the_documentation():
-    base = key(snap(rows=ROWS), "lint-native", "pre-push")
-    files = dict(snap().files)
-    docs = dict(files, **{"docs/fleet.md": "9" * 40})
-    source = dict(files, **{"src/lib.rs": "9" * 40})
-    assert key(snap(rows=ROWS, files=docs), "lint-native", "pre-push") == base
-    assert key(snap(rows=ROWS, files=source), "lint-native", "pre-push") != base
-
-
-def test_a_row_key_follows_the_rows_command():
-    other = dict(ROWS, **{"lint-native": ROWS["lint-native"].replace("--tests", "--lib")})
-    assert key(snap(rows=ROWS), "lint-native", "pre-push") != key(snap(rows=other), "lint-native", "pre-push")
-
-
-def test_a_row_that_is_not_marked_is_no_step():
-    with pytest.raises(KeyError):
-        gc.step_parts("pre-push", "lint-tls", snap(rows=ROWS))
-    with pytest.raises(KeyError):
-        gc.step_parts("pre-push", "lint-native", snap())
-
-
-def test_the_rows_are_steps_of_pre_push_only():
-    assert set(gc.steps_of("pre-push", snap(rows=ROWS))) == set(gc.STEPS["pre-push"]) | set(ROWS)
-    assert set(gc.steps_of("pre-commit", snap(rows=ROWS))) == set(gc.STEPS["pre-commit"])
-    with pytest.raises(KeyError):
-        gc.step_parts("pre-commit", "lint-native", snap(rows=ROWS))
-
-
-def test_a_snapshot_reads_the_rows_from_the_tree(tmp_path):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    subprocess.run(["git", "init", "-q", "."], cwd=tmp_path, env=env, check=True)
-    (tmp_path / ".github").mkdir()
-    (tmp_path / ".github/feature-combos.txt").write_text("tls\nnative hook\n")
-    hook = tmp_path / ".githooks/pre-push"
-    hook.parent.mkdir()
-    hook.write_text("#!/bin/sh\n")
-    got = gc.snapshot(str(tmp_path), env, str(hook)).rows
-    # Every row the hook can lint has a step (PREPUSH-LINTS-3-OF-22-FEATURE-ROWS).
-    assert got == {"lint-native": ROWS["lint-native"],
-                   "lint-tls": "cargo clippy --no-default-features --features tls --tests -- -D warnings"}, got
+def test_the_pre_push_hook_asks_for_no_stamp():
+    root = pathlib.Path(__file__).resolve().parents[2]
+    text = (root / ".githooks/pre-push").read_text(encoding="utf-8")
+    assert "gate_hit" not in text and "gate_pass" not in text
 
 
 # ── The store ─────────────────────────────────────────────────────────────
@@ -337,54 +283,54 @@ K = "5" * 64
 
 
 def test_a_written_stamp_is_found_again(tmp_path):
-    gc.write_stamp(tmp_path, "pre-commit", "tests", K, NOW, {"tree": "x"})
-    stamp = gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW + 1)
+    gc.write_stamp(tmp_path, "pre-commit", "source-gates", K, NOW, {"tree": "x"})
+    stamp = gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW + 1)
     assert stamp is not None and stamp["key"] == K
 
 
 def test_a_corrupt_stamp_is_no_stamp(tmp_path):
-    path = gc.write_stamp(tmp_path, "pre-commit", "tests", K, NOW, {})
+    path = gc.write_stamp(tmp_path, "pre-commit", "source-gates", K, NOW, {})
     path.write_text("{not json", encoding="utf-8")
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW) is None
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW) is None
 
 
 def test_a_partial_stamp_is_no_stamp(tmp_path):
-    path = gc.write_stamp(tmp_path, "pre-commit", "tests", K, NOW, {})
+    path = gc.write_stamp(tmp_path, "pre-commit", "source-gates", K, NOW, {})
     data = path.read_bytes()
     path.write_bytes(data[: len(data) // 2])
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW) is None
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW) is None
 
 
 def test_a_stamp_written_for_another_key_is_no_stamp_under_this_one(tmp_path):
     other = "6" * 64
-    written = gc.write_stamp(tmp_path, "pre-commit", "tests", other, NOW, {})
-    os.replace(written, gc.stamp_path(tmp_path, "pre-commit", "tests", K))
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW) is None
+    written = gc.write_stamp(tmp_path, "pre-commit", "source-gates", other, NOW, {})
+    os.replace(written, gc.stamp_path(tmp_path, "pre-commit", "source-gates", K))
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW) is None
 
 
 def test_a_stamp_edited_after_writing_is_no_stamp(tmp_path):
-    path = gc.write_stamp(tmp_path, "pre-commit", "tests", K, NOW, {"tree": "x"})
+    path = gc.write_stamp(tmp_path, "pre-commit", "source-gates", K, NOW, {"tree": "x"})
     data = json.loads(path.read_text(encoding="utf-8"))
     data["summary"] = {"tree": "y"}
     path.write_text(json.dumps(data), encoding="utf-8")
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW) is None
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW) is None
 
 
 def test_an_expired_stamp_is_no_stamp(tmp_path):
-    gc.write_stamp(tmp_path, "pre-commit", "tests", K, NOW, {})
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW + gc.MAX_AGE + 1) is None
+    gc.write_stamp(tmp_path, "pre-commit", "source-gates", K, NOW, {})
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW + gc.MAX_AGE + 1) is None
 
 
 def test_a_stamp_from_the_future_is_no_stamp(tmp_path):
-    gc.write_stamp(tmp_path, "pre-commit", "tests", K, NOW + 3600, {})
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW) is None
+    gc.write_stamp(tmp_path, "pre-commit", "source-gates", K, NOW + 3600, {})
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW) is None
 
 
 def test_a_half_written_temporary_file_is_never_read_as_a_stamp(tmp_path):
-    final = gc.stamp_path(tmp_path, "pre-commit", "tests", K)
+    final = gc.stamp_path(tmp_path, "pre-commit", "source-gates", K)
     tmp_path.mkdir(exist_ok=True)
     (tmp_path / (final.name + ".tmp-123-abc")).write_text("{}", encoding="utf-8")
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW) is None
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW) is None
 
 
 def _age(path, seconds_ago):
@@ -392,8 +338,8 @@ def _age(path, seconds_ago):
 
 
 def test_pruning_removes_stamps_older_than_the_maximum_age(tmp_path):
-    old = gc.write_stamp(tmp_path, "pre-commit", "tests", "7" * 64, NOW, {})
-    new = gc.write_stamp(tmp_path, "pre-commit", "tests", "8" * 64, NOW, {})
+    old = gc.write_stamp(tmp_path, "pre-commit", "source-gates", "7" * 64, NOW, {})
+    new = gc.write_stamp(tmp_path, "pre-commit", "source-gates", "8" * 64, NOW, {})
     _age(old, gc.MAX_AGE + 10)
     _age(new, 10)
     removed = gc.prune(tmp_path, NOW)
@@ -426,7 +372,7 @@ def test_pruning_removes_stale_temporaries_and_leaves_fresh_ones_and_other_files
 
 def test_stamps_in_a_missing_directory_are_simply_absent(tmp_path):
     missing = tmp_path / "nothing-here"
-    assert gc.valid_stamp(missing, "pre-commit", "tests", K, NOW) is None
+    assert gc.valid_stamp(missing, "pre-commit", "source-gates", K, NOW) is None
     assert gc.prune(missing, NOW) == []
 
 
@@ -625,12 +571,12 @@ def test_two_processes_writing_stamps_into_one_directory_leave_every_stamp_valid
     a = [f"{i:064x}" for i in range(0, 60)]
     b = [f"{i:064x}" for i in range(30, 90)]
     with multiprocessing.get_context("fork").Pool(2) as pool:
-        pids = pool.map(_write_many, [(tmp_path, "pre-commit", "tests", a), (tmp_path, "pre-commit", "tests", b)])
+        pids = pool.map(_write_many, [(tmp_path, "pre-commit", "source-gates", a), (tmp_path, "pre-commit", "source-gates", b)])
     assert len(set(pids)) == 2
     import time
 
     for k in set(a) | set(b):
-        assert gc.valid_stamp(tmp_path, "pre-commit", "tests", k, time.time()) is not None, k
+        assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", k, time.time()) is not None, k
     assert not [p for p in tmp_path.iterdir() if ".tmp-" in p.name]
 
 
@@ -660,8 +606,8 @@ def test_a_writer_whose_temporary_file_vanished_writes_no_stamp_and_does_not_fai
         return real(src, dst)
 
     monkeypatch.setattr(gc.os, "replace", vanish)
-    assert gc.write_stamp(tmp_path, "pre-commit", "tests", K, NOW, {}) is None
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", K, NOW) is None
+    assert gc.write_stamp(tmp_path, "pre-commit", "source-gates", K, NOW, {}) is None
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", K, NOW) is None
 
 
 def test_a_file_changed_too_close_to_its_hash_is_read_again(repo, monkeypatch):

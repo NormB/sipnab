@@ -37,23 +37,26 @@ elif [ -n "$HOOK_TREE" ] && [ "$HOOK_OWN_DIR" != "$(CDPATH='' cd -- "$HOOK_TREE"
 	exit 1
 fi
 
-# ── The pre-check: this hook, without the suite ──
+# ── The pre-check: this hook, by hand, before `git commit` ──
 # `python3 scripts/pin-gates.py --hook` runs this file with
-# SIPNAB_GATE_PRECHECK=1 before a commit. In the week to 2026-11-21 hook runs
-# failed on clippy and on gates that read only the source tree after the quick
-# check run before them had passed; one agent's work reran this hook six
-# times. In this mode every step below runs as it does for a commit, except
-# one: the suite, replaced by the source gates (`pin-gates.py --source-gates`:
-# the pin gates and every test binary that neither runs nor links sipnab).
-# The script tests run by the hook's own rule (see "When the script tests
-# run"), started beside the other steps. The steps are this file's, so the
-# pre-check cannot drift from the hook. A step's pass stamp is written as usual
-# (the variable is one of gate-cache.py's own and enters no key), so the commit
-# reuses the clippy and script-tests stamps; the suite's and the hook's stamps
-# are never written. Its step
-# times go to sipnab-precheck-steps.log, apart from the hook's. Under `git
-# commit` (GIT_INDEX_FILE set) it refuses: a commit is never made on the
-# pre-check alone.
+# SIPNAB_GATE_PRECHECK=1 before a commit. Every step below runs as it does for
+# a commit; the steps are this file's, so the pre-check cannot drift from the
+# hook. A step's pass stamp is written as usual (the variable is one of
+# gate-cache.py's own and enters no key), so the commit reuses them; the
+# hook's own whole-run stamp is never written. Its step times go to
+# sipnab-precheck-steps.log, apart from the hook's. Under `git commit`
+# (GIT_INDEX_FILE set) it refuses: a commit is never made on the pre-check
+# alone.
+#
+# ── What this hook leaves to CI ──
+# Redundant gates were removed on 2026-12-02. This
+# hook ran the whole suite (a mean of 590 to 671 s), the script tests (351 to
+# 622 s) and Vale (60 to 69 s) on every commit, in the step logs of three
+# worktrees on 2026-12-02. CI's Test shards, its Check job and
+# its Docs job run all three on the exact tree the pull request holds, and a
+# pull request lands only on their success, so the hook no longer repeats
+# them. It keeps what is cheap and what fails fast: formatting, codespell,
+# clippy, the source gates (step 2) and the Python gates.
 PRECHECK=0
 if [ "${SIPNAB_GATE_PRECHECK:-0}" = 1 ]; then
 	if [ -n "${GIT_INDEX_FILE:-}" ]; then
@@ -64,14 +67,12 @@ if [ "${SIPNAB_GATE_PRECHECK:-0}" = 1 ]; then
 	PRECHECK=1
 fi
 
-# ── Prerequisites: the gitignored inputs the gates read ─────────────
-# git carries none of them, so a fresh worktree has none. This hook used to
-# find them missing deep into its run: pre-commit 25 minutes into the suite
-# (52 G.729 tests, crates/g729/test-vectors empty), pre-push at its prose
-# gate (no .vale/styles/Google). They are checked first, and each missing one
-# is printed with the command that fixes it. The rule is
-# scripts/check-hook-prerequisites.py; its G.729 check reads the pins of
-# scripts/fetch-g729-vectors.py, so the hook and the fetch cannot disagree.
+# ── Prerequisites: what the gates need that git does not carry ──────
+# This hook used to find a missing input deep into its run: 25 minutes into
+# the suite (52 G.729 tests, crates/g729/test-vectors empty). What it needs
+# is checked first, and each missing one is printed with the command that
+# fixes it. The rule is scripts/check-hook-prerequisites.py: today the pinned
+# cargo-nextest, which runs the source gates.
 # Like the same-checkout check above, this is a precondition of running the
 # gates, not a gate: CI provisions these inputs itself, so nothing in CI
 # mirrors it, and it is not one of the hook's counted gates.
@@ -98,7 +99,7 @@ fi
 # exits. A stamp is written only after its step passed, and only when the key
 # computed again then still matches, so a failed, killed or edited-under run
 # writes none. SIPNAB_GATE_NO_CACHE=1 runs every step. The rules, and why the
-# suite's key covers every file (the suite reads every tracked file), are in
+# source gates' key covers every file (they read every tracked file), are in
 # that script's docstring; CONTRIBUTING.md has the how-to.
 GATE_CACHE="$(dirname "$0")/../scripts/gate-cache.py"
 GATE_KEYS=""
@@ -150,8 +151,8 @@ fi
 # with the hook's exit status: a step that fails ends the hook. A run a pass
 # stamp skipped (above) writes nothing, and a killed run has no `total` line.
 # The log is a record, never a gate: a line that cannot be written is dropped.
-# A passing suite adds a note, a line of three fields: the run, `nextest`, and
-# nextest's Summary line (the tests run, passed and skipped).
+# A passing source-gate run adds a note, a line of three fields: the run,
+# `nextest`, and nextest's Summary line (the tests run, passed and skipped).
 STEP_LOG="$(git rev-parse --git-dir 2>/dev/null || echo .)/sipnab-pre-commit-steps.log"
 if [ "$PRECHECK" = 1 ]; then
 	STEP_LOG="${STEP_LOG%/*}/sipnab-precheck-steps.log"
@@ -177,20 +178,8 @@ step() { # step <name>: close the open step as passed, open this one, print its 
 	STEP_T0=$SECONDS
 	printf '  %s... ' "$1"
 }
-# The script tests the pre-check started beside the other steps (below): a run
-# that ends before their step ends their whole session, children included.
-SCRIPT_TESTS_PID=""
-SCRIPT_TESTS_LIVE=""
-script_tests_stop() {
-	[ -n "$SCRIPT_TESTS_PID" ] || return 0
-	kill -TERM -- "-$SCRIPT_TESTS_PID" 2>/dev/null || true
-	wait "$SCRIPT_TESTS_PID" 2>/dev/null || true
-	SCRIPT_TESTS_PID=""
-	rm -f "$SCRIPT_TESTS_LIVE"
-}
 hook_exit() {
 	local rc=$?
-	script_tests_stop
 	step_close "$rc"
 	step_line total "$SECONDS" "$rc"
 	gate_flush
@@ -205,7 +194,7 @@ printf '%s\n' "$GATE_KEYS" | sed -n 's/^info //p'
 
 echo -e "${YELLOW}Running pre-commit checks...${NC}"
 
-# ── A release-only commit runs the release gates, not the suite ────
+# ── A release-only commit runs the release gates, not the source gates ─
 # The 0.5.238 release commit f151b38d8 spent 14 minutes here running the whole
 # suite on 24 changed lines: the version moving in 13 files and the CHANGELOG
 # heading `## [Unreleased]` becoming `## [0.5.238] - 2026-11-08`. The release
@@ -218,55 +207,25 @@ echo -e "${YELLOW}Running pre-commit checks...${NC}"
 # `Unreleased`, or that one CHANGELOG heading. Anything else, or anything it
 # cannot read, is an ordinary commit and every step runs.
 #
-# A release-only commit skips the failed-tests replay, clippy, the suite and
-# the sipnab-bpf-types tests, and runs the release test targets
+# A release-only commit skips clippy, the source gates and the
+# sipnab-bpf-types tests, and runs the release test targets
 # (`release-only.py tests`: the version markers, the Since column, the site
 # copies, the CHANGELOG against the tags, the advertised release) in place of
-# the suite. Every other step below still runs. SIPNAB_GATE_NO_CACHE=1 runs
-# every step.
+# the source gates. Every other step below still runs. SIPNAB_GATE_NO_CACHE=1
+# runs every step.
 RELEASE_ONLY=0
 if [ "${SIPNAB_GATE_NO_CACHE:-0}" = 0 ] && [ -f scripts/release-only.py ]; then
 	if RELEASE_ONLY_LINE=$(python3 scripts/release-only.py staged 2>&1); then
 		RELEASE_ONLY=1
 		echo "  $RELEASE_ONLY_LINE"
-		echo "  Release gates only: the suite, clippy and the replay run in the pull request's CI."
+		echo "  Release gates only: clippy and the source gates run in the pull request's CI."
 	fi
-fi
-
-# ── When the script tests run: one rule ────────────────────────────
-# scripts/gate-cache.py's script_tests_needed decides for the hook and the
-# pre-check alike: they run when the staged change reaches a path they read.
-# What they read was measured (2026-11-23: every tracked path, Rust sources
-# included; see SCRIPT_TESTS_UNREAD there), so today every change runs them.
-# Only its exit status 1 means "not needed"; an error runs them.
-SCRIPT_TESTS_NEEDED=1
-SCRIPT_TESTS_WHY="scripts/gate-cache.py is not on this branch"
-if [ -f "$GATE_CACHE" ]; then
-	if SCRIPT_TESTS_WHY=$(python3 "$GATE_CACHE" script-tests 2>&1); then
-		:
-	elif [ $? -eq 1 ]; then
-		SCRIPT_TESTS_NEEDED=0
-	fi
-fi
-# The pre-check starts them now, beside the steps below, which write no
-# tracked file, so the two overlap instead of running one after the other.
-# Measured 2026-11-23: alone, the pre-check took 412 s and the script tests
-# 370 s; started together at a load average near 15, the pre-check had not
-# ended after 595 s. They run in a session of their own (setsid), which
-# hook_exit ends; the Script tests step reads their result. Without setsid
-# (macOS) they run at their step.
-if [ "$PRECHECK" = 1 ] && [ "$SCRIPT_TESTS_NEEDED" = 1 ] && [ "$RELEASE_ONLY" = 0 ] && [ -d scripts/tests ] \
-	&& command -v setsid >/dev/null 2>&1 && python3 -c "import pytest" 2>/dev/null \
-	&& ! gate_hit script-tests --quiet; then
-	SCRIPT_TESTS_LIVE="$(git rev-parse --git-dir)/sipnab-precheck-script-tests.live"
-	(cd scripts && exec setsid -w python3 -m pytest tests/ -q) >"$SCRIPT_TESTS_LIVE" 2>&1 &
-	SCRIPT_TESTS_PID=$!
 fi
 
 # ── Naming what failed ─────────────────────────────────────────────
-# Gates 1 and 2 must capture their tool's output rather than let it stream:
-# gate 5 reads the test run back for the homepage count, and streaming clippy
-# would bury the one-line-per-gate summary this hook is built around. Capturing
+# Gates 1 and 2 capture their tool's output rather than let it stream:
+# streaming clippy would bury the one-line-per-gate summary this hook is
+# built around. Capturing
 # it is not license to discard it. Both used to print `FAIL` and a "run it
 # yourself" line, so whoever hit it paid for a second full run of the same
 # suite just to learn the name of the test — and until that second run finished
@@ -337,20 +296,12 @@ if [ "$FMT_RC" -ne 0 ]; then
 fi
 echo -e "${GREEN}OK${NC}"
 
-# ── 0b. The prose gates, where they are cheap to fix ───────────────
-# vale and codespell ran only in pre-push, so work that satisfied THIS hook met
-# them at the push with the commit already made -- and each rejection costs a
-# full gate cycle to redo. It cost two of them on 2026-08-22 alone, one of which
-# blocked a release push over a single passive-voice clause.
-#
-# The same argument formatting already won, one gate up: checked where it is
-# cheap to fix, re-checked in pre-push where it matters that it is true. Both
-# tools are about a second; this hook's test step is minutes.
-#
-# pre-push keeps its copies. That is not duplication of the RULE -- resolution,
-# the version pin and both path lists live in scripts/prose-gates.sh, sourced by
-# all three runners -- only of the decision to run it, which is the point: this
-# one is an early warning and that one is the guarantee.
+# ── 0b. Codespell, where it is cheap to fix ────────────────────────
+# codespell takes about five seconds here (the step logs, 2026-12-02), and
+# a misspelling found at CI costs a whole round. Vale ran here too, at about
+# 60 s a run; it was removed on 2026-12-02 with the other gates CI repeats on
+# the same tree (see "What this hook leaves to CI" above): CI's Docs job runs
+# it, and `vale` by hand runs the same rule (scripts/prose-gates.sh).
 #
 # Return 2 is NOT a pass. A commit is not blocked by a missing tool, because CI
 # still enforces it and blocking here would make the hook unusable on a machine
@@ -365,54 +316,37 @@ echo -e "${GREEN}OK${NC}"
 # checkout; the skip stays for a hook run by hand against an older tree.
 #
 # Skipping is the same answer the script gives for a missing tool: the gate did
-# not run, and it says so, rather than blocking work it cannot check. pre-push
-# and CI still enforce the rule wherever the script exists.
+# not run, and it says so, rather than blocking work it cannot check. CI still
+# enforces the rule wherever the script exists.
 # `|| true` is load-bearing: `set -e` is on, and the exit status of an
 # assignment IS the exit status of its command substitution. Outside a
 # repository `git rev-parse` exits 128, so the bare form killed the hook
-# HERE -- before the `if` below, before vale, before codespell, and before
-# the final "checks passed" line. Nothing printed, and the push was refused
-# with no message. The NOT CHECKED branch this guard exists to reach was
-# unreachable: the script died one line above it.
+# HERE -- before the `if` below, before codespell, and before the final
+# "checks passed" line. Nothing printed, and the commit was refused with no
+# message. The NOT CHECKED branch this guard exists to reach was unreachable:
+# the script died one line above it.
 #
-# Exactly the shape that killed both hooks once before, at `prose_vale_run`.
 # `2>/dev/null` hides the message, not the status.
 PROSE_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 PROSE_LIB="${PROSE_ROOT:-.}/scripts/prose-gates.sh"
 prose_commit_fail=0
 if [ ! -r "$PROSE_LIB" ]; then
-    echo -e "  Vale/Codespell... ${YELLOW}NOT CHECKED -- scripts/prose-gates.sh is not on this branch${NC}"
+    echo -e "  Codespell... ${YELLOW}NOT CHECKED -- scripts/prose-gates.sh is not on this branch${NC}"
 else
 # shellcheck source=scripts/prose-gates.sh
 . "$PROSE_LIB"
 
-step "Vale"
-# `set -e` is on, and a bare `prose_vale_run` is a simple command: a return of 1
-# -- the CONTRACT's "the tool ran and found something" -- killed the hook right
-# here, BEFORE the `case` that renders it. The operator saw `Vale... ` and exit
-# 1, with the findings written to $PROSE_OUTPUT and then never read. A gate that
-# blocks a commit without naming what it found is the "empty output is not
-# evidence" shape, in the gate itself.
+step "Codespell"
+# `set -e` is on, and a bare `prose_codespell_run` is a simple command: a
+# return of 1 -- the CONTRACT's "the tool ran and found something" -- killed
+# the hook right here, BEFORE the `case` that renders it, with the findings
+# written to $PROSE_OUTPUT and never read.
 #
 # `&& rc=0 || rc=$?` puts the call in a compound list, where `set -e` is
 # suspended, and keeps all three contract values apart -- which a plain
-# `if prose_vale_run` would collapse, turning "vale is not installed" into a
-# FAIL. Every call of a CONTRACT runner in this repository is spelled this way.
-prose_vale_run && prose_rc=0 || prose_rc=$?
-case $prose_rc in
-0) echo -e "${GREEN}OK${NC}" ;;
-1)
-    echo -e "${RED}FAIL${NC}"
-    emit_capped 20 "$PROSE_OUTPUT" <"$PROSE_OUTPUT"
-    echo "  Fix the wording. Reproduce: vale \$(sed 's/#.*//' .config/vale-paths.txt | tr '\n' ' ')"
-    prose_commit_fail=1
-    ;;
-*) echo -e "${YELLOW}NOT CHECKED -- ${PROSE_REASON}${NC}" ;;
-esac
-rm -f "$PROSE_OUTPUT"
-
-step "Codespell"
-# Same shape as vale above, and it failed the same way.
+# `if prose_codespell_run` would collapse, turning "codespell is not
+# installed" into a FAIL. Every call of a CONTRACT runner in this repository
+# is spelled this way.
 prose_codespell_run && prose_rc=0 || prose_rc=$?
 case $prose_rc in
 0) echo -e "${GREEN}OK${NC}" ;;
@@ -429,16 +363,16 @@ fi
 
 if [ "$prose_commit_fail" -ne 0 ]; then
     echo
-    echo -e "${RED}Commit blocked: a prose gate CI enforces is failing.${NC}"
-    echo "These are the cheapest gates in the set and the two that most recently"
-    echo "turned main red. Caught here so the push does not cost you a cycle."
+    echo -e "${RED}Commit blocked: codespell, which CI enforces, is failing.${NC}"
+    echo "Caught here so the push does not cost you a CI round."
     exit 1
 fi
 
-# ── Reporting a failed suite run ───────────────────────────────────
-# The suite's failure report, for step 2 and for the replay below (0c): the
-# names of the failed tests, the first three panics, the summary lines and a
-# reproduce line, each capped, and the whole output in <log-path>.
+# ── Reporting a failed test run ────────────────────────────────────
+# The failure report of step 2 (the source gates) and of a release-only
+# commit's release tests: the names of the failed tests, the first three
+# panics, the summary lines and a reproduce line, each capped, and the whole
+# output in <log-path>.
 report_suite_failure() { # report_suite_failure <log-path>: reads TEST_OUTPUT and TEST_RC
     printf '%s\n' "$TEST_OUTPUT" > "$1"
     # Extractions from here on are greps that may legitimately match nothing,
@@ -506,48 +440,6 @@ report_suite_failure() { # report_suite_failure <log-path>: reads TEST_OUTPUT an
     echo "  Full output: $1"
 }
 
-# The tests a failed run named, for the next run to replay first (0c).
-FAILED_RECORD="$LOG_DIR/sipnab-pre-commit-failed-tests.json"
-record_suite_failures() { # record_suite_failures <output-file>
-	python3 scripts/parallel-tests.py record-failures "$1" "$FAILED_RECORD" >/dev/null 2>&1 || true
-	if [ -s "$FAILED_RECORD" ]; then
-		echo "  The next run replays these first (recorded in $FAILED_RECORD)."
-	fi
-}
-
-# ── 0c. The tests that failed last run, first ──────────────────────
-# Any failure used to restart this whole hook, every test included, so
-# learning whether a fix worked cost a full suite: in the same log, 18 of 31
-# hand runs of this hook failed. The tests the last failed run named (step 2 records them)
-# run first, under nextest's --fail-fast, before clippy and the suite. A
-# failure stops the hook here. A pass goes on to every step below, the full
-# suite included, so a pass still means the full suite passed on this tree.
-# scripts/parallel-tests.py --rerun builds the command. It first asks
-# `cargo nextest list` which recorded tests still exist and drops the rest:
-# a test renamed or deleted since made the replay fail without naming a test
-# (HOOK-REPLAY-OF-REMOVED-TEST, 2026-11-22).
-if [ "$RELEASE_ONLY" = 0 ] && [ -s "$FAILED_RECORD" ] && ! gate_hit tests --quiet; then
-	step "Tests that failed last run, first"
-	REPLAY_LIVE="$LOG_DIR/sipnab-pre-commit-replay.live"
-	set +e
-	env -u SIPNAB_CORPUS -u SIPNAB_VCON_DATASETS python3 scripts/parallel-tests.py --rerun "$FAILED_RECORD" \
-		${SIPNAB_TEST_JOBS:+--jobs "$SIPNAB_TEST_JOBS"} -- --features full --color never >"$REPLAY_LIVE" 2>&1
-	TEST_RC=$?
-	set -e
-	TEST_OUTPUT=$(cat "$REPLAY_LIVE")
-	rm -f "$REPLAY_LIVE"
-	if [ "$TEST_RC" -ne 0 ]; then
-		echo -e "${RED}FAIL${NC}"
-		echo "  Stopped at the first failure: clippy and the full suite did not run."
-		report_suite_failure "$LOG_DIR/sipnab-pre-commit-tests.log"
-		exit 1
-	fi
-	echo -e "${GREEN}OK${NC} (they pass now; the full suite still runs)"
-	# A recorded test that nextest no longer lists (renamed or deleted by the
-	# fix) is dropped from the replay, not failed; say which.
-	printf '%s\n' "$TEST_OUTPUT" | grep '^parallel-tests: dropped from the replay' | sed 's/^parallel-tests: /  /' || true
-fi
-
 # ── 1. Clippy must pass ────────────────────────────────────────────
 # `--color never` so the greps below key on the diagnostic and not on whatever
 # CARGO_TERM_COLOR wrapped it in.
@@ -602,20 +494,30 @@ echo -e "${GREEN}OK${NC}"
 gate_pass clippy
 fi
 
-# ── 2. Tests must pass ─────────────────────────────────────────────
-# Capture the full run once: step 5 reuses this exact output for the
-# homepage count. Running `cargo test` a second time there could race a
-# concurrent cargo on the target dir, abort a binary's compile, drop its
-# `test result:` line, and silently undercount. Gate on the exit code so
-# a partial/aborted run fails HERE (honestly, "retry") instead of passing
-# and feeding step 5 a truncated sum.
-step "Tests"
-# Its stamp's key covers every file: the suite reads every tracked file. The
-# body is not re-indented.
-TEST_CACHED=0
+# ── 2. The source gates must pass ──────────────────────────────────
+# `scripts/pin-gates.py --source-gates`: the pin gates (the tests that count
+# tracked files) and every test binary that reads the tree and neither runs
+# nor links sipnab (the policy-doc sentence rule, the wasm-reach test, the
+# crypto-literal test, the assert-message count, ...). They are seconds of
+# test run on top of the clippy build, and they are the ones a change of a doc,
+# a script or a workflow most often breaks.
+#
+# This step ran the whole suite until 2026-12-02: a mean of 590 s, 597 s and
+# 671 s in the step logs of three worktrees, the largest step of every commit. CI's Test shards run the same suite, with
+# the doctests, on the exact tree the pull request holds (see "What this hook
+# leaves to CI" at the top). The tests that run sipnab now run there only.
+#
+# The same nextest profile and environment as CI's suite: pin-gates.py removes
+# SIPNAB_CORPUS and SIPNAB_VCON_DATASETS, and the suite profile in
+# .config/nextest.toml stops any one test after three 60-second periods and
+# fails it by name. `--allow-untracked`: the pins count the INDEX, which is
+# what this commit holds, so an untracked scratch file is not part of it;
+# `pin-gates.py` without the flag refuses one, for a run before `git add`.
+step "Source gates"
+# Its stamp's key covers every file: the source gates read the tree.
 if [ "$RELEASE_ONLY" = 1 ]; then
-    # The release test targets in place of the suite, without the corpus as
-    # the suite runs. Not stamped as the suite: they are not the suite.
+    # The release test targets in place of the source gates, without the
+    # corpus. Not stamped as the source gates: they are not.
     RELEASE_TEST_LOG="$LOG_DIR/sipnab-pre-commit-release-tests.log"
     set +e
     # Word splitting is intended: `release-only.py tests` prints --test flags.
@@ -632,246 +534,34 @@ if [ "$RELEASE_ONLY" = 1 ]; then
         exit 1
     fi
     echo -e "${GREEN}OK${NC} (the release test targets: $(python3 scripts/release-only.py tests | wc -w | awk '{print $1 / 2}'); the suite runs in CI)"
-elif gate_hit tests; then
-TEST_CACHED=1
-elif [ "$PRECHECK" = 1 ]; then
-    # The pre-check's suite: the source gates, through the same nextest
-    # profile and environment (pin-gates.py removes the corpus variables).
-    # Not stamped as the suite: they are not the suite.
-    PRECHECK_LIVE="$LOG_DIR/sipnab-precheck-tests.live"
+elif gate_hit source-gates; then
+    :
+else
+    SOURCE_LIVE="$LOG_DIR/sipnab-pre-commit-source-gates.live"
     set +e
-    python3 scripts/pin-gates.py --source-gates ${SIPNAB_TEST_JOBS:+--jobs "$SIPNAB_TEST_JOBS"} >"$PRECHECK_LIVE" 2>&1
+    python3 scripts/pin-gates.py --source-gates --allow-untracked ${SIPNAB_TEST_JOBS:+--jobs "$SIPNAB_TEST_JOBS"} >"$SOURCE_LIVE" 2>&1
     TEST_RC=$?
     set -e
-    TEST_OUTPUT=$(cat "$PRECHECK_LIVE")
-    rm -f "$PRECHECK_LIVE"
+    TEST_OUTPUT=$(cat "$SOURCE_LIVE")
+    rm -f "$SOURCE_LIVE"
     if [ "$TEST_RC" -ne 0 ] || printf '%s\n' "$TEST_OUTPUT" | grep -q "FAILED\|error\["; then
-        echo -e "${RED}FAIL${NC} (the source gates)"
-        report_suite_failure "$LOG_DIR/sipnab-precheck-tests.log"
-        record_suite_failures "$LOG_DIR/sipnab-precheck-tests.log"
+        echo -e "${RED}FAIL${NC}"
+        report_suite_failure "$LOG_DIR/sipnab-pre-commit-source-gates.log"
         exit 1
     fi
-    echo -e "${GREEN}OK${NC} (the source gates: $(printf '%s\n' "$TEST_OUTPUT" | grep -c '^     Running ') binaries; the full suite runs in the hook)"
-else
-set +e
-# The suite has wedged twice: once for 20 minutes and once left running for
-# 1d17h, both at ~0% CPU with every thread sleeping. There was no timeout, and
-# the output was captured into a SHELL VARIABLE, so a wedged run wrote nothing
-# at all -- and killing it destroyed the only evidence. Both times the cause is
-# still unknown, which is precisely why this exists: the next occurrence has to
-# leave something behind.
-#
-# Two changes. Output streams to a file, so a hung run can be tailed while it
-# hangs. And a watchdog caps the wall clock, dumping every thread's stack with
-# gdb BEFORE killing anything.
-#
-# The cap is wall-clock, not CPU-flatness, because a hook must stay simple; it
-# is set high enough that a cold full-feature build cannot trip it. Override
-# with SIPNAB_TEST_TIMEOUT when a machine is genuinely slower.
-#
-# The suite runs under cargo-nextest, through scripts/parallel-tests.py:
-# `cargo nextest run --profile suite`, every test in a process of its own,
-# side by side, then the doctests with `cargo test --doc`. The suite profile
-# in .config/nextest.toml stops any one test after three 60-second periods
-# and fails it by name (TEST-DEADLINE-NEXTEST-SIPNAB), so a hung test no
-# longer holds the hook until the watchdog below; the watchdog stays as the
-# bound on the whole run. The script renders nextest's report as cargo
-# test's text, one block per binary, so everything below reads it
-# unchanged. SIPNAB_TEST_JOBS sets nextest's --test-threads (1 = serial).
-#
-# The tests are nextest's children, not this shell's, so the watchdog below
-# walks every descendant rather than direct children only.
-#
-# The pool runs WITHOUT the private corpus: SIPNAB_CORPUS and
-# SIPNAB_VCON_DATASETS are unset for it, so every corpus binary takes its
-# skip path and prints its NOTICE. With the shell's SIPNAB_CORPUS inherited,
-# every corpus binary replayed the real captures in this DEBUG build on every
-# commit: in the 2026-10-23 log the 15 slowest corpus binaries took 1,158.7 s
-# of the suite's 1,882.7 s. .githooks/pre-push drives every binary that
-# reads either variable, against the corpus, under the optimized `corpus`
-# profile, so the corpus runs once per push instead (decided 2026-10-27).
-# `env -u` rather than `VAR=`: an empty SIPNAB_CORPUS is a corpus at "" to
-# tests/support/corpus.rs, not an unset one. scripts/test-pre-commit.sh
-# (Scenario 1c) reads the environment the suite was handed.
-TEST_LIVE="$LOG_DIR/sipnab-pre-commit-tests.live"
-: >"$TEST_LIVE"
-env -u SIPNAB_CORPUS -u SIPNAB_VCON_DATASETS python3 scripts/parallel-tests.py ${SIPNAB_TEST_JOBS:+--jobs "$SIPNAB_TEST_JOBS"} \
-	-- --features full --color never >"$TEST_LIVE" 2>&1 &
-TEST_PID=$!
-descendants() { # every process below $1, depth first
-	for _c in $(pgrep -P "$1" 2>/dev/null); do
-		echo "$_c"
-		descendants "$_c"
-	done
-}
-TEST_DEADLINE=$(( $(date +%s) + ${SIPNAB_TEST_TIMEOUT:-1800} ))
-TEST_WEDGED=0
-while kill -0 "$TEST_PID" 2>/dev/null; do
-	if [ "$(date +%s)" -ge "$TEST_DEADLINE" ]; then
-		TEST_WEDGED=1
-		STACKS="$LOG_DIR/sipnab-test-wedge-stacks.txt"
-		: >"$STACKS"
-		# /proc FIRST, because it always works. gdb needs ptrace, and under
-		# the default yama ptrace_scope=1 a process may only attach to its
-		# own DESCENDANTS -- this gdb is a SIBLING of the test binary, so it
-		# cannot attach and says "Could not attach to process". Proved by
-		# running this watchdog with SIPNAB_TEST_TIMEOUT=10: the gdb-only
-		# version produced a stacks file containing nothing but that error,
-		# which is worse than no file because it looks like evidence.
-		#
-		# The /proc fields below are the ones that actually identified the
-		# wedge by hand: per-thread `comm` names the test that is stuck, and
-		# `wchan` plus State distinguish "blocked in the kernel" from
-		# "spinning in userspace". Both sightings were State=S at ~0% CPU.
-		#
-		# ---- Two arms, because every probe above is Linux-only -------------
-		# Measured 2026-08-19 on macOS 26.5.2 / aarch64: `/proc` does not
-		# exist, so the status and per-thread loops read nothing; `ps --ppid`
-		# is a GNU long option and BSD ps answers `ps: illegal option -- -`;
-		# and gdb is not installed (on macOS it also needs codesigning, so
-		# installing it would not have helped). The whole collector therefore
-		# wrote a file containing pid headers, an empty thread section and a
-		# ps usage message -- which is precisely the "worse than no file
-		# because it looks like evidence" outcome the paragraph above rejects
-		# for the gdb-only version. It mattered here more than anywhere: the
-		# 1d17h sighting this watchdog exists for was on a Mac, so on the one
-		# host that has produced the defect, the evidence collector was inert.
-		#
-		# The Darwin arm collects the same three things by the native route:
-		#
-		#   /bin/ps -M          per-thread STAT/PRI/CPU -- the analogue of the
-		#                       /proc/<pid>/task walk, and the same S-at-0%
-		#                       signature is what both sightings showed.
-		#   pgrep -P + /bin/ps  children. `pgrep -P` is BSD as well as GNU
-		#                       (verified), so only the ps invocation differs.
-		#   sample              per-thread backtraces, and the one that makes
-		#                       this arm worth having: it is the piece gdb
-		#                       could never deliver on Linux. `sample` reads a
-		#                       live task without ptrace and without
-		#                       privileges for a process the same user owns,
-		#                       so unlike the gdb branch it is expected to
-		#                       SUCCEED, not to fail with a permissions
-		#                       message. Verified against a live victim: it
-		#                       reported the blocking kernel call
-		#                       (`__semwait_signal`) per thread, which is the
-		#                       `wchan` column by another name. Bounded to 2s
-		#                       (measured: 2s wall) so a wedged suite with
-		#                       many test binaries cannot turn the watchdog
-		#                       into its own hang.
-		#
-		# The dispatch is on `/proc` being real rather than on `uname`, so a
-		# host with neither falls to the final arm and SAYS it collected
-		# nothing instead of leaving an empty section to be misread.
-		for p in $(descendants "$TEST_PID"); do
-			{
-				echo "===== pid $p ====="
-				if [ -d "/proc/$p" ]; then
-					sed -n 's/^\(Name\|State\|Threads\|PPid\):/\1:/p' "/proc/$p/status" 2>/dev/null
-					echo "--- threads: tid comm wchan ---"
-					for t in /proc/$p/task/*; do
-						printf '%s\t%s\t%s\n' "${t##*/}" \
-							"$(cat "$t/comm" 2>/dev/null)" \
-							"$(cat "$t/wchan" 2>/dev/null)"
-					done
-					echo "--- children (zombies are normal: event_exec reaps lazily) ---"
-					ps --ppid "$p" -o pid,stat,etime,comm 2>&1
-					if command -v gdb >/dev/null 2>&1; then
-						echo "--- gdb backtraces (needs ptrace_scope=0 or root; expected to fail otherwise) ---"
-						gdb -p "$p" -batch -ex 'set pagination off' \
-							-ex 'thread apply all bt' 2>&1
-					fi
-				elif [ "$(uname -s)" = "Darwin" ]; then
-					echo "--- threads: ps -M (STAT S at ~0% CPU is the wedge signature) ---"
-					/bin/ps -M -p "$p" 2>&1
-					echo "--- children (zombies are normal: event_exec reaps lazily) ---"
-					KIDS=$(pgrep -P "$p" 2>/dev/null | tr '\n' ' ')
-					if [ -n "$KIDS" ]; then
-						# Word-splitting on $KIDS is intended: -p takes a list.
-						# shellcheck disable=SC2086
-						/bin/ps -o pid,stat,etime,comm -p $KIDS 2>&1
-					else
-						echo "(none)"
-					fi
-					if command -v sample >/dev/null 2>&1; then
-						echo "--- sample: per-thread backtraces (2s) ---"
-						sample "$p" 2 -f /dev/stdout 2>&1
-					else
-						echo "--- no /usr/bin/sample: no backtraces collected ---"
-					fi
-				else
-					echo "--- $(uname -s) has no /proc and no sample(1):"
-					echo "    NOTHING was collected for this pid. Do not read the"
-					echo "    absence of a stuck thread here as evidence of one."
-				fi
-			} >>"$STACKS"
-		done
-		# The whole tree, listed BEFORE any kill: a killed parent's
-		# children are re-parented and would drop out of a later walk.
-		TEST_TREE=$(descendants "$TEST_PID")
-		kill -9 "$TEST_PID" $TEST_TREE 2>/dev/null
-		break
-	fi
-	# One second, not five: the loop is also how the hook learns the suite
-	# ended, and every run waited up to the whole interval for it. Against
-	# scripts/lib-hook-sandbox.sh's stub suite this step took 5.3 s with a
-	# five-second poll and 1.3 s with this one (measured 2026-11-07).
-	#
-	# The second is now ten looks 0.1 s apart that stop when the suite has
-	# ended, so the deadline above is still read once a second and the hook
-	# leaves within 0.1 s of the suite. With one sleep of a whole second a
-	# sandboxed run of this hook spent 1.00 s of its 2.24 s here (measured
-	# 2026-11-11), the harnesses run the hook dozens of times, and the two
-	# tests of tests/hook_test_scripts_git_env_test.rs that run a whole
-	# harness passed nextest's 180 s deadline on a loaded host.
-	# scripts/test-pre-commit.sh's Scenario W holds the 0.1 s.
-	_look=0
-	while [ "$_look" -lt 10 ] && kill -0 "$TEST_PID" 2>/dev/null; do
-		sleep 0.1
-		_look=$((_look + 1))
-	done
-done
-wait "$TEST_PID"
-TEST_RC=$?
-TEST_OUTPUT=$(cat "$TEST_LIVE")
-if [ "$TEST_WEDGED" -eq 1 ]; then
-	echo -e "${RED}WEDGED${NC}"
-	echo "  The suite made no progress for ${SIPNAB_TEST_TIMEOUT:-1800}s and was killed."
-	echo "  Thread stacks: $STACKS"
-	echo "  Partial output: $TEST_LIVE"
-	echo "  This is a known, unreproduced defect -- please keep both files."
-	record_suite_failures "$TEST_LIVE"
-	exit 1
-fi
-set -e
-if [ "$TEST_RC" -ne 0 ] || echo "$TEST_OUTPUT" | grep -q "FAILED\|error\["; then
-    echo -e "${RED}FAIL${NC}"
-    TEST_LOG="$LOG_DIR/sipnab-pre-commit-tests.log"
-    report_suite_failure "$TEST_LOG"
-    record_suite_failures "$TEST_LOG"
-    exit 1
-fi
-echo -e "${GREEN}OK${NC}"
-# nextest's Summary line of this passing run, as a note in the step log: the
-# suite's total was kept only for a failed run (in sipnab-pre-commit-tests.log),
-# so two passing runs could not be compared by their totals.
-step_note nextest "$(printf '%s\n' "$TEST_OUTPUT" | sed -n 's/^[[:space:]]*\(Summary \[.*\)$/\1/p' | tail -n 1)"
-# Passed: nothing is left to replay. The count step (5) needs this run's
-# output; it is read here, so the stamp vouches for both, and step 5 reports it.
-rm -f "$FAILED_RECORD"
-COUNT_RC=0
-COUNT_OUT=$(printf '%s\n' "$TEST_OUTPUT" | python3 scripts/published-test-count.py - 2>&1) || COUNT_RC=$?
-if [ "$COUNT_RC" -eq 0 ]; then
-    gate_pass tests
-fi
+    echo -e "${GREEN}OK${NC} ($(printf '%s\n' "$TEST_OUTPUT" | grep -c '^     Running ') binaries; the suite runs in CI)"
+    # nextest's Summary line of this passing run, as a note in the step log,
+    # so two passing runs can be compared by their totals.
+    step_note nextest "$(printf '%s\n' "$TEST_OUTPUT" | sed -n 's/^[[:space:]]*\(Summary \[.*\)$/\1/p' | tail -n 1)"
+    gate_pass source-gates
 fi
 
 # ── 2b. The sipnab-bpf-types crate's own tests and doctests ────────
-# Step 2 tests the sipnab package only: `cargo test` without `-p` or
-# `--workspace` leaves the other members out. sipnab-bpf-types is published,
-# its README is its docs.rs front page, and the examples on it are doctests
-# that assert how a perf sample is read. Nothing ran them before this step, so
-# a broken example would have reached crates.io unnoticed. Kept out of step 2's
-# log on purpose: the homepage count is sipnab's suite, and CI counts the same.
+# Step 2 tests the sipnab package only. sipnab-bpf-types is published, its
+# README is its docs.rs front page, and the examples on it are doctests that
+# assert how a perf sample is read. Nothing ran them before this step, so a
+# broken example would have reached crates.io unnoticed. A build-only stamp
+# keeps it to seconds on a change that compiles nothing new.
 step "sipnab-bpf-types tests and doctests"
 # A build-only key: the crate reads nothing at run time outside crates/, and
 # its README, which its doctests come from, is an include_str! input.
@@ -1096,58 +786,13 @@ else
     exit 1
 fi
 
-# ── Script tests ───────────────────────────────────────────────────
-# Twenty Python scripts had no tests at all, and several of them are the
-# fixers the gates below depend on. A fixer that stops producing what its gate
-# demands turns every commit into a manual repair.
-#
-# Every commit, not only one that stages `scripts/`: the tests read files
-# outside it (test_advertise_release.py reads docs/install.md and
-# website/config.toml), so a commit that staged only docs/install.md passed
-# this hook and failed CI on two heads (c1223c892, 21537ddd1). The gate cache
-# keys this step on the whole tree, so a second run on an unchanged tree is a
-# hit. Measured 2026-11-11: 2040 tests, 268 s at a load average near 25.
-# scripts/test-pre-commit.sh's Scenario S drives this step.
-# `scripts/pin-gates.py --script-tests --shard I/N` runs them in shards, one
-# quick job each, before the commit: when every shard of the plan has passed
-# on the same key, it writes this step's stamp (scripts/gate-cache.py
-# script_test_shard), and gate_hit below skips the step.
-step "Script tests"
-if [ ! -d scripts/tests ]; then
-    echo -e "${YELLOW}NOT RUN (this tree has no scripts/tests)${NC}"
-elif [ "$RELEASE_ONLY" = 1 ]; then
-    # As before this step ran on every commit: a release-only commit stages
-    # nothing under scripts/, so it never ran them. CI does.
-    echo -e "${YELLOW}NOT RUN (release-only commit; CI runs them)${NC}"
-elif [ "$SCRIPT_TESTS_NEEDED" = 0 ]; then
-    echo -e "${YELLOW}NOT RUN (the staged change reaches nothing they read; gate-cache.py script-tests: $SCRIPT_TESTS_WHY)${NC}"
-else
-    if command -v python3 >/dev/null 2>&1 && python3 -c "import pytest" 2>/dev/null; then
-        script_rc=""
-        if [ -n "$SCRIPT_TESTS_PID" ]; then
-            # The pre-check started them beside the steps above: their result.
-            wait "$SCRIPT_TESTS_PID" && script_rc=0 || script_rc=$?
-            SCRIPT_TESTS_PID=""
-            SCRIPT_OUT=$(cat "$SCRIPT_TESTS_LIVE" 2>/dev/null || true)
-            rm -f "$SCRIPT_TESTS_LIVE"
-        elif ! gate_hit script-tests; then
-            SCRIPT_OUT=$(cd scripts && python3 -m pytest tests/ -q 2>&1) && script_rc=0 || script_rc=$?
-        fi
-        if [ -z "$script_rc" ]; then
-            :
-        elif [ "$script_rc" = 0 ]; then
-            echo -e "${GREEN}OK${NC} ($(echo "$SCRIPT_OUT" | tail -1))"
-            gate_pass script-tests
-        else
-            echo -e "${RED}FAIL${NC}"
-            echo "$SCRIPT_OUT" | tail -12 | sed 's/^/    /'
-            echo "  Reproduce: cd scripts && python3 -m pytest tests/"
-            exit 1
-        fi
-    else
-        echo -e "${YELLOW}SKIP (pytest absent)${NC}"
-    fi
-fi
+# ── (removed 2026-12-02) Script tests ──────────────────────────────
+# `python3 -m pytest scripts/tests` ran here on every commit: a mean of 351 s,
+# 574 s and 622 s in the step logs of three worktrees (2026-12-02), the
+# second-largest step. CI's Check job runs the same command on the exact
+# tree the pull request holds, so the hook no longer repeats it. To run them
+# before a push, in quick-slot shards that fit the 600 s cap:
+# `python3 scripts/pin-gates.py --script-tests --shard I/N`.
 
 if git diff --cached --name-only | grep -q "^clients/python/"; then
     step "Python clients"
@@ -1167,36 +812,18 @@ fi
 
 # ── 5. Homepage test count is generated, not committed ─────────────
 # The homepage's automated-test count used to be a number in
-# website/templates/index.html that this gate held to the step-2 run. Every
+# website/templates/index.html that this gate held to the suite's run. Every
 # pull request that added a test edited it, so any two such pull requests
 # conflicted on it. pages.yml now writes it at deploy time, from CI's Linux
-# `cargo test --all-features` run, with scripts/published-test-count.py.
+# `cargo test --all-features` run, with scripts/published-test-count.py, and
+# ci.yml's test-results job applies the same rule to every run, so a run it
+# cannot count fails there.
 #
-# What is left to check here is the mechanism, in milliseconds: the rule
-# still counts a real run (the validated step-2 output, NOT a fresh `cargo
-# test`, which could race a concurrent cargo and undercount), the template
-# still reads the generated file, and no literal count has come back. The
-# step-2 run is `--features full`, CI's is `--all-features`;
-# no_test_hides_behind_a_feature_outside_full in tests/site_journey_test.rs
-# keeps them the same suite.
+# What is left to check here is the mechanism, in milliseconds: the template
+# still reads the generated file, and no literal count has come back. This
+# hook no longer runs the suite (step 2), so it has no run to count.
 step "Homepage test count generated"
 if [ -f "website/templates/index.html" ]; then
-    # COUNT_OUT and COUNT_RC are step 2's reading of its own run. A suite
-    # skipped by its stamp was counted by the run that wrote the stamp: the
-    # stamp is written only when that count succeeded.
-    if [ "$RELEASE_ONLY" = 1 ]; then
-        COUNT_OUT="not counted: a release-only commit runs the release test targets, not the suite"
-    elif [ "$PRECHECK" = 1 ] && [ "$TEST_CACHED" = 0 ]; then
-        COUNT_OUT="not counted: the pre-check runs the source gates, not the suite"
-    elif [ "$TEST_CACHED" = 1 ]; then
-        COUNT_OUT="counted when stamp $(gate_key tests | cut -c1-12) was written"
-    elif [ "$COUNT_RC" -ne 0 ]; then
-        echo -e "${RED}FAIL${NC}"
-        echo "  $COUNT_OUT"
-        echo "  scripts/published-test-count.py cannot count the step-2 run, so the"
-        echo "  deploy could not count CI's either."
-        exit 1
-    fi
     if ! grep -qF 'load_data(path="data/test-count.toml", required=false)' website/templates/index.html; then
         echo -e "${RED}FAIL${NC}"
         echo "  website/templates/index.html no longer loads data/test-count.toml,"
@@ -1209,7 +836,7 @@ if [ -f "website/templates/index.html" ]; then
         echo "  The count is generated at deploy time. Use {{ suite.automated_tests }}."
         exit 1
     fi
-    echo -e "${GREEN}OK ($COUNT_OUT)${NC}"
+    echo -e "${GREEN}OK${NC}"
 else
     echo -e "${YELLOW}SKIP (no website)${NC}"
 fi
@@ -1251,11 +878,9 @@ fi
 # docs. It could only ever fail on something the Rust test already catches, or
 # fail on something the Rust test had deliberately excused.
 #
-# Step 2 above runs `cargo test --features full`, which executes both
-# docs_current_version_markers_match_cargo and
-# man_page_version_and_license_match_cargo (verified: they appear in that run).
-# So this coverage is not lost -- it is now asserted in exactly one place, by
-# the implementation that also runs in CI.
+# CI's Test shards run docs_current_version_markers_match_cargo and
+# man_page_version_and_license_match_cargo on every pull request, so this
+# coverage is not lost -- it is asserted in exactly one place.
 
 # ── 6. No TODO stubs in production code ────────────────────────────
 step "No TODO stubs"
@@ -1311,7 +936,7 @@ else
 fi
 
 if [ "$PRECHECK" = 1 ]; then
-    echo -e "${GREEN}Pre-check passed.${NC} Not the hook: the full suite runs at the commit."
+    echo -e "${GREEN}Pre-check passed.${NC} Not the hook: the commit runs it, reusing these stamps."
     exit 0
 fi
 gate_pass hook

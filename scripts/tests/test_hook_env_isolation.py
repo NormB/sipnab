@@ -4,7 +4,8 @@
 """No script test may reach the repository the pre-commit hook is committing to.
 
 `git commit` runs the hook with GIT_DIR and GIT_INDEX_FILE exported, and the
-hook runs these tests whenever a commit stages anything under scripts/. A
+hook ran these tests on every commit until 2026-12-02; a commit-msg or
+pre-push step, or a hand run from a hook's shell, can still run them. A
 fixture that builds a throwaway repository with `git init` and `git add`
 inherits both, so its git talks to the REAL repository instead of the
 throwaway one.
@@ -27,7 +28,6 @@ import subprocess
 import sys
 
 from conftest import load
-from test_gate_cache_hooks import git, pre_commit_sandbox
 
 lib_tracked = load("lib_tracked")
 
@@ -42,7 +42,7 @@ GIT_FIXTURE_TESTS = [
     "scripts/tests/test_flag_since.py::test_write_fixes_the_table_and_check_then_agrees",
     "scripts/tests/test_gate_cache.py::test_an_untracked_file_is_in_the_snapshot",
     "scripts/tests/test_gate_cache_hooks.py::test_a_docs_only_change_reuses_the_build_stamps_and_runs_the_suite",
-    "scripts/tests/test_gate_cache_hooks.py::test_a_second_push_of_the_same_tree_runs_no_cached_step",
+    "scripts/tests/test_gate_cache_hooks.py::test_every_push_runs_the_yanked_version_gate_even_on_an_unchanged_tree",
     # A module-scoped fixture: on 2026-11-27 its git commands reached the
     # hook's repository, made twelve commits on the branch being committed and
     # set `core.bare = true` in the shared config.
@@ -175,23 +175,3 @@ def test_a_module_scoped_fixture_and_import_time_git_leave_the_hooks_repository_
                          cwd=tests, env=env, capture_output=True, text=True, timeout=300)
     _assert_untouched(gitdir, before)
     assert run.returncode == 0, run.stdout[-2000:] + run.stderr[-2000:]
-
-
-def test_the_hooks_script_test_step_leaves_the_repository_alone(tmp_path):
-    # The real pre-commit hook, in a sandbox, with GIT_DIR and GIT_INDEX_FILE
-    # absolute, as `git commit` exports them in a linked worktree. The staged
-    # change is the planted test file, so the Script tests step runs it.
-    with pre_commit_sandbox(tmp_path / "harness") as sb:
-        tests = sb.tree / "scripts/tests"
-        tests.mkdir(parents=True, exist_ok=True)
-        shutil.copy(SCRIPTS / "tests/conftest.py", tests / "conftest.py")
-        (tests / "test_planted.py").write_text(PLANTED_TEST)
-        git(sb.tree, "add", "scripts/tests/conftest.py", "scripts/tests/test_planted.py")
-        gitdir = sb.tree / ".git"
-        before = _repo_state(gitdir)
-        mark = tmp_path / "mark"
-        rc, out = sb.run(GIT_DIR=str(gitdir), GIT_INDEX_FILE=str(gitdir / "index"),
-                         SIPNAB_SCRIPT_MARK=str(mark))
-        _assert_untouched(gitdir, before)
-        assert rc == 0, out[-3000:]
-        assert mark.is_file() and mark.read_text() == "ran\n", f"the Script tests step ran the planted test once: {out}"

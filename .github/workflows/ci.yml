@@ -372,6 +372,25 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+      - name: Non-Linux cfg arms (clippy and rustdoc)
+        # The macOS arm of every `#[cfg(target_os = ...)]` split, linted and
+        # documented on Linux: scripts/check-non-linux.sh checks a copy of the
+        # tree with the target_os values swapped. The macOS legs run on main
+        # only (see `check-macos`), and the Docs step above is Linux-only, so
+        # until 2026-12-02 the pre-push hook was the only place a pull request
+        # met this check; the hook left its tree gates to CI that day and the
+        # check moved here. Its exit status 2 is NOT CHECKED, which is a
+        # failure here: this is the one place that must not be able to skip.
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add x86_64-unknown-freebsd
+          rc=0
+          sh scripts/check-non-linux.sh || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "scripts/check-non-linux.sh exited $rc (1: the non-Linux arm fails; 2: it could not run)"
+            exit 1
+          fi
+
       # These 11 tests drive the real TUI through a tmux PTY and are the only
       # coverage of it that exercises a terminal. They are #[ignore] by default
       # because they need tmux, so a plain `cargo test` skips them everywhere --

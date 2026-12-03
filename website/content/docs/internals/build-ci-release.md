@@ -843,19 +843,23 @@ Activate once per clone: `git config core.hooksPath .githooks`.
 starting at 0, in order:
 
 - [`scripts/check-rustfmt.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-rustfmt.sh), the pinned nightly rustfmt over every `.rs` file
-- vale and codespell over the paths CI gives them
+- codespell over the paths CI gives it
 - clippy (`--workspace --all-features --all-targets`, `-D warnings`)
-- the full test suite, under cargo-nextest, run by
-  [`scripts/parallel-tests.py`](https://github.com/NormB/sipnab/blob/main/scripts/parallel-tests.py)
+- the source gates, `python3 scripts/pin-gates.py --source-gates`: the test
+  binaries that count tracked files, and every test binary that reads the tree
+  without running or linking sipnab (151 of the 534 under `tests/` on
+  2026-12-02), under cargo-nextest
   - The `suite` profile stops any one test after three 60-second periods and fails it by name.
-  - The doctests run after it, with `cargo test --doc`.
   - `SIPNAB_TEST_JOBS` sets nextest's `--test-threads`.
-  - `1` runs the tests one at a time.
   - It runs with `SIPNAB_CORPUS` and `SIPNAB_VCON_DATASETS` unset, so every corpus binary skips and prints its `NOTICE`.
     The corpus runs in the pre-push corpus gate instead, under an optimized profile.
-    In a debug build at commit time it cost 1,158.7 s of a 1,882.7 s suite (the 2026-10-23 log).
+  - Until 2026-12-02 this gate ran the whole suite and its doctests. CI's
+    `test` job runs both on the exact tree a pull request holds, and the
+    suite took a mean of 590 to 671 seconds of every commit in the step logs
+    of three worktrees, so the hook left it to CI. The script tests (351 to
+    622 seconds) and Vale (60 to 69 seconds) left the hook the same day.
 - the `sipnab-bpf-types` crate's own tests and doctests (gate 2b)
-  - The suite leaves them out because it tests the sipnab package only.
+  - Gate 2 tests the sipnab package only.
 - no `unwrap()`, `expect()` or abort macro (`panic!`,
   `unreachable!`, `todo!`, `unimplemented!`) in production code, as
   [`scripts/check-unwrap.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-unwrap.py) reads it
@@ -882,35 +886,35 @@ A release-only commit runs a smaller set.
   forward and every changed line is the version, a Since cell of the CLI reference or the
   one CHANGELOG heading. [`test_release_only.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_release_only.py)
   replays the real 0.5.238 and 0.5.237 release commits against it.
-- The hook then skips the failed-tests replay, clippy, the suite and gate 2b, and runs the
-  release test targets that `release-only.py tests` prints in place of the suite.
-- The pre-push hook skips its tree gates for a push of such commits, as it does for a proven
-  tag push, and skips the corpus gate.
+- The hook then skips clippy, the source gates and gate 2b, and runs the release test
+  targets that `release-only.py tests` prints in their place.
+- The pre-push hook skips its tree gate (formatting) for a push of such commits, as it does
+  for a proven tag push, and skips the corpus gate.
 - The release pull request's CI still runs every gate on the same tree.
 - On 0.5.238 the full hooks took 14 minutes (pre-commit) and 15 minutes (pre-push) on a
   24-line version bump.
 
 
-- So an unformatted tree fails in seconds rather than after a full lint and test run.
+- So an unformatted tree fails in seconds rather than after clippy.
 - `pre-push` still checks formatting.
   That copy is the one guaranteeing nothing unformatted reaches the remote.
 - What it cannot do is catch the slip early.
   A formatting-only failure discovered at push time costs a whole commit-and-push cycle to undo.
 
-Gate 0b is here for that same reason and arrived the same way.
+Gate 0b, codespell, is here for that same reason.
 
-- The prose gates ran only in `pre-push`.
+- The prose gates once ran only in `pre-push`.
 - So work that satisfied every gate here met them at the push, with the commit already made.
 - Each rejection cost a full cycle to redo.
   That happened twice on 2026-08-22, once blocking a release push over a single passive clause.
-- Both tools take about a second against gate 2's minutes.
-- `pre-push` keeps its copies.
-  So the guarantee stands where it did, and this gate is the early warning.
+- codespell takes about five seconds. Vale took about a minute, and left the
+  hook on 2026-12-02: CI's `Docs (prose, spelling, links)` job runs both, and
+  [`scripts/preflight.sh`](https://github.com/NormB/sipnab/blob/main/scripts/preflight.sh) runs both by hand.
 
-Neither hook restates how those gates work.
+The hook does not restate how the gate works.
 
 - Tool resolution, the version pin and both path lists live in [`scripts/prose-gates.sh`](https://github.com/NormB/sipnab/blob/main/scripts/prose-gates.sh).
-- `pre-commit`, `pre-push` and [`scripts/preflight.sh`](https://github.com/NormB/sipnab/blob/main/scripts/preflight.sh) source it.
+- `pre-commit` and [`scripts/preflight.sh`](https://github.com/NormB/sipnab/blob/main/scripts/preflight.sh) source it.
 - Each caller keeps only its own rendering, because the three have different room to print in.
 
 The script returns:
@@ -926,8 +930,8 @@ A missing tool does not block the commit.
 - Blocking would make the hook unusable without both installed.
 - But the run says so rather than staying quiet.
 
-Both hooks skip the prose gates entirely when the branch does not carry that
-script, and report the skip.
+The pre-commit hook skips codespell entirely when the branch does not carry
+that script, and reports the skip.
 
 - `core.hooksPath` once held an absolute path into one worktree's `.githooks/`.
 - While it did, every worktree and every branch ran that one hook FILE.
@@ -971,7 +975,7 @@ Two of the thirteen cannot fail the commit.
 - Gate 8 prints `REVIEW` and a list and returns zero.
   It is a reminder to check the developer pages still read true, not a claim that they don't.
 
-The gate that *does* fail is [`dev_docs_drift_test`](https://github.com/NormB/sipnab/blob/main/tests/dev_docs_drift_test.rs) in gate 2's test run.
+The gate that *does* fail is [`dev_docs_drift_test`](https://github.com/NormB/sipnab/blob/main/tests/dev_docs_drift_test.rs), one of gate 2's source gates.
 It is broader than dead links: twenty-six tests, covering:
 
 - cited paths that no longer exist
@@ -998,28 +1002,24 @@ A failing gate names what failed.
 Both gates write the whole capture to a log and print that path.
 
 - The logs are `.git/sipnab-pre-commit-clippy.log` or
-  `.git/sipnab-pre-commit-tests.log`.
+  `.git/sipnab-pre-commit-source-gates.log`.
 - Both cap what reaches the terminal at twenty diagnostic lines and twelve lines of panic.
-- When the suite fails to compile, gate 2 prints the compile errors instead.
+- When the source gates fail to compile, gate 2 prints the compile errors instead.
 - When it dies without naming a test at all, gate 2 prints the last twenty lines rather than nothing.
 - A passing run still prints one line per gate.
 
 Both gates capture their tool's output rather than let it stream.
 
-- Gate 5 reads the test run back to check the homepage count's rule still counts it.
 - A streamed clippy would bury the per-gate summary.
 
 Capturing without reporting swallows the answer.
 The naming above prevents that.
 
 - A failure that prints only `FAIL` and a "run it yourself" line costs whoever hit it
-  a second full suite run to learn the name of the test.
+  a second run to learn the name of the test.
 - Until that run finishes, they cannot tell whether the
   break is theirs or already on `HEAD`.
 - Settling that one question once cost an extraction of a pristine `HEAD` into a scratch directory.
-
-That means **every commit runs clippy and the whole test suite** and takes
-minutes.
 
 The homepage's automated-test count is not in the template.
 
@@ -1052,24 +1052,18 @@ The script is the one counting rule.
 
 Gate 5 checks the mechanism:
 
-- the script still counts the gate 2 run
 - the template still loads the file
 - no literal count has come back
+
+Whether the script still counts a run is CI's to check: the `test-results`
+step above fails on a run it cannot count. Gate 5 read gate 2's run for that
+until gate 2 stopped running the suite (2026-12-02).
 
 The data file is in `.gitignore`.
 Adding a test needs no edit to the site.
 
-Two checks stay out of the PRE-COMMIT hook on purpose: the feature matrix and
-rustdoc.
-
-- That hook already costs minutes, and each of those adds more.
-- [`pre-push`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-push) picks up rustdoc before anything leaves the machine.
-- CI's Features job builds the matrix.
-- Moving them into the pre-commit hook buys nothing.
-  It is the same wait, on every commit instead of every push.
-- The prose pair used to sit here too, and moved.
-  Vale and codespell cost about a second each.
-  So gate 0b runs them at the commit, and `pre-push` keeps its copies.
+The feature matrix and rustdoc stay out of both hooks: CI's Features and
+`check` jobs run them on the exact tree a pull request holds.
 
 The matrix has moved twice.
 
@@ -1082,11 +1076,13 @@ The matrix has moved twice.
   - The hook stopped repeating it on every push then, and still does not.
 - Since 2026-10-27 it runs on GitHub's `ubuntu-24.04-arm`, as described below.
 - The script still runs it by hand.
-- Pre-push keeps the reduced combinations.
-- Since 2026-11-12 pre-push also lints the rows of [`.github/feature-combos.txt`](https://github.com/NormB/sipnab/blob/main/.github/feature-combos.txt) marked `hook`: `native`, the default features and `native,hep,api,mcp,mcp-http`.
+- Until 2026-12-02 pre-push checked the reduced combinations and linted the
+  rows described below. It left them to CI's Features job that day; the row
+  selection stays in the script for a lint by hand before a push.
+- From 2026-11-12 pre-push also linted the rows of [`.github/feature-combos.txt`](https://github.com/NormB/sipnab/blob/main/.github/feature-combos.txt) marked `hook`: `native`, the default features and `native,hep,api,mcp,mcp-http`.
   - The command is the one the `features` job runs for the row, `cargo clippy --no-default-features --features X --tests -- -D warnings`.
   - The pre-commit hook builds only `--features full`. In pull request #763 a binding read only under `#[cfg(feature = "hep")]` passed it and would have failed that command in CI for every set without `hep`.
-  - [`scripts/check-feature-matrix.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-feature-matrix.py) `--hook-rows` prints each marked row's stamp step, features and command, and `--lint-row` runs one. The hook and [`scripts/gate-cache.py`](https://github.com/NormB/sipnab/blob/main/scripts/gate-cache.py) both read the rows through that script, so each row has a pass stamp of its own.
+  - [`scripts/check-feature-matrix.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-feature-matrix.py) `--hook-rows` prints each marked row's step name, features and command, and `--lint-row` runs one.
   - Measured on the aarch64 development host on 2026-11-12, the three rows together took 49 seconds after a change to the library's root source file alone and 163 seconds the first time after edits to test files, at a load average of about 23.
 - Since PREPUSH-LINTS-3-OF-22-FEATURE-ROWS the push's changed files pick more rows: `rows_for` in [`scripts/check-feature-matrix.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-feature-matrix.py), through `--push-rows`.
   - Pull request #826 passed every local gate and failed the `g729` row in CI: a function only `vcon` and `api` code called was never used with `g729` alone.
@@ -1096,8 +1092,7 @@ The matrix has moved twice.
   - Every changed Rust file is behind a gate: for each gate, the rows with the fewest features that compile it, and the rows marked `hook`.
   - Any other change, or changes the script cannot read: every single-feature row the hook can lint (12 today) and the 3 rows marked `hook`. The other 7 combinations stay in CI.
   - That fallback cannot catch a defect that needs two features in a file outside every gated module. CI still runs every row.
-  - Each row has its own pass stamp, as the marked rows do.
-- Pre-push and CI also run clippy on the library with no features:
+- CI also runs clippy on the library with no features:
   `cargo clippy --no-default-features --lib -- -D warnings`.
   - The main clippy gate runs `--all-features`, so a lint that fires only with every feature off never reaches it.
   - On 2026-10-14 main carried one: a `..Self::default()` that does nothing once the feature-gated fields are absent.
@@ -1306,31 +1301,33 @@ Four places pulled from it, and each now does something else:
 - no Docker Hub image in what `cross` builds in
 - one codespell pin that CI and the hooks share
 
-[`pre-push`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-push) adds eighteen hard gates that `cargo test`
-does not cover:
+[`pre-push`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-push) runs the gates only a push can run:
 
 - a check that every pushed commit carries a good signature
 - a check that no pushed commit message names a private identity or credits
   an AI assistant, read whole through
   [`scripts/commit-message-check.sh`](https://github.com/NormB/sipnab/blob/main/scripts/commit-message-check.sh)
 - [`scripts/check-rustfmt.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-rustfmt.sh)
-- `cargo clippy --workspace --all-features --all-targets
-  -D warnings`
-- `cargo doc` with `RUSTDOCFLAGS=-D warnings`
-- `cd fuzz && cargo clippy --all-targets -- -D warnings`
-- `cd bpf && cargo clippy -- -D warnings`, on the nightly in
-  [`bpf/rust-toolchain.toml`](https://github.com/NormB/sipnab/blob/main/bpf/rust-toolchain.toml)
 - the release-delivery tests
 - a check that neither lock file holds a crate version yanked from crates.io,
   through [`scripts/deny-yanked-probe.py`](https://github.com/NormB/sipnab/blob/main/scripts/deny-yanked-probe.py),
   on every push, a tag push included
-- a check of the reduced feature combinations `tls`, `api` and `wasm`
-- CI's clippy command over the feature sets that [`.github/feature-combos.txt`](https://github.com/NormB/sipnab/blob/main/.github/feature-combos.txt) marks `hook`, and over the rows the push's changed files pick
-- a non-Linux compile of the whole tree
-- a YANG validation of the `sipnab-diagnosis` module
-- a `zola build` of the website
-- the two prose linters, Vale and codespell
-- for a `v*` tag, a check that a trusted key signed the tag
+- a check that a test count in a commit message matches its diff
+- for a `v*` tag, a check that a trusted key signed the tag, that CI passed on
+  the tagged commit and that code scanning holds no open alert
+- the private capture corpus, when the machine holds it
+
+Until 2026-12-02 it also ran clippy, rustdoc, the fuzz and BPF lints, the
+reduced feature combinations and the feature-matrix rows, wasm32, the other
+architecture's clippy, the non-Linux check, the YANG validation, the TUI
+tests, Vale, codespell and `zola build`. CI runs each of them on the exact
+tree a pull request holds, and a pull request lands only on their success, so
+the hook left them to CI on 2026-12-02, the day the project removed its redundant gates. Two of them had no pull-request copy in CI and
+moved there that day: the non-Linux check is a step of ci.yml's `check` job,
+and `Clippy on x86_64 (blocking)` is a step of quality.yml's Clippy job. The
+pre-push hook's median run was 1547 seconds over 23 pushes in the host's
+heavy-run log (2026-12-01 to 2026-12-02). The sections below keep why each of
+those gates exists.
 
 The commit-signature gate runs first, before the hook looks for `cargo`.
 
@@ -1393,8 +1390,7 @@ What the gate runs:
 
 A machine without either tool reports `NOT CHECKED` and names the fix.
 
-The pre-push hook runs the gate only for a tree that has a module: a `yang/` directory that holds a `.yang` file.
-For any other tree it prints `YANG: NOT CHECKED` with the reason, and goes on.
+The pre-push hook ran the gate, until 2026-12-02, only for a tree that had a module: a `yang/` directory that holds a `.yang` file.
 
 - The script validates the tree it lives in. It builds and runs `yang_export_test` there, which took 9 s on the host that measured it.
 - The hook's own scenarios in [`scripts/test-pre-push.sh`](https://github.com/NormB/sipnab/blob/main/scripts/test-pre-push.sh) push from a throwaway crate with no module.
@@ -1422,7 +1418,7 @@ The hook also sets `SIPNAB_RELEASE_GATES_STRICT=1`.
 
 Rustdoc lints and the separate fuzz workspace compile independently of the test build.
 No cargo command reads prose at all.
-So these are exactly the failures that otherwise appear ten minutes later in CI.
+CI's `check` and `Docs (prose, spelling, links)` jobs run each of them.
 
 The site build arrived on 2026-08-27, for the same kind of cause the prose pair did.
 
@@ -1454,21 +1450,15 @@ A missing Vale or codespell binary reports `NOT CHECKED` rather than passing.
 So does one whose version is not the one CI pins.
 A gate that goes quiet when its tool is absent is worse than no gate.
 
-`SKIP_FMT_HOOK=1` bypasses all of them.
+`SKIP_FMT_HOOK=1` bypasses every pre-push gate.
 If you use it, expect CI to notice.
 
-After those ten comes one gate that is not hard.
-It is the corpus gate below, which runs only when the machine holds the capture corpus.
-
-Those gates let their tool write straight to the terminal instead of capturing it.
-
-- So a failure arrives with the rustfmt diff, the clippy lint or the rustdoc
-  warning already on screen.
-- Nothing to withhold, and nothing to fix there.
+One gate of the hook is not hard: the corpus gate below, which runs only
+when the machine holds the capture corpus.
 
 The reduced-combination gate is the least obvious of them.
 
-- Every other check in that hook builds with `--all-features`.
+- Every other check in that hook built with `--all-features`.
 - That cannot see `#[cfg]`-gating rot at all.
 - An item that needs a feature-gated module compiles perfectly until
   someone builds without that feature.
@@ -1487,8 +1477,9 @@ Three combinations, not fifteen.
 - CI skips a combination the crate does not define, the way the
   fuzz gate skips a missing `fuzz/`.
 
-The non-Linux gate sits directly beneath it.
-It answers the same question one axis over.
+The non-Linux gate answers the same question one axis over. Since
+2026-12-02 it is a step of ci.yml's `check` job, on Linux, where its exit
+status 2 (`NOT CHECKED`) fails the step.
 
 - Feature gating is one way to write a `#[cfg]` nobody local ever compiles.
 - `target_os` is the other, and it is worse.
@@ -1512,7 +1503,7 @@ Two macOS breaks reached it hours apart on 2026-08-07.
 - Both breaks fail the gate by name and line.
 
 It runs **rustdoc** over that shim tree as well as clippy.
-That half covers a gap neither CI nor a Linux developer can reach.
+That half covers a gap CI's Docs step cannot reach.
 
 - Broken intra-doc links never fire under build or clippy.
 - `ci.yml` guards its Docs step with `if: runner.os == 'Linux'`.
@@ -1520,7 +1511,7 @@ That half covers a gap neither CI nor a Linux developer can reach.
   - A Mac, at push time.
   - As a hard block on every push, including the one that would have fixed it.
 - Links to `capture::uprobe` in [`src/capture/native.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/native.rs) did precisely that.
-  They were green in CI the whole time.
+  They were green in CI the whole time, until the check itself became a CI step.
 
 The clippy pass costs 50 seconds the first time and 10 seconds after that.
 
@@ -1615,11 +1606,11 @@ The hook greps the tree for that list instead of carrying its own copy.
 - The first draft did hand-keep the list.
   It went stale inside an hour, when a twelfth binary landed mid-review.
 
-**When it runs.** Last, after the eighteen hard gates.
+**When it runs.** Last, after the eight hard gates.
 
-- Each of those fails in seconds.
-- Spending a minute on the corpus only to hear that the tree does not
-  compile wastes the minute.
+- Each of those fails in seconds or a few minutes.
+- Spending a minute on the corpus only to hear that a signature or the
+  release-delivery test refuses the push wastes the minute.
 
 The gate then reaches one of five states: a run, or one of the four reasons not to run.
 Each prints its own line:

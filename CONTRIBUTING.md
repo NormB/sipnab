@@ -213,25 +213,43 @@ This repo ships hooks in `.githooks/`. Enable them once per clone:
 git config core.hooksPath .githooks
 ```
 
-In each new clone or worktree, also fetch the inputs the hooks read that git
-does not carry:
+In each new clone or worktree, install the cargo-nextest version
+`.config/nextest.toml` pins. The pre-commit hook runs its source gates with
+it:
+
+```bash
+cargo install cargo-nextest --locked --version <the pinned version>
+```
+
+The pre-commit hook checks it before anything else. A missing or other
+version stops the hook within seconds, with the command that fixes it.
+To run the suite or Vale by hand, as CI does, also fetch the inputs git does
+not carry:
 
 ```bash
 # Run all of these, in order.
 python3 scripts/fetch-g729-vectors.py   # the G.729 test vectors the suite reads
-vale sync                               # the Vale style package the prose gates read
+vale sync                               # the Vale style package Vale reads
 ```
 
-Both hooks check these before anything else. A missing one stops the hook
-within seconds, with the command that fixes it, rather than failing the
-suite or the prose gate later in the run.
+**What the hooks leave to CI.** Since 2026-12-02 neither hook runs a gate
+that CI runs on the exact tree a pull request holds: the suite and its
+doctests, the script tests, Vale, rustdoc, the fuzz and BPF lints, the
+feature-matrix rows, the wasm32, x86_64 and non-Linux builds, YANG, the TUI
+tests and the site build. A pull request lands only when they pass. Measured
+in the step logs of three worktrees to 2026-12-02, the suite took a mean of
+590 to 671 seconds of every commit, the script tests 351 to 622 and Vale 60
+to 69. To run any of them before a push, see
+[Before you push](#before-you-push).
 
 **`pre-commit`** runs nine numbered gates, starting at 0:
 
 - `scripts/check-rustfmt.sh` (the pinned nightly rustfmt over every `.rs`
-  file),
+  file), then codespell,
 - clippy (`--workspace --all-features --all-targets`, `-D warnings`),
-- the full `cargo test --features full` suite,
+- the source gates, `python3 scripts/pin-gates.py --source-gates`: the tests
+  that count tracked files and every test binary that reads the tree without
+  running sipnab,
 - no `unwrap()`/`expect()` or abort macro (`panic!`, `unreachable!`, `todo!`,
   `unimplemented!`) in production code,
 - WASM exports in sync with the site's JS,
@@ -250,17 +268,15 @@ What each gate does with a finding:
 
 Gate 0 runs first because it is the cheapest check in either hook (~1.4s).
 
-- So an unformatted tree fails in seconds, not after clippy and the whole
-  suite.
+- So an unformatted tree fails in seconds, not after clippy.
 - `pre-push` checks formatting again. That copy is what guarantees nothing
   unformatted reaches the remote.
 - But it cannot catch the mistake early. A formatting slip that only surfaces
   at push time costs a full commit-and-push cycle to undo.
 
-Gate 2 runs the whole suite, so a commit takes minutes whenever the suite's
-inputs changed. [Pass stamps](#pass-stamps-what-the-hooks-skip) skip the
-steps whose inputs did not change. Gate 5 checks that the homepage test count
-is still generated at deploy time. You do not edit a count.
+[Pass stamps](#pass-stamps-what-the-hooks-skip) skip the steps whose inputs
+did not change. Gate 5 checks that the homepage test count is still generated
+at deploy time. You do not edit a count.
 
 **`commit-msg`** runs after `pre-commit`. It refuses a commit message that
 names any of these:
@@ -315,55 +331,64 @@ The workflow runs on `pull_request_target`.
 - A change you make to any of those three files takes effect only after it
   reaches `main`.
 
-**`pre-push`** adds eighteen hard gates. All of them mirror CI exactly. Any of
-them blocks the push:
+**`pre-push`** runs the gates only a push can run. Any of them blocks the
+push:
 
-| Gate | Why it is not covered by `cargo test` |
+| Gate | Why only a push can run it |
 |---|---|
-| `scripts/preflight.sh` | **Run this first.** About a minute, and it checks only the things that actually bounce a commit — Vale and codespell at CI's pinned versions, both site-mirror generators, the and the documentation ratchets. On 2026-08-08 four commits bounced on exactly these at ~25 minutes each; none needed the suite to find. It does NOT run the suite, clippy, the corpus gate or the feature matrix, so a green preflight means the paperwork is right, not that the change is. A tool it cannot find — no `vale`, no `codespell`, no `python3` — warns at an interactive terminal and FAILS anywhere else: under `CI`, with output redirected, or with `PREFLIGHT_STRICT=1`. `PREFLIGHT_STRICT=0` keeps the warning everywhere. Automation reading "Preflight clean" from a gate that never ran is how two Vale errors reached CI on 2026-08-10. |
-| `scripts/check-rustfmt.sh` | Formatting is never checked by a build. |
-| `cargo clippy --workspace --all-features --all-targets -- -D warnings` | The same command as pre-commit's clippy gate and CI's, run again before the push. It lints tests, benches, examples, every workspace crate and every feature-gated path. |
-| `RUSTDOCFLAGS=-D warnings cargo doc --no-deps --all-features --workspace` | Rustdoc lints (e.g. private intra-doc links) build independently of the test build. |
-| `cd fuzz && cargo clippy --all-targets -- -D warnings` | `fuzz/` is a separate workspace that nothing else compiles or lints. |
-| `cd bpf && cargo clippy -- -D warnings` | `bpf/` is a separate workspace on the dated nightly in `bpf/rust-toolchain.toml`, which nothing else lints. |
-| `python3 scripts/deny-yanked-probe.py` | A crate's maintainers can yank a version from crates.io after it lands, on a tree that has not changed. The gate runs cargo-deny's advisories check on both lock files and proves that a yanked version fails. It runs on every push, a tag push included, and is never skipped as passed before. |
-| `cargo check --no-default-features --features <combo> --tests` over the reduced combinations | `--all-features` never builds a tree without `native`, so `#[cfg]` rot is invisible to it. The `--tests` part matters: without it no test file compiles and the gate passes over nothing. |
-| `cargo clippy --no-default-features --features <set> --tests -- -D warnings` for each row of `.github/feature-combos.txt` the push picks | The pre-commit hook builds only `--features full`, and `cargo check` reports a warning and passes. A binding, import or item that only code behind a feature reads is a clippy failure in CI for every set without that feature. The rows marked `hook` (`native`, the default features and the headless recipe) always run. A change behind a feature gate adds the rows with the fewest features that compile it. Any other Rust or Cargo change adds every single-feature row. The hook prints one line that says which rows and how many combinations stay in CI. `python3 scripts/check-feature-matrix.py --push-rows` reads one pre-push line on standard input and prints the rows. |
-| `sh scripts/check-non-linux.sh` | Re-checks a copy of the tree with the `target_os` values swapped, so the macOS arm of every platform split compiles here. CI is the only non-Linux build in this project, and two macOS breaks reached it on 2026-08-07 with every other gate green. Runs on Linux hosts only — on macOS or a BSD your ordinary `cargo clippy` already is that build, and the gate says `NOT CHECKED` rather than pretending. |
-| `python3 scripts/check-yang.py` | A generator writes the `sipnab-diagnosis` YANG module from the analysis's tables, and a Rust test proves the committed file matches them; only a YANG implementation can say it is valid YANG. `pyang --lint` and `yanglint` compile it, `pyang --check-update-from` holds a new revision to the last, and `yanglint -t data` validates the [RFC 7951](https://www.rfc-editor.org/rfc/rfc7951.html) export every door writes. `NOT CHECKED` on a host with neither tool; CI installs both and fails without them. |
-| `vale docs/ website/content/ README.md SUPPORT.md MAINTAINERS.md` | Prose style is invisible to every cargo command. Turned main red on 2026-08-03. |
-| `codespell` over CI's path list | Spelling likewise, and it reads `src/` too — the hits that broke CI were in doc comments. |
-| `scripts/tag-signature-check.sh` on every pushed `v*` tag | A release tag carries the name of the maintainer who publishes it. The tag must be an annotated tag with a good SSH signature from a key in `.github/allowed_signers`. Nothing in `cargo test` sees a tag. |
 | `scripts/commit-signature-check.sh` on every pushed commit, before any other gate | Branch protection on `main` requires signed commits, and GitHub applies that only at merge time: a pull request with an unsigned commit shows every check green and stays blocked with no reason given. The gate refuses a commit without a good signature, names it, and prints the command that re-signs it. A good signature from a key that `.github/allowed_signers` does not list passes with a note, because GitHub checks the key against the GitHub account that owns the committer email of the commit. Nothing in `cargo test` sees the commits a push carries. |
 | `scripts/commit-message-check.sh` on every pushed commit, after the signature gate | The commit-msg hook judges a message when you write it. A commit made with `--no-verify`, or before the hook knew a form, still leaves the machine unless something reads its stored message again. This gate does: the same class rules, a private identity or an AI credit, over the whole message. |
+| `scripts/check-rustfmt.sh` | Formatting is never checked by a build. The pre-commit hook checks it too; this copy guarantees nothing unformatted reaches the remote. |
+| `cargo test --features full --test release_delivery_test` | It compares the tree with the last tag: whether code changed since it, and whether the changelog says so. At commit time the commit does not exist yet, so the test cannot answer. |
+| `python3 scripts/deny-yanked-probe.py` | A crate's maintainers can yank a version from crates.io after it lands, on a tree that has not changed. The gate runs cargo-deny's advisories check on both lock files and proves that a yanked version fails. It runs on every push, a tag push included, and is never skipped as passed before. |
+| `scripts/check-test-claim.sh` on every pushed commit | The gate compares a test count in a commit message ("Seventeen tests") with the diff of that commit. |
+| `scripts/tag-signature-check.sh` and the tag CI check on every pushed `v*` tag | A release tag carries the name of the maintainer who publishes it. The tag must be an annotated tag with a good SSH signature from a key in `.github/allowed_signers`, on a commit whose CI is green. Nothing in `cargo test` sees a tag. |
+| The private capture corpus, when `SIPNAB_CORPUS` names a readable directory | The captures carry personal data and never leave the machine that recorded them, so CI can never run this gate. |
 
 CI's full feature matrix is not in the hook. That matrix is every combination
-`.github/workflows/ci.yml` lists, linted with clippy under its
+`.github/feature-combos.txt` lists, linted with clippy under CI's
 `RUSTFLAGS=-Dwarnings`.
 
-- The Features job lints it on the project's aarch64 self-hosted runners
-  within minutes of every push.
+- The Features job lints and tests it on the project's aarch64 self-hosted
+  runners within minutes of every push.
 - To see it before you push, run `python3 scripts/check-feature-matrix.py`.
   It reads the combos and the flags out of `ci.yml` rather than restating
   them.
-- The reduced combinations above still catch the commonest `#[cfg]` rot at
-  the push.
-- The hook lints the rows that file marks `hook` with CI's command, one pass
-  stamp per row. Measured on the aarch64 development host on 2026-11-12, the
-  three marked rows added between 49 and 163 seconds to a push after a
-  source change.
+- `printf '%s\n' "<pre-push line>" | python3 scripts/check-feature-matrix.py
+  --push-rows` names the rows a change most likely breaks: the rows marked
+  `hook`, and the rows a change behind a feature gate compiles in. Lint one
+  with `python3 scripts/check-feature-matrix.py --lint-row <features>`.
 
-`SKIP_FMT_HOOK=1 git push` bypasses **all nine**.
+`SKIP_FMT_HOOK=1 git push` bypasses every pre-push gate.
 
-- It is an emergency valve, not a clippy-only escape.
-- CI runs the same gates anyway.
+- It is an emergency valve, not a formatting-only escape.
+- CI runs its gates anyway.
 - Verify the hooks themselves with `scripts/test-pre-commit.sh` and
   `scripts/test-pre-push.sh`.
 
+### Before you push
+
+The hooks no longer run CI's long gates, so a change meets them in the pull
+request's CI. To meet them first, in the shared host's quick slot:
+
+- `bash scripts/preflight.sh`: Vale and codespell at CI's pinned versions,
+  both site-mirror generators and the documentation ratchets, in about a
+  minute.
+- `python3 scripts/tests-for-paths.py --format chain <the changed paths>`:
+  every test binary that reads a changed file, and the script tests.
+- `python3 scripts/pin-gates.py --script-tests --shard I/3` for I = 1, 2, 3:
+  the script tests in shards that each fit the quick slot.
+- `cargo clippy` and `RUSTDOCFLAGS=-D warnings cargo doc --no-deps
+  --all-features --workspace` for a Rust change, and
+  `python3 scripts/check-feature-matrix.py --lint-row <features>` for a change
+  behind a feature gate.
+
 ### Pass stamps: what the hooks skip
 
-Both hooks record a stamp when a slow step passes, and skip that step on a
-later run whose inputs are identical. `scripts/gate-cache.py` computes the
+The pre-commit hook records a stamp when a slow step passes, and skips that
+step on a later run whose inputs are identical. The pre-push hook stamps
+nothing since 2026-12-02: what it runs judges the pushed commits, the tags or
+the lock files against crates.io, which a key cannot hold. `scripts/gate-cache.py` computes the
 keys and keeps the stamps. The comment at the top of that script states the
 full rule.
 
@@ -380,17 +405,17 @@ ran the hook again: 40.4 minutes in all.
 
 | Hook | Steps with a stamp | What the key covers |
 |---|---|---|
-| `pre-commit` | the whole hook; clippy; the suite; the `sipnab-bpf-types` tests; the script tests | The whole hook, the suite and the script tests: every file. The other two: the build inputs only. |
-| `pre-push` | clippy; rustdoc; the fuzz and BPF clippy runs; the `tls` and `api` checks; clippy with no features; the wasm and cross-architecture checks; the non-Linux check; vale; codespell | vale and codespell: every file. The other steps: the build inputs only. |
+| `pre-commit` | the whole hook; clippy; the source gates; the `sipnab-bpf-types` tests; the `sipnab-message-check` tests | The whole hook, the source gates and the `sipnab-message-check` tests: every file. The other two: the build inputs only. |
+| `pre-push` | none | |
 
 Every key also covers:
 
 - the hook file, and every file under `scripts/` and `.config/`;
 - `Cargo.lock`;
-- `rustc -Vv`, and the versions of cargo-nextest, Python, `pytest`, vale and
+- `rustc -Vv`, and the versions of cargo-nextest, Python, `pytest` and
   codespell;
 - the `RUST*`, `CARGO_*`, `NEXTEST_*` and `SIPNAB_*` variables, and the tool
-  overrides such as `VALE_BIN`.
+  overrides such as `CODESPELL_BIN`.
 
 "Every file" means:
 
@@ -409,18 +434,17 @@ The build inputs are the paths that can change what cargo compiles:
 
 **Documentation-only changes.**
 
-- The suite never skips a documentation change. Several tests read every
-  tracked file: `tests/repo_hygiene_test.rs`,
+- The source gates never skip a documentation change. Several of them read
+  every tracked file: `tests/repo_hygiene_test.rs`,
   `tests/private_identity_test.rs` and `tests/source_file_headers_test.rs`.
 - What a documentation change skips is clippy and the `sipnab-bpf-types`
-  tests at commit time, and every cargo step of `pre-push`. The prose linters
-  still run.
+  tests at commit time. Codespell still runs.
 - To see how the rule classifies paths, run `python3 scripts/gate-cache.py
   classify`, followed by the paths. Without paths, it classifies the staged
   paths.
 
 **Release-only commits.** A commit that is exactly a release bump runs the
-release gates, not the whole suite. The release pull request runs the whole
+release gates, not the source gates. The release pull request runs the whole
 suite in CI on the same tree, and that run is the one the tag gate accepts.
 `scripts/release-only.py` holds the rule. A change is release-only when:
 
@@ -438,11 +462,10 @@ suite in CI on the same tree, and that run is the one the tag gate accepts.
   `## [<version>] - YYYY-MM-DD`.
 
 On such a commit the pre-commit hook prints one line naming both versions and
-skips the replay of failed tests, clippy, the suite and the `sipnab-bpf-types`
-tests. It runs the release test targets in their place:
+skips clippy, the source gates and the `sipnab-bpf-types` tests. It runs the release test targets in their place:
 `python3 scripts/release-only.py tests` prints them. Every other step runs.
-The pre-push hook skips the tree gates for a push whose every new commit is
-release-only, and still runs the signature, message and test-count gates and
+The pre-push hook skips its tree gate (formatting) for a push whose every
+new commit is release-only, and still runs the signature, message and test-count gates and
 the release-delivery test. The corpus gate does not run on such a push, since
 no parser input changed. Anything else, or anything the rule cannot read, runs
 every gate. `SIPNAB_GATE_NO_CACHE=1` runs every gate too.
@@ -453,7 +476,7 @@ runs no gate and prints the refs it deletes. A push that deletes one ref and
 sends another runs every gate.
 
 **Tag-only pushes.** A push that updates tags and nothing else skips the tree
-gates when GitHub already proved the tagged commit:
+gate (formatting) when GitHub already proved the tagged commit:
 
 - every pushed ref is under `refs/tags/`;
 - every tagged commit is on `main`, by GitHub's compare API;
@@ -539,10 +562,7 @@ the commit are green), 10 (the head proves it), 3 (no runs), 4 (not green) or
 
 - The prerequisite check, formatting and the other checks that take seconds.
   Each one runs on every commit that is not skipped whole.
-- The signature, message and test-count gates of `pre-push`, which judge the
-  pushed commits.
-- The release-delivery test, which reads tags.
-- The YANG, TUI, corpus and site gates.
+- Every gate of `pre-push`.
 
 **What a skipped run prints.** A whole pre-commit run on identical inputs
 prints one line and exits:
@@ -553,17 +573,6 @@ pre-commit: PASSED before on these exact inputs; no check re-run (stamp 3f44e53c
 
 A single step prints `CACHED (passed on these inputs: stamp <id>, <time>)`
 in place of `OK`.
-
-**The tests that failed in the last run go first.**
-
-- When the suite fails, the hook records the failed tests in
-  `.git/sipnab-pre-commit-failed-tests.json`. In a linked worktree, that is
-  the worktree's own git directory.
-- The next run replays those tests first, with `cargo nextest run
-  --fail-fast`, before clippy and the suite.
-- A failure there stops the hook at once.
-- A pass goes on to every step, the full suite included.
-- A full suite that passes removes the record.
 
 **Force a full run.** Set `SIPNAB_GATE_NO_CACHE=1`. Every step then runs. A
 step that passes still writes its stamp. For a commit:
@@ -599,7 +608,7 @@ the same.
 3. Edit any tracked file and run it again. That run is a full run.
 4. The tests of the mechanism: `cd scripts && python3 -m pytest
    tests/test_gate_cache.py tests/test_gate_cache_hooks.py
-   tests/test_parallel_tests_rerun.py tests/test_tag_push_proof.py`.
+   tests/test_tag_push_proof.py`.
 5. For a tag, `python3 scripts/tag-push-proof.py` reads pre-push's input on
    standard input and prints the decision without pushing anything. Give it
    one line: `refs/tags/<tag> <tag object> refs/tags/<tag>`, then 40 zeros.
@@ -1190,8 +1199,8 @@ check whenever it moved a crate that both files share.
    # ok: 210 crates in both lockfiles, every fuzz/Cargo.lock version is one Cargo.lock has (0 exceptions)
    ```
 
-2. Build the fuzz targets with the aligned versions. This is the pre-push
-   hook's fuzz gate.
+2. Build the fuzz targets with the aligned versions. This is CI's
+   `Clippy the fuzz targets` step.
 
    ```bash
    (cd fuzz && cargo clippy --all-targets -- -D warnings)

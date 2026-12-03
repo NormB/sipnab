@@ -8,11 +8,10 @@ load average near 15 it was ended by a 598 s limit at 90%: one quick-slot job
 (600 s) cannot hold it. So the run is split into N shards, each its own job.
 The split is by test file, deterministic, and balanced on the durations in
 .config/script-test-durations.txt (pytest's own JUnit timing, summed per file).
-Each shard that passes writes a pass record keyed on the hook's script-tests
-key; the hook's script-tests stamp is written only when every shard of one
-plan has a record on the same key. The pre-check and the hook then skip the
-step through gate_hit, as they do for any stamp. The command, the target and
-the file list come from scripts/gate-cache.py, which the hook reads.
+The command is CI's, and the target and the file list come from
+scripts/gate-cache.py. Until 2026-12-02 the shards that passed wrote the
+pre-commit hook's script-tests stamp; the hook no longer runs the script
+tests (CI's Check job does), so a shard writes no stamp.
 """
 
 import json
@@ -26,8 +25,6 @@ import time
 import pytest
 from conftest import load
 from test_gate_cache_hooks import clean_env, git
-from test_precheck_hook import PRECHECK
-from test_script_tests_rule import add_script_test, counting_test, pre, runs_of, stage  # noqa: F401 (fixture)
 
 gc = load("gate-cache")
 pg = load("pin-gates")
@@ -82,11 +79,6 @@ def test_success_the_shard_command_is_the_hooks_with_the_files_for_the_target():
     i = command.index(gc.SCRIPT_TESTS_TARGET)
     assert argv == command[:i] + ["tests/test_b.py", "tests/test_a.py"] + command[i + 1:], argv
 
-
-def test_success_the_command_and_its_directory_are_the_hooks_own_text():
-    hook = (REPO / ".githooks/pre-commit").read_text(encoding="utf-8")
-    line = f"cd {gc.SCRIPTS_CWD} && {gc.STEPS['pre-commit']['script-tests'][1]}"
-    assert line in hook, f"the hook no longer runs {line!r}: the shards would run another command"
 
 
 def test_success_the_file_list_is_what_pytest_collects(tmp_path):
@@ -260,14 +252,8 @@ def test_edge_the_shard_command_keeps_the_files_in_the_order_given():
     assert argv.index("tests/test_z.py") < argv.index("tests/test_a.py")
 
 
-def test_edge_prune_covers_the_shard_records(tmp_path):
-    old = gc.write_shard_record(tmp_path, "a" * 64, 1, 2, ["tests/test_a.py"], 1000.0)
-    os.utime(old, (1000.0, 1000.0))
-    removed = gc.prune(tmp_path, 1000.0 + gc.MAX_AGE + 10)
-    assert old in removed and not old.exists(), removed
 
-
-# ── one shard's run: records and the stamp ─────────────────────────────────
+# ── one shard's run ─────────────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -304,43 +290,13 @@ class Runner:
 
 def shard(tree, index, count, runner=None, **env):
     lines = []
-    rc = gc.script_test_shard(tree, clean_env(**env), tree / ".githooks/pre-commit", index, count,
+    rc = gc.script_test_shard(tree, clean_env(**env), index, count,
                               run=runner or Runner(), log=lines.append)
     return rc, "\n".join(lines)
 
 
-def hook_key(tree, **env):
-    snap = gc.snapshot(tree, clean_env(**env), str(tree / ".githooks/pre-commit"))
-    return gc.script_tests_key(snap)
 
 
-def stamped(tree, **env):
-    return gc.valid_stamp(tree / ".git" / gc.STAMP_DIR, "pre-commit", "script-tests", hook_key(tree, **env), time.time())
-
-
-def test_success_all_shards_passing_writes_the_hooks_stamp(tree):
-    for i in (1, 2, 3):
-        rc, out = shard(tree, i, 3)
-        assert rc == 0, out
-    record = stamped(tree)
-    assert record is not None, "every shard passed on this tree: the hook's stamp is there"
-    assert record["summary"]["shards"] == 3, record
-
-
-def test_success_the_stamp_is_under_the_key_the_hook_computes(tree):
-    for i in (1, 2):
-        assert shard(tree, i, 2)[0] == 0
-    out = subprocess.run(
-        [sys.executable, str(REPO / "scripts/gate-cache.py"), "keys", "pre-commit",
-         "--hook-file", str(tree / ".githooks/pre-commit")],
-        cwd=tree, env=clean_env(), capture_output=True, text=True, timeout=120, check=True,
-    )
-    key = dict(line.split(" ", 1) for line in out.stdout.splitlines() if not line.startswith("info"))["script-tests"]
-    hit = subprocess.run(
-        [sys.executable, str(REPO / "scripts/gate-cache.py"), "hit", "pre-commit", "script-tests", key],
-        cwd=tree, env=clean_env(), capture_output=True, text=True, timeout=120,
-    )
-    assert hit.returncode == 0, "gate_hit finds the stamp the shards wrote: " + hit.stdout + hit.stderr
 
 
 def test_success_each_shard_runs_its_planned_files_only(tree):
@@ -353,7 +309,6 @@ def test_success_each_shard_runs_its_planned_files_only(tree):
 def test_success_the_shards_may_pass_in_any_order(tree):
     for i in (3, 1, 2):
         assert shard(tree, i, 3)[0] == 0
-    assert stamped(tree) is not None
 
 
 def test_success_a_shard_writes_a_junit_report_in_the_git_dir(tree):
@@ -365,120 +320,62 @@ def test_success_a_shard_writes_a_junit_report_in_the_git_dir(tree):
     assert "junit_family=xunit1" in argv, argv
 
 
-def test_failure_one_failing_shard_writes_no_stamp(tree):
+def test_success_a_passing_shard_says_so(tree):
+    rc, out = shard(tree, 1, 2)
+    assert rc == 0 and "shard 1/2: passed" in out, out
+
+
+def test_success_the_command_is_cis(tmp_path):
+    # CI's Check job runs `python3 -m pytest scripts/tests -q` from the root;
+    # the shard runs the same command from scripts/.
+    ci = (REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "python3 -m pytest scripts/tests -q" in ci
+    assert gc.SCRIPT_TESTS_COMMAND == "python3 -m pytest tests/ -q" and gc.SCRIPTS_CWD == "scripts"
+
+
+def test_failure_a_failing_shard_answers_its_status(tree):
     assert shard(tree, 1, 3)[0] == 0
     rc, out = shard(tree, 2, 3, Runner(rc=1))
-    assert rc == 1 and "FAILED" in out, out
-    assert shard(tree, 3, 3)[0] == 0
-    assert stamped(tree) is None, "shard 2 failed: no stamp"
-
-
-def test_failure_a_failed_shard_leaves_no_record(tree):
-    shard(tree, 1, 2, Runner(rc=1))
-    plan = gc.plan_shards(gc.script_test_files(tree), {}, 2)
-    assert gc.missing_shards(tree / ".git" / gc.STAMP_DIR, hook_key(tree), plan, time.time()) == [1, 2]
-
-
-def test_failure_a_missing_shard_writes_no_stamp_and_is_named(tree):
-    assert shard(tree, 1, 3)[0] == 0
-    rc, out = shard(tree, 3, 3)
-    assert rc == 0 and "still to pass: 2" in out, out
-    assert stamped(tree) is None
-
-
-def test_failure_a_shard_from_another_tree_is_not_reused(tree):
-    assert shard(tree, 1, 2)[0] == 0
-    (tree / "scripts/tests/test_a.py").write_text("def test_two():\n    pass\n")
-    git(tree, "add", "scripts/tests/test_a.py")
-    rc, out = shard(tree, 2, 2)
-    assert rc == 0 and "still to pass: 1" in out, out
-    assert stamped(tree) is None, "shard 1 passed on another tree"
-
-
-def test_failure_a_shard_whose_inputs_changed_while_it_ran_records_nothing(tree):
-    def edit():
-        (tree / "scripts/tests/test_b.py").write_text("def test_x():\n    pass\n")
-
-    rc, out = shard(tree, 1, 1, Runner(during=edit))
-    assert rc == 1 and "changed while" in out, out
-    assert stamped(tree) is None
-
-
-def test_failure_shards_of_two_plans_do_not_combine(tree):
-    assert shard(tree, 1, 2)[0] == 0
-    assert shard(tree, 2, 3)[0] == 0
-    assert shard(tree, 3, 3)[0] == 0
-    assert stamped(tree) is None, "shard 1/2 is not shard 1/3"
-
-
-def test_failure_a_record_naming_other_files_is_not_counted(tree):
-    key = hook_key(tree)
-    directory = tree / ".git" / gc.STAMP_DIR
-    plan = gc.plan_shards(gc.script_test_files(tree), {}, 2)
-    gc.write_shard_record(directory, key, 1, 2, ["tests/test_other.py"], time.time())
-    assert 1 in gc.missing_shards(directory, key, plan, time.time())
-
-
-def test_failure_a_damaged_record_is_not_counted(tree):
-    key = hook_key(tree)
-    directory = tree / ".git" / gc.STAMP_DIR
-    plan = gc.plan_shards(gc.script_test_files(tree), {}, 1)
-    path = gc.write_shard_record(directory, key, 1, 1, plan[0], time.time())
-    record = json.loads(path.read_text())
-    record["summary"]["files"] = []
-    path.write_text(json.dumps(record))
-    assert gc.missing_shards(directory, key, plan, time.time()) == [1]
+    assert rc == 1 and "FAILED (status 1)" in out, out
 
 
 def test_failure_a_shard_that_ran_past_its_budget_fails(tree):
     rc, out = shard(tree, 1, 1, Runner(rc=124))
-    assert rc == 124 and "FAILED" in out, out
-    assert stamped(tree) is None
+    assert rc == 124 and "over its" in out, out
 
 
 def test_failure_a_tree_without_script_tests_is_refused(tmp_path):
     git(tmp_path, "init", "-q", ".")
-    (tmp_path / ".githooks").mkdir()
-    (tmp_path / ".githooks/pre-commit").write_text("# a hook\n")
     lines = []
-    rc = gc.script_test_shard(tmp_path, clean_env(), tmp_path / ".githooks/pre-commit", 1, 1,
-                              run=Runner(), log=lines.append)
+    rc = gc.script_test_shard(tmp_path, clean_env(), 1, 1, run=Runner(), log=lines.append)
     assert rc == 2 and "no script test" in "\n".join(lines), lines
 
 
-def test_edge_a_shard_on_a_stamped_tree_runs_nothing(tree):
-    for i in (1, 2):
-        shard(tree, i, 2)
+def test_edge_a_shard_run_twice_runs_twice(tree):
+    # No stamp skips a shard since the hook stopped running the script tests.
     runner = Runner()
-    rc, out = shard(tree, 1, 2, runner)
-    assert rc == 0 and runner.calls == [] and "already" in out, out
+    shard(tree, 1, 2, runner)
+    shard(tree, 1, 2, runner)
+    assert len(runner.calls) == 2, runner.calls
 
 
-def test_edge_no_cache_runs_a_shard_on_a_stamped_tree(tree):
-    for i in (1, 2):
-        shard(tree, i, 2)
-    runner = Runner()
-    assert shard(tree, 1, 2, runner, SIPNAB_GATE_NO_CACHE="1")[0] == 0
-    assert len(runner.calls) == 1, "SIPNAB_GATE_NO_CACHE=1 runs every step"
-
-
-def test_edge_the_same_shard_twice_is_not_two_shards(tree):
+def test_edge_a_shard_writes_nothing_under_the_stamp_directory(tree):
     shard(tree, 1, 2)
-    rc, out = shard(tree, 1, 2)
-    assert "still to pass: 2" in out, out
-    assert stamped(tree) is None
+    assert not (tree / ".git" / gc.STAMP_DIR).exists()
 
 
-def test_edge_a_shard_report_leaves_the_tree_and_its_key_as_they_were(tree):
-    before = hook_key(tree)
+def test_edge_a_shard_report_leaves_the_tree_as_it_was(tree):
     shard(tree, 1, 2)
-    assert hook_key(tree) == before
     assert git(tree, "status", "--porcelain") == ""
 
 
-def test_edge_a_one_shard_plan_stamps_at_once(tree):
-    rc, out = shard(tree, 1, 1)
-    assert rc == 0 and stamped(tree) is not None, out
+def test_success_a_real_shard_report_gives_each_files_duration(tree):
+    lines = []
+    rc = gc.script_test_shard(tree, clean_env(), 1, 1, log=lines.append)
+    assert rc == 0, lines
+    report = tree / ".git/sipnab-script-tests-shard-1-of-1.xml"
+    got = gc.durations_from_junit([report.read_text()], gc.script_test_files(tree))
+    assert sorted(got) == sorted(FIVE), got
 
 
 # ── the runner: a session of its own, ended whole ──────────────────────────
@@ -580,19 +477,6 @@ def test_failure_pin_gates_refuses_a_bad_shard_spec(capsys):
 # ── the durations, from pytest's own timing ─────────────────────────────────
 
 
-def test_success_a_real_shard_report_gives_each_files_duration(pre):  # noqa: F811
-    runs, body = counting_test(pre)
-    add_script_test(pre, body)
-    (pre.tree / "scripts/tests/test_other.py").write_text("def test_y():\n    pass\n")
-    git(pre.tree, "add", "scripts/tests")
-    git(pre.tree, "commit", "-qm", "two")
-    lines = []
-    rc = gc.script_test_shard(pre.tree, pre.env(SIPNAB_HOOK_ANY_TREE="1"), pre.hook, 1, 1, log=lines.append)
-    assert rc == 0, lines
-    report = pre.tree / ".git/sipnab-script-tests-shard-1-of-1.xml"
-    got = gc.durations_from_junit([report.read_text()], gc.script_test_files(pre.tree))
-    assert sorted(got) == ["tests/test_other.py", "tests/test_probe.py"], got
-
 
 def test_success_the_durations_command_writes_the_file_the_plan_reads(tree):
     xml = tree / ".git/r.xml"
@@ -604,54 +488,3 @@ def test_success_the_durations_command_writes_the_file_the_plan_reads(tree):
     )
     assert out.returncode == 0, out.stderr
     assert gc.read_durations(tree) == {"tests/test_a.py": 7.5}
-
-
-# ── the hook and the pre-check skip on the shards' stamp ───────────────────
-
-
-def two_probe_files(sb):
-    runs, body = counting_test(sb)
-    add_script_test(sb, body, commit=False)
-    (sb.tree / "scripts/tests/test_probe2.py").write_text(body.replace("test_x", "test_y"))
-    git(sb.tree, "add", "scripts/tests")
-    git(sb.tree, "commit", "-qm", "two script tests")
-    return runs
-
-
-def run_shards(sb, count):
-    for i in range(1, count + 1):
-        lines = []
-        rc = gc.script_test_shard(sb.tree, sb.env(SIPNAB_HOOK_ANY_TREE="1"), sb.hook, i, count, log=lines.append)
-        assert rc == 0, lines
-
-
-def test_success_the_precheck_skips_the_script_tests_the_shards_passed(pre):  # noqa: F811
-    runs = two_probe_files(pre)
-    stage(pre, "src/lib.rs", "pub fn a() {}\n")
-    run_shards(pre, 2)
-    assert runs_of(runs) == 2, "each shard ran its file"
-    rc, out = pre.run(**PRECHECK)
-    assert rc == 0, out
-    assert "Script tests... CACHED" in out, out
-    assert runs_of(runs) == 2, "the pre-check ran them no second time"
-
-
-def test_success_the_hook_skips_the_script_tests_the_shards_passed(pre):  # noqa: F811
-    runs = two_probe_files(pre)
-    stage(pre, "src/lib.rs", "pub fn a() {}\n")
-    run_shards(pre, 2)
-    rc, out = pre.run()
-    assert rc == 0, out
-    assert "Script tests... CACHED" in out, out
-    assert runs_of(runs) == 2, "the commit ran them no second time"
-
-
-def test_failure_the_hook_runs_them_when_one_shard_is_missing(pre):  # noqa: F811
-    runs = two_probe_files(pre)
-    stage(pre, "src/lib.rs", "pub fn a() {}\n")
-    lines = []
-    assert gc.script_test_shard(pre.tree, pre.env(SIPNAB_HOOK_ANY_TREE="1"), pre.hook, 1, 2, log=lines.append) == 0
-    rc, out = pre.run()
-    assert rc == 0, out
-    assert "Script tests... OK" in out, out
-    assert runs_of(runs) == 3, "one shard, then the whole run in the hook"

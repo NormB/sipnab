@@ -491,7 +491,7 @@ COMMAND = "python3 scripts/check-changelog-merge.py"
 
 def hook_step():
     start = HOOK.index('step "CHANGELOG as the base has it"')
-    return HOOK[start: HOOK.index('\nstep "', start + 1)]
+    return HOOK[start: HOOK.index("\n# ──", start + 1)]
 
 
 def ci_step():
@@ -502,9 +502,10 @@ def ci_step():
 def test_success_the_hook_runs_the_gate_on_every_commit():
     body = hook_step()
     assert COMMAND in body and "exit 1" in body
-    # Not inside the block that runs only when scripts/ is staged.
-    assert HOOK.index('step "RFC citations linked"') < HOOK.index('step "CHANGELOG as the base has it"') < HOOK.index(
-        'step "Script tests"')
+    # A top-level step, between two steps every commit runs: not inside a
+    # block that runs only for some commits.
+    assert HOOK.index('\nstep "RFC citations linked"') < HOOK.index('\nstep "CHANGELOG as the base has it"') < HOOK.index(
+        '\nstep "Homepage test count generated"')
 
 
 def test_success_ci_runs_the_gate_in_the_job_that_has_the_history():

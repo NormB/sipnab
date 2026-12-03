@@ -6,8 +6,8 @@
 //! `cargo doc` with `RUSTDOCFLAGS="-D warnings"` refuses a `pub` item whose
 //! docs carry an intra-doc link to a private or `pub(crate)` item, because the
 //! rendered page would show a link the reader cannot follow. That check lives
-//! in the pre-push hook and in CI's Docs step -- not in pre-commit, which is
-//! the gap these tests close. Two doc links added to `capture_hep` sailed
+//! in CI's Docs step (and lived in the pre-push hook until 2026-12-02) -- not
+//! in pre-commit, which is the gap these tests close. Two doc links added to `capture_hep` sailed
 //! through a full green pre-commit run, including its own 15-minute suite, and
 //! were caught only when `git push` ran the hook ten minutes later.
 //!
@@ -770,35 +770,54 @@ pub fn compact_ntp_for_test() {}
     Ok(())
 }
 
-/// The pre-push hook still runs rustdoc with warnings denied.
+/// CI's Docs step still runs rustdoc with warnings denied.
 ///
 /// This gate is only as good as the authority behind it: the scanner above
 /// judges one file at a time and says so, and rustdoc is what actually decides.
-/// If the hook's Docs step were dropped or softened to a warning, nothing else
-/// in the repo would notice -- pre-commit does not run `cargo doc` at all.
+/// If the Docs step were dropped or softened to a warning, nothing else in the
+/// repo would notice -- neither hook runs `cargo doc` since 2026-12-02.
 #[test]
-fn the_pre_push_hook_still_denies_rustdoc_warnings() -> Result<(), TestError> {
-    let hook = std::fs::read_to_string(repo().join(".githooks/pre-push"))?;
-
-    let invocation = hook
+fn ci_still_denies_rustdoc_warnings() -> Result<(), TestError> {
+    let ci = std::fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
+    let step = ci
+        .split("- name: ")
+        // A step ends at its first blank line: the comment above the next
+        // step is not part of it.
+        .map(|s| s.split("\n\n").next().unwrap_or(s))
+        .find(|s| s.starts_with("Docs\n"))
+        .ok_or("ci.yml has no `Docs` step -- without it, a private intra-doc link reaches main")?;
+    let run = step
         .lines()
-        .find(|l| {
-            l.contains("cargo doc") && l.contains("RUSTDOCFLAGS") && l.trim().starts_with("if")
-        })
-        .ok_or(
-            "the pre-push hook no longer runs `cargo doc` under RUSTDOCFLAGS as a \
-                 condition — without it, a private intra-doc link reaches CI",
-        )?;
-
+        .find(|l| l.contains("cargo doc"))
+        .ok_or("ci.yml's Docs step runs no `cargo doc`")?;
     assert!(
-        invocation.contains("-D warnings"),
-        "the hook runs cargo doc but no longer denies warnings, so a broken \
-         intra-doc link would merely print: {invocation}"
+        step.contains("RUSTDOCFLAGS: -D warnings"),
+        "the Docs step runs cargo doc but no longer denies warnings, so a broken \
+         intra-doc link would merely print: {step}"
     );
     assert!(
-        invocation.contains("--all-features"),
-        "the hook must document all features, or a link inside a feature-gated \
-         item is never resolved: {invocation}"
+        run.contains("--all-features"),
+        "the Docs step must document all features, or a link inside a feature-gated \
+         item is never resolved: {run}"
+    );
+    assert!(
+        !step.contains("continue-on-error"),
+        "the Docs step does not block: {step}"
+    );
+    Ok(())
+}
+
+/// The pre-push hook runs no rustdoc since 2026-12-02: CI's Docs step does.
+#[test]
+fn the_pre_push_hook_runs_no_rustdoc() -> Result<(), TestError> {
+    let hook = std::fs::read_to_string(repo().join(".githooks/pre-push"))?;
+    let runs: Vec<&str> = hook
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("cargo doc"))
+        .collect();
+    assert!(
+        runs.is_empty(),
+        "the pre-push hook runs rustdoc again: {runs:?}"
     );
     Ok(())
 }

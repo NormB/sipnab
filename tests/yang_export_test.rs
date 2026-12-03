@@ -17,8 +17,8 @@
 //! implementation, not for the code that wrote them. With
 //! `SIPNAB_YANG_EXPORT_DIR` set, every RFC 7951 document below is also written
 //! there, one file per door and fixture, and `scripts/check-yang.py` hands
-//! each to libyang's `yanglint -t data`. The pre-push hook runs that, and CI
-//! runs it with the tools installed. Unset, nothing is written and the
+//! each to libyang's `yanglint -t data`. CI's check job runs that with the
+//! tools installed (the pre-push hook ran it too until 2026-12-02). Unset, nothing is written and the
 //! equality checks still run.
 
 #![cfg(all(feature = "api", feature = "mcp", feature = "native"))]

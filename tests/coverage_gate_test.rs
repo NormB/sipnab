@@ -283,13 +283,47 @@ fn branch_coverage_runs_weekly_on_the_shared_nightly_pin() -> Result<(), TestErr
 
     // Every OTHER job skips the weekly schedule: it exists for the branch job,
     // and a scheduled rerun of the docs, bench and line jobs buys nothing.
-    let others = ["bench", "coverage", "clippy-sarif", "docs", "accessibility"];
+    let others = ["bench", "clippy-sarif", "docs", "accessibility"];
     for name in others {
         assert!(
             job(name)?.contains("if: github.event_name != 'schedule'"),
             "the `{name}` job runs on the weekly schedule too; it should not"
         );
     }
+    assert!(
+        job("coverage")?.contains(LINE_COVERAGE_RUNS_ON),
+        "the `coverage` job must run on a push and by hand only"
+    );
+    Ok(())
+}
+
+/// The line-coverage job's condition: a push (to main, the only branch the
+/// workflow takes pushes from) or a run by hand.
+const LINE_COVERAGE_RUNS_ON: &str =
+    "if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'";
+
+/// Line coverage runs on main, not on a pull request (since 2026-12-02).
+///
+/// It ran the whole suite again, instrumented, on every pull request after
+/// ci.yml's Test shards had run it on the same tree: 39 to 42 minutes in the
+/// seven runs to 2026-12-02. main's run keeps the floor: a change that lowers
+/// coverage turns main red, and the tag gate refuses a red main.
+#[test]
+fn line_coverage_runs_on_main_and_not_on_a_pull_request() -> Result<(), TestError> {
+    let on = read(".github/workflows/quality.yml")?;
+    assert!(
+        on.contains("  push:\n    branches: [main]\n"),
+        "quality.yml must still run on a push to main, where the floor holds"
+    );
+    let coverage = job("coverage")?;
+    assert!(
+        coverage.contains(LINE_COVERAGE_RUNS_ON),
+        "the coverage job's condition changed:\n{coverage}"
+    );
+    assert!(
+        coverage.contains("--fail-under-lines 93"),
+        "main's run must still enforce the 93% floor:\n{coverage}"
+    );
     Ok(())
 }
 
