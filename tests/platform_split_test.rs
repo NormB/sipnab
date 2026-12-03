@@ -534,27 +534,62 @@ fn the_inverted_tree_check_says_it_cannot_see_an_absent_libc_item() -> Result<()
 
 // ── Three owed for a constant that broke the non-Linux build ────────────────
 
-/// The non-Linux check is run before every push, not only in CI.
+/// The non-Linux check runs on every pull request, in CI's `check` job.
 ///
 /// Owed for `EXIT_ENFORCED_AND_SURVIVED`, a constant used only by Linux-gated
 /// roles and declared unconditionally. Off Linux it is dead code, and dead code
 /// is an error in this tree. It was the second break of that exact shape in a
-/// day, and both were caught by this check — which is only worth anything if
-/// the check actually runs before the push rather than after it in CI.
+/// day, and both were caught by this check. The pre-push hook ran it until
+/// 2026-12-02; the macOS legs of CI run on main only, so the check moved to a
+/// step of the `check` job, where exit status 2 (NOT CHECKED) fails too.
 #[test]
-fn the_non_linux_check_runs_before_every_push() -> Result<(), TestError> {
-    let hook = std::fs::read_to_string(repo().join(".githooks/pre-push"))?;
+fn the_non_linux_check_runs_on_every_pull_request() -> Result<(), TestError> {
+    let ci = std::fs::read_to_string(repo().join(".github/workflows/ci.yml"))?;
+    let step = ci
+        .split("- name: ")
+        // A step ends at its first blank line: the comment above the next
+        // step is not part of it.
+        .map(|s| s.split("\n\n").next().unwrap_or(s))
+        .find(|s| s.contains("sh scripts/check-non-linux.sh"))
+        .ok_or("ci.yml runs no `sh scripts/check-non-linux.sh`, so a platform split written twice reaches main")?;
     assert!(
-        hook.contains("check-non-linux.sh"),
-        "the push gate does not run the non-Linux check, so a platform split \
-         written twice reaches CI before anything says so"
+        step.contains("if: runner.os == 'Linux'"),
+        "the non-Linux check swaps Linux for another target and needs a Linux runner: {step}"
     );
-    let unconditional = hook
-        .lines()
-        .any(|l| l.contains("check-non-linux.sh") && !l.trim_start().starts_with('#'));
     assert!(
-        unconditional,
-        "the non-Linux check appears only in a comment in the push gate"
+        step.contains("rustup target add x86_64-unknown-freebsd"),
+        "without the target its rustdoc phase says NOT CHECKED: {step}"
+    );
+    assert!(
+        step.contains("rc=0") && step.contains("|| rc=$?") && step.contains("exit 1"),
+        "every non-zero exit, NOT CHECKED (2) included, must fail the step: {step}"
+    );
+    assert!(
+        !step.contains("continue-on-error"),
+        "the non-Linux step does not block: {step}"
+    );
+    let job_start = ci.find("\n  check:\n").ok_or("ci.yml has no `check` job")?;
+    let job_end = ci[job_start + 1..]
+        .find("\n  check-macos:\n")
+        .ok_or("ci.yml has no `check-macos` job after `check`")?;
+    assert!(
+        ci[job_start..job_start + 1 + job_end].contains("sh scripts/check-non-linux.sh"),
+        "the non-Linux step is not in the `check` job, the one `CI success` needs"
+    );
+    Ok(())
+}
+
+/// The pre-push hook runs no non-Linux check since 2026-12-02: CI does.
+#[test]
+fn the_pre_push_hook_leaves_the_non_linux_check_to_ci() -> Result<(), TestError> {
+    let hook = std::fs::read_to_string(repo().join(".githooks/pre-push"))?;
+    let runs: Vec<&str> = hook
+        .lines()
+        .filter(|l| l.contains("check-non-linux.sh") && !l.trim_start().starts_with('#'))
+        .collect();
+    assert!(
+        runs.is_empty(),
+        "the pre-push hook runs the non-Linux check again: {runs:?}"
     );
     Ok(())
 }
@@ -572,6 +607,37 @@ fn the_non_linux_check_treats_dead_code_as_an_error() -> Result<(), TestError> {
         "the non-Linux check does not promote warnings to errors, so an item \
          that is merely unused off Linux passes it"
     );
+    Ok(())
+}
+
+/// The shim's builds allow the sentinel cfg in every crate cargo compiles,
+/// whatever RUSTFLAGS the caller set.
+///
+/// CI runs with `RUSTFLAGS=-Dwarnings`. clippy's `-- -A unexpected_cfgs`
+/// reaches only the crates clippy lints, so the build script, compiled with
+/// RUSTFLAGS alone, failed on the sentinel `target_os` value (run
+/// 47146758063, ci.yml's first run of this check, 2026-12-03). Each shim cargo
+/// line must append `-A unexpected_cfgs` to the caller's RUSTFLAGS, not
+/// replace them: the caller's `-D warnings` is what makes dead code an error.
+#[test]
+fn the_shim_builds_allow_the_sentinel_under_a_callers_rustflags() -> Result<(), TestError> {
+    let script = std::fs::read_to_string(repo().join("scripts/check-non-linux.sh"))?;
+    let shim: Vec<&str> = script
+        .lines()
+        .filter(|l| l.contains("CARGO_TARGET_DIR=\"$SHIM/target\""))
+        .collect();
+    assert_eq!(
+        shim.len(),
+        2,
+        "the shim's clippy and rustdoc lines: {shim:?}"
+    );
+    for line in shim {
+        assert!(
+            line.contains("RUSTFLAGS=\"${RUSTFLAGS:-} -A unexpected_cfgs\""),
+            "a shim build does not add `-A unexpected_cfgs` to the caller's RUSTFLAGS, so \
+             a caller's -Dwarnings fails the build script on the sentinel: {line}"
+        );
+    }
     Ok(())
 }
 

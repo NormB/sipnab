@@ -12,16 +12,14 @@
 #   Given UNFORMATTED Rust but SKIP_FMT_HOOK=1,
 #     when the pre-push hook runs, then it ALLOWS the push (bypass).
 #
-# SCENARIO: the other three hard gates
+# SCENARIO: the gates the hook leaves to CI
 #   Given FORMATTED Rust that violates clippy's -D warnings, or carries a
-#     broken intra-doc link, or a fuzz/ workspace that fails cargo check,
-#     when the pre-push hook runs, then it BLOCKS the push.
-#
-#   These exist because only the rustfmt gate used to be reachable: the
-#   throwaway crate was clippy-clean, doc-clean, and had no fuzz/, so deleting
-#   the other three gates from the hook left 4/4 green and printed "GREEN: all
-#   pre-push BDD scenarios passed." CONTRIBUTING.md points contributors here,
-#   directly beneath the table listing all four gates.
+#     broken intra-doc link, or a fuzz/ workspace that fails cargo check, or a
+#     test that needs a feature-gated module, or a binding read only behind a
+#     feature, when the pre-push hook runs, then it ALLOWS the push: since
+#     2026-12-02 CI's check, Features and Clippy jobs hold each on the exact
+#     tree, and the hook runs none of them. The non-Linux scenarios run
+#     scripts/check-non-linux.sh itself, as CI's check job does.
 #
 # This test never performs a real `git push`. It builds an isolated temp crate,
 # invokes the hook from inside it, asserts exit codes, and cleans up on exit.
@@ -331,81 +329,52 @@ else
 	sed 's/^/    /' "$TMP/out.log"
 fi
 
-# -- The YANG gate runs for a tree that has a YANG module, and for no other ---
-# scripts/check-yang.py validates the module and the exports of the tree it
-# lives in: it runs `cargo test --test yang_export_test` there and gives each
-# document to yanglint, 9 s on the host that measured it (2026-11-10). The
-# hook ran it on every push from any tree, so each scenario of this file paid
-# those seconds to validate the repository's own module, which no scenario
-# changes: 27 of the 33 s of one scenario, and most of the 818 s this file
-# took (HOOK-SELFTEST-818S). The fixture has no yang/ directory, and the run
-# above is the proof that the hook says so and goes on.
-if grep -qF 'YANG: NOT CHECKED -- this tree has no yang/ directory' "$TMP/out.log"; then
-	ok "YANG gate says NOT CHECKED for a tree with no yang/ directory"
-else
-	bad "YANG gate did not say NOT CHECKED for a tree with no yang/ directory"
+# -- The hook runs no YANG validator ----------------------------------------
+# CI's check job validates the module with SIPNAB_YANG_REQUIRED=1 since before
+# 2026-12-02, when the hook left the gate to it. With or without a yang/
+# directory, the hook names no YANG step.
+if grep -qi 'yang' "$TMP/out.log"; then
+	bad "the hook ran or named a YANG step for a tree with no yang/ directory"
 	grep -i 'yang' "$TMP/out.log" | sed 's/^/    /'
-fi
-if grep -qF 'YANG module + RFC 7951 exports' "$TMP/out.log"; then
-	bad "YANG gate ran the validator for a tree with no yang/ directory"
 else
-	ok "YANG gate runs no validator for a tree with no yang/ directory"
+	ok "the hook runs no YANG step for a tree with no yang/ directory"
 fi
-
-# A tree that has the directory gets the validator. Only the gate's own line
-# is asserted: the verdict belongs to scripts/check-yang.py and its tests.
 mkdir -p "$CRATE/yang"
 : >"$CRATE/yang/fixture@2026-01-01.yang"
 run_hook "" || true
-if grep -qF 'YANG module + RFC 7951 exports (pyang, yanglint) ... ' "$TMP/out.log" \
-	&& ! grep -qF 'YANG: NOT CHECKED -- this tree has no yang/ directory' "$TMP/out.log"; then
-	ok "YANG gate runs the validator for a tree with a yang/ directory"
-else
-	bad "YANG gate did not run the validator for a tree with a yang/ directory"
+if grep -qi 'yang' "$TMP/out.log"; then
+	bad "the hook ran or named a YANG step for a tree with a yang/ module"
 	grep -i 'yang' "$TMP/out.log" | sed 's/^/    /'
+else
+	ok "the hook runs no YANG step for a tree with a yang/ module"
 fi
 rm -rf "${CRATE:?}/yang"
 
-# An empty yang/ directory holds no module: nothing to validate.
-mkdir -p "$CRATE/yang"
-run_hook "" || true
-if grep -qF 'YANG: NOT CHECKED -- this tree has no yang/ directory' "$TMP/out.log"; then
-	bad "YANG gate treats an empty yang/ directory as no directory: the message is wrong for it"
-elif grep -qF 'YANG: NOT CHECKED -- yang/ in this tree holds no .yang module' "$TMP/out.log"; then
-	ok "YANG gate says NOT CHECKED for a yang/ directory with no module"
-else
-	bad "YANG gate did not say NOT CHECKED for a yang/ directory with no module"
-	grep -i 'yang' "$TMP/out.log" | sed 's/^/    /'
-fi
-rmdir "$CRATE/yang"
+# -- The gates CI holds: clippy, rustdoc, fuzz --------------------------------
+# Each case below writes FORMATTED source that violates exactly one of the
+# gates the hook ran until 2026-12-02. CI's check job runs each on the exact
+# tree; the hook must now allow the push, so a gate added back by mistake
+# shows here.
 
-# -- The other three hard gates ----------------------------------------------
-# Only the rustfmt gate was ever reachable here. The throwaway crate is
-# clippy-clean, doc-clean, and has no fuzz/ directory, so deleting the clippy,
-# rustdoc and fuzz gates from the hook outright left 4/4 green and printed
-# "GREEN: all pre-push BDD scenarios passed." CONTRIBUTING.md tells contributors
-# to verify the hooks with this script, directly beneath the table listing all
-# four gates.
-#
-# Each case below writes FORMATTED source that violates exactly one gate, so a
-# block proves that gate ran rather than the fmt gate firing again.
-
-# clippy: `-D warnings` promotes the default-warn `unused_variables`.
+# clippy: a lint clippy alone reports (`len_zero`), which rustc compiles
+# cleanly even under CI's RUSTFLAGS=-Dwarnings. A rustc warning such as an
+# unused variable would fail the release-delivery test's build of the
+# fixture instead, under CI's flags, and block the push for another reason.
 cat >"$CRATE/src/main.rs" <<'EOF'
 fn main() {
-    let unused_binding = 1;
+    let v = vec![1];
+    if v.len() == 0 {
+        println!("empty");
+    }
     println!("hi");
 }
 EOF
 fmt_fixture
-if run_hook ""; then
-	bad "clippy gate did NOT block a -D warnings violation (the gate is unreachable from this fixture)"
-	sed 's/^/    /' "$TMP/out.log"
-elif ! blocked_for "Push blocked: clippy reported warnings."; then
-	bad "clippy gate blocks a -D warnings violation: blocked, but not by that gate"
-	sed 's/^/    /' "$TMP/out.log"
+if run_hook "" && ! grep -q 'clippy' "$TMP/out.log"; then
+	ok "a -D warnings violation does not block the push: CI's clippy holds it"
 else
-	ok "clippy gate blocks a -D warnings violation"
+	bad "the hook ran clippy or blocked a -D warnings violation"
+	sed 's/^/    /' "$TMP/out.log"
 fi
 
 # rustdoc: a broken intra-doc link, which RUSTDOCFLAGS=-D warnings rejects and
@@ -419,14 +388,11 @@ fn main() {
 }
 EOF
 fmt_fixture
-if run_hook ""; then
-	bad "rustdoc gate did NOT block a broken intra-doc link"
-	sed 's/^/    /' "$TMP/out.log"
-elif ! blocked_for "Push blocked: rustdoc reported warnings"; then
-	bad "rustdoc gate blocks a broken intra-doc link: blocked, but not by that gate"
-	sed 's/^/    /' "$TMP/out.log"
+if run_hook "" && ! grep -q 'cargo doc' "$TMP/out.log"; then
+	ok "a broken intra-doc link does not block the push: CI's Docs step holds it"
 else
-	ok "rustdoc gate blocks a broken intra-doc link"
+	bad "the hook ran rustdoc or blocked a broken intra-doc link"
+	sed 's/^/    /' "$TMP/out.log"
 fi
 
 # fuzz: the hook runs `cd fuzz && cargo clippy --all-targets -- -D warnings`.
@@ -452,14 +418,11 @@ fn main() {
 }
 EOF
 fmt_fixture
-if run_hook ""; then
-	bad "fuzz gate did NOT block a fuzz/ workspace that fails cargo check"
-	sed 's/^/    /' "$TMP/out.log"
-elif ! blocked_for "Push blocked: fuzz targets do not compile or are not lint-clean."; then
-	bad "fuzz gate blocks a fuzz/ workspace that fails cargo check: blocked, but not by that gate"
-	sed 's/^/    /' "$TMP/out.log"
+if run_hook "" && ! grep -q 'fuzz' "$TMP/out.log"; then
+	ok "a fuzz/ workspace that fails cargo check does not block the push: CI's fuzz lint holds it"
 else
-	ok "fuzz gate blocks a fuzz/ workspace that fails cargo check"
+	bad "the hook ran the fuzz lint or blocked a broken fuzz/ workspace"
+	sed 's/^/    /' "$TMP/out.log"
 fi
 write_companions
 
@@ -500,11 +463,11 @@ fn uses_a_gated_module() {
 }
 EOF
 fmt_fixture
-if run_hook ""; then
-	bad "reduced-combo gate did NOT block a test that needs a feature-gated module"
-	sed 's/^/    /' "$TMP/out.log"
+if run_hook "" && ! grep -q -- '--no-default-features' "$TMP/out.log"; then
+	ok "a test that needs a feature-gated module does not block the push: CI's Features job holds it"
 else
-	ok "reduced-combo gate blocks a test that needs a feature-gated module"
+	bad "the hook checked a reduced feature combination or blocked on it"
+	sed 's/^/    /' "$TMP/out.log"
 fi
 rm -f "$CRATE/tests/reduced.rs"
 
@@ -518,9 +481,9 @@ fn uses_a_gated_module() {
 EOF
 fmt_fixture
 if run_hook ""; then
-	ok "reduced-combo gate passes once the item itself is gated"
+	ok "a correctly gated test passes the push"
 else
-	bad "reduced-combo gate blocked a correctly gated test"
+	bad "the hook blocked a correctly gated test"
 	sed 's/^/    /' "$TMP/out.log"
 fi
 rm -f "$CRATE/tests/reduced.rs"
@@ -574,11 +537,27 @@ EOF
 # The blocking scenarios assert the gate's OWN message, not merely a non-zero
 # exit: "the hook blocked" is true here for three different gates, and only one
 # of them is under test.
-NL_BLOCKED='Push blocked: the code does not build or document for a non-Linux target'
+NL_BLOCKED='non-Linux cfg ... FAIL'
+# The script itself, as CI's check job runs it since 2026-12-02 (the hook ran
+# it until then). One line in the shape the hook printed, so
+# nonlinux_gate_verdict reads it as before: NOT CHECKED (exit 2) with the
+# reason, FAIL (exit 1) or OK; then the script's own output.
+run_nonlinux() {
+	_nl_rc=0
+	( cd "$CRATE" && sh "$REPO_ROOT/scripts/check-non-linux.sh" ) >"$TMP/nl.log" 2>&1 || _nl_rc=$?
+	case $_nl_rc in
+	0) printf '  non-Linux cfg ... OK\n' ;;
+	2) printf '  non-Linux cfg ... %s\n' "$(head -1 "$TMP/nl.log")" ;;
+	*) printf '  non-Linux cfg ... FAIL\n' ;;
+	esac >"$TMP/out.log"
+	cat "$TMP/nl.log" >>"$TMP/out.log"
+	rm -f "$TMP/nl.log"
+	return "$_nl_rc"
+}
 
 write_platform_lib '#[cfg(test)]'
 NL_RC=0
-run_hook "" || NL_RC=$?
+run_nonlinux || NL_RC=$?
 NL_V=$(nonlinux_gate_verdict)
 if [ "$NL_V" != decided ]; then
 	skip "non-Linux cfg gate blocks Linux-only tests for a cross-platform module -- gate $NL_V on $(uname -s); the block seen here came from the clippy gate instead"
@@ -593,7 +572,7 @@ fi
 # the fix 34defd5 actually shipped.
 write_platform_lib '#[cfg(all(test, target_os = "linux"))]'
 NL_RC=0
-run_hook "" || NL_RC=$?
+run_nonlinux || NL_RC=$?
 NL_V=$(nonlinux_gate_verdict)
 if [ "$NL_V" != decided ]; then
 	skip "non-Linux cfg gate passes once the test module is gated as well -- gate $NL_V on $(uname -s), so a green hook proves nothing about it"
@@ -623,7 +602,7 @@ fn main() {
 EOF
 fmt_fixture
 NL_RC=0
-run_hook "" || NL_RC=$?
+run_nonlinux || NL_RC=$?
 NL_V=$(nonlinux_gate_verdict)
 if [ "$NL_V" != decided ]; then
 	skip "non-Linux cfg gate blocks a parameter whose only use is Linux-gated -- gate $NL_V on $(uname -s); the block seen here came from the clippy gate instead"
@@ -1348,7 +1327,7 @@ make_gh_world "$OWN_PENDING" "$HEAD_GREEN" 6644a32b9
 if PATH="$STUB_BIN:$PATH" run_hook "" "$REFLINE"; then
 	bad "a tag push the release-delivery test refuses was ALLOWED"
 elif blocked_for "Push blocked: the release-delivery test refused the tagged commit." \
-	&& ! blocked_for "cargo clippy --workspace --all-features" \
+	&& ! blocked_for "scripts/check-rustfmt.sh ... " \
 	&& ! blocked_for "$CHANGELOG_HINT"; then
 	ok "a refused tag push at the tagged commit names the test, not the changelog"
 else
@@ -1357,13 +1336,13 @@ else
 fi
 
 # PROOF NOT FOUND YET: GitHub lists no merged pull request for the commit.
-# Every gate still runs (clippy is one the fast path skips).
+# Every gate still runs (formatting is the tree gate the fast path skips).
 make_gh_world "$OWN_PENDING" "$HEAD_GREEN" 6644a32b9
 : >"$TMP/gh-pulls"
 if PATH="$STUB_BIN:$PATH" run_hook "" "$REFLINE"; then
 	bad "a tag push the release-delivery test refuses was ALLOWED while its proof was pending"
 elif blocked_for "the proof is not found yet: GitHub lists no merged pull request" \
-	&& blocked_for "cargo clippy --workspace --all-features" \
+	&& blocked_for "scripts/check-rustfmt.sh ... " \
 	&& blocked_for "Push blocked: the release-delivery test failed, and the tag's proof is not found yet." \
 	&& ! blocked_for "$CHANGELOG_HINT"; then
 	ok "a refused tag push with a pending proof says the proof is not found yet, not the changelog"
@@ -1446,7 +1425,7 @@ make_gh "[]"
 # RELEASE-ONLY: allowed, tree gates skipped, release-delivery still runs.
 if PATH="$STUB_BIN:$PATH" run_hook "" "refs/heads/release/0.0.1 $RO_HEAD refs/heads/release/0.0.1 $RO_BASE"; then
 	if blocked_for "release-only push: release/0.0.1 carry only release bumps" \
-		&& ! blocked_for "cargo clippy --workspace --all-features" \
+		&& ! blocked_for "scripts/check-rustfmt.sh ... " \
 		&& blocked_for "cargo test --features full --test release_delivery_test ... " \
 		&& blocked_for "corpus: NOT RUN -- a release-only push"; then
 		ok "a release-only push skips the tree gates, keeps release-delivery and says the corpus did not run"
@@ -1463,7 +1442,7 @@ fi
 export SIPNAB_GATE_NO_CACHE=1
 PATH="$STUB_BIN:$PATH" run_hook "" "refs/heads/release/0.0.1 $RO_HEAD refs/heads/release/0.0.1 $RO_BASE" || true
 unset SIPNAB_GATE_NO_CACHE
-if blocked_for "cargo clippy --workspace --all-features" && ! blocked_for "release-only push:"; then
+if blocked_for "scripts/check-rustfmt.sh ... " && ! blocked_for "release-only push:"; then
 	ok "SIPNAB_GATE_NO_CACHE=1 runs the tree gates on a release-only push"
 else
 	bad "SIPNAB_GATE_NO_CACHE=1 still skipped the tree gates on a release-only push"
@@ -1472,7 +1451,7 @@ fi
 
 # A NEW BRANCH with no origin/main to measure from: every gate runs.
 PATH="$STUB_BIN:$PATH" run_hook "" "refs/heads/release/0.0.1 $RO_HEAD refs/heads/release/0.0.1 0000000000000000000000000000000000000000" || true
-if blocked_for "cargo clippy --workspace --all-features" && ! blocked_for "release-only push:"; then
+if blocked_for "scripts/check-rustfmt.sh ... " && ! blocked_for "release-only push:"; then
 	ok "a new branch with no merge base to measure from runs the tree gates"
 else
 	bad "a new branch with no merge base skipped the tree gates"
@@ -1485,7 +1464,7 @@ printf '// a code change\n' >>"$CRATE/src/main.rs"
 sign_commit code
 RO_CODE=$( cd "$CRATE" && git rev-parse HEAD )
 PATH="$STUB_BIN:$PATH" run_hook "" "refs/heads/release/0.0.1 $RO_CODE refs/heads/release/0.0.1 $RO_BASE" || true
-if blocked_for "cargo clippy --workspace --all-features" && ! blocked_for "release-only push:"; then
+if blocked_for "scripts/check-rustfmt.sh ... " && ! blocked_for "release-only push:"; then
 	ok "a push with a code commit after the release bump runs the tree gates"
 else
 	bad "a push with a code commit after the release bump skipped the tree gates"
@@ -1893,14 +1872,17 @@ else
 	sed 's/^/    /' "$TMP/out.log"
 fi
 
-# -- SCENARIO: a row marked `hook` is linted by this hook ---------------------
+# -- SCENARIO: a row marked `hook` is CI's; the script still lints it ---------
 #
 # The shape of pull request #763: `listen_origin` is bound always and read
 # only by code behind a feature. With the feature off it is an unused
 # variable: a warning, so `cargo check` passes; `--all-features` and the
 # pre-commit hook's `--features full` turn the reader on. Here the reader is
 # compiled out for exactly `--no-default-features --features plain`, as
-# `write_matrix_lib` explains, so no earlier gate of the hook sees it.
+# `write_matrix_lib` explains. The hook linted the rows marked `hook` until
+# 2026-12-02; CI's Features job lints every row on the exact tree, so the hook
+# allows the push, and `check-feature-matrix.py --lint-row`, the by-hand lint
+# CI's command comes from, still blocks the binding.
 # $1 = "" for an ungated binding, or the cfg attribute that gates it.
 write_listen_origin() {
 	cat >"$CRATE/src/main.rs" <<EOF
@@ -1915,73 +1897,46 @@ EOF
 	fmt_fixture
 }
 ROW_LINT='cargo clippy --no-default-features --features plain --tests -- -D warnings'
-ROW_BLOCK='Push blocked: the feature set plain does not pass clippy.'
 
-# Marked, and the binding ungated: the hook blocks and names the binding.
+# Marked, and the binding ungated: the hook allows the push and lints no row...
 printf 'plain hook\nextra\n' >"$CRATE/.github/feature-combos.txt"
 write_listen_origin ''
-if run_hook ""; then
-	bad "a binding read only behind a feature was ALLOWED on a row marked hook"
-	sed 's/^/    /' "$TMP/out.log"
-elif blocked_for "$ROW_BLOCK" && blocked_for 'listen_origin' && blocked_for "    $ROW_LINT"; then
-	ok "a row marked hook blocks a binding read only behind a feature, and names it"
+if run_hook "" && ! grep -qF -- '--features plain' "$TMP/out.log"; then
+	ok "a binding read only behind a feature does not block the push: CI's Features job holds it"
 else
-	bad "the hook blocked, but not at the marked row's lint"
+	bad "the hook linted a feature row or blocked on it"
 	sed 's/^/    /' "$TMP/out.log"
 fi
+# ...and the by-hand lint of the row still finds it, naming the binding.
+ROW_RC=0
+( cd "$CRATE" && python3 "$REPO_ROOT/scripts/check-feature-matrix.py" --lint-row plain ) >"$TMP/row.log" 2>&1 || ROW_RC=$?
+if [ "$ROW_RC" -ne 0 ] && grep -qF 'listen_origin' "$TMP/row.log"; then
+	ok "check-feature-matrix.py --lint-row blocks a binding read only behind a feature, and names it"
+else
+	bad "check-feature-matrix.py --lint-row did not block the ungated binding (rc=$ROW_RC)"
+	sed 's/^/    /' "$TMP/row.log"
+fi
 
-# Marked, and the binding gated like its reader: the row's lint runs and passes.
+# Gated like its reader: the by-hand lint passes.
 write_listen_origin '#[cfg(any(not(feature = "plain"), feature = "extra"))]'
-# The hook as a whole passes, and its output holds the row's step line: cargo
-# writes on that line, so the step's OK is on a later one.
-if ! run_hook ""; then
-	bad "a row marked hook blocked a binding gated like its reader"
-	sed 's/^/    /' "$TMP/out.log"
-elif grep -qF "  $ROW_LINT ... " "$TMP/out.log"; then
-	ok "a row marked hook passes once the binding is gated like its reader"
+ROW_RC=0
+( cd "$CRATE" && python3 "$REPO_ROOT/scripts/check-feature-matrix.py" --lint-row plain ) >"$TMP/row.log" 2>&1 || ROW_RC=$?
+if [ "$ROW_RC" -eq 0 ]; then
+	ok "check-feature-matrix.py --lint-row passes once the binding is gated like its reader"
 else
-	bad "the marked row's lint did not run for a correctly gated binding"
-	sed 's/^/    /' "$TMP/out.log"
+	bad "check-feature-matrix.py --lint-row blocked a binding gated like its reader (rc=$ROW_RC)"
+	sed 's/^/    /' "$TMP/row.log"
 fi
+rm -f "$TMP/row.log"
 
-# Unmarked, and the binding ungated: the row is CI's, and the hook does not lint it.
-printf 'plain\nextra\n' >"$CRATE/.github/feature-combos.txt"
-write_listen_origin ''
-run_hook "" || true
-if grep -qF -- '--features plain' "$TMP/out.log" || blocked_for "$ROW_BLOCK"; then
-	bad "the hook linted a row that is not marked hook"
-	sed 's/^/    /' "$TMP/out.log"
-else
-	ok "a row that is not marked hook is left to CI"
-fi
-
-# PREPUSH-LINTS-3-OF-22-FEATURE-ROWS: the same unmarked row, on a pushed branch
-# with no origin/main to measure its changes from. `rows_for` falls back to
-# every single-feature row, so the hook lints `plain`, blocks, and says why.
-ROW_HEAD=$( cd "$CRATE" && git rev-parse HEAD )
-ROW_PUSH="refs/heads/rows $ROW_HEAD refs/heads/rows 0000000000000000000000000000000000000000"
-if run_hook "" "$ROW_PUSH"; then
-	bad "an unmarked single-feature row was not linted when the push's changes could not be read"
-	sed 's/^/    /' "$TMP/out.log"
-elif ! blocked_for "$ROW_BLOCK" || ! blocked_for "    $ROW_LINT"; then
-	bad "an unreadable push blocked, but not at the single-feature row's lint"
-	sed 's/^/    /' "$TMP/out.log"
-elif ! blocked_for "feature rows: the pushed changes could not be read; linting the 2 single-feature rows"; then
-	bad "an unreadable push linted the single-feature rows without the line that says why"
-	sed 's/^/    /' "$TMP/out.log"
-else
-	ok "a push whose changes cannot be read lints every single-feature row and says why"
-fi
-
-# A file the script cannot parse blocks the push: no row would be linted.
+# A feature list the script cannot parse no longer blocks a push: the hook
+# does not read it, and CI's Features job refuses it.
 printf 'plain hook hook\nextra\n' >"$CRATE/.github/feature-combos.txt"
+write_listen_origin ''
 if run_hook ""; then
-	bad "a feature list the script cannot parse was ALLOWED"
-	sed 's/^/    /' "$TMP/out.log"
-elif blocked_for 'Push blocked: .github/feature-combos.txt could not be read.'; then
-	ok "a feature list the script cannot parse blocks the push"
+	ok "a feature list the script cannot parse does not block the push"
 else
-	bad "the hook blocked, but not for the unreadable feature list"
+	bad "the hook blocked on a feature list it does not read"
 	sed 's/^/    /' "$TMP/out.log"
 fi
 
@@ -2034,40 +1989,27 @@ fi
 rm -rf "$CRATE/.githooks"
 
 # -- Prerequisites: checked before any gate --------------------------------
-# A fresh worktree has no .vale/styles/Google: only `vale sync` writes it,
-# and the hook used to die on it at the prose gate, after the build gates.
-# It now refuses before its first gate, naming the command. The G.729 test
-# vectors are a pre-commit prerequisite only: no test pre-push runs reads
-# them, so their absence must not block a push.
+# A fresh worktree has no .vale/styles/Google: only `vale sync` writes it.
+# The hook refused such a tree before its first gate until 2026-12-02, when
+# Vale left the hook (CI's Docs job runs it). Neither the Vale package nor
+# the G.729 test vectors may block a push now.
 printf '#!/bin/sh\nexit 0\n' >"$TMP/vale-stub"
 chmod +x "$TMP/vale-stub"
 cp "$REPO_ROOT/.vale.ini" "$CRATE/.vale.ini"
 rm -rf "$CRATE/.vale"
-t0=$(date +%s)
+mkdir -p "$CRATE/crates/g729"
+printf '[package]\nname = "sipnab-g729"\n' >"$CRATE/crates/g729/Cargo.toml"
 VALE_BIN="$TMP/vale-stub"
 export VALE_BIN
 run_hook "" || true
-secs=$(( $(date +%s) - t0 ))
-why=""
-grep -qF 'run: vale sync' "$TMP/out.log" || why="$why no 'run: vale sync';"
-grep -qF 'every pushed commit is signed' "$TMP/out.log" && why="$why a gate ran;"
-grep -qF 'cargo fmt --all -- --check' "$TMP/out.log" && why="$why the fmt gate ran;"
-[ "$secs" -le 10 ] || why="$why took ${secs}s;"
-if [ -z "$why" ]; then
-	ok "a tree without Vale's style package is refused before any gate, with 'vale sync'"
-else
-	bad "missing Vale styles:$why out: $(cat "$TMP/out.log")"
-fi
-
-mkdir -p "$CRATE/.vale/styles/Google" "$CRATE/crates/g729"
-printf '[package]\nname = "sipnab-g729"\n' >"$CRATE/crates/g729/Cargo.toml"
-run_hook 1 || true
 unset VALE_BIN
 if grep -qF 'Prerequisites... OK' "$TMP/out.log" \
-	&& ! grep -qF 'fetch-g729-vectors' "$TMP/out.log"; then
-	ok "with the styles synced, a push goes on to the gates, and needs no G.729 vectors"
+	&& ! grep -qF 'run: vale sync' "$TMP/out.log" \
+	&& ! grep -qF 'fetch-g729-vectors' "$TMP/out.log" \
+	&& grep -qF 'every pushed commit is signed' "$TMP/out.log"; then
+	ok "a tree without Vale's style package or the G.729 vectors goes on to the gates"
 else
-	bad "a synced tree must pass the prerequisite check without the G.729 vectors: $(cat "$TMP/out.log")"
+	bad "a push was refused for an input no pre-push gate reads: $(cat "$TMP/out.log")"
 fi
 rm -rf "$CRATE/.vale" "$CRATE/.vale.ini" "$CRATE/crates"
 

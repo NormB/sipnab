@@ -32,7 +32,7 @@ KEY_A = "a" * 64
 KEY_B = "b" * 64
 
 
-def record_of(snapshot, step="tests", hook="pre-commit"):
+def record_of(snapshot, step="source-gates", hook="pre-commit"):
     return gc.parts_record(gc.step_parts(hook, step, snapshot))
 
 
@@ -129,7 +129,7 @@ def test_a_removed_environment_variable_is_named():
 
 
 def test_the_record_holds_every_part_of_the_key():
-    parts = gc.step_parts("pre-commit", "tests", snap())
+    parts = gc.step_parts("pre-commit", "source-gates", snap())
     assert sorted(gc.parts_record(parts)) == sorted(parts), "one entry per part"
 
 
@@ -140,20 +140,20 @@ def test_the_record_holds_each_dict_part_per_name():
 
 
 def test_a_written_record_is_read_back(tmp_path):
-    parts = gc.step_parts("pre-commit", "tests", snap())
-    assert gc.write_parts(tmp_path, "pre-commit", "tests", KEY_A, parts, 1000.0) is not None, "written"
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1001.0) == gc.parts_record(parts), "read back"
+    parts = gc.step_parts("pre-commit", "source-gates", snap())
+    assert gc.write_parts(tmp_path, "pre-commit", "source-gates", KEY_A, parts, 1000.0) is not None, "written"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1001.0) == gc.parts_record(parts), "read back"
 
 
 def test_the_record_lives_under_the_parts_directory_with_the_stamp_name(tmp_path):
-    parts = gc.step_parts("pre-commit", "tests", snap())
-    path = gc.write_parts(tmp_path, "pre-commit", "tests", KEY_A, parts, 1000.0)
-    assert path == tmp_path / gc.PARTS_DIR / f"pre-commit.tests.{KEY_A}.json", "path"
+    parts = gc.step_parts("pre-commit", "source-gates", snap())
+    path = gc.write_parts(tmp_path, "pre-commit", "source-gates", KEY_A, parts, 1000.0)
+    assert path == tmp_path / gc.PARTS_DIR / f"pre-commit.source-gates.{KEY_A}.json", "path"
 
 
 def test_the_line_names_one_changed_part():
-    assert gc.refusal_line("tests", ["tags"]) == (
-        "  No pass stamp for tests: its inputs changed while it ran (changed: tags)."
+    assert gc.refusal_line("source-gates", ["tags"]) == (
+        "  No pass stamp for source-gates: its inputs changed while it ran (changed: tags)."
     ), "one name"
 
 
@@ -174,9 +174,9 @@ def test_keys_records_every_step_it_prints(tree, capsys):
 def test_pass_names_a_tag_created_during_the_run(tree, capsys):
     keys = run_keys(tree, capsys)
     _git(tree, "tag", "v9.9.9")
-    out = run_pass(tree, capsys, "tests", keys["tests"])
-    assert "  No pass stamp for tests: its inputs changed while it ran (changed: tags)." in out, out
-    assert "tests" not in stamp_names(tree), "no stamp"
+    out = run_pass(tree, capsys, "source-gates", keys["source-gates"])
+    assert "  No pass stamp for source-gates: its inputs changed while it ran (changed: tags)." in out, out
+    assert "source-gates" not in stamp_names(tree), "no stamp"
 
 
 def test_pass_names_an_environment_variable_set_during_the_run(tree, capsys, monkeypatch):
@@ -189,15 +189,15 @@ def test_pass_names_an_environment_variable_set_during_the_run(tree, capsys, mon
 def test_pass_names_a_file_edited_during_the_run(tree, capsys):
     keys = run_keys(tree, capsys)
     (tree / "src/lib.rs").write_text("pub fn b() {}\n", encoding="utf-8")
-    out = run_pass(tree, capsys, "tests", keys["tests"])
-    assert "No pass stamp for tests: its inputs changed while it ran (changed: files)." in out, out
+    out = run_pass(tree, capsys, "source-gates", keys["source-gates"])
+    assert "No pass stamp for source-gates: its inputs changed while it ran (changed: files)." in out, out
 
 
 def test_pass_with_unchanged_inputs_stamps_and_prints_no_refusal(tree, capsys):
     keys = run_keys(tree, capsys)
-    out = run_pass(tree, capsys, "tests", keys["tests"])
+    out = run_pass(tree, capsys, "source-gates", keys["source-gates"])
     assert "No pass stamp" not in out, out
-    assert stamp_names(tree) == ["tests"], stamp_names(tree)
+    assert stamp_names(tree) == ["source-gates"], stamp_names(tree)
 
 
 def test_a_build_step_names_files_for_a_build_edit(tree, capsys):
@@ -219,8 +219,8 @@ def test_a_build_step_is_stamped_after_a_docs_edit(tree, capsys):
 
 
 def _written(tmp_path, key=KEY_A, now=1000.0):
-    parts = gc.step_parts("pre-commit", "tests", snap())
-    return gc.write_parts(tmp_path, "pre-commit", "tests", key, parts, now)
+    parts = gc.step_parts("pre-commit", "source-gates", snap())
+    return gc.write_parts(tmp_path, "pre-commit", "source-gates", key, parts, now)
 
 
 def _rewrite(path, change):
@@ -231,17 +231,17 @@ def _rewrite(path, change):
 
 
 def test_a_missing_record_is_no_record(tmp_path):
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "absent"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "absent"
 
 
 def test_a_record_that_does_not_parse_is_no_record(tmp_path):
     _written(tmp_path).write_text("{broken", encoding="utf-8")
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "corrupt"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "corrupt"
 
 
 def test_a_record_that_is_not_an_object_is_no_record(tmp_path):
     _written(tmp_path).write_text("[1, 2]", encoding="utf-8")
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "a list"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "a list"
 
 
 def test_a_record_edited_after_writing_is_no_record(tmp_path):
@@ -249,68 +249,68 @@ def test_a_record_edited_after_writing_is_no_record(tmp_path):
     record = json.loads(path.read_text(encoding="utf-8"))
     record["parts"]["tags"] = "0" * 64
     path.write_text(json.dumps(record), encoding="utf-8")
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "checksum"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "checksum"
 
 
 def test_a_record_naming_another_key_is_no_record(tmp_path):
     path = _written(tmp_path)
     _rewrite(path, lambda r: r.update(key=KEY_B))
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "key"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "key"
 
 
 def test_a_record_naming_another_hook_is_no_record(tmp_path):
     path = _written(tmp_path)
     _rewrite(path, lambda r: r.update(hook="pre-push"))
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "hook"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "hook"
 
 
 def test_a_record_naming_another_step_is_no_record(tmp_path):
     path = _written(tmp_path)
     _rewrite(path, lambda r: r.update(step="clippy"))
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "step"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "step"
 
 
 def test_a_record_of_another_schema_is_no_record(tmp_path):
     path = _written(tmp_path)
     _rewrite(path, lambda r: r.update(schema=gc.SCHEMA + 1))
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "schema"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "schema"
 
 
 def test_an_expired_record_is_no_record(tmp_path):
     _written(tmp_path)
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0 + gc.MAX_AGE + 1) is None, "expired"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0 + gc.MAX_AGE + 1) is None, "expired"
 
 
 def test_a_record_from_the_future_is_no_record(tmp_path):
     _written(tmp_path, now=1000.0 + gc.FUTURE_SLACK + 1)
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "future"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "future"
 
 
 def test_a_record_without_a_numeric_time_is_no_record(tmp_path):
     path = _written(tmp_path)
     _rewrite(path, lambda r: r.update(written="yesterday"))
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "time"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "time"
 
 
 def test_a_record_whose_parts_are_not_an_object_is_no_record(tmp_path):
     path = _written(tmp_path)
     _rewrite(path, lambda r: r.update(parts=["tags"]))
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "parts"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "parts"
 
 
 def test_a_record_for_another_key_is_not_read_under_this_one(tmp_path):
     _written(tmp_path, key=KEY_B)
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is None, "other key"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is None, "other key"
 
 
 def test_the_line_without_a_record_says_so():
-    assert gc.refusal_line("tests", None) == (
-        "  No pass stamp for tests: its inputs changed while it ran (its inputs at the start were not recorded)."
+    assert gc.refusal_line("source-gates", None) == (
+        "  No pass stamp for source-gates: its inputs changed while it ran (its inputs at the start were not recorded)."
     ), "no record"
 
 
 def test_the_line_with_no_differing_part_says_the_start_was_not_recorded():
-    assert gc.refusal_line("tests", []) == gc.refusal_line("tests", None), "nothing to name"
+    assert gc.refusal_line("source-gates", []) == gc.refusal_line("source-gates", None), "nothing to name"
 
 
 def test_pass_without_a_record_prints_the_unrecorded_line(tree, capsys):
@@ -319,15 +319,15 @@ def test_pass_without_a_record_prints_the_unrecorded_line(tree, capsys):
 
     shutil.rmtree(parts_dir(tree))
     _git(tree, "tag", "v9.9.9")
-    out = run_pass(tree, capsys, "tests", keys["tests"])
+    out = run_pass(tree, capsys, "source-gates", keys["source-gates"])
     assert "while it ran (its inputs at the start were not recorded)." in out, out
 
 
 def test_pass_with_a_damaged_record_prints_the_unrecorded_line(tree, capsys):
     keys = run_keys(tree, capsys)
-    (parts_dir(tree) / f"pre-commit.tests.{keys['tests']}.json").write_text("{", encoding="utf-8")
+    (parts_dir(tree) / f"pre-commit.source-gates.{keys['source-gates']}.json").write_text("{", encoding="utf-8")
     _git(tree, "tag", "v9.9.9")
-    out = run_pass(tree, capsys, "tests", keys["tests"])
+    out = run_pass(tree, capsys, "source-gates", keys["source-gates"])
     assert "while it ran (its inputs at the start were not recorded)." in out, out
 
 
@@ -356,7 +356,7 @@ def test_an_environment_value_never_reaches_a_file_under_parts(tree, capsys, mon
     assert len(files) == len(keys), files
     for p in files:
         assert secret.encode() not in p.read_bytes(), p
-    record = gc.read_parts(tree / ".git" / gc.STAMP_DIR, "pre-commit", "tests", keys["tests"], time.time())
+    record = gc.read_parts(tree / ".git" / gc.STAMP_DIR, "pre-commit", "source-gates", keys["source-gates"], time.time())
     assert "CARGO_REGISTRY_TOKEN" in record["env"], "the name is kept, so the line can name it"
 
 
@@ -406,20 +406,20 @@ def test_pruning_counts_records_apart_from_stamps(tmp_path):
     now = time.time()
     for i in range(3):
         k = f"{i:064x}"
-        gc.write_stamp(tmp_path, "pre-commit", "tests", k, now, {})
+        gc.write_stamp(tmp_path, "pre-commit", "source-gates", k, now, {})
         path = _written(tmp_path, key=k)
         os.utime(path, (now - 10 + i, now - 10 + i))
     gc.prune(tmp_path, now, max_count=2)
     assert len(list(tmp_path.glob("*.json"))) == 2, "two stamps"
     kept = sorted(p.name for p in (tmp_path / gc.PARTS_DIR).glob("*.json"))
-    assert kept == [f"pre-commit.tests.{i:064x}.json" for i in (1, 2)], kept
+    assert kept == [f"pre-commit.source-gates.{i:064x}.json" for i in (1, 2)], kept
 
 
 def test_pruning_removes_stale_record_temporaries_and_leaves_other_files(tmp_path):
     _written(tmp_path)
     parts = tmp_path / gc.PARTS_DIR
-    stale = parts / f"pre-commit.tests.{KEY_A}.json.tmp-1-aa"
-    fresh = parts / f"pre-commit.tests.{KEY_B}.json.tmp-2-bb"
+    stale = parts / f"pre-commit.source-gates.{KEY_A}.json.tmp-1-aa"
+    fresh = parts / f"pre-commit.source-gates.{KEY_B}.json.tmp-2-bb"
     other = parts / "notes.txt"
     for p in (stale, fresh, other):
         p.write_text("x", encoding="utf-8")
@@ -431,32 +431,32 @@ def test_pruning_removes_stale_record_temporaries_and_leaves_other_files(tmp_pat
 
 def test_pruning_a_store_without_records_prunes_its_stamps_as_before(tmp_path):
     now = time.time()
-    path = gc.write_stamp(tmp_path, "pre-commit", "tests", KEY_A, now, {})
+    path = gc.write_stamp(tmp_path, "pre-commit", "source-gates", KEY_A, now, {})
     os.utime(path, (now - gc.MAX_AGE - 10, now - gc.MAX_AGE - 10))
     assert gc.prune(tmp_path, now) == [path], "the old stamp only"
 
 
 def test_a_stamp_is_found_beside_a_record(tmp_path):
-    gc.write_stamp(tmp_path, "pre-commit", "tests", KEY_A, 1000.0, {"head": "h"})
+    gc.write_stamp(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0, {"head": "h"})
     _written(tmp_path)
-    assert gc.valid_stamp(tmp_path, "pre-commit", "tests", KEY_A, 1001.0) is not None, "stamp unaffected"
+    assert gc.valid_stamp(tmp_path, "pre-commit", "source-gates", KEY_A, 1001.0) is not None, "stamp unaffected"
 
 
 def test_list_shows_stamps_and_not_records(tree, capsys):
     keys = run_keys(tree, capsys)
-    run_pass(tree, capsys, "tests", keys["tests"])
+    run_pass(tree, capsys, "source-gates", keys["source-gates"])
     assert gc.main(["list"]) == 0, "list"
     lines = capsys.readouterr().out.splitlines()
-    assert [line.split()[1] for line in lines] == ["tests"], lines
+    assert [line.split()[1] for line in lines] == ["source-gates"], lines
 
 
 def test_an_older_store_with_stamps_only_still_answers(tree, capsys):
     keys = run_keys(tree, capsys)
-    run_pass(tree, capsys, "tests", keys["tests"])
+    run_pass(tree, capsys, "source-gates", keys["source-gates"])
     import shutil
 
     shutil.rmtree(parts_dir(tree))
-    assert gc.main(["hit", "pre-commit", "tests", keys["tests"], "--quiet"]) == 0, "the stamp still counts"
+    assert gc.main(["hit", "pre-commit", "source-gates", keys["source-gates"], "--quiet"]) == 0, "the stamp still counts"
 
 
 def test_clear_removes_the_records_too(tree, capsys):
@@ -470,7 +470,7 @@ def test_writing_one_record_twice_leaves_one_valid_record(tmp_path):
     _written(tmp_path)
     files = list((tmp_path / gc.PARTS_DIR).iterdir())
     assert len(files) == 1, files
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) is not None, "valid"
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) is not None, "valid"
 
 
 def test_equal_inputs_give_equal_records():
@@ -478,13 +478,13 @@ def test_equal_inputs_give_equal_records():
 
 
 def test_a_non_ascii_value_is_recorded_and_read_back(tmp_path):
-    parts = gc.step_parts("pre-commit", "tests", snap(env={"RUSTFLAGS": "--cfg=été"}))
-    gc.write_parts(tmp_path, "pre-commit", "tests", KEY_A, parts, 1000.0)
-    assert gc.read_parts(tmp_path, "pre-commit", "tests", KEY_A, 1000.0) == gc.parts_record(parts), "read back"
+    parts = gc.step_parts("pre-commit", "source-gates", snap(env={"RUSTFLAGS": "--cfg=été"}))
+    gc.write_parts(tmp_path, "pre-commit", "source-gates", KEY_A, parts, 1000.0)
+    assert gc.read_parts(tmp_path, "pre-commit", "source-gates", KEY_A, 1000.0) == gc.parts_record(parts), "read back"
 
 
 def test_a_name_with_dots_and_underscores_is_kept_in_the_line():
-    line = gc.refusal_line("tests", ["env.CARGO_HOME", "tools.rustc"])
+    line = gc.refusal_line("source-gates", ["env.CARGO_HOME", "tools.rustc"])
     assert line.endswith("(changed: env.CARGO_HOME, tools.rustc)."), line
 
 
@@ -497,14 +497,14 @@ def test_keys_records_parts_when_the_cache_is_switched_off(tree, capsys, monkeyp
 
 def test_the_recorded_key_is_the_printed_key(tree, capsys):
     keys = run_keys(tree, capsys)
-    record = json.loads((parts_dir(tree) / f"pre-commit.tests.{keys['tests']}.json").read_text(encoding="utf-8"))
-    assert record["key"] == keys["tests"], record["key"]
+    record = json.loads((parts_dir(tree) / f"pre-commit.source-gates.{keys['source-gates']}.json").read_text(encoding="utf-8"))
+    assert record["key"] == keys["source-gates"], record["key"]
 
 
 def test_a_hyphenated_step_round_trips(tmp_path):
-    parts = gc.step_parts("pre-commit", "script-tests", snap())
-    gc.write_parts(tmp_path, "pre-commit", "script-tests", KEY_A, parts, 1000.0)
-    assert gc.read_parts(tmp_path, "pre-commit", "script-tests", KEY_A, 1000.0) is not None, "round trip"
+    parts = gc.step_parts("pre-commit", "message-check", snap())
+    gc.write_parts(tmp_path, "pre-commit", "message-check", KEY_A, parts, 1000.0)
+    assert gc.read_parts(tmp_path, "pre-commit", "message-check", KEY_A, 1000.0) is not None, "round trip"
 
 
 def test_a_record_is_digests_only(tmp_path):

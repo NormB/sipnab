@@ -33,7 +33,6 @@ SCRIPT = REPO / "scripts/check-feature-matrix.py"
 ZERO = "0" * 40
 
 fm = load("check-feature-matrix")
-gc = load("gate-cache")
 
 TABLE = {
     "native": [],
@@ -522,14 +521,3 @@ def test_success_lint_row_accepts_an_unmarked_row(tmp_path):
     r = subprocess.run([sys.executable, str(SCRIPT), "--lint-row", "tls"], cwd=root, capture_output=True,
                        text=True, env=env, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
-
-
-def test_success_gate_cache_has_a_step_for_every_lintable_row(tmp_path):
-    root = repo_with(tmp_path, "native hook\ntls\nopus needs=cmake\nwasm\n")
-    assert set(gc.matrix_rows(root)) == {"lint-native", "lint-tls"}, gc.matrix_rows(root)
-
-
-def test_edge_the_hook_reads_rows_for_the_push():
-    text = (REPO / ".githooks/pre-push").read_text(encoding="utf-8")
-    assert 'printf \'%s\\n\' "$PUSH_REFS" | python3 "$FEATURE_MATRIX" --push-rows' in text, \
-        "the hook passes its pushed refs to --push-rows"

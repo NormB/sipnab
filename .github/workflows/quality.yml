@@ -6,7 +6,8 @@ on:
   pull_request:
     branches: [main]
   # For the branch-coverage job alone: every other job below declares
-  # `if: github.event_name != 'schedule'`. Wednesdays 04:23 UTC, offset from
+  # `if: github.event_name != 'schedule'`, or, for the line-coverage job,
+  # runs on a push or by hand only. Wednesdays 04:23 UTC, offset from
   # fuzz.yml (Mon 05:17), codeql.yml (Tue 02:34) and sanitizers.yml (Tue 06:11).
   schedule:
     - cron: '23 4 * * 3'
@@ -145,7 +146,17 @@ jobs:
   # is skipped cleanly when the secret is absent, so the job stays green.
   # ---------------------------------------------------------------------------
   coverage:
-    if: github.event_name != 'schedule'
+    # On every push to main and by hand, not on a pull request (since
+    # 2026-12-02). It runs the whole suite again after ci.yml's Test shards,
+    # instrumented, and took 39 to 42 minutes in the seven runs to 2026-12-02
+    # (47003023534 back to 46946514128). Folding the instrumentation into
+    # ci.yml's Test shards would put COVERAGE_TEST_SKIPS (below) on the suite
+    # the release gate and the published count read, or run those tests
+    # twice. So the 93% floor holds main: a change that lowers coverage turns
+    # main's Coverage red, which the tag gate refuses, and is fixed before a
+    # release. The landing tooling lists Coverage as skipped by design on a
+    # pull request.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     # Bounds a wedged job: an unbounded one holds its concurrency group
     # indefinitely. The timeout clears the slowest successful run by half
     # again, so only a wedged job reaches it
@@ -479,6 +490,17 @@ jobs:
         with:
           sarif_file: clippy.sarif
           category: clippy
+
+      - name: Clippy on x86_64 (blocking)
+        # Code under `#[cfg(target_arch = "x86_64")]` is compiled only on an
+        # x86_64 host. ci.yml's Check and Features jobs run on aarch64, and
+        # the SARIF step above reports without failing, so this is the one
+        # blocking lint of the x86_64 arm on a pull request. Until 2026-12-02
+        # the pre-push hook ran it (clippy --target x86_64 on the aarch64
+        # host, after nine x86_64-only test calls failed CI on #386); the hook
+        # left its tree gates to CI that day and the gate moved here. After
+        # the upload, so a finding still reaches Code Scanning.
+        run: cargo clippy --workspace --all-features --all-targets -- -D warnings
 
       # The workspace's own executables are rebuilt by any change to the
       # sources, so they are removed before the save; see the script.

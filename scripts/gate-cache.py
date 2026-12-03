@@ -7,7 +7,6 @@
     gate-cache.py hit HOOK STEP KEY [--line hook|step] [--quiet]
     gate-cache.py pass HOOK STEP KEY [STEP KEY ...] [--hook-file PATH]
     gate-cache.py classify [PATH ...]                  each path's class, then the change's
-    gate-cache.py script-tests [PATH ...]              exit 0 when the change runs the script tests
     gate-cache.py script-test-durations REPORT...      rewrite the shard durations from JUnit reports
     gate-cache.py list                                 the stamps of this worktree
     gate-cache.py clear                                remove them
@@ -25,26 +24,27 @@ THE KEY is a SHA-256 over every input the step reads:
 * the files: every tracked and untracked (not ignored) path with its content
   id, as git would store it (so an edit reverted before the run reads as no
   edit), and the ignored files outside build directories by content;
-* for a step that reads every file (the suite, the prose linters, the whole
-  hook): also the index tree (`git write-tree`), HEAD, and the tags, because
+* for a step that reads every file (the source gates, the whole hook): also
+  the index tree (`git write-tree`), HEAD, and the tags, because
   tests/release_delivery_test.rs and others read git history;
-* for a build-only step (clippy, rustdoc, cargo check): only the paths
+* for a build-only step (clippy, the bpf-types tests): only the paths
   `path_class` calls BUILD. A change of documentation alone leaves that key
   as it was, so those steps keep their stamp;
 * a hash of the hook file and of every file under its scripts/ and .config/
   directories, so a changed hook or a changed script it calls is a new key;
 * Cargo.lock, `rustc -Vv`, the cargo-nextest version, the Python and pytest
-  versions, the vale and codespell versions;
+  versions, the codespell version;
 * the environment variables that can change a verdict (`cache_env`);
 * the step's command, as STEPS spells it (its feature set included). The
   test suite holds each spelling to the hook's text.
 
-THE TEST SUITE READS EVERY TRACKED FILE. tests/repo_hygiene_test.rs scans every
-path `git ls-files` lists for conflict markers, tests/private_identity_test.rs
-scans every tracked text file, and tests/source_file_headers_test.rs reads the
-header of every tracked file. So no change to a tracked path, documentation
-included, can skip the suite: its key covers every file. A docs-only change
-skips the build-only steps, never the suite.
+THE SOURCE GATES READ EVERY TRACKED FILE. tests/repo_hygiene_test.rs scans
+every path `git ls-files` lists for conflict markers,
+tests/private_identity_test.rs scans every tracked text file, and
+tests/source_file_headers_test.rs reads the header of every tracked file. So
+no change to a tracked path, documentation included, can skip them: their key
+covers every file. A docs-only change skips the build-only steps, never the
+source gates.
 
 THE STAMP DIRECTORY is the COMMON git dir (`git rev-parse --git-common-dir`),
 shared by every worktree of the clone. It was each worktree's own git dir at
@@ -92,7 +92,6 @@ import argparse
 import dataclasses
 import hashlib
 import importlib.metadata
-import importlib.util
 import json
 import math
 import os
@@ -125,30 +124,19 @@ ALL = "all"
 
 # The steps each hook caches: (what the step reads, its command as the hook
 # spells it). BUILD steps read the BUILD paths; ALL steps read every path.
+# Only pre-commit caches steps. pre-push cached its tree gates (clippy,
+# rustdoc, the feature rows, the prose linters, ...) until 2026-12-02, when
+# they were left to CI, which runs each on the exact tree; what pre-push kept
+# judges the pushed commits, the tags or state a key cannot hold.
 STEPS: dict[str, dict[str, tuple[str, str]]] = {
     "pre-commit": {
         "hook": (ALL, 'echo -e "${GREEN}All pre-commit checks passed.${NC}"'),
         "clippy": (BUILD, "cargo clippy --workspace --all-features --all-targets --color never -- -D warnings"),
-        "tests": (ALL, "-- --features full --color never"),
+        "source-gates": (ALL, "python3 scripts/pin-gates.py --source-gates --allow-untracked"),
         "bpf-types": (BUILD, "cargo test -p sipnab-bpf-types --no-fail-fast --color never"),
         # ALL: the tests run scripts/check-message-identity.sh and read
         # scripts/check-dco.py, neither a build input.
         "message-check": (ALL, "cargo test -p sipnab-message-check --no-fail-fast --color never"),
-        "script-tests": (ALL, "python3 -m pytest tests/ -q"),
-    },
-    "pre-push": {
-        "clippy": (BUILD, "cargo clippy --workspace --all-features --all-targets -- -D warnings; then"),
-        "doc": (BUILD, 'RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --workspace; then'),
-        "fuzz-clippy": (BUILD, "( cd fuzz && cargo clippy --all-targets -- -D warnings ); then"),
-        "bpf-clippy": (BUILD, "( cd bpf && cargo clippy -- -D warnings ); then"),
-        "check-tls": (BUILD, 'cargo check --no-default-features --features "$combo" --tests; then'),
-        "check-api": (BUILD, 'cargo check --no-default-features --features "$combo" --tests; then'),
-        "clippy-no-default": (BUILD, "cargo clippy --no-default-features --lib -- -D warnings; then"),
-        "wasm": (BUILD, 'cargo check --target "$WASM_TARGET" --no-default-features --features wasm --lib; then'),
-        "cross-arch": (BUILD, 'cargo clippy --target "$CROSS_TARGET" --features full --tests -- -D warnings; then'),
-        "non-linux": (BUILD, 'NONLINUX_OUTPUT=$(sh "$NONLINUX_GATE" 2>&1)'),
-        "vale": (ALL, "prose_vale_run && prose_rc=0 || prose_rc=$?"),
-        "codespell": (ALL, "prose_codespell_run && prose_rc=0 || prose_rc=$?"),
     },
 }
 
@@ -158,8 +146,8 @@ STEPS: dict[str, dict[str, tuple[str, str]]] = {
 # it sits under a documentation root, is not Rust, not a manifest or toolchain
 # file, and no Rust file includes it (`include_str!`, `include_bytes!`,
 # `include!`). Everything else is BUILD, including every path this rule does
-# not know: when unsure, it is code. DOCS does NOT mean the suite may skip it:
-# the suite reads every tracked file (see the module docstring).
+# not know: when unsure, it is code. DOCS does NOT mean the source gates may
+# skip it: they read every tracked file (see the module docstring).
 
 DOCS_ROOTS = ("docs/", "website/", "man/")
 _BUILD_NAMES = re.compile(r"(^|/)(Cargo\.[^/]*|build\.rs|rust-toolchain(\.toml)?|\.rustfmt-toolchain)$")
@@ -182,43 +170,6 @@ def path_class(path: str, compiled: frozenset[str] | None) -> str:
     return BUILD
 
 
-# ── What the script tests read ────────────────────────────────────────────
-#
-# One rule for the hook's Script tests step and the pre-check
-# (SIPNAB_GATE_PRECHECK=1): they run when the staged change reaches a path
-# scripts/tests reads. What those tests read was measured, not assumed: on
-# 2026-11-23 inotify watched every directory of a worktree while the whole
-# suite ran (4638 tests), and recorded each path any process opened. It opened
-# every tracked file but one symlink, whose target it opened. Rust sources are
-# read for what they say: test_rfc_links scans every source file,
-# test_feature_rows_for every src/**/*.rs for its cfg gates,
-# test_check_line_drift the cited lines, test_pin_gates the files the test
-# binaries include. So no path is outside what they read, and the set below is
-# empty: every change runs them. A prefix goes here only after a new measurement
-# shows the whole suite opens nothing under it.
-SCRIPT_TESTS_UNREAD: tuple[str, ...] = ()
-
-
-def script_tests_needed(paths, unread: tuple[str, ...] | None = None) -> bool:
-    """True when a change to `paths` can change what the script tests report.
-
-    `unread` holds directory prefixes, each ending in "/", that the script
-    tests never read (default: SCRIPT_TESTS_UNREAD). An empty change is True:
-    nothing staged (an amend, a run by hand) is not proof that nothing they
-    read changed.
-    """
-    unread = SCRIPT_TESTS_UNREAD if unread is None else tuple(unread)
-    for prefix in unread:
-        if not prefix:
-            raise ValueError("an unread prefix is empty")
-        if not prefix.endswith("/") or prefix.startswith("/"):
-            raise ValueError(f"unread prefix {prefix!r} must be a relative directory ending in /")
-    paths = list(paths)
-    if not paths:
-        return True
-    return any(not p.startswith(unread) for p in paths)
-
-
 # ── The script tests in shards ────────────────────────────────────────────
 #
 # Measured 2026-11-23: the whole scripts/tests run took 370 to 539 s alone,
@@ -226,19 +177,18 @@ def script_tests_needed(paths, unread: tuple[str, ...] | None = None) -> bool:
 # job (600 s) cannot hold it, so `pin-gates.py --script-tests --shard I/N`
 # runs one shard of it a job. The split is by test file, deterministic, and
 # balanced on SCRIPT_TEST_DURATIONS (pytest's own JUnit timing, summed per
-# file; `gate-cache.py script-test-durations REPORT...` rewrites it). Each
-# shard that passes writes a record under SHARDS_DIR keyed on the hook's
-# script-tests key; the hook's script-tests stamp is written when every shard
-# of one plan has a record on that key, and the pre-check and the hook then
-# skip the step through gate_hit. A shard from another tree has another key,
-# so it never counts. The command, its directory and its target are the
-# hook's: STEPS spells the command, the test suite holds SCRIPTS_CWD and it
-# to the hook's text, and the target's files are listed here.
+# file; `gate-cache.py script-test-durations REPORT...` rewrites it).
+#
+# The pre-commit hook ran the whole set on every commit, and each shard that
+# passed wrote a record toward the hook's stamp. The hook left them to CI on
+# 2026-12-02 (CI's Check job runs `python3 -m pytest scripts/tests -q` on the
+# exact tree), so a shard is now a run by hand and writes no stamp.
 SCRIPTS_CWD = "scripts"
 SCRIPT_TESTS_TARGET = "tests/"
+# CI's command, run from SCRIPTS_CWD.
+SCRIPT_TESTS_COMMAND = "python3 -m pytest tests/ -q"
 SCRIPT_TEST_DURATIONS = ".config/script-test-durations.txt"
-SHARDS_DIR = "shards"
-# Under the quick slot's 600 s cap, with room to end the session and record.
+# Under the quick slot's 600 s cap, with room to end the session.
 SHARD_BUDGET = 570
 # pytest's defaults: python_files, and the directories norecursedirs skips.
 _TEST_FILE = re.compile(r"^(test_.*|.*_test)\.py$")
@@ -247,8 +197,8 @@ _SHARD_SPEC = re.compile(r"^([1-9][0-9]*)/([1-9][0-9]*)$")
 
 
 def script_tests_command() -> list[str]:
-    """The hook's script-test command, split; run in SCRIPTS_CWD."""
-    argv = shlex.split(STEPS["pre-commit"]["script-tests"][1])
+    """The script-test command, split; run in SCRIPTS_CWD."""
+    argv = shlex.split(SCRIPT_TESTS_COMMAND)
     if argv.count(SCRIPT_TESTS_TARGET) != 1:
         raise ValueError(f"the script-test command names {SCRIPT_TESTS_TARGET!r} {argv.count(SCRIPT_TESTS_TARGET)} times")
     return argv
@@ -379,32 +329,6 @@ def shard_argv(files: list[str]) -> list[str]:
     return argv[:i] + list(files) + argv[i + 1:]
 
 
-def shard_step(index: int, count: int) -> str:
-    return f"script-tests-{index}-of-{count}"
-
-
-def write_shard_record(directory, key: str, index: int, count: int, files: list[str], now: float):
-    """A shard's pass record, beside the stamps, written as a stamp is."""
-    summary = {"shard": index, "of": count, "files": list(files)}
-    return write_stamp(pathlib.Path(directory, SHARDS_DIR), "pre-commit", shard_step(index, count), key, now, summary)
-
-
-def missing_shards(directory, key: str, plan: list[list[str]], now: float) -> list[int]:
-    """The shards of `plan` (numbered from 1) with no whole, current record on
-    `key` that names the files the plan gives them."""
-    count = len(plan)
-    missing = []
-    for index, files in enumerate(plan, 1):
-        record = valid_stamp(pathlib.Path(directory, SHARDS_DIR), "pre-commit", shard_step(index, count), key, now)
-        if record is None or record.get("summary", {}).get("files") != files:
-            missing.append(index)
-    return missing
-
-
-def script_tests_key(snap) -> str:
-    return key_of(step_parts("pre-commit", "script-tests", snap))
-
-
 def _end_session(proc) -> None:
     """End the session `proc` leads: SIGTERM to the whole group, up to 10 s
     for the leader, then SIGKILL to what is left. Both are sent while the
@@ -428,34 +352,52 @@ def _end_session(proc) -> None:
 
 def run_in_session(argv, cwd, env, budget: float) -> int:
     """Run `argv` in a session of its own; end the whole session at `budget`
-    seconds (status 124) or when this process receives SIGTERM, SIGINT or SIGHUP."""
+    seconds (status 124) or when this process receives SIGTERM, SIGINT or SIGHUP
+    (SystemExit(128 + the signal), raised after the handlers are restored).
+
+    The handler does not wait. The main thread is inside `proc.wait(timeout=)`,
+    and on Python 3.12 each of its polls holds Popen's non-reentrant
+    `_waitpid_lock`: a handler that waited (`_end_session` ends in an untimed
+    `proc.wait()`) took the same lock and deadlocked the run. So the handler
+    only kills the child's process group, while the child is unreaped (its
+    zombie keeps the group id its own), and records the signal; the main
+    thread's wait then returns and reaps it.
+    """
     proc = subprocess.Popen(argv, cwd=cwd, env=env, start_new_session=True)
+    received = []
 
     def end(signum, _frame):
-        _end_session(proc)
-        raise SystemExit(128 + signum)
+        received.append(signum)
+        if proc.returncode is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
 
     caught = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
     old = {sig: signal.signal(sig, end) for sig in caught}
     try:
         try:
-            return proc.wait(timeout=budget)
+            rc = proc.wait(timeout=budget)
         except subprocess.TimeoutExpired:
             _end_session(proc)
-            return 124
+            rc = 124
     finally:
         for sig, handler in old.items():
             signal.signal(sig, handler)
+    if received:
+        raise SystemExit(128 + received[0])
+    return rc
 
 
-def script_test_shard(root, env, hook_file, index: int, count: int, *, budget: float = SHARD_BUDGET,
+def script_test_shard(root, env, index: int, count: int, *, budget: float = SHARD_BUDGET,
                       run=run_in_session, log=print) -> int:
     """Run shard `index` of `count` of the script tests on the tree at `root`.
 
-    0 when it passed (or the hook's stamp already covers the tree), the run's
-    status when it failed, 1 when the tree changed while it ran, 2 when the
-    tree has no plan. On a pass it writes the shard's record; when every shard
-    of the plan has one on this key, the hook's script-tests stamp.
+    0 when it passed, the run's status when it failed (124 past `budget`),
+    2 when the tree has no plan. Each run writes pytest's JUnit report to
+    <git dir>/sipnab-script-tests-shard-I-of-N.xml, which
+    `script-test-durations` reads.
     """
     root = pathlib.Path(root)
     name = f"script tests shard {index}/{count}"
@@ -469,36 +411,16 @@ def script_test_shard(root, env, hook_file, index: int, count: int, *, budget: f
         log(f"{name}: {e}")
         return 2
     mine = plan[index - 1]
-    snap = snapshot(root, env, str(hook_file))
-    key = script_tests_key(snap)
-    directory = stamp_dir(root, env)
-    if not _no_cache(env) and valid_stamp(directory, "pre-commit", "script-tests", key, time.time()):
-        log(f"{name}: the hook's script-tests stamp {key[:12]} already covers this tree; nothing to run")
-        return 0
     git_dir = pathlib.Path(_git(root, ["rev-parse", "--absolute-git-dir"], env, text=True).strip())
     report = git_dir / f"sipnab-script-tests-shard-{index}-of-{count}.xml"
     argv = shard_argv(mine) + ["--junitxml", str(report), "-o", "junit_family=xunit1"]
-    log(f"{name}: {len(mine)} of {len(files)} test files, key {key[:12]}")
+    log(f"{name}: {len(mine)} of {len(files)} test files")
     rc = run(argv, root / SCRIPTS_CWD, env, budget)
     if rc != 0:
         why = f"over its {budget:.0f} s budget" if rc == 124 else f"status {rc}"
-        log(f"{name}: FAILED ({why}); no pass record")
+        log(f"{name}: FAILED ({why})")
         return rc
-    if script_tests_key(snapshot(root, env, str(hook_file))) != key:
-        log(f"{name}: passed, but its inputs changed while it ran; no pass record")
-        return 1
-    now = time.time()
-    write_shard_record(directory, key, index, count, mine, now)
-    missing = missing_shards(directory, key, plan, now)
-    if missing:
-        log(f"{name}: passed; {count - len(missing)} of {count} shards passed on this tree, "
-            f"still to pass: {', '.join(map(str, missing))}")
-        prune(directory, now)
-        return 0
-    write_stamp(directory, "pre-commit", "script-tests", key, now,
-                {"head": snap.head, "index_tree": snap.index_tree, "shards": count})
-    prune(directory, now)
-    log(f"{name}: passed; all {count} shards passed on this tree: the hook's script-tests stamp {key[:12]} is written")
+    log(f"{name}: passed")
     return 0
 
 
@@ -612,8 +534,6 @@ class Snapshot:
     env: dict[str, str]
     hook_scripts: str
     compiled: frozenset[str] | None
-    # The feature-matrix rows marked `hook`: step -> command (`matrix_rows`).
-    rows: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 # Variables that can change a verdict: the toolchain's, cargo's, nextest's,
@@ -825,9 +745,8 @@ def tool_versions(root, env) -> dict[str, str]:
         tools["pytest"] = importlib.metadata.version("pytest")
     except importlib.metadata.PackageNotFoundError:
         tools["pytest"] = "absent"
-    for name, var in (("vale", "VALE_BIN"), ("codespell", "CODESPELL_BIN")):
-        binary = _resolve(env.get(var), name, env)
-        tools[name] = f"{binary}: {_run_version([binary, '--version'], root, env)}" if binary else "absent"
+    binary = _resolve(env.get("CODESPELL_BIN"), "codespell", env)
+    tools["codespell"] = f"{binary}: {_run_version([binary, '--version'], root, env)}" if binary else "absent"
     return tools
 
 
@@ -886,74 +805,19 @@ def snapshot(root, env, hook_file: str) -> Snapshot:
         env=cache_env(env),
         hook_scripts=hook_scripts_hash(hook_file),
         compiled=compiled_references(sources, manifests),
-        rows=matrix_rows(root),
     )
 
 
-# ── The feature-matrix rows the pre-push hook lints ───────────────────────
-#
-# .github/feature-combos.txt marks them `hook`, and scripts/check-feature-matrix.py
-# holds the one parser, the step name and the command. Each row is a BUILD
-# step of pre-push beside the fixed ones in STEPS.
-
-_MATRIX = None
-
-
-def _matrix():
-    """scripts/check-feature-matrix.py, the file beside this one, as a module."""
-    global _MATRIX
-    if _MATRIX is None:
-        path = pathlib.Path(__file__).resolve().with_name("check-feature-matrix.py")
-        spec = importlib.util.spec_from_file_location("check_feature_matrix_for_gate_cache", path)
-        mod = importlib.util.module_from_spec(spec)
-        # dataclasses looks the module up by name while the class is built.
-        sys.modules[spec.name] = mod
-        try:
-            spec.loader.exec_module(mod)
-        except OSError:
-            del sys.modules[spec.name]
-            raise
-        _MATRIX = mod
-    return _MATRIX
-
-
-def matrix_rows(root) -> dict[str, str]:
-    """step -> command for each row of the tree at `root` the hook can lint.
-
-    Since PREPUSH-LINTS-3-OF-22-FEATURE-ROWS a push lints the rows `rows_for`
-    picks, any of the rows `lintable` gives, so each one has a step.
-    Empty when the file or the script is missing or the file does not parse:
-    the hook then runs no row, or blocks on the file, and neither needs a key.
-    """
-    try:
-        text = pathlib.Path(root, ".github/feature-combos.txt").read_text(encoding="utf-8")
-        matrix = _matrix()
-        return {matrix.hook_step(c.features): " ".join(matrix.lint_command(c.features))
-                for c in matrix.lintable(matrix.parse_combos(text))}
-    except (OSError, ValueError):
-        return {}
-
-
-def steps_of(hook: str, snap: Snapshot) -> dict[str, tuple[str, str]]:
-    """Every step `hook` caches for this tree: the fixed ones, then the rows."""
-    steps = dict(STEPS[hook])
-    if hook == "pre-push":
-        steps.update({step: (BUILD, command) for step, command in snap.rows.items()})
-    return steps
+def steps_of(hook: str, _snap: Snapshot) -> dict[str, tuple[str, str]]:
+    """Every step `hook` caches for this tree: the fixed ones in STEPS. (The
+    feature-matrix rows pre-push linted were steps too, read from the tree,
+    until the hook left them to CI on 2026-12-02.)"""
+    return dict(STEPS[hook])
 
 
 def is_step_name(hook: str, step: str) -> bool:
     """Whether `step` can be a step of `hook`, without reading the tree."""
-    if hook not in STEPS:
-        return False
-    if step in STEPS[hook]:
-        return True
-    if hook != "pre-push":
-        return False
-    try:
-        return step.startswith(_matrix().HOOK_STEP_PREFIX)
-    except OSError:
-        return False
+    return hook in STEPS and step in STEPS[hook]
 
 
 def _digest(entries: dict[str, str]) -> str:
@@ -1143,12 +1007,10 @@ def read_parts(directory, hook: str, step: str, key: str, now: float) -> dict | 
 def prune(directory, now: float, max_age: float = MAX_AGE, max_count: int = MAX_COUNT) -> list[pathlib.Path]:
     """Remove stamps older than `max_age`, all but the newest `max_count`, and
     temporary files older than TMP_MAX_AGE; the same, counted apart, for the
-    parts records in PARTS_DIR and the shard records in SHARDS_DIR. Other
-    files are left alone."""
+    parts records in PARTS_DIR. Other files are left alone."""
     directory = pathlib.Path(directory)
     removed = _prune_files(directory, now, max_age, max_count)
-    for sub in (PARTS_DIR, SHARDS_DIR):
-        removed += _prune_files(directory / sub, now, max_age, max_count)
+    removed += _prune_files(directory / PARTS_DIR, now, max_age, max_count)
     return removed
 
 
@@ -1240,7 +1102,7 @@ def cmd_keys(args) -> int:
         verdict = change_class(staged, snap.compiled)
         what = {
             "none": "nothing staged",
-            DOCS: "no build input (clippy and the bpf-types tests can reuse a stamp; the suite reads every file)",
+            DOCS: "no build input (clippy and the bpf-types tests can reuse a stamp; the source gates read every file)",
             BUILD: "build inputs",
         }[verdict]
         print(f"info   Staged change: {what}")
@@ -1249,8 +1111,6 @@ def cmd_keys(args) -> int:
 
 def cmd_hit(args) -> int:
     env = _env()
-    # A row step is taken by its name here: the key it comes with was computed
-    # from the tree's rows, and only `pass`, which reads them, writes a stamp.
     if _no_cache(env) or not is_step_name(args.hook, args.step):
         return 1
     record = valid_stamp(_stamp_dir(env), args.hook, args.step, args.key, time.time())
@@ -1313,22 +1173,6 @@ def cmd_classify(args) -> int:
     return 0
 
 
-def cmd_script_tests(args) -> int:
-    """Exit 0 when the script tests must run for the change, 1 when they need
-    not; the hook reads any other status (2: an error) as "run them"."""
-    if args.paths:
-        paths, what = args.paths, f"{len(args.paths)} named path(s)"
-    else:
-        env = _env()
-        paths = _split0(_git(_root(env), ["diff", "--cached", "--name-only", "--no-renames", "-z"], env))
-        what = f"{len(paths)} staged path(s)" if paths else "nothing staged"
-    if script_tests_needed(paths):
-        print(f"run: {what}; the script tests read every path but {list(SCRIPT_TESTS_UNREAD)}")
-        return 0
-    print(f"not needed: {what}, all under {list(SCRIPT_TESTS_UNREAD)}, which the script tests never read")
-    return 1
-
-
 def cmd_script_test_durations(args) -> int:
     """Rewrite SCRIPT_TEST_DURATIONS from pytest JUnit reports (xunit1), one
     per shard of a run: `pin-gates.py --script-tests --shard I/N` writes them
@@ -1382,8 +1226,6 @@ def main(argv=None) -> int:
     s.add_argument("--hook-file")
     c = sub.add_parser("classify")
     c.add_argument("paths", nargs="*")
-    t = sub.add_parser("script-tests")
-    t.add_argument("paths", nargs="*")
     d = sub.add_parser("script-test-durations")
     d.add_argument("reports", nargs="+", metavar="REPORT")
     sub.add_parser("list")
@@ -1394,7 +1236,6 @@ def main(argv=None) -> int:
         "hit": cmd_hit,
         "pass": cmd_pass,
         "classify": cmd_classify,
-        "script-tests": cmd_script_tests,
         "script-test-durations": cmd_script_test_durations,
         "list": cmd_list,
         "clear": cmd_clear,

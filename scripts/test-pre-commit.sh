@@ -11,12 +11,10 @@
 # assertion — producing a false FAIL that self-heals on retry.
 #
 # SCENARIOS:
-#   1. The hook runs the full suite exactly ONCE (count is derived from the
-#      step-2 output, not a fresh run).
-#   2. A complete captured run is counted by the published rule
-#      (scripts/published-test-count.py), and a literal count in the
-#      homepage template, or a template that stopped loading the generated
-#      count, is rejected.
+#   1. The hook runs the source gates exactly ONCE, and no doctest: the suite
+#      runs in CI since 2026-12-02.
+#   2. A literal count in the homepage template, or a template that stopped
+#      loading the generated count, is rejected.
 #   3. A non-zero test exit is rejected at step 2 (fails "retry"), so a
 #      truncated run can never reach the count comparison.
 #   4. Gate 8 advises and never blocks.
@@ -142,22 +140,28 @@ else
 fi
 rm -rf "$D"
 
-# ── Scenario 1: exactly one full-suite invocation, measured by running it ──
+# ── Scenario 1: exactly one source-gate invocation, measured by running it ─
 D=$(sandbox 264 1600 974)
 run_hook "$D"
-# The FULL suite: `cargo test -p sipnab-bpf-types` is a separate, deliberate
-# run of another package and is not the regression this counts.
+# `cargo test -p sipnab-bpf-types` is a separate, deliberate run of another
+# package and is not what this counts.
 RUNS=$(grep -c '^nextest run --profile suite --features full' "$D/cargo-invocations" || true)
 if [ "$RUNS" -eq 1 ]; then
-	ok "hook ran the suite exactly once (counted $RUNS actual invocations)"
+	ok "hook ran the source gates exactly once (counted $RUNS actual invocations)"
 else
-	bad "hook must run the suite exactly once, it ran it $RUNS times (a second run is the flaky-count regression)"
+	bad "hook must run the source gates exactly once, it ran them $RUNS times: $(cat "$D/cargo-invocations")"
 fi
-DOCS=$(grep -c '^test --features full.* --doc$' "$D/cargo-invocations" || true)
-if [ "$DOCS" -eq 1 ]; then
-	ok "hook ran the doctests exactly once, beside the nextest run"
+if grep -q '^nextest run --profile suite .*--test sandbox_gate_test' "$D/cargo-invocations" \
+	&& ! grep -q -- '--test sandbox_suite_test' "$D/cargo-invocations"; then
+	ok "hook ran the source gate and left the binary that runs sipnab to CI"
 else
-	bad "hook must run the doctests once (nextest does not run them), it ran them $DOCS times: $(cat "$D/cargo-invocations")"
+	bad "hook did not run exactly the source gates: $(cat "$D/cargo-invocations")"
+fi
+DOCS=$(grep -c -- '--doc' "$D/cargo-invocations" || true)
+if [ "$DOCS" -eq 0 ]; then
+	ok "hook runs no doctest: CI's suite runs them"
+else
+	bad "hook ran the doctests $DOCS times: $(cat "$D/cargo-invocations")"
 fi
 
 # ── Scenario 1b: the suite runs under nextest, with a deadline per test ────
@@ -228,14 +232,14 @@ fi
 rm -rf "$E"
 
 # ── Scenario 2: the hook's count gate, exercised end to end ────────────────
-# 264 + 1600 + 974 = 2838. The gate runs scripts/published-test-count.py, the
-# rule pages.yml publishes with, on the step-2 output; a wrong column or a
-# second rule would not print 2838.
+# The hook runs no suite since 2026-12-02, so the gate checks the mechanism
+# only: the template loads the generated count and states no literal one.
+# CI's test-results job applies scripts/published-test-count.py to CI's run.
 run_hook "$D"
-if printf '%s' "$HOOK_OUT" | grep -q 'Homepage test count generated.*OK (2838)'; then
-	ok "hook counted the step-2 run with the published rule (2838)"
+if printf '%s' "$HOOK_OUT" | grep -q 'Homepage test count generated\.\.\. .*OK'; then
+	ok "hook passes a template that loads the generated count"
 else
-	bad "hook did not compute 2838 from 264+1600+974; output was: $HOOK_OUT"
+	bad "hook did not pass a template that loads the generated count; output was: $HOOK_OUT"
 fi
 
 # And it must FAIL when a literal count comes back into the template --
@@ -810,26 +814,28 @@ prose_sandbox() { # prose_sandbox <vale-exit> <codespell-exit>; echoes the dir
 	echo "$_p"
 }
 
+# Vale left the hook on 2026-12-02 (CI's Docs job runs it): a vale that
+# would find something is never asked.
 D=$(prose_sandbox 1 0)
 run_hook "$D"
-if printf '%s' "$HOOK_OUT" | grep -q 'A findable prose problem'; then
-	ok "a vale finding reaches the operator instead of dying with set -e"
+if [ "$HOOK_RC" -eq 0 ] && ! printf '%s' "$HOOK_OUT" | grep -q 'A findable prose problem'; then
+	ok "the hook runs no vale, so a vale finding does not block the commit"
 else
-	bad "vale found something and the hook printed nothing about it: $HOOK_OUT"
-fi
-if [ "$HOOK_RC" -ne 0 ] && printf '%s' "$HOOK_OUT" | grep -q 'Commit blocked'; then
-	ok "a vale finding blocks the commit, and says so"
-else
-	bad "a vale finding must block and name itself; rc=$HOOK_RC out: $HOOK_OUT"
+	bad "the hook ran vale (rc=$HOOK_RC): $HOOK_OUT"
 fi
 rm -rf "$D"
 
 D=$(prose_sandbox 0 1)
 run_hook "$D"
 if printf '%s' "$HOOK_OUT" | grep -q 'a findable spelling problem'; then
-	ok "a codespell finding reaches the operator too"
+	ok "a codespell finding reaches the operator instead of dying with set -e"
 else
 	bad "codespell found something and the hook printed nothing about it: $HOOK_OUT"
+fi
+if [ "$HOOK_RC" -ne 0 ] && printf '%s' "$HOOK_OUT" | grep -q 'Commit blocked'; then
+	ok "a codespell finding blocks the commit, and says so"
+else
+	bad "a codespell finding must block and name itself; rc=$HOOK_RC out: $HOOK_OUT"
 fi
 rm -rf "$D"
 
@@ -838,7 +844,7 @@ rm -rf "$D"
 # carry on to the gates after it.
 D=$(prose_sandbox 0 0)
 run_hook "$D"
-if printf '%s' "$HOOK_OUT" | grep -q 'Vale... .*OK'; then
+if printf '%s' "$HOOK_OUT" | grep -q 'Codespell... .*OK'; then
 	ok "a clean tree passes the prose gates rather than reporting a finding"
 else
 	bad "a clean prose run must render OK: $HOOK_OUT"
@@ -846,13 +852,12 @@ fi
 rm -rf "$D"
 
 # ── Scenario P: the gitignored inputs are checked before anything runs ────
-# A fresh worktree has none of them. The G.729 test vectors
-# (crates/g729/test-vectors) are filled only by
-# `python3 scripts/fetch-g729-vectors.py`, and the hook used to discover them
-# missing 25 minutes into the suite, on 52 failing tests. Vale's style
-# package is written only by `vale sync`. The hook now refuses at once,
-# naming the command for each missing input, before any gate runs: the stub
-# cargo logs every call, and it must not have been called.
+# A fresh worktree has none of them. The hook used to discover the G.729
+# test vectors missing 25 minutes into the suite, on 52 failing tests. It now
+# refuses at once, naming the command for each missing input, before any gate
+# runs: the stub cargo logs every call, and it must not have been called.
+# Since 2026-12-02 the one input it needs is the pinned cargo-nextest, which
+# runs the source gates.
 prereq_sandbox() { # echoes a sandbox holding every prerequisite
 	_p=$(sandbox 1)
 	mkdir -p "$_p/crates/g729" "$_p/.vale/styles/Google"
@@ -911,28 +916,19 @@ else
 fi
 rm -rf "$D"
 
-D=$(prereq_sandbox)
-rm -rf "$D/crates/g729/test-vectors"
-timed_hook
-refused_at_once "the G.729 vectors never fetched" "python3 scripts/fetch-g729-vectors.py"
-rm -rf "$D"
-
-D=$(prereq_sandbox)
-rm -f "$D/crates/g729/test-vectors/annex-b/"*
-timed_hook
-refused_at_once "one directory of G.729 vectors gone" "python3 scripts/fetch-g729-vectors.py"
-rm -rf "$D"
-
-D=$(prereq_sandbox)
-rm -rf "$D/.vale/styles/Google"
-timed_hook
-refused_at_once "the Vale style package never synced" "vale sync"
-rm -rf "$D"
-
+# The G.729 vectors (read by the suite) and the Vale style package (read by
+# Vale) are no prerequisite since 2026-12-02: the hook runs neither the suite
+# nor Vale. A tree without them goes on to the gates.
 D=$(prereq_sandbox)
 rm -rf "$D/crates/g729/test-vectors" "$D/.vale/styles/Google"
 timed_hook
-refused_at_once "both missing, both named" "python3 scripts/fetch-g729-vectors.py" "vale sync"
+if [ "$HOOK_RC" -eq 0 ] && printf '%s' "$HOOK_OUT" | grep -qF 'Prerequisites... OK' \
+	&& ! printf '%s' "$HOOK_OUT" | grep -qF 'run: python3 scripts/fetch-g729-vectors.py' \
+	&& ! printf '%s' "$HOOK_OUT" | grep -qF 'run: vale sync' && [ -s "$D/cargo-invocations" ]; then
+	ok "a tree without the G.729 vectors or the Vale package is not refused, and its gates run"
+else
+	bad "a tree without the G.729 vectors or the Vale package was refused (rc=$HOOK_RC): $HOOK_OUT"
+fi
 rm -rf "$D"
 
 # cargo-nextest runs the suite, at the version .config/nextest.toml pins.
@@ -988,7 +984,7 @@ else
 	bad "a staged release bump was not handled as release-only (rc=$HOOK_RC): $HOOK_OUT"
 fi
 if ! grep -q '^nextest run' "$D/cargo-invocations" && ! grep -q '^clippy' "$D/cargo-invocations"; then
-	ok "a release-only commit runs neither the suite nor clippy"
+	ok "a release-only commit runs neither the source gates nor clippy"
 else
 	bad "a release-only commit still ran the suite or clippy: $(cat "$D/cargo-invocations")"
 fi
@@ -997,11 +993,10 @@ if grep -q '^test --features full --color never --test cli_flag_since_test .*--t
 else
 	bad "a release-only commit did not run the release test targets: $(cat "$D/cargo-invocations")"
 fi
-if printf '%s' "$HOOK_OUT" | grep -qF 'Homepage test count generated... ' \
-	&& printf '%s' "$HOOK_OUT" | grep -qF 'not counted: a release-only commit'; then
-	ok "a release-only commit still checks the homepage count mechanism and says it counted nothing"
+if printf '%s' "$HOOK_OUT" | grep -q 'Homepage test count generated\.\.\. .*OK'; then
+	ok "a release-only commit still checks the homepage count mechanism"
 else
-	bad "the homepage count step did not say the release-only commit counted nothing: $HOOK_OUT"
+	bad "the homepage count step did not run on the release-only commit: $HOOK_OUT"
 fi
 rm -rf "$D"
 
@@ -1024,9 +1019,9 @@ echo 'pub fn prod() -> u8 { 2 }' >"$D/src/lib.rs"
 run_hook "$D"
 if grep -q '^nextest run --profile suite' "$D/cargo-invocations" \
 	&& ! printf '%s' "$HOOK_OUT" | grep -qF 'release-only:'; then
-	ok "a release bump with a source change runs the full suite"
+	ok "a release bump with a source change runs the source gates"
 else
-	bad "a release bump with a source change skipped the suite: $(cat "$D/cargo-invocations")"
+	bad "a release bump with a source change skipped the source gates: $(cat "$D/cargo-invocations")"
 fi
 rm -rf "$D"
 
@@ -1037,7 +1032,7 @@ HOOK_OUT=$(cd "$D" && PATH="$D/bin:$PATH" SIPNAB_HOOK_ANY_TREE=1 SIPNAB_GATE_NO_
 HOOK_RC=$?
 set -e
 if grep -q '^nextest run --profile suite' "$D/cargo-invocations"; then
-	ok "SIPNAB_GATE_NO_CACHE=1 runs the full suite on a release bump"
+	ok "SIPNAB_GATE_NO_CACHE=1 runs the source gates on a release bump"
 else
 	bad "SIPNAB_GATE_NO_CACHE=1 did not run the suite on a release bump: $(cat "$D/cargo-invocations")"
 fi
@@ -1048,20 +1043,19 @@ D=$(release_sandbox)
 rm -f "$D/scripts/release-only.py"
 run_hook "$D"
 if grep -q '^nextest run --profile suite' "$D/cargo-invocations"; then
-	ok "a tree without the classifier runs the full suite"
+	ok "a tree without the classifier runs the source gates"
 else
 	bad "a tree without the classifier skipped the suite: $(cat "$D/cargo-invocations")"
 fi
 rm -rf "$D"
 
-# ── Scenario S: the script tests run whatever the commit stages ────────────
-# The hook ran scripts/tests only when a path under scripts/ was staged, and
-# those tests read files outside scripts/: test_advertise_release.py reads
-# docs/install.md. A commit that staged only docs/install.md passed the hook
-# and failed CI's "Test Python examples and documentation tooling" step on two
-# heads (c1223c892, 21537ddd1). These drive the REAL hook on a sandbox that
-# has a scripts/tests directory with one test, which appends a line to a file
-# outside the tree each time it runs.
+# ── Scenario S: the hook runs no script test ───────────────────────────────
+# The hook ran scripts/tests on every commit until 2026-12-02 (a mean of 351
+# to 622 s in three worktrees' step logs). CI's Check job runs them on the
+# exact tree a pull request holds, so the hook left them to CI. These drive
+# the REAL hook on a sandbox with a scripts/tests directory whose one test
+# appends a line to a file outside the tree each time it runs, and holds that
+# it never runs, a failing one included.
 #
 # script_sandbox <test-body>: a sandbox whose base commit holds
 # scripts/tests/test_marker.py with that body; echoes the directory. The
@@ -1086,146 +1080,56 @@ run_script_hook() { # run_script_hook <sandbox-dir>
 	rm -f "$1.mark"
 	return 0
 }
-if python3 -c "import pytest" 2>/dev/null; then
-	# The commit that reached CI: only a docs page staged.
+# A docs-only commit, a source-only commit and a commit under scripts/.
+for _what in docs src scripts; do
 	D=$(script_sandbox "")
-	mkdir -p "$D/docs"
-	echo 'an install page' >"$D/docs/install.md"
-	( cd "$D" && git add docs/install.md )
-	run_script_hook "$D"
-	if [ "$HOOK_RC" -eq 0 ] && [ "$SCRIPT_RUNS" -eq 1 ] \
-		&& printf '%s' "$HOOK_OUT" | grep -q 'Script tests\.\.\. .*OK'; then
-		ok "a commit that stages only a docs page runs the script tests"
-	else
-		bad "a docs-only commit did not run the script tests once (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
-	fi
-	rm -rf "$D"
-
-	# A source-only commit runs them as well.
-	D=$(script_sandbox "")
-	echo 'pub fn prod() -> u8 { 3 }' >"$D/src/lib.rs"
-	( cd "$D" && git add src/lib.rs )
-	run_script_hook "$D"
-	if [ "$HOOK_RC" -eq 0 ] && [ "$SCRIPT_RUNS" -eq 1 ]; then
-		ok "a commit that stages only a source file runs the script tests"
-	else
-		bad "a source-only commit did not run the script tests once (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
-	fi
-	rm -rf "$D"
-
-	# A commit under scripts/ still runs them, once.
-	D=$(script_sandbox "")
-	echo '# a comment' >>"$D/scripts/tests/test_marker.py"
-	( cd "$D" && git add scripts/tests/test_marker.py )
-	run_script_hook "$D"
-	if [ "$HOOK_RC" -eq 0 ] && [ "$SCRIPT_RUNS" -eq 1 ]; then
-		ok "a commit that stages a path under scripts/ runs the script tests once"
-	else
-		bad "a scripts/ commit did not run the script tests once (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
-	fi
-	rm -rf "$D"
-
-	# A failing script test blocks a docs-only commit and says how to rerun it.
-	D=$(script_sandbox "$(printf '\n\ndef test_reads_a_docs_page():\n    assert "marker" in open("../docs/install.md").read()\n')")
-	mkdir -p "$D/docs"
-	echo 'an install page' >"$D/docs/install.md"
-	( cd "$D" && git add docs/install.md )
-	run_script_hook "$D"
-	if [ "$HOOK_RC" -ne 0 ] && [ "$SCRIPT_RUNS" -eq 1 ] \
-		&& printf '%s' "$HOOK_OUT" | grep -qF 'test_reads_a_docs_page' \
-		&& printf '%s' "$HOOK_OUT" | grep -qF 'Reproduce: cd scripts && python3 -m pytest tests/'; then
-		ok "a script test that fails on a staged docs page blocks the commit"
-	else
-		bad "a failing script test did not block a docs-only commit (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
-	fi
-	# The same commit passes once the page has what the test reads.
-	echo 'an install page with the marker' >"$D/docs/install.md"
-	( cd "$D" && git add docs/install.md )
-	run_script_hook "$D"
-	if [ "$HOOK_RC" -eq 0 ] && [ "$SCRIPT_RUNS" -eq 1 ]; then
-		ok "the commit passes once the docs page satisfies the script test"
-	else
-		bad "the repaired docs-only commit did not pass (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
-	fi
-	rm -rf "$D"
-
-	# A tree with no scripts/tests says the step did not run, and passes.
-	D=$(sandbox 1)
-	mkdir -p "$D/docs"
-	echo 'an install page' >"$D/docs/install.md"
-	( cd "$D" && git add docs/install.md )
+	case $_what in
+	docs) mkdir -p "$D/docs" && echo 'an install page' >"$D/docs/install.md" && ( cd "$D" && git add docs/install.md ) ;;
+	src) echo 'pub fn prod() -> u8 { 3 }' >"$D/src/lib.rs" && ( cd "$D" && git add src/lib.rs ) ;;
+	scripts) echo '# a comment' >>"$D/scripts/tests/test_marker.py" && ( cd "$D" && git add scripts/tests/test_marker.py ) ;;
+	esac
 	run_script_hook "$D"
 	if [ "$HOOK_RC" -eq 0 ] && [ "$SCRIPT_RUNS" -eq 0 ] \
-		&& printf '%s' "$HOOK_OUT" | grep -q 'Script tests\.\.\. .*NOT RUN (this tree has no scripts/tests)'; then
-		ok "a tree without scripts/tests is told the script tests did not run"
+		&& ! printf '%s' "$HOOK_OUT" | grep -q 'Script tests'; then
+		ok "a commit that stages $_what runs no script test"
 	else
-		bad "a tree without scripts/tests was not told so (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
+		bad "a $_what commit ran the script tests or named the step (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
 	fi
 	rm -rf "$D"
+done
 
-	# A release-only commit does not run them, as before, and says so.
-	D=$(release_sandbox)
-	mkdir -p "$D/scripts/tests"
-	printf 'import os\n\n\ndef test_marker():\n    with open(os.environ["SIPNAB_SCRIPT_MARK"], "a") as f:\n        f.write("ran\\n")\n' \
-		>"$D/scripts/tests/test_marker.py"
-	run_script_hook "$D"
-	if [ "$HOOK_RC" -eq 0 ] && [ "$SCRIPT_RUNS" -eq 0 ] \
-		&& printf '%s' "$HOOK_OUT" | grep -qF 'release-only: 9.9.9 -> 9.9.10' \
-		&& printf '%s' "$HOOK_OUT" | grep -q 'Script tests\.\.\. .*NOT RUN (release-only commit; CI runs them)'; then
-		ok "a release-only commit does not run the script tests and says so"
-	else
-		bad "a release-only commit ran the script tests or did not say (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
-	fi
-	rm -rf "$D"
+# A failing script test does not block the commit: CI's Check job holds it.
+D=$(script_sandbox "$(printf '\n\ndef test_fails():\n    assert False\n')")
+mkdir -p "$D/docs"
+echo 'an install page' >"$D/docs/install.md"
+( cd "$D" && git add docs/install.md )
+run_script_hook "$D"
+if [ "$HOOK_RC" -eq 0 ] && [ "$SCRIPT_RUNS" -eq 0 ]; then
+	ok "a failing script test does not block a commit"
 else
-	skip "the script-test scenarios need pytest"
+	bad "a failing script test blocked the commit or ran (rc=$HOOK_RC runs=$SCRIPT_RUNS): $HOOK_OUT"
 fi
+rm -rf "$D"
 
-# ── Scenario W: the hook does not sleep past the end of the suite ──────────
-# The loop that watches the suite slept one whole second between looks, so
-# every hook run waited up to a second after the suite had ended. Measured
-# 2026-11-11 on a sandboxed run: 1.00 s of 2.24 s. The harnesses run the hook
-# dozens of times, and two tests that run a whole harness passed nextest's
-# 180 s deadline on a loaded host. A `sleep` on PATH records what the hook
-# asks for; the longest single sleep is the longest the hook can overstay.
+# ── Scenario W: the hook waits for the source gates without polling ────────
+# Until 2026-12-02 the hook ran the suite in the background and polled for
+# its end, and Scenario W held that poll to 0.1 s. The source gates run in
+# the foreground, so the hook asks for no sleep at all, however long they
+# take. A `sleep` on PATH records what the hook asks for.
 D=$(sandbox 1)
 SLEEP_BIN=$(command -v sleep)
-# The stub also records a sleep asked for when its caller has no other child
-# left: the hook's only other child while it watches is the suite, so that is
-# a sleep begun after the suite ended. One such sleep can be a race (the suite
-# ended between the hook's look and the sleep); more is a hook that overstays.
-printf '#!/bin/sh\n[ "$(pgrep -P "$PPID" | grep -vc "^$$\\$")" -eq 0 ] && echo "$1" >>"%s/sleep-late"\necho "$1" >>"%s/sleep-invocations"\nexec "%s" "$@"\n' \
-	"$D" "$D" "$SLEEP_BIN" >"$D/bin/sleep"
+printf '#!/bin/sh\necho "$1" >>"%s/sleep-invocations"\nexec "%s" "$@"\n' "$D" "$SLEEP_BIN" >"$D/bin/sleep"
 chmod +x "$D/bin/sleep"
 : >"$D/sleep-invocations"
-: >"$D/sleep-late"
+echo 1 >"$D/sleep-nextest"
 echo 'pub fn prod() -> u8 { 4 }' >"$D/src/lib.rs"
 ( cd "$D" && git add src/lib.rs )
 run_hook "$D"
-LONGEST=$(sort -g "$D/sleep-invocations" | tail -1)
-if [ "$HOOK_RC" -eq 0 ] && grep -q '^nextest run --profile suite' "$D/cargo-invocations" \
-	&& [ -n "$LONGEST" ] && awk -v s="$LONGEST" 'BEGIN { exit !(s + 0 <= 0.1) }'; then
-	ok "the hook looks for the end of the suite at least every 0.1 s (longest sleep $LONGEST s)"
+LOOKS=$(grep -c . "$D/sleep-invocations" || true)
+if [ "$HOOK_RC" -eq 0 ] && grep -q '^nextest run --profile suite' "$D/cargo-invocations" && [ "$LOOKS" -eq 1 ]; then
+	ok "the hook asks for no sleep while the source gates take a second (the one sleep is the stub's)"
 else
-	bad "the hook slept ${LONGEST:-not at all} s in one step while it watched the suite (rc=$HOOK_RC): $(tr '\n' ' ' <"$D/sleep-invocations")"
-fi
-LATE=$(grep -c . "$D/sleep-late" || true)
-if [ "$LATE" -le 1 ]; then
-	ok "the hook stops looking once the suite has ended ($LATE sleep begun after it)"
-else
-	bad "the hook began $LATE sleeps after the suite had ended: $(tr '\n' ' ' <"$D/sleep-late")"
-fi
-# The watch still polls for a suite that takes a while, and still ends with it.
-: >"$D/sleep-invocations"
-echo 1 >"$D/sleep-nextest"
-echo 'pub fn prod() -> u8 { 5 }' >"$D/src/lib.rs"
-( cd "$D" && git add src/lib.rs )
-run_hook "$D"
-TICKS=$(grep -c . "$D/sleep-invocations" || true)
-if [ "$HOOK_RC" -eq 0 ] && [ "$TICKS" -ge 5 ]; then
-	ok "the hook keeps watching a suite that takes a second ($TICKS looks)"
-else
-	bad "the hook did not keep watching a one-second suite (rc=$HOOK_RC, $TICKS looks): $HOOK_OUT"
+	bad "the hook slept $LOOKS times around a one-second source-gate run (rc=$HOOK_RC): $(tr '\n' ' ' <"$D/sleep-invocations")"
 fi
 rm -rf "$D"
 

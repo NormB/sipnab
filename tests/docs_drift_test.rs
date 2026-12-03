@@ -379,6 +379,10 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",
+            "CONTRIBUTING.md",
+            "website/content/docs/contributing.md",
+            "docs/internals/testing.md",
+            "website/content/docs/internals/testing.md",
         ],
     ),
     // PREPUSH-LINTS-3-OF-22-FEATURE-ROWS: `--push-rows` reads one pre-push
@@ -451,6 +455,10 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/testing.md",
             "website/content/docs/internals/testing.md",
+            "CONTRIBUTING.md",
+            "website/content/docs/contributing.md",
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
         ],
     ),
     // `scripts/pin-gates.py --script-tests --shard I/N [--budget S]`, the
@@ -461,6 +469,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/testing.md",
             "website/content/docs/internals/testing.md",
+            "CONTRIBUTING.md",
+            "website/content/docs/contributing.md",
         ],
     ),
     (
@@ -468,6 +478,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/testing.md",
             "website/content/docs/internals/testing.md",
+            "CONTRIBUTING.md",
+            "website/content/docs/contributing.md",
         ],
     ),
     (
@@ -1062,12 +1074,6 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         "no-verify",
         &["CONTRIBUTING.md", "website/content/docs/contributing.md"],
     ),
-    // cargo-nextest's `--fail-fast`, with which the pre-commit hook replays
-    // the tests that failed last run.
-    (
-        "fail-fast",
-        &["CONTRIBUTING.md", "website/content/docs/contributing.md"],
-    ),
     // cargo's `update --manifest-path fuzz/Cargo.toml -p <crate>@<v> --precise
     // <v>`, with which the contributing guide aligns fuzz/Cargo.lock to
     // Cargo.lock (scripts/check-lockfile-drift.py prints the same command).
@@ -1150,8 +1156,6 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "check-update-from",
         &[
-            "CONTRIBUTING.md",
-            "website/content/docs/contributing.md",
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",
             "docs/internals/walkthroughs.md",
@@ -1953,10 +1957,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/README.md",
             "docs/internals/build-ci-release.md",
-            "docs/internals/testing.md",
             "website/content/docs/internals/_index.md",
             "website/content/docs/internals/build-ci-release.md",
-            "website/content/docs/internals/testing.md",
             "CONTRIBUTING.md",
             "website/content/docs/contributing.md",
         ],
@@ -1966,10 +1968,8 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/README.md",
             "docs/internals/build-ci-release.md",
-            "docs/internals/testing.md",
             "website/content/docs/internals/_index.md",
             "website/content/docs/internals/build-ci-release.md",
-            "website/content/docs/internals/testing.md",
             "CONTRIBUTING.md",
             "website/content/docs/contributing.md",
         ],
@@ -1995,8 +1995,6 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",
-            "CONTRIBUTING.md",
-            "website/content/docs/contributing.md",
         ],
     ),
     (
@@ -2120,8 +2118,6 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",
-            "docs/internals/testing.md",
-            "website/content/docs/internals/testing.md",
             "docs/internals/README.md",
             "website/content/docs/internals/_index.md",
             "CONTRIBUTING.md",
@@ -2572,6 +2568,18 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "modversion",
         &["docs/freeswitch.md", "website/content/docs/freeswitch.md"],
+    ),
+    // `scripts/tests-for-paths.py --format chain`, in the contributing guide's
+    // "Before you push". The script's flag, not sipnab's.
+    (
+        "format",
+        &["CONTRIBUTING.md", "website/content/docs/contributing.md"],
+    ),
+    // `cargo install cargo-nextest --locked`, in the contributing guide's
+    // hook prerequisites. cargo's flag, not sipnab's.
+    (
+        "locked",
+        &["CONTRIBUTING.md", "website/content/docs/contributing.md"],
     ),
 ];
 
@@ -8676,7 +8684,7 @@ fn the_removed_wasm_bundle_gate_is_not_documented_as_live() -> Result<(), TestEr
     Ok(())
 }
 
-/// The pre-push wasm check and CI's must compile for the SAME target.
+/// CI's wasm check must compile for the wasm target.
 ///
 /// `cargo check --features wasm` without `--target` compiles for the HOST,
 /// where every `#[cfg(not(target_arch = "wasm32"))]` is inert. It then proves
@@ -8688,13 +8696,24 @@ fn the_removed_wasm_bundle_gate_is_not_documented_as_live() -> Result<(), TestEr
 /// Two copies of one rule, which is the shape this repo has been bitten by
 /// before -- the codespell path list drifted the same way.
 ///
+/// The hook's copy left on 2026-12-02 with the hook's other tree gates: one
+/// copy now, CI's.
+///
 /// Pinned on the flag rather than on the whole command string, so reformatting
-/// either file does not fail this, but dropping the target does.
+/// the file does not fail this, but dropping the target does.
 #[test]
-fn the_wasm_check_targets_wasm_in_both_the_hook_and_ci() -> Result<(), TestError> {
+fn the_wasm_check_targets_wasm_in_ci_and_the_hook_runs_none() -> Result<(), TestError> {
     const TRIPLE: &str = "wasm32-unknown-unknown";
     let hook = include_str!("../.githooks/pre-push");
     let ci = include_str!("../.github/workflows/ci.yml");
+    let hook_runs: Vec<&str> = hook
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && l.contains("cargo check"))
+        .collect();
+    assert!(
+        hook_runs.is_empty(),
+        "the pre-push hook runs a second copy of the wasm check again: {hook_runs:?}"
+    );
     // CI's wasm check is the `wasm` combination, which ci.yml's feature jobs
     // run through scripts/check-feature-matrix.py since 2026-11-03. The
     // script writes the command as a list, one argument per string, in its
@@ -8720,10 +8739,8 @@ fn the_wasm_check_targets_wasm_in_both_the_hook_and_ci() -> Result<(), TestError
         .collect::<Vec<_>>()
         .join(" ");
 
-    for (label, text) in [
-        (".githooks/pre-push", hook.to_string()),
-        ("scripts/check-feature-matrix.py", ci_check),
-    ] {
+    {
+        let (label, text) = ("scripts/check-feature-matrix.py", ci_check);
         let text = text.as_str();
         // Anti-vacuity: a file that no longer runs a wasm check at all would
         // otherwise satisfy every assertion below by having nothing to check.
@@ -8783,13 +8800,15 @@ fn the_prose_gate_path_lists_have_one_source() -> Result<(), TestError> {
     /// `.githooks/pre-commit` joined them when the prose gates moved to where
     /// they are cheap to fix; it reaches the lists through the shared script,
     /// as the other two hooks now do.
-    const RUNNERS: [&str; 4] = [
+    ///
+    /// `.githooks/pre-push` was one until 2026-12-02, when it left the prose
+    /// gates to CI's Docs job; `pushes_run_no_prose_gate` holds that.
+    const RUNNERS: [&str; 3] = [
         ".githooks/pre-commit",
-        ".githooks/pre-push",
         "scripts/preflight.sh",
         ".github/workflows/quality.yml",
     ];
-    /// The one place the three hooks resolve their tools and read the lists.
+    /// The one place the runners resolve their tools and read the lists.
     const SHARED_SCRIPT: &str = "scripts/prose-gates.sh";
     /// (list file, the tool's own name, fewest entries a non-gutted list has).
     ///
@@ -8988,11 +9007,7 @@ fn the_vale_version_pin_has_one_source() -> Result<(), TestError> {
          reading it."
     );
 
-    for runner in [
-        ".githooks/pre-commit",
-        ".githooks/pre-push",
-        "scripts/preflight.sh",
-    ] {
+    for runner in [".githooks/pre-commit", "scripts/preflight.sh"] {
         let text = std::fs::read_to_string(repo.join(runner))
             .map_err(|e| format!("cannot read {runner}: {e}"))?;
 
@@ -9076,7 +9091,7 @@ fn no_ratchet_repeats_its_own_expected_value() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The prose gates resolve their tools in ONE place, and all three hooks use it.
+/// The prose gates resolve their tools in ONE place, and every runner uses it.
 ///
 /// `vale` and `codespell` are each resolved the same way in more than one
 /// runner: an env-var escape hatch (`VALE_BIN`, `CODESPELL_BIN`), a PATH
@@ -9093,14 +9108,32 @@ fn no_ratchet_repeats_its_own_expected_value() -> Result<(), TestError> {
 /// price of the duplication above; `scripts/prose-gates.sh` is what makes the
 /// third caller free.
 #[test]
+fn pushes_run_no_prose_gate() -> Result<(), TestError> {
+    // Vale and codespell left the pre-push hook on 2026-12-02: the pre-commit
+    // hook runs codespell, and CI's Docs job runs both on the exact tree. A
+    // copy back in the hook would be the third runner this file once had.
+    let hook = include_str!("../.githooks/pre-push");
+    let code: Vec<&str> = hook
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .filter(|l| {
+            l.contains("prose-gates.sh")
+                || l.contains("prose_vale_run")
+                || l.contains("prose_codespell_run")
+        })
+        .collect();
+    assert!(
+        code.is_empty(),
+        "the pre-push hook runs a prose gate again: {code:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn the_prose_gate_logic_has_one_source() -> Result<(), TestError> {
     const SHARED: &str = "scripts/prose-gates.sh";
     /// Every runner that must SOURCE the shared script rather than reimplement it.
-    const RUNNERS: [&str; 3] = [
-        ".githooks/pre-commit",
-        ".githooks/pre-push",
-        "scripts/preflight.sh",
-    ];
+    const RUNNERS: [&str; 2] = [".githooks/pre-commit", "scripts/preflight.sh"];
     /// Decisions that belong to the shared script alone.
     ///
     /// Resolution SYNTAX, not the env-var names. Every runner still tells a
@@ -9153,8 +9186,8 @@ fn the_prose_gate_logic_has_one_source() -> Result<(), TestError> {
             names_it && sources_something,
             "{runner} does not source {SHARED} in code (names it: {names_it}, \
              has a source line: {sources_something}). Naming it in a comment is \
-             not using it. The prose gates run in all three hooks and resolve \
-             their tools in one place."
+             not using it. The prose gates run in the pre-commit hook and in \
+             preflight, and resolve their tools in one place."
         );
 
         for needle in TOOL_RESOLUTION {
@@ -9688,12 +9721,10 @@ fn no_foreign_flag_exemption_shadows_a_real_sipnab_flag() -> Result<(), TestErro
 /// Checked structurally rather than by wording, because the useful sentence
 /// varies: sometimes it is an install command, sometimes it is which CI job
 /// still covers you.
-#[test]
-fn every_not_checked_branch_in_pre_push_says_what_to_do() -> Result<(), TestError> {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let hook = std::fs::read_to_string(root.join(".githooks/pre-push"))?;
+/// The `NOT CHECKED` announcements of a hook that name no next step, and how
+/// many announcements it read.
+fn silent_not_checked(hook: &str) -> (usize, Vec<String>) {
     let lines: Vec<&str> = hook.lines().collect();
-
     let mut silent: Vec<String> = Vec::new();
     let mut announcements = 0usize;
 
@@ -9721,18 +9752,47 @@ fn every_not_checked_branch_in_pre_push_says_what_to_do() -> Result<(), TestErro
             silent.push(format!("{}: {}", n + 1, line.trim()));
         }
     }
+    (announcements, silent)
+}
 
-    assert!(
-        announcements >= 5,
-        "found only {announcements} `NOT CHECKED` announcements — the wording \
-         changed and this gate is reading nothing"
-    );
+#[test]
+fn every_not_checked_branch_in_pre_push_says_what_to_do() -> Result<(), TestError> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let hook = std::fs::read_to_string(root.join(".githooks/pre-push"))?;
+    // Since 2026-12-02 the hook has no optional-tool gate (Vale, codespell,
+    // zola, YANG, tmux and the non-Linux check went to CI), so it may print
+    // no `NOT CHECKED` at all; any it prints must still say what to do.
+    let (_announcements, silent) = silent_not_checked(&hook);
     assert!(
         silent.is_empty(),
         "these `NOT CHECKED` branches leave the operator with a warning and no \
          next step. Say which CI job still covers it, or how to install the \
          tool:\n  {}",
         silent.join("\n  ")
+    );
+    Ok(())
+}
+
+/// The scan finds a silent announcement and passes one with a remedy, so a
+/// hook with none to read cannot pass it vacuously.
+#[test]
+fn the_not_checked_scan_tells_a_silent_branch_from_one_with_a_remedy() -> Result<(), TestError> {
+    let silent = "if x; then\n\tprintf '  tool ... NOT CHECKED -- absent\\n'\nfi\n";
+    let helped = "if x; then\n\tprintf '  tool ... NOT CHECKED -- absent\\n'\n\tprintf '    CI runs it.\\n'\nfi\n";
+    assert_eq!(
+        silent_not_checked(silent).0,
+        1,
+        "the scan did not read the announcement"
+    );
+    assert_eq!(
+        silent_not_checked(silent).1.len(),
+        1,
+        "a branch with no remedy passed"
+    );
+    assert_eq!(
+        silent_not_checked(helped),
+        (1, Vec::new()),
+        "a branch with a remedy failed"
     );
     Ok(())
 }
