@@ -2204,7 +2204,7 @@ sipnab --mcp -N --mcp-transport http --mcp-bind 0.0.0.0:8731 \
 
 ### Load only the tools an agent needs
 
-By default the server loads all ten bundles, 76 tools. Each tool's schema
+By default the server loads every bundle, so every tool. Each tool's schema
 costs the agent context on every turn, and an agent cannot call a tool the
 server did not load. `--mcp-tools` (or `[mcp] tools` in the config file) names the
 bundles, or single tools, to load:
@@ -2220,7 +2220,7 @@ Check what a client sees with `tools/list`. Against
 
 | `--mcp-tools` | Tools listed |
 |---|---|
-| not given | 76 |
+| not given | 80 |
 | `core` | 9 |
 | `core,vcon` | 16 |
 

@@ -33,6 +33,8 @@ mod markdown;
 use markdown::tracked;
 #[path = "support/mcp_reference.rs"]
 mod mcp_reference;
+#[path = "support/tool_counts.rs"]
+mod tool_counts;
 
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
@@ -6298,53 +6300,162 @@ fn the_benchmarks_page_names_one_measured_release_throughout() -> Result<(), Tes
     Ok(())
 }
 
-/// The MCP tool count in prose must match what the server registers.
+/// Statements of a tool count that are true of another time or of a subset,
+/// each with why. A claim is excused only inside an occurrence of its phrase,
+/// and a phrase found in no scanned file fails the gate, so the list cannot
+/// keep an entry the docs no longer need.
+const EXCUSED_TOOL_COUNTS: &[(&str, &str)] = &[
+    (
+        "There were 24 MCP tools when this analysis was written",
+        "a dated design analysis, true of the surface it measured",
+    ),
+    (
+        "the recipe said \"all 25 tools\"",
+        "a quoted past wording, in the note that records its correction",
+    ),
+    (
+        "Twenty-four tools are the exception",
+        "a subset: the tools whose answer cannot move with the load",
+    ),
+    (
+        "lists 76\ntools on sipnab 0.5.222 built with every feature",
+        "a dated site note's measurement, true of the release it names",
+    ),
+];
+
+/// Every count of the MCP tool surface, in every tracked text file, must
+/// match what the server registers.
 ///
-/// `homepage_mcp_tool_tile_matches_the_server` in `site_journey_test` already
-/// derives this count and holds the homepage tile to it. It stops at the
-/// homepage, and the README and the design notes drifted behind it unnoticed:
-/// both said 31 while the server registered 35, so the most-read file in the
-/// repository undercounted the surface by four tools. Deriving the number in
-/// one gate and hand-writing it in three files is the whole defect -- every
-/// place that states it is checked here against the registrations themselves.
+/// `homepage_mcp_tool_tile_matches_the_server` in `site_journey_test` holds
+/// the homepage tile. This gate held a list: four named files and three
+/// phrasings ("N MCP tools", "N Model Context Protocol tools", "N tools (").
+/// That was the defect. The README and the design notes once said 31 while
+/// the server registered 35; later `docs/mcp-deploy.md` said "all ten
+/// bundles, 76 tools", and its table "not given | 76", while 80 were
+/// registered. The page was in no list and the phrasing matched no pattern,
+/// so the gate passed. The README's "66 only read" (67 are) had the same
+/// cause: no gate read a read-only count at all.
+///
+/// The gate now reads every tracked `*.md`, `*.html` and `*.txt` file (the
+/// site mirrors and `llms-full.txt` included) and finds a count by its shape
+/// (`tests/support/tool_counts.rs`), so a new page or a new wording is read
+/// without being listed. `CHANGELOG.md` is left out: its released entries
+/// state the counts of their release. The numbers come from the registry: the
+/// `name = "..."` registrations under `src/mcp`, which must agree with
+/// `BUNDLES`, and each tool's `read_only_hint`.
 #[test]
 fn prose_mcp_tool_counts_match_the_server() -> Result<(), TestError> {
     let server = registered_mcp_sources();
     let server = server.as_str();
-    let registered = regex::Regex::new(r#"(?m)^\s+name = "[a-z0-9_]+","#)?
-        .find_iter(server)
-        .count();
+    let count = |pattern: &str| -> Result<usize, TestError> {
+        Ok(regex::Regex::new(pattern)?.find_iter(server).count())
+    };
+    let registered = count(r#"(?m)^\s+name = "[a-z0-9_]+","#)?;
     assert!(
-        registered >= 20,
+        registered >= tool_counts::TOTAL_FLOOR,
         "only {registered} MCP tool registrations found — the pattern stopped \
          matching, so this gate is comparing prose against nothing"
     );
+    let bundled: std::collections::BTreeSet<&str> = sipnab::mcp_profile::BUNDLES
+        .iter()
+        .flat_map(|(_, tools)| tools.iter().copied())
+        .collect();
+    assert_eq!(
+        bundled.len(),
+        registered,
+        "mcp_profile::BUNDLES holds {} tools and src/mcp registers {registered}; \
+         the bundle table and the registrations must agree before prose can be \
+         held to either",
+        bundled.len()
+    );
+    let surface = tool_counts::Surface {
+        total: registered,
+        // `annotations(read_only_hint = true, ...)` on one line, or the hint on
+        // a line of its own; a doc comment that names the hint is not a tool.
+        read_only: count(r"(?m)^\s+(?:annotations\()?read_only_hint = true\b")?,
+        write: count(r"(?m)^\s+(?:annotations\()?read_only_hint = false\b")?,
+    };
+    assert_eq!(
+        surface.read_only + surface.write,
+        registered,
+        "{} read-only and {} write hints for {registered} tools: every tool \
+         declares `read_only_hint` once",
+        surface.read_only,
+        surface.write
+    );
 
-    let stale = regex::Regex::new(r"(\d+) (?:Model Context Protocol tools|MCP tools|tools \()")?;
-    for (path, text) in [
-        ("README.md", include_str!("../README.md")),
-        (
-            "docs/design/mcp-write-back.md",
-            include_str!("../docs/design/mcp-write-back.md"),
-        ),
-        ("docs/README.md", include_str!("../docs/README.md")),
-        // The MCP page's Inspector section tells a reader how many tools the
-        // Tools tab will show them. That sentence is the reason to open
-        // Inspector at all, and it was the only count on the surface with
-        // nothing holding it to the registry -- the page a reader reaches
-        // FIRST for this feature, checked last. Added when it was written,
-        // rather than after it drifted.
-        ("docs/mcp.md", include_str!("../docs/mcp.md")),
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files: Vec<String> = tracked::ls_files(root, &["--", "*.md", "*.html", "*.txt"])?
+        .into_iter()
+        .filter(|rel| rel != "CHANGELOG.md")
+        .collect();
+    for must in [
+        "README.md",
+        "docs/mcp-deploy.md",
+        "website/content/docs/mcp-deploy.md",
+        "website/templates/index.html",
+        "website/static/llms-full.txt",
     ] {
-        for cap in stale.captures_iter(text) {
-            let claimed: usize = cap[1].parse()?;
-            assert_eq!(
-                claimed, registered,
-                "{path} says {claimed} MCP tools; src/mcp/server.rs registers \
-                 {registered}. Update the prose in the same commit as the tool."
-            );
+        assert!(
+            files.iter().any(|f| f == must),
+            "{must} is not among the {} files scanned; the file list stopped \
+             reaching the docs",
+            files.len()
+        );
+    }
+    let excused: Vec<&str> = EXCUSED_TOOL_COUNTS.iter().map(|(p, _)| *p).collect();
+    let mut wrong = Vec::new();
+    let mut excuse_used = vec![false; excused.len()];
+    let mut tables = 0;
+    for rel in &files {
+        let text = String::from_utf8_lossy(&std::fs::read(root.join(rel))?).into_owned();
+        for c in tool_counts::wrong_claims(&text, surface, &excused)? {
+            wrong.push(format!(
+                "{rel}:{}: \"{}\" states {} {:?}",
+                c.line, c.text, c.value, c.kind
+            ));
+        }
+        for (used, phrase) in excuse_used.iter_mut().zip(&excused) {
+            *used |= text.contains(phrase);
+        }
+        let (found, rows) = tool_counts::wrong_listed_rows(&text, sipnab::mcp_profile::BUNDLES);
+        tables += found;
+        for r in rows {
+            wrong.push(format!(
+                "{rel}:{}: `--mcp-tools` {} lists {} tools; the bundles load {}",
+                r.line,
+                r.selection,
+                r.stated,
+                r.expected.map_or_else(
+                    || "nothing (no such bundle or tool)".to_string(),
+                    |n| n.to_string()
+                )
+            ));
         }
     }
+    assert!(
+        wrong.is_empty(),
+        "these state a tool count the registry does not hold ({} tools, {} \
+         read-only, {} write). Correct them, or drop a number the reader does \
+         not need:\n  {}",
+        surface.total,
+        surface.read_only,
+        surface.write,
+        wrong.join("\n  ")
+    );
+    for ((phrase, why), used) in EXCUSED_TOOL_COUNTS.iter().zip(&excuse_used) {
+        assert!(
+            used,
+            "EXCUSED_TOOL_COUNTS names {phrase:?} ({why}), which no scanned file \
+             holds any more; remove the entry"
+        );
+    }
+    assert!(
+        tables >= 1,
+        "no `{}` table found; docs/mcp-deploy.md's measured table was renamed \
+         and this gate stopped reading it",
+        tool_counts::LISTED_HEADER
+    );
 
     // The security section states the split in WORDS, which the digit scan
     // above cannot see. It drifted to "All 32 ... Twenty-seven ... These five"

@@ -20,6 +20,9 @@ mod ports;
 #[path = "support/tracked.rs"]
 mod tracked;
 
+#[path = "support/tool_counts.rs"]
+mod tool_counts;
+
 use source_scan::production_source;
 use support::normalize;
 
@@ -1259,4 +1262,347 @@ fn every_allowed_direct_listing_call_still_exists() -> Result<(), TestError> {
         );
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// tool_counts: every stated count of the MCP tool surface, in any text.
+//
+// docs/mcp-deploy.md said "all ten bundles, 76 tools" for a month while 80
+// were registered: the count gate read four named files and three phrasings.
+// These drive the finder with text and a registry of the test's own, so each
+// rule is held without the repository's docs.
+// ---------------------------------------------------------------------------
+
+/// The surface the claim tests compare against.
+const SURFACE: tool_counts::Surface = tool_counts::Surface {
+    total: 80,
+    read_only: 67,
+    write: 13,
+};
+
+/// A registry of the test's own for the "Tools listed" table tests.
+const BUNDLES: &[(&str, &[&str])] = &[("core", &["a", "b"]), ("vcon", &["c"])];
+
+/// The (kind, value, line) of each claim, for compact assertions.
+fn claim_summary(text: &str) -> Result<Vec<(tool_counts::Kind, usize, usize)>, TestError> {
+    Ok(tool_counts::claims(text)?
+        .into_iter()
+        .map(|c| (c.kind, c.value, c.line))
+        .collect())
+}
+
+/// Digits and the number words the docs use are read as counts.
+#[test]
+fn tool_counts_number_value_reads_digits_and_words() {
+    for (word, value) in [
+        ("80", 80),
+        ("thirteen", 13),
+        ("Sixty-seven", 67),
+        ("twenty", 20),
+        ("Eighty", 80),
+    ] {
+        assert_eq!(
+            tool_counts::number_value(word),
+            Some(value),
+            "{word:?} must read as {value}"
+        );
+    }
+}
+
+/// Words that are not a number are not a count.
+#[test]
+fn tool_counts_number_value_refuses_what_is_not_a_number() {
+    for word in [
+        "",
+        "eightyish",
+        "sixty-ten",
+        "ten-six",
+        "1e3",
+        "-5",
+        "fifty-odd",
+    ] {
+        assert_eq!(
+            tool_counts::number_value(word),
+            None,
+            "{word:?} is not a count"
+        );
+    }
+}
+
+/// The ends of the range: zero, ninety-nine, leading zeros, and digits too
+/// long for a usize.
+#[test]
+fn tool_counts_number_value_edges() {
+    assert_eq!(tool_counts::number_value("0"), Some(0), "zero is a count");
+    assert_eq!(
+        tool_counts::number_value("ninety-nine"),
+        Some(99),
+        "the largest word count"
+    );
+    assert_eq!(
+        tool_counts::number_value("080"),
+        Some(80),
+        "leading zeros are still digits"
+    );
+    assert_eq!(
+        tool_counts::number_value("99999999999999999999999"),
+        None,
+        "a number past usize is no count"
+    );
+}
+
+/// The phrasings of a total that the docs have used are each found.
+#[test]
+fn tool_counts_finds_each_total_phrasing() -> Result<(), TestError> {
+    use tool_counts::Kind::Total;
+    for (text, value) in [
+        ("The server offers 80 tools. Every tool costs", 80),
+        ("sipnab registers 80 MCP tools. That is more", 80),
+        ("about 35 Model Context Protocol tools here", 35),
+        ("By default the server loads all ten bundles, 76 tools.", 76),
+        ("the full build answered `sipnab` and listed 80 tools,", 80),
+        ("- **MCP server.** 80 tools over stdio or HTTP.", 80),
+        ("lists eighty tools", 80),
+    ] {
+        assert_eq!(
+            claim_summary(text)?,
+            vec![(Total, value, 1)],
+            "{text:?} states a total of {value}"
+        );
+    }
+    Ok(())
+}
+
+/// The split into read-only and write tools is found in each phrasing the
+/// docs have used.
+#[test]
+fn tool_counts_finds_each_split_phrasing() -> Result<(), TestError> {
+    use tool_counts::Kind::{ReadOnly, Total, Write};
+    for (text, want) in [
+        ("  - 66 only read.", vec![(ReadOnly, 66, 1)]),
+        (
+            "80 tools cover x. 67 are read-only.",
+            vec![(Total, 80, 1), (ReadOnly, 67, 1)],
+        ),
+        (
+            "Sixty-seven are `readOnlyHint: true`.",
+            vec![(ReadOnly, 67, 1)],
+        ),
+        (
+            "Sixty-seven of the 80 tools are `readOnlyHint: true`. These thirteen are not.",
+            vec![(ReadOnly, 67, 1), (Total, 80, 1), (Write, 13, 1)],
+        ),
+        (
+            "  - The 13 that write each say what they change.",
+            vec![(Write, 13, 1)],
+        ),
+        ("Thirteen write a file or act on the", vec![(Write, 13, 1)]),
+        ("Of the thirteen that write files", vec![(Write, 13, 1)]),
+    ] {
+        assert_eq!(claim_summary(text)?, want, "{text:?}");
+    }
+    Ok(())
+}
+
+/// A claim wrapped across lines is still found, on the line of its number.
+#[test]
+fn tool_counts_finds_a_claim_wrapped_across_lines() -> Result<(), TestError> {
+    use tool_counts::Kind::{Total, Write};
+    assert_eq!(
+        claim_summary("one\ntwo\nsipnab registers 80\nMCP tools.")?,
+        vec![(Total, 80, 3)],
+        "the number is on line 3 and `tools` on line 4"
+    );
+    assert_eq!(
+        claim_summary("x names the thirteen that\n  are not.")?,
+        vec![(Write, 13, 1)],
+        "a write count wrapped before `are not`"
+    );
+    Ok(())
+}
+
+/// Counts of other things, a version number and a subset below the floor of
+/// any total are not claims about the surface.
+#[test]
+fn tool_counts_ignores_what_is_not_a_surface_count() -> Result<(), TestError> {
+    for text in [
+        "before 0.5.130 the MCP lint tools honored a",
+        "It installs the two tools.",
+        "Its tool table listed 7 of the 11 registered tools.",
+        "All 8 additional tools registered",
+        "tools 80",
+        "80 toolsets",
+        "80 a b c d tools",
+        "it mirrored 7 of a call's 13 messages",
+        "Thirteen are synthetic",
+        "Most tools only read what sipnab holds.",
+        "sipnab sends rtpengine three of its commands, and no others. All three only\nread:",
+        "19 are read-only",
+    ] {
+        assert_eq!(claim_summary(text)?, vec![], "{text:?} is no surface count");
+    }
+    Ok(())
+}
+
+/// Edges: empty text, a claim at offset 0, a number in emphasis, and
+/// several claims numbered by line.
+#[test]
+fn tool_counts_claim_edges() -> Result<(), TestError> {
+    use tool_counts::Kind::{ReadOnly, Total};
+    assert_eq!(claim_summary("")?, vec![], "empty text has no claim");
+    assert_eq!(
+        claim_summary("20 tools; 20 only read; 2 that write")?,
+        vec![
+            (tool_counts::Kind::Total, 20, 1),
+            (ReadOnly, 20, 1),
+            (tool_counts::Kind::Write, 2, 1)
+        ],
+        "the floor is inclusive, and a write count has none"
+    );
+    assert_eq!(
+        claim_summary("80 tools, café; 67 only read")?,
+        vec![(Total, 80, 1), (ReadOnly, 67, 1)],
+        "text that is not ASCII is read past"
+    );
+    assert_eq!(claim_summary("80 tools")?, vec![(Total, 80, 1)], "offset 0");
+    assert_eq!(
+        claim_summary("the **80** tools")?,
+        vec![(Total, 80, 1)],
+        "a number in bold is still stated"
+    );
+    assert_eq!(
+        claim_summary("80 tools\n\n66 only read\n")?,
+        vec![(Total, 80, 1), (ReadOnly, 66, 3)],
+        "each claim carries its own line"
+    );
+    let claims = tool_counts::claims("x 76 tools.")?;
+    assert!(
+        claims.first().is_some_and(|c| c.text.contains("76 tools")),
+        "the matched words go into the failure message: {claims:?}"
+    );
+    Ok(())
+}
+
+/// Text that states the registry's counts has nothing wrong.
+#[test]
+fn tool_counts_accepts_counts_that_match() -> Result<(), TestError> {
+    let text = "80 MCP tools.\n- 67 only read.\n- The 13 that write.\nSixty-seven of the \
+                80 tools are `readOnlyHint: true`. These thirteen are not.";
+    assert_eq!(
+        tool_counts::wrong_claims(text, SURFACE, &[])?,
+        vec![],
+        "every count matches"
+    );
+    Ok(())
+}
+
+/// Each kind of count is held to its own number.
+#[test]
+fn tool_counts_reports_each_wrong_kind() -> Result<(), TestError> {
+    use tool_counts::Kind::{ReadOnly, Total, Write};
+    for (text, kind, value) in [
+        (
+            "By default the server loads all ten bundles, 76 tools.",
+            Total,
+            76,
+        ),
+        ("  - 66 only read.", ReadOnly, 66),
+        ("  - The 12 that write each say", Write, 12),
+        ("Sixty-six are `readOnlyHint: true`.", ReadOnly, 66),
+    ] {
+        let wrong = tool_counts::wrong_claims(text, SURFACE, &[])?;
+        assert_eq!(
+            wrong.iter().map(|c| (c.kind, c.value)).collect::<Vec<_>>(),
+            vec![(kind, value)],
+            "{text:?} must be reported"
+        );
+    }
+    Ok(())
+}
+
+/// An excused phrase covers the claim inside it and nothing else.
+#[test]
+fn tool_counts_excuses_only_the_claim_inside_the_phrase() -> Result<(), TestError> {
+    let past = "There were 24 MCP tools when this analysis was written";
+    assert_eq!(
+        tool_counts::wrong_claims(past, SURFACE, &[])?,
+        tool_counts::claims(past)?,
+        "without the excuse the historical count is wrong"
+    );
+    assert_eq!(
+        tool_counts::wrong_claims(past, SURFACE, &[past])?,
+        vec![],
+        "the excuse covers it"
+    );
+    let both = format!("{past}. Now 76 tools.");
+    assert_eq!(
+        tool_counts::wrong_claims(&both, SURFACE, &[past])?
+            .iter()
+            .map(|c| c.value)
+            .collect::<Vec<_>>(),
+        vec![76],
+        "the excuse must not cover a claim outside it"
+    );
+    Ok(())
+}
+
+/// A table of `--mcp-tools` selections that states what the bundles load
+/// has no wrong row.
+#[test]
+fn tool_counts_listed_table_that_matches() {
+    let text = "| `--mcp-tools` | Tools listed |\n|---|---|\n| not given | 3 |\n\
+                | `core` | 2 |\n| `core,vcon` | 3 |\n";
+    assert_eq!(
+        tool_counts::wrong_listed_rows(text, BUNDLES),
+        (1, vec![]),
+        "one table, every row right"
+    );
+}
+
+/// A stale total, a stale bundle row and a selection naming nothing are
+/// each reported with what the bundles give.
+#[test]
+fn tool_counts_listed_table_reports_wrong_rows() {
+    let text = "intro\n| `--mcp-tools` | Tools listed |\n|---|---|\n| not given | 76 |\n\
+                | `core` | 9 |\n| `nosuch` | 1 |\n";
+    let (tables, wrong) = tool_counts::wrong_listed_rows(text, BUNDLES);
+    assert_eq!(tables, 1, "one table");
+    let got: Vec<_> = wrong
+        .iter()
+        .map(|r| (r.line, r.selection.as_str(), r.stated, r.expected))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            (4, "not given", 76, Some(3)),
+            (5, "`core`", 9, Some(2)),
+            (6, "`nosuch`", 1, None),
+        ],
+        "each wrong row with its line and the bundles' number"
+    );
+}
+
+/// Edges: no table, a table that ends at a blank line, `full`, a single tool
+/// name, a repeated bundle, spaces in the list and two tables.
+#[test]
+fn tool_counts_listed_table_edges() {
+    assert_eq!(
+        tool_counts::wrong_listed_rows("no table here\n| a | 1 |\n", BUNDLES),
+        (0, vec![]),
+        "a table without the header is not read"
+    );
+    let ended = "| `--mcp-tools` | Tools listed |\n|---|---|\n| `core` | 2 |\n\n| `core` | 9 |\n";
+    assert_eq!(
+        tool_counts::wrong_listed_rows(ended, BUNDLES),
+        (1, vec![]),
+        "a row after the blank line belongs to another table"
+    );
+    let shapes = "| `--mcp-tools` | Tools listed |\n|---|---|\n| `full` | 3 |\n| `a` | 1 |\n\
+                  | `core,core` | 2 |\n| `core, vcon` | 3 |\n| `a,core` | 2 |\n\n\
+                  | `--mcp-tools` | Tools listed |\n|---|---|\n| `vcon` | 1 |\n";
+    assert_eq!(
+        tool_counts::wrong_listed_rows(shapes, BUNDLES),
+        (2, vec![]),
+        "full, a tool, a repeat, spaces, an overlap; two tables"
+    );
 }

@@ -22,6 +22,13 @@ entry that carries them.
   - Do: Delete `--mcp-sampling-budget` from service files and scripts.
   - Effect: The library's `sipnab::mcp::sampling` module, which nothing called, is removed.
 
+### Fixed
+
+- **The MCP docs no longer state tool counts the server does not have.**
+  - Was: The deployment guide and the README gave tool counts from earlier releases.
+  - Effect: Every page that states a tool count matches the server; some pages no longer give a number.
+  - Docs: [Load only the tools an agent needs](docs/mcp-deploy.md#load-only-the-tools-an-agent-needs)
+
 ## [0.5.282] - 2026-12-03
 
 ### Added
