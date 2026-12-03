@@ -10,9 +10,14 @@ entry that carries them.
 
 ## [Unreleased]
 
-**Held:** the 2026-12-02 merge train lands first, in the coordinator's order (the CLI-order PR, #982, the gh-retry PR, #983); the release follows at once.
+### Fixed
 
-Not released. The commit message check runs a small development tool instead of building sipnab; no user of the released artifacts can see it.
+- **The MCP docs no longer state tool counts the server does not have.**
+  - Was: The deployment guide and the README gave tool counts from earlier releases.
+  - Effect: Every page that states a tool count matches the server; some pages no longer give a number.
+  - Docs: [Load only the tools an agent needs](docs/mcp-deploy.md#load-only-the-tools-an-agent-needs)
+
+## [0.5.282] - 2026-12-03
 
 ### Added
 
@@ -36,10 +41,6 @@ Not released. The commit message check runs a small development tool instead of 
 
 ### Fixed
 
-- **The MCP docs no longer state tool counts the server does not have.**
-  - Was: The deployment guide and the README gave tool counts from earlier releases.
-  - Effect: Every page that states a tool count matches the server; some pages no longer give a number.
-  - Docs: [Load only the tools an agent needs](docs/mcp-deploy.md#load-only-the-tools-an-agent-needs)
 - **The TUI action trail records a stream save that found no stream as failed.**
   - Was: A WAV save from Stream Detail whose stream had left memory said `Stream not found` and the trail recorded `ok`.
   - Effect: The trail records `failed` for it, for WAV and RTP JSON saves.
