@@ -416,6 +416,10 @@ pub struct App {
     /// Completion messages pushed by detached workers (clipboard export),
     /// drained into the status line each tick.
     async_messages: Arc<parking_lot::Mutex<Vec<StatusMessage>>>,
+    /// The copy `Y` in the call list runs on its clipboard worker:
+    /// [`clipboard::copy_to_clipboard`] in production; tests install one that
+    /// never touches a clipboard (`use_slow_test_clipboard_for_test`).
+    clipboard_copy: fn(&str) -> StatusMessage,
     /// Whether the terminal should capture mouse events (wheel scrolling).
     /// Toggled with F12; while `false` the terminal's native drag-to-select
     /// works, at the cost of wheel scrolling. The event loop reconciles the
@@ -661,6 +665,7 @@ impl App {
             pcap_load: None,
             pending_save: None,
             async_messages: Arc::new(parking_lot::Mutex::new(Vec::new())),
+            clipboard_copy: clipboard::copy_to_clipboard,
             mouse_capture_enabled: true,
             name_mode: NameMode::default(),
             declared_one_way_delay_ms: None,

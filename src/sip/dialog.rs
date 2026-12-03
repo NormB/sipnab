@@ -13,7 +13,7 @@ use std::net::IpAddr;
 use chrono::{DateTime, Utc};
 
 use super::SipMessage;
-use super::dialog_state_machine::{Arrival, Cell, family_of_seed, transition};
+use super::dialog_state_machine::{Arrival, Cell, Family, family_of_seed, transition};
 use super::method::SipMethod;
 use super::sdp_timeline::SdpExchange;
 use super::timing::DialogTiming;
@@ -28,11 +28,18 @@ pub enum DialogState {
     Ringing,
     /// 200 OK to INVITE received; media session active.
     InCall,
-    /// BYE completed; dialog terminated normally.
+    /// BYE completed; dialog terminated normally. Only an answered call (or
+    /// one a capture saw from its middle) gets here: a BYE in an early dialog
+    /// ends no session, and the INVITE's final response decides the call.
     Completed,
-    /// The INVITE transaction was terminated: a CANCEL was seen, a 487 came
-    /// back, or both. Either alone is enough — the CANCEL can take a different
-    /// path from the response, and a capture can begin mid-dialog.
+    /// The cancel took effect: the 487 to the INVITE came back, or a CANCEL
+    /// was seen and no final response followed within 64*T1 (32 s) on the
+    /// capture clock ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1),
+    /// [section 9.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.2)).
+    /// The 487 alone is enough, so a capture that missed the CANCEL still
+    /// reports it. A CANCEL by itself changes nothing: until the 487 or the
+    /// timeout the call keeps its label, and a 2xx, 486 or 302 that crossed
+    /// the CANCEL decides the call instead.
     Canceled,
     /// Final error response received (4xx, 5xx, or 6xx).
     Failed,
@@ -116,9 +123,11 @@ impl DialogState {
     /// over. Exhaustive rather than a wildcard, so a new variant has to be
     /// classified here.
     ///
-    /// Final is not the same as frozen: a `Canceled` call can still be
-    /// answered by a `2xx` that raced the `CANCEL`. Callers that act on a
-    /// final state watch `updated_at` for exactly that reason.
+    /// An INVITE call's final state is never replaced: the transition table
+    /// moves only an undecided call, which is property P1 of
+    /// `docs/design/formal-sip-dialog.md`. The REGISTER and SUBSCRIBE
+    /// machines' answers are not guarded that way, so callers that act on a
+    /// final state still watch `updated_at`.
     #[must_use]
     pub const fn is_final(&self) -> bool {
         match self {
@@ -313,6 +322,52 @@ pub struct SipDialog {
     /// [`MAX_SEEN_CSEQ_PER_DIALOG`]). Key format:
     /// `"<R|r><status> <seq> <method>"`.
     pub(crate) seen_cseq: std::collections::HashSet<String>,
+    /// Whether this dialog has carried a BYE request. A 2xx to the INVITE
+    /// that crossed the caller's early BYE answers a call that BYE ended
+    /// ([RFC 3261 section 15.1.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-15.1.2)).
+    pub(crate) bye_seen: bool,
+    /// When the first CANCEL of this INVITE dialog was seen, while the call
+    /// had no final response yet. A CANCEL decides nothing by itself; when no
+    /// final response follows within [`CANCEL_TIMEOUT`] the call is
+    /// `Canceled` ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1)),
+    /// on the capture clock: see [`Self::state_at`] and [`update_state`].
+    pub(crate) cancel_seen_at: Option<DateTime<Utc>>,
+    /// The CSeq numbers of the re-INVITEs this dialog carried: INVITE
+    /// requests sent inside an established dialog, which carry a `To` tag
+    /// ([RFC 3261 section 12.2.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.2.1.1))
+    /// and arrive once the call has its answer.
+    /// A response to one of these renegotiates the session and does not
+    /// answer the call; the CSeq method alone cannot tell the two apart
+    /// (capped; see [`MAX_REINVITES_PER_DIALOG`]).
+    pub(crate) reinvite_cseqs: Vec<u32>,
+}
+
+/// Cap on the re-INVITE CSeq numbers one dialog remembers, for the same reason
+/// as [`MAX_SEEN_CSEQ_PER_DIALOG`]: a peer cycling CSeq numbers must not grow
+/// memory without bound. A re-INVITE past the cap is not remembered, and its
+/// response is read as the INVITE's, which every state guard still bounds.
+pub(crate) const MAX_REINVITES_PER_DIALOG: usize = 64;
+
+/// How long after a CANCEL a call with no final response is `Canceled`:
+/// 64*T1 with RFC 3261's default T1 of 500 ms
+/// ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1):
+/// with no final response for the original request in 64*T1 seconds, the
+/// client SHOULD consider the original transaction canceled).
+pub(crate) const CANCEL_TIMEOUT: chrono::TimeDelta = chrono::TimeDelta::seconds(32);
+
+/// Has an INVITE dialog in `state`, which saw its first CANCEL at
+/// `cancel_seen_at`, reached the CANCEL timeout by `now`?
+///
+/// One rule for both places that apply it: [`SipDialog::state_at`] and
+/// [`update_state`]. Only an undecided call (`Trying`, `Ringing`) times out;
+/// one with a final response keeps it.
+fn cancel_timed_out(
+    state: &DialogState,
+    cancel_seen_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> bool {
+    matches!(state, DialogState::Trying | DialogState::Ringing)
+        && cancel_seen_at.is_some_and(|at| now >= at + CANCEL_TIMEOUT)
 }
 
 /// Cap on per-dialog seen-CSeq entries: a hostile peer cycling CSeq
@@ -451,8 +506,12 @@ impl SipDialog {
     /// The state as of `now` (the capture's clock), for views that ask
     /// "is this dialog over?".
     ///
-    /// The state machine moves only on messages, so two REGISTER dialogs
-    /// that end in silence never reach a final state there:
+    /// The state machine moves only on messages, so an INVITE dialog whose
+    /// CANCEL drew no final response, and two REGISTER dialogs, that end in
+    /// silence never reach a final state there:
+    /// - an INVITE dialog still `Trying` or `Ringing` 64*T1 (32 s) or more
+    ///   after its first CANCEL is `Canceled`
+    ///   ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1));
     /// - one still `Trying` whose newest final answer is a non-2xx (a
     ///   `401`/`407`, an auth loop) and that sent no REGISTER with a higher
     ///   CSeq after it is `Failed`; a credentialed retry still waiting for
@@ -464,6 +523,9 @@ impl SipDialog {
     /// Every other dialog returns [`Self::state`] unchanged.
     #[must_use]
     pub fn state_at(&self, now: DateTime<Utc>) -> DialogState {
+        if cancel_timed_out(&self.state, self.cancel_seen_at, now) {
+            return DialogState::Canceled;
+        }
         if self.method != SipMethod::Register {
             return self.state.clone();
         }
@@ -673,6 +735,11 @@ impl SipDialog {
             refer_to: None,
             siprec_metadata: None,
             seen_cseq: seen_cseq_key(msg).into_iter().collect(),
+            // Both filled by `update_state`, which runs on the opening message
+            // too.
+            bye_seen: false,
+            reinvite_cseqs: Vec::new(),
+            cancel_seen_at: None,
         })
     }
 }
@@ -706,10 +773,20 @@ impl SipDialog {
 /// May rewrite `dialog.state`, and records the remote tag in `dialog.to_tag`
 /// when this message's `To` tag is stronger evidence of the remote end than
 /// the one held (see `RemoteTagBasis`), or in `dialog.forked_answers` when it
-/// is another fork's `2xx` after the dialog's own. No other fields are
-/// touched.
+/// is another fork's `2xx` after the dialog's own. A BYE sets
+/// `dialog.bye_seen` and a re-INVITE's CSeq number goes to
+/// `dialog.reinvite_cseqs`, which later responses read. The first CANCEL of
+/// an undecided INVITE dialog sets `dialog.cancel_seen_at`; a message that
+/// arrives 64*T1 (32 s) or more after it, with the call still
+/// undecided, first makes the call `Canceled`. No other fields are touched.
 pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
     let family = family_of_seed(&dialog.method);
+    // RFC 3261 9.1: no final response 64*T1 after the CANCEL, and the call
+    // is canceled. The capture clock is this message's time, so the order the
+    // dialog's own messages arrive in decides it, as for every other rule.
+    if cancel_timed_out(&dialog.state, dialog.cancel_seen_at, msg.timestamp) {
+        dialog.state = DialogState::Canceled;
+    }
     let cseq_method = msg.cseq().map(|(_, m)| SipMethod::parse(m));
     let cell = if msg.is_request {
         msg.method.as_ref().map(|method| {
@@ -736,6 +813,10 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
                     cseq_method: cseq_method.as_ref(),
                     code,
                     granted_expiry: crate::sip::registration_expiry(msg),
+                    after_bye: dialog.bye_seen,
+                    reinvite: msg
+                        .cseq()
+                        .is_some_and(|(seq, _)| dialog.reinvite_cseqs.contains(&seq)),
                 },
                 dialog.state(),
             )
@@ -743,6 +824,40 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
     };
     if let Some(Cell::To(next)) = cell {
         dialog.state = next;
+    }
+
+    // What later responses need to know about the requests this dialog has
+    // carried: which CSeq numbers are re-INVITEs, and whether a BYE was seen.
+    if msg.is_request {
+        match msg.method.as_ref() {
+            // A re-INVITE is sent inside an established dialog (RFC 3261
+            // section 14): it carries a `To` tag AND the call already has its
+            // answer. A `To` tag alone is not enough: some UAs put one on the
+            // call's own INVITE, and reading that as a re-INVITE left the
+            // call's final response deciding nothing.
+            Some(SipMethod::Invite)
+                if msg.to_tag().is_some()
+                    && !matches!(dialog.state, DialogState::Trying | DialogState::Ringing) =>
+            {
+                if let Some((seq, _)) = msg.cseq()
+                    && !dialog.reinvite_cseqs.contains(&seq)
+                    && dialog.reinvite_cseqs.len() < MAX_REINVITES_PER_DIALOG
+                {
+                    dialog.reinvite_cseqs.push(seq);
+                }
+            }
+            Some(SipMethod::Bye) => dialog.bye_seen = true,
+            // The 64*T1 clock runs from the first CANCEL, and only for a call
+            // the CANCEL could still end.
+            Some(SipMethod::Cancel)
+                if family == Family::Invite
+                    && dialog.cancel_seen_at.is_none()
+                    && matches!(dialog.state, DialogState::Trying | DialogState::Ringing) =>
+            {
+                dialog.cancel_seen_at = Some(msg.timestamp);
+            }
+            _ => {}
+        }
     }
 
     // The remote tag, from the strongest evidence seen. A tag equal to the
@@ -1624,11 +1739,12 @@ mod tests {
         update_state(&mut dialog, &ringing);
         assert_eq!(dialog.state, DialogState::Ringing);
 
+        // RFC 3261 9.1: the CANCEL only asks; the call keeps its label.
         let cancel = make_request("CANCEL")?;
         update_state(&mut dialog, &cancel);
-        assert_eq!(dialog.state, DialogState::Canceled);
+        assert_eq!(dialog.state, DialogState::Ringing);
 
-        // 487 confirms the cancellation
+        // 9.2: the 487 says the cancel took effect.
         let terminated = make_response(487, "Request Terminated", "INVITE")?;
         update_state(&mut dialog, &terminated);
         assert_eq!(dialog.state, DialogState::Canceled);
@@ -2236,6 +2352,55 @@ mod tests {
         Ok(())
     }
 
+    /// An INVITE that carries a `To` tag before the call has any answer is
+    /// still the call's own INVITE, not a re-INVITE: a re-INVITE is sent in
+    /// an established dialog ([RFC 3261 section 14](https://www.rfc-editor.org/rfc/rfc3261.html#section-14)). Initial requests should
+    /// not carry the tag (8.1.1.2), but some do, and reading this one as a
+    /// re-INVITE left its 2xx, 486 or BYE deciding nothing.
+    #[test]
+    fn a_to_tag_on_the_calls_own_invite_does_not_make_it_a_reinvite() -> Result<(), TestError> {
+        let tagged_invite = || -> Result<SipMessage, TestError> {
+            let raw = build_sip(
+                "INVITE sip:bob@example.com SIP/2.0",
+                &[
+                    "From: \"Alice\" <sip:alice@example.com>;tag=t1",
+                    "To: \"Bob\" <sip:bob@example.com>;tag=t2",
+                    "Call-ID: dialog-test@example.com",
+                    "CSeq: 1 INVITE",
+                    "Content-Length: 0",
+                ],
+                b"",
+            );
+            Ok(parse_sip(
+                &raw,
+                ts()?,
+                localhost(),
+                localhost(),
+                5060,
+                5060,
+                TransportProto::Udp,
+            )?)
+        };
+        for (code, outcome) in [
+            (200, DialogState::InCall),
+            (486, DialogState::Failed),
+            (302, DialogState::Redirected),
+        ] {
+            let mut store = crate::sip::dialog_store::DialogStore::new(16, false);
+            store.process_message(tagged_invite()?);
+            store.process_message(make_tagged_response(code, "1 INVITE", "t1", "t2")?);
+            let dialog = store
+                .get("dialog-test@example.com")
+                .ok_or("the store holds the call")?;
+            assert_eq!(
+                dialog.state(),
+                &outcome,
+                "a {code} to the call's own INVITE decides the call, To tag or not"
+            );
+        }
+        Ok(())
+    }
+
     /// A 503 error response to the initial INVITE moves the dialog to Failed.
     #[test]
     fn invite_failed() -> Result<(), TestError> {
@@ -2291,8 +2456,9 @@ mod tests {
         let mut dialog = SipDialog::new(&invite).ok_or("should create dialog")?;
 
         update_state(&mut dialog, &make_response(180, "Ringing", "INVITE")?);
+        // RFC 3261 9.1: the CANCEL only asks; the call keeps its label.
         update_state(&mut dialog, &make_request("CANCEL")?);
-        assert_eq!(dialog.state, DialogState::Canceled);
+        assert_eq!(dialog.state, DialogState::Ringing);
 
         // The 200 races the CANCEL and wins — the call was established.
         update_state(&mut dialog, &make_response(200, "OK", "INVITE")?);

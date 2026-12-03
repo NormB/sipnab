@@ -100,16 +100,20 @@ impl App {
     /// execute a deferred save, and drain detached-worker messages.
     pub fn settle_background_work(&mut self) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while self.pcap_load.is_some() {
-            controllers::poll_pcap_load(self);
-            if self.pcap_load.is_none() {
+        // A pcap load and a clipboard copy both finish on another thread; wait
+        // for both, so what is drawn next does not depend on thread timing.
+        loop {
+            if self.pcap_load.is_some() {
+                controllers::poll_pcap_load(self);
+            }
+            if self.pcap_load.is_none() && crate::tui::clipboard::copies_in_flight() == 0 {
                 break;
             }
             if std::time::Instant::now() >= deadline {
                 // gate: panic because this is a test helper whose only callers
-                // are the integration suites, and a load that never settles
-                // must fail the test rather than hang it.
-                panic!("background pcap load did not settle within 30s");
+                // are the integration suites, and a load or a copy that never
+                // settles must fail the test rather than hang it.
+                panic!("background pcap load or clipboard copy did not settle within 30s");
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
@@ -118,6 +122,22 @@ impl App {
         while !self.async_messages.lock().is_empty() {
             self.drain_async_messages();
         }
+    }
+
+    /// Make `Y`'s copy a fake that never touches a clipboard and reports
+    /// `Copied N bytes (test)`, after a 50 ms delay (test helper).
+    ///
+    /// The delay is the point: the copy runs on a worker thread, and a
+    /// snapshot taken after `handle_key` must show the copy's outcome however
+    /// slow that thread is, so `settle_background_work` has to wait for it
+    /// rather than drain only what has already arrived.
+    #[doc(hidden)]
+    pub fn use_slow_test_clipboard_for_test(&mut self) {
+        fn slow_fake_copy(text: &str) -> crate::tui::StatusMessage {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            crate::tui::StatusMessage::info(format!("Copied {} bytes (test)", text.len()))
+        }
+        self.clipboard_copy = slow_fake_copy;
     }
 
     /// Clear the file-open dialog's manual path and reset its cursor

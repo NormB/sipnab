@@ -2161,9 +2161,12 @@ fn root_community_file_links_resolve() -> Result<(), TestError> {
     // docs/install.md#report-a-security-problem.
     // 176 -> 177 (no address in a trailer): CONTRIBUTING.md's "Signing off
     // commits" links #never-publish-a-machine-an-account-or-a-network.
-    // 177 -> 178 (the hooks leave CI's gates to CI): CONTRIBUTING.md's "What
+    // 177 -> 182 (AI policy): AI_POLICY.md joins ROOT_FILES with 4 relative
+    // .md links (MAINTAINERS.md and three CONTRIBUTING.md sections), and
+    // README.md links it (+1).
+    // 182 -> 183 (the hooks leave CI's gates to CI): CONTRIBUTING.md's "What
     // the hooks leave to CI" links #before-you-push.
-    const EXPECTED_COMMUNITY_LINKS: usize = 178;
+    const EXPECTED_COMMUNITY_LINKS: usize = 183;
     const ROOT_FILES: &[&str] = &[
         "README.md",
         "SUPPORT.md",
@@ -2173,6 +2176,7 @@ fn root_community_file_links_resolve() -> Result<(), TestError> {
         "CODE_OF_CONDUCT.md",
         "ROADMAP.md",
         "GOVERNANCE.md",
+        "AI_POLICY.md",
     ];
     let mut problems = Vec::new();
     let mut seen = 0;

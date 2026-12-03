@@ -71,22 +71,17 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ),
     (
         "CHANGELOG.md",
-        r#"- **`--fraud-destination <ISO,...>`: the fraud detector knows where a call is"#,
+        r#"- **`--fraud-destination <ISO,...>` reports an INVITE to a watched country on sight.**"#,
         r#"the clap value name `ISO,...`, a comma-separated list, as `--help` prints `--fraud-destination <ISO,...>`"#,
     ),
     (
         "CHANGELOG.md",
-        r#"    ("Saving capture.pcap…" or "Decoding audio…") actually painted."#,
+        r#"  - Effect: saves and audio decode show "Saving capture.pcap…" or "Decoding audio…"; the Mermaid clipboard copy cannot hang the UI."#,
         r#"the TUI status texts sipnab prints, verbatim: `Saving {path}…` (src/tui/controllers/save_dialog.rs), `Decoding audio…` (src/tui/controllers/stream.rs) and `Loading {file}… {packets} packets` (src/tui/controllers/file_open.rs)"#,
     ),
     (
         "CHANGELOG.md",
-        r#"  line such as "Loading capture.pcap… 50000 packets"."#,
-        r#"the TUI status texts sipnab prints, verbatim: `Saving {path}…` (src/tui/controllers/save_dialog.rs), `Decoding audio…` (src/tui/controllers/stream.rs) and `Loading {file}… {packets} packets` (src/tui/controllers/file_open.rs)"#,
-    ),
-    (
-        "CHANGELOG.md",
-        r#"    "Saving capture.pcap…" or "Decoding audio…" status."#,
+        r#"  - Effect: the line reads like "Loading capture.pcap… 50000 packets"; dialogs appear while the file parses."#,
         r#"the TUI status texts sipnab prints, verbatim: `Saving {path}…` (src/tui/controllers/save_dialog.rs), `Decoding audio…` (src/tui/controllers/stream.rs) and `Loading {file}… {packets} packets` (src/tui/controllers/file_open.rs)"#,
     ),
     (

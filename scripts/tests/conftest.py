@@ -125,3 +125,38 @@ def load(stem: str):
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
+
+
+def fake_gh(base: pathlib.Path, *answers) -> pathlib.Path:
+    """A directory holding a `gh` that answers each call from ANSWERS in turn.
+
+    Each answer is (exit status, stdout, stderr); the last one repeats. Every
+    call's arguments are appended to BASE/calls.log. Put the directory first
+    on PATH. For the callers of scripts/gh-retry.py (GH-API-TRANSIENT-RETRY).
+    """
+    (base / "answers").write_text("\n".join(f"{c}\t{o}\t{e}" for c, o, e in answers))
+    bindir = base / "fake-gh-bin"
+    bindir.mkdir()
+    gh = bindir / "gh"
+    gh.write_text(
+        f"""#!{sys.executable}
+import pathlib, sys
+d = pathlib.Path({str(base)!r})
+with (d / "calls.log").open("a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+n = len((d / "calls.log").read_text().splitlines())
+lines = (d / "answers").read_text().splitlines()
+code, out, err = lines[min(n, len(lines)) - 1].split("\\t")
+sys.stdout.write(out)
+sys.stderr.write(err)
+sys.exit(int(code))
+"""
+    )
+    gh.chmod(0o755)
+    return bindir
+
+
+def fake_gh_calls(base: pathlib.Path) -> list:
+    """The calls fake_gh's `gh` received, one line of arguments each."""
+    log = base / "calls.log"
+    return log.read_text().splitlines() if log.exists() else []

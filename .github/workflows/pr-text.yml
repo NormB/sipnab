@@ -230,7 +230,9 @@ jobs:
           git rev-list --reverse "$BASE_SHA..$HEAD_SHA" > "$dir/shas"
           : > "$dir/commits.json"
           while IFS= read -r sha; do
-            gh api "repos/$REPO/commits/$sha" --jq '[.]' >> "$dir/commits.json"
+            # scripts/gh-retry.py retries a read that answers 5xx or gets no
+            # answer, so one 502 does not fail this required check.
+            python3 scripts/gh-retry.py api "repos/$REPO/commits/$sha" --jq '[.]' >> "$dir/commits.json"
           done < "$dir/shas"
           python3 scripts/check-dco.py --owner "$OWNER" "$dir/commits.json"
 

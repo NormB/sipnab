@@ -222,17 +222,38 @@ pub(in crate::tui) fn spawn_copy_worker(
     copy: fn(&str) -> crate::tui::StatusMessage,
 ) {
     let worker_messages = Arc::clone(&messages);
+    COPIES_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let spawned = std::thread::Builder::new()
         .name("clipboard".to_string())
         .spawn(move || {
             let msg = copy(&text);
             worker_messages.lock().push(msg);
+            // After the push, so a waiter that sees zero finds the outcome
+            // already queued.
+            COPIES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         });
     if let Err(e) = spawned {
+        COPIES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         messages
             .lock()
             .push(crate::tui::StatusMessage::error(format!("Clipboard: {e}")));
     }
+}
+
+/// Copy workers started and not yet finished, in this process.
+///
+/// A copy runs on a detached thread and reports into the App's message
+/// queue; the event loop drains that queue a tick later. The test helpers'
+/// `settle_background_work` stands in for those ticks, and has to wait for
+/// the workers too, or a frame drawn right after the key shows "Copying…"
+/// or the outcome depending on thread timing (TUI-SNAPSHOT-COPY-RACE).
+/// Process-wide rather than per App: the worker gets only the queue, and a
+/// waiter that also waits for another App's copy only waits a little longer.
+static COPIES_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many copy workers are still running.
+pub(in crate::tui) fn copies_in_flight() -> usize {
+    COPIES_IN_FLIGHT.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 // ── Tests ───────────────────────────────────────────────────────────

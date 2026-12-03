@@ -6991,11 +6991,14 @@ fn packaging_scripts_reference_existing_paths() -> Result<(), TestError> {
     // 351 -> 352 (the th_mapping_test macOS race): sanitizers.yml's push paths
     // list `tests/support/drain.rs`, which hep_test now includes (+1).
     // Measurement: the scan read 352 with the change staged.
-    // 352 -> 355 (the hooks leave CI's gates to CI): ci.yml's new
+    // 352 -> 354 (GH-API-TRANSIENT-RETRY): pr-text.yml's `dco` job names
+    // `scripts/gh-retry.py` in its comment and in its command (+2).
+    // Measurement: the scan read 354 with the change staged.
+    // 354 -> 357 (the hooks leave CI's gates to CI): ci.yml's new
     // "Non-Linux cfg arms" step names `scripts/check-non-linux.sh` in its
     // comment, its command and its error line (+3). Measurement: the scan read
-    // 355 with the change staged.
-    const EXPECTED_REFERENCES: usize = 355;
+    // 357 with the change staged.
+    const EXPECTED_REFERENCES: usize = 357;
     assert_eq!(
         checked, EXPECTED_REFERENCES,
         "packaging path scan saw {checked} references, expected \

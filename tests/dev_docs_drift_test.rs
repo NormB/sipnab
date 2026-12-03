@@ -1116,13 +1116,16 @@ fn linked_code_targets_exist() -> Result<(), TestError> {
     // build-ci-release.md's commit-msg section links
     // tests/support/message_identity.rs, where the rules now live, and
     // crates/sipnab-message-check/src/main.rs, the binary that runs them.
-    // 928 -> 924 (the hooks leave CI's gates to CI, -4): build-ci-release.md
+    // 928 -> 929 (GH-API-TRANSIENT-RETRY, +1): build-ci-release.md's section
+    // on a job no runner took links scripts/gh-retry.py. Measurement: the
+    // scan read 929 with main ec2b2042e merged and the change staged.
+    // 929 -> 925 (the hooks leave CI's gates to CI, -4): build-ci-release.md
     // no longer links bpf/rust-toolchain.toml, .githooks/pre-push (the
     // pre-push list), .github/feature-combos.txt, scripts/gate-cache.py or
     // scripts/parallel-tests.py where those gates were described (-5), and
     // links scripts/preflight.sh for Vale by hand (+1); testing.md swaps a
     // scripts/gate-cache.py link for .github/feature-combos.txt (0).
-    const EXPECTED_CODE_LINKS: usize = 924;
+    const EXPECTED_CODE_LINKS: usize = 925;
     assert_eq!(
         seen, EXPECTED_CODE_LINKS,
         "code-link extraction found {seen} links, expected {EXPECTED_CODE_LINKS}. \
@@ -2909,7 +2912,11 @@ fn line_citations_point_at_the_code_they_name() -> Result<(), TestError> {
     // today's file; 5 were re-pointed to a range, which `CITE` does not read.
     // None of the 23 lost its check: each carries a phrase or a pin, which
     // `two_part_reference_test` now requires of every line citation.
-    let expected = 148;
+    // 148 -> 149 on 2026-12-01: docs/design/formal-sip-dialog.md, a new page.
+    // Attributed by measurement: with the page untracked the checker examines
+    // 148 over 315 pages, with it staged 149 over 316; of its ten phrased line
+    // citations one names a symbol this checker resolves.
+    let expected = 149;
     assert_eq!(
         checked, expected,
         "the drift checker examined {checked} citations, not the {expected} \
