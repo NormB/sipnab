@@ -5869,7 +5869,10 @@ fn no_documentation_table_repeats_a_row() -> Result<(), TestError> {
     // one markdown file added.
     // 347 -> 349 (WC2a): docs/stability.md, the stability how-to, and its
     // generated mirror website/content/docs/stability.md.
-    const EXPECTED_MARKDOWN_FILES: usize = 349;
+    // 349 -> 350 (AI policy): AI_POLICY.md, which has no site mirror;
+    // `--diff-filter=A` on the staged diff lists it as the one markdown
+    // file added.
+    const EXPECTED_MARKDOWN_FILES: usize = 350;
     /// How many tables this gate expects to walk.
     ///
     /// Named rather than written twice. The count and the failure message
