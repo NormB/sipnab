@@ -344,7 +344,7 @@ fails with "tool not found" in the middle of the workflow.
 ### Result envelope and stdio: design reasons
 
 - **sipnab attaches `structuredContent` centrally**, on the way out of every
-  tool call, not per tool: fifty-odd tools build results in fifty-odd places,
+  tool call, not per tool: every tool builds its result in a place of its own,
   and a per-tool helper is a rule the next author has to remember. sipnab
   parses it from the text block rather than serializing a second time, so
   there is no second serialization to drift.
