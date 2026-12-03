@@ -4,35 +4,35 @@
 
 # sipnab pre-push hook (portable POSIX sh).
 #
-# Hard gate: refuse to push code that fails any of
+# Hard gate: refuse to push work that fails any of
 #   * scripts/commit-signature-check.sh: every pushed commit carries a good
 #     signature (first, since it needs no build),
+#   * scripts/commit-message-check.sh: no pushed message names a private
+#     identity or credits an AI assistant,
 #   * scripts/check-rustfmt.sh: the pinned nightly rustfmt over every tracked
 #     `.rs` file, the two packages the workspace excludes (`fuzz/`, `bpf/`)
 #     included,
-#   * `cargo clippy --workspace --all-features --all-targets -- -D warnings`,
-#   * `cargo doc --no-deps --all-features --workspace` (RUSTDOCFLAGS -D warnings),
-#   * `cd fuzz && cargo check`,
-#   * `vale` over .config/vale-paths.txt, or
-#   * `codespell` over .config/codespell-paths.txt.
-# These are the exact gaps that break CI -- unformatted, lint-dirty, doc-broken,
-# fuzz-broken, or misspelt work must never reach the remote, since CI runs all
-# six as blocking gates. The two prose gates arrived last and for cause: on
-# 2026-08-03 Vale turned main red with 12 passive-voice errors, and codespell
-# followed with two "pre-empt ==> preempt" hits, each found only after a push. The doc and fuzz gates matter because neither is built by
-# `cargo test` or `clippy --all-targets`: rustdoc lints (e.g. private intra-doc
-# links) and the separate fuzz workspace compile independently. Catching them
-# locally turns a 10-minute red-CI round-trip into seconds before push.
+#   * tests/release_delivery_test.rs, against the tags (only a push can ask),
+#   * scripts/deny-yanked-probe.py: no lock file holds a yanked crate version,
+#   * a test count in a commit message matches its diff, and
+#   * a pushed v* tag is signed and points at a commit whose CI is green.
+# Each judges the pushed commits, the tags or the lock files against
+# crates.io, which is what only a push has in hand.
+#
+# What this hook no longer runs (removed on 2026-12-02 as redundant): clippy,
+# rustdoc, the fuzz and BPF lints, the reduced and feature-matrix rows,
+# wasm32, the other architecture, the non-Linux arms, YANG, the TUI tests,
+# Vale, codespell and the site build.
+# CI runs every one of them on the exact tree the pull request holds, and a
+# pull request lands only on their success. Each one's place is marked below.
 #
 # Plus ONE conditional gate, at the end: validation against the real capture
 # corpus named by SIPNAB_CORPUS. It runs only when that variable resolves to a
-# readable directory, and says so in one line when it does not. Unlike the five
-# above, CI can never take this one over -- the captures carry PII and do not
-# leave the machine that recorded them. It is also the only place the corpus
-# runs at all: pre-commit runs its test pool with SIPNAB_CORPUS and
-# SIPNAB_VCON_DATASETS unset (a debug build replaying the corpus cost 1,158.7 s
-# of a 1,882.7 s suite on 2026-10-23), so this gate drives every binary that
-# reads either variable.
+# readable directory, and says so in one line when it does not. CI can never
+# take this one over -- the captures carry PII and do not leave the machine
+# that recorded them. It is also the only place the corpus runs at all: CI
+# and the pre-commit hook run without it, so this gate drives every binary
+# that reads SIPNAB_CORPUS or SIPNAB_VCON_DATASETS.
 #
 # Bypass for emergencies (use sparingly):
 #   SKIP_FMT_HOOK=1    git push ...   # skips ALL gates, corpus included
@@ -77,14 +77,12 @@ elif [ -n "$HOOK_TREE" ] && [ "$HOOK_OWN_DIR" != "$(CDPATH='' cd -- "$HOOK_TREE"
 	exit 1
 fi
 
-# ── Prerequisites: the gitignored inputs the gates read ─────────────
-# git carries none of them, so a fresh worktree has none. This hook used to
-# find them missing deep into its run: pre-commit 25 minutes into the suite
-# (52 G.729 tests, crates/g729/test-vectors empty), pre-push at its prose
-# gate (no .vale/styles/Google). They are checked first, and each missing one
-# is printed with the command that fixes it. The rule is
-# scripts/check-hook-prerequisites.py; its G.729 check reads the pins of
-# scripts/fetch-g729-vectors.py, so the hook and the fetch cannot disagree.
+# ── Prerequisites: what the gates need that git does not carry ──────
+# This hook used to find a missing input deep into its run: at its prose gate
+# (no .vale/styles/Google). What it needs is checked first, and each missing
+# one is printed with the command that fixes it. The rule is
+# scripts/check-hook-prerequisites.py; since the prose gate went to CI
+# (2026-12-02) it asks nothing of a pre-push.
 # Like the same-checkout check above, this is a precondition of running the
 # gates, not a gate: CI provisions these inputs itself, so nothing in CI
 # mirrors it, and it is not one of the hook's counted gates.
@@ -252,58 +250,15 @@ if [ "$TREE_PROVEN" = 0 ] && [ "${SIPNAB_GATE_NO_CACHE:-0}" = 0 ] && [ -f "$RELE
 	fi
 fi
 
-# -- Pass stamps: a step that passed on these exact inputs is not re-run -------
-# The same mechanism as .githooks/pre-commit, keyed by scripts/gate-cache.py.
-# Each build step's key (clippy, rustdoc, the fuzz and BPF clippy runs, the
-# reduced feature combinations, the wasm and cross-architecture checks, the
-# non-Linux check) covers the build inputs of the tree being checked -- the
-# working tree, which is what every gate here reads -- plus this file, every
-# script under scripts/ and .config/, Cargo.lock, `rustc -Vv` and the
-# variables that can change a verdict. The prose linters' keys cover every
-# file. A step with a stamp prints CACHED and is skipped, so a push of the same
-# tree, or of a change to documentation alone, re-runs only what that change
-# can affect; and a push that failed at one step keeps the stamps of the steps
-# before it. Never cached: the signature, message and test-count gates, which
-# judge the pushed commits rather than the tree; the release-delivery test,
-# which reads tags; the YANG, TUI, corpus and site gates, which read state or
-# timing a key cannot hold. SIPNAB_GATE_NO_CACHE=1 runs every step.
-GATE_CACHE="$(dirname "$0")/../scripts/gate-cache.py"
-GATE_KEYS=""
-if [ "$TREE_PROVEN" = 1 ]; then
-	: # no tree gate runs, so no key is needed
-elif [ ! -f "$GATE_CACHE" ]; then
-	printf '  Pass stamps... NOT USED -- scripts/gate-cache.py is not on this branch\n'
-elif ! GATE_KEYS=$(python3 "$GATE_CACHE" keys pre-push --hook-file "$0"); then
-	printf '  Pass stamps... %bNOT USED -- scripts/gate-cache.py could not read the inputs; every step runs%b\n' "$YELLOW" "$NC"
-	GATE_KEYS=""
-fi
-printf '%s\n' "$GATE_KEYS" | sed -n 's/^info //p'
-gate_key() { # gate_key <step>: the step's key, empty when there is none
-	printf '%s\n' "$GATE_KEYS" | sed -n "s/^$1 //p"
-}
-gate_hit() { # gate_hit <step>: 0, after printing CACHED, when a stamp covers it
-	gate_hit_key=$(gate_key "$1")
-	[ -n "$gate_hit_key" ] && python3 "$GATE_CACHE" hit pre-push "$1" "$gate_hit_key"
-}
-# Collected, and stamped from one snapshot when the hook exits, for the reason
-# .githooks/pre-commit gives beside its own copy. Step names and keys hold no
-# spaces, so one string carries the pairs.
-GATE_PASSED=""
-gate_pass() { # gate_pass <step>: stamp a step that has just passed
-	gate_pass_key=$(gate_key "$1")
-	[ -n "$gate_pass_key" ] && GATE_PASSED="$GATE_PASSED $1 $gate_pass_key"
-	return 0
-}
-gate_flush() {
-	[ -n "$GATE_PASSED" ] || return 0
-	# Word splitting is intended: the string is space-separated pairs.
-	# shellcheck disable=SC2086
-	python3 "$GATE_CACHE" pass pre-push $GATE_PASSED --hook-file "$0" || true
-	GATE_PASSED=""
-}
-trap 'gate_flush; tag_proof_cleanup' EXIT
+# -- Pass stamps: none since 2026-12-02 ---------------------------------------
+# The tree gates this hook stamped through scripts/gate-cache.py (clippy,
+# rustdoc, the fuzz and BPF lints, the feature rows, wasm, the other
+# architecture, the non-Linux check, Vale and codespell) are CI's alone now.
+# What is left judges the pushed commits, the tags, the lock files against
+# crates.io, or the private corpus: state a key cannot hold, so nothing here
+# is cached.
 
-# The tree gates, skipped on a proven tag-only push (above). Not re-indented.
+# The tree gate left, skipped on a proven tag-only push (above). Not re-indented.
 if [ "$TREE_PROVEN" = 0 ]; then
 # -- Hard gate: rustfmt -------------------------------------------------------
 # scripts/check-rustfmt.sh: the dated nightly rustfmt in .rustfmt-toolchain
@@ -325,116 +280,12 @@ else
 	exit 1
 fi
 
-# -- Hard gate: clippy --------------------------------------------------------
-# Mirrors CI exactly
-# (`cargo clippy --workspace --all-features --all-targets -- -D warnings`) so a
-# lint that would fail CI fails here first. pre-commit runs the same command.
-# `--all-features --all-targets` lints tests, benches, examples, and every
-# feature-gated path.
-#
-# `--workspace` is load-bearing, not decoration. Without it this lints the main
-# crate alone, so a warning in sipnab-audio, sipnab-bpf-types or the example
-# plugin passes here and fails in CI -- which spends a CI round trip to learn
-# something this hook could have said in seconds. The flag stays in step with
-# the CI line above it; the two are one rule, and a gate that asks for less
-# than its CI counterpart is not a gate.
-printf '  cargo clippy --workspace --all-features --all-targets -- -D warnings ... '
-if gate_hit clippy; then
-	:
-elif cargo clippy --workspace --all-features --all-targets -- -D warnings; then
-	printf '%bOK%b\n' "$GREEN" "$NC"
-	gate_pass clippy
-else
-	printf '%bFAIL%b\n' "$RED" "$NC"
-	printf '\n'
-	printf '%bPush blocked: clippy reported warnings.%b\n' "$RED" "$NC"
-	printf 'Fix them with:\n'
-	printf '    cargo clippy --workspace --all-features --all-targets --fix\n'
-	printf 'or address them by hand, then commit and push again.\n'
-	printf '\n'
-	printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-	exit 1
-fi
-
-# -- Hard gate: rustdoc -------------------------------------------------------
-# Mirrors CI's Docs step (`cargo doc --no-deps --all-features --workspace` with
-# RUSTDOCFLAGS=-D warnings). Catches broken or private intra-doc links that
-# clippy and the test suite never build.
-printf '  cargo doc --no-deps --all-features --workspace (RUSTDOCFLAGS=-D warnings) ... '
-# Nested rather than `elif`: tests/rustdoc_visibility_test.rs holds the
-# `cargo doc` line to be an `if` condition.
-if gate_hit doc; then
-	:
-else
-	if RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --workspace; then
-		printf '%bOK%b\n' "$GREEN" "$NC"
-		gate_pass doc
-	else
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		printf '\n'
-		printf '%bPush blocked: rustdoc reported warnings (e.g. a broken or private intra-doc link).%b\n' "$RED" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --workspace\n'
-		printf 'fix the docs, then commit and push again.\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-	fi
-fi
-
-# -- Hard gate: fuzz targets --------------------------------------------------
-# Mirrors CI's "Clippy the fuzz targets" step. The fuzz crate is a separate
-# workspace that `cargo test` / `clippy --workspace` never build, so a struct
-# or signature change can compile everywhere else yet break a fuzz target, and
-# a lint there went unread while it was only compiled (a collapsible `if` in
-# fuzz_targets/g729_decode.rs, 2026-10-27). Clippy compiles everything
-# `cargo check` does. Skipped if the fuzz/ directory is absent (matches CI).
-if [ -d fuzz ]; then
-	printf '  (cd fuzz && cargo clippy --all-targets -- -D warnings) ... '
-	if gate_hit fuzz-clippy; then
-		:
-	elif ( cd fuzz && cargo clippy --all-targets -- -D warnings ); then
-		printf '%bOK%b\n' "$GREEN" "$NC"
-		gate_pass fuzz-clippy
-	else
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		printf '\n'
-		printf '%bPush blocked: fuzz targets do not compile or are not lint-clean.%b\n' "$RED" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    cd fuzz && cargo clippy --all-targets -- -D warnings\n'
-		printf 'fix the fuzz targets, then commit and push again.\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-	fi
-fi
-
-# -- Hard gate: the kernel half (bpf/) ----------------------------------------
-# Mirrors CI's "Clippy the BPF program" step. bpf/ is its own workspace on the
-# dated nightly in bpf/rust-toolchain.toml (it builds `core` for
-# bpfel-unknown-none), so no other clippy run reads it. The binary target only:
-# a `no_std` program has no test harness, so `--all-targets` cannot build.
-# Skipped if the bpf/ directory is absent (matches the fuzz gate).
-if [ -d bpf ]; then
-	printf '  (cd bpf && cargo clippy -- -D warnings) ... '
-	if gate_hit bpf-clippy; then
-		:
-	elif ( cd bpf && cargo clippy -- -D warnings ); then
-		printf '%bOK%b\n' "$GREEN" "$NC"
-		gate_pass bpf-clippy
-	else
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		printf '\n'
-		printf '%bPush blocked: the BPF program does not compile or is not lint-clean.%b\n' "$RED" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    cd bpf && cargo clippy -- -D warnings\n'
-		printf 'It needs the nightly bpf/rust-toolchain.toml names, with clippy:\n'
-		printf '    (cd bpf && rustup toolchain install && rustup component add clippy)\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-	fi
-fi
+# -- (removed 2026-12-02) clippy, rustdoc, the fuzz and BPF lints -------------
+# `cargo clippy --workspace --all-features --all-targets`, rustdoc with
+# `-D warnings`, and the clippy runs of fuzz/ and bpf/ ran here on every push.
+# CI's Check job runs all four on the exact tree the pull request holds, and
+# the pre-commit hook still runs the same clippy on every commit, so this hook
+# no longer repeats them.
 
 fi # TREE_PROVEN
 
@@ -517,451 +368,17 @@ else
 	exit 1
 fi
 
-if [ "$TREE_PROVEN" = 0 ]; then
-# -- Hard gate: reduced feature combinations ----------------------------------
-# Everything above this point builds with --all-features, and that is exactly
-# the blind spot: `#[cfg]`-gating rot is invisible to it. ci.yml's features job
-# records the earlier instance -- "at one point 7 of 8 reduced combos failed to
-# build" -- and it happened again on the 0.5.61 release commit, where a new test
-# reflected over `Cli` (behind the `native` feature) and took the whole
-# site_journey_test target out of every build without it. Cost: a red main, a
-# fix commit and a delayed release, for something a three-second check catches.
-#
-# A representative subset, not all eleven: `tls` and `api` are the combos that
-# EXCLUDE native, which is where the gating breaks, and `wasm` is the most
-# distant target. The full matrix stays in CI -- this is the cheap filter that
-# stops the obvious break reaching it.
-for combo in tls api; do
-	# Skip a combination this crate does not define, the way the fuzz gate
-	# skips a missing fuzz/. Without this the gate fails closed on any crate
-	# without these exact feature names -- which is every throwaway fixture in
-	# scripts/test-pre-push.sh, and it blocked all of them on the first run.
-	if ! grep -qE "^[[:space:]]*${combo}[[:space:]]*=" Cargo.toml; then
-		continue
-	fi
-	printf '  cargo check --no-default-features --features %s --tests ... ' "$combo"
-	if gate_hit "check-$combo"; then
-		:
-	elif cargo check --no-default-features --features "$combo" --tests; then
-		printf '%bOK%b\n' "$GREEN" "$NC"
-		gate_pass "check-$combo"
-	else
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		printf '\n'
-		printf '%bPush blocked: the %s feature combination does not build.%b\n' "$RED" "$combo" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    cargo check --no-default-features --features %s --tests\n' "$combo"
-		printf 'Usually a test or item that needs a feature-gated module without\n'
-		printf 'saying so -- gate the item, not the whole file, so the checks that\n'
-		printf 'do not need the feature keep running everywhere.\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-	fi
-done
-
-# The same blind spot, for lints rather than builds. The clippy gate above runs
-# --all-features, so a lint that fires only with every feature OFF passes it:
-# `..Self::default()` on a struct whose other fields are all feature-gated is a
-# no-op struct update clippy denies, and it sat on main with every gate green.
-# The library only, as ci.yml's "Clippy with no features" step runs it;
-# tests/clippy_scope_parity_test.rs requires both. Skipped for a crate with no
-# library target, as the throwaway fixtures in scripts/test-pre-push.sh mostly
-# are.
-if [ -f src/lib.rs ]; then
-	printf '  cargo clippy --no-default-features --lib -- -D warnings ... '
-	if gate_hit clippy-no-default; then
-		:
-	elif cargo clippy --no-default-features --lib -- -D warnings; then
-		printf '%bOK%b\n' "$GREEN" "$NC"
-		gate_pass clippy-no-default
-	else
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		printf '\n'
-		printf '%bPush blocked: clippy reported warnings with no features enabled.%b\n' "$RED" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    cargo clippy --no-default-features --lib -- -D warnings\n'
-		printf 'Usually code that is only right while a feature adds the items\n'
-		printf 'around it -- gate it on the same features as those items.\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-	fi
-fi
-
-# --target is LOAD-BEARING, and this hook shipped without it. Without a target
-# cargo compiles for the HOST, where every `#[cfg(not(target_arch = "wasm32"))]`
-# is inert -- so the check proved the `wasm` feature compiles for Linux and
-# NOTHING about wasm. ci.yml found and fixed that in its own copy; this copy was
-# never fixed alongside it, and the two then disagreed silently until a module
-# that was fine on the host failed the real target in CI. Skipped, with a
-# message, when the target is not installed: a contributor without it must still
-# be able to push, and a check that cannot run must SAY so rather than pass.
-if grep -qE '^[[:space:]]*wasm[[:space:]]*=' Cargo.toml; then
-WASM_TARGET='wasm32-unknown-unknown'
-if ! rustup target list --installed 2>/dev/null | grep -qx "$WASM_TARGET"; then
-	printf '  cargo check --target %s ... ' "$WASM_TARGET"
-	printf '%bNOT CHECKED -- %s is not installed%b\n' "$YELLOW" "$WASM_TARGET" "$NC"
-	printf '    Install it with: rustup target add %s\n' "$WASM_TARGET"
-else
-printf '  cargo check --target %s --no-default-features --features wasm --lib ... ' "$WASM_TARGET"
-if gate_hit wasm; then
-	:
-elif cargo check --target "$WASM_TARGET" --no-default-features --features wasm --lib; then
-	printf '%bOK%b\n' "$GREEN" "$NC"
-	gate_pass wasm
-else
-	printf '%bFAIL%b\n' "$RED" "$NC"
-	printf '\n'
-	printf '%bPush blocked: the wasm build is broken.%b\n' "$RED" "$NC"
-	printf 'Reproduce with:\n'
-	printf '    cargo check --target %s --no-default-features --features wasm --lib\n' "$WASM_TARGET"
-	printf '\n'
-	printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-	exit 1
-fi
-fi
-fi
-
-# -- The other Linux architecture --------------------------------------------
-#
-# Code under `#[cfg(target_arch = "x86_64")]` is never compiled on an aarch64
-# host (and the reverse), so every check above passes over it. On 2026-10-07
-# nine calls in x86_64-only tests passed both hooks on the aarch64
-# development host and failed CI's x86_64 jobs on PR #386. This runs clippy for the other architecture over the
-# lib, bins and tests with `--features full`, in its own target directory:
-# CI's `--workspace --all-targets` reaches `alsa-sys`, whose build script
-# needs a sysroot for the other target. A missing target
-# is reported, not passed.
-CROSS_TARGET="$(sh "$(dirname "$0")/../scripts/cross-arch-target.sh" 2>/dev/null || true)"
-if [ -z "$CROSS_TARGET" ]; then
-	printf '  cross-arch clippy ... %bNOT CHECKED -- no other architecture known for %s%b\n' "$YELLOW" "$(uname -m)" "$NC"
-	printf '    CI still compiles both: x86_64 in quality.yml (Coverage, Clippy to Code Scanning), aarch64 in ci.yml (Check, Features).\n'
-elif ! rustup target list --installed 2>/dev/null | grep -qx "$CROSS_TARGET"; then
-	printf '  cross-arch clippy (%s) ... %bNOT CHECKED -- the target is not installed%b\n' "$CROSS_TARGET" "$YELLOW" "$NC"
-	printf '    Install it with: rustup target add %s\n' "$CROSS_TARGET"
-else
-printf '  cargo clippy --target %s --features full --tests ... ' "$CROSS_TARGET"
-if gate_hit cross-arch; then
-	:
-elif CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/cross-arch" cargo clippy --target "$CROSS_TARGET" --features full --tests -- -D warnings; then
-	printf '%bOK%b\n' "$GREEN" "$NC"
-	gate_pass cross-arch
-else
-	printf '%bFAIL%b\n' "$RED" "$NC"
-	printf '\n'
-	printf '%bPush blocked: code for %s does not pass clippy.%b\n' "$RED" "$CROSS_TARGET" "$NC"
-	printf 'Reproduce with:\n'
-	printf '    CARGO_TARGET_DIR=target/cross-arch cargo clippy --target %s --features full --tests -- -D warnings\n' "$CROSS_TARGET"
-	printf '\n'
-	printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-	exit 1
-fi
-fi
-
-# -- Hard gate: the rows of CI's feature matrix marked `hook` ----------------
-#
-# Every combination ci.yml's Features job lists used to be rebuilt here, on
-# every push, as a hard gate. Since 2026-09-29 that job runs on the aarch64
-# self-hosted runners (moved there by Norm), which build all of it on the same
-# machine within minutes of the push, so the hook no longer repeats ALL of it.
-#
-# It lints the rows .github/feature-combos.txt marks `hook`, and the rows the
-# push's changed files pick (below). The pre-commit
-# hook builds only `--features full`, the clippy gate above `--all-features`,
-# and the reduced-combination gate above runs `cargo check`, which reports a
-# warning and passes. In pull request #763 a binding read only under
-# `#[cfg(feature = "hep")]` passed all of them and would have failed CI's
-# clippy for every feature set without `hep`.
-#
-# One rule, in scripts/check-feature-matrix.py: `--hook-rows` gives each
-# marked row's stamp step, features and command (the command CI's Features
-# job runs for that row), and `--lint-row` runs it. scripts/gate-cache.py
-# reads the rows through the same parser, so each row has a stamp of its own
-# and a push that fails at one row keeps the stamps of the rows before it.
-# The command runs in this hook's environment, as its other clippy steps do.
-# Skipped for a crate with no feature matrix, as the throwaway fixtures in
-# scripts/test-pre-push.sh mostly are.
-#
-# To see the whole matrix before pushing, run it by hand; it reads the combos
-# and CI's RUSTFLAGS from ci.yml, never a restated copy:
-#
-#     python3 scripts/check-feature-matrix.py
-#
-# scripts/test-pre-push.sh holds both halves: a marked row with a binding
-# unused without a feature blocks the push, and an unmarked row is left to CI.
-FEATURE_MATRIX="$(dirname "$0")/../scripts/check-feature-matrix.py"
-if [ -f .github/feature-combos.txt ] && [ -f "$FEATURE_MATRIX" ]; then
-	# Which rows (PREPUSH-LINTS-3-OF-22-FEATURE-ROWS): `--push-rows` reads
-	# this push's refs and picks the rows by the feature gates of the changed
-	# files (`rows_for`): the rows marked `hook` always; for a change behind
-	# a feature gate, the rows with the fewest features that compile it; for
-	# any other change, every single-feature row. A Cargo.toml or Cargo.lock
-	# change that only moves the package's own version, as a release does,
-	# counts as no change (`version_only_change`). Its lines on standard
-	# error say which and how many combinations stay in CI.
-	if ! HOOK_ROWS=$(printf '%s\n' "$PUSH_REFS" | python3 "$FEATURE_MATRIX" --push-rows); then
-		printf '  feature sets for this push ... %bFAIL%b\n' "$RED" "$NC"
-		printf '%s\n' "$HOOK_ROWS" | sed 's/^/    /'
-		printf '\n'
-		printf '%bPush blocked: .github/feature-combos.txt could not be read.%b\n' "$RED" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    python3 scripts/check-feature-matrix.py --hook-rows\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-	fi
-	ROW_TAB=$(printf '\t')
-	# Read from a here-document, not a pipe: a pipe would run the loop in a
-	# subshell, where `exit 1` and the collected stamps would be lost.
-	while IFS="$ROW_TAB" read -r row_step row_features row_command; do
-		[ -n "$row_step" ] || continue
-		printf '  %s ... ' "$row_command"
-		if gate_hit "$row_step"; then
-			:
-		elif python3 "$FEATURE_MATRIX" --lint-row "$row_features" </dev/null; then
-			printf '%bOK%b\n' "$GREEN" "$NC"
-			gate_pass "$row_step"
-		else
-			printf '%bFAIL%b\n' "$RED" "$NC"
-			printf '\n'
-			printf '%bPush blocked: the feature set %s does not pass clippy.%b\n' "$RED" "$row_features" "$NC"
-			printf 'Reproduce with:\n'
-			printf '    %s\n' "$row_command"
-			printf 'Usually a binding, import or item that only code behind a feature\n'
-			printf 'reads -- gate it on the same feature as its reader. CI lints this\n'
-			printf 'set with the same command (.github/feature-combos.txt).\n'
-			printf '\n'
-			printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-			exit 1
-		fi
-	done <<HOOK_ROWS_END
-$HOOK_ROWS
-HOOK_ROWS_END
-fi
-
-# -- Hard gate: the non-Linux arm of every platform cfg -----------------------
-# Sibling of the feature-combination gates above, for the same reason and one
-# axis over: those cover `#[cfg(feature = ...)]` rot, and this covers
-# `#[cfg(target_os = ...)]` rot. Both are invisible to a check that only ever
-# compiles one arm.
-#
-# The gap it closes is total. CI is the ONLY non-Linux build in this project, so
-# until now nothing local could see a macOS break -- and two reached CI on
-# 2026-08-07, hours apart, out of the same module:
-#
-#   34defd5  error[E0425]: cannot find value `FANOUT_HASH_WITH_ROLLOVER`
-#   82eb8ff  error: unused variable: `fanout_group`   (under -D warnings)
-#
-# Every gate above this one passed on both. Verified rather than assumed: with
-# 82eb8ff reverted, `cargo clippy --all-features --all-targets -- -D warnings`
-# exits 0 here, and so does the wasm check -- `capture::fanout` is
-# `#[cfg(feature = "native")]` and `wasm` excludes `native`, so an unconditional
-# `compile_error!` in that file does not even fail the wasm gate. With both
-# breaks reintroduced one at a time, this gate blocks and names each.
-#
-# scripts/check-non-linux.sh explains HOW (it re-checks a copy of the tree with
-# the `target_os` values swapped, on a Linux host) and, at length, which four
-# alternatives were tried and what killed each -- the FreeBSD cross-check dying
-# in libmimalloc-sys is the one already on the record, in 82eb8ff's own message.
-#
-# It runs rustdoc over that inverted tree as well as clippy, and that half is
-# NOT redundant with the rustdoc gate 100 lines above: that one reads the real
-# tree, where every Linux-only item exists. CI cannot cover it either, because
-# ci.yml's Docs step is `if: runner.os == 'Linux'`. So an intra-doc link into a
-# `#[cfg(target_os = "linux")]` module was, until that line was added, visible
-# to exactly one kind of machine -- a Mac, at push time, as a HARD block on
-# every push including the one that would have fixed it. `capture::uprobe`
-# links in src/capture/native.rs did precisely that.
-#
-# Resolved from the HOOK's location, not the working directory, so that
-# scripts/test-pre-push.sh -- which runs this hook from inside a throwaway
-# fixture crate -- exercises the real script instead of skipping a gate that
-# happens not to exist over there. A gate the BDD suite cannot reach is a gate
-# nobody has tested; the reduced-combo comment above records that exact lesson.
-NONLINUX_GATE="$(dirname "$0")/../scripts/check-non-linux.sh"
-if [ ! -f "$NONLINUX_GATE" ]; then
-	printf '%b  non-Linux cfg: NOT CHECKED -- scripts/check-non-linux.sh is missing%b\n' \
-		"$YELLOW" "$NC"
-	printf '    CI compiles the macOS arm and blocks there. The script is tracked, so a\n'
-	printf '    missing one means this checkout is incomplete rather than misconfigured.\n'
-else
-	printf '  non-Linux cfg (the macOS arm of every target_os split) ... '
-	if gate_hit non-linux; then
-		NONLINUX_RC=cached
-	else
-		set +e
-		NONLINUX_OUTPUT=$(sh "$NONLINUX_GATE" 2>&1)
-		NONLINUX_RC=$?
-		set -e
-	fi
-	case "$NONLINUX_RC" in
-	cached) ;;
-	0)
-		printf '%bOK%b\n' "$GREEN" "$NC"
-		gate_pass non-linux
-		;;
-	2)
-		# The script could not run -- wrong host, no clippy, no platform cfgs
-		# to invert. It says which on its first line. NOT CHECKED and never
-		# silence, the same rule the corpus and prose gates follow: an absent
-		# verdict that reads as a pass is worse than no gate at all.
-		printf '%b%s%b\n' "$YELLOW" "$(printf '%s\n' "$NONLINUX_OUTPUT" | head -1)" "$NC"
-		;;
-	*)
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		NONLINUX_LOG="$(git rev-parse --git-dir 2>/dev/null || echo .)/sipnab-pre-push-nonlinux.log"
-		printf '%s\n' "$NONLINUX_OUTPUT" >"$NONLINUX_LOG"
-		# Name what broke, here, now. Sending someone away to re-run a
-		# 50-second check just to learn the error is the cost pre-commit
-		# already charged once and had to stop charging. `error:` lines carry
-		# the message and `--> ` the file and line, which together are the
-		# whole diagnosis for this class.
-		printf '%s\n' "$NONLINUX_OUTPUT" \
-			| grep -E '^(error|warning)(\[[^]]*\])?:|^ +--> ' \
-			| head -20 | sed 's/^/    /'
-		printf '  Full output: %s\n' "$NONLINUX_LOG"
-		printf '\n'
-		printf '%bPush blocked: the code does not build or document for a non-Linux target.%b\n' "$RED" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    sh scripts/check-non-linux.sh\n'
-		printf 'Line numbers are the real ones -- the check compiles a copy of this\n'
-		printf 'tree under target/nonlinux-shim/tree with the target_os values\n'
-		printf 'swapped, so a fix belongs in the file the error names.\n'
-		printf '\n'
-		printf 'Usually one platform decision written twice: a cfg on a use but not\n'
-		printf 'on the binding, Linux-only tests for a cross-platform module, or an\n'
-		printf 'intra-doc link from always-compiled code to a Linux-only item.\n'
-		printf 'Prefer making the mistake unrepresentable -- one platform split, in\n'
-		printf 'one place -- over adding a second cfg to paper over the first.\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-		;;
-	esac
-fi
-
-# -- Hard gate: the YANG module, and real RFC 7951 exports -------------------
-#
-# `yang/sipnab-diagnosis@<revision>.yang` is generated from the analysis's own
-# tables, and tests/yang_module_test.rs holds the committed file equal to that
-# generator. What no Rust test can say is whether the TEXT is valid YANG --
-# that takes an implementation that did not write it. scripts/check-yang.py
-# asks two: `pyang --lint` and `yanglint` compile the newest revision,
-# `pyang --check-update-from` holds each new revision to the one before it
-# (RFC 7950 section 11: a published module may only grow), and `yanglint -t
-# data` validates every document tests/yang_export_test.rs writes -- CLI, REST
-# and MCP, per fixture. libyang refuses a uint64 written as a JSON number,
-# which is RFC 7951 section 6.1 and the rule the encoder exists to keep.
-#
-# NOT CHECKED rather than blocking when either tool is absent -- the rule zola,
-# tmux and the prose linters follow in this hook. A contributor without libyang
-# must still be able to push, and CI installs both and runs the script with
-# SIPNAB_YANG_REQUIRED=1, where a missing tool is a failure. The verdict is
-# printed either way: silence in this column would read as "validated".
-#
-# The gate applies to a tree that has a module: a `yang/` directory holding a
-# `.yang` file. The validator reads the tree it lives in, and builds and runs
-# yang_export_test there, 9 s on the host that measured it. Run for a tree
-# with no module it validated something the push does not contain; the hook's
-# own scenarios (scripts/test-pre-push.sh) paid that on every one of their
-# hook runs, which was most of the 818 s that file took (HOOK-SELFTEST-818S,
-# 2026-11-10). So the pushed tree is asked first, as the non-Linux gate asks
-# for `target_os` gates.
-YANG_GATE="$(dirname "$0")/../scripts/check-yang.py"
-YANG_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/yang"
-if [ ! -f "$YANG_GATE" ]; then
-	printf '%b  YANG: NOT CHECKED -- scripts/check-yang.py is missing%b\n' "$YELLOW" "$NC"
-	printf '    CI validates the module and blocks there.\n'
-elif [ ! -d "$YANG_DIR" ]; then
-	printf '%b  YANG: NOT CHECKED -- this tree has no yang/ directory%b\n' "$YELLOW" "$NC"
-	printf '    Nothing to validate here. CI validates the module of a tree that has one.\n'
-elif ! ls "$YANG_DIR"/*.yang >/dev/null 2>&1; then
-	printf '%b  YANG: NOT CHECKED -- yang/ in this tree holds no .yang module%b\n' "$YELLOW" "$NC"
-	printf '    Nothing to validate here. CI validates the module of a tree that has one.\n'
-else
-	printf '  YANG module + RFC 7951 exports (pyang, yanglint) ... '
-	set +e
-	YANG_OUTPUT=$(python3 "$YANG_GATE" 2>&1)
-	YANG_RC=$?
-	set -e
-	case "$YANG_RC" in
-	0)
-		printf '%bOK%b\n' "$GREEN" "$NC"
-		;;
-	2)
-		printf '%b%s%b\n' "$YELLOW" "$(printf '%s\n' "$YANG_OUTPUT" | head -1)" "$NC"
-		printf '    CI installs both and blocks there. YANGLINT_BIN and PYANG_BIN point\n'
-		printf '    at builds outside PATH.\n'
-		;;
-	*)
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		YANG_LOG="$(git rev-parse --git-dir 2>/dev/null || echo .)/sipnab-pre-push-yang.log"
-		printf '%s\n' "$YANG_OUTPUT" >"$YANG_LOG"
-		printf '%s\n' "$YANG_OUTPUT" | head -24 | sed 's/^/  /'
-		printf '  Full output: %s\n' "$YANG_LOG"
-		printf '\n'
-		printf '%bPush blocked: the YANG module or an export is not valid.%b\n' "$RED" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    python3 scripts/check-yang.py\n'
-		printf '\n'
-		printf 'The module is generated: fix the table in src/analysis/yang.rs and\n'
-		printf 'regenerate it with\n'
-		printf '    SIPNAB_BLESS_YANG=1 cargo test --features full --test yang_module_test\n'
-		printf 'adding a new revision rather than editing a published one.\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-		;;
-	esac
-fi
-
-# -- The E2E TUI tests, which are `#[ignore]` and so run nowhere else ---------
-#
-# They drive a real sipnab in a real PTY through tmux, and they are the only
-# check that a key does what a user pressing it would see. Being `#[ignore]`d
-# means `cargo test` skips them: the pre-commit suite, the feature matrix and
-# every local run above all pass without them.
-#
-# That cost a CI cycle on 0.5.157. `tui_quit_exits_cleanly` pressed `q` and
-# waited for the process to end; the quit confirmation added in #283 meant it
-# never did. Nothing local could have caught it, which is the argument for
-# running them here rather than reading about them in a CI log.
-#
-# Skipped with a stated verdict when tmux is absent, never silently: an absent
-# verdict that reads as a pass is worse than no gate, the same rule the
-# non-Linux and corpus gates follow.
-if ! command -v tmux >/dev/null 2>&1; then
-	printf '%b  E2E TUI (PTY): NOT CHECKED -- tmux is not on PATH%b\n' \
-		"$YELLOW" "$NC"
-	printf '    CI runs these and blocks there. Install tmux to check here.\n'
-else
-	printf '  E2E TUI tests (PTY, via tmux) ... '
-	set +e
-	E2E_OUTPUT=$(cargo test --features tui --test tui_e2e_test -- --ignored 2>&1)
-	E2E_RC=$?
-	set -e
-	if [ "$E2E_RC" -eq 0 ]; then
-		printf '%bOK%b\n' "$GREEN" "$NC"
-	else
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		E2E_LOG="$(git rev-parse --git-dir 2>/dev/null || echo .)/sipnab-pre-push-e2e.log"
-		printf '%s\n' "$E2E_OUTPUT" >"$E2E_LOG"
-		printf '%s\n' "$E2E_OUTPUT" \
-			| grep -E '^test .* FAILED|panicked at|^test result:' \
-			| head -20 | sed 's/^/    /'
-		printf '  Full output: %s\n' "$E2E_LOG"
-		printf '\n'
-		printf '%bPush blocked: the TUI does not behave as a user would see it.%b\n' "$RED" "$NC"
-		printf 'Reproduce with:\n'
-		printf '    cargo test --features tui --test tui_e2e_test -- --ignored\n'
-		printf '\n'
-		printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-		exit 1
-	fi
-fi
-
-fi # TREE_PROVEN
+# -- (removed 2026-12-02) The build gates CI repeats on the same tree ---------
+# The reduced feature combinations (`cargo check --features tls|api --tests`),
+# clippy with no features, the wasm32 check, clippy for the other
+# architecture, the feature-matrix rows, the non-Linux cfg arms, the YANG
+# module and the TUI tests through tmux ran here on every push. Each is a CI
+# step on the exact tree the pull request holds: the Features job lints and
+# tests every row of .github/feature-combos.txt (the wasm32 row included);
+# the Check job runs the no-feature clippy, the non-Linux check
+# (scripts/check-non-linux.sh), the YANG validation and the TUI tests; the
+# Clippy job of quality.yml lints for x86_64. A pull request lands only on
+# their success, so this hook no longer repeats them.
 
 # -- Hard gate: a test count in a commit message is derived, not typed --------
 # Messages here end with a sentence of the form "Seventeen tests,
@@ -1054,9 +471,9 @@ done
 for commit in $tag_commits; do
 	short=$(printf '%s' "$commit" | cut -c1-7)
 	# Skip rather than block when gh is unusable. Blocking would force
-	# SKIP_FMT_HOOK=1, which switches off fmt, clippy, rustdoc, fuzz and the
-	# feature combinations too -- turning one missing optional tool into "run
-	# no checks at all". The gate works where it can and says so where it
+	# SKIP_FMT_HOOK=1, which switches off fmt, the signature checks and the
+	# corpus too -- turning one missing optional tool into "run no checks at
+	# all". The gate works where it can and says so where it
 	# cannot.
 	if ! command -v gh >/dev/null 2>&1; then
 		printf '%b  tag %s: gh not installed -- CI status NOT verified%b\n' \
@@ -1518,163 +935,11 @@ run)
 esac
 # <<< END corpus-gate
 
-prose_fail=0
-if [ "$TREE_PROVEN" = 0 ]; then
-# -- Hard gate: prose linters -------------------------------------------------
-# Vale and codespell are CI-blocking and BOTH broke main on 2026-08-03: 12
-# passive-voice errors, then two "pre-empt ==> preempt" hits, each caught only
-# after the push. Neither is built by cargo, so every local check up to this
-# point in the hook passes while CI goes red.
-#
-# Missing tool reports as NOT CHECKED, never as a pass -- the same rule the
-# corpus gate follows, and for the same reason: a gate that goes quiet when its
-# tool is absent is worse than no gate, because green then means nothing.
-prose_fail=0
-
-# Why the version pin is part of the check, and what a mismatched binary
-# measured, is recorded in scripts/prose-gates.sh beside the comparison
-# itself rather than here beside the printf that reports it.
-# Both prose gates resolve their tools and read their path lists in one place,
-# scripts/prose-gates.sh, which .githooks/pre-commit and scripts/preflight.sh
-# also source. Four decisions used to be written out here AND there -- the
-# env-var escape hatch, the PATH lookup, the version pin, and the
-# skip-with-a-reason path -- and every copy was a chance for one runner to be
-# laxer than another, which is what the path lists did before they were
-# single-sourced. Rendering stays here, because each caller has different room.
-#
-# Return 2 is NOT a pass and is not rendered as one: a gate that cannot run has
-# to say so.
-# Guarded for the reason .githooks/pre-commit records at length: while
-# hooksPath was absolute, every branch ran one checkout's copy of this file
-# while the script it sources is branch content, and a branch that predated
-# the script could not push at all.
-# `|| true` is load-bearing: `set -e` is on, and the exit status of an
-# assignment IS the exit status of its command substitution. Outside a
-# repository `git rev-parse` exits 128, so the bare form killed the hook
-# HERE -- before the `if` below, before vale, before codespell, and before
-# the final "checks passed" line. Nothing printed, and the push was refused
-# with no message. The NOT CHECKED branch this guard exists to reach was
-# unreachable: the script died one line above it.
-#
-# Exactly the shape that killed both hooks once before, at `prose_vale_run`.
-# `2>/dev/null` hides the message, not the status.
-PROSE_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-PROSE_LIB="${PROSE_ROOT:-.}/scripts/prose-gates.sh"
-if [ ! -r "$PROSE_LIB" ]; then
-	printf '  vale + codespell ... %bNOT CHECKED -- scripts/prose-gates.sh is not on this branch%b\n' "$YELLOW" "$NC"
-	printf '    CI still runs both and they block there.\n'
-else
-# shellcheck source=scripts/prose-gates.sh
-. "$PROSE_LIB"
-
-printf '  vale (prose style) ... '
-# See the note in .githooks/pre-commit: `set -eu` is on, so a bare
-# `prose_vale_run` returning the CONTRACT's 1 killed the hook before the `case`
-# that renders the findings. A blocked push with no reason printed is worse than
-# no gate at all -- the next move is a guess.
-if gate_hit vale; then
-	prose_rc=cached
-else
-	prose_vale_run && prose_rc=0 || prose_rc=$?
-fi
-case $prose_rc in
-cached) ;;
-0)
-	printf '%bOK%b\n' "$GREEN" "$NC"
-	gate_pass vale
-	;;
-1)
-	printf '%bFAIL%b\n' "$RED" "$NC"
-	tail -40 "$PROSE_OUTPUT"
-	prose_fail=1
-	;;
-*)
-	printf '%bNOT CHECKED -- %s%b\n' "$YELLOW" "$PROSE_REASON" "$NC"
-	printf '    CI runs it and it blocks. Install v%s from https://vale.sh, or\n' "$PROSE_PIN"
-	printf '    point VALE_BIN at one, to check here.\n'
-	;;
-esac
-[ "$prose_rc" = cached ] || rm -f "$PROSE_OUTPUT"
-
-printf '  codespell (spelling) ... '
-# Same shape as vale above, and it failed the same way.
-if gate_hit codespell; then
-	prose_rc=cached
-else
-	prose_codespell_run && prose_rc=0 || prose_rc=$?
-fi
-case $prose_rc in
-cached) ;;
-0)
-	printf '%bOK%b\n' "$GREEN" "$NC"
-	gate_pass codespell
-	;;
-1)
-	printf '%bFAIL%b\n' "$RED" "$NC"
-	tail -30 "$PROSE_OUTPUT"
-	prose_fail=1
-	;;
-*)
-	printf '%bNOT CHECKED -- %s%b\n' "$YELLOW" "$PROSE_REASON" "$NC"
-	printf '    CI runs it and it blocks. `pipx install codespell==%s`, or point\n' "$PROSE_PIN"
-	printf '    CODESPELL_BIN at one in a venv, to check here.\n'
-	;;
-esac
-[ "$prose_rc" = cached ] || rm -f "$PROSE_OUTPUT"
-
-fi
-
-# -- Hard gate: the site build -----------------------------------------------
-#
-# The site build. Every other gate here compiles Rust or reads prose, and a
-# Zola template is neither, so a malformed macro in `website/templates/` clears
-# this hook and lands in CI. CI does catch it -- `quality.yml` runs `zola
-# build` -- so what this saves is the round trip, not the bug. It was paid
-# twice in one afternoon: a parse error in `macros.html`, and behind it a macro
-# namespace used without importing it, which only a real build finds because it
-# happens at render rather than at parse. Four hundred milliseconds here
-# against ten minutes there.
-#
-# NOT CHECKED rather than skipped silently when zola is absent: Zola publishes
-# no aarch64 Linux binary, so on some machines here this cannot run, and a gate
-# that stays quiet about that reports a safety it is not providing.
-ZOLA_BIN="${ZOLA_BIN:-zola}"
-if [ -d website ] && command -v "$ZOLA_BIN" >/dev/null 2>&1; then
-	printf '  zola (site build) ... '
-	ZOLA_OUT="$(mktemp)"
-	ZOLA_DIR="$(mktemp -d)"
-	if (cd website && "$ZOLA_BIN" build --output-dir "$ZOLA_DIR" --force) >"$ZOLA_OUT" 2>&1; then
-		printf '%bOK%b\n' "$GREEN" "$NC"
-	else
-		printf '%bFAIL%b\n' "$RED" "$NC"
-		tail -20 "$ZOLA_OUT"
-		printf '\n'
-		printf '%bPush blocked: the site does not build.%b\n' "$RED" "$NC"
-		printf 'A template error passes every other gate in this hook and fails in the\n'
-		printf 'Pages deploy instead, where the round trip costs ten minutes.\n'
-		printf 'Reproduce with:\n'
-		printf '    cd website && zola build\n'
-		rm -rf "$ZOLA_OUT" "$ZOLA_DIR"
-		exit 1
-	fi
-	rm -rf "$ZOLA_OUT" "$ZOLA_DIR"
-elif [ -d website ]; then
-	printf '  zola (site build) ... %bNOT CHECKED -- zola is not installed%b\n' "$YELLOW" "$NC"
-	printf '    The Pages deploy builds it and a template error blocks there.\n'
-	printf '    `cargo install --git https://github.com/getzola/zola --tag v0.19.2`\n'
-	printf '    (there is no aarch64 Linux release binary), or set ZOLA_BIN.\n'
-fi
-fi # TREE_PROVEN
-
-if [ "$prose_fail" -ne 0 ]; then
-	printf '\n'
-	printf '%bPush blocked: a prose gate CI enforces is failing.%b\n' "$RED" "$NC"
-	printf 'Fix the wording rather than reaching for the bypass -- these are the\n'
-	printf 'cheapest gates in the set and the two that most recently turned main red.\n'
-	printf '\n'
-	printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
-	exit 1
-fi
+# -- (removed 2026-12-02) Vale, codespell and the site build -----------------
+# They ran here on every push. CI's Docs job runs Vale and codespell, and its
+# site build runs zola, on the exact tree the pull request holds, and a pull
+# request lands only on their success; the pre-commit hook still runs
+# codespell, which costs seconds. So this hook no longer repeats them.
 
 printf '%bAll required pre-push checks passed.%b\n' "$GREEN" "$NC"
 exit 0

@@ -430,7 +430,7 @@ What the script does that a reader of the user page does not need to:
 - Baselines live in [`benches/BASELINES.md`](../../benches/BASELINES.md).
 
 **The pin gates, before the hook.** Some tests hold a count of something the repository tracks: pages, links between them, code links, workflows, error templates.
-A new page, script or workflow moves those counts, and the tests that hold them run among 16,000 others at the end of the pre-commit hook, about 25 minutes in.
+A new page, script or workflow moves those counts.
 [`scripts/pin-gates.py`](../../scripts/pin-gates.py) runs only those tests, in under a minute once their binaries exist.
 
 - Purpose: meet every count pin a change moves in one short run, before the hook.
@@ -440,48 +440,42 @@ A new page, script or workflow moves those counts, and the tests that hold them 
 - Troubleshoot: exit status 2 with `untracked, so not counted by any gate` names files to `git add`; `--allow-untracked` runs anyway, for a scratch file that stays out of the commit.
   Exit status 2 with `neither run nor excluded` means a new test counts tracked files: add its name to [`.config/pin-gates.txt`](../../.config/pin-gates.txt).
 
-The script runs the tests the way the hook does: the same nextest profile, feature set and environment, so it builds no binary the hook does not build.
+The script runs the tests the way CI's suite does: the same nextest profile, feature set and environment.
 It names each binary to cargo with `--test`. A nextest filter alone would build every test target first.
 [`scripts/tests/test_pin_gates.py`](../../scripts/tests/test_pin_gates.py) holds the list to the tree: a test under `tests/` that declares a count constant (a `usize` whose name begins `EXPECTED_`), or reads the list of tracked files, must appear in the list, as a binary to run or as an exclusion with a reason.
 
-**The pre-check, before the hook.** `python3 scripts/pin-gates.py --hook` runs the pre-commit hook itself with `SIPNAB_GATE_PRECHECK=1`.
-In that mode the hook runs each of its own steps (formatting, vale, codespell, clippy, the Python gates, the script tests) except one: the full suite.
-In place of the suite it runs `scripts/pin-gates.py --source-gates`: the pin gates, and every source gate.
-The script tests run by the hook's own rule, `script_tests_needed` in [`scripts/gate-cache.py`](../../scripts/gate-cache.py): when the staged change reaches a path they read.
-A measured run on 2026-11-23 opened every tracked file, Rust sources included, so today every change runs them.
-The pre-check starts them beside its other steps, in a session of their own, so the two overlap.
-On 2026-11-23 the pre-check alone took 412 seconds and the script tests 370 seconds.
-Started together at a load average near 15, the pre-check had not ended after 595 seconds.
-`python3 scripts/gate-cache.py script-tests` prints the rule's answer for the staged change.
+**The source gates, the hook's step 2.** `python3 scripts/pin-gates.py --source-gates` runs the pin gates and every source gate.
 A source gate is a test binary that reads the tree and neither runs nor links sipnab: no `CARGO_BIN_EXE`, `sipnab::`, `use sipnab` or `extern crate sipnab` in its source or in a file it includes as a module.
+On 2026-12-02 that was 151 of the 534 test binaries under `tests/`.
+The pre-commit hook runs it as its step 2, with `--allow-untracked`: the pins count the index, which is what the commit holds.
+Until 2026-12-02 that step ran the whole suite and its doctests (a mean of 590 to 671 seconds in the step logs of three worktrees), and the hook ran the script tests too (351 to 622 seconds). CI's `test` and `check` jobs run both on the exact tree a pull request holds, so the hook left them to CI.
+[`.config/precheck-skip.txt`](../../.config/precheck-skip.txt) names the slow source gates it leaves to CI's suite, one `!name reason` a line, and `pin-gates.py` refuses a line that names no source gate.
+
+**The pre-check, before the hook.** `python3 scripts/pin-gates.py --hook` runs the pre-commit hook itself with `SIPNAB_GATE_PRECHECK=1`: every step, as for a commit.
 The steps are the hook's, so a step added to the hook is in the pre-check with no second list.
 
-- Purpose: meet the gates that most often failed hook runs (clippy, the policy-doc, wasm-reach, crypto-literal and assert-message gates) in one short run, before the 25-minute hook.
+- Purpose: meet the hook's verdict, and the commit-msg checks, before `git commit`.
 - Prerequisites: those of the pin gates above, and the change staged.
 - Steps: `git add <paths>`, then `python3 scripts/pin-gates.py --hook --message <file>`, where `<file>` is the message file for `git commit -F`.
   `--message` runs [`.githooks/commit-msg`](../../.githooks/commit-msg) on that file before every other step: git runs it only after the pre-commit hook, so a refused message would otherwise cost a whole hook run. On the shared build host, run it through `heavy-run` in the main slot: it runs clippy and builds the source gates.
-- Verify: the run ends with `Pre-check passed.` and exit status 0. Then commit: the hook reuses the pre-check's clippy, `sipnab-bpf-types` and script-tests pass stamps and runs the full suite.
-- Troubleshoot: a failed step prints what the hook would print. Exit status 2 from the Tests step with `untracked` names files to `git add`.
-  The pre-check refuses a line in [`.config/precheck-skip.txt`](../../.config/precheck-skip.txt) that names no source gate; that file names the slow source gates the pre-check leaves to the hook, one `!name reason` a line.
+- Verify: the run ends with `Pre-check passed.` and exit status 0. Then commit: the hook reuses the pre-check's pass stamps.
+- Troubleshoot: a failed step prints what the hook would print. `pin-gates.py --hook` refuses with exit status 2 and `untracked` when a file is not staged: `git add` it.
   `SIPNAB_GATE_PRECHECK=1` left set under `git commit` makes the hook refuse the commit: unset it.
 
-The pre-check never writes the suite's or the hook's pass stamp, so a commit after it still runs the full suite.
+The pre-check never writes the hook's whole-run stamp.
 Its step times go to `sipnab-precheck-steps.log` in the git directory, apart from the hook's own log.
 [`scripts/tests/test_precheck_hook.py`](../../scripts/tests/test_precheck_hook.py) runs the real hook in this mode against a sandbox tree.
 
-**The script tests in shards.** One quick-slot job (600 seconds) cannot hold the whole script-test run under load: on 2026-11-23 it took 370 to 539 seconds alone, and at a load average near 15 a 598-second limit ended it at 90%.
-`python3 scripts/pin-gates.py --script-tests --shard I/N` runs shard I of N with the hook's own command, as a job of its own.
+**The script tests in shards.** CI's `check` job runs `python3 -m pytest scripts/tests -q`. One quick-slot job (600 seconds) cannot hold the whole run under load: on 2026-11-23 it took 370 to 539 seconds alone, and at a load average near 15 a 598-second limit ended it at 90%.
+`python3 scripts/pin-gates.py --script-tests --shard I/N` runs shard I of N with CI's command, as a job of its own.
 The split is by test file and the same in every job: the longest file first, each file to the shard with the least time so far, by the seconds in [`.config/script-test-durations.txt`](../../.config/script-test-durations.txt).
-Each shard that passes writes a pass record on the hook's script-tests key.
-The shard that completes the set writes the hook's script-tests stamp, so the pre-check and the commit skip the Script tests step.
-A shard that passed on another tree has another key, and the stamp waits for it to pass on this one.
 Measured on 2026-11-23 at load averages from 15 to 22: 4,770 tests in 513 seconds, so N is 3, about 170 seconds a shard.
 
-- Purpose: pass the script tests in the quick slot before the commit, so the hook run in the main slot does not spend 6 to 9 minutes on them.
-- Prerequisites: the change staged, and `pytest` installed.
+- Purpose: pass the script tests in the quick slot before a push, so the pull request's CI does not meet a failure first.
+- Prerequisites: `pytest` installed.
 - Steps: run `python3 scripts/pin-gates.py --script-tests --shard 1/3`, then `--shard 2/3` and `--shard 3/3`, each as its own `heavy-run --quick` job, in any order.
-- Verify: the last shard prints `all 3 shards passed on this tree` and the stamp's key. A commit or a pre-check on the same tree then reports the Script tests step as `CACHED`.
-- Troubleshoot: a shard that fails prints the output of its failed tests and writes no record; fix the test and run that shard again on the new tree, then the others, since a changed tree has a new key. A shard that runs past `--budget` (570 seconds by default) ends with status 124, its whole session ended. After the test files change a lot, rewrite the durations from the shards' JUnit reports: `python3 scripts/gate-cache.py script-test-durations <git dir>/sipnab-script-tests-shard-*-of-3.xml`.
+- Verify: each shard prints `passed` and exits 0.
+- Troubleshoot: a shard that fails prints the output of its failed tests and exits with the status of its test run. A shard that runs past `--budget` (570 seconds by default) ends with status 124, its whole session ended. After the test files change a lot, rewrite the durations from the shards' JUnit reports: `python3 scripts/gate-cache.py script-test-durations <git dir>/sipnab-script-tests-shard-*-of-3.xml`.
 
 **Where a hook run spent its time.** The pre-commit hook appends one line per step to `sipnab-pre-commit-steps.log` in the checkout's git directory: the run, the step under the name its heading prints, whole seconds and the exit status, separated by tabs.
 The last line of a run is the step `total`, counted from the start of the hook.
@@ -494,13 +488,13 @@ The last line of a run is the step `total`, counted from the start of the hook.
 - Troubleshoot: `NOT ENDED` in the first line means the run has no `total` line: a signal ended the hook, or the hook is still running. Exit status 1 with `cannot be read` means no full run has written the log yet.
   A step that printed `CACHED` is in the log with the seconds its stamp read took.
 
-The step `Tests` holds the build of the test binaries, the nextest run and the doctests together. The hook cuts the log to its newest 2,000 lines once it passes 4,000, and a line that it cannot write does not fail the hook.
-A run whose suite passed also leaves a note in the log, a line of three fields: the run, the word `nextest`, and the `Summary` line nextest printed (the tests run, passed and skipped). `hook-steps.py` prints it under the table of its run, so two passing runs compare by their totals. Before, the hook kept a summary only for a failed run.
+The step `Source gates` holds the build of the source-gate binaries and their nextest run together. The hook cuts the log to its newest 2,000 lines once it passes 4,000, and a line that it cannot write does not fail the hook.
+A run whose source gates passed also leaves a note in the log, a line of three fields: the run, the word `nextest`, and the `Summary` line nextest printed (the tests run, passed and skipped). `hook-steps.py` prints it under the table of its run, so two passing runs compare by their totals. Before, the hook kept a summary only for a failed run.
 [`scripts/tests/test_hook_steps.py`](../../scripts/tests/test_hook_steps.py) runs the hook in its sandbox and reads the log. [`scripts/tests/test_hook_steps_table.py`](../../scripts/tests/test_hook_steps_table.py) holds the table.
 
-**nextest.** The suite runs under cargo-nextest, in the pre-commit hook and in CI, through [`scripts/parallel-tests.py`](../../scripts/parallel-tests.py).
+**nextest.** The suite runs under cargo-nextest, in CI and in the pre-commit hook's source gates, through [`scripts/parallel-tests.py`](../../scripts/parallel-tests.py).
 
-- `cargo test` bounds no single test, so one hung test held the hook until its 30-minute watchdog fired, with no name attached.
+- `cargo test` bounds no single test, so one hung test held the hook's suite until its 30-minute watchdog fired, with no name attached.
   nextest's `slow-timeout` stops a test after three 60-second periods and fails it by name.
 - [`.config/nextest.toml`](../../.config/nextest.toml) defines three profiles:
   - `default` (no retries, 60 s slow timeout, stopped after 180 s), for local runs.
@@ -509,7 +503,7 @@ A run whose suite passed also leaves a note in the log, a line of three fields: 
     `test_pre_commit_sh_leaves_the_hooks_repository_alone` and `test_pre_push_sh_leaves_the_hooks_repository_alone` each run a whole hook harness: about 45 s of processor time in short processes, one after another.
     Their run time is that work divided by the share of a core the host gives them, so no number of seconds fits every load: the suite stopped both at 180 s at a load average of 44 to 50, and at 300 s at a load average of 38.
     The two tests end a harness themselves when its log stops growing for 120 s or passes 4 MiB (`HookLimits` in [`tests/hook_test_scripts_git_env_test.rs`](../../tests/hook_test_scripts_git_env_test.rs)), which does not depend on the load.
-    Their nextest deadline is 30 periods, the 30 minutes of the hook's own watch on the suite, and only covers a failure of that watch.
+    Their nextest deadline is 30 periods, and only covers a failure of that watch.
   - `e2e` (2 retries, 60 s timeout) for the timing-sensitive tmux tests.
 - nextest does not run doctests, so `parallel-tests.py` runs them after it with `cargo test --doc`.
 - The script renders nextest's JUnit report as `cargo test`'s text, one block per test binary.
@@ -567,9 +561,9 @@ A second gate once demanded a freshly built bundle alongside any staged
 
 - CI also builds reduced feature sets.
 - Code behind `#[cfg(not(feature = "tui"))]`, or any other `cfg(not(feature))`, is invisible to the full build.
-- For exactly this reason, the pre-push hook runs two checks before pushing:
-  - `cargo clippy --workspace --all-features --all-targets -- -D warnings`.
-  - The `fuzz` workspace check.
+- For exactly this reason, CI's Features job lints and tests every reduced
+  set in [`.github/feature-combos.txt`](../../.github/feature-combos.txt), and `python3 scripts/check-feature-matrix.py
+  --lint-row <features>` runs one by hand.
 
 ## IETF SIP torture tests
 
@@ -814,7 +808,7 @@ Audited, found sound (true-positive findings: none):
 - **`unsafe`**: libc and other FFI calls, with RAII/Drop-guarded fd ops.
   - Every block states its own soundness argument.
   - `Cargo.toml` sets clippy's `undocumented_unsafe_blocks` to `warn`.
-  - Both the pre-push hook and CI run clippy with `-D warnings`.
+  - Both the pre-commit hook and CI run clippy with `-D warnings`.
     So a block with no adjacent `// SAFETY:` comment fails the build.
 
 ### Untested failure paths

@@ -9,8 +9,8 @@ The suite runs as `cargo nextest run --profile suite CARGO_ARGS`, then the
 doctests, which nextest does not run, as `cargo test CARGO_ARGS --doc`. The
 `suite` profile in .config/nextest.toml stops a test that runs past three
 60-second periods (`slow-timeout`), so one hung test fails as that test, by
-name, instead of holding the pre-commit hook until its wall-clock watchdog
-fires (TEST-DEADLINE-NEXTEST-SIPNAB). nextest runs every test in a process of
+name, instead of holding the run until a wall-clock watchdog fires
+(TEST-DEADLINE-NEXTEST-SIPNAB). nextest runs every test in a process of
 its own, side by side, so no test binary waits on another; this replaced a
 pool that ran `cargo test`'s binaries side by side but bounded none of them.
 
@@ -46,15 +46,6 @@ and compiles nothing else. FILE records what the shard ran.
 every shard exactly once with every target in exactly one shard, and writes
 the outputs in shard order to --output: one run's output, which
 scripts/published-test-count.py counts as it counts an unsharded run.
-
-    parallel-tests.py record-failures OUTPUT RECORD
-    parallel-tests.py --rerun RECORD [--jobs N] -- ARGS...
-
-The pre-commit hook records the tests a failed suite run names (`test NAME
-... FAILED`, under the binary of its `Running` or `Doc-tests` header) and
-replays them first on its next run: nextest with a filterset of exactly
-those tests and `--fail-fast`, then the recorded doctests, stopping at the
-first failure. A record with no failures is removed.
 """
 
 from __future__ import annotations
@@ -632,215 +623,6 @@ def _run_each(commands: list[list[str]], env: typing.Mapping[str, str]) -> int:
     return rc
 
 
-# ── The tests that failed last run, first ────────────────────────────────
-#
-# Any failure used to restart the whole pre-commit hook, every test included.
-# The hook records what a failed run names (`record-failures`) and its next
-# run replays those tests first (`--rerun`), stopping at the first failure. A
-# pass goes on to the full suite: the replay is a shortcut to a red verdict,
-# never a substitute for the green one.
-
-FAILURE_RECORD_SCHEMA = 1
-# What a nextest filterset takes unquoted, checked against the pinned 0.9.148:
-# `::`, `/` (bin/NAME) and `-` included. A name with anything else is left to
-# the full suite rather than spelled into an expression it might break.
-_FILTER_SAFE = re.compile(r"^[A-Za-z0-9_:/.\-]+$")
-_RUNNING = re.compile(r"^\s+Running (\S+)\s*$")
-_DOCTESTS = re.compile(r"^\s+Doc-tests (\S+)\s*$")
-_FAILED = re.compile(r"^test (.+) \.\.\. FAILED$")
-# The package whose doctests the suite runs (`cargo test ARGS --doc`), as
-# rustdoc names it in its `Doc-tests` header.
-DOC_PREFIX = "doc:"
-
-
-def failed_tests(text: str) -> list[tuple[str, str]]:
-    """(binary, test) for every `test NAME ... FAILED` line of a suite's output.
-
-    The binary is the nextest binary id of the `Running` header above the
-    line (the rendered report), or `doc:<crate>` under a `Doc-tests` header.
-    A failure under no header names no binary and is not recorded.
-    """
-    found: list[tuple[str, str]] = []
-    binary = None
-    for line in text.splitlines():
-        m = _RUNNING.match(line)
-        if m:
-            binary = m.group(1)
-            continue
-        m = _DOCTESTS.match(line)
-        if m:
-            binary = DOC_PREFIX + m.group(1)
-            continue
-        m = _FAILED.match(line)
-        if m and binary is not None and (binary, m.group(1)) not in found:
-            found.append((binary, m.group(1)))
-    return found
-
-
-def filterset(failures: list[tuple[str, str]]) -> str | None:
-    """The nextest filterset that selects exactly these (binary, test) pairs."""
-    terms = [
-        f"(binary_id(={b}) & test(={t}))"
-        for b, t in failures
-        if not b.startswith(DOC_PREFIX) and _FILTER_SAFE.match(b) and _FILTER_SAFE.match(t)
-    ]
-    return " | ".join(terms) or None
-
-
-def rerun_commands(failures: list[tuple[str, str]], cargo_args: list[str], jobs: int | None) -> list[list[str]]:
-    """The cargo commands that replay `failures`, without the `cargo`.
-
-    nextest with the filterset, `--fail-fast`, and `--no-tests pass` (a test
-    renamed since is not a failure: the full suite still runs it); then the
-    doctests of the package the suite tests, by libtest substring filter.
-    """
-    cargo, harness = split_args(cargo_args)
-    commands = []
-    expr = filterset(failures)
-    if expr:
-        commands.append(
-            nextest_command(cargo, ["-E", expr, "--fail-fast", "--no-tests", "pass"], harness, jobs)
-        )
-    package = DOC_PREFIX + PACKAGE.replace("-", "_")
-    docs = [t for b, t in failures if b == package]
-    if docs:
-        commands.append(["test", *cargo, "--doc", *(harness or ["--"]), *docs])
-    return commands
-
-
-def _replayable(failure: tuple[str, str]) -> bool:
-    """Whether nextest replays `failure` (a doctest and an unspellable name go elsewhere)."""
-    b, t = failure
-    return not b.startswith(DOC_PREFIX) and bool(_FILTER_SAFE.match(b)) and bool(_FILTER_SAFE.match(t))
-
-
-def list_command(cargo_args: list[str], selection: list[str]) -> list[str]:
-    """`nextest list` for the suite's profile and cargo arguments, as JSON, without the `cargo`.
-
-    The harness arguments (after `--`) are a run's, not a list's.
-    """
-    cargo, _harness = split_args(cargo_args)
-    return ["nextest", "list", "--profile", PROFILE, *cargo, "--message-format", "json", *selection]
-
-
-def nextest_list(cmd: list[str]) -> tuple[int, str]:
-    """Run one `cargo nextest list`; (status, standard output). Its progress goes to standard error."""
-    sys.stdout.flush()
-    done = subprocess.run(["cargo", *cmd], stdout=subprocess.PIPE, stderr=sys.stderr, text=True, check=False)
-    return done.returncode, done.stdout
-
-
-def listed_binaries(text: str) -> set[str]:
-    """The binary ids of a `nextest list --list-type binaries-only --message-format json` output."""
-    return {b.get("binary-id", key) for key, b in json.loads(text).get("rust-binaries", {}).items()}
-
-
-def listed_tests(text: str) -> set[tuple[str, str]]:
-    """(binary, test) for each test a `nextest list -E ... --message-format json` output matches.
-
-    A test the filter does not match, an ignored one included, is not listed:
-    nextest would not run it.
-    """
-    return {
-        (binary, name)
-        for binary, suite in json.loads(text).get("rust-suites", {}).items()
-        for name, case in suite.get("testcases", {}).items()
-        if case.get("filter-match", {}).get("status") == "matches"
-    }
-
-
-def list_filterset(failures: list[tuple[str, str]], binaries: set[str]) -> str | None:
-    """The filterset of the replayable `failures` whose binary still exists.
-
-    nextest refuses a filterset that names a binary it does not have, so a
-    removed binary is left out rather than spelled into it.
-    """
-    return filterset([f for f in failures if _replayable(f) and f[0] in binaries])
-
-
-def still_listed(
-    failures: list[tuple[str, str]], listed: set[tuple[str, str]]
-) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    """(kept, dropped): the replayable failures nextest no longer lists are dropped.
-
-    A doctest and a name the filterset cannot spell are kept: nextest does not
-    replay them, so its listing says nothing about them.
-    """
-    kept = [f for f in failures if not _replayable(f) or f in listed]
-    return kept, [f for f in failures if f not in kept]
-
-
-def listed_failures(failures: list[tuple[str, str]], cargo_args: list[str]) -> tuple[int, list[tuple[str, str]]]:
-    """(status, the failures to replay): the recorded ones nextest still lists.
-
-    HOOK-REPLAY-OF-REMOVED-TEST: a fix that renamed or deleted the failing
-    test left a record that selected nothing, and the replay failed with no
-    test named. The dropped ones are printed; a failed or unreadable listing
-    stops the replay with a status that is not 0.
-    """
-    if not any(_replayable(f) for f in failures):
-        return 0, failures
-    try:
-        rc, out = nextest_list(list_command(cargo_args, ["--list-type", "binaries-only"]))
-        binaries = listed_binaries(out) if rc == 0 else set()
-        expr = list_filterset(failures, binaries) if rc == 0 else None
-        if rc == 0 and expr:
-            rc, out = nextest_list(list_command(cargo_args, ["-E", expr]))
-        listed = listed_tests(out) if rc == 0 and expr else set()
-    except (ValueError, AttributeError) as e:
-        print(f"parallel-tests: cargo nextest list printed no listing it could read: {e}", file=sys.stderr)
-        return 1, []
-    if rc != 0:
-        print(f"parallel-tests: cargo nextest list exited {rc}; nothing was replayed", file=sys.stderr)
-        return rc, []
-    kept, dropped = still_listed(failures, listed)
-    for b, t in dropped:
-        print(f"parallel-tests: dropped from the replay, nextest no longer lists it: {b} {t}", file=sys.stderr)
-    return 0, kept
-
-
-def run_rerun(commands: list[list[str]]) -> int:
-    """Run each replay command in turn, stopping at the first that fails."""
-    for cmd in commands:
-        if cmd[0] == "nextest":
-            rc = run_nextest(cmd)
-        else:
-            sys.stdout.flush()
-            rc = subprocess.run(["cargo", *cmd], stderr=subprocess.STDOUT, check=False).returncode
-        if rc != 0:
-            return rc
-    return 0
-
-
-def write_failure_record(path, failures: list[tuple[str, str]]) -> None:
-    """Record `failures` at `path` (atomically); no failures removes the record."""
-    path = pathlib.Path(path)
-    if not failures:
-        path.unlink(missing_ok=True)
-        return
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(
-        json.dumps({"schema": FAILURE_RECORD_SCHEMA, "failures": [list(f) for f in failures]}), encoding="utf-8"
-    )
-    os.replace(tmp, path)
-
-
-def read_failure_record(path) -> list[tuple[str, str]] | None:
-    """The recorded failures, or None when there is no record or it is not one."""
-    try:
-        data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or data.get("schema") != FAILURE_RECORD_SCHEMA:
-        return None
-    failures = data.get("failures")
-    if not isinstance(failures, list) or not all(
-        isinstance(f, list) and len(f) == 2 and all(isinstance(x, str) for x in f) for f in failures
-    ):
-        return None
-    return [(b, t) for b, t in failures]
-
-
 def check_nextest() -> int:
     problem = nextest_problem(nextest_version(), installed_nextest())
     if problem:
@@ -870,20 +652,7 @@ def main() -> int:
         p.add_argument("dirs", nargs="+")
         a = p.parse_args(argv[1:])
         return merge(a.output, a.dirs)
-    if argv[:1] == ["record-failures"]:
-        p = argparse.ArgumentParser(prog="parallel-tests.py record-failures")
-        p.add_argument("output", help="a suite run's output")
-        p.add_argument("record", help="where to record the tests it names as failed")
-        a = p.parse_args(argv[1:])
-        try:
-            text = pathlib.Path(a.output).read_text(encoding="utf-8", errors="replace")
-            write_failure_record(a.record, failed_tests(text))
-        except OSError as e:
-            print(f"parallel-tests record-failures: {e}", file=sys.stderr)
-            return 1
-        return 0
     p = argparse.ArgumentParser(prog="parallel-tests.py")
-    p.add_argument("--rerun", metavar="RECORD", help="replay the failures RECORD names, stopping at the first")
     p.add_argument("--jobs", type=int)
     p.add_argument("--shard-index", type=int)
     p.add_argument("--shard-count", type=int)
@@ -898,21 +667,6 @@ def main() -> int:
         if any(x is None for x in sharded):
             p.error("--shard-index, --shard-count and --manifest go together")
         return run_shard(a.shard_index, a.shard_count, a.manifest, cargo_args, a.jobs)
-    if a.rerun is not None:
-        failures = read_failure_record(a.rerun) or []
-        if not rerun_commands(failures, cargo_args, a.jobs):
-            print(f"parallel-tests: {a.rerun} names no test to replay", file=sys.stderr)
-            return 0
-        if check_nextest():
-            return 2
-        rc, failures = listed_failures(failures, cargo_args)
-        if rc != 0:
-            return rc
-        commands = rerun_commands(failures, cargo_args, a.jobs)
-        if not commands:
-            print(f"parallel-tests: nextest lists none of the tests {a.rerun} names; nothing to replay", file=sys.stderr)
-            return 0
-        return run_rerun(commands)
     if check_nextest():
         return 2
     return run_commands(suite_commands(cargo_args, a.jobs))

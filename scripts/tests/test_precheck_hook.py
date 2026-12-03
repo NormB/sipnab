@@ -6,9 +6,10 @@
 In the week to 2026-11-21 hook runs failed on clippy and on gates that read
 only the source tree, after scripts/pin-gates.py, the quick check run before
 the hook, had passed: it ran none of them. The pre-check runs the hook's own
-steps, so the two cannot drift, with one left out: the full suite, replaced by
-`scripts/pin-gates.py --source-gates`. The script tests run by the hook's own
-rule (test_script_tests_rule.py). These tests run
+steps, so the two cannot drift. Since 2026-12-02 the hook's step 2 is
+`scripts/pin-gates.py --source-gates` for a commit too (CI runs the suite and
+the script tests), so the pre-check differs from the hook only in the hook's
+whole-run stamp, its step log and its refusal under `git commit`. These tests run
 the hook in scripts/lib-hook-sandbox.sh's sandbox (a stubbed cargo that logs
 every call) and observe what it did.
 """
@@ -80,21 +81,21 @@ def test_the_precheck_runs_clippy_as_the_hook_does(pre):
     assert any(line.startswith("clippy --workspace --all-features --all-targets") for line in pre.cargo()), pre.cargo()
 
 
-def test_the_precheck_writes_the_clippy_stamp_and_never_the_suite_or_hook_stamp(pre):
+def test_the_precheck_writes_the_step_stamps_and_never_the_hook_stamp(pre):
     rc, out = pre.run(**PRECHECK)
     assert rc == 0, out
     stamps = pre.stamps()
-    assert "clippy" in stamps and "bpf-types" in stamps, stamps
-    assert "tests" not in stamps and "hook" not in stamps, stamps
+    assert "clippy" in stamps and "bpf-types" in stamps and "source-gates" in stamps, stamps
+    assert "hook" not in stamps, stamps
 
 
-def test_the_hook_after_a_precheck_reuses_clippy_and_runs_the_suite(pre):
+def test_the_hook_after_a_precheck_reuses_clippy_and_the_source_gates(pre):
     assert pre.run(**PRECHECK)[0] == 0
     rc, out = pre.run()
     assert rc == 0, out
     assert not any(line.startswith("clippy") for line in pre.cargo()), "clippy passed on these inputs already"
-    assert any("--test" not in line for line in nextest_calls(pre)), "the hook runs the whole suite"
-    assert "hook" in pre.stamps() and "tests" in pre.stamps(), pre.stamps()
+    assert nextest_calls(pre) == [], "the source gates passed on these inputs already"
+    assert "hook" in pre.stamps() and "source-gates" in pre.stamps(), pre.stamps()
 
 
 def test_the_precheck_logs_its_steps_apart_from_the_hooks(pre):
@@ -106,11 +107,11 @@ def test_the_precheck_logs_its_steps_apart_from_the_hooks(pre):
     assert lines[-1].split("\t")[1:4:2] == ["total", "0"], lines[-1]
 
 
-def test_the_precheck_says_which_steps_it_leaves_to_the_hook(pre):
+def test_the_precheck_says_it_is_not_the_hook(pre):
     rc, out = pre.run(**PRECHECK)
     assert rc == 0, out
-    assert "the full suite runs in the hook" in out, out
-    assert "Homepage test count generated... OK (not counted: the pre-check runs the source gates" in out, out
+    assert "Not the hook: the commit runs it" in out, out
+    assert "Homepage test count generated... OK" in out, out
 
 
 def test_a_hook_that_passed_on_this_tree_passes_the_precheck_at_once(pre):
@@ -150,15 +151,17 @@ def test_a_failing_source_gate_fails_the_precheck_by_name(pre):
     (pre.harness / "canned-junit.xml").write_text(junit(("sipnab::a_test", "the_rule_holds", False)))
     rc, out = pre.run(**PRECHECK)
     assert rc == 1, out
-    assert "Tests... FAIL" in out and "the_rule_holds" in out, out
+    assert "Source gates... FAIL" in out and "the_rule_holds" in out, out
 
 
-def test_a_failing_source_gate_is_replayed_first_by_the_next_run(pre):
+def test_a_failing_source_gate_runs_whole_again_on_the_next_run(pre):
+    # The replay of the last failures went with the suite (2026-12-02): the
+    # source gates take seconds, so the next run runs them all again.
     (pre.harness / "canned-junit.xml").write_text(junit(("sipnab::a_test", "the_rule_holds", False)))
     assert pre.run(**PRECHECK)[0] == 1
-    assert (pre.tree / ".git/sipnab-pre-commit-failed-tests.json").exists()
+    assert not (pre.tree / ".git/sipnab-pre-commit-failed-tests.json").exists()
     rc, out = pre.run(**PRECHECK)
-    assert "Tests that failed last run, first" in out, out
+    assert "failed last run" not in out and len(nextest_calls(pre)) == 1, out
 
 
 def test_a_clippy_failure_fails_the_precheck(pre):
@@ -194,11 +197,16 @@ def test_git_commit_with_the_variable_set_is_refused(pre):
     assert git(pre.tree, "rev-parse", "HEAD") == head, "no commit was made on the pre-check alone"
 
 
-def test_an_untracked_file_fails_the_precheck_by_name(pre):
+def test_an_untracked_file_fails_pin_gates_hook_by_name(pre):
+    # `pin-gates.py --hook` refuses before the hook runs; the hook itself
+    # counts the index, which an untracked file is not in.
     (pre.tree / "docs/internals/new.md").write_text("x\n")
-    rc, out = pre.run(**PRECHECK)
-    assert rc == 1, out
-    assert "docs/internals/new.md" in out and "git add" in out, out
+    out = subprocess.run(
+        ["python3", "scripts/pin-gates.py", "--hook"], cwd=pre.tree, capture_output=True, text=True,
+        env=pre.env(SIPNAB_HOOK_ANY_TREE="1"),
+    )
+    assert out.returncode == 2, out.stdout + out.stderr
+    assert "docs/internals/new.md" in out.stderr and "git add" in out.stderr, out.stderr
 
 
 def test_a_skip_list_that_names_no_source_gate_fails_the_precheck(pre):
@@ -249,12 +257,14 @@ def test_no_cache_reruns_every_precheck_step_and_still_writes_no_hook_stamp(pre)
     rc, out = pre.run(SIPNAB_GATE_NO_CACHE="1", **PRECHECK)
     assert rc == 0, out
     assert any(line.startswith("clippy") for line in pre.cargo()), "SIPNAB_GATE_NO_CACHE=1 runs every step"
-    assert "hook" not in pre.stamps() and "tests" not in pre.stamps(), pre.stamps()
+    assert "hook" not in pre.stamps(), pre.stamps()
 
 
 def test_a_precheck_with_no_binary_to_run_fails_loudly(pre):
     """A tree whose only source gate is skipped, and no pin gate, has nothing to run: that is no pass."""
-    (pre.tree / ".config/precheck-skip.txt").write_text("!a_test the only one, left to the hook here\n")
+    (pre.tree / ".config/precheck-skip.txt").write_text(
+        "!a_test left to CI here\n!sandbox_gate_test left to CI here\n"
+    )
     git(pre.tree, "add", ".config/precheck-skip.txt")
     rc, out = pre.run(**PRECHECK)
     assert rc == 1, out

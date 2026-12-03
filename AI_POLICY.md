@@ -26,14 +26,18 @@ whoever wrote it:
 - **A test with each change.** The reviewer checks that a change comes with a
   test that fails without it and passes with it
   ([What the reviewer checks](CONTRIBUTING.md#what-the-reviewer-checks)).
-- **The pre-commit hook.** It runs the formatter check, clippy with warnings
-  denied and the full test suite before git records a commit
+- **The pre-commit hook.** It runs the formatter check, codespell, clippy with
+  warnings denied and the source gates, the tests that read the repository's
+  own files, before git records a commit
   ([Git hooks](CONTRIBUTING.md#git-hooks)).
 - **The commit-msg hook.** It refuses a message that names a private machine,
   account or network, or that credits an AI assistant as an author.
-- **The pre-push hook.** It runs the gates that mirror CI, among them a
-  signature check on every pushed commit, Vale and codespell.
+- **The pre-push hook.** It runs the gates only a push can run: a signature
+  check and an identity check on every pushed commit, the release-delivery
+  test, the yanked-version check, and the tag checks.
 - **Signed commits.** Branch protection on `main` requires signed commits.
-- **CI and the required checks.** A pull request merges only when `CI success`
+- **CI and the required checks.** CI runs the full test suite, the script
+  tests, clippy for every feature set, rustdoc, Vale and codespell on the
+  exact tree of the pull request. A pull request merges only when `CI success`
   and `DCO` pass and the branch is up to date with `main`
   ([What a change needs before it can merge](CONTRIBUTING.md#what-a-change-needs-before-it-can-merge)).

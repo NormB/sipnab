@@ -23,9 +23,9 @@
 //!   printed (fewest, median, most), with the state of any sipnab past
 //!   [`DESCRIBE_AFTER`]. Pass rule: every sipnab ends within [`END_WITHIN`].
 //!
-//! They are `#[ignore]` and not in tests/tui_e2e_test.rs because the
-//! pre-push hook runs that file's ignored tests on every push, and the launch
-//! test takes minutes. Run them by hand with:
+//! They are `#[ignore]` and not in tests/tui_e2e_test.rs because CI's check
+//! job runs that file's ignored tests on every pull request (the pre-push hook
+//! did too until 2026-12-02), and the launch test takes minutes. Run them by hand with:
 //!
 //! ```sh
 //! cargo test --features tui --test tui_terminal_loss_test -- --ignored --nocapture --test-threads=1

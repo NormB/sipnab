@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: The sipnab contributors
 
-"""The rows of CI's feature matrix that the pre-push hook lints.
+"""The rows of CI's feature matrix marked `hook`, and the commands that lint them.
 
 The pre-commit hook builds only `--features full`. In pull request #763 a
 binding read only under `#[cfg(feature = "hep")]` passed it, and would have
 failed CI's clippy for every feature set without `hep`. A row of
-`.github/feature-combos.txt` marked `hook` is linted by `.githooks/pre-push`
-with the command CI's Features job runs for it (`lint_command`), under a
-pass stamp of its own. The mark is the one rule: the hook reads the rows
-through `check-feature-matrix.py --hook-rows`, and `scripts/gate-cache.py`
-derives each row's step from the same parser.
+`.github/feature-combos.txt` marked `hook` is one `check-feature-matrix.py
+--push-rows` always picks, with the command CI's Features job runs for it
+(`lint_command`). The pre-push hook linted those rows until 2026-12-02; CI's
+Features job lints every row on the exact tree, and the selection stays for a
+lint by hand before a push (`--lint-row`).
 """
 
 import os
@@ -25,10 +25,8 @@ from conftest import load
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO / "scripts/check-feature-matrix.py"
 COMBOS = REPO / ".github/feature-combos.txt"
-PRE_PUSH = REPO / ".githooks/pre-push"
 
 fm = load("check-feature-matrix")
-gc = load("gate-cache")
 
 CLIPPY = "cargo clippy --no-default-features --features {} --tests -- -D warnings"
 
@@ -99,10 +97,9 @@ def test_a_row_runs_the_command_ci_runs_for_it():
         assert step == fm.hook_step(features)
 
 
-def test_a_step_name_is_one_gate_cache_can_store():
+def test_a_step_name_is_one_word():
     step = fm.hook_step("native,hep,api,mcp,mcp-http")
     assert step == "lint-native--hep--api--mcp--mcp-http"
-    assert gc._STAMP_NAME.match(f"pre-push.{step}.{'0' * 64}.json"), step
     assert " " not in step
 
 
@@ -110,11 +107,6 @@ def test_two_feature_sets_never_share_a_step_name():
     # `mcp-http` holds a hyphen: with one hyphen between features these two
     # sets would be one step, and one's stamp would skip the other's lint.
     assert fm.hook_step("native,mcp-http") != fm.hook_step("native,mcp,http")
-
-
-def test_a_row_step_never_takes_the_name_of_a_fixed_step():
-    for step in gc.STEPS["pre-push"]:
-        assert not step.startswith(fm.HOOK_STEP_PREFIX), step
 
 
 # ── The real file ──────────────────────────────────────────────────────────
@@ -251,28 +243,3 @@ def test_the_modes_do_not_combine(tmp_path, args):
 
 
 # ── The hook and the stamps ────────────────────────────────────────────────
-
-
-def test_the_hook_takes_rows_steps_and_commands_from_the_script():
-    text = PRE_PUSH.read_text(encoding="utf-8")
-    assert 'python3 "$FEATURE_MATRIX" --push-rows' in text
-    assert 'python3 "$FEATURE_MATRIX" --lint-row "$row_features"' in text
-    assert 'gate_hit "$row_step"' in text and 'gate_pass "$row_step"' in text
-    # The command it prints is the one the script gave it, never a second copy.
-    assert CLIPPY.format("%s") not in text
-    assert "--features native," not in text
-
-
-def test_gate_cache_gives_each_lintable_row_a_build_step(tmp_path):
-    root = repo_with(tmp_path, "tls\nnative,tui hook\nnative hook\nopus needs=cmake\nwasm\n")
-    rows = gc.matrix_rows(root)
-    assert rows == {
-        "lint-tls": CLIPPY.format("tls"),
-        "lint-native--tui": CLIPPY.format("native,tui"),
-        "lint-native": CLIPPY.format("native"),
-    }
-
-
-@pytest.mark.parametrize("combos", [None, "opus needs=cmake\nwasm\n", "opus hook needs=cmake\n", ""])
-def test_gate_cache_has_no_row_step_without_a_readable_marked_file(tmp_path, combos):
-    assert gc.matrix_rows(repo_with(tmp_path, combos)) == {}

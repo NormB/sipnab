@@ -86,12 +86,10 @@ fn clippy_scopes(src: &str) -> Vec<String> {
 
 /// A clippy run for another architecture (`--target`) is not the host gate.
 ///
-/// `.githooks/pre-push` lints the other Linux architecture too, so code under
-/// `#[cfg(target_arch = ...)]` is read before CI. That run cannot use CI's
-/// scope: `--workspace --all-targets` reaches a crate whose build script
-/// (`alsa-sys`) needs a sysroot for the other target, which a development host
-/// does not have. It is a separate rule with its own test,
-/// `tests/pre_push_cross_arch_test.rs`, and the host scope stays CI's.
+/// `.githooks/pre-push` linted the other Linux architecture until 2026-12-02,
+/// with `--target`, a run that cannot use CI's scope: `--workspace
+/// --all-targets` reaches a crate whose build script (`alsa-sys`) needs a
+/// sysroot for the other target. Such a line is still not the host scope.
 #[test]
 fn a_cross_architecture_clippy_is_not_the_host_scope() -> Result<(), TestError> {
     let hook = "cargo clippy --workspace --all-features --all-targets -- -D warnings\n\
@@ -139,7 +137,6 @@ fn the_commit_gate_lints_test_targets() -> Result<(), TestError> {
 #[test]
 fn the_commit_gate_and_ci_run_the_same_clippy_scope() -> Result<(), TestError> {
     let hook = clippy_scopes(&read(".githooks/pre-commit")?);
-    let push = clippy_scopes(&read(".githooks/pre-push")?);
     let ci = clippy_scopes(&read(".github/workflows/ci.yml")?);
 
     assert!(
@@ -148,7 +145,8 @@ fn the_commit_gate_and_ci_run_the_same_clippy_scope() -> Result<(), TestError> {
          file and proves nothing"
     );
     let want = &ci[0];
-    for (name, found) in [("pre-commit", &hook), ("pre-push", &push)] {
+    {
+        let (name, found) = ("pre-commit", &hook);
         assert!(
             !found.is_empty(),
             "{name} runs no clippy, so nothing checks lints before {}",
@@ -186,7 +184,7 @@ fn the_commit_gate_and_ci_run_the_same_clippy_scope() -> Result<(), TestError> {
     Ok(())
 }
 
-/// CI and the push gate also lint the build with no features at all.
+/// CI also lints the build with no features at all.
 ///
 /// `--all-features` turns every `#[cfg(feature = ...)]` field on, so a lint
 /// that fires only when they are off is invisible to it. `..Self::default()`
@@ -194,10 +192,13 @@ fn the_commit_gate_and_ci_run_the_same_clippy_scope() -> Result<(), TestError> {
 /// struct has only the field the literal already sets, clippy denies the
 /// no-op struct update, and `cargo clippy --no-default-features --lib -- -D
 /// warnings` failed on main while every gate here passed.
+/// The pre-push hook ran the same lint until 2026-12-02; CI's `check` job
+/// runs it on the exact tree a pull request holds.
 #[test]
-fn ci_and_the_push_gate_lint_the_build_with_no_features() -> Result<(), TestError> {
+fn ci_lints_the_build_with_no_features() -> Result<(), TestError> {
     let floor = "--no-default-features";
-    for rel in [".github/workflows/ci.yml", ".githooks/pre-push"] {
+    {
+        let rel = ".github/workflows/ci.yml";
         let scopes = clippy_scopes(&read(rel)?);
         assert!(
             scopes.iter().any(|s| s == floor),
@@ -216,11 +217,7 @@ fn ci_and_the_push_gate_lint_the_build_with_no_features() -> Result<(), TestErro
 /// like success.
 #[test]
 fn every_clippy_invocation_denies_warnings() -> Result<(), TestError> {
-    for rel in [
-        ".githooks/pre-commit",
-        ".githooks/pre-push",
-        ".github/workflows/ci.yml",
-    ] {
+    for rel in [".githooks/pre-commit", ".github/workflows/ci.yml"] {
         let src = read(rel)?;
         let mut checked = 0;
         for line in src.lines() {
@@ -240,6 +237,79 @@ fn every_clippy_invocation_denies_warnings() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The pre-push hook runs no clippy since 2026-12-02.
+///
+/// The commit gate runs CI's scope on every commit and CI runs it again on
+/// the pull request's tree, so a third run at the push repeated a verdict
+/// already given twice.
+#[test]
+fn the_push_gate_runs_no_clippy() -> Result<(), TestError> {
+    let push = read(".githooks/pre-push")?;
+    let runs: Vec<&str> = push.lines().filter(|l| is_invocation(l)).collect();
+    assert!(
+        runs.is_empty(),
+        ".githooks/pre-push runs clippy again: {runs:?}"
+    );
+    Ok(())
+}
+
+/// The x86_64 arm is linted, blocking, on a pull request.
+///
+/// ci.yml's jobs that lint run on aarch64, where `#[cfg(target_arch =
+/// "x86_64")]` code is never compiled, and quality.yml's SARIF run reports
+/// without failing. The pre-push hook's cross-architecture clippy was the
+/// blocking lint of that arm until 2026-12-02; the step in quality.yml's
+/// x86_64 job replaced it, with CI's scope and `-D warnings`.
+#[test]
+fn quality_lints_the_x86_64_arm_with_cis_scope_and_blocks() -> Result<(), TestError> {
+    let quality = read(".github/workflows/quality.yml")?;
+    let ci = clippy_scopes(&read(".github/workflows/ci.yml")?);
+    let step = quality
+        .split("- name: ")
+        // A step ends at its first blank line: the comment above the next
+        // step is not part of it.
+        .map(|s| s.split("\n\n").next().unwrap_or(s))
+        .find(|s| s.starts_with("Clippy on x86_64 (blocking)"))
+        .ok_or("quality.yml has no `Clippy on x86_64 (blocking)` step")?;
+    let run = step
+        .lines()
+        .find(|l| is_invocation(l))
+        .ok_or("the x86_64 step runs no clippy")?;
+    assert!(
+        run.contains("-D warnings"),
+        "the x86_64 clippy does not deny warnings: {run}"
+    );
+    assert_eq!(
+        clippy_scopes(run),
+        [ci[0].clone()],
+        "the x86_64 clippy is not CI's scope: {run}"
+    );
+    assert!(
+        !step.contains("continue-on-error"),
+        "the x86_64 clippy does not block: {step}"
+    );
+    // The job's runner: walking up from the step, the `runs-on:` line met
+    // before the job's own header (a line indented by exactly two spaces).
+    let at = quality
+        .find("- name: Clippy on x86_64 (blocking)")
+        .ok_or("the x86_64 step is gone")?;
+    let mut runner = None;
+    for line in quality[..at].lines().rev() {
+        if let Some(r) = line.strip_prefix("    runs-on: ") {
+            runner.get_or_insert(r.trim());
+        }
+        if line.starts_with("  ") && !line.starts_with("   ") && !line.trim().is_empty() {
+            break;
+        }
+    }
+    assert_eq!(
+        runner,
+        Some("ubuntu-24.04"),
+        "the job holding the x86_64 step is not on x86_64"
+    );
+    Ok(())
+}
+
 /// The scan reads real files.
 ///
 /// Anti-vacuity: every assertion above iterates a list that a broken parser
@@ -247,9 +317,8 @@ fn every_clippy_invocation_denies_warnings() -> Result<(), TestError> {
 #[test]
 fn the_clippy_scan_found_real_invocations() -> Result<(), TestError> {
     let hook = clippy_scopes(&read(".githooks/pre-commit")?);
-    let push = clippy_scopes(&read(".githooks/pre-push")?);
     let ci = clippy_scopes(&read(".github/workflows/ci.yml")?);
-    for (name, found) in [("pre-commit", &hook), ("pre-push", &push), ("ci.yml", &ci)] {
+    for (name, found) in [("pre-commit", &hook), ("ci.yml", &ci)] {
         assert!(
             !found.is_empty(),
             "no clippy invocation parsed from {name}; the scan is wrong"

@@ -29,11 +29,11 @@ crate as `cargo test -p` (as the hook runs sipnab-bpf-types):
   path;
 * `python3 scripts/pin-gates.py` once, in place of each selected binary that
   .config/pin-gates.txt runs (it runs them all in one job, against the index);
-* the script tests in three shards, when scripts/gate-cache.py's
-  script_tests_needed says the change can reach them (the hook's own rule);
-* the hook's own steps that read source files: `bash scripts/preflight.sh`
-  (vale and codespell over .config/*-paths.txt, the lists the hook uses, and
-  rustfmt) when a list holds a touched path or a .rs file changed; and each
+* the script tests in three shards, for every change (`script_tests_read`):
+  CI's Check job runs them, and they read every tracked path;
+* the steps that read source files: `bash scripts/preflight.sh` (vale and
+  codespell over .config/*-paths.txt, the lists CI uses, and rustfmt) when a
+  list holds a touched path or a .rs file changed; and each
   `python3 scripts/<name>.py` step of .githooks/pre-commit that names a
   touched path, is the touched script, or walks a directory or a path list
   (.config/*.txt) that holds one, by the rule below (STEP_RULE), with the
@@ -61,8 +61,8 @@ Of the 75 test binaries timed, 64 took 5 s or less and the slowest 71 s
 script-test shard 140 to 218 s. The pre-commit hook on the same day, in the
 main slot (17 runs in .heavy-run.log): median run 576 s, mean 677 s, mean
 wait 348 s, median wait and run 1010 s. Phase 1 shows the whole-tree gates
-that every change runs in about 3 minutes; the shards that pass write the
-hook's script-tests stamp, so the hook's own run skips that step.
+that every change runs in about 3 minutes. (Until 2026-12-02 the shards that
+passed wrote the hook's script-tests stamp; the hook no longer runs them.)
 
 `--format text` (the default) ends each command with its reason as a shell
 comment, so a line can be pasted as it is; `commands` prints the commands
@@ -441,6 +441,22 @@ def _pin_binaries(tree: Tree) -> set[str]:
     return set(run)
 
 
+def script_tests_read(paths: list[str]) -> bool:
+    """Whether the script tests can read a change to `paths`: always.
+
+    Measured 2026-11-23: inotify watched every directory of a worktree while
+    the whole scripts/tests run went (4638 tests), and it opened every tracked
+    file but one symlink, whose target it opened. Rust sources are read for
+    what they say (test_rfc_links, test_feature_rows_for,
+    test_check_line_drift, test_pin_gates). So every change, an empty one
+    included, can change what they report. The pre-commit hook asked the same
+    rule (gate-cache.py's script_tests_needed) until it left the script tests
+    to CI on 2026-12-02.
+    """
+    del paths
+    return True
+
+
 def select(
     tree: Tree,
     paths: list[str],
@@ -450,7 +466,7 @@ def select(
 ) -> list[Job]:
     """The quick-slot jobs a change to `paths` (repository-relative) needs."""
     if script_tests_needed is None:
-        script_tests_needed = pg._gate_cache().script_tests_needed
+        script_tests_needed = script_tests_read
     jobs: list[Job] = []
     for target in targets(tree):
         files = compiled(target, tree)
@@ -481,7 +497,7 @@ def select(
         compiles = [p for p in paths if target.lib and target.package is None and p in files]
         if compiles:
             jobs.append(Job("cargo", "doctests", None, doctest_command(),
-                            [f"the hook runs the doctests of the library, which compiles {', '.join(compiles)}"],
+                            [f"CI's suite runs the doctests of the library, which compiles {', '.join(compiles)}"],
                             PHASE_NAMED))
     pins = _pin_binaries(tree)
     folded = [j for j in jobs if j.name in pins and j.file == f"tests/{j.name}.rs"]
@@ -494,7 +510,7 @@ def select(
             shard = f"{i}/{SCRIPT_TEST_SHARDS}"
             jobs.append(Job("script-tests", f"script-tests {shard}", None,
                             f"{QUICK}python3 scripts/pin-gates.py --script-tests --shard {shard}",
-                            ["the script tests read the change (scripts/gate-cache.py script_tests_needed)"],
+                            ["CI's Check job runs the script tests, and they read every tracked path"],
                             PHASE_SCRIPTS))
     jobs += step_jobs(tree, paths, everywhere=everywhere)
     return sorted(jobs, key=lambda j: (j.phase, j.name))
@@ -519,10 +535,8 @@ PROSE_COMMAND = f"{QUICK}bash scripts/preflight.sh"
 # --check refuses a line the hook no longer runs.
 RUNNERS: dict[str, str] = {
     "scripts/pin-gates.py": "runs test binaries, which this script selects one by one",
-    "scripts/parallel-tests.py": "runs the test suite",
-    "scripts/release-only.py": "decides whether the hook runs the suite",
+    "scripts/release-only.py": "decides whether the hook runs the source gates or the release tests",
     "scripts/check-hook-prerequisites.py": "heavy-run runs it before it queues a hook",
-    "scripts/published-test-count.py": "reads the suite's own output on its standard input",
 }
 _STEP = re.compile(r"\bpython3\s+(?:-I\s+)?(scripts/[\w.-]+\.py)((?:[ \t]+[^\s\"'$`()|;&<>]+)*)")
 _PY_STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"' r"|'((?:[^'\\\n]|\\.)*)'")

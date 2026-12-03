@@ -1,8 +1,8 @@
-# The source gates the pre-check (scripts/pin-gates.py --hook, and
-# --source-gates) leaves to the pre-commit hook's full suite: `!name reason`
-# a line, for one that takes too long for a quick check. A source gate is a
-# test binary that reads the tree and neither runs nor links sipnab; every
-# other source gate runs in the pre-check. scripts/pin-gates.py and
+# The source gates `scripts/pin-gates.py --source-gates` (the pre-commit
+# hook's step 2, and the pre-check) leaves to CI's suite: `!name reason` a
+# line, for one that takes too long for a commit. A source gate is a test
+# binary that reads the tree and neither runs nor links sipnab; every other
+# source gate runs at every commit. scripts/pin-gates.py and
 # scripts/tests/test_pin_gates.py refuse a line that names no source gate.
 # Times are the binary's test time in one hook run, 2026-11-21.
 !hook_test_scripts_git_env_test runs scripts/test-pre-commit.sh against sandbox trees: 110 s

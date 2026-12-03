@@ -118,8 +118,12 @@ def test_success_the_hook_picks_before_its_first_call():
 
 
 def test_success_the_exit_trap_removes_the_copy():
-    assert "trap 'gate_flush; tag_proof_cleanup' EXIT" in HOOK, "the gate-cache trap must also remove the copy"
-    assert "trap tag_proof_cleanup EXIT" in HOOK, "the copy is removed on exits before the gate-cache trap"
+    assert "trap tag_proof_cleanup EXIT" in HOOK, "the copy is removed on exit"
+    # The hook's gate-cache trap (`gate_flush; tag_proof_cleanup`) replaced it
+    # later until 2026-12-02; pre-push stamps nothing since, so no later trap
+    # may drop the cleanup.
+    traps = [line.strip() for line in HOOK.splitlines() if line.strip().startswith("trap ") and "EXIT" in line]
+    assert traps == ["trap tag_proof_cleanup EXIT"], traps
 
 
 def test_success_signals_remove_the_copy():

@@ -27,35 +27,27 @@ file is untracked and not ignored, and names it. `--allow-untracked` runs
 anyway, for a scratch file that will not be committed.
 
 THE LIST is .config/pin-gates.txt: one test binary a line, and `!name reason`
-for a pin gate that is left to the hook. It cannot fall behind the tree: a
+for a pin gate that is left to CI's suite. It cannot fall behind the tree: a
 test under tests/ that declares an `EXPECTED_...: usize` count, calls
 `git ls-files` or uses tests/support/tracked.rs is a pin gate by its source,
 and this script, and scripts/tests/test_pin_gates.py, refuse a list that
 neither runs nor excludes one.
 
 THE PRE-CHECK. `--hook` runs .githooks/pre-commit itself with
-SIPNAB_GATE_PRECHECK=1. In that mode the hook runs every one of its steps
-(formatting, vale, codespell, clippy, the Python gates, the script tests)
-except one: the full suite, which it replaces with `--source-gates`. The
-script tests run by the hook's rule (gate-cache.py script_tests_needed),
-started beside the other steps. The steps are the hook's own, so a step added
-to the hook is in the pre-check with no second list to keep. A step that passes
-writes the hook's own pass stamp where it has one (clippy, the sipnab-bpf-types
-tests, the script tests),
-so the commit's hook run does not repeat it; the suite's stamp and the hook's
-are never written, so the commit still runs the full suite.
+SIPNAB_GATE_PRECHECK=1: every one of its steps, as for a commit (formatting,
+codespell, clippy, `--source-gates`, the Python gates). The steps are the
+hook's own, so a step added to the hook is in the pre-check with no second
+list to keep. A step that passes writes its pass stamp, so the commit's hook
+run does not repeat it; only the hook's whole-run stamp is never written.
 
 THE SCRIPT TESTS IN SHARDS. `--script-tests --shard I/N` runs shard I of N
-of the hook's script-test run, with the hook's command, in a session of its
-own that ends at `--budget` seconds. On 2026-11-23 the whole run took 370 to
-539 s alone, and at a load average near 15 a 598 s limit ended it at 90%, so
-one quick-slot job (600 s) cannot hold it. scripts/gate-cache.py holds the
-rule: the split by test file, balanced on .config/script-test-durations.txt;
-a pass record per shard, keyed on the hook's script-tests key; and the hook's
-own script-tests stamp, written when every shard of the plan has a record on
-the same key. The pre-check and the commit then skip the step. A shard that
-passed on another tree has another key and does not count. `--script-tests`
-alone is one shard of one.
+of the script tests, with CI's command, in a session of its own that ends at
+`--budget` seconds. On 2026-11-23 the whole run took 370 to 539 s alone, and
+at a load average near 15 a 598 s limit ended it at 90%, so one quick-slot
+job (600 s) cannot hold it. scripts/gate-cache.py holds the rule: the split
+by test file, balanced on .config/script-test-durations.txt. The hook does
+not run them (CI's Check job does, since 2026-12-02), so a shard writes no
+stamp. `--script-tests` alone is one shard of one.
 
 `--source-gates` runs the pin gates above and every source gate: a test
 binary that reads the tree and neither runs nor links sipnab (no
@@ -64,8 +56,10 @@ in its source or in any file it includes as a module). In the week to
 2026-11-21 such gates (the policy-doc sentence rule, the wasm-reach test, the
 crypto-literal test, the assert-message count) and clippy failed hook runs
 that this script, as it was, had passed. .config/precheck-skip.txt names the
-source gates it leaves to the hook, `!name reason` a line, for one that takes
-too long; a line that names no source gate is refused.
+source gates it leaves to CI's suite, `!name reason` a line, for one that
+takes too long; a line that names no source gate is refused. The pre-commit
+hook runs `--source-gates` as its step 2 (since 2026-12-02, in place of the
+whole suite, which CI runs).
 
 Exit status: the run's; 2 when a list is wrong or a file is untracked.
 """
@@ -86,8 +80,9 @@ SKIP_LIST = ".config/precheck-skip.txt"
 HOOK = ".githooks/pre-commit"
 MESSAGE_HOOK = ".githooks/commit-msg"
 PRECHECK_ENV = "SIPNAB_GATE_PRECHECK"
-# What the pre-commit hook hands scripts/parallel-tests.py after `--`, and the
-# variables it removes; scripts/tests/test_pin_gates.py reads both from the hook.
+# What this hands scripts/parallel-tests.py after `--`, and the variables it
+# removes: the suite's feature set, without the private corpus. The pre-commit
+# hook's step 2 is `--source-gates`, so the hook runs exactly these.
 CARGO_ARGS = ["--features", "full", "--color", "never"]
 REMOVED_ENV = ("SIPNAB_CORPUS", "SIPNAB_VCON_DATASETS")
 
@@ -128,9 +123,9 @@ def shard_spec(text: str) -> tuple[int, int]:
 
 
 def run_script_test_shard(index: int, count: int, budget: float) -> int:
-    """`--script-tests`: one shard of the hook's script-test run, by gate-cache.py."""
+    """`--script-tests`: one shard of CI's script-test run, by gate-cache.py."""
     gc = _gate_cache()
-    return gc.script_test_shard(REPO, dict(os.environ), REPO / HOOK, index, count, budget=budget,
+    return gc.script_test_shard(REPO, dict(os.environ), index, count, budget=budget,
                                 log=lambda line: print(f"pin-gates: {line}", file=sys.stderr, flush=True))
 
 
@@ -279,7 +274,7 @@ def parse_skip_list(text: str) -> tuple[dict[str, str], list[str]]:
     """({skipped source gate: reason}, problems) of .config/precheck-skip.txt's text."""
     problems = [
         f"line {number}: {line.split('#', 1)[0].strip()!r} is not `!name reason`: each line names a source "
-        "gate the pre-check leaves to the hook"
+        "gate --source-gates leaves to CI"
         for number, line in enumerate(text.splitlines(), 1)
         if line.split("#", 1)[0].strip() and not line.strip().startswith("!")
     ]
@@ -299,7 +294,7 @@ def skip_drift(skipped: dict[str, str], gates: set[str], names: set[str]) -> lis
 
 
 def precheck_binaries(run: list[str], gates: set[str], skipped: dict[str, str]) -> list[str]:
-    """The pin gates, and every source gate the skip list does not leave to the hook."""
+    """The pin gates, and every source gate the skip list does not leave to CI."""
     return sorted(set(run) | (gates - set(skipped)))
 
 
@@ -406,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--source-gates", action="store_true", help="run the pin gates and every source gate")
     mode.add_argument("--hook", action="store_true", help="run the pre-commit hook as the pre-check")
-    mode.add_argument("--script-tests", action="store_true", help="run the hook's script tests, or one shard of them")
+    mode.add_argument("--script-tests", action="store_true", help="run CI's script tests, or one shard of them")
     parser.add_argument("--message", metavar="FILE", help="with --hook: run the commit-msg checks on FILE first")
     parser.add_argument("--shard", metavar="I/N", type=shard_spec, help="with --script-tests: shard I of N")
     parser.add_argument("--budget", type=float, metavar="SECONDS",

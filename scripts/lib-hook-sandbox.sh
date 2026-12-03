@@ -90,6 +90,13 @@ sandbox() { # sandbox <passed-per-binary...> ; echoes the sandbox dir
 	for _lib in $(cat "$_d"/scripts/*.py | sed -n 's/^from \(lib_[a-z_]*\) import.*/\1/p' | sort -u); do
 		cp "$REPO_ROOT/scripts/$_lib.py" "$_d/scripts/"
 	done
+	# ...and the scripts those load by file name (pin-gates.py loads
+	# parallel-tests.py and gate-cache.py: `"scripts" / "parallel-tests.py"`).
+	for _py in $(cat "$_d"/scripts/*.py | grep -o '"[a-z0-9_-]*\.py"' | tr -d '"' | sort -u); do
+		if [ -f "$REPO_ROOT/scripts/$_py" ] && [ ! -f "$_d/scripts/$_py" ]; then
+			cp "$REPO_ROOT/scripts/$_py" "$_d/scripts/"
+		fi
+	done
 
 	# A feature-gate surface, so "Features declare their modules' imports" is
 	# reachable. check-feature-deps.py refuses fewer than 10 feature-gated
@@ -322,6 +329,16 @@ sandbox() { # sandbox <passed-per-binary...> ; echoes the sandbox dir
 		<p>Automated tests</p>
 		<tr><td>{{ suite.automated_tests }} automated tests.</td></tr>
 	EOF
+
+	# The hook's step 2 is `scripts/pin-gates.py --source-gates`: it reads two
+	# lists under .config/ and picks the test binaries under tests/ that read
+	# the tree without running sipnab. One such binary, and a second that runs
+	# sipnab (which it must leave out), so the step has a run to make.
+	mkdir -p "$_d/tests"
+	echo 'fn t() { let _ = std::fs::read_to_string("SECURITY.md"); }' > "$_d/tests/sandbox_gate_test.rs"
+	echo 'fn t() { let _ = env!("CARGO_BIN_EXE_sipnab"); }' > "$_d/tests/sandbox_suite_test.rs"
+	echo '# none' > "$_d/.config/pin-gates.txt"
+	echo '# none' > "$_d/.config/precheck-skip.txt"
 
 	( cd "$_d" && git init -q . ) >&2
 	require_own_git_dir "$_d"
