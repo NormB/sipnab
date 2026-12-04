@@ -64,9 +64,13 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "g729",
             "relay",
             "fleet",
+            "tls",
         ]
         .as_slice(),
     );
+    // [tls] chooses the TLS profile of every TLS client and listener.
+    // docs/tls-cnsa2.md.
+    m.insert("tls", ["profile"].as_slice());
     // [fleet] makes this run a fleet member that reports its heartbeat to a
     // fleet center (`sipnab fleet serve`). docs/fleet.md.
     m.insert(
@@ -618,6 +622,10 @@ pub struct Config {
     /// [`FleetConfig`].
     #[serde(default)]
     pub fleet: FleetConfig,
+    /// The TLS profile of every TLS client and listener -- see
+    /// [`TlsConfig`].
+    #[serde(default)]
+    pub tls: TlsConfig,
 }
 
 /// `[fleet]`: report this run's heartbeat to a fleet center
@@ -791,6 +799,60 @@ pub struct MetricsConfig {
     pub tls_cert: Option<String>,
     /// PEM private key for `tls_cert`. `--metrics-tls-key` replaces it.
     pub tls_key: Option<String>,
+}
+
+/// `[tls]`: the TLS profile every TLS client and listener of this run uses.
+/// `--tls-profile` replaces it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct TlsConfig {
+    /// `hybrid` (the default) or `cnsa2`; see [`TlsProfile`].
+    pub profile: Option<TlsProfile>,
+}
+
+/// Which algorithms sipnab's TLS endpoints offer and accept
+/// (`--tls-profile`, `[tls] profile`). docs/tls-cnsa2.md.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TlsProfile {
+    /// TLS 1.3 and 1.2; key exchange X25519MLKEM768 first, then X25519,
+    /// secp256r1 and secp384r1; every certificate type rustls verifies.
+    #[default]
+    Hybrid,
+    /// The CNSA 2.0 profile (draft-becker-cnsa2-tls-profile-06): TLS 1.3,
+    /// TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; any peer,
+    /// certificate or key that does not meet it is refused.
+    Cnsa2,
+}
+
+impl TlsProfile {
+    /// Every profile, in the order `--help` lists them.
+    pub const ALL: [Self; 2] = [Self::Hybrid, Self::Cnsa2];
+
+    /// The name the flag and the config key take.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Hybrid => "hybrid",
+            Self::Cnsa2 => "cnsa2",
+        }
+    }
+
+    /// The profile a run uses: the flag's value, else the config key's, else
+    /// [`Self::Hybrid`].
+    #[must_use]
+    pub const fn effective(flag: Option<Self>, key: Option<Self>) -> Self {
+        match (flag, key) {
+            (Some(profile), _) | (None, Some(profile)) => profile,
+            (None, None) => Self::Hybrid,
+        }
+    }
+}
+
+impl std::fmt::Display for TlsProfile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
 }
 
 /// `[hep]`: TLS for the HEP sender and listener. The transports are still

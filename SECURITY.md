@@ -57,9 +57,9 @@ The following are in scope for security reports:
   - API responses.
 - **Privilege escalation** -- bypassing `--user` privilege drop or `--chroot` isolation
 - **Scanner kill amplification** -- `--kill-scanner` logic exploitable for denial of service
-- **API authentication bypass** -- accessing `--api`, `--metrics`, or `--mcp`
-  (HTTP transport) endpoints without valid credentials. This includes bypass
-  of:
+- **API authentication bypass** -- accessing `--api`, `--metrics`, `--mcp`
+  (HTTP transport) or fleet center (`sipnab fleet serve`) endpoints without
+  valid credentials. This includes bypass of:
   - the bearer-token check,
   - the constant-time comparison,
   - the rate limiter.
@@ -110,7 +110,8 @@ operator.
 ## Post-quantum key exchange
 
 Every TLS connection sipnab makes or accepts uses one rustls crypto provider,
-aws-lc-rs. Its key-exchange groups, in order, are:
+aws-lc-rs. Under the default TLS profile, `hybrid`, its key-exchange groups,
+in order, are:
 
 1. X25519MLKEM768 (the hybrid of X25519 and ML-KEM-768),
 2. X25519,
@@ -120,13 +121,13 @@ aws-lc-rs. Its key-exchange groups, in order, are:
 That covers every listener (HEP over TLS, the REST API and its WebSocket
 routes, MCP over HTTP, the metrics endpoint, the fleet center) and every
 client (the HEP sender, the vCon forwarder, SCITT, vCon fetch, audio fetch,
-enrich and `x5u` fetch, fleet members and `sipnab fleet hosts`, and
+enrich and `x5u` fetch, fleet members and `sipnab fleet inventory`, and
 `sipnab g729 install`).
 
 - **As a client**, sipnab offers X25519MLKEM768 first and sends its key share,
   plus an X25519 share, in the first ClientHello. A server with the hybrid
-  group agrees on it; a server without it agrees on X25519 with no extra round
-  trip.
+  group agrees on it; a server without it agrees on a classical group, with no
+  extra round trip when that group is X25519.
 - **As a server**, sipnab takes the first group in the client's list that it
   supports. A client that lists X25519MLKEM768 first gets it. A client that
   ranks a classical group first, or has no hybrid group, gets that classical
@@ -134,17 +135,34 @@ enrich and `x5u` fetch, fleet members and `sipnab fleet hosts`, and
 - **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
 
-The hybrid group protects the confidentiality of recorded traffic against a
-future quantum computer ("harvest now, decrypt later"). Tests in
+The hybrid group protects the confidentiality of a connection that agrees on
+it, recorded today, against a future quantum computer ("harvest now, decrypt
+later"). Tests in
 `src/tls_files.rs`, `src/tls_listener.rs`, `src/capture/hep.rs`,
 `tests/listener_tls_test.rs` and `tests/fleet_center_test.rs` assert the
 agreed group for each kind of endpoint and for the classical fallbacks.
 
-These parts stay classical:
+### CNSA 2.0 profile
+
+`--tls-profile cnsa2` (or `[tls] profile = "cnsa2"`) replaces the `hybrid`
+profile on every endpoint above with the algorithms of
+draft-becker-cnsa2-tls-profile-06: TLS 1.3 only, TLS_AES_256_GCM_SHA384
+only, ML-KEM-1024 only, and ML-DSA-87 only for certificates and handshake
+signatures, sipnab's own included. sipnab refuses a peer without them,
+with a message naming the requirement, and a listener whose certificate or
+key is not ML-DSA-87 stops sipnab at startup. Failing closed is a sipnab
+design choice: section 5 of the draft requires it only when
+interoperability with peers that are not CNSA-compliant is not intended,
+the case this profile serves. It has no classical fallback and no X25519
+hedge. In exchange it uses ML-KEM-1024, the highest ML-KEM security level. [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md) says when
+to use it and how to make the certificates with a private CA. The tests are
+in `src/tls_files/cnsa2_tests.rs` and `src/tls_files/cnsa2_tests/fixtures.rs`.
+
+These parts stay classical under the `hybrid` profile:
 
 | Item | Why it stays classical |
 |---|---|
-| Server and client certificates (RSA, ECDSA, Ed25519) | No public CA issues ML-DSA certificates. A signature is checked during the handshake, so it cannot be recorded now and forged later. |
+| Server and client certificates (RSA, ECDSA, Ed25519) | Let's Encrypt does not issue ML-DSA certificates yet ([Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms), December 3, 2026), and aims to make ML-DSA Merkle Tree Certificates generally available in early February 2027 ([Post-quantum TLS](docs/post-quantum-tls.md#certificates-and-compatible-peers)). A signature authenticates the handshake as it happens. Breaking the signature algorithm later does not decrypt recorded traffic: every key exchange sipnab's TLS does is ephemeral, and a TLS 1.3 session resumes only with a new key exchange (`psk_dhe_ke`, [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9), sections 1.2 and 4.2.9). A TLS 1.2 session resumes on the secret of its first handshake, which a signature break does not reveal either. A broken signature algorithm would let an attacker impersonate the certificate's holder in new connections. The `cnsa2` profile uses ML-DSA-87 certificates from a private CA. |
 | Decrypting captured TLS from a keylog (`--keylog`) | It decrypts traffic other systems produced. A TLS 1.3 keylog holds the traffic secrets, so it works whatever group the peers agreed, X25519MLKEM768 included. |
 | TLS 1.2 RSA key-exchange decryption (`--tls-key`) | It reads legacy captures, and never applies to ECDHE or hybrid sessions. |
 | eBPF plaintext capture | It reads plaintext before encryption, so the key exchange does not matter. |

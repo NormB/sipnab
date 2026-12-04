@@ -371,7 +371,10 @@ sevenz-rust2 = { version = "0.27", default-features = false, features = ["aes256
 # shelling out to `openssl`, whose x509 subcommands differ between the OpenSSL
 # on the Linux runners and the LibreSSL on the macOS one, and whose absence
 # would turn a transport test into a skipped one.
-rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+# `aws_lc_rs` adds the ML-DSA-44/65/87 keys and signatures the CNSA 2.0
+# profile tests (`--tls-profile cnsa2`) issue certificates with; aws-lc-rs is
+# already in the shipped build, so it adds no crate.
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "aws_lc_rs", "pem"] }
 # The implementation the crypto tests check sipnab's against. The shipped
 # build uses aws-lc-rs (see `aws-lc-rs` above), so a test that computes its
 # expected bytes with ring compares two libraries, not one with itself.

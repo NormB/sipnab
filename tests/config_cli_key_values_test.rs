@@ -2004,6 +2004,23 @@ static KEY_SPECS: &[KeySpec] = &[
         },
     ),
     (
+        "tls",
+        "profile",
+        KeyKind::Literal {
+            accept: &["\"hybrid\"", "\"cnsa2\""],
+            reject: &[
+                "\"x\"",
+                "\"\"",
+                "\" \"",
+                "\"0\"",
+                "\"CNSA2\"",
+                "\"cnsa\"",
+                "\"hybrid,cnsa2\"",
+            ],
+            ctx: "",
+        },
+    ),
+    (
         "vcon_fetch",
         "auth_file",
         KeyKind::Literal {

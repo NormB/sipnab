@@ -81,6 +81,7 @@ Both are off by default.
 | [HEP senders](#hep-senders) | Any host that can reach the HEP port | Off. `--hep-listen` turns it on |
 | [REST API clients](#rest-api-and-metrics-clients) | Any host that can reach the API port | Off. `--api` turns it on |
 | [MCP clients](#mcp-clients) | An AI agent and whoever controls its prompts | Off. `--mcp` turns it on |
+| [Fleet center](#fleet-center-and-members) | Fleet members, and readers of the fleet, that can reach the center's port | Off. `sipnab fleet serve` turns it on |
 | [Exec hooks](#commands-run-by-exec-hooks) | Contents of captured SIP, passed to an operator's command | Off. `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` turn it on |
 | [WASM plugins](#wasm-plugins) | The author of a plugin file | Not in the default build. The `plugins` feature adds it |
 | [TLS and SRTP key material](#tls-and-srtp-key-material) | Other local users, crash dumps, swap | Whenever a key option is present |
@@ -147,7 +148,7 @@ metrics endpoint (`--metrics`) serves Prometheus counters.
 | A token for one surface opens the other. | The audience check is unconditional, so an API token fails on MCP and the reverse. | [`src/auth.rs::verify_signed`](https://github.com/NormB/sipnab/blob/main/src/auth.rs) |
 | An attacker guesses tokens at high speed. | The per-client rate limit runs *before* authentication, so a wrong guess costs the same budget as a right one. | [`src/output/api.rs::guard_scoped`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 | A read-only credential triggers a ban on another system. | TFPS ban and unban need a token with the `actions` scope *and* a server-side setting that enables them. | [`src/output/api.rs::action_guard`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
-| A network observer reads bearer tokens or capture data in transit. | With `--api-tls-cert` and `--api-tls-key` the API serves HTTPS only (TLS 1.2 and 1.3), refuses a world-readable key or a key that does not match the certificate at startup, and refuses to start on only one of the two flags rather than serving plain HTTP. HTTP MCP (`--mcp-tls-cert` / `--mcp-tls-key`) and the metrics endpoint (`--metrics-tls-cert` / `--metrics-tls-key`) apply the same checks through the same reader. | [`src/output/api.rs::api_tls_config`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), [`src/tls_files.rs::server_config`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs), [`src/cli.rs::tls_pair_problem`](https://github.com/NormB/sipnab/blob/main/src/cli.rs) |
+| A network observer reads bearer tokens or capture data in transit. | With `--api-tls-cert` and `--api-tls-key` the API serves HTTPS only (TLS 1.2 and 1.3), refuses a world-readable key or a key that does not match the certificate at startup, and refuses to start on only one of the two flags rather than serving plain HTTP. HTTP MCP (`--mcp-tls-cert` / `--mcp-tls-key`) and the metrics endpoint (`--metrics-tls-cert` / `--metrics-tls-key`) apply the same checks through the same reader. Every TLS listener and client sipnab has uses one rustls crypto provider, aws-lc-rs: under the default TLS profile, `hybrid`, its clients offer the hybrid post-quantum key exchange X25519MLKEM768 first, its listeners agree on it with a client that lists it first, and a peer without it gets a classical group ([SECURITY.md](../SECURITY.md#post-quantum-key-exchange)); `--tls-profile cnsa2` limits every endpoint to TLS 1.3 and ML-KEM-1024 ([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)). The REST API and HTTP MCP can also require a client certificate from the operator's own CA (`--api-tls-client-ca`, `--mcp-tls-client-ca`; [Require client certificates](mtls.md)). | [`src/output/api.rs::api_tls_config`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), [`src/tls_files.rs::server_config`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs), [`src/cli.rs::tls_pair_problem`](https://github.com/NormB/sipnab/blob/main/src/cli.rs), [`src/tls_files.rs::provider`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs), [`src/tls_files.rs::client_verifier`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs) |
 | A client that connects and never finishes a TLS handshake holds the listener. | On the API and HTTP MCP, each handshake runs in its own task with a 10-second timeout, at most 256 at once; sipnab closes connections past that. On the metrics endpoint each connection has its own thread with a 5-second read and write timeout, within the `--metrics-max-conn` limit. | [`src/tls_listener.rs::accept_tls`](https://github.com/NormB/sipnab/blob/main/src/tls_listener.rs), [`src/output/prometheus_server.rs::start_metrics_server`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus_server.rs) |
 | A slow or huge request ties up the server. | Every route has a 30-second timeout and a 1 MiB body limit. | [`src/output/api.rs::build_router`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), [`src/output/api.rs::REQUEST_TIMEOUT`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), [`src/output/api.rs::MAX_REQUEST_BODY_BYTES`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 
@@ -169,6 +170,22 @@ agent's judgment. [MCP deployment](mcp-deploy.md) covers running it safely.
 | An agent replaces the capture, installs TLS probes, stops the server or writes findings. | Each of these tools refuses unless the operator started sipnab with its own opt-in flag: `--mcp-allow-open-capture`, `--mcp-allow-tls-capture`, `--mcp-allow-shutdown` and `--mcp-allow-save-findings`. | [`src/mcp/server.rs::open_capture`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs) and the `allow_*` fields beside it |
 | An agent writes or reads outside a chosen directory. | File tools accept a bare file name only, resolve symlinks, and refuse any result outside `--mcp-file-root`. With no root set, the file tools refuse. | [`src/mcp/server.rs::resolve_in_root`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs) |
 | One agent monopolizes the server. | A per-caller cap on tool calls per second (`--mcp-rate-limit-per-peer`, default 100) and a 2 MiB request body cap. | [`src/mcp/server.rs::with_rate_limit_per_peer`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), [`src/mcp/transport.rs::serve_http`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
+
+## Fleet center and members
+
+`sipnab fleet serve` runs a fleet center: other sipnab instances, its
+members, send it their heartbeats and call records, and operators read the
+fleet from it ([Run a fleet center](fleet.md#run-a-fleet-center)). It is a
+command of its own, with its own listener.
+
+| Threat | Mitigation | Where |
+|---|---|---|
+| A member's token and records cross the network in clear text. | The center refuses a `--listen` address other than loopback without `--tls-cert` and `--tls-key`, and exits 2. Its listener is the REST API's, so the key-file checks, the handshake limits and the key exchange of the REST API apply to it. | [`src/app/fleet_center.rs::plain_http_refusal`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/output/api.rs::prepare_listener`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
+| Anyone who reaches the port reports to the center or reads the fleet. | Each of the center's four routes needs a bearer token signed with the key in `--signing-key-file`, which the command requires. `POST /v1/fleet/ingest` takes only a `fleet-report` token, and that token's id names the member. `--tls-client-ca` also requires a member certificate from the operator's own CA ([Require member certificates on a fleet center](mtls.md#require-member-certificates-on-a-fleet-center)). | [`src/app/fleet_center.rs::ingest`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/output/api.rs::verify_bearer`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
+| A web page uses DNS rebinding to reach a loopback center through a browser. | The center applies the REST API's `Host` allowlist; `--allowed-host` adds the name members use. | [`src/output/api.rs::with_host_allowlist`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
+| One address floods the center. | The center charges each request to a per-address limit, 100 requests per second unless `--rate-limit-per-peer` says otherwise, before it checks the token. It refuses an ingest body over 4 MiB or 1,000 records. | [`src/app/fleet_center.rs::MAX_INGEST_BYTES`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/app/fleet_center.rs::MAX_BATCH_RECORDS`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs) |
+| The stored records leak from a disk or a backup. | The center refuses to start without `--store-key-file`, and seals every file it stores with AES-256-GCM under that key. It refuses a store file of its own user that other users can read or write. | [`src/app/fleet_center.rs::store_keys`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs), [`src/app/fleet_seal.rs::wrap`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_seal.rs), [`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs) |
+| Another local user reads a member's token or spool key. | A member refuses a `--fleet-report-token-file` or a `[fleet] spool_key_file` that other users can read or write. | [`src/app/fleet_member.rs::read_token`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_member.rs), [`src/app/fleet_member.rs::read_spool_key`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_member.rs) |
 
 ## Commands run by exec hooks
 
@@ -260,14 +277,18 @@ Each item below is a threat the code does not fully answer today.
 - An operator who needs protection against one of these has to supply it
   outside sipnab.
 
-- **TLS is opt-in on every network listener.**
+- **TLS is opt-in on the listeners of a capture run.**
   - The REST API, HTTP MCP and the metrics endpoint serve HTTPS only when
     given a certificate and key. These come from `--api-tls-cert`,
     `--mcp-tls-cert`, `--metrics-tls-cert` and their key flags, or the
     `tls_cert` / `tls_key` keys in `sipnab.toml`
     ([`src/cli.rs::tls_settings_problem`](https://github.com/NormB/sipnab/blob/main/src/cli.rs)).
-  - Without them, each server logs a warning on a non-loopback bind but still
-    starts.
+    The HEP listener uses TLS only with `--hep-listen-transport tls`.
+  - Without them, the REST API, HTTP MCP and the metrics endpoint log a
+    warning on a non-loopback bind but still start.
+  - The fleet center is the exception: it refuses a non-loopback `--listen`
+    without TLS
+    ([`src/app/fleet_center.rs::plain_http_refusal`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_center.rs)).
   - Without TLS or a reverse proxy, these cross the network in clear text:
     - bearer tokens,
     - the metrics endpoint's Basic credential (encoding, not encryption),
@@ -304,13 +325,34 @@ Each item below is a threat the code does not fully answer today.
   - Passing data through variables also only helps while the hook script
     quotes them. A script that runs `eval $SIPNAB_FROM` reintroduces the
     injection.
-- **No permission check on most secret files or the config file.**
-  - sipnab checks permissions on archive password files and the HEP TLS key
-    only.
+- **Some secret files, and the config file, get no permission check.**
+  - sipnab refuses these when every user can read them; group-readable stays
+    allowed, for a `root:sipnab 0640` service account:
+    - the private key of every TLS listener: REST API, HTTP MCP, metrics, HEP
+      and the fleet center
+      ([`src/tls_files.rs::pem_private_key`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)),
+    - `[sip] th_callid_secret_file`
+      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)).
+  - It refuses these when any other user can read or write them:
+    - vCon signing and decryption keys
+      ([`src/output/vcon_jose.rs::read_private_key`](https://github.com/NormB/sipnab/blob/main/src/output/vcon_jose.rs)),
+    - a fleet member's token file and spool key
+      ([`src/app/fleet_member.rs::read_token`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_member.rs)).
+  - It refuses these when they belong to the user sipnab runs as and any
+    other user can read or write them: the archive password file, the
+    credential files of the vCon forwarder, fetch and enrich, the forwarder's
+    SCITT signing key, the `token_file` of a `sipnab fleet` hosts entry, and
+    the fleet center's signing key, store key and store
+    ([`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
+  - It refuses a client CA file (`--api-tls-client-ca`,
+    `--mcp-tls-client-ca`) that every user can write
+    ([`src/tls_files.rs::client_verifier`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)).
   - It reads these without checking who else can read or write them:
-    - signing-key files
+    - the REST API and MCP signing-key files
       ([`src/app/servers.rs::read_signing_key_file`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs)),
-    - `--tls-key`,
+      `--mcp-token-file`, `--metrics-auth-file` and `--hep-auth-file`,
+    - `--tls-key`, `--keylog`, `--srtp-keys`, `--dtls-keylog` and
+      `--redact-key-file`,
     - the config file.
   - Whoever can write the config file can set `alert_exec`.
 - **The sandbox and system-call filter are off by default.**

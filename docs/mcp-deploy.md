@@ -2029,8 +2029,13 @@ agent trust the CA that issued the certificate.
   `RSA PRIVATE KEY` or `EC PRIVATE KEY`).
 - The port speaks HTTPS only. A plain-HTTP request to it fails the TLS
   handshake and is not served.
-- TLS 1.2 and TLS 1.3 only. The server offers `http/1.1` by ALPN and does
+- TLS 1.2 and TLS 1.3 only; TLS 1.3 alone under `--tls-profile cnsa2`
+  ([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)). The server offers `http/1.1` by ALPN and does
   not offer HTTP/2.
+- Under the default TLS profile, `hybrid`, the key exchange prefers the
+  hybrid post-quantum group X25519MLKEM768. sipnab agrees on it with a client that lists it first. A client that ranks
+  a classical group first, or has no hybrid group, gets that classical group.
+  See [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
 - No client certificates unless you ask for them.
   - Clients authenticate with the bearer token, as over plain HTTP.
   - `--mcp-tls-client-ca` makes the handshake also require a certificate from
@@ -2050,7 +2055,7 @@ when:
 - you give only one of the pair,
 - it cannot read either file,
 - the certificate file holds no certificate, or the key file no private key,
-- any other user on the host can read the key file (`chmod 600` it;
+- every user on the host can read the key file (`chmod 600` it;
   group-readable stays allowed),
 - the key does not belong to the certificate.
 

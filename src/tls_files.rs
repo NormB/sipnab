@@ -33,8 +33,139 @@ use anyhow::{Context, Result, ensure};
 /// Named explicitly rather than taken from the process default, which
 /// `ClientConfig::builder()` panics on when no provider is installed. A capture
 /// tool must not abort a run inside a builder.
+///
+/// The HEP sender is the one caller outside tests; every other surface
+/// takes [`provider_for`] with the profile it was given.
+#[cfg(any(feature = "hep", all(test, any(feature = "api", feature = "metrics"))))]
 pub(crate) fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
-    std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider())
+    provider_for(active_profile())
+}
+
+pub(crate) use crate::config::TlsProfile;
+
+/// The profile [`install_profile`] set for this run.
+static ACTIVE_PROFILE: std::sync::OnceLock<TlsProfile> = std::sync::OnceLock::new();
+
+/// Set this run's TLS profile, once, before any TLS configuration is built.
+///
+/// # Errors
+///
+/// A different profile was installed before.
+pub(crate) fn install_profile(profile: TlsProfile) -> Result<()> {
+    let set = *ACTIVE_PROFILE.get_or_init(|| profile);
+    ensure!(
+        set == profile,
+        "the TLS profile is already {set}; it cannot change to {profile} in a run"
+    );
+    Ok(())
+}
+
+/// This run's TLS profile: the one [`install_profile`] set, else `hybrid`.
+pub(crate) fn active_profile() -> TlsProfile {
+    ACTIVE_PROFILE.get().copied().unwrap_or_default()
+}
+
+/// The TLS versions a listener under `profile` serves, as its startup line
+/// names them: `hybrid` keeps rustls's TLS 1.2 and 1.3; `cnsa2` has a TLS
+/// 1.3 suite only, so it serves TLS 1.3 alone.
+#[cfg(any(feature = "api", feature = "metrics"))]
+pub(crate) fn served_versions(profile: TlsProfile) -> &'static str {
+    match profile {
+        TlsProfile::Hybrid => "TLS 1.2/1.3",
+        TlsProfile::Cnsa2 => "TLS 1.3, CNSA 2.0 profile",
+    }
+}
+
+/// The crypto provider of `profile`. The one place a profile becomes
+/// algorithms: every client, listener and verifier is built from it.
+pub(crate) fn provider_for(profile: TlsProfile) -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    std::sync::Arc::new(match profile {
+        TlsProfile::Hybrid => rustls::crypto::aws_lc_rs::default_provider(),
+        TlsProfile::Cnsa2 => cnsa2::provider(),
+    })
+}
+
+/// The requirement of `profile` that the rustls error `e` failed, for the
+/// refusal message; `None` when `e` is not a profile refusal.
+pub(crate) fn refusal_reason(profile: TlsProfile, e: &rustls::Error) -> Option<&'static str> {
+    match profile {
+        TlsProfile::Hybrid => None,
+        TlsProfile::Cnsa2 => cnsa2::reason(e),
+    }
+}
+
+/// The message for a TLS error `e` under `profile`: `e`, then the profile
+/// requirement it failed when a rustls error in its source chain is a
+/// profile refusal ([`refusal_reason`]).
+pub(crate) fn describe_for(profile: TlsProfile, e: &(dyn std::error::Error + 'static)) -> String {
+    match cnsa2::find_rustls(e).and_then(|r| refusal_reason(profile, r)) {
+        Some(reason) => format!("{e}: {reason}"),
+        None => e.to_string(),
+    }
+}
+
+/// [`describe_for`] under this run's profile: what every TLS surface logs
+/// or returns for a failed handshake.
+pub(crate) fn describe(e: &(dyn std::error::Error + 'static)) -> String {
+    describe_for(active_profile(), e)
+}
+
+/// `e` with the profile requirement it failed added to its message, for a
+/// surface that carries an `std::io::Error` on; `e` itself when it is not a
+/// profile refusal.
+#[cfg(feature = "hep")]
+pub(crate) fn explain_io(e: std::io::Error) -> std::io::Error {
+    let text = describe(&e);
+    if text == e.to_string() {
+        e
+    } else {
+        std::io::Error::new(e.kind(), text)
+    }
+}
+
+/// Check that every certificate of a chain this run presents meets
+/// `profile`.
+///
+/// # Errors
+///
+/// A certificate whose key or signature is not one the profile allows, or
+/// which cannot be parsed.
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+pub(crate) fn check_own_chain(
+    profile: TlsProfile,
+    chain: &[rustls::pki_types::CertificateDer<'_>],
+) -> Result<()> {
+    match profile {
+        TlsProfile::Hybrid => Ok(()),
+        TlsProfile::Cnsa2 => cnsa2::check_chain(chain),
+    }
+}
+
+mod cnsa2;
+
+/// One DER TLV at the start of `input`: `(tag, contents, the rest)`; `None`
+/// when it is truncated, uses a high tag number, or a length past four bytes.
+pub(crate) fn der_tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+    let (&tag, rest) = input.split_first()?;
+    if tag & 0x1f == 0x1f {
+        return None;
+    }
+    let (&first, rest) = rest.split_first()?;
+    let (len, rest) = if first < 0x80 {
+        (usize::from(first), rest)
+    } else {
+        let count = usize::from(first & 0x7f);
+        if count == 0 || count > 4 {
+            return None;
+        }
+        let (digits, rest) = rest.split_at_checked(count)?;
+        let len = digits.iter().try_fold(0usize, |len, &d| {
+            len.checked_mul(256)?.checked_add(usize::from(d))
+        })?;
+        (len, rest)
+    };
+    let (contents, rest) = rest.split_at_checked(len)?;
+    Some((tag, contents, rest))
 }
 
 /// CA bundles a host may keep, tried in order when no CA file is named
@@ -287,9 +418,59 @@ pub(crate) fn server_config_with_clients(
     alpn: Vec<Vec<u8>>,
     clients: Option<ClientVerifier>,
 ) -> Result<std::sync::Arc<rustls::ServerConfig>> {
+    server_config_for(
+        active_profile(),
+        cert,
+        key,
+        surface,
+        settings,
+        alpn,
+        clients,
+    )
+}
+
+/// [`server_config_with_clients`] under `profile` rather than this run's.
+///
+/// Under `cnsa2` the chain and the key are checked against the profile
+/// before the listener is built, so a listener whose certificate the
+/// profile does not allow never starts.
+///
+/// # Errors
+///
+/// As [`server_config_with_clients`], and a certificate or key the profile
+/// does not allow, named by its setting.
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+pub(crate) fn server_config_for(
+    profile: TlsProfile,
+    cert: &std::path::Path,
+    key: &std::path::Path,
+    surface: &str,
+    settings: (&str, &str),
+    alpn: Vec<Vec<u8>>,
+    clients: Option<ClientVerifier>,
+) -> Result<std::sync::Arc<rustls::ServerConfig>> {
     let chain = pem_certificates(cert).map_err(|e| named_by(settings.0, &e))?;
     let private = pem_private_key(key, surface).map_err(|e| named_by(settings.1, &e))?;
-    let builder = rustls::ServerConfig::builder_with_provider(provider())
+    let provider = provider_for(profile);
+    check_own_chain(profile, &chain)
+        .map_err(|e| named_by(settings.0, &e.context(cert.display().to_string())))?;
+    if profile != TlsProfile::Hybrid {
+        // The profile's own key rule, named by the key's setting; under
+        // `hybrid` rustls's pairing check below keeps its message. The
+        // profile's refusal is a `General` error, whose Display adds
+        // "unexpected error: "; it is expected, so its text goes out alone.
+        provider
+            .key_provider
+            .load_private_key(private.clone_key())
+            .map_err(|e| {
+                let text = match e {
+                    rustls::Error::General(text) => text,
+                    other => other.to_string(),
+                };
+                named_by(settings.1, &anyhow::anyhow!("{}: {text}", key.display()))
+            })?;
+    }
+    let builder = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .with_context(|| format!("{surface} listener: no usable protocol versions"))?;
     let builder = match clients {
@@ -343,6 +524,22 @@ pub(crate) fn client_verifier(
     mode: crate::config::ClientAuthMode,
     surface: &str,
 ) -> Result<Option<ClientVerifier>> {
+    client_verifier_for(active_profile(), ca, mode, surface)
+}
+
+/// [`client_verifier`] under `profile` rather than this run's: under
+/// `cnsa2` it accepts only ML-DSA-87 client chains and handshake signatures.
+///
+/// # Errors
+///
+/// As [`client_verifier`].
+#[cfg(feature = "api")]
+pub(crate) fn client_verifier_for(
+    profile: TlsProfile,
+    ca: &std::path::Path,
+    mode: crate::config::ClientAuthMode,
+    surface: &str,
+) -> Result<Option<ClientVerifier>> {
     use crate::config::ClientAuthMode;
     if mode == ClientAuthMode::Off {
         return Ok(None);
@@ -370,7 +567,7 @@ pub(crate) fn client_verifier(
     }
     let builder = rustls::server::WebPkiClientVerifier::builder_with_provider(
         std::sync::Arc::new(roots),
-        provider(),
+        provider_for(profile),
     );
     let builder = match mode {
         ClientAuthMode::Optional => builder.allow_unauthenticated(),
@@ -463,7 +660,7 @@ pub(crate) fn pem_certificates(
     Ok(certs)
 }
 
-/// The first private key in a PEM file, refusing one any other user can read.
+/// The first private key in a PEM file, refusing one every user can read.
 ///
 /// A key file the world can read is not a private key, and a tool that loads
 /// it anyway lets the operator believe the listener is authenticated when any
@@ -685,6 +882,9 @@ mod tests {
 #[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
 #[path = "../tests/support/tls_pki.rs"]
 pub(crate) mod tls_pki;
+
+#[cfg(all(test, any(feature = "hep", feature = "api", feature = "metrics")))]
+mod cnsa2_tests;
 
 /// Post-quantum key exchange: every TLS configuration sipnab builds offers and
 /// prefers the hybrid group X25519MLKEM768, and still agrees on a classical

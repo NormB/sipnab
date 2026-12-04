@@ -177,7 +177,10 @@ pub fn start_metrics_server(
     // exist at all -- see the note on the test helper.
     let actual_addr = listener.local_addr().unwrap_or(bind_addr);
     if tls.is_some() {
-        tracing::info!("Prometheus metrics server serves HTTPS only (TLS 1.2/1.3)");
+        tracing::info!(
+            "Prometheus metrics server serves HTTPS only ({})",
+            crate::tls_files::served_versions(crate::tls_files::active_profile())
+        );
     }
     tracing::info!("Prometheus metrics server listening on {actual_addr}");
 
@@ -258,8 +261,27 @@ pub fn start_metrics_server(
                                 let Ok(conn) = rustls::ServerConnection::new(config) else {
                                     return;
                                 };
-                                // The handshake runs inside the first read.
+                                let peer = stream.peer_addr().map_or_else(
+                                    |_| "an unknown peer".to_string(),
+                                    |a| a.ip().to_string(),
+                                );
                                 let mut tls = rustls::StreamOwned::new(conn, stream);
+                                // The handshake runs here rather than inside
+                                // the first read, so a refused one is logged
+                                // with the reason, as the other listeners do.
+                                while tls.conn.is_handshaking() {
+                                    match tls.conn.complete_io(&mut tls.sock) {
+                                        Ok((0, 0)) => return,
+                                        Ok(_) => {}
+                                        Err(e) => {
+                                            tracing::debug!(
+                                                "Metrics TLS handshake with {peer} failed: {}",
+                                                crate::tls_files::describe(&e)
+                                            );
+                                            return;
+                                        }
+                                    }
+                                }
                                 let after = serve(&mut tls);
                                 tls.conn.send_close_notify();
                                 let _ = tls.flush();
@@ -298,7 +320,7 @@ impl<T: Read + Write> ReadWrite for T {}
 /// # Errors
 ///
 /// Only one of the two flags; an unreadable file; no certificate; no private
-/// key; a key any other user can read; or a key that is not the
+/// key; a key every user can read; or a key that is not the
 /// certificate's. Each names the file or flag at fault.
 ///
 /// # Side effects

@@ -530,6 +530,14 @@ used.
   makes the CA and the member certificates, and says how a member presents
   one.
 
+- **[center]** The center and its members use sipnab's TLS key exchange.
+  Under the default TLS profile, `hybrid`, a member offers the hybrid
+  post-quantum group X25519MLKEM768 first, and the center agrees on it with a client that lists it first, so a member and a
+  center of sipnab 0.5.283 or later agree on it
+  ([Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange)).
+  Under `--tls-profile cnsa2` it is ML-KEM-1024 alone; give both sides the
+  profile ([Use the CNSA 2.0 TLS profile](@/docs/tls-cnsa2.md)).
+
 ### Step 2: mint a token for each member and for each reader
 
 - **[center]** A member's token has scope `fleet-report`, and its id is the

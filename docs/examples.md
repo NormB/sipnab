@@ -1424,6 +1424,9 @@ These tools still appear in `tools/list` when you omit those flags.
 - sipnab refuses a non-loopback bind without a token at startup. A loopback bind needs no token.
 - Pass `--mcp-allowed-host` when the client connects via the actual hostname.
   - The default Host allowlist is `localhost`, `127.0.0.1`, `::1` and the bound address.
+- The command above serves plain HTTP, so the bearer token and every answer cross the network in clear text.
+  - sipnab still starts, and logs `MCP HTTP bound non-loopback (0.0.0.0:8731) without TLS`.
+  - Add `--mcp-tls-cert` and `--mcp-tls-key`, and connect the agent to `https://`: see [MCP TLS](mcp-deploy.md#mcp-tls).
 
 ---
 
@@ -2910,7 +2913,7 @@ sipnab -N -d eth0 \
 ```
 
 The receiving side needs a certificate of its own.
-It refuses a private key that any other user on the host can read:
+It refuses a private key that every user on the host can read (world-readable):
 
 - Restrict the private key to its owner:
 

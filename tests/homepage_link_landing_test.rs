@@ -294,6 +294,16 @@ const LANDINGS: &[Landing] = &[
     ),
     // Capabilities: protect.
     (
+        "@/docs/post-quantum-tls.md",
+        "Post-quantum TLS",
+        &["X25519MLKEM768", "classical", "openssl s_client"],
+    ),
+    (
+        "@/docs/tls-cnsa2.md",
+        "CNSA 2.0 profile",
+        &["ML-KEM-1024", "--tls-profile cnsa2"],
+    ),
+    (
         "@/docs/cli.md#security",
         "Attack detection",
         &["scanner", "fraud", "wangiri", "--reg-flood"],

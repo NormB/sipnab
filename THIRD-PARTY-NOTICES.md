@@ -59,7 +59,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 |---|---|---|---|---|
 | `src/tui/input_parse.rs` | crossterm's Unix input parser: `src/event/sys/unix/parse.rs` and the `Parser` of `src/event/source/unix/mio.rs`, changed where the file's documentation says. The TUI reads its terminal itself and parses the bytes with it. | 0.29.0, commit 36d95b26a26e64b0f8c12edfe11f410a6d56a812 | <https://github.com/crossterm-rs/crossterm> | MIT |
 
-## Rust crates (443)
+## Rust crates (444)
 
 | Crate | Version | License |
 |---|---|---|
@@ -435,6 +435,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | unicode-segmentation | 1.13.2 | MIT OR Apache-2.0 |
 | unicode-truncate | 2.0.1 | MIT OR Apache-2.0 |
 | unicode-width | 0.2.3 | MIT OR Apache-2.0 |
+| untrusted | 0.7.1 | ISC |
 | untrusted | 0.9.0 | ISC |
 | utf8parse | 0.2.2 | Apache-2.0 OR MIT |
 | utoipa | 6.0.0 | MIT OR Apache-2.0 |

@@ -335,8 +335,8 @@ sends its requests from Rust, not with `curl`.
 
 ## Secure every listener
 
-sipnab has four network listeners. Each takes its own credential and its own
-certificate, and each refuses a routable bind that has no credential:
+A sipnab run has four network listeners. Each takes its own credential and
+its own certificate, and each refuses a routable bind that has no credential:
 
 | Listener | Credential | TLS flags | Config keys | Routable bind with no credential |
 |---|---|---|---|---|
@@ -348,12 +348,26 @@ certificate, and each refuses a routable bind that has no credential:
 The exact refusal messages are in [When the service does not
 start](@/docs/run-as-a-service.md#when-the-service-does-not-start).
 
+The fleet center, `sipnab fleet serve`, is a listener in a command of its own
+([Run a fleet center](@/docs/fleet.md#run-a-fleet-center)). It always has a
+credential, because it needs `--signing-key-file`, and it refuses a routable
+`--listen` without `--tls-cert` and `--tls-key`, with exit status 2.
+
 TLS encrypts the path, and the credential in the second column says who the
-client is. The REST API and MCP over HTTP can also ask each client for a
-certificate from your own CA (`--api-tls-client-ca`, `--mcp-tls-client-ca`),
-and then refuse a client without one. The token is still required: see
-[Require client certificates](@/docs/mtls.md). The metrics and HEP listeners ask for
-none.
+client is. The REST API, MCP over HTTP and the fleet center can also ask each
+client for a certificate from your own CA (`--api-tls-client-ca`,
+`--mcp-tls-client-ca`, `--tls-client-ca`), and then refuse a client without
+one. The token is still required: see [Require client certificates](@/docs/mtls.md).
+The metrics and HEP listeners ask for none.
+
+Over TLS, every one of these listeners, and every TLS client in sipnab, uses
+the same key exchange. Under the default TLS profile, `hybrid`, sipnab's
+clients offer the hybrid post-quantum group X25519MLKEM768 first, its
+listeners agree on it with a client that lists it first, and a peer without
+it gets a classical group. See
+[Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange).
+Under `--tls-profile cnsa2` it is ML-KEM-1024 alone
+([Use the CNSA 2.0 TLS profile](@/docs/tls-cnsa2.md)).
 
 ### Make a certificate
 
@@ -383,7 +397,7 @@ deployment, make a small CA and sign one certificate for the capture host:
     -days 365 -extfile ext.cnf -out capture01.pem
   ```
 
-- Restrict the key. sipnab refuses a key any other user can read, with
+- Restrict the key. sipnab refuses a key every user can read (world-readable), with
   `the API TLS private key is world-readable (mode 0644); chmod 600 it` and
   exit status 2:
 

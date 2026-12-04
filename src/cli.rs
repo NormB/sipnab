@@ -3319,6 +3319,13 @@ pub struct EventExecArgs {
 /// 2 MiB libtest thread stack.
 #[derive(clap::Args, Debug, Clone)]
 pub struct ListenerArgs {
+    /// TLS profile of every TLS listener and client: hybrid (default; TLS 1.3
+    /// and 1.2, X25519MLKEM768 first with classical fallback) or cnsa2 (TLS
+    /// 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; anything
+    /// else is refused). Overrides `[tls] profile`.
+    #[arg(help_heading = "Network listeners", long, value_name = "PROFILE")]
+    pub tls_profile: Option<crate::config::TlsProfile>,
+
     /// Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). A
     /// non-loopback bind (e.g. "0.0.0.0:9090") is refused unless
     /// --metrics-auth / --metrics-auth-file is also set.
@@ -3377,8 +3384,9 @@ pub struct ListenerArgs {
     )]
     pub metrics_tls_cert: Option<String>,
 
-    /// Private key (PEM) for --metrics-tls-cert. Refused when any other user
-    /// can read it: chmod 600.
+    /// Private key (PEM) for --metrics-tls-cert. sipnab refuses a key that
+    /// every user on the host can read (`chmod 600` it, or `640` with the
+    /// service account's group).
     #[arg(
         help_heading = "Network listeners",
         long,
@@ -3452,8 +3460,9 @@ pub struct ListenerArgs {
     )]
     pub api_tls_cert: Option<String>,
 
-    /// Private key (PEM) for --api-tls-cert. Refused when any other user can
-    /// read it: chmod 600.
+    /// Private key (PEM) for --api-tls-cert. sipnab refuses a key that every
+    /// user on the host can read (`chmod 600` it, or `640` with the service
+    /// account's group).
     #[arg(
         help_heading = "Network listeners",
         long,
@@ -3694,8 +3703,9 @@ pub struct McpArgs {
     )]
     pub mcp_tls_cert: Option<String>,
 
-    /// Private key (PEM) for --mcp-tls-cert. Refused when any other user can
-    /// read it: chmod 600.
+    /// Private key (PEM) for --mcp-tls-cert. sipnab refuses a key that every
+    /// user on the host can read (`chmod 600` it, or `640` with the service
+    /// account's group).
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-tls-key",
@@ -4657,8 +4667,9 @@ pub struct HepArgs {
     )]
     pub hep_tls_cert: Option<std::path::PathBuf>,
 
-    /// Private key (PEM) for `--hep-tls-cert`. sipnab refuses a key any other
-    /// user on the host can read.
+    /// Private key (PEM) for `--hep-tls-cert`. sipnab refuses a key that
+    /// every user on the host can read (`chmod 600` it, or `640` with the
+    /// service account's group).
     #[arg(
         help_heading = "HEP",
         long = "hep-tls-key",
@@ -4839,6 +4850,20 @@ impl clap::ValueEnum for crate::capture::PcapExportMode {
 ///
 /// [`ClientAuthMode::ALL`]: crate::config::ClientAuthMode::ALL
 impl clap::ValueEnum for crate::config::ClientAuthMode {
+    fn value_variants<'a>() -> &'a [Self] {
+        &Self::ALL
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        Some(clap::builder::PossibleValue::new(self.name()))
+    }
+}
+
+/// `--tls-profile` takes the names in [`TlsProfile::ALL`], the names the
+/// `[tls] profile` key takes.
+///
+/// [`TlsProfile::ALL`]: crate::config::TlsProfile::ALL
+impl clap::ValueEnum for crate::config::TlsProfile {
     fn value_variants<'a>() -> &'a [Self] {
         &Self::ALL
     }
@@ -7468,6 +7493,13 @@ impl Cli {
                 .clone()
                 .or_else(|| config.mcp.tls_key.clone()),
         )
+    }
+
+    /// The TLS profile of this run: `--tls-profile`, else `[tls] profile`,
+    /// else `hybrid`.
+    #[must_use]
+    pub const fn tls_profile(&self, config: &crate::config::Config) -> crate::config::TlsProfile {
+        crate::config::TlsProfile::effective(self.listener_args.tls_profile, config.tls.profile)
     }
 
     /// The REST API's client-certificate settings: each flag, else its

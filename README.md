@@ -248,7 +248,9 @@ Next:
   refuse to start without an option:
   - the REST API, without `--api-key` or `--api-signing-key`,
   - MCP over HTTP, without `--mcp-token` or `--mcp-signing-key`,
-  - the metrics endpoint, without `--metrics-auth`.
+  - the metrics endpoint, without `--metrics-auth`,
+  - a fleet center (`sipnab fleet serve`), without `--tls-cert` and
+    `--tls-key`.
   - [Set up authentication](docs/auth.md) covers signed tokens, rotation and
     revocation.
 - **TLS.** The REST API, MCP over HTTP and the metrics endpoint each serve
@@ -262,6 +264,16 @@ Next:
     `--hep-send-transport tls`). The sender does one of two things:
     - it trusts only a named CA (`--hep-tls-ca`),
     - or it adds one to the host's bundle (`--hep-tls-extra-ca`).
+- **Post-quantum key exchange.** By default, every TLS connection sipnab
+  makes offers the hybrid key exchange X25519MLKEM768 (X25519 with
+  ML-KEM-768, FIPS 203) first, and its listeners agree on it with a client
+  that lists it first. A peer that lacks it gets a classical group. The
+  hybrid group protects a connection that agrees on it against decryption
+  later by a quantum computer. Certificates stay classical. The CNSA 2.0
+  profile uses ML-KEM-1024 alone.
+  [Post-quantum TLS](docs/post-quantum-tls.md) lists each connection, CNSA 2.0
+  and how to check the agreed group;
+  [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md) turns that profile on.
 - **Sending.** Capture is passive. The features that send are off until you
   ask for them. For example:
   - HEP forwarding (`-H`),

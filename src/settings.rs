@@ -806,6 +806,7 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("tfps-ctl", Link::Key("tfps", "ctl", Merge::Override)),
     ("timeline", Link::PerRun),
     ("tls-key", Link::Pending),
+    ("tls-profile", Link::Key("tls", "profile", Merge::Override)),
     ("tls-lockon-window", Link::Pending),
     ("to", Link::Key("filter", "to", Merge::Override)),
     ("token-id", Link::PerRun),

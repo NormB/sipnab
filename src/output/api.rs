@@ -1608,7 +1608,10 @@ pub(crate) async fn serve_router(
 /// Log what the REST API listener serves and the address it is bound to.
 fn log_listening(listener: &tokio::net::TcpListener, serves_tls: bool) {
     if serves_tls {
-        tracing::info!("REST API serves HTTPS only (TLS 1.2/1.3, ALPN http/1.1)");
+        tracing::info!(
+            "REST API serves HTTPS only ({}, ALPN http/1.1)",
+            crate::tls_files::served_versions(crate::tls_files::active_profile())
+        );
     }
     // Log the *actual* bound address: with port 0 the OS assigns an ephemeral
     // port, so logging the requested address would print ":0". Matches the
