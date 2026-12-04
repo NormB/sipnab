@@ -3374,7 +3374,8 @@ pub struct ListenerArgs {
     pub fleet_spool_dir: Option<std::path::PathBuf>,
 
     /// Serve the metrics endpoint over HTTPS with this certificate chain
-    /// (PEM, leaf first). Needs --metrics-tls-key. TLS 1.2 and 1.3.
+    /// (PEM, leaf first). Needs --metrics-tls-key. TLS 1.2 and 1.3 (TLS 1.3
+    /// alone under `--tls-profile cnsa2`).
     #[arg(
         help_heading = "Network listeners",
         long,
@@ -3451,7 +3452,8 @@ pub struct ListenerArgs {
     pub api_token_ttl: i64,
 
     /// Serve the REST API over HTTPS with this certificate chain (PEM, leaf
-    /// first). Needs --api-tls-key. TLS 1.2 and 1.3; ALPN http/1.1.
+    /// first). Needs --api-tls-key. TLS 1.2 and 1.3 (TLS 1.3 alone under
+    /// `--tls-profile cnsa2`); ALPN http/1.1.
     #[arg(
         help_heading = "Network listeners",
         long,
@@ -3694,7 +3696,7 @@ pub struct McpArgs {
 
     /// Serve MCP over HTTP with HTTPS, using this certificate chain (PEM,
     /// leaf first). Needs --mcp-tls-key and --mcp-transport http. TLS 1.2
-    /// and 1.3; ALPN http/1.1.
+    /// and 1.3 (TLS 1.3 alone under `--tls-profile cnsa2`); ALPN http/1.1.
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-tls-cert",

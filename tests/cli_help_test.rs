@@ -145,6 +145,44 @@ fn stir_shaken_help_does_not_promise_verification_it_never_performs() -> Result<
     Ok(())
 }
 
+/// The HTTPS listeners' certificate help names the versions each TLS profile
+/// serves: TLS 1.2 and 1.3 under `hybrid`, TLS 1.3 alone under `cnsa2`
+/// (`served_versions` in src/tls_files.rs). It said "TLS 1.2 and 1.3" with no
+/// profile, which is false under `--tls-profile cnsa2`.
+///
+/// An entry is the flag's line and every line indented deeper than it, so a
+/// wrapped description line that starts with another flag's name stays in it.
+/// Its text is compared with the whitespace collapsed, since clap wraps the
+/// help to the terminal width.
+#[cfg(all(feature = "api", feature = "metrics", feature = "mcp-http"))]
+#[test]
+fn https_listener_cert_help_names_tls13_alone_under_cnsa2() -> Result<(), TestError> {
+    fn indent(line: &str) -> usize {
+        line.len() - line.trim_start().len()
+    }
+    let (stdout, _, code) = run(&["--help"])?;
+    assert_eq!(code, Some(0), "--help must succeed");
+    for flag in ["--metrics-tls-cert", "--api-tls-cert", "--mcp-tls-cert"] {
+        let mut rest = stdout
+            .lines()
+            .skip_while(|l| !l.trim_start().starts_with(&format!("{flag} ")));
+        let first = rest
+            .next()
+            .ok_or_else(|| format!("{flag} missing from --help:\n{stdout}"))?;
+        let own = indent(first);
+        let entry = std::iter::once(first)
+            .chain(rest.take_while(|l| l.trim().is_empty() || indent(l) > own))
+            .flat_map(str::split_whitespace)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            entry.contains("TLS 1.2 and 1.3 (TLS 1.3 alone under `--tls-profile cnsa2`)"),
+            "{flag} help must name TLS 1.3 alone under cnsa2:\n{entry}"
+        );
+    }
+    Ok(())
+}
+
 /// The other half of the same contract, and the one that makes it durable.
 ///
 /// `VerificationStatus` has exactly two variants, `NotChecked` and `Expired`,

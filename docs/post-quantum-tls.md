@@ -41,8 +41,8 @@ On this page:
   It protects the confidentiality of what the connection carries: SIP
   messages over HEP, vCons on their way to a store, API and MCP answers,
   tokens.
-- **What stays classical.** Under `hybrid`, the certificates (RSA or ECDSA)
-  and their signatures. Certificates and signatures authenticate the
+- **What stays classical.** Under `hybrid`, the certificates (RSA, ECDSA or
+  Ed25519) and their signatures. Certificates and signatures authenticate the
   handshake as it happens. Breaking the signature algorithm later does not
   decrypt recorded traffic: every key exchange sipnab's TLS does is
   ephemeral, the hybrid or

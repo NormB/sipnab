@@ -8,7 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
+## [0.5.284] - 2026-12-04
 
 ### Added
 
@@ -41,6 +41,10 @@ entry that carries them.
   - Was: `--api-tls-key`, `--mcp-tls-key`, `--metrics-tls-key`, `--hep-tls-key` and their pages said sipnab refuses a key any other user can read; `fleet serve --tls-key` said owner-only.
   - Effect: They say sipnab refuses a key every user on the host can read, so `chmod 600` or `640` with the service account's group both work.
   - Docs: [CLI reference](docs/cli-reference.md#network-listeners)
+- **The HTTPS certificate help names TLS 1.3 alone under `cnsa2`.**
+  - Was: `--api-tls-cert`, `--mcp-tls-cert` and `--metrics-tls-cert` said TLS 1.2 and 1.3 under every profile, and the post-quantum page listed only RSA and ECDSA certificates under `hybrid`.
+  - Effect: The help and the CLI reference say TLS 1.3 alone under `--tls-profile cnsa2`; the page lists RSA, ECDSA and Ed25519.
+  - Docs: [Post-quantum TLS](docs/post-quantum-tls.md#what-the-hybrid-group-protects)
 
 ## [0.5.283] - 2026-12-03
 
