@@ -70,13 +70,18 @@ pub fn can_live_capture(binary: &str) -> Option<bool> {
 /// The measurement itself, unmemoized. Public so a test can prove the memo
 /// returns what a fresh probe would.
 pub fn probe(binary: &str) -> Option<bool> {
+    probe_on(binary, probe_device_name())
+}
+
+/// [`probe`] against `device` rather than this platform's loopback, so a test
+/// can name a device the host does not list and see the binary still asked.
+pub fn probe_on(binary: &str, device: &str) -> Option<bool> {
     // No pre-check. An earlier version asked `/sys/class/net/<dev>` whether the
     // interface existed, which is a Linux-only path: on macOS it is absent, the
     // probe returned "cannot tell" without ever running anything, and CI went
     // red on a machine where the answer was perfectly knowable. A probe whose
     // whole argument is "ask the binary rather than model the rules" must not
     // open with a platform assumption of its own.
-    let device = probe_device_name();
     let out = Command::new(binary)
         .args([
             "-N",

@@ -32,7 +32,9 @@ mod executable;
 #[path = "support/mod.rs"]
 mod support;
 
-use support::capture_probe::{can_live_capture, interpret, loopback_for, probe, probe_device};
+use support::capture_probe::{
+    can_live_capture, interpret, loopback_for, probe, probe_device, probe_on,
+};
 
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
@@ -318,6 +320,35 @@ fn the_probe_answers_yes_when_the_binary_opens_the_device() -> Result<(), TestEr
     let device = probe_device();
     let (dir, bin) = stub_binary(&format!("Capturing on '{device}'"))?;
     assert_eq!(probe(&bin), Some(true), "the binary opened the device");
+    let argv = std::fs::read_to_string(dir.path().join("argv"))?;
+    assert!(
+        argv.lines().any(|l| l == device),
+        "the probe asked the binary about {device}: {argv}"
+    );
+    Ok(())
+}
+
+/// The probe asks the binary about a device even when the host has no
+/// `/sys/class/net/<device>` entry for it.
+///
+/// The test above passes on Linux with a `/sys/class/net` pre-check put back,
+/// because `lo` is there; a mutation proved it. Here the device is one no
+/// host has, so the missing case runs on every platform: a probe that looks
+/// the device up before running the binary answers "cannot tell", and only
+/// one that asks the binary answers what the stub says.
+#[test]
+fn the_probe_asks_the_binary_about_a_device_the_host_does_not_list() -> Result<(), TestError> {
+    let device = "sipnab-absent0";
+    assert!(
+        !Path::new("/sys/class/net").join(device).exists(),
+        "the test needs a device this host does not list"
+    );
+    let (dir, bin) = stub_binary(&format!("Capturing on '{device}'"))?;
+    assert_eq!(
+        probe_on(&bin, device),
+        Some(true),
+        "the binary opened the device, so the probe says yes"
+    );
     let argv = std::fs::read_to_string(dir.path().join("argv"))?;
     assert!(
         argv.lines().any(|l| l == device),
