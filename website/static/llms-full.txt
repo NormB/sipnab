@@ -24906,7 +24906,8 @@ The platforms also differ.
 - Each flag but `--vcon-forward`, `--vcon-forward-once`, `--vcon-forward-auth`
   and `--vcon-spool-status` has a `[vcon_forward]` key in the config file. The
   flag overrides the key.
-- Needs the `vcon` Cargo feature.
+- Needs the `vcon` Cargo feature. The glibc and macOS release builds and the
+  `-noaudio` packages carry it. The static musl tarballs do not.
 - More: [Deliver the spool to a store](vcon.md#deliver-the-spool-to-a-store).
 
 | Flag | Value | Default | Since | Description |
@@ -62519,7 +62520,8 @@ messages arrived while writing was off.
 
 - It delivers the containers in an `--export-vcon-dir` spool to a vCon store over
   HTTP or HTTPS.
-- It needs the `vcon` feature, like the export.
+- It needs the `vcon` feature, like the export. The glibc and macOS release
+  builds and the `-noaudio` packages carry it. The static musl tarballs do not.
 - It captures nothing. sipnab refuses `--vcon-forward` beside any of these:
   - `-d`, `-I`, `--hep-listen`,
   - a capture filter,
@@ -70768,6 +70770,7 @@ With Kamailio, this is how a vCon server gets vCons at all.
   `sipnab_<version>_amd64.deb` or `sipnab_<version>_arm64.deb`. Both carry the
   `vcon` feature.
   The `-noaudio` packages carry it from 0.5.253.
+  The static musl tarballs do not carry it.
   `sipnab --version` lists the features of a binary.
 - **A change on one other system, the vCon server.** The first step adds to
   its `config.yml`:

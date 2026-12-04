@@ -1992,7 +1992,8 @@ messages arrived while writing was off.
 
 - It delivers the containers in an `--export-vcon-dir` spool to a vCon store over
   HTTP or HTTPS.
-- It needs the `vcon` feature, like the export.
+- It needs the `vcon` feature, like the export. The glibc and macOS release
+  builds and the `-noaudio` packages carry it. The static musl tarballs do not.
 - It captures nothing. sipnab refuses `--vcon-forward` beside any of these:
   - `-d`, `-I`, `--hep-listen`,
   - a capture filter,
