@@ -699,10 +699,11 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "Post-quantum TLS",
         "Post-quantum TLS",
         88,
-        "Which key exchange each TLS connection of sipnab uses: the hybrid "
-        "X25519MLKEM768 first, a classical group for a peer without it. What "
-        "that protects, CNSA 2.0, and how to check the group a connection "
-        "agreed.",
+        "Which key exchange each TLS connection of sipnab uses: its clients "
+        "offer the hybrid X25519MLKEM768 first, its listeners agree on it with "
+        "a client that lists it first, and a peer without it gets a classical "
+        "group. What that protects, CNSA 2.0, and how to check the group a "
+        "connection agreed.",
     ),
     # Registered with the page itself, for the reason the tuning-capture entry
     # records: install.md, examples.md and mcp-deploy.md link it, and an

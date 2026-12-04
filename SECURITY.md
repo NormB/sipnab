@@ -125,8 +125,8 @@ enrich and `x5u` fetch, fleet members and `sipnab fleet hosts`, and
 
 - **As a client**, sipnab offers X25519MLKEM768 first and sends its key share,
   plus an X25519 share, in the first ClientHello. A server with the hybrid
-  group agrees on it; a server without it agrees on X25519 with no extra round
-  trip.
+  group agrees on it; a server without it agrees on a classical group, with no
+  extra round trip when that group is X25519.
 - **As a server**, sipnab takes the first group in the client's list that it
   supports. A client that lists X25519MLKEM768 first gets it. A client that
   ranks a classical group first, or has no hybrid group, gets that classical
@@ -134,8 +134,9 @@ enrich and `x5u` fetch, fleet members and `sipnab fleet hosts`, and
 - **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
 
-The hybrid group protects the confidentiality of recorded traffic against a
-future quantum computer ("harvest now, decrypt later"). Tests in
+The hybrid group protects the confidentiality of a connection that agrees on
+it, recorded today, against a future quantum computer ("harvest now, decrypt
+later"). Tests in
 `src/tls_files.rs`, `src/tls_listener.rs`, `src/capture/hep.rs`,
 `tests/listener_tls_test.rs` and `tests/fleet_center_test.rs` assert the
 agreed group for each kind of endpoint and for the classical fallbacks.
@@ -144,7 +145,7 @@ These parts stay classical:
 
 | Item | Why it stays classical |
 |---|---|
-| Server and client certificates (RSA, ECDSA, Ed25519) | No public CA issues ML-DSA certificates. A signature is checked during the handshake, so it cannot be recorded now and forged later. |
+| Server and client certificates | Let's Encrypt aims to make ML-DSA Merkle Tree Certificates generally available in early February 2027 ([Post-quantum TLS](docs/post-quantum-tls.md#certificates-and-compatible-peers)). A signature authenticates the handshake as it happens. Breaking the signature algorithm later does not decrypt recorded traffic: every key exchange sipnab's TLS does is ephemeral, and a TLS 1.3 session resumes only with a new key exchange (`psk_dhe_ke`, [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.2.9), sections 1.2 and 4.2.9). A TLS 1.2 session resumes on the secret of its first handshake, which a signature break does not reveal either. A broken signature algorithm would let an attacker impersonate the certificate's holder in new connections. |
 | Decrypting captured TLS from a keylog (`--keylog`) | It decrypts traffic other systems produced. A TLS 1.3 keylog holds the traffic secrets, so it works whatever group the peers agreed, X25519MLKEM768 included. |
 | TLS 1.2 RSA key-exchange decryption (`--tls-key`) | It reads legacy captures, and never applies to ECDHE or hybrid sessions. |
 | eBPF plaintext capture | It reads plaintext before encryption, so the key exchange does not matter. |
