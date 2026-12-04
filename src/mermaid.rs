@@ -437,6 +437,20 @@ pub fn messages_diagram(
     )
 }
 
+/// The browser analyzer's Mermaid export: the dialog `call_id` names in
+/// `store`, drawn by [`messages_diagram`] with its post-dial delay, or an
+/// empty string when the store holds no such dialog.
+///
+/// `wasm::Analyzer::export_mermaid` is one call to this, so the lookup and the
+/// PDD are covered by the native suite rather than only by a wasm32 build
+/// nothing runs.
+#[must_use]
+pub fn dialog_diagram(store: &crate::sip::dialog_store::DialogStore, call_id: &str) -> String {
+    store.get(call_id).map_or_else(String::new, |dialog| {
+        messages_diagram(&dialog.messages, dialog.timing.pdd_ms())
+    })
+}
+
 /// Both Mermaid generators (the TUI export and the browser analyzer) build
 /// their source with [`sequence_diagram_rows`], so these properties hold for
 /// whatever text a capture puts in a label, a note or an endpoint.
@@ -969,6 +983,67 @@ mod sdp_label_tests {
         let rows = dialog_rows(&[offer, answer], None);
         let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
         assert_eq!(labels, ["INVITE (SDP)", "200 OK (SDP)"]);
+        Ok(())
+    }
+}
+
+/// [`dialog_diagram`] is the whole of the browser analyzer's Mermaid export:
+/// the dialog lookup, its PDD, and the drawing.
+#[cfg(test)]
+mod dialog_diagram_tests {
+    use super::*;
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// A store holding one answered call, `call_id`.
+    fn store_with(call_id: &str) -> Result<crate::sip::dialog_store::DialogStore, TestError> {
+        let mut store = crate::sip::dialog_store::DialogStore::new(16, false);
+        for msg in crate::test_utils::sdp_call(call_id)? {
+            store.process_message(msg);
+        }
+        Ok(store)
+    }
+
+    /// A known call is drawn from its own messages, with its own PDD.
+    #[test]
+    fn a_known_call_is_drawn_with_its_pdd() -> Result<(), TestError> {
+        let store = store_with("diagram-known")?;
+        let dialog = store.get("diagram-known").ok_or("the call is stored")?;
+        let pdd = dialog.timing.pdd_ms();
+        assert!(pdd.is_some(), "the fixture has a 180, so a PDD");
+        let drawn = dialog_diagram(&store, "diagram-known");
+        assert_eq!(
+            drawn,
+            messages_diagram(&dialog.messages, pdd),
+            "the export is the dialog's messages drawn with its PDD"
+        );
+        assert!(
+            drawn.contains("PDD "),
+            "the PDD note reaches the diagram: {drawn}"
+        );
+        assert!(
+            drawn.contains("INVITE (SDP)"),
+            "the call's messages are drawn: {drawn}"
+        );
+        Ok(())
+    }
+
+    /// A Call-ID the store does not hold draws nothing, so the page offers
+    /// no download rather than an empty diagram.
+    #[test]
+    fn an_unknown_call_draws_nothing() -> Result<(), TestError> {
+        let store = store_with("diagram-known")?;
+        assert_eq!(
+            dialog_diagram(&store, "diagram-unknown"),
+            "",
+            "a Call-ID the store does not hold draws nothing"
+        );
+        let empty = crate::sip::dialog_store::DialogStore::new(16, false);
+        assert_eq!(
+            dialog_diagram(&empty, "diagram-known"),
+            "",
+            "an empty store draws nothing for any Call-ID"
+        );
         Ok(())
     }
 }

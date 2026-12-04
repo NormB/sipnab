@@ -274,11 +274,12 @@ impl SipnabSession {
     /// participants declared, from the FIRST message, so a call captured at a
     /// proxy — four endpoints under one Call-ID — had every further lifeline
     /// auto-created by Mermaid with the mangled id as its visible label.
+    ///
+    /// The lookup and the drawing are `crate::mermaid::dialog_diagram`, which
+    /// the native suite drives; this method stays one call to it, and
+    /// `tests/mermaid_one_escaper_test.rs` holds it there.
     pub fn export_mermaid(&self, call_id: &str) -> String {
-        let Some(dialog) = self.dialog_store.get(call_id) else {
-            return String::new();
-        };
-        crate::mermaid::messages_diagram(&dialog.messages, dialog.timing.pdd_ms())
+        crate::mermaid::dialog_diagram(&self.dialog_store, call_id)
     }
 
     /// Number of SIP dialogs in the loaded capture.
