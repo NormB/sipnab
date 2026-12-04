@@ -3083,7 +3083,8 @@ The platforms also differ.
 - Each flag but `--vcon-forward`, `--vcon-forward-once`, `--vcon-forward-auth`
   and `--vcon-spool-status` has a `[vcon_forward]` key in the config file. The
   flag overrides the key.
-- Needs the `vcon` Cargo feature.
+- Needs the `vcon` Cargo feature. The glibc and macOS release builds and the
+  `-noaudio` packages carry it. The static musl tarballs do not.
 - More: [Deliver the spool to a store](vcon.md#deliver-the-spool-to-a-store).
 
 | Flag | Value | Default | Since | Description |

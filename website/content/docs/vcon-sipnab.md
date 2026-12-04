@@ -45,6 +45,7 @@ With Kamailio, this is how a vCon server gets vCons at all.
   `sipnab_<version>_amd64.deb` or `sipnab_<version>_arm64.deb`. Both carry the
   `vcon` feature.
   The `-noaudio` packages carry it from 0.5.253.
+  The static musl tarballs do not carry it.
   `sipnab --version` lists the features of a binary.
 - **A change on one other system, the vCon server.** The first step adds to
   its `config.yml`:

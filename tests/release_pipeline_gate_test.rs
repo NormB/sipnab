@@ -1247,6 +1247,258 @@ fn the_musl_size_ceiling_is_unchanged_and_covers_musl_alone() -> Result<(), Test
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// The docs index says what the musl and -noaudio builds leave out.
+// ---------------------------------------------------------------------------
+
+/// The page whose "What is in your build" table names what each build carries.
+const BUILD_TABLE_PAGE: &str = "website/content/docs/_index.md";
+
+/// The heading of that table's section.
+const BUILD_TABLE_HEADING: &str = "## What is in your build";
+
+/// The body rows of the first table under `heading`, each as (first cell, row).
+///
+/// The header row and the `|---|` separator are skipped. The table ends at
+/// the first line that is not a table line after it started.
+fn build_table_rows(doc: &str, heading: &str) -> Result<Vec<(String, String)>, String> {
+    let mut lines = doc.lines().skip_while(|l| l.trim_end() != heading);
+    if lines.next().is_none() {
+        return Err(format!("no heading `{heading}`"));
+    }
+    let table: Vec<&str> = lines
+        .skip_while(|l| !l.starts_with('|'))
+        .take_while(|l| l.starts_with('|'))
+        .collect();
+    if table.len() < 3 {
+        return Err(format!(
+            "no table with a body row under `{heading}`: {} table lines",
+            table.len()
+        ));
+    }
+    Ok(table[2..]
+        .iter()
+        .map(|row| {
+            let first = row.split('|').nth(1).unwrap_or("").trim().to_string();
+            (first, row.to_string())
+        })
+        .collect())
+}
+
+/// The one row whose first cell contains `needle`.
+fn row_for<'a>(rows: &'a [(String, String)], needle: &str) -> Result<&'a str, String> {
+    let hits: Vec<&str> = rows
+        .iter()
+        .filter(|(first, _)| first.contains(needle))
+        .map(|(_, row)| row.as_str())
+        .collect();
+    match hits.as_slice() {
+        [one] => Ok(one),
+        _ => Err(format!(
+            "expected one row whose first cell contains {needle:?}, found {}",
+            hits.len()
+        )),
+    }
+}
+
+/// The Cargo feature names a row writes in code font, among `known`.
+fn named_features(row: &str, known: &BTreeSet<String>) -> BTreeSet<String> {
+    row.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|span| known.contains(*span))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The docs index names, for the musl and the `-noaudio` builds, exactly the
+/// features each leaves out of `full`, and gives each build its own row.
+///
+/// The index once gave both one row, "the same, minus audio playback.
+/// Everything else, WAV export included, stays the same", while the musl
+/// build also left out `vcon`, `opus`, `plugins` and `fleet-store`, and the
+/// `-noaudio` packages all of those but `vcon`. A released musl binary refuses
+/// `--vcon-forward` and `--export-vcon-dir`. The rows are read against the
+/// same exclusion lists that hold release.yml.
+#[test]
+fn the_docs_index_names_what_the_musl_and_noaudio_builds_leave_out() -> Result<(), TestError> {
+    let table = feature_table()?;
+    let mut full = expand("full", &table);
+    full.remove("full");
+    let doc = read(BUILD_TABLE_PAGE)?;
+    let rows = build_table_rows(&doc, BUILD_TABLE_HEADING)
+        .map_err(|e| format!("{BUILD_TABLE_PAGE}: {e}"))?;
+    let musl = row_for(&rows, "musl").map_err(|e| format!("{BUILD_TABLE_PAGE}: {e}"))?;
+    let noaudio = row_for(&rows, "-noaudio").map_err(|e| format!("{BUILD_TABLE_PAGE}: {e}"))?;
+    assert_ne!(
+        musl, noaudio,
+        "{BUILD_TABLE_PAGE} gives the musl and -noaudio builds one row, but they \
+         leave out different features: {MUSL_EXCLUSIONS:?} against {GNU_NOAUDIO_EXCLUSIONS:?}"
+    );
+    for (name, row, expected) in [
+        ("musl", musl, &MUSL_EXCLUSIONS[..]),
+        ("-noaudio", noaudio, &GNU_NOAUDIO_EXCLUSIONS[..]),
+    ] {
+        let expected: BTreeSet<String> = expected.iter().map(|s| s.to_string()).collect();
+        assert_eq!(
+            named_features(row, &full),
+            expected,
+            "{BUILD_TABLE_PAGE}: the {name} row must name in code font exactly the \
+             features that build leaves out of `full`, and no other feature. Row: {row}"
+        );
+    }
+    Ok(())
+}
+
+/// A small feature set for the parser tests.
+fn known(names: &[&str]) -> BTreeSet<String> {
+    names.iter().map(|s| s.to_string()).collect()
+}
+
+const SAMPLE_PAGE: &str = "intro\n\n## What is in your build\n\ntext\n\n\
+| Build | Included |\n|---|---|\n\
+| Static musl binaries | Without `vcon` and `audio` |\n\
+| The `-noaudio` packages | Without `audio` |\n\
+\nafter | not a row\n| later | table |\n";
+
+/// The error of a call the test expects to fail, or a test error naming `what`.
+fn err_of<T>(result: Result<T, String>, what: &str) -> Result<String, TestError> {
+    match result {
+        Ok(_) => Err(format!("expected an error: {what}").into()),
+        Err(e) => Ok(e),
+    }
+}
+
+#[test]
+fn success_build_table_rows_reads_the_body_rows() -> Result<(), TestError> {
+    let firsts: Vec<String> = build_table_rows(SAMPLE_PAGE, BUILD_TABLE_HEADING)?
+        .into_iter()
+        .map(|(first, _)| first)
+        .collect();
+    assert_eq!(
+        firsts,
+        ["Static musl binaries", "The `-noaudio` packages"],
+        "the two body rows, header and separator skipped"
+    );
+    Ok(())
+}
+
+#[test]
+fn success_build_table_rows_stops_at_the_end_of_the_table() -> Result<(), TestError> {
+    let rows = build_table_rows(SAMPLE_PAGE, BUILD_TABLE_HEADING)?;
+    assert!(
+        rows.iter().all(|(first, _)| first != "later"),
+        "a second table after the first is not read"
+    );
+    Ok(())
+}
+
+#[test]
+fn success_row_for_finds_the_one_matching_row() -> Result<(), TestError> {
+    let rows = build_table_rows(SAMPLE_PAGE, BUILD_TABLE_HEADING)?;
+    let row = row_for(&rows, "musl")?;
+    assert!(
+        row.contains("`vcon`"),
+        "the musl row is returned whole: {row}"
+    );
+    Ok(())
+}
+
+#[test]
+fn success_named_features_reads_code_spans_that_are_features() {
+    let got = named_features(
+        "| The `-noaudio` `.deb` | Without `audio` or `vcon` |",
+        &known(&["audio", "vcon", "tls"]),
+    );
+    assert_eq!(
+        got,
+        known(&["audio", "vcon"]),
+        "only known feature spans count"
+    );
+}
+
+#[test]
+fn failure_build_table_rows_without_the_heading() -> Result<(), TestError> {
+    let err = err_of(
+        build_table_rows("| a | b |\n|---|---|\n| c | d |\n", BUILD_TABLE_HEADING),
+        "no heading",
+    )?;
+    assert!(
+        err.contains("no heading"),
+        "the error names the cause: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn failure_build_table_rows_with_no_body_row() -> Result<(), TestError> {
+    let doc = "## What is in your build\n\n| Build | Included |\n|---|---|\n\ntext\n";
+    let err = err_of(build_table_rows(doc, BUILD_TABLE_HEADING), "no body row")?;
+    assert!(
+        err.contains("2 table lines"),
+        "the error counts the lines: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn failure_row_for_refuses_two_matching_rows() -> Result<(), TestError> {
+    let rows = vec![
+        ("musl one".to_string(), "| musl one |".to_string()),
+        ("musl two".to_string(), "| musl two |".to_string()),
+    ];
+    let err = err_of(row_for(&rows, "musl"), "two rows")?;
+    assert!(err.contains("found 2"), "the error counts the rows: {err}");
+    Ok(())
+}
+
+#[test]
+fn failure_row_for_refuses_no_matching_row() -> Result<(), TestError> {
+    let rows = build_table_rows(SAMPLE_PAGE, BUILD_TABLE_HEADING)?;
+    let err = err_of(row_for(&rows, "macOS"), "no macOS row")?;
+    assert!(err.contains("found 0"), "the error counts the rows: {err}");
+    Ok(())
+}
+
+#[test]
+fn edge_row_for_matches_the_first_cell_only() -> Result<(), TestError> {
+    let rows = build_table_rows(SAMPLE_PAGE, BUILD_TABLE_HEADING)?;
+    let err = err_of(
+        row_for(&rows, "Without"),
+        "Without is in the second cell only",
+    )?;
+    assert!(
+        err.contains("found 0"),
+        "the second cell is not searched: {err}"
+    );
+    Ok(())
+}
+
+#[test]
+fn edge_named_features_ignores_an_unclosed_code_span() {
+    let got = named_features(
+        "| musl | Without `vcon` and `audio |",
+        &known(&["audio", "vcon"]),
+    );
+    assert_eq!(
+        got,
+        known(&["vcon"]),
+        "an unclosed span is not a feature name"
+    );
+}
+
+#[test]
+fn edge_named_features_counts_a_repeated_name_once() {
+    let got = named_features("`vcon`, then `vcon` again", &known(&["vcon"]));
+    assert_eq!(got, known(&["vcon"]), "a set, not a count");
+}
+
+#[test]
+fn edge_named_features_ignores_a_name_outside_code_font() {
+    let got = named_features("| musl | no vcon export |", &known(&["vcon"]));
+    assert!(got.is_empty(), "plain text is not a named feature: {got:?}");
+}
+
 /// `cargo tree --offline --locked --target all --prefix none <args>`, its
 /// standard output.
 ///

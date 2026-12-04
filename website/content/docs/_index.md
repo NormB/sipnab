@@ -222,7 +222,8 @@ supports depends on how someone built it:
 | Build | Included |
 |---|---|
 | Official Linux (glibc) and macOS releases | Everything: TUI, TLS/SRTP decryption, HEP, REST API, MCP (stdio + HTTP), Prometheus metrics, audio playback |
-| Static musl binaries and the `-noaudio` `.deb` / `.rpm` | The same, **minus** audio playback. Everything else, WAV export included, stays the same |
+| Static musl binaries | The same, **minus** audio playback (`audio`), vCon export and forwarding (`vcon`), Ogg Opus recordings (`opus`), WASM plugins (`plugins`) and the fleet history store (`fleet-store`). WAV export stays. For vCon, use the glibc tarball or a `-noaudio` package |
+| The `-noaudio` `.deb` / `.rpm` | The same, **minus** audio playback (`audio`), Ogg Opus recordings (`opus`), WASM plugins (`plugins`) and the fleet history store (`fleet-store`). WAV export and vCon export stay; vCon recordings are WAV |
 | `cargo build` from source with no flags | TUI, audio, and metrics only — **no** TLS decryption, HEP, REST API, or MCP. Use `--features full` for everything |
 | Any build, plus `--features plugins` | WASM plugin host (`--plugin`). Off by default so a stock binary carries no interpreter — see [WASM plugins](/docs/plugins/) |
 | A build with `--features bpf`, on a BTF kernel | eBPF TLS capture, which reads plaintext with no key and no certificate — see the [uprobe walkthrough](/docs/uprobe-walkthrough/) |
