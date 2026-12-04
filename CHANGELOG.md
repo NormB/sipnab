@@ -19,6 +19,13 @@ entry that carries them.
   - Effect: The default profile, `hybrid`, is unchanged. The config key is `[tls] profile`.
   - Docs: [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md#configure-sipnab)
 
+### Fixed
+
+- **The docs index no longer says the static musl build carries vCon export.**
+  - Was: The index said the musl tarballs and the `-noaudio` packages lack only audio playback.
+  - Effect: The index and the vCon forwarder docs name what each build leaves out; vCon needs a glibc build or a `-noaudio` package.
+  - Docs: [Release artifacts](docs/install.md#release-artifacts)
+
 ## [0.5.283] - 2026-12-03
 
 ### Changed
