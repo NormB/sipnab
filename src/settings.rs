@@ -519,6 +519,7 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("mcp-rate-limit-per-peer", Link::Pending),
     ("mcp-resource-url", Link::Pending),
     ("mcp-revoked-file", Link::Pending),
+    ("mcp-sampling-budget", Link::Pending),
     ("mcp-signing-key", Link::Secret),
     ("mcp-signing-key-file", Link::Pending),
     (
@@ -1099,7 +1100,7 @@ pub fn feature_enabled(feature: &str) -> bool {
 
 /// How many [`FLAGS`] rows are [`Link::Pending`]. Lower it when a pending flag
 /// gets its key; it may never rise.
-pub const PENDING_FLAGS: usize = 95;
+pub const PENDING_FLAGS: usize = 96;
 
 #[cfg(test)]
 mod tests {

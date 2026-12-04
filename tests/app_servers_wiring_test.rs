@@ -1168,4 +1168,35 @@ fn a_config_without_a_rule_does_not_authorize_persistence() -> Result<(), TestEr
     Ok(())
 }
 
+// ── A deprecated flag says so ────────────────────────────────────────────
+
+/// `--mcp-sampling-budget` is still accepted, the run says at startup that
+/// it has no effect and that 0.6.0 removes it, and the server serves.
+///
+/// sipnab never sends an MCP sampling request: SEP-2577 deprecated sampling.
+/// The flag stays through 0.5.x, so a service file that still carries it
+/// keeps starting after a patch upgrade.
+#[test]
+fn the_sampling_budget_flag_warns_at_startup() -> Result<(), TestError> {
+    let home = tempfile::tempdir()?;
+    let mut run = Spawned::start(
+        &["--mcp", "-N", "-I", CAPTURE, "--mcp-sampling-budget", "5"],
+        home.path(),
+        Stdio::null(),
+        Stdio::null(),
+    )?;
+    let warning = run
+        .after("--mcp-sampling-budget", Duration::from_secs(30))
+        .ok_or_else(|| format!("no warning naming the flag:\n{}", run.seen.join("\n")))?;
+    for needle in ["no effect", "0.6.0"] {
+        assert!(
+            warning.contains(needle),
+            "the warning names `{needle}`: {warning}"
+        );
+    }
+    let (code, log) = run.terminate();
+    assert_eq!(code, Some(0), "the flag is still accepted:\n{log}");
+    Ok(())
+}
+
 include!("support/child_lifetime.rs");
