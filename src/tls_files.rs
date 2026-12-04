@@ -463,7 +463,7 @@ pub(crate) fn pem_certificates(
     Ok(certs)
 }
 
-/// The first private key in a PEM file, refusing one any other user can read.
+/// The first private key in a PEM file, refusing one every user can read.
 ///
 /// A key file the world can read is not a private key, and a tool that loads
 /// it anyway lets the operator believe the listener is authenticated when any

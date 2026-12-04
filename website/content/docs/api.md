@@ -473,6 +473,10 @@ curl --cacert /etc/sipnab/ca.pem -H "Authorization: Bearer secret" https://captu
   handshake and is not served.
 - TLS 1.2 and TLS 1.3 only. The server offers `http/1.1` by ALPN
   (application-layer protocol negotiation) and does not offer HTTP/2.
+- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
+  sipnab agrees on it with a client that lists it first. A client that ranks
+  a classical group first, or has no hybrid group, gets that classical group.
+  See [Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange).
 - No client certificates unless you ask for them. Clients authenticate with
   the bearer credential, as over plain HTTP. `--api-tls-client-ca` makes the
   handshake also require a certificate from your CA, and the token is still
@@ -488,7 +492,7 @@ when:
   a port you meant for HTTPS.
 - sipnab cannot read either file
 - the certificate file holds no certificate, or the key file no private key
-- any other user on the host can read the key file.
+- every user on the host can read the key file (world-readable).
   - `chmod 600` it.
   - Group-readable stays allowed, for a `root:sipnab 0640` service account.
 - the key does not belong to the certificate

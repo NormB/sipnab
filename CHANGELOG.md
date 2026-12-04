@@ -16,6 +16,19 @@ entry that carries them.
   - Was: The index said the musl tarballs and the `-noaudio` packages lack only audio playback.
   - Effect: The index and the vCon forwarder docs name what each build leaves out; vCon needs a glibc build or a `-noaudio` package.
   - Docs: [Release artifacts](docs/install.md#release-artifacts)
+- **The threat model lists the secret files sipnab checks and the fleet center.**
+  - Was: It said sipnab checked only the archive password file and the HEP TLS key, and had no fleet center section.
+  - Effect: It names each key and credential file sipnab checks before reading it, and those it reads unchecked.
+  - Effect: The authentication and listener pages name the fleet center and the post-quantum key exchange of every TLS endpoint.
+  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
+- **The vCon store how-to no longer says a classical group means an older build.**
+  - Was: It said a classical group with vcon-server meant an older build, and that a store without the hybrid group agrees on X25519.
+  - Effect: A store without the hybrid group chooses the classical group; only X25519 avoids an extra round trip.
+  - Docs: [Key exchange with the store](docs/vcon.md#key-exchange-with-the-store)
+- **The help and docs for TLS private keys say which modes sipnab refuses.**
+  - Was: `--api-tls-key`, `--mcp-tls-key`, `--metrics-tls-key`, `--hep-tls-key` and their pages said sipnab refuses a key any other user can read; `fleet serve --tls-key` said owner-only.
+  - Effect: They say sipnab refuses a key every user on the host can read, so `chmod 600` or `640` with the service account's group both work.
+  - Docs: [CLI reference](docs/cli-reference.md#network-listeners)
 
 ## [0.5.283] - 2026-12-03
 

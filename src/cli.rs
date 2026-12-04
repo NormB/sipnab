@@ -3377,8 +3377,9 @@ pub struct ListenerArgs {
     )]
     pub metrics_tls_cert: Option<String>,
 
-    /// Private key (PEM) for --metrics-tls-cert. Refused when any other user
-    /// can read it: chmod 600.
+    /// Private key (PEM) for --metrics-tls-cert. sipnab refuses a key that
+    /// every user on the host can read (`chmod 600` it, or `640` with the
+    /// service account's group).
     #[arg(
         help_heading = "Network listeners",
         long,
@@ -3452,8 +3453,9 @@ pub struct ListenerArgs {
     )]
     pub api_tls_cert: Option<String>,
 
-    /// Private key (PEM) for --api-tls-cert. Refused when any other user can
-    /// read it: chmod 600.
+    /// Private key (PEM) for --api-tls-cert. sipnab refuses a key that every
+    /// user on the host can read (`chmod 600` it, or `640` with the service
+    /// account's group).
     #[arg(
         help_heading = "Network listeners",
         long,
@@ -3694,8 +3696,9 @@ pub struct McpArgs {
     )]
     pub mcp_tls_cert: Option<String>,
 
-    /// Private key (PEM) for --mcp-tls-cert. Refused when any other user can
-    /// read it: chmod 600.
+    /// Private key (PEM) for --mcp-tls-cert. sipnab refuses a key that every
+    /// user on the host can read (`chmod 600` it, or `640` with the service
+    /// account's group).
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-tls-key",
@@ -4657,8 +4660,9 @@ pub struct HepArgs {
     )]
     pub hep_tls_cert: Option<std::path::PathBuf>,
 
-    /// Private key (PEM) for `--hep-tls-cert`. sipnab refuses a key any other
-    /// user on the host can read.
+    /// Private key (PEM) for `--hep-tls-cert`. sipnab refuses a key that
+    /// every user on the host can read (`chmod 600` it, or `640` with the
+    /// service account's group).
     #[arg(
         help_heading = "HEP",
         long = "hep-tls-key",

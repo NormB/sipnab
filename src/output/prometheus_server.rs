@@ -298,7 +298,7 @@ impl<T: Read + Write> ReadWrite for T {}
 /// # Errors
 ///
 /// Only one of the two flags; an unreadable file; no certificate; no private
-/// key; a key any other user can read; or a key that is not the
+/// key; a key every user can read; or a key that is not the
 /// certificate's. Each names the file or flag at fault.
 ///
 /// # Side effects

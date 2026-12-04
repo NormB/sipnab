@@ -248,7 +248,9 @@ Next:
   refuse to start without an option:
   - the REST API, without `--api-key` or `--api-signing-key`,
   - MCP over HTTP, without `--mcp-token` or `--mcp-signing-key`,
-  - the metrics endpoint, without `--metrics-auth`.
+  - the metrics endpoint, without `--metrics-auth`,
+  - a fleet center (`sipnab fleet serve`), without `--tls-cert` and
+    `--tls-key`.
   - [Set up authentication](docs/auth.md) covers signed tokens, rotation and
     revocation.
 - **TLS.** The REST API, MCP over HTTP and the metrics endpoint each serve

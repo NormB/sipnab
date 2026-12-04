@@ -186,7 +186,9 @@ pub struct ServeFlags {
     /// The PEM certificate chain to serve HTTPS with.
     #[arg(long, value_name = "FILE", requires = "tls_key")]
     pub tls_cert: Option<String>,
-    /// The PEM private key of `--tls-cert`, readable by this user only.
+    /// The PEM private key of `--tls-cert`. sipnab refuses a key that every
+    /// user on the host can read (`chmod 600` it, or `640` with the service
+    /// account's group).
     #[arg(long, value_name = "FILE", requires = "tls_cert")]
     pub tls_key: Option<String>,
     /// Require each member to present a TLS client certificate issued

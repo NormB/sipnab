@@ -57,9 +57,9 @@ The following are in scope for security reports:
   - API responses.
 - **Privilege escalation** -- bypassing `--user` privilege drop or `--chroot` isolation
 - **Scanner kill amplification** -- `--kill-scanner` logic exploitable for denial of service
-- **API authentication bypass** -- accessing `--api`, `--metrics`, or `--mcp`
-  (HTTP transport) endpoints without valid credentials. This includes bypass
-  of:
+- **API authentication bypass** -- accessing `--api`, `--metrics`, `--mcp`
+  (HTTP transport) or fleet center (`sipnab fleet serve`) endpoints without
+  valid credentials. This includes bypass of:
   - the bearer-token check,
   - the constant-time comparison,
   - the rate limiter.

@@ -496,7 +496,7 @@ mod http {
     /// # Errors
     ///
     /// Only one of the two flags; an unreadable file; no certificate; no
-    /// private key; a key any other user can read; or a key that is not the
+    /// private key; a key every user can read; or a key that is not the
     /// certificate's. Also client-certificate settings that contradict each
     /// other or need TLS that is not configured (`--mcp-tls-client-ca`,
     /// `--mcp-tls-client-auth`), or a client CA file that cannot be read,
