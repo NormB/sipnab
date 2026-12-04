@@ -137,6 +137,7 @@ const PAGES: &[(&str, Kind)] = &[
     ("opensips-sipnab", Task),
     ("output-formats", Reference),
     ("plugins", Task),
+    ("post-quantum-tls", Task),
     ("prometheus", Task),
     ("prometheus-metrics", Reference),
     ("prometheus-sipnab", Task),

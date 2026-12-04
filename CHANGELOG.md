@@ -10,6 +10,12 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **A page on the post-quantum key exchange and how to check the agreed group.**
+  - Effect: It lists each TLS connection, what stays classical, and how CNSA 2.0 differs.
+  - Docs: [Post-quantum TLS](docs/post-quantum-tls.md#check-a-listener)
+
 ### Fixed
 
 - **The docs index no longer says the static musl build carries vCon export.**

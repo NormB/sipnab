@@ -360,6 +360,7 @@ memchr
 memcpy
 memoization
 memoize
+Merkle
 metacharacters
 middlebox
 middleware

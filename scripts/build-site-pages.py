@@ -690,6 +690,20 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "HTTP refuse a client without one, and read why sipnab refused a "
         "handshake.",
     ),
+    # The post-quantum key exchange (2026-12-04): every TLS endpoint, the
+    # classical fallback, CNSA 2.0, and how to check the agreed group.
+    # Weight 88: the first weight free after mtls.md's.
+    (
+        "docs/post-quantum-tls.md",
+        "post-quantum-tls.md",
+        "Post-quantum TLS",
+        "Post-quantum TLS",
+        88,
+        "Which key exchange each TLS connection of sipnab uses: the hybrid "
+        "X25519MLKEM768 first, a classical group for a peer without it. What "
+        "that protects, CNSA 2.0, and how to check the group a connection "
+        "agreed.",
+    ),
     # Registered with the page itself, for the reason the tuning-capture entry
     # records: install.md, examples.md and mcp-deploy.md link it, and an
     # unregistered page would exist only on the wiki. Weight 67: this page
