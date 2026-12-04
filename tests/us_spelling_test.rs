@@ -63,6 +63,7 @@ const NOT_A_SUFFIX: &[&str] = &[
     "compromise",
     "compromised",
     "compromises",
+    "compromising",
     "concise",
     "imprecise",
     "precise",

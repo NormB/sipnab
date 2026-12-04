@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **`--tls-profile cnsa2` limits every TLS listener and client to CNSA 2.0 algorithms.**
+  - Effect: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; a peer without them is refused with a message naming the requirement.
+  - Effect: A listener whose certificate or key is not ML-DSA-87 stops sipnab at startup.
+  - Limit: No classical fallback and no X25519 hedge. Let's Encrypt does not issue ML-DSA certificates yet, so the profile needs a private CA.
+  - Effect: The default profile, `hybrid`, is unchanged. The config key is `[tls] profile`.
+  - Docs: [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md#configure-sipnab)
+
 ## [0.5.283] - 2026-12-03
 
 ### Changed

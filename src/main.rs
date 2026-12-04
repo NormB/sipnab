@@ -429,6 +429,11 @@ fn run_config_steps(cli: &Cli, loaded: &sipnab::config::LoadedConfig) {
         loaded.config.g729.auto_install.unwrap_or(false),
     );
 
+    // 5d. The TLS profile of every TLS client and listener this run builds:
+    //     --tls-profile, [tls] profile, or hybrid. Before any of them is
+    //     built, so none is built from another profile.
+    bootstrap::install_tls_profile(cli.tls_profile(&loaded.config));
+
     // 6. --dump-config: print the effective config and exit. A file a run
     //    would refuse when it plans is refused here too, so `-D` answers
     //    "would a run accept this file".

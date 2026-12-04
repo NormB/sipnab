@@ -605,8 +605,15 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             hosts,
             json,
             timeout,
+            tls_profile,
             run_as,
-        } => (hosts, json, timeout, run_as),
+        } => {
+            crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
+                tls_profile,
+                None,
+            ));
+            (hosts, json, timeout, run_as)
+        }
         crate::cli::fleet_args::FleetCommand::Keygen { out } => {
             return match super::fleet_seal::write_new_key_file(
                 &out,
@@ -635,6 +642,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 tls_key,
                 tls_client_ca,
                 tls_client_auth,
+                tls_profile,
                 retention_hours,
                 silent_after_missed,
                 allowed_host,
@@ -644,6 +652,10 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 run_as,
             } = *flags;
             crate::app::bootstrap::init_logging_at("info");
+            crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
+                tls_profile,
+                None,
+            ));
             return super::fleet_center::serve(super::fleet_center::ServeArgs {
                 listen,
                 store,

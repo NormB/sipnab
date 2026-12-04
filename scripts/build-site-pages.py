@@ -690,6 +690,18 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "HTTP refuse a client without one, and read why sipnab refused a "
         "handshake.",
     ),
+    # The CNSA 2.0 TLS profile how-to (2026-12-04): --tls-profile cnsa2.
+    # Weight 88: the first weight free on both sides after mtls.md's 87.
+    (
+        "docs/tls-cnsa2.md",
+        "tls-cnsa2.md",
+        "Use the CNSA 2.0 TLS profile",
+        "Use the CNSA 2.0 TLS profile",
+        88,
+        "Limit every TLS listener and client to TLS 1.3, AES-256-GCM, "
+        "ML-KEM-1024 and ML-DSA-87, make the ML-DSA-87 certificates with "
+        "OpenSSL 3.5 or wolfCLU, and check the handshake on the wire.",
+    ),
     # Registered with the page itself, for the reason the tuning-capture entry
     # records: install.md, examples.md and mcp-deploy.md link it, and an
     # unregistered page would exist only on the wiki. Weight 67: this page

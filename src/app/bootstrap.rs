@@ -7041,6 +7041,37 @@ fn forwarder_settings_problem(
     }
 }
 
+/// Make `profile` the TLS profile every TLS client and listener of this
+/// process is built from (`--tls-profile`, `[tls] profile`).
+///
+/// Called once, by `main` and by the subcommands that build TLS endpoints,
+/// before any is built. A second call with another profile is a defect
+/// and is logged; the first profile stays.
+///
+/// # Side effects
+///
+/// Sets a process-wide value.
+pub fn install_tls_profile(profile: crate::config::TlsProfile) {
+    #[cfg(any(
+        feature = "hep",
+        feature = "api",
+        feature = "metrics",
+        feature = "vcon",
+        feature = "g729"
+    ))]
+    if let Err(e) = crate::tls_files::install_profile(profile) {
+        tracing::error!("{e:#}");
+    }
+    #[cfg(not(any(
+        feature = "hep",
+        feature = "api",
+        feature = "metrics",
+        feature = "vcon",
+        feature = "g729"
+    )))]
+    let _ = profile;
+}
+
 /// Load the configuration file and apply the `[limits]` section's parser /
 /// dialog caps: [`read_config`], then [`apply_config`].
 ///

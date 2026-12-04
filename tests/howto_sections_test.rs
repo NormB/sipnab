@@ -161,6 +161,7 @@ const PAGES: &[(&str, Kind)] = &[
     ("theme-guide", Task),
     ("threat-model", Explanation),
     ("tls-capture", Task),
+    ("tls-cnsa2", Task),
     ("troubleshooting", Collection),
     ("tui-walkthrough", Task),
     ("tuning-capture", Task),
