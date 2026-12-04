@@ -121,7 +121,7 @@ in order, are:
 That covers every listener (HEP over TLS, the REST API and its WebSocket
 routes, MCP over HTTP, the metrics endpoint, the fleet center) and every
 client (the HEP sender, the vCon forwarder, SCITT, vCon fetch, audio fetch,
-enrich and `x5u` fetch, fleet members and `sipnab fleet hosts`, and
+enrich and `x5u` fetch, fleet members and `sipnab fleet inventory`, and
 `sipnab g729 install`).
 
 - **As a client**, sipnab offers X25519MLKEM768 first and sends its key share,

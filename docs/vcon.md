@@ -2363,8 +2363,9 @@ config file the keys are `ca` and `extra_ca` in `[vcon_forward]` and
 
 ### Key exchange with the store
 
-Over `https://`, the forwarder and the fetcher offer the hybrid
-post-quantum group X25519MLKEM768 first, as every sipnab TLS client does
+Over `https://`, under the default TLS profile, `hybrid`, the forwarder and
+the fetcher offer the hybrid post-quantum group X25519MLKEM768 first, as
+every sipnab TLS client does
 (see [SECURITY.md](../SECURITY.md#post-quantum-key-exchange)).
 
 - **To [vcon-server](https://github.com/NormB/vcon-server):** its listener has the same groups in the same

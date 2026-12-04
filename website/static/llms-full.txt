@@ -7099,9 +7099,10 @@ curl --cacert /etc/sipnab/ca.pem -u "$(cat /etc/sipnab/metrics.auth)" https://ca
   (`PRIVATE KEY`, `RSA PRIVATE KEY` or `EC PRIVATE KEY`).
 - The port speaks HTTPS only. A plain-HTTP request to it fails the TLS
   handshake and is not served.
-- TLS 1.2 and TLS 1.3 only.
-- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
-  sipnab agrees on it with a scraper that lists it first. A scraper that
+- TLS 1.2 and TLS 1.3 only; TLS 1.3 alone under `--tls-profile cnsa2`
+  ([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)).
+- Under the default TLS profile, `hybrid`, the key exchange prefers the
+  hybrid post-quantum group X25519MLKEM768. sipnab agrees on it with a scraper that lists it first. A scraper that
   ranks a classical group first, or has no hybrid group, gets that classical
   group. See
   [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
@@ -7627,10 +7628,11 @@ curl --cacert /etc/sipnab/ca.pem -H "Authorization: Bearer secret" https://captu
   `RSA PRIVATE KEY` or `EC PRIVATE KEY`).
 - The port speaks HTTPS only. A plain-HTTP request to it fails the TLS
   handshake and is not served.
-- TLS 1.2 and TLS 1.3 only. The server offers `http/1.1` by ALPN
+- TLS 1.2 and TLS 1.3 only; TLS 1.3 alone under `--tls-profile cnsa2`
+  ([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)). The server offers `http/1.1` by ALPN
   (application-layer protocol negotiation) and does not offer HTTP/2.
-- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
-  sipnab agrees on it with a client that lists it first. A client that ranks
+- Under the default TLS profile, `hybrid`, the key exchange prefers the
+  hybrid post-quantum group X25519MLKEM768. sipnab agrees on it with a client that lists it first. A client that ranks
   a classical group first, or has no hybrid group, gets that classical group.
   See [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
 - No client certificates unless you ask for them. Clients authenticate with
@@ -41678,10 +41680,11 @@ agent trust the CA that issued the certificate.
   `RSA PRIVATE KEY` or `EC PRIVATE KEY`).
 - The port speaks HTTPS only. A plain-HTTP request to it fails the TLS
   handshake and is not served.
-- TLS 1.2 and TLS 1.3 only. The server offers `http/1.1` by ALPN and does
+- TLS 1.2 and TLS 1.3 only; TLS 1.3 alone under `--tls-profile cnsa2`
+  ([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)). The server offers `http/1.1` by ALPN and does
   not offer HTTP/2.
-- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
-  sipnab agrees on it with a client that lists it first. A client that ranks
+- Under the default TLS profile, `hybrid`, the key exchange prefers the
+  hybrid post-quantum group X25519MLKEM768. sipnab agrees on it with a client that lists it first. A client that ranks
   a classical group first, or has no hybrid group, gets that classical group.
   See [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
 - No client certificates unless you ask for them.
@@ -43900,11 +43903,13 @@ used.
   makes the CA and the member certificates, and says how a member presents
   one.
 
-- **[center]** The center and its members use sipnab's TLS key exchange. A
-  member offers the hybrid post-quantum group X25519MLKEM768 first, and the
-  center agrees on it with a client that lists it first, so a member and a
+- **[center]** The center and its members use sipnab's TLS key exchange.
+  Under the default TLS profile, `hybrid`, a member offers the hybrid
+  post-quantum group X25519MLKEM768 first, and the center agrees on it with a client that lists it first, so a member and a
   center of sipnab 0.5.283 or later agree on it
   ([Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange)).
+  Under `--tls-profile cnsa2` it is ML-KEM-1024 alone; give both sides the
+  profile ([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)).
 
 ### Step 2: mint a token for each member and for each reader
 
@@ -59038,8 +59043,8 @@ The start of the run names the transport, as in `HEP listener started on
   they work over UDP only.
 - TLS proves the path is private, not who the sender is: sipnab asks senders
   for no certificate. Keep `--hep-allow`, a key, or both.
-- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
-  The listener agrees on it with a sender that lists it first. A sender that
+- Under the default TLS profile, `hybrid`, the key exchange prefers the
+  hybrid post-quantum group X25519MLKEM768. The listener agrees on it with a sender that lists it first. A sender that
   ranks a classical group first, or has no hybrid group, gets that classical
   group. See
   [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
@@ -59159,8 +59164,8 @@ sudo sipnab -N -d eth0 --hep-send 198.51.100.30:9060 --hep-id 2002
   `--hep-tls-ca` names the CA that signs it and replaces the host's CA bundle. `--hep-tls-extra-ca` adds a CA to the bundle
   instead. `[hep]` in [`sipnab.toml`](config-reference.md#hep) takes the same
   settings.
-- Over TLS, the sender offers the hybrid post-quantum group X25519MLKEM768
-  first, with an X25519 key share beside it. A collector without the hybrid
+- Over TLS, under the default TLS profile, `hybrid`, the sender offers the
+  hybrid post-quantum group X25519MLKEM768 first, with an X25519 key share beside it. A collector without the hybrid
   group agrees on a classical group, with no extra round trip when that group
   is X25519. See
   [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
@@ -62942,8 +62947,9 @@ config file the keys are `ca` and `extra_ca` in `[vcon_forward]` and
 
 ### Key exchange with the store
 
-Over `https://`, the forwarder and the fetcher offer the hybrid
-post-quantum group X25519MLKEM768 first, as every sipnab TLS client does
+Over `https://`, under the default TLS profile, `hybrid`, the forwarder and
+the fetcher offer the hybrid post-quantum group X25519MLKEM768 first, as
+every sipnab TLS client does
 (see [SECURITY.md](../SECURITY.md#post-quantum-key-exchange)).
 
 - **To [vcon-server](https://github.com/NormB/vcon-server):** its listener has the same groups in the same
@@ -68316,10 +68322,13 @@ one. The token is still required: see [Require client certificates](mtls.md).
 The metrics and HEP listeners ask for none.
 
 Over TLS, every one of these listeners, and every TLS client in sipnab, uses
-the same key exchange: sipnab's clients offer the hybrid post-quantum group
-X25519MLKEM768 first, its listeners agree on it with a client that lists it
-first, and a peer without it gets a classical group. See
+the same key exchange. Under the default TLS profile, `hybrid`, sipnab's
+clients offer the hybrid post-quantum group X25519MLKEM768 first, its
+listeners agree on it with a client that lists it first, and a peer without
+it gets a classical group. See
 [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
+Under `--tls-profile cnsa2` it is ML-KEM-1024 alone
+([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)).
 
 ### Make a certificate
 
@@ -68996,15 +69005,17 @@ Check for the startup line `asks clients for a certificate (optional)` or
 
 # Post-quantum TLS
 
-Every TLS connection sipnab makes offers one hybrid key exchange first,
-X25519MLKEM768, and its listeners agree on it with a client that lists it
-first. A peer without it gets a classical group. This page says what that
-protects, which connections it covers, and how to check which group a
-connection agreed. It applies from release 0.5.283. Earlier releases built
-their TLS on rustls's ring provider, which has no ML-KEM. Measured with
-0.5.282: its listener refuses a client that offers only X25519MLKEM768 and
-agrees on X25519 with OpenSSL 3.5's defaults, and as a client it offers only
-X25519, secp256r1 and secp384r1.
+Under the default TLS profile, `hybrid`, every TLS connection sipnab makes
+offers one hybrid key exchange first, X25519MLKEM768, and its listeners
+agree on it with a client that lists it first. A peer without it gets a
+classical group. This page says what that protects, which connections it
+covers, and how to check which group a connection agreed. It applies from
+release 0.5.283. Earlier releases built their TLS on rustls's ring
+provider, which has no ML-KEM. Measured with 0.5.282: its listener refuses
+a client that offers only X25519MLKEM768 and agrees on X25519 with OpenSSL
+3.5's defaults, and as a client it offers only X25519, secp256r1 and
+secp384r1. `--tls-profile cnsa2` replaces this with ML-KEM-1024 alone and
+refuses any other group ([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)).
 
 On this page:
 
@@ -69035,10 +69046,11 @@ On this page:
   It protects the confidentiality of what the connection carries: SIP
   messages over HEP, vCons on their way to a store, API and MCP answers,
   tokens.
-- **What stays classical.** The certificates (RSA or ECDSA) and their
-  signatures. Certificates and signatures authenticate the handshake as it
-  happens. Breaking the signature algorithm later does not decrypt recorded
-  traffic: every key exchange sipnab's TLS does is ephemeral, the hybrid or
+- **What stays classical.** Under `hybrid`, the certificates (RSA or ECDSA)
+  and their signatures. Certificates and signatures authenticate the
+  handshake as it happens. Breaking the signature algorithm later does not
+  decrypt recorded traffic: every key exchange sipnab's TLS does is
+  ephemeral, the hybrid or
   ECDHE in TLS 1.3 and ECDHE cipher suites only in TLS 1.2, and a TLS 1.3 session
   resumes only with a new key exchange (`psk_dhe_ke`)
   ([RFC 8446, sections 1.2](https://www.rfc-editor.org/rfc/rfc8446.html#section-1.2)
@@ -69049,9 +69061,9 @@ On this page:
   client that authenticates with a certificate, in new connections.
   TLS 1.2 has no hybrid group, so a TLS 1.2 connection uses a classical
   group.
-- **The fallback.** A peer without the hybrid group, such as one built on
-  OpenSSL before 3.5, agrees on a classical group (X25519, secp256r1 or
-  secp384r1), and the connection goes ahead.
+- **The fallback.** Under `hybrid`, a peer without the hybrid group, such as
+  one built on OpenSSL before 3.5, agrees on a classical group (X25519,
+  secp256r1 or secp384r1), and the connection goes ahead.
 - **The implementation.** The ML-KEM and X25519 code is AWS-LC's, through
   rustls and its aws-lc-rs provider ([`src/tls_files.rs`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs), `provider`).
   sipnab does not build AWS-LC in its FIPS mode, and is not a FIPS 140-3
@@ -69193,12 +69205,15 @@ either:
 
 ## What each connection uses
 
+The table is for the default `hybrid` profile. Under `--tls-profile cnsa2`
+every row offers and accepts ML-KEM-1024 alone.
+
 | Connection | Side | Built in | Key exchange |
 |---|---|---|---|
 | HEP over TLS: the listener (`--hep-listen-transport tls`) and the sender (`--hep-send-transport tls`) | server and client | [`src/capture/hep.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs) | `tls_files::provider()`: the sender offers X25519MLKEM768 first; the listener takes the first group in the agent's list that it has |
 | The REST API and its WebSocket routes, MCP over HTTP, and the fleet center (`sipnab fleet serve`) | server | [`src/tls_listener.rs`](https://github.com/NormB/sipnab/blob/main/src/tls_listener.rs) | `tls_files::provider()`: takes the first group in the client's list that it has |
 | The metrics endpoint (`--metrics-tls-cert`) | server | [`src/output/prometheus_server.rs`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus_server.rs) | `tls_files::provider()`: takes the first group in the client's list that it has |
-| The HTTPS clients: the vCon forwarder (`--vcon-forward`), SCITT, vCon fetch, audio fetch, enrich and `x5u` fetch, fleet members, `sipnab fleet hosts`, `sipnab g729 install` | client | [`src/app/https_client.rs`](https://github.com/NormB/sipnab/blob/main/src/app/https_client.rs) | `tls_files::provider()`: offers X25519MLKEM768 first, with key shares for it and for X25519 |
+| The HTTPS clients: the vCon forwarder (`--vcon-forward`), SCITT, vCon fetch, audio fetch, enrich and `x5u` fetch, fleet members, `sipnab fleet inventory`, `sipnab g729 install` | client | [`src/app/https_client.rs`](https://github.com/NormB/sipnab/blob/main/src/app/https_client.rs) | `tls_files::provider()` for the run's profile, called as `tls_files::provider_for(profile)`: under `hybrid` it offers X25519MLKEM768 first, with key shares for it and for X25519 |
 
 A test ([`tests/post_quantum_docs_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/post_quantum_docs_test.rs)) fails when a file of sipnab builds
 a TLS configuration on the provider and this table does not name it, or

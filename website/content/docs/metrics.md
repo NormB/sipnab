@@ -301,9 +301,10 @@ curl --cacert /etc/sipnab/ca.pem -u "$(cat /etc/sipnab/metrics.auth)" https://ca
   (`PRIVATE KEY`, `RSA PRIVATE KEY` or `EC PRIVATE KEY`).
 - The port speaks HTTPS only. A plain-HTTP request to it fails the TLS
   handshake and is not served.
-- TLS 1.2 and TLS 1.3 only.
-- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
-  sipnab agrees on it with a scraper that lists it first. A scraper that
+- TLS 1.2 and TLS 1.3 only; TLS 1.3 alone under `--tls-profile cnsa2`
+  ([Use the CNSA 2.0 TLS profile](@/docs/tls-cnsa2.md)).
+- Under the default TLS profile, `hybrid`, the key exchange prefers the
+  hybrid post-quantum group X25519MLKEM768. sipnab agrees on it with a scraper that lists it first. A scraper that
   ranks a classical group first, or has no hybrid group, gets that classical
   group. See
   [Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange).

@@ -375,8 +375,8 @@ The start of the run names the transport, as in `HEP listener started on
   they work over UDP only.
 - TLS proves the path is private, not who the sender is: sipnab asks senders
   for no certificate. Keep `--hep-allow`, a key, or both.
-- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
-  The listener agrees on it with a sender that lists it first. A sender that
+- Under the default TLS profile, `hybrid`, the key exchange prefers the
+  hybrid post-quantum group X25519MLKEM768. The listener agrees on it with a sender that lists it first. A sender that
   ranks a classical group first, or has no hybrid group, gets that classical
   group. See
   [Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange).
@@ -496,8 +496,8 @@ sudo sipnab -N -d eth0 --hep-send 198.51.100.30:9060 --hep-id 2002
   `--hep-tls-ca` names the CA that signs it and replaces the host's CA bundle. `--hep-tls-extra-ca` adds a CA to the bundle
   instead. `[hep]` in [`sipnab.toml`](@/docs/config.md#hep) takes the same
   settings.
-- Over TLS, the sender offers the hybrid post-quantum group X25519MLKEM768
-  first, with an X25519 key share beside it. A collector without the hybrid
+- Over TLS, under the default TLS profile, `hybrid`, the sender offers the
+  hybrid post-quantum group X25519MLKEM768 first, with an X25519 key share beside it. A collector without the hybrid
   group agrees on a classical group, with no extra round trip when that group
   is X25519. See
   [Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange).

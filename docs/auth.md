@@ -353,10 +353,13 @@ one. The token is still required: see [Require client certificates](mtls.md).
 The metrics and HEP listeners ask for none.
 
 Over TLS, every one of these listeners, and every TLS client in sipnab, uses
-the same key exchange: sipnab's clients offer the hybrid post-quantum group
-X25519MLKEM768 first, its listeners agree on it with a client that lists it
-first, and a peer without it gets a classical group. See
+the same key exchange. Under the default TLS profile, `hybrid`, sipnab's
+clients offer the hybrid post-quantum group X25519MLKEM768 first, its
+listeners agree on it with a client that lists it first, and a peer without
+it gets a classical group. See
 [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
+Under `--tls-profile cnsa2` it is ML-KEM-1024 alone
+([Use the CNSA 2.0 TLS profile](tls-cnsa2.md)).
 
 ### Make a certificate
 
