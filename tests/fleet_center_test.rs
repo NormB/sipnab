@@ -618,6 +618,11 @@ fn plain_http_is_refused_off_loopback_and_https_serves() -> Result<(), TestError
     )?;
     assert_eq!(resp.status, 200, "{resp:?}");
     assert!(resp.body.contains("\"accepted\":1"), "{resp:?}");
+    assert_eq!(
+        resp.kx_group,
+        Some(rustls::NamedGroup::X25519MLKEM768),
+        "the center agrees on the hybrid key exchange: {resp:?}"
+    );
     Ok(())
 }
 

@@ -702,6 +702,103 @@ fn release_profile_keeps_the_hot_crates_at_full_speed() -> Result<(), TestError>
     Ok(())
 }
 
+/// The lines of the manifest section that starts with the line `header`, up
+/// to the next section header. Empty when there is no such section.
+fn manifest_section<'a>(cargo: &'a str, header: &str) -> Vec<&'a str> {
+    cargo
+        .lines()
+        .skip_while(|l| l.trim() != header)
+        .skip(1)
+        .take_while(|l| !l.starts_with('['))
+        .collect()
+}
+
+/// The section reader stops at the next header and finds nothing for a
+/// header the manifest does not have.
+#[test]
+fn manifest_section_reader_stops_at_the_next_header() {
+    let manifest = "[dependencies]\na = \"1\"\n# note\nb = \"2\"\n[dev-dependencies]\nc = \"3\"\n";
+    assert_eq!(
+        manifest_section(manifest, "[dependencies]"),
+        vec!["a = \"1\"", "# note", "b = \"2\""],
+        "the section ends at the next header"
+    );
+    assert_eq!(
+        manifest_section(manifest, "[dev-dependencies]"),
+        vec!["c = \"3\""],
+        "the last section runs to the end"
+    );
+    assert!(
+        manifest_section(manifest, "[features]").is_empty(),
+        "an absent section reads as empty"
+    );
+}
+
+/// The shipped build links one crypto library: aws-lc-rs.
+///
+/// rustls's provider is aws-lc-rs, because ring has no post-quantum key
+/// exchange (SECURITY.md, "Post-quantum key exchange"). While sipnab's own
+/// calls (vCon JOSE, the fleet seal, capture decryption, random numbers, the
+/// WebSocket handshake's SHA-1) and rustls-webpki's certificate checks still
+/// went to ring, the binary carried both libraries, and the x86_64 musl
+/// release binary passed the size ceiling of website/config.toml. ring stays
+/// a dev-dependency only: the tests use it as an implementation independent
+/// of the one sipnab ships.
+#[test]
+fn the_shipped_build_links_one_crypto_library() -> Result<(), TestError> {
+    let cargo = std::fs::read_to_string("Cargo.toml")?;
+    let named = |line: &&str, name: &str| line.trim_start().starts_with(&format!("{name} = "));
+    for header in [
+        "[dependencies]",
+        "[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]",
+        "[target.'cfg(target_os = \"linux\")'.dependencies]",
+    ] {
+        let ring: Vec<&str> = manifest_section(&cargo, header)
+            .into_iter()
+            .filter(|l| named(l, "ring"))
+            .collect();
+        assert!(
+            ring.is_empty(),
+            "{header} must not name ring; aws-lc-rs is the one crypto library: {ring:?}"
+        );
+    }
+    let features = manifest_section(&cargo, "[features]");
+    assert!(!features.is_empty(), "Cargo.toml has a [features] section");
+    let enabling: Vec<&&str> = features
+        .iter()
+        .filter(|l| l.contains("\"dep:ring\"") || l.contains("ring/") || l.contains("ring?/"))
+        .collect();
+    assert!(
+        enabling.is_empty(),
+        "no feature may build ring into sipnab: {enabling:?}"
+    );
+    let dependencies = manifest_section(&cargo, "[dependencies]");
+    for name in ["aws-lc-rs", "rustls", "tokio-rustls", "webpki"] {
+        let line = dependencies
+            .iter()
+            .find(|l| named(l, name))
+            .ok_or_else(|| format!("[dependencies] has a {name} line"))?;
+        assert!(
+            !line.contains("\"ring\""),
+            "{name} must not turn on its ring feature: {line}"
+        );
+    }
+    let webpki = dependencies
+        .iter()
+        .find(|l| named(l, "webpki"))
+        .ok_or("[dependencies] has a webpki line")?;
+    assert!(
+        webpki.contains("\"aws-lc-rs\""),
+        "rustls-webpki must check certificates with aws-lc-rs: {webpki}"
+    );
+    let dev = manifest_section(&cargo, "[dev-dependencies]");
+    assert!(
+        dev.iter().any(|l| named(l, "ring")),
+        "ring is a dev-dependency: the independent implementation the tests check against"
+    );
+    Ok(())
+}
+
 /// The override parser reads names and bodies, and finds none in a manifest
 /// that has none.
 #[test]

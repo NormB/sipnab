@@ -177,7 +177,9 @@ fn connect(addr: &str, wire: &Wire, timeout: Duration) -> Result<Box<dyn Stream>
             roots
                 .add(ca.clone())
                 .map_err(|e| format!("trust store: {e}"))?;
-            let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+            // As tls_pki::provider(), which this file cannot mount: the
+            // aws-lc-rs provider every test peer uses.
+            let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
             let config = rustls::ClientConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .map_err(|e| format!("protocol versions: {e}"))?

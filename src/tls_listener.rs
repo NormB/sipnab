@@ -621,10 +621,9 @@ pub(crate) fn is_connection_error(e: &std::io::Error) -> bool {
 }
 
 /// The certificates the handshake tests use, shared with the integration
-/// tests so both sides test against one PKI.
+/// tests so both sides test against one PKI. Mounted once, in `tls_files`.
 #[cfg(test)]
-#[path = "../tests/support/tls_pki.rs"]
-mod tls_pki;
+use crate::tls_files::tls_pki;
 
 #[cfg(test)]
 mod tests {
@@ -729,6 +728,7 @@ mod tests {
                     ca: &ca,
                     client: owned.as_ref(),
                     tls12_only,
+                    classical: false,
                     timeout: Duration::from_secs(10),
                 },
             )
@@ -736,6 +736,66 @@ mod tests {
         })
         .await
         .map_err(|e| format!("join: {e}"))?
+    }
+
+    /// `GET /whoami` on `served` with no client certificate, from a client
+    /// offering every group (or only the classical ones): the status and the
+    /// key-exchange group the handshake agreed.
+    async fn ask_group(
+        served: &Served,
+        classical: bool,
+    ) -> Result<(u16, Option<rustls::NamedGroup>), String> {
+        let addr = served.addr.clone();
+        let ca = served.server_ca.clone();
+        tokio::task::spawn_blocking(move || {
+            super::tls_pki::https_exchange_on(
+                &addr,
+                super::tls_pki::Exchange {
+                    request_line: "GET /whoami HTTP/1.1",
+                    headers: &[],
+                    body: &[],
+                    ca: &ca,
+                    client: None,
+                    tls12_only: false,
+                    classical,
+                    timeout: Duration::from_secs(10),
+                },
+            )
+            .map(|r| (r.status, r.kx_group))
+        })
+        .await
+        .map_err(|e| format!("join: {e}"))?
+    }
+
+    /// The listener the REST API, MCP over HTTP and the fleet center serve
+    /// on agrees on X25519MLKEM768 with a client that prefers it.
+    #[tokio::test]
+    async fn the_listener_agrees_on_the_hybrid_group() -> Result<(), TestError> {
+        let ca = client_ca("pq-listener")?;
+        let served = serve(&ca, ClientAuthMode::Off).await?;
+        let (status, group) = ask_group(&served, false).await?;
+        assert_eq!(status, 200, "the request is served");
+        assert_eq!(
+            group,
+            Some(rustls::NamedGroup::X25519MLKEM768),
+            "the agreed key-exchange group"
+        );
+        Ok(())
+    }
+
+    /// The same listener serves a client without the hybrid group on X25519.
+    #[tokio::test]
+    async fn the_listener_serves_a_classical_client_on_x25519() -> Result<(), TestError> {
+        let ca = client_ca("pq-listener-classical")?;
+        let served = serve(&ca, ClientAuthMode::Off).await?;
+        let (status, group) = ask_group(&served, true).await?;
+        assert_eq!(status, 200, "the request is served");
+        assert_eq!(
+            group,
+            Some(rustls::NamedGroup::X25519),
+            "the agreed key-exchange group"
+        );
+        Ok(())
     }
 
     /// Assert `answer` is a refused handshake, not a response.

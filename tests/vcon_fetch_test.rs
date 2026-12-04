@@ -595,12 +595,10 @@ fn an_https_store_is_read_with_the_named_ca() -> Result<(), TestError> {
     let chain = rustls::pki_types::CertificateDer::pem_file_iter(&pki.cert)?
         .collect::<Result<Vec<_>, _>>()?;
     let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&pki.key)?;
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(chain, key)?;
+    let server = rustls::ServerConfig::builder_with_provider(crate::tls_pki::provider())
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)?;
     let answer = container(UUID);
     let store = FakeStore::start_with(
         Arc::new(move |_: &Recorded| Reply::Json(200, answer.clone())),
@@ -982,12 +980,10 @@ fn the_binary_honors_the_ca_flag() -> Result<(), TestError> {
     let chain = rustls::pki_types::CertificateDer::pem_file_iter(&pki.cert)?
         .collect::<Result<Vec<_>, _>>()?;
     let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&pki.key)?;
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(chain, key)?;
+    let server = rustls::ServerConfig::builder_with_provider(crate::tls_pki::provider())
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)?;
     let store = FakeStore::start_with(
         Arc::new(|req: &Recorded| {
             let uuid = req
@@ -1525,12 +1521,10 @@ fn tls_holding_store(pki: &tls_pki::TestPki) -> Result<FakeStore, TestError> {
     let chain = rustls::pki_types::CertificateDer::pem_file_iter(&pki.cert)?
         .collect::<Result<Vec<_>, _>>()?;
     let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&pki.key)?;
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(chain, key)?;
+    let server = rustls::ServerConfig::builder_with_provider(crate::tls_pki::provider())
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)?;
     FakeStore::start_with(
         Arc::new(|req: &Recorded| {
             let uuid = req

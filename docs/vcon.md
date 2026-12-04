@@ -1336,6 +1336,8 @@ beside the container as its own JWE:
 
 - `encrypt_to` and `sign_cert` hold PEM certificates. Each key is RSA, at
   least 2048 bits, or EC on the P-256 curve.
+  - An RSA `sign_key` is 2048 to 8192 bits, and its public exponent is at
+    least 65537: `MIN_RSA_SIGNING_EXPONENT_BITS` (17) bits.
   - An RSA recipient's entry names `alg: "RSA-OAEP"`, the value core-04
     section 5.3.3 names.
   - An EC recipient's entry names `alg: "ECDH-ES+A256KW"` and carries the
@@ -1376,7 +1378,7 @@ beside the container as its own JWE:
   - An EC P-256 recipient key uses `ECDH-ES+A256KW` and no `rsa` private-key
     operation.
   - Signing is not affected: an RSA `sign_key` signs `RS256` through the
-    `ring` crate. An EC P-256 `sign_key` signs `ES256`; see the note on
+    `aws-lc-rs` crate. An EC P-256 `sign_key` signs `ES256`; see the note on
     section 5.2.2 above.
   - sipnab's only other `rsa` private-key use is `--tls-key`, in
     [`src/capture/rsa_key.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/rsa_key.rs).
@@ -1391,6 +1393,7 @@ beside the container as its own JWE:
   `encrypt_to`
 - a key or certificate file that sipnab cannot read, that holds no key or certificate,
   or that holds a key other than RSA of at least 2048 bits or EC P-256
+- an RSA `sign_key` over 8192 bits, or one whose public exponent is under 65537
 - an empty `encrypt_to` list
 - a `sign_cert` whose first certificate is not the certificate of `sign_key`
 - a `sign_key` that other users can read (`chmod 600` it)
@@ -2356,6 +2359,22 @@ host whose public roots should still count. sipnab refuses the two together,
 and refuses the second form on a host with no CA bundle to add to. In the
 config file the keys are `ca` and `extra_ca` in `[vcon_forward]` and
 `[vcon_fetch]`. A flag of either form replaces both keys of its section.
+
+### Key exchange with the store
+
+Over `https://`, the forwarder and the fetcher offer the hybrid
+post-quantum group X25519MLKEM768 first, as every sipnab TLS client does
+(see [SECURITY.md](../SECURITY.md#post-quantum-key-exchange)).
+
+- **To [vcon-server](https://github.com/NormB/vcon-server):** its listener has the same groups in the same
+  order (vcon-server's SECURITY.md, "Post-quantum key exchange"). So the
+  link agrees on X25519MLKEM768 every time over TLS 1.3. A classical group
+  there means one side is an older build.
+- **To a store without the hybrid group** (an OpenSSL before 3.5, for
+  example): the link agrees on X25519, with no extra round trip.
+- **To check it:** read the vcon-server log (releases after 0.4.20). It logs, once per group since
+  it started, `the first TLS connection since the start to agree on this
+  key-exchange group` with `group=X25519MLKEM768` or the classical group.
 
 ### What it guarantees, and what it does not
 

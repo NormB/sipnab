@@ -327,9 +327,9 @@ impl SpoolStream {
 
 /// A new stream id: 32 random hex digits.
 fn new_stream_id() -> std::io::Result<String> {
-    use ring::rand::SecureRandom as _;
+    use aws_lc_rs::rand::SecureRandom as _;
     let mut bytes = [0u8; 16];
-    ring::rand::SystemRandom::new()
+    aws_lc_rs::rand::SystemRandom::new()
         .fill(&mut bytes)
         .map_err(|_| std::io::Error::other("no random bytes for a stream id"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())

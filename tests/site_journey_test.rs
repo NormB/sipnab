@@ -1726,17 +1726,26 @@ fn published_binary_size_matches_the_enforced_ceiling() -> Result<(), TestError>
         .ok_or("website/config.toml has no binary_size_ceiling_mb")?[1]
         .to_string();
 
+    // The homepage renders the key itself, so moving the ceiling is one edit.
     let idx = read("website/templates/index.html")?;
+    let key = "{{ config.extra.binary_size_ceiling_mb }}";
     assert!(
         idx.contains(&format!(
-            r#"data-count="{ceiling}" data-suffix=" MB">{ceiling} MB<"#
+            r#"data-count="{key}" data-suffix=" MB">{key} MB<"#
         )),
-        "the homepage binary-size tile does not quote the {ceiling} MB ceiling \
+        "the homepage binary-size tile does not render binary_size_ceiling_mb \
          from website/config.toml"
     );
     assert!(
-        idx.contains(&format!("Under {ceiling} MB static binary")),
-        "the homepage feature table does not quote the {ceiling} MB ceiling"
+        idx.contains(&format!("Under {key} MB static binary")),
+        "the homepage engineering line does not render binary_size_ceiling_mb"
+    );
+    let typed = regex::Regex::new(r#"data-suffix=" MB">[0-9]+ MB<|Under [0-9]+ MB static"#)?;
+    assert!(
+        !typed.is_match(&idx),
+        "the homepage types a size ceiling by hand instead of reading \
+         binary_size_ceiling_mb: {:?}",
+        typed.find(&idx).map(|m| m.as_str())
     );
     for doc in ["docs/install.md", "website/content/docs/build.md"] {
         assert!(
@@ -4956,8 +4965,11 @@ fn releases_are_attested_and_site_content_is_licensed() -> Result<(), TestError>
 fn homepage_stat_fallback_text_matches_data_count() -> Result<(), TestError> {
     let html = read("website/templates/index.html")?;
     // Capture the data-count value and the element's inner text together.
+    // A tile's data-count is a number or one template expression (the size
+    // ceiling renders `config.extra.binary_size_ceiling_mb`); an expression
+    // tile's fallback must render the same expression.
     let re = regex::Regex::new(
-        r#"(?s)<span class="arch-stat" data-count="([0-9.]+)"[^>]*>(.*?)</span>"#,
+        r#"(?s)<span class="arch-stat" data-count="([0-9.]+|\{\{ [^}]+ \}\})"[^>]*>(.*?)</span>"#,
     )?;
     // The FIRST numeric run anywhere in the visible text, not only a run at
     // its very start. Requiring the number at offset zero and skipping the
@@ -4973,6 +4985,15 @@ fn homepage_stat_fallback_text_matches_data_count() -> Result<(), TestError> {
         let data = &cap[1];
         let text = cap[2].trim();
         checked += 1;
+        if data.starts_with("{{") {
+            if !text.starts_with(data) {
+                offenders.push(format!(
+                    "data-count={data} but the fallback text {text:?} does not \
+                     open with the same expression"
+                ));
+            }
+            continue;
+        }
         let Some(num) = first_number.find(text).map(|m| m.as_str()) else {
             // A counting tile whose fallback carries no number at all leaves a
             // no-JS visitor with nothing where the statistic should be. That is

@@ -51,9 +51,9 @@
 //! whoever reads the container, which [`SignerTrust`] makes for
 //! [`Opener::open`].
 
+use aws_lc_rs::rand::SecureRandom as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use ring::rand::SecureRandom as _;
 use rsa::pkcs8::DecodePublicKey as _;
 use rsa::traits::PublicKeyParts as _;
 
@@ -180,9 +180,9 @@ impl Compression {
 /// The private key a signature is made with.
 enum SigningKey {
     /// An RSA key: `RS256`.
-    Rsa(ring::signature::RsaKeyPair),
+    Rsa(aws_lc_rs::signature::RsaKeyPair),
     /// An EC P-256 key: `ES256`.
-    Es256(ring::signature::EcdsaKeyPair),
+    Es256(aws_lc_rs::signature::EcdsaKeyPair),
 }
 
 /// The key and certificate chain a container is signed with.
@@ -213,7 +213,6 @@ impl Signer {
                 "the signing key file holds no PEM `PRIVATE KEY`, `RSA PRIVATE KEY` or \
                  `EC PRIVATE KEY`",
             )?;
-        let random = ring::rand::SystemRandom::new();
         let not_usable = |e: &dyn std::fmt::Display| {
             format!(
                 "the signing key is neither an RSA key of {MIN_RSA_BITS} to 8192 bits nor an \
@@ -222,29 +221,35 @@ impl Signer {
         };
         let key = match label.as_str() {
             "RSA PRIVATE KEY" => SigningKey::Rsa(
-                ring::signature::RsaKeyPair::from_der(&der).map_err(|e| not_usable(&e))?,
+                aws_lc_rs::signature::RsaKeyPair::from_der(&der).map_err(|e| not_usable(&e))?,
             ),
-            "EC PRIVATE KEY" => SigningKey::Es256(es256_from_sec1(&der, &random)?),
-            _ => match ring::signature::RsaKeyPair::from_pkcs8(&der) {
+            "EC PRIVATE KEY" => SigningKey::Es256(es256_from_sec1(&der)?),
+            _ => match aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der) {
                 Ok(rsa) => SigningKey::Rsa(rsa),
                 Err(rsa_error) => SigningKey::Es256(
-                    ring::signature::EcdsaKeyPair::from_pkcs8(
-                        &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+                    aws_lc_rs::signature::EcdsaKeyPair::from_pkcs8(
+                        &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
                         &der,
-                        &random,
                     )
                     .map_err(|_| not_usable(&rsa_error))?,
                 ),
             },
         };
+        if let SigningKey::Rsa(rsa) = &key {
+            use aws_lc_rs::signature::KeyPair as _;
+            check_rsa_signing_exponent(rsa.public_key().as_ref()).map_err(|e| not_usable(&e))?;
+        }
         let chain = certificates(chain_pem);
         let leaf = chain
             .first()
             .ok_or("the signing certificate file holds no certificate (PEM `CERTIFICATE`)")?;
         let matches = match (&key, public_key(subject_public_key_info(leaf)?)?) {
-            (SigningKey::Rsa(rsa), PublicKey::Rsa(public)) => public == rsa.public().as_ref(),
+            (SigningKey::Rsa(rsa), PublicKey::Rsa(public)) => {
+                use aws_lc_rs::signature::KeyPair as _;
+                public == rsa.public_key().as_ref()
+            }
             (SigningKey::Es256(ec), PublicKey::P256(point)) => {
-                use ring::signature::KeyPair as _;
+                use aws_lc_rs::signature::KeyPair as _;
                 point == ec.public_key().as_ref()
             }
             _ => false,
@@ -287,12 +292,12 @@ impl Signer {
     /// SHA-256) for an RSA key, `ES256` (ECDSA P-256 with SHA-256, the
     /// 64-byte `r || s` [RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4) defines) for an EC key.
     pub fn sign_input(&self, input: &[u8]) -> Result<Vec<u8>, String> {
-        let random = ring::rand::SystemRandom::new();
+        let random = aws_lc_rs::rand::SystemRandom::new();
         match &self.key {
             SigningKey::Rsa(key) => {
-                let mut signature = vec![0; key.public().modulus_len()];
+                let mut signature = vec![0; key.public_modulus_len()];
                 key.sign(
-                    &ring::signature::RSA_PKCS1_SHA256,
+                    &aws_lc_rs::signature::RSA_PKCS1_SHA256,
                     &random,
                     input,
                     &mut signature,
@@ -315,22 +320,38 @@ impl Signer {
 }
 
 /// An `ES256` key pair from a SEC1 `EC PRIVATE KEY`
-/// ([RFC 5915](https://www.rfc-editor.org/rfc/rfc5915.html)), which ring
-/// does not parse: p256 reads it, and ring takes the scalar and the point.
-fn es256_from_sec1(
-    der: &[u8],
-    random: &ring::rand::SystemRandom,
-) -> Result<ring::signature::EcdsaKeyPair, String> {
+/// ([RFC 5915](https://www.rfc-editor.org/rfc/rfc5915.html)): p256 reads
+/// it, and aws-lc-rs takes the scalar and the point.
+fn es256_from_sec1(der: &[u8]) -> Result<aws_lc_rs::signature::EcdsaKeyPair, String> {
     let secret = p256::SecretKey::from_sec1_der(der)
         .map_err(|e| format!("the signing key is not an EC P-256 key: {e}"))?;
     let point = secret.public_key().to_sec1_bytes();
-    ring::signature::EcdsaKeyPair::from_private_key_and_public_key(
-        &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+    aws_lc_rs::signature::EcdsaKeyPair::from_private_key_and_public_key(
+        &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
         secret.to_bytes().as_slice(),
         &point,
-        random,
     )
     .map_err(|e| format!("the signing key is not an EC P-256 key that can sign: {e}"))
+}
+
+/// The smallest public exponent an RSA signing key may have: 65537, the
+/// first value of 17 bits that an RSA exponent can take (65536 is even).
+/// ring, the library sipnab signed with through 0.5.282, refused a key
+/// under it; aws-lc-rs does not, so the rule is kept here.
+const MIN_RSA_SIGNING_EXPONENT_BITS: u32 = 17;
+
+/// Refuses an RSA signing key whose public exponent, read from its PKCS#1
+/// `RSAPublicKey` DER, is under 65537. Under 17 bits is the same test: the
+/// one 17-bit value under 65537 is 65536, and no RSA key has an even
+/// exponent, since it must be coprime to the even phi(n).
+fn check_rsa_signing_exponent(public_der: &[u8]) -> Result<(), String> {
+    use rsa::pkcs1::DecodeRsaPublicKey as _;
+    let key = rsa::PublicKey::from_pkcs1_der(public_der)
+        .map_err(|e| format!("its public key does not parse: {e}"))?;
+    if key.e().bit_width() < MIN_RSA_SIGNING_EXPONENT_BITS {
+        return Err("its public exponent is under 65537".into());
+    }
+    Ok(())
 }
 
 /// The certificate a container is encrypted to.
@@ -544,10 +565,14 @@ fn encrypt_under(
     if recipients.is_empty() {
         return Err("the container has no recipient to encrypt to".into());
     }
-    let random = ring::rand::SystemRandom::new();
+    let random = aws_lc_rs::rand::SystemRandom::new();
     let fresh = || "the system random source failed".to_owned();
-    let cek: [u8; 64] = ring::rand::generate(&random).map_err(|_| fresh())?.expose();
-    let iv: [u8; 16] = ring::rand::generate(&random).map_err(|_| fresh())?.expose();
+    let cek: [u8; 64] = aws_lc_rs::rand::generate(&random)
+        .map_err(|_| fresh())?
+        .expose();
+    let iv: [u8; 16] = aws_lc_rs::rand::generate(&random)
+        .map_err(|_| fresh())?
+        .expose();
     let protected = headers
         .protected
         .as_ref()
@@ -842,13 +867,13 @@ fn verify_with_signer(
             .ok_or("a signature carries no `x5c` certificate")?;
         // The algorithm the key's type allows, and the `alg` must agree:
         // a changed `alg` cannot pick another verification.
-        let (algorithm, public): (&dyn ring::signature::VerificationAlgorithm, &[u8]) =
+        let (algorithm, public): (&dyn aws_lc_rs::signature::VerificationAlgorithm, &[u8]) =
             match (public_key(subject_public_key_info(leaf)?)?, alg.as_deref()) {
                 (PublicKey::Rsa(key), Some(JWS_ALG)) => {
-                    (&ring::signature::RSA_PKCS1_2048_8192_SHA256, key)
+                    (&aws_lc_rs::signature::RSA_PKCS1_2048_8192_SHA256, key)
                 }
                 (PublicKey::P256(point), Some(JWS_ALG_ES256)) => {
-                    (&ring::signature::ECDSA_P256_SHA256_FIXED, point)
+                    (&aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED, point)
                 }
                 _ => {
                     return Err(format!(
@@ -856,7 +881,7 @@ fn verify_with_signer(
                     ));
                 }
             };
-        ring::signature::UnparsedPublicKey::new(algorithm, public)
+        aws_lc_rs::signature::UnparsedPublicKey::new(algorithm, public)
             .verify(
                 format!("{protected_b64}.{payload_b64}").as_bytes(),
                 &b64u_field(signature, "signature")?,
@@ -1003,9 +1028,9 @@ fn ecdh_static(secret: &p256::SecretKey, point: &[u8]) -> Option<Vec<u8>> {
 /// `apu` or `apv`.
 fn ecdh_es_kek_for(
     point: &[u8],
-    random: &ring::rand::SystemRandom,
+    random: &aws_lc_rs::rand::SystemRandom,
 ) -> Result<(serde_json::Value, [u8; 32]), String> {
-    use ring::agreement;
+    use aws_lc_rs::agreement;
     let ephemeral = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, random)
         .map_err(|_| "the system random source failed".to_owned())?;
     let public = ephemeral
@@ -1013,10 +1038,12 @@ fn ecdh_es_kek_for(
         .map_err(|_| "the ephemeral EC key has no public key".to_owned())?;
     let epk = jwk_of_point(public.as_ref())?;
     let peer = agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, point);
-    let kek = agreement::agree_ephemeral(ephemeral, &peer, |z| {
-        concat_kdf(z, JWE_ALG_ECDH, &[], &[], 32)
-    })
-    .map_err(|_| "ECDH with the recipient's EC key failed".to_owned())?;
+    let kek = agreement::agree_ephemeral(
+        ephemeral,
+        peer,
+        "ECDH with the recipient's EC key failed".to_owned(),
+        |z| Ok(concat_kdf(z, JWE_ALG_ECDH, &[], &[], 32)),
+    )?;
     let kek: [u8; 32] = kek
         .try_into()
         .map_err(|_| "the key-encryption key is not 32 bytes".to_owned())?;
@@ -1303,7 +1330,7 @@ struct Prefilled {
 
 impl Prefilled {
     /// Draw the randomness from `random`.
-    fn new(random: &ring::rand::SystemRandom) -> Result<Self, String> {
+    fn new(random: &aws_lc_rs::rand::SystemRandom) -> Result<Self, String> {
         let mut bytes = [0u8; 128];
         random
             .fill(&mut bytes)
@@ -2713,6 +2740,88 @@ mod tests {
         assert!(err.contains("not the algorithm"), "{err}");
         let (other_key, _) = ec_pair()?;
         assert!(Signer::from_pem(&other_key, &cert).is_err(), "another key");
+        Ok(())
+    }
+
+    /// An RSA signing key is held to the limits its refusal names: 2048 to
+    /// 8192 bits, and a public exponent of at least 65537. A 4608-bit key
+    /// signs a container that verifies; a key with exponent 3 is refused,
+    /// and the refusal says why.
+    #[test]
+    fn an_rsa_signing_key_is_held_to_its_size_and_exponent() -> TestResult {
+        let large = Signer::from_pem(&fixture("rsa-4608.key")?, &fixture("rsa-4608.crt")?)?;
+        let signed = sign(&unsigned(), UUID, &large)?;
+        assert_eq!(
+            verify(&signed)?,
+            unsigned(),
+            "a 4608-bit key signs and its signature verifies"
+        );
+        let err = Signer::from_pem(
+            &fixture("small-exponent.key")?,
+            &fixture("small-exponent.crt")?,
+        )
+        .err()
+        .ok_or("a key with public exponent 3 was accepted")?;
+        assert!(err.contains("public exponent is under 65537"), "{err}");
+        Ok(())
+    }
+
+    /// `ES256` agrees with an implementation other than the one sipnab
+    /// ships, in both directions: ring verifies sipnab's signature, read
+    /// from a PKCS#8 and from a SEC1 key, and sipnab verifies ring's.
+    #[test]
+    fn es256_agrees_with_an_independent_implementation() -> TestResult {
+        use p256::pkcs8::DecodePrivateKey as _;
+        use ring::signature::KeyPair as _;
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+        let cert = rcgen::CertificateParams::default().self_signed(&key)?;
+        let sec1 = p256::SecretKey::from_pkcs8_der(&key.serialize_der())
+            .map_err(|e| e.to_string())?
+            .to_sec1_der()
+            .map_err(|e| e.to_string())?;
+        let sec1_pem = format!(
+            "-----BEGIN EC PRIVATE KEY-----\n{}\n-----END EC PRIVATE KEY-----\n",
+            STANDARD.encode(&*sec1)
+        );
+        let random = ring::rand::SystemRandom::new();
+        let theirs = ring::signature::EcdsaKeyPair::from_pkcs8(
+            &ring::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
+            &key.serialize_der(),
+            &random,
+        )
+        .map_err(|e| e.to_string())?;
+        let point = ring::signature::UnparsedPublicKey::new(
+            &ring::signature::ECDSA_P256_SHA256_FIXED,
+            theirs.public_key().as_ref().to_vec(),
+        );
+        let payload = URL_SAFE_NO_PAD.encode(unsigned());
+        let protected =
+            URL_SAFE_NO_PAD.encode(serde_json::json!({ "alg": JWS_ALG_ES256 }).to_string());
+        let input = format!("{protected}.{payload}");
+        for pem in [key.serialize_pem(), sec1_pem] {
+            let ours = Signer::from_pem(&pem, &cert.pem())?;
+            let signature = ours.sign_input(input.as_bytes())?;
+            assert_eq!(signature.len(), 64, "ES256 is the 64-byte r || s");
+            point
+                .verify(input.as_bytes(), &signature)
+                .map_err(|_| "ring refused sipnab's ES256 signature")?;
+        }
+        let ring_signed = theirs
+            .sign(&random, input.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let jws = serde_json::json!({
+            "payload": payload,
+            "signatures": [{
+                "protected": protected,
+                "header": { "x5c": Signer::from_pem(&key.serialize_pem(), &cert.pem())?.x5c, "uuid": UUID },
+                "signature": URL_SAFE_NO_PAD.encode(ring_signed.as_ref()),
+            }],
+        });
+        assert_eq!(
+            verify(jws.to_string().as_bytes())?,
+            unsigned(),
+            "sipnab verifies ring's ES256 signature"
+        );
         Ok(())
     }
 

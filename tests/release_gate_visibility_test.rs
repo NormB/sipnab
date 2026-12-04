@@ -381,6 +381,46 @@ fn a_pending_growth_line_retires_with_the_release_that_measures_it() -> Result<(
     Ok(())
 }
 
+/// Pending growth adds to the release it was measured against, not to the
+/// largest release on record.
+///
+/// A pending line says "this tree is N bytes over <version>". When an older
+/// release was larger than <version> (0.5.269 measured 25,934,784 and 0.5.281
+/// 25,439,296), adding N to the older one counts a binary nobody built and
+/// reads a real margin of 684,960 bytes as 189,472.
+#[test]
+fn pending_growth_adds_to_the_release_it_was_measured_against() -> Result<(), TestError> {
+    let ceiling = 16 * 1024 * 1024;
+    // The published release plus its pending growth is under the older peak,
+    // so the older peak is the worst case.
+    let under = "\
+# 0.5.001  16,100,000 bytes\n\
+# 0.5.002  15,000,000 bytes\n\
+# 0.5.003  15,000,000 bytes\n\
+#   pending  +500,000 bytes  against 0.5.003: a feature, measured elsewhere\n\
+binary_size_ceiling_mb = \"16\"\n";
+    let (margin, _, _) = margin_of(under, &measurements(under)?)?;
+    assert_eq!(
+        margin,
+        ceiling - 16_100_000,
+        "0.5.003 plus 500,000 is 15,500,000, under the 16,100,000 of 0.5.001"
+    );
+    // The published release plus its pending growth is over the older peak.
+    let over = "\
+# 0.5.001  16,100,000 bytes\n\
+# 0.5.002  15,000,000 bytes\n\
+# 0.5.003  15,800,000 bytes\n\
+#   pending  +500,000 bytes  against 0.5.003: a feature, measured elsewhere\n\
+binary_size_ceiling_mb = \"16\"\n";
+    let (margin, _, _) = margin_of(over, &measurements(over)?)?;
+    assert_eq!(
+        margin,
+        ceiling - 16_300_000,
+        "0.5.003 plus 500,000 is 16,300,000, the largest binary in view"
+    );
+    Ok(())
+}
+
 /// Measured pending growth turns a comfortable record thin.
 ///
 /// Without this, a `margin_of` that ignored pending lines would pass every
@@ -417,7 +457,9 @@ binary_size_ceiling_mb = \"16\"\n";
 const THIN_MARGIN: i64 = 256 * 1024;
 
 /// `(margin, largest_recorded, ceiling_mb)` for a config and its record, the
-/// margin net of any measured pending growth.
+/// margin net of any measured pending growth. A pending line's bytes are
+/// added to the release it was measured against (or to the largest one when
+/// that release has no measurement line).
 ///
 /// Measured against the LARGEST recorded binary rather than the most recent
 /// one: 0.5.158 was smaller than 0.5.157, so "the last line" is not reliably
@@ -429,8 +471,22 @@ fn margin_of(src: &str, found: &[Measurement]) -> Result<(i64, i64, i64), TestEr
         .parse()
         .map_err(|e| format!("the ceiling is a number: {e}"))?;
     let largest = found.iter().map(|m| m.bytes).max().unwrap_or(0);
-    let pending: i64 = pending_growth(src)?.iter().map(|p| p.bytes).sum();
-    Ok((ceiling * 1024 * 1024 - largest - pending, largest, ceiling))
+    // Each pending line adds to the release it names, not to the largest one.
+    let mut worst = largest;
+    let pending = pending_growth(src)?;
+    for against in pending.iter().map(|p| &p.against) {
+        let base = found
+            .iter()
+            .find(|m| &m.version == against)
+            .map_or(largest, |m| m.bytes);
+        let grown: i64 = pending
+            .iter()
+            .filter(|p| &p.against == against)
+            .map(|p| p.bytes)
+            .sum();
+        worst = worst.max(base + grown);
+    }
+    Ok((ceiling * 1024 * 1024 - worst, largest, ceiling))
 }
 
 /// Owed, for a mutation that survived: deleting the measurement line for the

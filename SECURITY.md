@@ -100,11 +100,56 @@ whatever algorithms those systems used:
 - HMAC-SHA1 in SRTP `AES_CM_128_HMAC_SHA1_*` suites.
 
 sipnab never selects these for its own protection. Its own endpoints use
-rustls (TLS 1.2/1.3, ECDHE, AEAD only).
+rustls (TLS 1.2/1.3, AEAD only), with the key exchange described in
+[Post-quantum key exchange](#post-quantum-key-exchange).
 
 Captures that rely on these algorithms are weaker than modern alternatives.
 Seeing them in a capture is itself a finding worth reporting to the system
 operator.
+
+## Post-quantum key exchange
+
+Every TLS connection sipnab makes or accepts uses one rustls crypto provider,
+aws-lc-rs. Its key-exchange groups, in order, are:
+
+1. X25519MLKEM768 (the hybrid of X25519 and ML-KEM-768),
+2. X25519,
+3. secp256r1,
+4. secp384r1.
+
+That covers every listener (HEP over TLS, the REST API and its WebSocket
+routes, MCP over HTTP, the metrics endpoint, the fleet center) and every
+client (the HEP sender, the vCon forwarder, SCITT, vCon fetch, audio fetch,
+enrich and `x5u` fetch, fleet members and `sipnab fleet hosts`, and
+`sipnab g729 install`).
+
+- **As a client**, sipnab offers X25519MLKEM768 first and sends its key share,
+  plus an X25519 share, in the first ClientHello. A server with the hybrid
+  group agrees on it; a server without it agrees on X25519 with no extra round
+  trip.
+- **As a server**, sipnab takes the first group in the client's list that it
+  supports. A client that lists X25519MLKEM768 first gets it. A client that
+  ranks a classical group first, or has no hybrid group, gets that classical
+  group.
+- **TLS 1.2** has no hybrid group, so a TLS 1.2 connection uses a classical
+  group.
+
+The hybrid group protects the confidentiality of recorded traffic against a
+future quantum computer ("harvest now, decrypt later"). Tests in
+`src/tls_files.rs`, `src/tls_listener.rs`, `src/capture/hep.rs`,
+`tests/listener_tls_test.rs` and `tests/fleet_center_test.rs` assert the
+agreed group for each kind of endpoint and for the classical fallbacks.
+
+These parts stay classical:
+
+| Item | Why it stays classical |
+|---|---|
+| Server and client certificates (RSA, ECDSA, Ed25519) | No public CA issues ML-DSA certificates. A signature is checked during the handshake, so it cannot be recorded now and forged later. |
+| Decrypting captured TLS from a keylog (`--keylog`) | It decrypts traffic other systems produced. A TLS 1.3 keylog holds the traffic secrets, so it works whatever group the peers agreed, X25519MLKEM768 included. |
+| TLS 1.2 RSA key-exchange decryption (`--tls-key`) | It reads legacy captures, and never applies to ECDHE or hybrid sessions. |
+| eBPF plaintext capture | It reads plaintext before encryption, so the key exchange does not matter. |
+| SRTP (SDES keys from SDP, DTLS-SRTP keys from a keylog) | Symmetric decryption of other systems' media. Those keys are as safe as the SIP-TLS or DTLS hop that carried them, which sipnab does not control. |
+| vCon JOSE: JWS RS256, PS256 and ES256; JWE RSA-OAEP and ECDH-ES | The vCon draft names these algorithms. An encrypted vCon wraps its content key with RSA-OAEP or ECDH-ES, so it is exposed to "harvest now, decrypt later". A change waits for a KEM-based algorithm in the vCon and JOSE standards. |
 
 ## Secrets and credentials
 

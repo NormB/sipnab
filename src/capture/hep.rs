@@ -4179,6 +4179,25 @@ fn hep_tls_roots(
     hep_tls_roots_from(ca, extra, crate::tls_files::host_ca_bundle().as_deref())
 }
 
+/// The HEP sender's TLS client configuration (`--hep-send-transport tls`),
+/// trusting `roots`: the shared provider, so the sender offers and prefers
+/// X25519MLKEM768 as every other sipnab TLS client does.
+///
+/// # Errors
+///
+/// The provider supports no protocol version rustls considers safe.
+fn hep_tls_client_config(
+    roots: rustls::RootCertStore,
+) -> Result<std::sync::Arc<rustls::ClientConfig>> {
+    Ok(std::sync::Arc::new(
+        rustls::ClientConfig::builder_with_provider(crate::tls_files::provider())
+            .with_safe_default_protocol_versions()
+            .context("HEP TLS sender: no usable protocol versions")?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    ))
+}
+
 /// [`hep_tls_roots`] with the host's bundle passed in, so the rule can be
 /// driven with any bundle (or none) rather than the one this machine has.
 ///
@@ -4799,13 +4818,7 @@ impl HepSender {
                         "--hep-send '{dest_addr}' has no host:port to take a certificate name from"
                     )
                 })?;
-                let config = std::sync::Arc::new(
-                    rustls::ClientConfig::builder_with_provider(crate::tls_files::provider())
-                        .with_safe_default_protocol_versions()
-                        .context("HEP TLS sender: no usable protocol versions")?
-                        .with_root_certificates(hep_tls_roots(tls_ca, tls_extra_ca)?)
-                        .with_no_client_auth(),
-                );
+                let config = hep_tls_client_config(hep_tls_roots(tls_ca, tls_extra_ca)?)?;
                 let name = rustls::pki_types::ServerName::try_from(name.clone())
                     .with_context(|| {
                         format!("--hep-send host '{name}' is not a valid certificate name")
@@ -13560,6 +13573,150 @@ mod tests {
             assert!(
                 !tls_handshake_step(&mut server, &mut io, PEER),
                 "a round that moves nothing must end the handshake"
+            );
+            Ok(())
+        }
+
+        /// A peer server on `cert` and `key`, accepting `groups` only: a
+        /// collector the HEP sender talks to.
+        fn peer_collector(
+            cert: &std::path::Path,
+            key: &std::path::Path,
+            groups: &[&'static dyn rustls::crypto::SupportedKxGroup],
+        ) -> Result<std::sync::Arc<rustls::ServerConfig>, TestError> {
+            use crate::tls_files::post_quantum::{BOTH, peer_provider};
+            let chain = crate::tls_files::pem_certificates(cert)
+                .map_err(|e| format!("collector chain: {e:#}"))?;
+            let key = crate::tls_files::pem_private_key(key, "collector TLS")
+                .map_err(|e| format!("collector key: {e:#}"))?;
+            Ok(std::sync::Arc::new(
+                rustls::ServerConfig::builder_with_provider(peer_provider(groups))
+                    .with_protocol_versions(BOTH)
+                    .map_err(|e| format!("collector versions: {e}"))?
+                    .with_no_client_auth()
+                    .with_single_cert(chain, key)
+                    .map_err(|e| format!("collector certificate: {e}"))?,
+            ))
+        }
+
+        /// The HEP sender's configuration, trusting only `ca`.
+        fn sender_config(
+            ca: &std::path::Path,
+        ) -> Result<std::sync::Arc<rustls::ClientConfig>, TestError> {
+            let roots = hep_tls_roots_from(Some(ca), None, None)
+                .map_err(|e| format!("sender roots: {e:#}"))?;
+            Ok(hep_tls_client_config(roots).map_err(|e| format!("sender config: {e:#}"))?)
+        }
+
+        /// A sipnab HEP sender and a sipnab HEP listener agree on
+        /// X25519MLKEM768, on both ends.
+        #[test]
+        fn the_hep_sender_and_listener_agree_on_the_hybrid_group() -> Result<(), TestError> {
+            use crate::tls_files::post_quantum::{HYBRID, handshake};
+            let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
+            let (ca, cert, key) = test_chain(dir.path())?;
+            let server = hep_tls_server_config(Some(&cert), Some(&key))
+                .map_err(|e| format!("server config: {e:?}"))?;
+            let agreed = handshake(server, sender_config(&ca)?)?;
+            assert_eq!(
+                agreed.server,
+                Some(HYBRID),
+                "the listener's group: {agreed:?}"
+            );
+            assert_eq!(
+                agreed.client,
+                Some(HYBRID),
+                "the sender's group: {agreed:?}"
+            );
+            Ok(())
+        }
+
+        /// The HEP listener gives X25519MLKEM768 to a peer agent that prefers
+        /// it.
+        #[test]
+        fn the_hep_listener_agrees_on_the_hybrid_group_with_a_peer_agent() -> Result<(), TestError>
+        {
+            use crate::tls_files::post_quantum::{BOTH, HYBRID, handshake, peer_provider};
+            use rustls::crypto::aws_lc_rs::kx_group;
+            let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
+            let (ca, cert, key) = test_chain(dir.path())?;
+            let server = hep_tls_server_config(Some(&cert), Some(&key))
+                .map_err(|e| format!("server config: {e:?}"))?;
+            let roots = hep_tls_roots_from(Some(&ca), None, None)
+                .map_err(|e| format!("agent roots: {e:#}"))?;
+            let agent = std::sync::Arc::new(
+                rustls::ClientConfig::builder_with_provider(peer_provider(&[
+                    kx_group::X25519MLKEM768,
+                    kx_group::X25519,
+                ]))
+                .with_protocol_versions(BOTH)
+                .map_err(|e| format!("agent versions: {e}"))?
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+            );
+            let agreed = handshake(server, agent)?;
+            assert_eq!(
+                agreed.server,
+                Some(HYBRID),
+                "the listener's group: {agreed:?}"
+            );
+            Ok(())
+        }
+
+        /// The HEP sender meets a collector without the hybrid group (a
+        /// heplify-server built with an older Go, say) on X25519.
+        #[test]
+        fn the_hep_sender_meets_a_classical_collector_on_x25519() -> Result<(), TestError> {
+            use crate::tls_files::post_quantum::handshake;
+            use rustls::crypto::aws_lc_rs::kx_group;
+            let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
+            let (ca, cert, key) = test_chain(dir.path())?;
+            let collector = peer_collector(
+                &cert,
+                &key,
+                &[kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
+            )?;
+            let agreed = handshake(collector, sender_config(&ca)?)?;
+            assert_eq!(
+                agreed.client,
+                Some(rustls::NamedGroup::X25519),
+                "the sender's group: {agreed:?}"
+            );
+            Ok(())
+        }
+
+        /// The HEP sender gets X25519MLKEM768 from a collector that has it,
+        /// whatever the collector's own order.
+        #[test]
+        fn the_hep_sender_agrees_on_the_hybrid_group_with_a_peer_collector() -> Result<(), TestError>
+        {
+            use crate::tls_files::post_quantum::{HYBRID, handshake};
+            use rustls::crypto::aws_lc_rs::kx_group;
+            let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
+            let (ca, cert, key) = test_chain(dir.path())?;
+            let collector =
+                peer_collector(&cert, &key, &[kx_group::X25519, kx_group::X25519MLKEM768])?;
+            let agreed = handshake(collector, sender_config(&ca)?)?;
+            assert_eq!(
+                agreed.client,
+                Some(HYBRID),
+                "the sender's group: {agreed:?}"
+            );
+            Ok(())
+        }
+
+        /// A collector that answers the hybrid group with a share of the
+        /// wrong length is refused by the sender.
+        #[test]
+        fn the_hep_sender_refuses_a_short_hybrid_share() -> Result<(), TestError> {
+            use crate::tls_files::post_quantum::{SHORT_HYBRID, handshake};
+            let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
+            let (ca, cert, key) = test_chain(dir.path())?;
+            let collector = peer_collector(&cert, &key, &[&SHORT_HYBRID])?;
+            let refused = handshake(collector, sender_config(&ca)?);
+            assert!(
+                refused.as_ref().is_err_and(|e| e.starts_with("client:")),
+                "the sender must refuse a 32-byte X25519MLKEM768 share: {refused:?}"
             );
             Ok(())
         }

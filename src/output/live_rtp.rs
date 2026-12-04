@@ -510,7 +510,7 @@ impl Leg {
 /// asks, and no SSRC given twice while in use.
 struct Random {
     /// The system's generator.
-    rng: ring::rand::SystemRandom,
+    rng: aws_lc_rs::rand::SystemRandom,
     /// SSRCs given out and not yet returned.
     ssrcs: HashSet<u32>,
 }
@@ -519,14 +519,14 @@ impl Random {
     /// Four random bytes. A generator that fails falls back to the clock,
     /// which still differs from leg to leg.
     fn bytes(&self) -> [u8; 4] {
-        ring::rand::generate::<[u8; 4]>(&self.rng).map_or_else(
+        aws_lc_rs::rand::generate::<[u8; 4]>(&self.rng).map_or_else(
             |_| {
                 let nanos = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |d| d.subsec_nanos());
                 nanos.to_be_bytes()
             },
-            ring::rand::Random::expose,
+            aws_lc_rs::rand::Random::expose,
         )
     }
 
@@ -631,7 +631,7 @@ impl Forwarder {
             calls: Vec::new(),
             done: HashSet::new(),
             random: Random {
-                rng: ring::rand::SystemRandom::new(),
+                rng: aws_lc_rs::rand::SystemRandom::new(),
                 ssrcs: HashSet::new(),
             },
             last: Instant::now(),
@@ -1045,7 +1045,7 @@ mod tests {
     #[test]
     fn ssrcs_are_unique_while_in_use() {
         let mut r = Random {
-            rng: ring::rand::SystemRandom::new(),
+            rng: aws_lc_rs::rand::SystemRandom::new(),
             ssrcs: HashSet::new(),
         };
         let all: HashSet<u32> = (0..1000).map(|_| r.ssrc()).collect();
