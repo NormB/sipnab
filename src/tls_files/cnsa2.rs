@@ -222,7 +222,7 @@ pub(super) fn check_chain(chain: &[rustls::pki_types::CertificateDer<'_>]) -> an
     Ok(())
 }
 
-/// "an ECDSA P-256", "a RSA": the name with its article, for a message.
+/// "an ECDSA P-256", "an RSA": the name with its article, for a message.
 #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
 fn with_article(name: &str) -> String {
     let vowel_sound = name.starts_with(['E', 'R', 'M', 'a', 'e', 'i', 'o', 'u']);

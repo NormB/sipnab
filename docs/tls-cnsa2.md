@@ -67,8 +67,10 @@ What the profile does not do:
   non-CNSA-compliant clients or servers is not intended". `cnsa2` serves
   that case and has no mode that accepts other peers.
 - **The key exchange rests on ML-KEM alone.** The default `hybrid` profile
-  combines X25519 with ML-KEM-768, so its key stays safe while either
-  algorithm holds. `cnsa2` has no X25519 part. The Cryptography Incident
+  combines X25519 with ML-KEM-768 so that, by design, its shared secret
+  stays secure while either algorithm is unbroken
+  ([draft-ietf-tls-hybrid-design](https://datatracker.ietf.org/doc/draft-ietf-tls-hybrid-design/)).
+  `cnsa2` has no X25519 part. The Cryptography Incident
   Review Group's
   [statement of November 30, 2026](https://cirg.org/statements/1/) says "At
   present, the reported attack falls far short of compromising the current
@@ -81,9 +83,10 @@ What the profile does not do:
   [Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms),
   lists ECDSA P-256 and P-384 and RSA end-entity certificates. The same post
   says Let's Encrypt is "aiming to make MTCs generally available in early
-  February 2027". A Merkle Tree Certificate is a different certificate form;
-  `cnsa2` accepts only X.509 certificates whose key and signature are
-  ML-DSA-87. So `cnsa2` needs a private CA, made as below.
+  February 2027". A Merkle Tree Certificate is an X.509 certificate whose
+  signature is a Merkle tree proof (`id-alg-mtcProof`), not an ML-DSA-87
+  signature, and `cnsa2` accepts only certificates whose key and signature
+  are ML-DSA-87. So `cnsa2` needs a private CA, made as below.
   The `hybrid` default works with Let's Encrypt ECDSA and RSA certificates
   as before;
   [Reach sipnab from outside your network](mcp-estate.md#reach-sipnab-from-outside-your-network)
