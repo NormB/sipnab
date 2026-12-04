@@ -12,6 +12,8 @@ published test key. None of them protects anything.
 | `fake_ca_root.crt` | `certs/fake_ca_root.crt`, same commit. The issuer of `fake_div.crt` | `e9d37cf9fe7ef5e723089bb2814ec388348f244923b70099f77d100112f6bd23` |
 | `LICENSE-vcon-dev` | `LICENSE` of vcon-dev/vcon (MIT) | `bfcb60659598a8dbd104db0f284cd9462f2f4004d97c492f09693479b6f13a94` |
 | `other.key`, `other.crt` | Generated for these tests with `openssl req -x509 -newkey rsa:2048 -nodes -days 36500 -subj "/CN=other.invalid"`: a key the example was not encrypted to | `8181fa5e63512bed1835f650fd92bcf1e02507dbd8fbedb1662e45f8875997eb`, `70d574a83891502beb060d04a44811a242ddf013429f6d04a73331b6d536acf3` |
+| `small-exponent.key`, `small-exponent.crt` | Generated for these tests with `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -pkeyopt rsa_keygen_pubexp:3` and `openssl req -x509 -days 36500 -subj "/CN=small-exponent.invalid"`: a signing key whose public exponent is under 65537 | `ea834b31c9ef2645e5fb73ffade3f2271f95d269e645332471f6a6b4f4f1e35a`, `7c5a17c761ec08c4f85079eaf5081dc13f8d4cd871980edccb6e0d4ea0e2d042` |
+| `rsa-4608.key`, `rsa-4608.crt` | Generated for these tests with `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4608` and `openssl req -x509 -days 36500 -subj "/CN=rsa-4608.invalid"`: a signing key over 4096 bits | `0622d6b944cc91f012f13db9a70d0b2092fad1eddf9a18d118ac121990da935d`, `94715ff9c4cea3b0bc11060501444bebdacd58f5ce8e1b0287ef75ac2646e50d` |
 
 The example was produced by the working group's reference tool, py-vcon, with
 `vcon sign` and then `vcon encrypt` (the `Makefile` in the draft's `examples`

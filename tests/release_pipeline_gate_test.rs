@@ -1218,8 +1218,12 @@ fn the_gnu_noaudio_packages_carry_vcon_and_the_musl_builds_are_unchanged() -> Re
     Ok(())
 }
 
-/// The musl size ceiling is the 25 MiB (26,214,400 bytes) it was, and the
-/// step that enforces it still runs on the musl targets alone.
+/// The musl size ceiling is the 27 MiB (28,311,552 bytes) last decided, and
+/// the step that enforces it still runs on the musl targets alone.
+///
+/// The number is pinned here on purpose, not read from config: this test is
+/// the second signature on a ceiling move. 25 -> 27 was the maintainer's decision
+/// of 2026-12-03 for post-quantum TLS (#993); the record is in website/config.toml.
 #[test]
 fn the_musl_size_ceiling_is_unchanged_and_covers_musl_alone() -> Result<(), TestError> {
     let config = read("website/config.toml")?;
@@ -1229,8 +1233,8 @@ fn the_musl_size_ceiling_is_unchanged_and_covers_musl_alone() -> Result<(), Test
         .collect();
     assert_eq!(
         ceiling,
-        ["binary_size_ceiling_mb = \"25\""],
-        "website/config.toml states the ceiling once, as 25"
+        ["binary_size_ceiling_mb = \"27\""],
+        "website/config.toml states the ceiling once, as 27"
     );
     let workflow = read(".github/workflows/release.yml")?;
     assert!(

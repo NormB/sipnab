@@ -11,7 +11,7 @@
 //! # The construction
 //!
 //! Nothing here is a new cipher mode. Every operation is AES-256-GCM from
-//! `ring`, used the way vcon-server's envelope uses it:
+//! `aws-lc-rs`, used the way vcon-server's envelope uses it:
 //!
 //! - The master key is 32 random bytes in a private file. HKDF-SHA-256 gives
 //!   one wrapping key per [`Layer`], so a key of one layer opens nothing of
@@ -57,8 +57,8 @@
 
 use std::path::Path;
 
+use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use base64::Engine as _;
-use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use sha2::Digest as _;
 use zeroize::Zeroizing;
 
@@ -144,12 +144,12 @@ pub type Draw<'a> = &'a dyn Fn(usize) -> Result<Zeroizing<Vec<u8>>, String>;
 ///
 /// The source failed. There is no weaker fallback.
 pub fn system_draw(len: usize) -> Result<Zeroizing<Vec<u8>>, String> {
-    let rng = ring::rand::SystemRandom::new();
+    let rng = aws_lc_rs::rand::SystemRandom::new();
     // Sized before it is filled, so the bytes are never moved and left
     // behind by a growing buffer.
     let mut out = Zeroizing::new(Vec::with_capacity(len));
     while out.len() < len {
-        let block = ring::rand::generate::<[u8; KEY_BYTES]>(&rng)
+        let block = aws_lc_rs::rand::generate::<[u8; KEY_BYTES]>(&rng)
             .map(|block| Zeroizing::new(block.expose()))
             .map_err(|_| "the system random source failed".to_string())?;
         let take = (len - out.len()).min(block.len());
@@ -289,7 +289,7 @@ fn key_id(bytes: &[u8; KEY_BYTES]) -> KeyId {
 /// The output length HKDF is asked for: one key.
 struct OneKey;
 
-impl ring::hkdf::KeyType for OneKey {
+impl aws_lc_rs::hkdf::KeyType for OneKey {
     fn len(&self) -> usize {
         KEY_BYTES
     }
@@ -370,7 +370,7 @@ impl MasterKey {
     /// The key that wraps data keys of `layer`.
     fn wrapping_key(&self, layer: Layer) -> Result<Zeroizing<[u8; KEY_BYTES]>, String> {
         let mut out = Zeroizing::new([0u8; KEY_BYTES]);
-        ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, &[])
+        aws_lc_rs::hkdf::Salt::new(aws_lc_rs::hkdf::HKDF_SHA256, &[])
             .extract(&*self.bytes)
             .expand(&[layer.info()], OneKey)
             .and_then(|okm| okm.fill(&mut *out))
@@ -2924,6 +2924,45 @@ mod tests {
         let (a, b) = (system_draw(32)?, system_draw(32)?);
         assert_eq!((a.len(), b.len()), (32, 32), "each draw has its length");
         assert_ne!(a, b, "two draws of 32 bytes are not equal");
+        Ok(())
+    }
+
+    /// The bytes of [`sealed`]`(&key(1), &[b"one", b"two"], &[b"three"])`
+    /// as release 0.5.282 wrote them, with ring as its cipher library.
+    const SEALED_BY_0_5_282: &str = concat!(
+        "534e465302017c69a4e6fd33400f0102030405060708090a0b0c0d0e0f10013132333435363738",
+        "393a3b3c0abce7af6c3bab86ef7ddaa14fda90fd5c1e04c782fb740620bda53d643fb419d0ad2f",
+        "77ef39545ea02ad63fc2a403c300000000000000005d3f11463a2ed56ccf9191ecdaf6c3260000",
+        "000000000000368beeed332fa35f08c51f23c059971f00000014a015b409ea2c5a37fbe3ce3e2a",
+        "c85e8b9e1241ae000000141665ca3d0a69327a0a4eb9bee87b4900608b90fe0000001967bae433",
+        "79fdb2c623a13295246b49b5a56ec5f4ddda9bd7d00000001620303d98b7456be478680518b997",
+        "af547e8af044fa45"
+    );
+
+    /// A file keeps its bytes across a change of the crypto library: the
+    /// same key, records and source seal to the bytes 0.5.282 wrote, and
+    /// those bytes open to the same records. A store written before the
+    /// change must open after it.
+    #[test]
+    fn a_file_sealed_by_0_5_282_is_sealed_the_same_and_still_opens() -> TestResult {
+        let now = sealed(&key(1), &[b"one", b"two"], &[b"three"])?;
+        let hex: String = now.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex, SEALED_BY_0_5_282,
+            "the same key, records and source seal to the same bytes"
+        );
+        let then = (0..SEALED_BY_0_5_282.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&SEALED_BY_0_5_282[i..i + 2], 16))
+            .collect::<Result<Vec<u8>, _>>()?;
+        let log = open_log(&then, &only(key(1)), Kind::Registry).map_err(|e| e.to_string())?;
+        assert_eq!(
+            log.records,
+            vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()],
+            "the pinned file opens to its records"
+        );
+        assert_eq!(log.key_id, key(1).id(), "under the key it names");
+        assert!(!log.torn_tail, "and ends where it was written to");
         Ok(())
     }
 }

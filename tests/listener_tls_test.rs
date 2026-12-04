@@ -204,6 +204,63 @@ mod mcp {
         Ok(())
     }
 
+    /// MCP over HTTPS agrees on X25519MLKEM768, over TLS 1.3, with a client
+    /// that prefers it.
+    #[test]
+    fn mcp_tls_agrees_on_the_hybrid_group() -> Result<(), TestError> {
+        let pki = test_pki("mcp-pq")?;
+        let (child, addr) = spawn_tls(&pki, &[])?;
+        let health = https_exchange(
+            &addr,
+            "GET /health HTTP/1.1",
+            &[],
+            &[],
+            &pki.ca,
+            test_timeout(10),
+        )?;
+        assert_eq!(health.status, 200, "/health over HTTPS: {}", health.body);
+        assert_eq!(
+            health.kx_group,
+            Some(rustls::NamedGroup::X25519MLKEM768),
+            "the agreed key-exchange group"
+        );
+        assert_eq!(
+            health.version,
+            Some(rustls::ProtocolVersion::TLSv1_3),
+            "the agreed version"
+        );
+        drop(child);
+        Ok(())
+    }
+
+    /// MCP over HTTPS serves a client without the hybrid group on X25519.
+    #[test]
+    fn mcp_tls_serves_a_classical_client_on_x25519() -> Result<(), TestError> {
+        let pki = test_pki("mcp-classical")?;
+        let (child, addr) = spawn_tls(&pki, &[])?;
+        let health = super::tls_pki::https_exchange_on(
+            &addr,
+            super::tls_pki::Exchange {
+                request_line: "GET /health HTTP/1.1",
+                headers: &[],
+                body: &[],
+                ca: &pki.ca,
+                client: None,
+                tls12_only: false,
+                classical: true,
+                timeout: test_timeout(10),
+            },
+        )?;
+        assert_eq!(health.status, 200, "/health over HTTPS: {}", health.body);
+        assert_eq!(
+            health.kx_group,
+            Some(rustls::NamedGroup::X25519),
+            "the agreed key-exchange group"
+        );
+        drop(child);
+        Ok(())
+    }
+
     /// The bearer guard still applies over HTTPS: no token is 401, the right
     /// one is 200.
     #[test]
@@ -470,6 +527,64 @@ mod metrics {
         Ok(())
     }
 
+    /// The metrics endpoint over HTTPS agrees on X25519MLKEM768 with a
+    /// client that prefers it.
+    #[test]
+    fn metrics_tls_agrees_on_the_hybrid_group() -> Result<(), TestError> {
+        let pki = test_pki("metrics-pq")?;
+        let run = spawn_tls(&pki, &[])?;
+        let got = super::tls_pki::https_exchange(
+            &run.addr,
+            "GET /metrics HTTP/1.1",
+            &[],
+            &[],
+            &pki.ca,
+            test_timeout(10),
+        )?;
+        assert_eq!(got.status, 200, "/metrics over HTTPS: {}", got.body);
+        assert_eq!(
+            got.kx_group,
+            Some(rustls::NamedGroup::X25519MLKEM768),
+            "the agreed key-exchange group"
+        );
+        stop(run);
+        Ok(())
+    }
+
+    /// A TLS 1.2 client gets a classical group from the metrics endpoint:
+    /// the hybrid group is TLS 1.3 only.
+    #[test]
+    fn metrics_tls_serves_a_tls12_client_on_a_classical_group() -> Result<(), TestError> {
+        let pki = test_pki("metrics-tls12")?;
+        let run = spawn_tls(&pki, &[])?;
+        let got = super::tls_pki::https_exchange_on(
+            &run.addr,
+            super::tls_pki::Exchange {
+                request_line: "GET /metrics HTTP/1.1",
+                headers: &[],
+                body: &[],
+                ca: &pki.ca,
+                client: None,
+                tls12_only: true,
+                classical: false,
+                timeout: test_timeout(10),
+            },
+        )?;
+        assert_eq!(got.status, 200, "/metrics over HTTPS: {}", got.body);
+        assert_eq!(
+            got.version,
+            Some(rustls::ProtocolVersion::TLSv1_2),
+            "the agreed version"
+        );
+        assert_eq!(
+            got.kx_group,
+            Some(rustls::NamedGroup::X25519),
+            "the agreed key-exchange group"
+        );
+        stop(run);
+        Ok(())
+    }
+
     /// Basic auth still applies over HTTPS: no credential is 401, the right
     /// one is 200.
     #[test]
@@ -685,6 +800,30 @@ mod config_keys {
         let srv = server::ApiServer::spawn_unsettled(&["--config", &cfg])?;
         let (status, body) = https_get(&srv.addr, "/health", &pki.ca, test_timeout(10))?;
         assert_eq!(status, 200, "{body}");
+        Ok(())
+    }
+
+    /// The REST API over HTTPS agrees on X25519MLKEM768 with a client that
+    /// prefers it.
+    #[test]
+    fn the_api_agrees_on_the_hybrid_group() -> Result<(), TestError> {
+        let pki = test_pki("cfg-api-pq")?;
+        let cfg = config_file(&pki, &pair("api", &pki.cert, &pki.key))?;
+        let srv = server::ApiServer::spawn_unsettled(&["--config", &cfg])?;
+        let got = https_exchange(
+            &srv.addr,
+            "GET /health HTTP/1.1",
+            &[],
+            &[],
+            &pki.ca,
+            test_timeout(10),
+        )?;
+        assert_eq!(got.status, 200, "/health over HTTPS: {}", got.body);
+        assert_eq!(
+            got.kx_group,
+            Some(rustls::NamedGroup::X25519MLKEM768),
+            "the agreed key-exchange group"
+        );
         Ok(())
     }
 

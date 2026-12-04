@@ -383,7 +383,22 @@ macos_floor_intel = "10.12"
 # 24,836,680 with both (-348,160 more, -929,792 in all). The next release's
 # x86_64-musl measurement carries it.
 #
-binary_size_ceiling_mb = "25"
+# 25 -> 27 after 0.5.282, for post-quantum TLS (#993). rustls offers the
+# X25519MLKEM768 key exchange through the aws-lc-rs provider, which links
+# aws-lc's ML-KEM and ML-DSA code, its P-224/P-384/P-521 and Curve25519
+# precomputed tables, and s2n-bignum assembly. A symbol diff of stripped
+# aarch64-musl builds puts aws-lc at +1,227,154 bytes over main.
+# Moving sipnab's own crypto calls from ring to aws-lc-rs, so one crypto
+# library ships, saved 90,080 bytes (27,716,672 -> 27,626,592, measured by
+# binary-size.yml on the x86_64-musl build). Building aws-lc-sys at
+# opt-level "s" saved 751,433 bytes more on aarch64, but it builds the
+# crypto that TLS and SRTP run on the packet path for size rather than speed
+# (tests/config_wiring_test.rs HOT_CRATES), so it is not applied. The pending line
+# below is that 27,626,592-byte measurement less 0.5.281's 25,439,296, and
+# 27 MB is 28,311,552 bytes, leaving 684,960 over it.
+#   pending  +2,187,296 bytes  against 0.5.281: PR #993 head eb72133b1, binary-size.yml, x86_64-musl
+#
+binary_size_ceiling_mb = "27"
 github_url = "https://github.com/NormB/sipnab"
 # `owner/repo`, for the places a bare slug is what the command wants rather than
 # a URL: `gh attestation verify --repo`, the releases API path. These were

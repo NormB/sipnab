@@ -963,7 +963,7 @@ eCapture's `-m text` emits plaintext. That is a different artifact: bytes that n
     - If the flags appear, the build has `tls`.
 - The keylog format is the standard NSS `SSLKEYLOGFILE` (one line per session).
   - It is the same format Firefox/Chrome/curl produce.
-- TLS 1.3 + ECDH ephemeral handshakes are fully supported via the `ring` backend.
+- TLS 1.3 + ECDH ephemeral handshakes are fully supported via the `aws-lc-rs` backend.
 - eCapture is a separate program under Apache-2.0.
   - sipnab neither bundles nor links it.
   - It needs `CAP_BPF`/`CAP_PERFMON` or root.

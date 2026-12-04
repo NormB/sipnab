@@ -637,12 +637,10 @@ fn an_https_service_is_trusted_by_its_own_ca() -> Result<(), TestError> {
     let chain = rustls::pki_types::CertificateDer::pem_file_iter(&pki.cert)?
         .collect::<Result<Vec<_>, _>>()?;
     let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&pki.key)?;
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(chain, key)?;
+    let server = rustls::ServerConfig::builder_with_provider(crate::tls_pki::provider())
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)?;
     let scrapi = Fake::start_with(
         |_| answer(201, "Location: https://ts.example/entries/e-1\r\n", RECEIPT),
         Some(Arc::new(server)),
@@ -786,12 +784,10 @@ fn the_binary_trusts_the_scitt_ca_and_sends_its_credential() -> Result<(), TestE
     let chain = rustls::pki_types::CertificateDer::pem_file_iter(&pki.cert)?
         .collect::<Result<Vec<_>, _>>()?;
     let key = rustls::pki_types::PrivateKeyDer::from_pem_file(&pki.key)?;
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()?
-    .with_no_client_auth()
-    .with_single_cert(chain, key)?;
+    let server = rustls::ServerConfig::builder_with_provider(crate::tls_pki::provider())
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_single_cert(chain, key)?;
     let scrapi = Fake::start_with(
         |_| answer(201, "Location: https://ts.example/entries/e-1\r\n", RECEIPT),
         Some(Arc::new(server)),

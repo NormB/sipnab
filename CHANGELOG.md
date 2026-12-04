@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** post-quantum TLS, #993, lands first, with the size ceiling raised to 27 MB; the release follows at once.
+
 ### Changed
 
 - **The MCP `generate_wireshark_filter` command leaves a plain file name unquoted.**
@@ -29,6 +31,18 @@ entry that carries them.
   - Was: The deployment guide and the README gave tool counts from earlier releases.
   - Effect: Every page that states a tool count matches the server; some pages no longer give a number.
   - Docs: [Load only the tools an agent needs](docs/mcp-deploy.md#load-only-the-tools-an-agent-needs)
+- **A vCon RSA signing key of 4097 to 8192 bits now signs.**
+  - Was: A signing key over 4096 bits was refused with an error that named 8192 as the limit.
+  - Limit: A key whose public exponent is under 65537 is still refused.
+  - Docs: [Encrypt what a rule writes](docs/vcon.md#encrypt-what-a-rule-writes)
+
+### Security
+
+- **TLS connections offer and prefer the post-quantum X25519MLKEM768 key exchange.**
+  - Effect: every sipnab listener and client agrees on the hybrid group with a peer that has it.
+  - Limit: TLS 1.2, and a peer without X25519MLKEM768, still use a classical group such as X25519.
+  - Effect: The binary grew about 1.3 MB for the post-quantum TLS code; the published size limit is now 27 MB.
+  - Docs: [Post-quantum key exchange](SECURITY.md#post-quantum-key-exchange).
 
 ## [0.5.282] - 2026-12-03
 

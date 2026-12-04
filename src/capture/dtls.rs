@@ -367,14 +367,14 @@ impl DtlsSrtpExtractor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto::RingCryptoBackend;
+    use crate::crypto::AwsLcCryptoBackend;
 
     /// Any error a test can return; `?` converts into it.
     type TestError = Box<dyn std::error::Error>;
 
-    /// A boxed `ring`-backed crypto backend for the exporter under test.
+    /// A boxed `aws-lc-rs`-backed crypto backend for the exporter under test.
     fn backend() -> Box<dyn CryptoBackend> {
-        Box::new(RingCryptoBackend)
+        Box::new(AwsLcCryptoBackend)
     }
 
     /// Wrap a handshake message body in a DTLS handshake record.
