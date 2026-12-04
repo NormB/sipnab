@@ -453,7 +453,9 @@ Plain-text description:
   - Dialogs carry phone numbers, IP addresses and authentication headers.
   - Whatever a tool returns goes to the agent's model provider.
 - **The HTTP service is plaintext unless given a certificate.**
-  - Keep it on a trusted network.
+  - Give sipnab one with `--mcp-tls-cert` and `--mcp-tls-key`
+    ([MCP TLS](/docs/mcp-deploy/#mcp-tls)).
+  - Or keep it on a trusted network.
   - Or use the SSH shapes or a TLS reverse proxy.
 - **Federation cannot prove what the signaling does not carry.**
   - Consider a B2BUA that emits no `Session-ID` or `X-Call-ID` and rewrites the

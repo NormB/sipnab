@@ -228,9 +228,18 @@ Terms used on this page:
 - **Remove TLS secrets from a pcapng.** `--strip-secrets <output>` writes a copy of the input with every Decryption Secrets Block removed. [Look up a command-line flag](/docs/cli/#pcapng-metadata)
 - **Reduced privileges.**
   - Run as root, sipnab opens the capture device. It then drops to `nobody` or the `--user` you name.
-  - `--chroot` and `--sandbox best-effort|required` (Linux Landlock file-access limits) restrict it further.
+  - Started as root, the commands that listen, connect or parse a file you name, such as `sipnab fleet serve`, `--vcon-forward` and `--strip-secrets`, open their files as root and then drop the same way, before they serve, connect or parse. [Capture with the least privilege](/docs/least-privilege/)
+  - `--chroot` and `--sandbox best-effort|required` (Linux Landlock file-access limits) restrict it further, and so does `--seccomp enforce` with a system-call allowlist you derive on the host.
   - `--setup-caps` grants the binary the capture capabilities. Then it runs without `sudo`.
   - [Look up a command-line flag](/docs/cli/#privilege)
+- **TLS that prefers post-quantum key exchange.**
+  - Every TLS listener and client in sipnab uses one TLS library, rustls with the aws-lc-rs provider.
+  - Its clients offer the hybrid post-quantum group X25519MLKEM768 first, and its listeners agree on it with a client that lists it first.
+  - A peer without it gets a classical group.
+  - [Post-quantum key exchange](https://github.com/NormB/sipnab/blob/main/SECURITY.md#post-quantum-key-exchange)
+- **Private keys checked at startup.**
+  - sipnab refuses to start with a TLS listener's private key that every user can read, and names the file.
+  - [Make a certificate](/docs/auth/#make-a-certificate)
 
 ## Outputs and exports
 
@@ -339,8 +348,11 @@ Terms used on this page:
 - **One server per capture host, many hosts per agent.** `--node-name` labels every MCP and REST answer with the machine that saw it. [Use MCP across many servers](/docs/mcp-estate/)
 - **Token authentication.**
   - `--mint-token` issues signed bearer tokens for the REST API and MCP.
-  - Each token has a scope (`full`, `metrics`, `read`, `actions`) and an expiry.
+  - Each token has an expiry and a scope: `full`, `metrics`, `read`, `actions`, `admin`, `audio`, `inventory` or `fleet-report`.
   - [Authenticate API and MCP clients](/docs/auth/)
+- **Client certificates.**
+  - The REST API, MCP over HTTP and the fleet center can refuse any client without a certificate from your own CA, and still check its token.
+  - [Require client certificates](/docs/mtls/)
 - **Analyze a capture in the browser.**
   - The analyze page parses a pcap in the browser with WebAssembly.
   - The page uploads nothing and needs nothing installed.

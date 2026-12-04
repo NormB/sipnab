@@ -2369,10 +2369,14 @@ post-quantum group X25519MLKEM768 first, as every sipnab TLS client does
 
 - **To [vcon-server](https://github.com/NormB/vcon-server):** its listener has the same groups in the same
   order (vcon-server's SECURITY.md, "Post-quantum key exchange"). So the
-  link agrees on X25519MLKEM768 every time over TLS 1.3. A classical group
-  there means one side is an older build.
+  link agrees on X25519MLKEM768 over TLS 1.3. A classical group there means
+  one end lacks the hybrid group: sipnab 0.5.282 and earlier, for example,
+  used rustls's ring provider, which has none.
 - **To a store without the hybrid group** (an OpenSSL before 3.5, for
-  example): the link agrees on X25519, with no extra round trip.
+  example): the link agrees on a classical group the store chooses. With
+  X25519 there is no extra round trip, because the first ClientHello carries
+  an X25519 key share too; with secp256r1 or secp384r1 the store asks for
+  one more (a HelloRetryRequest).
 - **To check it:** read the vcon-server log (releases after 0.4.20). It logs, once per group since
   it started, `the first TLS connection since the start to agree on this
   key-exchange group` with `group=X25519MLKEM768` or the classical group.

@@ -294,6 +294,11 @@ curl --cacert /etc/sipnab/ca.pem -u "$(cat /etc/sipnab/metrics.auth)" https://ca
 - The port speaks HTTPS only. A plain-HTTP request to it fails the TLS
   handshake and is not served.
 - TLS 1.2 and TLS 1.3 only.
+- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
+  sipnab agrees on it with a scraper that lists it first. A scraper that
+  ranks a classical group first, or has no hybrid group, gets that classical
+  group. See
+  [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
 - No client certificates.
   - Scrapers authenticate with `--metrics-auth` or `--metrics-auth-file`, as
     over plain HTTP.
@@ -308,7 +313,7 @@ each of these cases:
 - you give only one of the pair;
 - it cannot read either file;
 - the certificate file holds no certificate, or the key file no private key;
-- any other user on the host can read the key file. `chmod 600` it.
+- every user on the host can read the key file (world-readable). `chmod 600` it.
   Group-readable stays allowed.
 - the key does not belong to the certificate.
 

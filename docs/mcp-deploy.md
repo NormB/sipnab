@@ -2031,6 +2031,10 @@ agent trust the CA that issued the certificate.
   handshake and is not served.
 - TLS 1.2 and TLS 1.3 only. The server offers `http/1.1` by ALPN and does
   not offer HTTP/2.
+- The key exchange prefers the hybrid post-quantum group X25519MLKEM768.
+  sipnab agrees on it with a client that lists it first. A client that ranks
+  a classical group first, or has no hybrid group, gets that classical group.
+  See [Post-quantum key exchange](../SECURITY.md#post-quantum-key-exchange).
 - No client certificates unless you ask for them.
   - Clients authenticate with the bearer token, as over plain HTTP.
   - `--mcp-tls-client-ca` makes the handshake also require a certificate from
@@ -2050,7 +2054,7 @@ when:
 - you give only one of the pair,
 - it cannot read either file,
 - the certificate file holds no certificate, or the key file no private key,
-- any other user on the host can read the key file (`chmod 600` it;
+- every user on the host can read the key file (`chmod 600` it;
   group-readable stays allowed),
 - the key does not belong to the certificate.
 
