@@ -569,16 +569,23 @@ fn the_feature_matrix_lints_every_leg_with_its_tests() -> Result<(), TestError> 
          so a lint that fires only on a partial feature set reaches main \
          unread:\n{lint}"
     );
-    // Only wasm is checked rather than linted, for wasm32: it is lib-only.
+    // No combination is only checked: `cargo check` checks types and never
+    // lints. wasm was, until 2026-12-03, and src/wasm.rs carried four clippy
+    // errors under it. wasm is linted for wasm32, lib-only, with warnings
+    // denied.
     assert_eq!(
         lint.matches(r#""cargo", "check""#).count(),
-        1,
-        "lint_command() compiles more than the wasm combination with `cargo \
-         check`, which checks types and never lints:\n{lint}"
+        0,
+        "lint_command() compiles a combination with `cargo check`, which \
+         checks types and never lints:\n{lint}"
     );
+    let wasm = r#"return ["cargo", "clippy", "--target", "wasm32-unknown-unknown",
+                "--no-default-features", "--features", features, "--lib",
+                "--", "-D", "warnings"]"#;
     assert!(
-        lint.contains(r#"if features == "wasm":"#),
-        "lint_command()'s `cargo check` is no longer limited to wasm:\n{lint}"
+        lint.contains(r#"if features == "wasm":"#) && lint.contains(wasm),
+        "lint_command() no longer lints the wasm combination for wasm32 with \
+         warnings denied:\n{lint}"
     );
     Ok(())
 }

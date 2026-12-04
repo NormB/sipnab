@@ -279,11 +279,14 @@ def partition(
 
 def lint_command(features: str) -> list[str]:
     if features == "wasm":
-        # wasm is lib-only, and only the wasm32 target makes the check mean
+        # wasm is lib-only, and only the wasm32 target makes the lint mean
         # anything: on the host the wasm32-only dependencies and rustflags
-        # never apply.
-        return ["cargo", "check", "--target", "wasm32-unknown-unknown",
-                "--no-default-features", "--features", features, "--lib"]
+        # never apply. Clippy, not `cargo check`, for the reason below: under
+        # `cargo check` src/wasm.rs carried four clippy errors until
+        # 2026-12-03, because nothing linted the wasm32 target.
+        return ["cargo", "clippy", "--target", "wasm32-unknown-unknown",
+                "--no-default-features", "--features", features, "--lib",
+                "--", "-D", "warnings"]
     # `--tests` is not optional. Without it no test file is built, and a
     # break that lives in a test compiles nowhere -- the gate stays green
     # while CI, which passes it, goes red. Clippy, not `cargo check`: a lint

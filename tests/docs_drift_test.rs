@@ -7187,16 +7187,25 @@ fn the_wasm_check_targets_wasm_in_ci_and_the_hook_runs_none() -> Result<(), Test
         let text = text.as_str();
         // Anti-vacuity: a file that no longer runs a wasm check at all would
         // otherwise satisfy every assertion below by having nothing to check.
+        // The check is clippy with warnings denied since 2026-12-03: under
+        // `cargo check`, src/wasm.rs carried four clippy errors.
         let runs: Vec<&str> = text
             .lines()
-            .filter(|l| l.contains("cargo check") && l.contains("--features wasm"))
+            .filter(|l| l.contains("cargo clippy") && l.contains("--features wasm"))
             .collect();
         assert!(
             !runs.is_empty(),
-            "{label} no longer runs a wasm `cargo check` at all — either it was \
+            "{label} no longer runs a wasm `cargo clippy` at all — either it was \
              removed (delete this gate too) or the line changed shape and this \
              gate is now checking nothing"
         );
+        for run in &runs {
+            assert!(
+                run.contains("-D warnings"),
+                "{label} lints wasm without denying warnings, so a lint there \
+                 never fails CI:\n  {run}"
+            );
+        }
         // `--target` and not the literal triple: the hook passes it through a
         // shell variable, so pinning the spelling would fail on a file that is
         // entirely correct. What must hold is that EVERY wasm check names a

@@ -215,3 +215,38 @@ fn the_message_cap_is_below_the_vendored_renderers_ceiling() -> Result<(), TestE
     );
     Ok(())
 }
+
+/// The browser analyzer's `export_mermaid` is one call to
+/// `crate::mermaid::dialog_diagram`, and nothing else.
+///
+/// `wasm.rs` compiles only for wasm32 and builds on `wasm_bindgen` types, and
+/// CI builds it for wasm32 (the Pages job's `wasm-pack build`) without running
+/// it: there is no wasm test runner in this suite. So the behavior lives in
+/// `dialog_diagram`, which compiles natively and is driven by
+/// `src/mermaid.rs`'s `dialog_diagram_tests`, and this gate holds the wasm
+/// method to that one delegation. A method body that returned an empty
+/// string, or drew without the PDD, passed every native test before this gate.
+#[test]
+fn the_wasm_export_is_one_call_to_the_tested_builder() -> Result<(), TestError> {
+    let src = read("src/wasm.rs")?;
+    let signature = "pub fn export_mermaid(&self, call_id: &str) -> String {";
+    let start = src
+        .find(signature)
+        .ok_or("src/wasm.rs has no `export_mermaid` with the expected signature")?
+        + signature.len();
+    let end = src[start..]
+        .find("\n    }")
+        .ok_or("the `export_mermaid` body has no closing brace")?
+        + start;
+    let body: Vec<&str> = src[start..end]
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert_eq!(
+        body,
+        ["crate::mermaid::dialog_diagram(&self.dialog_store, call_id)"],
+        "the wasm export is the one delegation the native tests cover"
+    );
+    Ok(())
+}

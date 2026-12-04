@@ -17,12 +17,13 @@ entry that carries them.
 - **The MCP `generate_wireshark_filter` command leaves a plain file name unquoted.**
   - Effect: A plain name such as `capture.pcap` follows `tshark -r` bare, where it was `'capture.pcap'`. A name with spaces or shell characters is still quoted.
 
-### Removed
+### Deprecated
 
-- **`--mcp-sampling-budget` is gone; it has done nothing since 0.5.233.**
-  - Effect: A command line that still carries the flag is refused as an unknown argument.
-  - Do: Delete `--mcp-sampling-budget` from service files and scripts.
-  - Effect: The library's `sipnab::mcp::sampling` module, which nothing called, is removed.
+- **`--mcp-sampling-budget` and `sipnab::mcp::sampling` are deprecated; 0.6.0 removes both.**
+  - Effect: The flag is still accepted and has done nothing since 0.5.233; the startup warning and the help now name 0.6.0.
+  - Do: Remove `--mcp-sampling-budget` from service files and scripts before upgrading to 0.6.0.
+  - Effect: The library's `sipnab::mcp::sampling` module, which nothing in sipnab calls, carries `#[deprecated]`.
+  - Do: Remove any use of `sipnab::mcp::sampling` from library code before upgrading to 0.6.0.
 
 ### Fixed
 

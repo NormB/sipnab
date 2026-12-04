@@ -47,6 +47,10 @@ impl SipnabSession {
     /// wasm target. It also installs the panic hook as a side effect, which
     /// does not belong behind the `Default::default()` contract.
     #[wasm_bindgen(constructor)]
+    #[expect(
+        clippy::new_without_default,
+        reason = "the JS constructor; a Default would be unreachable and would install the panic hook"
+    )]
     pub fn new() -> Self {
         console_error_panic_hook::set_once();
         Self {
@@ -112,28 +116,28 @@ impl SipnabSession {
             // cannot read must not be shown an empty result that looks like a
             // clean one.
             let parsed = crate::capture::decode_captured_frame(&capture_pkt).ok();
-            if let Some(parsed) = parsed {
-                if !parsed.payload.is_empty() {
-                    if sip::is_sip_message(&parsed.payload) {
-                        if let Ok(sip_msg) = parse_sip(
-                            &parsed.payload,
-                            parsed.timestamp,
-                            parsed.src_addr,
-                            parsed.dst_addr,
-                            parsed.src_port,
-                            parsed.dst_port,
-                            parsed.transport,
-                        ) {
-                            self.dialog_store.process_message(sip_msg);
-                            self.sip_count += 1;
-                        }
-                    } else if crate::rtp::is_rtp_packet(&parsed.payload) {
-                        if let Ok(rtp_hdr) = crate::rtp::parser::parse_rtp_header(&parsed.payload) {
-                            self.stream_store
-                                .process_rtp(&parsed, &rtp_hdr, parsed.timestamp);
-                            self.rtp_count += 1;
-                        }
+            if let Some(parsed) = parsed
+                && !parsed.payload.is_empty()
+            {
+                if sip::is_sip_message(&parsed.payload) {
+                    if let Ok(sip_msg) = parse_sip(
+                        &parsed.payload,
+                        parsed.timestamp,
+                        parsed.src_addr,
+                        parsed.dst_addr,
+                        parsed.src_port,
+                        parsed.dst_port,
+                        parsed.transport,
+                    ) {
+                        self.dialog_store.process_message(sip_msg);
+                        self.sip_count += 1;
                     }
+                } else if crate::rtp::is_rtp_packet(&parsed.payload)
+                    && let Ok(rtp_hdr) = crate::rtp::parser::parse_rtp_header(&parsed.payload)
+                {
+                    self.stream_store
+                        .process_rtp(&parsed, &rtp_hdr, parsed.timestamp);
+                    self.rtp_count += 1;
                 }
             }
         }
@@ -213,10 +217,10 @@ impl SipnabSession {
 
     /// Get raw SIP message text for a specific message.
     pub fn get_raw_message(&self, call_id: &str, index: usize) -> String {
-        if let Some(dialog) = self.dialog_store.get(call_id) {
-            if let Some(msg) = dialog.messages.get(index) {
-                return String::from_utf8_lossy(&msg.raw).to_string();
-            }
+        if let Some(dialog) = self.dialog_store.get(call_id)
+            && let Some(msg) = dialog.messages.get(index)
+        {
+            return String::from_utf8_lossy(&msg.raw).to_string();
         }
         String::new()
     }
@@ -274,11 +278,12 @@ impl SipnabSession {
     /// participants declared, from the FIRST message, so a call captured at a
     /// proxy — four endpoints under one Call-ID — had every further lifeline
     /// auto-created by Mermaid with the mangled id as its visible label.
+    ///
+    /// The lookup and the drawing are `crate::mermaid::dialog_diagram`, which
+    /// the native suite drives; this method stays one call to it, and
+    /// `tests/mermaid_one_escaper_test.rs` holds it there.
     pub fn export_mermaid(&self, call_id: &str) -> String {
-        let Some(dialog) = self.dialog_store.get(call_id) else {
-            return String::new();
-        };
-        crate::mermaid::messages_diagram(&dialog.messages, dialog.timing.pdd_ms())
+        crate::mermaid::dialog_diagram(&self.dialog_store, call_id)
     }
 
     /// Number of SIP dialogs in the loaded capture.

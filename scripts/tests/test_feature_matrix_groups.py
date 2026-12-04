@@ -125,13 +125,20 @@ def test_the_commands_lint_each_combination_and_run_its_tests():
     cmds = fm.group_commands(combos)
     assert ["cargo", "clippy", "--no-default-features", "--features", "native", "--tests", "--", "-D", "warnings"] in cmds
     assert ["cargo", "test", "--no-default-features", "--features", "native", "--test", "feature_gate_test"] in cmds
-    assert ["cargo", "check", "--target", "wasm32-unknown-unknown", "--no-default-features", "--features", "wasm", "--lib"] in cmds
+    # wasm is linted, not only checked: src/wasm.rs carried four clippy
+    # errors under `cargo check` until 2026-12-03, because no gate linted
+    # the wasm32 target.
+    assert [
+        "cargo", "clippy", "--target", "wasm32-unknown-unknown", "--no-default-features",
+        "--features", "wasm", "--lib", "--", "-D", "warnings",
+    ] in cmds
+    assert not any(c[:2] == ["cargo", "check"] and "wasm" in c for c in cmds)
     suite = [c for c in cmds if "parallel-tests.py" in " ".join(c)]
     assert suite == [
         ["python3", "scripts/parallel-tests.py", "--", "--no-default-features", "--features", "native,hep,api,mcp,mcp-http"]
     ]
     # wasm is lib-only: no clippy --tests run for it.
-    assert not any(c[:2] == ["cargo", "clippy"] and "wasm" in c for c in cmds)
+    assert not any(c[:2] == ["cargo", "clippy"] and "wasm" in c and "--tests" in c for c in cmds)
 
 
 # --- The real repository -------------------------------------------------
