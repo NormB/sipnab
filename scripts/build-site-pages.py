@@ -690,14 +690,29 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "HTTP refuse a client without one, and read why sipnab refused a "
         "handshake.",
     ),
+    # The post-quantum key exchange (2026-12-04): every TLS endpoint, the
+    # classical fallback, CNSA 2.0, and how to check the agreed group.
+    # Weight 88: the first weight free after mtls.md's.
+    (
+        "docs/post-quantum-tls.md",
+        "post-quantum-tls.md",
+        "Post-quantum TLS",
+        "Post-quantum TLS",
+        88,
+        "Which key exchange each TLS connection of sipnab uses: its clients "
+        "offer the hybrid X25519MLKEM768 first, its listeners agree on it with "
+        "a client that lists it first, and a peer without it gets a classical "
+        "group. What that protects, CNSA 2.0, and how to check the group a "
+        "connection agreed.",
+    ),
     # The CNSA 2.0 TLS profile how-to (2026-12-04): --tls-profile cnsa2.
-    # Weight 88: the first weight free on both sides after mtls.md's 87.
+    # Weight 89: post-quantum-tls.md took 88 on its own branch.
     (
         "docs/tls-cnsa2.md",
         "tls-cnsa2.md",
         "Use the CNSA 2.0 TLS profile",
         "Use the CNSA 2.0 TLS profile",
-        88,
+        89,
         "Limit every TLS listener and client to TLS 1.3, AES-256-GCM, "
         "ML-KEM-1024 and ML-DSA-87, make the ML-DSA-87 certificates with "
         "OpenSSL 3.5 or wolfCLU, and check the handshake on the wire.",

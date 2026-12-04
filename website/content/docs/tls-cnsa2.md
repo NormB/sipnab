@@ -1,6 +1,6 @@
 +++
 title = "Use the CNSA 2.0 TLS profile"
-weight = 88
+weight = 89
 description = "Limit every TLS listener and client to TLS 1.3, AES-256-GCM, ML-KEM-1024 and ML-DSA-87, make the ML-DSA-87 certificates with OpenSSL 3.5 or wolfCLU, and check the handshake on the wire."
 
 [extra]

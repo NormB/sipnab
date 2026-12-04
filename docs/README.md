@@ -47,6 +47,10 @@ Each answers one "how do I" question and assumes you already know what you want.
 - **[Require client certificates](mtls.md)**: make a CA and client
   certificates, make the REST API and MCP over HTTP refuse any client without
   one, and read why sipnab refused a handshake.
+- **[Post-quantum TLS](post-quantum-tls.md)**: the hybrid key exchange
+  X25519MLKEM768 that sipnab's TLS clients offer first and its listeners
+  agree on with a client that lists it first, the classical fallback, CNSA
+  2.0, and how to check the group a connection agreed.
 - **[Use the CNSA 2.0 TLS profile](tls-cnsa2.md)**: limit every TLS listener
   and client to TLS 1.3, AES-256-GCM, ML-KEM-1024 and ML-DSA-87, make the
   ML-DSA-87 certificates with a private CA, and decide when not to.

@@ -18,6 +18,9 @@ entry that carries them.
   - Limit: No classical fallback and no X25519 hedge. Let's Encrypt does not issue ML-DSA certificates yet, so the profile needs a private CA.
   - Effect: The default profile, `hybrid`, is unchanged. The config key is `[tls] profile`.
   - Docs: [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md#configure-sipnab)
+- **A page on the post-quantum key exchange and how to check the agreed group.**
+  - Effect: It lists each TLS connection, what stays classical, and how CNSA 2.0 differs.
+  - Docs: [Post-quantum TLS](docs/post-quantum-tls.md#check-a-listener)
 
 ### Fixed
 

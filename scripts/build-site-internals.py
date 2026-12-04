@@ -298,6 +298,7 @@ DOCS_TO_SITE = {
     "plugins.md": "plugins.md",
     "auth.md": "auth.md",
     "mtls.md": "mtls.md",
+    "post-quantum-tls.md": "post-quantum-tls.md",
     "tls-cnsa2.md": "tls-cnsa2.md",
     # Registered with the page, for the reason the tuning-capture entry below
     # records: install.md, examples.md and mcp-deploy.md link it, and an

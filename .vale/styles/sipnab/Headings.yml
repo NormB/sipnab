@@ -140,6 +140,15 @@ exceptions:
   # The key-exchange algorithm docs/tls-capture.md names in a heading. An
   # acronym, never a word.
   - RSA
+  # The NSA's Commercial National Security Algorithm Suite, which
+  # docs/post-quantum-tls.md names in a heading. An acronym, never a word.
+  - CNSA
+  # Vale's sentence-case check refuses any heading that holds a word made
+  # with "post-" ("Post-processing steps" fails as "Post-quantum TLS"
+  # does; "Multi-core TLS" passes; vale 3.16.0, measured 2026-12-04). The
+  # adjective is lowercase after the first word, as sentence case wants.
+  - Post-quantum
+  - post-quantum
   # Kernel tracing acronyms: BPF is the technology, BTF the type
   # information a kernel publishes about itself. Neither is a word.
   - BPF
