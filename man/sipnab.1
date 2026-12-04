@@ -708,7 +708,7 @@ HTTP Basic auth credentials (\fBuser:pass\fR) required by the metrics endpoint. 
 Read the metrics Basic\-auth \fBuser:pass\fR from a file (contents trimmed), keeping the secret out of the process list. Takes precedence over \-\-metrics\-auth when both are set.
 .TP
 \fB\-\-metrics\-tls\-cert\fR \fIFILE\fR
-Serve the metrics endpoint over HTTPS with this certificate chain (PEM, leaf first). Needs \-\-metrics\-tls\-key. TLS 1.2 and 1.3.
+Serve the metrics endpoint over HTTPS with this certificate chain (PEM, leaf first). Needs \-\-metrics\-tls\-key. TLS 1.2 and 1.3 (TLS 1.3 alone under \fB\-\-tls\-profile cnsa2\fR).
 .TP
 \fB\-\-metrics\-tls\-key\fR \fIFILE\fR
 Private key (PEM) for \-\-metrics\-tls\-cert. sipnab refuses a key that every user on the host can read (\fBchmod 600\fR it, or \fB640\fR with the service account's group).
@@ -735,7 +735,7 @@ TTL in seconds for a minted REST API token (used with \-\-mint\-token).
 Default: \fB3600\fR.
 .TP
 \fB\-\-api\-tls\-cert\fR \fIFILE\fR
-Serve the REST API over HTTPS with this certificate chain (PEM, leaf first). Needs \-\-api\-tls\-key. TLS 1.2 and 1.3; ALPN http/1.1.
+Serve the REST API over HTTPS with this certificate chain (PEM, leaf first). Needs \-\-api\-tls\-key. TLS 1.2 and 1.3 (TLS 1.3 alone under \fB\-\-tls\-profile cnsa2\fR); ALPN http/1.1.
 .TP
 \fB\-\-api\-tls\-key\fR \fIFILE\fR
 Private key (PEM) for \-\-api\-tls\-cert. sipnab refuses a key that every user on the host can read (\fBchmod 600\fR it, or \fB640\fR with the service account's group).
@@ -811,7 +811,7 @@ Bearer token for HTTP MCP transport. Reads from env SIPNAB_MCP_TOKEN when not gi
 Read the MCP bearer token from a file (preferred over env in systemd units).
 .TP
 \fB\-\-mcp\-tls\-cert\fR \fIFILE\fR
-Serve MCP over HTTP with HTTPS, using this certificate chain (PEM, leaf first). Needs \-\-mcp\-tls\-key and \-\-mcp\-transport http. TLS 1.2 and 1.3; ALPN http/1.1.
+Serve MCP over HTTP with HTTPS, using this certificate chain (PEM, leaf first). Needs \-\-mcp\-tls\-key and \-\-mcp\-transport http. TLS 1.2 and 1.3 (TLS 1.3 alone under \fB\-\-tls\-profile cnsa2\fR); ALPN http/1.1.
 .TP
 \fB\-\-mcp\-tls\-key\fR \fIFILE\fR
 Private key (PEM) for \-\-mcp\-tls\-cert. sipnab refuses a key that every user on the host can read (\fBchmod 600\fR it, or \fB640\fR with the service account's group).
