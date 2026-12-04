@@ -2581,7 +2581,22 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         "locked",
         &["CONTRIBUTING.md", "website/content/docs/contributing.md"],
     ),
+    // The CNSA 2.0 how-to's wolfSSL section: wolfSSL's `./configure`
+    // options and its example client's and server's `--pqc`. wolfSSL's
+    // flags, not sipnab's.
+    ("enable-dilithium", CNSA2_HOWTO),
+    ("enable-mlkem", CNSA2_HOWTO),
+    ("enable-opensslall", CNSA2_HOWTO),
+    ("enable-session-ticket", CNSA2_HOWTO),
+    ("enable-ticket-nonce-malloc", CNSA2_HOWTO),
+    ("enable-tls-mlkem-standalone", CNSA2_HOWTO),
+    ("enable-tls13", CNSA2_HOWTO),
+    ("enable-wolfclu", CNSA2_HOWTO),
+    ("pqc", CNSA2_HOWTO),
 ];
+
+/// The CNSA 2.0 how-to and its site copy, where wolfSSL's flags appear.
+const CNSA2_HOWTO: &[&str] = &["docs/tls-cnsa2.md", "website/content/docs/tls-cnsa2.md"];
 
 /// True when `flag` is a known foreign-tool flag excused in `doc` specifically.
 /// A foreign flag mentioned in a doc outside its scope is NOT excused, so it

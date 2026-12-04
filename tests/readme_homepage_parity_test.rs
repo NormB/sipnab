@@ -43,6 +43,7 @@ const CAPABILITIES: &[(&str, &str)] = &[
     ("Signed and encrypted", "encrypt_to"),
     ("Deliver to a store", "--vcon-forward"),
     ("Read stored vCons", "stored vCon containers"),
+    ("Post-quantum TLS", "X25519MLKEM768"),
     ("Attack detection", "Scanner detection"),
     ("Digest and STIR/SHAKEN", "STIR/SHAKEN"),
     ("fail2ban and firewall rules", "--fail2ban"),

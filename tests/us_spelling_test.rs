@@ -63,6 +63,7 @@ const NOT_A_SUFFIX: &[&str] = &[
     "compromise",
     "compromised",
     "compromises",
+    "compromising",
     "concise",
     "imprecise",
     "precise",
@@ -473,7 +474,8 @@ fn the_us_spelling_of_each_is_accepted() -> Result<(), TestError> {
 fn words_that_merely_end_in_ise_are_not_flagged() -> Result<(), TestError> {
     let text = "otherwise the precise exercise of an enterprise promise may \
                 surprise; we advise you devise a concise premise rather than \
-                compromise, and disable whatever noise arises as usage rises";
+                compromise, and disable whatever noise arises as usage rises, \
+                compromising nothing";
     let found = british_words(text);
     assert!(
         found.is_empty(),

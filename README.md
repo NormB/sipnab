@@ -264,6 +264,14 @@ Next:
     `--hep-send-transport tls`). The sender does one of two things:
     - it trusts only a named CA (`--hep-tls-ca`),
     - or it adds one to the host's bundle (`--hep-tls-extra-ca`).
+- **Post-quantum key exchange.** Every TLS connection sipnab makes offers
+  the hybrid key exchange X25519MLKEM768 (X25519 with ML-KEM-768, FIPS 203)
+  first, and its listeners agree on it with a client that lists it first. A
+  peer that lacks it gets a classical group. The hybrid group protects a
+  connection that agrees on it against decryption later by a quantum
+  computer. Certificates stay classical.
+  [Post-quantum TLS](docs/post-quantum-tls.md) lists each connection, CNSA 2.0
+  and how to check the agreed group.
 - **Sending.** Capture is passive. The features that send are off until you
   ask for them. For example:
   - HEP forwarding (`-H`),

@@ -344,6 +344,18 @@ fn run_validation_steps(cli: &Cli) -> Result<sipnab::config::LoadedConfig, boots
     let read = bootstrap::read_config(cli);
     bootstrap::declare_node_name(cli, read.as_ref().ok().map(|loaded| &loaded.config));
 
+    // 3a'. The TLS profile of every TLS client and listener this run builds:
+    //      --tls-profile, else [tls] profile of the file read in 3a, else
+    //      hybrid. Here, before step 4b: --vcon-forward, --vcon-fetch and
+    //      --vcon-audio-fetch build their HTTPS clients and exit before step
+    //      5, and one built before the profile is installed would use
+    //      hybrid under --tls-profile cnsa2. A file that could not be read
+    //      gives no key; such a run stops at step 5 or in its own command.
+    bootstrap::install_tls_profile(read.as_ref().map_or_else(
+        |_| cli.tls_profile(&sipnab::config::Config::default()),
+        |loaded| cli.tls_profile(&loaded.config),
+    ));
+
     // 3b. Record how this run was invoked, when --run-provenance-file named a
     //     file. Here and not later: everything above this point either exits,
     //     is a decision about THIS argv, or read the config file without

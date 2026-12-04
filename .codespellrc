@@ -13,6 +13,8 @@
 #                     so "FAILE" and "fo" are the rendered output, not typos
 #   tests/cli/out/    trycmd transcripts, same reason ("Fro" from a cut hexdump)
 #   THIRD-PARTY-NOTICES.md  vendored license text; not ours to correct
+#   *.pem, *.key      certificates and keys (tests/fixtures/cnsa2): base64 DER,
+#                     where "Tje" in a key is data, not a typo
 #
 # Patterns are written WITHOUT a leading `./`. codespell matches each skip entry
 # against the path as it walks it, so `./tests/snapshots` matches only when the
@@ -21,7 +23,7 @@
 # Globbed fragments match either way. website/public is Zola's build output and
 # gitignored; it is skipped so a stale local build cannot fail the check with
 # prose that has already been fixed at the source.
-skip = */target/*,*/.git/*,*.lock,website/public/*,*/website/public/*,*/js/*,*.min.js,*.min.css,*.pcap,*.pcapng,*.svg,*.png,*.woff,*.woff2,*.ico,*/snapshots/*,*/cli/out/*,THIRD-PARTY-NOTICES.md
+skip = */target/*,*/.git/*,*.lock,website/public/*,*/website/public/*,*/js/*,*.min.js,*.min.css,*.pcap,*.pcapng,*.svg,*.png,*.woff,*.woff2,*.ico,*/snapshots/*,*/cli/out/*,THIRD-PARTY-NOTICES.md,*.pem,*.key
 #
 # ignore-words-list = real vocabulary codespell mistakes for typos. Each one was
 # checked in context rather than waved through:

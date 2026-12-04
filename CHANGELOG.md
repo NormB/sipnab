@@ -10,6 +10,18 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **`--tls-profile cnsa2` limits every TLS listener and client to CNSA 2.0 algorithms.**
+  - Effect: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; a peer without them is refused with a message naming the requirement.
+  - Effect: A listener whose certificate or key is not ML-DSA-87 stops sipnab at startup.
+  - Limit: No classical fallback and no X25519 hedge. Let's Encrypt does not issue ML-DSA certificates yet, so the profile needs a private CA.
+  - Effect: The default profile, `hybrid`, is unchanged. The config key is `[tls] profile`.
+  - Docs: [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md#configure-sipnab)
+- **A page on the post-quantum key exchange and how to check the agreed group.**
+  - Effect: It lists each TLS connection, what stays classical, and how CNSA 2.0 differs.
+  - Docs: [Post-quantum TLS](docs/post-quantum-tls.md#check-a-listener)
+
 ### Fixed
 
 - **The docs index no longer says the static musl build carries vCon export.**

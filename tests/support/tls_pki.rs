@@ -49,14 +49,29 @@ pub struct TestPki {
 }
 
 /// Issue a fresh [`TestPki`] whose files are named `<stem>.pem`,
-/// `<stem>.key` and `<stem>-ca.pem`.
+/// `<stem>.key` and `<stem>-ca.pem`. The keys are rcgen's default, ECDSA
+/// P-256.
 pub fn test_pki(stem: &str) -> Result<TestPki, TestError> {
+    test_pki_with(stem, &rcgen::PKCS_ECDSA_P256_SHA256)
+}
+
+/// [`test_pki`] with ML-DSA-87 keys and signatures throughout: what the
+/// CNSA 2.0 profile (`--tls-profile cnsa2`) asks of sipnab's own certificate.
+pub fn mldsa87_pki(stem: &str) -> Result<TestPki, TestError> {
+    test_pki_with(stem, &rcgen::PKCS_ML_DSA_87)
+}
+
+/// [`test_pki`] with every key, the CA's and the leaf's, made for `alg`.
+pub fn test_pki_with(
+    stem: &str,
+    alg: &'static rcgen::SignatureAlgorithm,
+) -> Result<TestPki, TestError> {
     use rcgen::{
         BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
         KeyPair, KeyUsagePurpose, SanType,
     };
     let dir = tempfile::tempdir()?;
-    let ca_key = KeyPair::generate()?;
+    let ca_key = KeyPair::generate_for(alg)?;
     let mut ca_params = CertificateParams::default();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     ca_params.key_usages = vec![
@@ -69,7 +84,7 @@ pub fn test_pki(stem: &str) -> Result<TestPki, TestError> {
     let ca_cert = ca_params.clone().self_signed(&ca_key)?;
     let issuer = Issuer::new(ca_params, &ca_key);
 
-    let leaf_key = KeyPair::generate()?;
+    let leaf_key = KeyPair::generate_for(alg)?;
     let mut leaf = CertificateParams::default();
     leaf.is_ca = IsCa::ExplicitNoCa;
     leaf.subject_alt_names = vec![SanType::IpAddress(std::net::IpAddr::V4(
@@ -396,6 +411,69 @@ pub fn classical_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
     std::sync::Arc::new(rustls::crypto::CryptoProvider {
         kx_groups: vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1],
         ..rustls::crypto::aws_lc_rs::default_provider()
+    })
+}
+
+/// A peer offering only what the CNSA 2.0 profile allows: ML-KEM-1024 and
+/// TLS_AES_256_GCM_SHA384 (use it with TLS 1.3 only). It verifies every
+/// signature algorithm aws-lc-rs knows, so a refusal is sipnab's.
+pub fn cnsa2_provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
+    use rustls::crypto::aws_lc_rs::{cipher_suite, kx_group};
+    std::sync::Arc::new(rustls::crypto::CryptoProvider {
+        kx_groups: vec![kx_group::MLKEM1024],
+        cipher_suites: vec![cipher_suite::TLS13_AES_256_GCM_SHA384],
+        ..rustls::crypto::aws_lc_rs::default_provider()
+    })
+}
+
+/// What one TLS handshake to sipnab agreed, as the client saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Agreed {
+    /// The key-exchange group.
+    pub group: Option<rustls::NamedGroup>,
+    /// The cipher suite.
+    pub suite: Option<rustls::CipherSuite>,
+    /// The protocol version.
+    pub version: Option<rustls::ProtocolVersion>,
+}
+
+/// Complete one TLS 1.3 handshake with `addr` on `provider`, trusting only
+/// `ca`, and send nothing: for listeners that do not speak HTTP (HEP over
+/// TLS).
+///
+/// # Returns
+///
+/// What was agreed, or the error text when the handshake failed.
+pub fn handshake_only(
+    addr: &str,
+    provider: std::sync::Arc<rustls::crypto::CryptoProvider>,
+    ca: &rustls::pki_types::CertificateDer<'static>,
+    timeout: std::time::Duration,
+) -> Result<Agreed, String> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(ca.clone())
+        .map_err(|e| format!("trust store: {e}"))?;
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| format!("protocol versions: {e}"))?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from("127.0.0.1")
+        .map_err(|e| format!("IP server name: {e}"))?;
+    let mut conn = rustls::ClientConnection::new(std::sync::Arc::new(config), name)
+        .map_err(|e| format!("client: {e}"))?;
+    let mut sock = std::net::TcpStream::connect(addr).map_err(|e| format!("connect: {e}"))?;
+    sock.set_read_timeout(Some(timeout)).ok();
+    sock.set_write_timeout(Some(timeout)).ok();
+    while conn.is_handshaking() {
+        conn.complete_io(&mut sock)
+            .map_err(|e| format!("handshake: {e}"))?;
+    }
+    Ok(Agreed {
+        group: conn.negotiated_key_exchange_group().map(|g| g.name()),
+        suite: conn.negotiated_cipher_suite().map(|s| s.suite()),
+        version: conn.protocol_version(),
     })
 }
 

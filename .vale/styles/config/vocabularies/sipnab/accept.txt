@@ -360,6 +360,7 @@ memchr
 memcpy
 memoization
 memoize
+Merkle
 metacharacters
 middlebox
 middleware
@@ -382,6 +383,7 @@ Msg
 msg_sdp
 msgs
 Msgs
+MTCs
 mtime
 multiarch
 multibyte

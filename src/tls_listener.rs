@@ -424,30 +424,7 @@ fn push_hex(out: &mut String, bytes: &[u8]) {
     }
 }
 
-/// One DER TLV at the start of `input`: `(tag, contents, the rest)`; `None`
-/// when it is truncated, uses a high tag number, or a length past four bytes.
-fn der_tlv(input: &[u8]) -> Option<(u8, &[u8], &[u8])> {
-    let (&tag, rest) = input.split_first()?;
-    if tag & 0x1f == 0x1f {
-        return None;
-    }
-    let (&first, rest) = rest.split_first()?;
-    let (len, rest) = if first < 0x80 {
-        (usize::from(first), rest)
-    } else {
-        let count = usize::from(first & 0x7f);
-        if count == 0 || count > 4 {
-            return None;
-        }
-        let (digits, rest) = rest.split_at_checked(count)?;
-        let len = digits.iter().try_fold(0usize, |len, &d| {
-            len.checked_mul(256)?.checked_add(usize::from(d))
-        })?;
-        (len, rest)
-    };
-    let (contents, rest) = rest.split_at_checked(len)?;
-    Some((tag, contents, rest))
-}
+use crate::tls_files::der_tlv;
 
 /// What axum hands a request on a [`TlsListener`] connection: the peer's
 /// address and the verified client, if the handshake verified one.
@@ -598,7 +575,10 @@ async fn accept_tls(
                         "{surface}: refused the TLS handshake with {peer}: \
                          client certificate: {why}"
                     ),
-                    None => tracing::debug!("{surface} handshake with {peer} failed: {e}"),
+                    None => tracing::debug!(
+                        "{surface} handshake with {peer} failed: {}",
+                        crate::tls_files::describe(&e)
+                    ),
                 },
                 Err(_) => tracing::debug!(
                     "{surface} handshake with {peer} timed out after {handshake_timeout:?}"

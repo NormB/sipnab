@@ -3624,7 +3624,10 @@ fn tls_handshake_step<S: std::io::Read + std::io::Write>(
         // The read timeout ticked while the peer was thinking.
         Err(ref e) if is_transient_recv_error(e.kind()) => true,
         Err(e) => {
-            tracing::debug!("HEP TLS handshake with {peer} failed: {e}");
+            tracing::debug!(
+                "HEP TLS handshake with {peer} failed: {}",
+                crate::tls_files::describe(&e)
+            );
             false
         }
     }
@@ -4605,7 +4608,8 @@ impl HepLink for TlsLink {
         let mut conn = rustls::ClientConnection::new(self.config.clone(), self.name.clone())
             .map_err(|e| handshake(std::io::Error::new(std::io::ErrorKind::InvalidData, e)))?;
         while conn.is_handshaking() {
-            conn.complete_io(&mut sock).map_err(handshake)?;
+            conn.complete_io(&mut sock)
+                .map_err(|e| handshake(crate::tls_files::explain_io(e)))?;
         }
         sock.set_read_timeout(None).map_err(handshake)?;
         sock.set_write_timeout(Some(self.timeout))

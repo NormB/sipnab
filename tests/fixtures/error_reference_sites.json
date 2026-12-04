@@ -182,6 +182,13 @@
     },
     {
       "file": "src/app/bootstrap.rs",
+      "call": "error!(\"{e:#}\")",
+      "count": 1,
+      "carries": [],
+      "why": "install_tls_profile in bootstrap.rs prints install_profile's only error, the ensure! literal \"the TLS profile is already {set}; it cannot change to {profile} in a run\" in tls_files.rs. It cannot print from the command line: each process installs its profile once, since sipnab g729 and sipnab fleet return at main's step 0b before run_config_steps installs one; src/tls_files/cnsa2_tests.rs checks the refusal itself."
+    },
+    {
+      "file": "src/app/bootstrap.rs",
       "call": "PlanError::new(1, message)",
       "count": 1,
       "carries": [

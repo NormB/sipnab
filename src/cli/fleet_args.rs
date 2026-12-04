@@ -47,6 +47,11 @@ pub enum FleetCommand {
         #[arg(long, value_name = "SECS", default_value_t = 10,
               value_parser = clap::value_parser!(u64).range(1..=300))]
         timeout: u64,
+        /// TLS profile of the connections to the instances: hybrid
+        /// (default) or cnsa2 (TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024
+        /// and ML-DSA-87 only).
+        #[arg(long, value_name = "PROFILE")]
+        tls_profile: Option<crate::config::TlsProfile>,
         /// The user to run as when started as root.
         #[command(flatten)]
         run_as: RunAs,
@@ -200,6 +205,11 @@ pub struct ServeFlags {
     /// required. Default: required with `--tls-client-ca`, else off.
     #[arg(long, value_name = "MODE")]
     pub tls_client_auth: Option<crate::config::ClientAuthMode>,
+    /// TLS profile of the listener: hybrid (default) or cnsa2 (TLS 1.3,
+    /// TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; the
+    /// certificate and key must be ML-DSA-87).
+    #[arg(long, value_name = "PROFILE")]
+    pub tls_profile: Option<crate::config::TlsProfile>,
     /// Hours a member is kept after its last heartbeat, and heartbeats
     /// are kept in the history store.
     #[arg(long, value_name = "HOURS", default_value_t = 72,

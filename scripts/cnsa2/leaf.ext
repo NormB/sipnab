@@ -1,0 +1,19 @@
+# Leaf certificate extensions for `openssl x509 -req -extfile`.
+# leaf: the request's subjectAltName and extendedKeyUsage are copied in
+# (openssl-chain.sh). server, client: the request has none (a wolfCLU
+# request), so they are set here (wolfclu-chain.sh).
+[leaf]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+
+[server]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:localhost,IP:127.0.0.1
+
+[client]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = clientAuth
+subjectAltName = DNS:client.example.com

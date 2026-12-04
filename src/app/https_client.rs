@@ -259,7 +259,7 @@ fn over<T>(
     let out = reader.get_mut();
     out.write_all(request)
         .and_then(|()| out.flush())
-        .map_err(|e| format!("sending: {e}"))?;
+        .map_err(|e| format!("sending: {}", crate::tls_files::describe(&e)))?;
     read(&mut reader)
 }
 
@@ -273,6 +273,20 @@ pub(crate) fn client_config(
     extra: Option<&Path>,
     names: &crate::tls_files::TrustNames<'_>,
 ) -> Result<Arc<rustls::ClientConfig>, String> {
+    client_config_for(crate::tls_files::active_profile(), ca, extra, names)
+}
+
+/// [`client_config`] under `profile` rather than this run's.
+///
+/// # Errors
+///
+/// As [`client_config`].
+pub(crate) fn client_config_for(
+    profile: crate::tls_files::TlsProfile,
+    ca: Option<&Path>,
+    extra: Option<&Path>,
+    names: &crate::tls_files::TrustNames<'_>,
+) -> Result<Arc<rustls::ClientConfig>, String> {
     let roots = crate::tls_files::trust_roots(
         ca,
         extra,
@@ -280,11 +294,12 @@ pub(crate) fn client_config(
         names,
     )
     .map_err(|e| format!("{e:#}"))?;
-    let config = rustls::ClientConfig::builder_with_provider(crate::tls_files::provider())
-        .with_safe_default_protocol_versions()
-        .map_err(|e| e.to_string())?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let config =
+        rustls::ClientConfig::builder_with_provider(crate::tls_files::provider_for(profile))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     Ok(Arc::new(config))
 }
 
