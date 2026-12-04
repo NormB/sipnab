@@ -3,7 +3,7 @@
 #
 # The feature combinations CI lints one at a time, each with its tests
 # (`cargo clippy --no-default-features --features X --tests -- -D warnings`;
-# for `wasm`, `cargo check --target wasm32-unknown-unknown --lib`).
+# for `wasm`, `cargo clippy --target wasm32-unknown-unknown --lib -- -D warnings`).
 # `--all-features` turns everything on and the no-features clippy step turns
 # everything off, so a break that appears only with SOME features off is
 # found here and nowhere else.
