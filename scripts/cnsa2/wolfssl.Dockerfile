@@ -5,8 +5,9 @@
 # Debian 13 (trixie) slim, pinned by digest. Built by scripts/cnsa2/lib.sh
 # build_wolfssl_image with the other pins as build arguments; lib.sh reads
 # the FROM line below as the image for the OpenSSL runs too. wolfSSL is
-# GPL-3.0; this image is a separate program sipnab talks to and is never
-# linked into sipnab.
+# GPL-3.0 (GPL-2.0 with the software its LICENSING file lists) or
+# commercially licensed. This image is a separate program sipnab talks to
+# and is never linked into sipnab.
 FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 ARG OPENSSL_PKG
 ARG WOLFSSL_TAG

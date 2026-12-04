@@ -6,8 +6,9 @@
 # CNSA 2.0 profile (`--tls-profile cnsa2`).
 #
 # Runs INSIDE the container scripts/cnsa2-fixtures.sh starts; it is never run
-# on the host. wolfSSL is GPL-3.0: it is an external program here and is
-# never linked into sipnab.
+# on the host. wolfSSL is GPL-3.0 (GPL-2.0 with the software its LICENSING
+# file lists) or commercially licensed: it is an external program here and
+# is never linked into sipnab.
 #
 # What wolfCLU 0.2.0 (on wolfSSL 5.9.4) makes here: the self-signed CA
 # certificate and the server's and client's certificate requests. What it
@@ -23,7 +24,8 @@
 # * The leaf certificates. `wolfssl ca` keeps a CA key only when it is RSA
 #   or ECDSA (wolfCLU src/x509/clu_x509_sign.c, wolfCLU_CertSignSetCA); with
 #   an ML-DSA key it logs "keytype needs added to wolfCLU_CertSignSetCA",
-#   exits 0 and writes the unsigned request under a CERTIFICATE label.
+#   exits 0 and writes the request it was given, unchanged and with no CA
+#   signature, under a CERTIFICATE label.
 #
 # Steps 0a and 0b record both limits in wolfclu.log on every run, so a
 # wolfCLU release that lifts them shows here.

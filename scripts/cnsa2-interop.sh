@@ -23,7 +23,8 @@
 # Needs Docker, network access for the first image build, tshark with
 # capture rights on the loopback interface, and a sipnab built with the hep
 # feature. Not run by CI for those reasons; the in-process handshake tests
-# (src/tls_files/cnsa2_tests.rs) run there. wolfSSL is GPL-3.0: it runs as
+# (src/tls_files/cnsa2_tests.rs) run there. wolfSSL is GPL-3.0 (GPL-2.0 with
+# the software its LICENSING file lists) or commercially licensed: it runs as
 # a separate program in a container and is never linked into sipnab.
 #
 # Exit 0 when every check passes, 1 when one fails, 2 when it cannot run.
@@ -114,6 +115,14 @@ tshark -i lo -f "tcp portrange $P_LISTEN-$P_WOLF_SERVER" -w "$work/cnsa2.pcapng"
     >"$work/tshark.log" 2>&1 &
 pids="$pids $!"
 sleep 2
+# A tshark that cannot capture on lo (no capture rights) prints "Capturing
+# on" and exits without writing the file; without this check every wire
+# check below would fail for that reason alone.
+if [ ! -s "$work/cnsa2.pcapng" ]; then
+    echo "cnsa2-interop: tshark is not capturing on lo:" >&2
+    sed 's/^/      /' "$work/tshark.log" | head -5 >&2
+    exit 2
+fi
 
 # ---- sipnab as a server ----
 SIPNAB_LOG=debug "$bin" -N -L "127.0.0.1:$P_LISTEN" --hep-listen-transport tls \
@@ -125,16 +134,28 @@ if ! wait_for "$work/listener.log" "HEP listener started on"; then
     exit 1
 fi
 
+# Not -brief: it hides "Verify return code". The group line prints even when
+# verification fails, so each leg checks the verify code and the exit status
+# (written to the file, never through a pipe, which would hide it).
 s_client() {
     peer openssl s_client -connect "127.0.0.1:$P_LISTEN" -CAfile /f/ca.pem \
-        -verify_return_error -brief "$@"
+        -verify_return_error "$@" </dev/null
 }
-s_client -tls1_3 -groups MLKEM1024 -ciphersuites TLS_AES_256_GCM_SHA384 \
-    -sigalgs mldsa87 >"$work/c1" 2>&1
+s_client -verify_hostname localhost -tls1_3 -groups MLKEM1024 \
+    -ciphersuites TLS_AES_256_GCM_SHA384 -sigalgs mldsa87 >"$work/c1" 2>&1
 echo "exit $?" >>"$work/c1"
 expect "openssl s_client -> sipnab: ML-KEM-1024, AES-256-GCM, ML-DSA-87" "$work/c1" \
-    "Protocol version: TLSv1.3" "Ciphersuite: TLS_AES_256_GCM_SHA384" \
-    "Signature type: mldsa87" "group: MLKEM1024" "Verification: OK" "^exit 0$"
+    "New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384" \
+    "Peer signature type: mldsa87" "Negotiated TLS1.3 group: MLKEM1024" \
+    "^Verify return code: 0 \(ok\)$" "^exit 0$"
+
+# The same handshake with a name the certificate does not carry must fail
+# verification: this proves the leg above checked the name, not only the group.
+s_client -verify_hostname wrong.example.com -tls1_3 -groups MLKEM1024 \
+    -ciphersuites TLS_AES_256_GCM_SHA384 -sigalgs mldsa87 >"$work/c1b" 2>&1
+echo "exit $?" >>"$work/c1b"
+expect "openssl s_client -> sipnab, wrong host name: verification fails" "$work/c1b" \
+    "Verify return code: 62 \(hostname mismatch\)" "^exit 1$"
 
 for refused in "X25519MLKEM768 only:-tls1_3 -groups X25519MLKEM768" \
     "X25519 only:-tls1_3 -groups X25519" \
@@ -204,8 +225,11 @@ send_hep "$P_SSERVER_HYBRID" "$work/s2"
 expect "sipnab -> s_server offering X25519MLKEM768 only: refused, naming ML-KEM-1024" \
     "$work/s2" "ML-KEM-1024"
 
+# -e: echo mode. Without it the example server answers the first record
+# and closes, so each HEP packet sipnab writes after that fails, and how
+# many go out first depends on timing.
 serve sipnab-cnsa2-wolfserver /build/wolfssl/examples/server/server -p "$P_WOLF_SERVER" \
-    -v 4 -l TLS13-AES256-GCM-SHA384 --pqc ML_KEM_1024 -c /f/server.pem -k /f/server.key -d
+    -v 4 -l TLS13-AES256-GCM-SHA384 --pqc ML_KEM_1024 -c /f/server.pem -k /f/server.key -d -e
 send_hep "$P_WOLF_SERVER" "$work/s3"
 expect "sipnab -> wolfSSL server: HEP sent" "$work/s3" \
     "over tls: [1-9][0-9]* packet\\(s\\) sent" "none failed"

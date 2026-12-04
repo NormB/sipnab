@@ -82,6 +82,7 @@ fn fixture_pki(tool: &str, server: &str) -> Result<Pki, TestError> {
         chain,
         key_der: key_der(&from.join(format!("{server}.key")))?,
         client_chain,
+        #[cfg(feature = "api")]
         client_key: key_der(&from.join("client.key"))?,
         dir: out,
     })
@@ -306,7 +307,14 @@ fn f_the_openssl_mldsa65_key_is_refused() -> Result<(), TestError> {
 #[test]
 fn f_a_listener_with_the_mldsa65_key_names_it() -> Result<(), TestError> {
     let pki = fixture_pki("openssl", "server")?;
+    // fs::copy carries the source's mode, 0644 from a git checkout; the
+    // key must be 0600 to reach the profile's check.
     std::fs::copy(dir("openssl").join("mldsa65.key"), &pki.key)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&pki.key, std::fs::Permissions::from_mode(0o600))?;
+    }
     let err = start_refusal(&pki);
     let want = format!(
         "{}: the CNSA 2.0 TLS profile (cnsa2) accepts only an ML-DSA-87 private key; \

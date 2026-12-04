@@ -632,7 +632,10 @@ mod http {
             crate::early_answer::close_after_early_answers(mcp_router(server, state, hosts)?);
 
         if tls.is_some() {
-            tracing::info!("MCP HTTP serves HTTPS only (TLS 1.2/1.3, ALPN http/1.1)");
+            tracing::info!(
+                "MCP HTTP serves HTTPS only ({}, ALPN http/1.1)",
+                crate::tls_files::served_versions(crate::tls_files::active_profile())
+            );
         }
         tracing::info!("MCP HTTP server listening on {actual}");
         match tls {

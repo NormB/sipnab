@@ -11,7 +11,7 @@
 //! overrides the key, and that a refusal reaches the operator with the
 //! requirement named.
 //!
-//! Counts: success 5, failure 12, edge 3.
+//! Counts: success 5, failure 16, edge 3.
 
 #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
 #[path = "support/tls_pki.rs"]
@@ -169,8 +169,9 @@ fn assert_start_refused(args: &[&str], needles: &[&str], listening: &str) -> Res
     Ok(())
 }
 
-/// A configuration file in `dir` holding `text`.
-#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
+/// A configuration file in `dir` holding `text` (the HEP tests read the
+/// `[tls] profile` key through one).
+#[cfg(feature = "hep")]
 fn config_file(dir: &std::path::Path, text: &str) -> Result<String, TestError> {
     let path = dir.join("sipnab.toml");
     std::fs::write(&path, text)?;
@@ -533,8 +534,8 @@ mod http_listeners {
     use super::{PROFILE, TestError, assert_start_refused};
 
     /// F11. A cnsa2 REST API refuses a hybrid client, and its log names
-    /// the ML-KEM-1024 requirement (the listener shared by the API, MCP
-    /// over HTTP and the metrics endpoint).
+    /// the ML-KEM-1024 requirement (the listener the API and MCP over HTTP
+    /// share; the metrics endpoint has its own, F13).
     #[cfg(feature = "api")]
     #[test]
     fn f_the_api_refuses_a_hybrid_client_and_the_log_says_why() -> Result<(), TestError> {
@@ -554,6 +555,12 @@ mod http_listeners {
             "cnsa2",
         ])?;
         let addr = run.addr_after("REST API listening on ")?;
+        assert!(
+            run.seen.iter().any(|l| l
+                .contains("REST API serves HTTPS only (TLS 1.3, CNSA 2.0 profile, ALPN http/1.1)")),
+            "the startup line names TLS 1.3 alone: {:?}",
+            run.seen
+        );
         let agreed =
             tls_pki::handshake_only(&addr, tls_pki::cnsa2_provider(), &pki.ca, test_timeout(10))?;
         assert_eq!(
@@ -594,6 +601,51 @@ mod http_listeners {
         )
     }
 
+    /// F13. A cnsa2 metrics endpoint agrees the profile with a cnsa2
+    /// client, refuses a hybrid client, and its log names the ML-KEM-1024
+    /// requirement.
+    #[cfg(feature = "metrics")]
+    #[test]
+    fn f_the_metrics_endpoint_refuses_a_hybrid_client_and_the_log_says_why() -> Result<(), TestError>
+    {
+        use super::{Running, test_timeout};
+        let pki = tls_pki::mldsa87_pki("metrics-cnsa2-hybrid")?;
+        let mut run = Running::spawn(&[
+            "-N",
+            "--hep-listen",
+            "127.0.0.1:0",
+            "--metrics",
+            "127.0.0.1:0",
+            "--metrics-tls-cert",
+            &pki.cert,
+            "--metrics-tls-key",
+            &pki.key,
+            "--tls-profile",
+            "cnsa2",
+        ])?;
+        let addr = run.addr_after("Prometheus metrics server listening on ")?;
+        assert!(
+            run.seen.iter().any(|l| l.contains(
+                "Prometheus metrics server serves HTTPS only (TLS 1.3, CNSA 2.0 profile)"
+            )),
+            "the startup line names TLS 1.3 alone: {:?}",
+            run.seen
+        );
+        let agreed =
+            tls_pki::handshake_only(&addr, tls_pki::cnsa2_provider(), &pki.ca, test_timeout(10))?;
+        assert_eq!(
+            agreed.group,
+            Some(rustls::NamedGroup::MLKEM1024),
+            "a cnsa2 client agrees ML-KEM-1024: {agreed:?}"
+        );
+        let refused =
+            tls_pki::handshake_only(&addr, tls_pki::provider(), &pki.ca, test_timeout(10));
+        assert!(refused.is_err(), "a hybrid client is refused: {refused:?}");
+        let line = run.line_with("allows only ML-KEM-1024", test_timeout(10))?;
+        assert!(line.contains(PROFILE), "the log names the profile: {line}");
+        Ok(())
+    }
+
     /// F8. The metrics endpoint under cnsa2 with an ECDSA certificate does
     /// not start.
     #[cfg(feature = "metrics")]
@@ -621,9 +673,10 @@ mod http_listeners {
     }
 }
 
-/// `sipnab fleet serve`, which reads no configuration file.
+/// `sipnab fleet serve`, which reads no configuration file. (Not named
+/// `fleet_center`: that is a support file this binary does not include.)
 #[cfg(feature = "api")]
-mod fleet_center {
+mod fleet_serve {
     use super::tls_pki::{self, TestPki};
     use super::{PROFILE, Running, TestError, assert_start_refused, test_timeout};
 
@@ -792,6 +845,149 @@ mod fleet_inventory {
             "the report names the profile:\n{stderr}"
         );
         Ok(())
+    }
+}
+
+/// The vCon commands that exit before a capture starts: `--vcon-forward`,
+/// `--vcon-fetch` and `--vcon-audio-fetch` each build an HTTPS client and
+/// exit early in `main`, so each must find the profile already installed.
+#[cfg(all(feature = "vcon", any(feature = "hep", feature = "api")))]
+mod vcon_clients {
+    use super::tls_pki;
+    use super::{PROFILE, TestError, collector, run_until_exit, test_timeout};
+
+    /// A synthetic vCon uuid.
+    const UUID: &str = "018bcfe5-6800-8a6b-a667-78f1c52138a1";
+
+    /// Run `sipnab args... --no-config --tls-profile cnsa2` against the
+    /// collector at `addr`, which has the default rustls groups (no
+    /// ML-KEM-1024), and assert the handshake is refused and the error
+    /// names the profile.
+    fn assert_hybrid_server_refused(
+        addr: &str,
+        seen: &std::sync::mpsc::Receiver<super::Seen>,
+        args: &[&str],
+    ) -> Result<(), TestError> {
+        let mut argv = args.to_vec();
+        argv.extend(["--no-config", "--tls-profile", "cnsa2"]);
+        let (stderr, code) = run_until_exit(&argv, test_timeout(60))?;
+        assert!(
+            matches!(code, Some(c) if c != 0),
+            "{argv:?} must fail against {addr}, got {code:?}:\n{stderr}"
+        );
+        let saw = seen
+            .recv_timeout(test_timeout(30))
+            .map_err(|e| format!("{argv:?} never reached the server at {addr} ({e}):\n{stderr}"))?;
+        assert!(
+            saw.is_err(),
+            "{argv:?} must not complete a handshake with a hybrid server: {saw:?}"
+        );
+        assert!(
+            stderr.contains(PROFILE),
+            "{argv:?}: the error names the profile:\n{stderr}"
+        );
+        Ok(())
+    }
+
+    /// A private (0600) credential file in `dir` holding `line`: the store
+    /// commands refuse to start without one. Synthetic.
+    fn auth_file(dir: &std::path::Path, line: &str) -> Result<String, TestError> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = dir.join("auth");
+        std::fs::write(&path, line)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    /// F14. `--vcon-fetch` under cnsa2 refuses a store without ML-KEM-1024.
+    #[test]
+    fn f_vcon_fetch_refuses_a_hybrid_store() -> Result<(), TestError> {
+        let pki = tls_pki::mldsa87_pki("vcon-fetch-hybrid")?;
+        let (addr, seen) = collector(tls_pki::provider(), &pki)?;
+        let out = pki.dir.path().join("out");
+        let url = format!("https://{addr}/{{uuid}}");
+        let auth = auth_file(pki.dir.path(), "not-a-real-token\n")?;
+        assert_hybrid_server_refused(
+            &addr,
+            &seen,
+            &[
+                "--vcon-fetch",
+                UUID,
+                "--vcon-fetch-url",
+                &url,
+                "--vcon-fetch-ca",
+                &pki.ca_file,
+                "--vcon-fetch-kind",
+                "conserver",
+                "--vcon-fetch-auth-file",
+                &auth,
+                "--vcon-fetch-out",
+                &out.to_string_lossy(),
+            ],
+        )
+    }
+
+    /// F15. `--vcon-forward` under cnsa2 refuses a store without
+    /// ML-KEM-1024.
+    #[test]
+    fn f_vcon_forward_refuses_a_hybrid_store() -> Result<(), TestError> {
+        let pki = tls_pki::mldsa87_pki("vcon-forward-hybrid")?;
+        let (addr, seen) = collector(tls_pki::provider(), &pki)?;
+        let spool = pki.dir.path().join("spool");
+        std::fs::create_dir(&spool)?;
+        std::fs::write(
+            spool.join(format!("{UUID}.vcon.json")),
+            format!("{{\"vcon\":\"0.0.1\",\"uuid\":\"{UUID}\"}}"),
+        )?;
+        let url = format!("https://{addr}/v1/vcons");
+        let auth = auth_file(pki.dir.path(), "Authorization: Bearer not-a-real-token\n")?;
+        assert_hybrid_server_refused(
+            &addr,
+            &seen,
+            &[
+                "--vcon-forward",
+                &spool.to_string_lossy(),
+                "--vcon-forward-url",
+                &url,
+                "--vcon-forward-ca",
+                &pki.ca_file,
+                "--vcon-forward-auth-file",
+                &auth,
+                "--vcon-forward-timeout",
+                "5",
+                "--vcon-forward-once",
+            ],
+        )
+    }
+
+    /// F16. `--vcon-audio-fetch` under cnsa2 refuses a media server
+    /// without ML-KEM-1024.
+    #[test]
+    fn f_vcon_audio_fetch_refuses_a_hybrid_media_server() -> Result<(), TestError> {
+        let pki = tls_pki::mldsa87_pki("vcon-audio-hybrid")?;
+        let (addr, seen) = collector(tls_pki::provider(), &pki)?;
+        let container = pki.dir.path().join("call.vcon.json");
+        std::fs::write(
+            &container,
+            format!(
+                "{{\"vcon\":\"0.0.1\",\"uuid\":\"{UUID}\",\"dialog\":[{{\"type\":\"recording\",\
+                 \"url\":\"https://{addr}/call.wav\",\"mediatype\":\"audio/x-wav\",\
+                 \"content_hash\":\"sha512-x\"}}]}}"
+            ),
+        )?;
+        let out = pki.dir.path().join("out");
+        assert_hybrid_server_refused(
+            &addr,
+            &seen,
+            &[
+                "--vcon-audio-fetch",
+                &container.to_string_lossy(),
+                "--vcon-audio-fetch-out",
+                &out.to_string_lossy(),
+                "--vcon-audio-fetch-ca",
+                &pki.ca_file,
+            ],
+        )
     }
 }
 

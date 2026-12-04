@@ -3322,7 +3322,7 @@ pub struct ListenerArgs {
     /// TLS profile of every TLS listener and client: hybrid (default; TLS 1.3
     /// and 1.2, X25519MLKEM768 first with classical fallback) or cnsa2 (TLS
     /// 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; anything
-    /// else is refused). Overrides [tls] profile.
+    /// else is refused). Overrides `[tls] profile`.
     #[arg(help_heading = "Network listeners", long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
 

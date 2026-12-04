@@ -28,7 +28,8 @@ scripts/cnsa2-fixtures.sh openssl
 
 The script runs each tool in a container from the Debian image pinned by
 digest on the `FROM` line of `scripts/cnsa2/wolfssl.Dockerfile`, and builds wolfSSL and wolfCLU from
-release tarballs checked by SHA-256. wolfSSL is GPL-3.0; it runs as a
-separate program and is never linked into sipnab. A git checkout leaves the
+release tarballs checked by SHA-256. wolfSSL is GPL-3.0 (GPL-2.0
+with the software its `LICENSING` file lists) or commercially licensed. It
+runs as a separate program and is never linked into sipnab. A git checkout leaves the
 keys at mode 0644, so the tests copy them to a temporary directory at 0600
 first.

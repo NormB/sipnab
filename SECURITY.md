@@ -147,10 +147,13 @@ agreed group for each kind of endpoint and for the classical fallbacks.
 profile on every endpoint above with the algorithms of
 draft-becker-cnsa2-tls-profile-06: TLS 1.3 only, TLS_AES_256_GCM_SHA384
 only, ML-KEM-1024 only, and ML-DSA-87 only for certificates and handshake
-signatures, sipnab's own included. A peer without them is refused, with a
-message naming the requirement; a listener whose certificate or key is not
-ML-DSA-87 stops sipnab at startup. It has no classical fallback and no
-X25519 hedge. [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md) says when
+signatures, sipnab's own included. sipnab refuses a peer without them,
+with a message naming the requirement, and a listener whose certificate or
+key is not ML-DSA-87 stops sipnab at startup. Failing closed is a sipnab
+design choice: section 5 of the draft requires it only when
+interoperability with peers that are not CNSA-compliant is not intended,
+the case this profile serves. It has no classical fallback and no X25519
+hedge. In exchange it uses ML-KEM-1024, the highest ML-KEM security level. [Use the CNSA 2.0 TLS profile](docs/tls-cnsa2.md) says when
 to use it and how to make the certificates with a private CA. The tests are
 in `src/tls_files/cnsa2_tests.rs` and `src/tls_files/cnsa2_tests/fixtures.rs`.
 
@@ -158,7 +161,7 @@ These parts stay classical under the `hybrid` profile:
 
 | Item | Why it stays classical |
 |---|---|
-| Server and client certificates (RSA, ECDSA, Ed25519) | Let's Encrypt does not issue ML-DSA certificates yet ([Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms), 3 December 2026). A signature is checked during the handshake, so it cannot be recorded now and forged later. The `cnsa2` profile uses ML-DSA-87 certificates from a private CA. |
+| Server and client certificates (RSA, ECDSA, Ed25519) | Let's Encrypt does not issue ML-DSA certificates yet ([Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms), December 3, 2026). A signature is checked during the handshake, so it cannot be recorded now and forged later. The `cnsa2` profile uses ML-DSA-87 certificates from a private CA. |
 | Decrypting captured TLS from a keylog (`--keylog`) | It decrypts traffic other systems produced. A TLS 1.3 keylog holds the traffic secrets, so it works whatever group the peers agreed, X25519MLKEM768 included. |
 | TLS 1.2 RSA key-exchange decryption (`--tls-key`) | It reads legacy captures, and never applies to ECDHE or hybrid sessions. |
 | eBPF plaintext capture | It reads plaintext before encryption, so the key exchange does not matter. |

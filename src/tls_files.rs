@@ -33,6 +33,10 @@ use anyhow::{Context, Result, ensure};
 /// Named explicitly rather than taken from the process default, which
 /// `ClientConfig::builder()` panics on when no provider is installed. A capture
 /// tool must not abort a run inside a builder.
+///
+/// The HEP sender is the one caller outside tests; every other surface
+/// takes [`provider_for`] with the profile it was given.
+#[cfg(any(feature = "hep", all(test, any(feature = "api", feature = "metrics"))))]
 pub(crate) fn provider() -> std::sync::Arc<rustls::crypto::CryptoProvider> {
     provider_for(active_profile())
 }
@@ -59,6 +63,17 @@ pub(crate) fn install_profile(profile: TlsProfile) -> Result<()> {
 /// This run's TLS profile: the one [`install_profile`] set, else `hybrid`.
 pub(crate) fn active_profile() -> TlsProfile {
     ACTIVE_PROFILE.get().copied().unwrap_or_default()
+}
+
+/// The TLS versions a listener under `profile` serves, as its startup line
+/// names them: `hybrid` keeps rustls's TLS 1.2 and 1.3; `cnsa2` has a TLS
+/// 1.3 suite only, so it serves TLS 1.3 alone.
+#[cfg(any(feature = "api", feature = "metrics"))]
+pub(crate) fn served_versions(profile: TlsProfile) -> &'static str {
+    match profile {
+        TlsProfile::Hybrid => "TLS 1.2/1.3",
+        TlsProfile::Cnsa2 => "TLS 1.3, CNSA 2.0 profile",
+    }
 }
 
 /// The crypto provider of `profile`. The one place a profile becomes

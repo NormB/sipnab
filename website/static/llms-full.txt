@@ -25111,7 +25111,7 @@ It exits `0` when every instance answered and there is no finding, `1` when an i
 - `--tls-cert <FILE>` and `--tls-key <FILE>`: serve HTTPS with this certificate chain and key. The key must be readable by this user only.
 - `--tls-client-ca <FILE>`: require each member to present a TLS client certificate from a CA in this PEM file, as well as its token (mutual TLS). Needs `--tls-cert` and `--tls-key`. Alone it means `--tls-client-auth required`. The rules are those of `--api-tls-client-ca`. How-to: [Require client certificates](mtls.md#require-member-certificates-on-a-fleet-center).
 - `--tls-client-auth <off|optional|required>`: when the center asks for a client certificate. Default `required` with `--tls-client-ca`, else `off`. sipnab refuses `optional` or `required` without `--tls-client-ca`. `off` wins over `--tls-client-ca`.
-- `--tls-profile <hybrid|cnsa2>`: the TLS profile of the listener. Default `hybrid`. Under `cnsa2` the certificate and key must be ML-DSA-87, or the center does not start, and a member that does not offer TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 is refused. The command reads no configuration file, so `[tls] profile` does not apply. How-to: [Use the CNSA 2.0 TLS profile](tls-cnsa2.md). Unreleased.
+- `--tls-profile <hybrid|cnsa2>`: the TLS profile of the listener. Default `hybrid`. Under `cnsa2` the certificate and key must be ML-DSA-87, or the center does not start, and the center refuses a member that does not offer TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87. The command reads no configuration file, so `[tls] profile` does not apply. How-to: [Use the CNSA 2.0 TLS profile](tls-cnsa2.md). Unreleased.
 - `--retention-hours <HOURS>`: hours a member stays after its last heartbeat, 1 to 87600. Default `72`. A build with the history store keeps heartbeats that long too, by whole UTC days.
 - `--silent-after-missed <N>`: a member is silent once more than this many of its heartbeat intervals pass without one, 1 to 1000. Default `3`.
 - `--allowed-host <HOST>`: a `Host` value to serve beyond the loopback names and the bound address, such as the name members use for the center (repeatable). `*` turns the check off.
@@ -38616,7 +38616,7 @@ forwarder, `sipnab g729 install` and every other HTTPS client
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `profile` | string | `"hybrid"` | `"hybrid"`: TLS 1.3 and 1.2, X25519MLKEM768 first with classical groups after it. `"cnsa2"`: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; a peer that does not agree them is refused, and a listener whose certificate or key is not ML-DSA-87 stops sipnab at startup. Another value stops sipnab at startup with an error that names it. Flag: `--tls-profile` |
+| `profile` | string | `"hybrid"` | `"hybrid"`: TLS 1.3 and 1.2, X25519MLKEM768 first with classical groups after it. `"cnsa2"`: TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; sipnab refuses a peer that does not agree them, and a listener whose certificate or key is not ML-DSA-87 stops sipnab at startup. Another value stops sipnab at startup with an error that names it. Flag: `--tls-profile` |
 
 ```toml
 [tls]
@@ -68952,14 +68952,14 @@ Check for the startup line `asks clients for a certificate (optional)` or
 `--tls-profile cnsa2` (or `[tls] profile = "cnsa2"`) limits every TLS
 listener and client in sipnab to the algorithms of the CNSA 2.0 profile for
 TLS 1.3: TLS 1.3, the cipher suite TLS_AES_256_GCM_SHA384, ML-KEM-1024 key
-exchange and ML-DSA-87 certificates and signatures. A peer that offers
-anything else is refused, and sipnab names the requirement the peer did not
+exchange and ML-DSA-87 certificates and signatures. sipnab refuses a peer
+that offers anything else and names the requirement the peer did not
 meet. Use it where a policy requires CNSA 2.0 algorithms on every link and
 every peer can meet them.
 
 The profile follows the algorithm requirements of
 [draft-becker-cnsa2-tls-profile-06](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/06/)
-(30 October 2026, an Internet-Draft, not a standard).
+(October 30, 2026, an Internet-Draft, not a standard).
 
 On this page:
 
@@ -68991,38 +68991,42 @@ The profile applies to every TLS endpoint sipnab has:
   fetch, enrich and `x5u` fetch, fleet members, `sipnab fleet inventory` and
   `sipnab g729 install`.
 
-A run has one profile. It is set once at startup, before any endpoint is
-built.
+A run has one profile. sipnab sets it once at startup, before it builds any
+endpoint.
 
 What the profile does not do:
 
 - **No revocation checks.** Section 11 of the draft asks a server, and a
-  client that is asked for a certificate, to provide certificate status
-  through CRL distribution points or OCSP. sipnab does not read CRLs, does
-  not ask OCSP responders and does not staple OCSP responses, under either
-  profile.
+  client that a server asks for a certificate, to provide certificate status
+  through CRL distribution points or OCSP. sipnab does not read certificate
+  revocation lists, does not ask OCSP responders and does not staple OCSP
+  responses, under either profile.
 - **No DTLS.** sipnab has no DTLS endpoint; section 13 of the draft does not
   apply.
 
 ## When not to use it
 
 - **A peer without ML-KEM-1024 cannot connect.** There is no classical
-  fallback: a client that offers only X25519, or only the hybrid
-  X25519MLKEM768, is refused. Every peer must offer TLS 1.3, ML-KEM-1024,
+  fallback: sipnab refuses a client that offers only X25519, or only the
+  hybrid X25519MLKEM768. Every peer must offer TLS 1.3, ML-KEM-1024,
   TLS_AES_256_GCM_SHA384 and ML-DSA-87. Keep the `hybrid` default when one
-  of them cannot.
+  of them cannot. Failing closed is a choice sipnab makes for this
+  profile. Section 5 of the draft requires a session to fail when CNSA
+  compliance is not achieved only "if interoperability with
+  non-CNSA-compliant clients or servers is not intended". `cnsa2` serves
+  that case and has no mode that accepts other peers.
 - **The key exchange rests on ML-KEM alone.** The default `hybrid` profile
   combines X25519 with ML-KEM-768, so its key stays safe while either
   algorithm holds. `cnsa2` has no X25519 part. The Cryptography Incident
   Review Group's
-  [statement of 30 November 2026](https://cirg.org/statements/1/) says "At
+  [statement of November 30, 2026](https://cirg.org/statements/1/) says "At
   present, the reported attack falls far short of compromising the current
   NIST standards", recommends that adopters "choose the highest security
   level each application can support", and says "We also encourage hybrids
   that combine schemes based on different mathematical foundations". The
   `cnsa2` profile uses the highest ML-KEM level and no hybrid.
 - **A public CA certificate does not work.** Let's Encrypt does not issue
-  ML-DSA certificates yet: its post of 3 December 2026,
+  ML-DSA certificates yet: its post of December 3, 2026,
   [Cryptographic Algorithm Plans and Recommendations](https://letsencrypt.org/2026/12/03/crypto-algorithms),
   lists ECDSA P-256 and P-384 and RSA end-entity certificates. The same post
   says Let's Encrypt is "aiming to make MTCs generally available in early
@@ -69030,8 +69034,9 @@ What the profile does not do:
   `cnsa2` accepts only X.509 certificates whose key and signature are
   ML-DSA-87. So `cnsa2` needs a private CA, made as below.
   The `hybrid` default works with Let's Encrypt ECDSA and RSA certificates
-  as before; [Expose sipnab on the internet](mcp-estate.md) shows one issued
-  with certbot.
+  as before;
+  [Reach sipnab from outside your network](mcp-estate.md#reach-sipnab-from-outside-your-network)
+  shows one issued with certbot.
 
 ## Before you start
 
@@ -69041,7 +69046,7 @@ On this host:
   `mcp-http`, `metrics`, `vcon`, `g729`); the `full` feature set has them
   all.
 - OpenSSL 3.5 or later, or wolfCLU 0.2.0 with OpenSSL 3.5, to make the
-  certificates. OpenSSL 3.0 has no ML-DSA. The commands below were tested
+  certificates. OpenSSL 3.0 has no ML-DSA. The commands below ran as shown
   with OpenSSL 3.5.10 and wolfCLU 0.2.0 on wolfSSL 5.9.4, on 2026-12-04. To
   run them without installing anything, [`scripts/cnsa2-fixtures.sh`](https://github.com/NormB/sipnab/blob/main/scripts/cnsa2-fixtures.sh) runs
   the same commands in a Debian 13 container pinned by digest.
@@ -69052,9 +69057,6 @@ On every other system that connects to sipnab, or that sipnab connects to:
   together. Check each peer's TLS library before you switch: a HEP
   collector or sender, vcon-server, API and MCP clients, the Prometheus
   server that scrapes the metrics endpoint, and fleet members or the center.
-- vcon-server has the same profile, as `[tls] profile = "cnsa2"` in its
-  server configuration, `tls_profile` in its client file and
-  `--tls-profile` on `vcon-scale`.
 - The private CA certificate, which each peer must trust in place of the
   public CA bundle.
 
@@ -69068,7 +69070,7 @@ openssl version
 
 It must print 3.5 or later.
 
-1. Make the CA's ML-DSA-87 key:
+1. Make the ML-DSA-87 key of the CA:
 
    ```bash
    openssl genpkey -algorithm ML-DSA-87 -out ca.key
@@ -69167,7 +69169,7 @@ cannot do the rest:
   `wolfssl genkey ml-dsa -level 5` makes `wolfssl req` exit with
   `Error returned: -1.` and no other message. wolfCLU writes the key without
   the seed that OpenSSL writes, and wolfSSL then has no public key for it.
-  sipnab itself loads such a key and signs with it; only wolfCLU's own
+  sipnab itself loads such a key and signs with it. Only the wolfCLU
   commands cannot use it.
 - **It cannot sign a leaf with an ML-DSA CA.** `wolfssl ca` with an ML-DSA
   CA key prints `keytype needs added to wolfCLU_CertSignSetCA`, exits 0 and
@@ -69192,7 +69194,7 @@ The steps:
    openssl genpkey -algorithm ML-DSA-87 -out client.key
    ```
 
-2. Write the CA's extensions into a file named `wolfclu-ca.conf`:
+2. Write the extensions of the CA into a file named `wolfclu-ca.conf`:
 
    ```text
    [ req ]
@@ -69311,7 +69313,7 @@ sipnab -N -I sample-call.pcap --hep-send 192.0.2.10:9063 --hep-send-transport tl
 ```
 
 `sipnab fleet serve` and `sipnab fleet inventory` read no configuration
-file; give them `--tls-profile cnsa2`. `sipnab g729 install` reads
+file, so give them `--tls-profile cnsa2`. `sipnab g729 install` reads
 `[tls] profile` from the configuration file.
 
 sipnab refuses to start under `cnsa2` when a listener's certificate or key
@@ -69319,25 +69321,36 @@ is not ML-DSA-87, naming the file and the algorithm it found.
 
 ## Check that it works
 
-1. Connect with OpenSSL 3.5 offering the profile:
+1. Connect with OpenSSL 3.5 offering the profile, checking the certificate
+   against the CA and the name sipnab's certificate carries:
 
    ```bash
-   openssl s_client -connect 192.0.2.10:9063 -CAfile ca.pem -brief -tls1_3 \
+   openssl s_client -connect 192.0.2.10:9063 -CAfile ca.pem \
+       -verify_hostname sipnab.example.com -verify_return_error -tls1_3 \
        -groups MLKEM1024 -ciphersuites TLS_AES_256_GCM_SHA384 -sigalgs mldsa87 </dev/null
    ```
 
-   With OpenSSL 3.5.10 it prints:
+   With OpenSSL 3.5.10 its output includes these lines:
 
    ```text
-   CONNECTION ESTABLISHED
-   Protocol version: TLSv1.3
-   Ciphersuite: TLS_AES_256_GCM_SHA384
-   Peer certificate: O=Example, CN=sipnab.example.com
-   Hash used: UNDEF
-   Signature type: mldsa87
-   Verification: OK
+   Peer signature type: mldsa87
    Negotiated TLS1.3 group: MLKEM1024
+   New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+   Verify return code: 0 (ok)
    ```
+
+   Then print its exit status, which must be `0`:
+
+   ```bash
+   echo $?
+   ```
+
+   Read `Verify return code` and the exit status, not the group line alone.
+   OpenSSL prints the group line even when verification fails: with a name
+   the certificate does not carry, it still prints
+   `Negotiated TLS1.3 group: MLKEM1024`, then
+   `Verify return code: 62 (hostname mismatch)`, and exits 1. Do not pipe
+   the command into another one before reading its exit status.
 
 2. Connect with a client that offers only the hybrid group:
 
@@ -69376,8 +69389,9 @@ is not ML-DSA-87, naming the file and the algorithm it found.
 
 ## Connect a wolfSSL 5.9.4 peer
 
-wolfSSL is a separate program here: sipnab does not link it (wolfSSL is
-GPL-3.0). Checked with wolfSSL 5.9.4 on 2026-12-04, its example client and
+wolfSSL is a separate program here: sipnab does not link it. Its
+`LICENSING` file offers it under GPL-3.0, under GPL-2.0 when combined with
+the software that file lists, or under a commercial license. Checked with wolfSSL 5.9.4 on 2026-12-04, its example client and
 server need these build options beyond ML-DSA and ML-KEM:
 
 - `--enable-tls-mlkem-standalone`: without it, wolfSSL 5.9.4 offers ML-KEM
@@ -69424,7 +69438,7 @@ server need these build options beyond ML-DSA and ML-KEM:
 
    ```bash
    ./examples/server/server -p 9063 -v 4 -l TLS13-AES256-GCM-SHA384 \
-       --pqc ML_KEM_1024 -c server.pem -k server.key -d
+       --pqc ML_KEM_1024 -c server.pem -k server.key -d -b -e
    ```
 
    ```bash
@@ -69432,19 +69446,22 @@ server need these build options beyond ML-DSA and ML-KEM:
        --hep-tls-ca ca.pem --tls-profile cnsa2 --no-cli-print
    ```
 
-   The server prints the same three lines; `-d` turns off its client
-   certificate check.
+   The server prints the same three lines. `-d` turns off its client
+   certificate check. `-b` makes it listen on every interface, not on
+   127.0.0.1 alone. `-e` keeps the connection open and echoes what it
+   receives: without it the server answers the first record and closes,
+   so the HEP packets sipnab sends after that fail.
 
 ## Troubleshooting
 
 sipnab puts the setting and the file before each startup message, for
 example `--hep-tls-cert: server.pem: ` before the first row's text. The
-algorithm names in these rows are examples; sipnab names the one it found.
+algorithm names in these rows are examples. sipnab names the one it found.
 
 | Message | Cause | What to do |
 |---|---|---|
 | `the CNSA 2.0 TLS profile (cnsa2) needs an ML-DSA-87 certificate: the certificate has an ECDSA P-256 public key` | The listener's certificate is not ML-DSA-87. sipnab does not start. | Issue an ML-DSA-87 certificate from the private CA, or keep `hybrid`. |
-| `the CNSA 2.0 TLS profile (cnsa2) needs an ML-DSA-87 certificate: certificate 2 of the chain is signed with ECDSA with SHA-256` | A CA certificate in the chain is signed with another algorithm. sipnab does not start. | Make every certificate in the chain ML-DSA-87, signed with ML-DSA-87. |
+| `the CNSA 2.0 TLS profile (cnsa2) needs an ML-DSA-87 certificate: certificate 2 of the chain is signed with ECDSA with SHA-256` | Another algorithm signed a CA certificate in the chain. sipnab does not start. | Make every certificate in the chain ML-DSA-87, signed with ML-DSA-87. |
 | `the CNSA 2.0 TLS profile (cnsa2) accepts only an ML-DSA-87 private key; this key is ML-DSA-65` | The key file holds another key type, or another ML-DSA level. sipnab does not start. | Use the ML-DSA-87 key that matches the certificate. |
 | `the CNSA 2.0 TLS profile (cnsa2) allows only ML-KEM-1024 key exchange (group 0x0202), and the two ends have none in common` | The peer does not offer ML-KEM-1024: for example a client with only X25519 or X25519MLKEM768. | Enable ML-KEM-1024 on the peer, or keep `hybrid`. |
 | `the CNSA 2.0 TLS profile (cnsa2) allows only the cipher suite TLS_AES_256_GCM_SHA384 (0x1302), and the two ends have none in common` | The peer has disabled TLS_AES_256_GCM_SHA384. | Enable it on the peer. |
@@ -69453,8 +69470,8 @@ algorithm names in these rows are examples; sipnab names the one it found.
 | `the peer refused the handshake; under the CNSA 2.0 TLS profile (cnsa2) sipnab offers only TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87, so the peer may not support the profile` | The peer sent an alert without a reason sipnab can name. | Check the peer's log; it usually lacks one of the four algorithms. |
 | `wolfssl req` prints `Error returned: -1.` | The key came from `wolfssl genkey ml-dsa`. | Make the key with OpenSSL 3.5 ([wolfCLU 0.2.0](#make-the-certificates-with-wolfclu-020)). |
 
-A handshake sipnab refuses as a server is logged at debug with the reason;
-run with `SIPNAB_LOG=debug` in the environment to see it. A client refusal is in the error the client
+sipnab logs a handshake it refuses as a server at debug, with the reason.
+Run with `SIPNAB_LOG=debug` in the environment to see it. A client refusal is in the error the client
 reports, such as the HEP export summary.
 
 ---

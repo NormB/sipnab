@@ -8,8 +8,9 @@
 # fixtures) and scripts/cnsa2/wolfssl.Dockerfile (the interop peer) use.
 #
 # Runs INSIDE a container from the pinned Debian image; never on the host.
-# wolfSSL is GPL-3.0: it is built and run as a separate program here and is
-# never linked into sipnab.
+# wolfSSL is GPL-3.0 (GPL-2.0 with the software its LICENSING file lists)
+# or commercially licensed: it is built and run as a separate program here
+# and is never linked into sipnab.
 #
 #   WOLFSSL_TAG, WOLFSSL_SHA256, WOLFCLU_TAG, WOLFCLU_SHA256   pinned sources
 #   OPENSSL_PKG  the Debian openssl package version

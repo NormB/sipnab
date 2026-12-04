@@ -2393,6 +2393,7 @@ static SPECS: &[Spec] = &[
             "tls",
         ],
     ),
+    ("tls-profile", Kind::Choice, &[]),
     (
         "hep-id",
         Kind::Int {
@@ -4174,6 +4175,7 @@ fn fingerprint(cli: &sipnab::cli::Cli, config: &sipnab::config::Config) -> Strin
         format!("{:?}", cli.api_allowed_hosts(config)),
         format!("{:?}", cli.api_console(config)),
         format!("{:?}", cli.tls_settings_problem(config)),
+        format!("{:?}", cli.tls_profile(config)),
         format!("{:?}", cli.api_peer_rate_limit(config)),
         format!("{:?}", cli.tracked_peer_capacity(config)),
         format!("{:?}", cli.color_mode(config)),

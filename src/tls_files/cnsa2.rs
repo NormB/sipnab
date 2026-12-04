@@ -37,6 +37,8 @@ pub(super) const PROFILE: &str = "the CNSA 2.0 TLS profile (cnsa2)";
 
 /// The DER content of ML-DSA-87's AlgorithmIdentifier: its OID,
 /// 2.16.840.1.101.3.4.3.19, and no parameters ([RFC 9881 section 2](https://www.rfc-editor.org/rfc/rfc9881.html#section-2)).
+/// Used by [`check_chain`], which only a listener needs.
+#[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
 const MLDSA87_ALGID: &[u8] = &[
     0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13,
 ];

@@ -477,7 +477,7 @@ either finds a Sipnab span in Tempo or explicitly says traces are unavailable.
 
 **Evidence:** REST health always returns literal `ok`
 ([`src/output/api.rs:595-597`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L595-L597); [`docs/rest-api.md:870-872`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L870-L872)<!-- "### GET /health" -->), and MCP health is also
-unconditional ([`src/mcp/transport.rs:746-749`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L746-L749)<!-- "let mcp_router = Router::new()" -->). Existing capture state is not
+unconditional ([`src/mcp/transport.rs:749-752`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L749-L752)<!-- "let mcp_router = Router::new()" -->). Existing capture state is not
 consulted by these probes.
 
 **Impact:** an orchestrator can route to or retain a process whose worker/source

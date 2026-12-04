@@ -71,7 +71,9 @@ struct Pki {
     key_der: Vec<u8>,
     /// The client chain (DER), the leaf first.
     client_chain: Vec<CertificateDer<'static>>,
-    /// The client key (PKCS#8 DER).
+    /// The client key (PKCS#8 DER). Only the client-certificate tests,
+    /// which need the REST API's verifier, read it.
+    #[cfg(feature = "api")]
     client_key: Vec<u8>,
 }
 
@@ -82,6 +84,7 @@ impl Pki {
     }
 
     /// The client key, as rustls takes it.
+    #[cfg(feature = "api")]
     fn client_key(&self) -> PrivateKeyDer<'static> {
         PrivateKeyDer::Pkcs8(self.client_key.clone().into())
     }
@@ -147,7 +150,9 @@ fn pki3(
         ExtendedKeyUsagePurpose::ServerAuth,
         "sipnab test server",
     )?;
-    let (client, client_key) = leaf(
+    // The certificate and its key: the key is read only by the api
+    // client-certificate tests, so it is taken from the pair in that cfg.
+    let client = leaf(
         client_alg,
         ExtendedKeyUsagePurpose::ClientAuth,
         "sipnab test client",
@@ -172,8 +177,9 @@ fn pki3(
         key,
         chain: vec![server.der().clone(), ca_cert.der().clone()],
         key_der: server_key.serialize_der(),
-        client_chain: vec![client.der().clone(), ca_cert.der().clone()],
-        client_key: client_key.serialize_der(),
+        client_chain: vec![client.0.der().clone(), ca_cert.der().clone()],
+        #[cfg(feature = "api")]
+        client_key: client.1.serialize_der(),
         dir,
     })
 }
@@ -339,7 +345,9 @@ struct Agreed {
     version: Option<ProtocolVersion>,
     /// Full, full after a HelloRetryRequest, or resumed.
     kind: Option<HandshakeKind>,
-    /// Whether the server saw a client certificate.
+    /// Whether the server saw a client certificate (read by the
+    /// client-certificate tests, which need the `api` feature).
+    #[cfg(feature = "api")]
     client_cert: bool,
 }
 
@@ -392,6 +400,7 @@ fn handshake(
                 suites: (suite(&server), suite(&client)),
                 version: client.protocol_version(),
                 kind: client.handshake_kind(),
+                #[cfg(feature = "api")]
                 client_cert: server.peer_certificates().is_some(),
             });
         }
@@ -1414,15 +1423,23 @@ fn e_hybrid_has_no_refusal_reasons() {
 /// E7. Under cnsa2, an error that is not about the profile has no reason.
 #[test]
 fn e_an_unrelated_error_has_no_reason() {
-    for e in [
-        rustls::Error::DecryptError,
-        rustls::Error::InvalidCertificate(rustls::CertificateError::Expired),
-        rustls::Error::NoCertificatesPresented,
+    // Each case carries a fixed label for the assertion message, so no
+    // error value is formatted into it.
+    for (label, e) in [
+        ("DecryptError", rustls::Error::DecryptError),
+        (
+            "InvalidCertificate(Expired)",
+            rustls::Error::InvalidCertificate(rustls::CertificateError::Expired),
+        ),
+        (
+            "NoCertificatesPresented",
+            rustls::Error::NoCertificatesPresented,
+        ),
     ] {
         assert_eq!(
             super::refusal_reason(TlsProfile::Cnsa2, &e),
             None,
-            "{e:?} is not a profile refusal"
+            "{label} is not a profile refusal"
         );
     }
 }
@@ -1685,4 +1702,21 @@ fn e_the_pki_files_match_the_chain() -> Result<(), TestError> {
     let read = super::pem_certificates(&pki.cert)?;
     assert_eq!(read, pki.chain, "the chain file is the chain");
     Ok(())
+}
+
+/// E24. The startup line names the versions each profile serves: TLS 1.2
+/// and 1.3 under `hybrid`, TLS 1.3 alone under `cnsa2`.
+#[cfg(any(feature = "api", feature = "metrics"))]
+#[test]
+fn e_the_startup_line_names_each_profiles_versions() {
+    assert_eq!(
+        super::served_versions(TlsProfile::Hybrid),
+        "TLS 1.2/1.3",
+        "hybrid"
+    );
+    assert_eq!(
+        super::served_versions(TlsProfile::Cnsa2),
+        "TLS 1.3, CNSA 2.0 profile",
+        "cnsa2 serves TLS 1.3 only"
+    );
 }

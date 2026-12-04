@@ -12,7 +12,8 @@
 # Each tool runs in a container from an image pinned by digest, with a
 # pinned package or source version (scripts/cnsa2/lib.sh); nothing is
 # installed on the host. The tools are never linked into sipnab: wolfSSL is
-# GPL-3.0 and is used only as an external program here.
+# GPL-3.0 (GPL-2.0 with the software its LICENSING file lists) or
+# commercially licensed, and is used only as an external program here.
 #
 # Why committed fixtures rather than in-test generation: neither tool is a
 # Rust crate, and the host's OpenSSL (3.0) has no ML-DSA. rcgen makes the
