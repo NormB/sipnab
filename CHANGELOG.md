@@ -8,9 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
-
-**Held:** post-quantum TLS, #993, lands first, with the size ceiling raised to 27 MB; the release follows at once.
+## [0.5.283] - 2026-12-03
 
 ### Changed
 
