@@ -68963,9 +68963,11 @@ On this page:
   It protects the confidentiality of what the connection carries: SIP
   messages over HEP, vCons on their way to a store, API and MCP answers,
   tokens.
-- **What stays classical.** The certificates (RSA, ECDSA, Ed25519) and their
-  signatures. The peer checks a signature during the handshake, so a
-  recording gives an attacker nothing to forge later. TLS 1.2 has no hybrid group, so
+- **What stays classical.** The certificates (RSA or ECDSA) and their
+  signatures. Certificates and signatures authenticate the handshake as it
+  happens. Breaking the signature algorithm later does not decrypt recorded
+  traffic ([RFC 8446, section 4.4.3](https://www.rfc-editor.org/rfc/rfc8446.html#section-4.4.3)).
+  TLS 1.2 has no hybrid group, so
   a TLS 1.2 connection uses a classical group.
 - **The fallback.** A peer without the hybrid group, such as one built on
   OpenSSL before 3.5, agrees on X25519, secp256r1 or secp384r1, and the
@@ -69043,11 +69045,12 @@ agrees on X25519MLKEM768 with an ECDSA certificate.
 
 ## CNSA 2.0
 
-The NSA's Commercial National Security Algorithm Suite 2.0 sets a stricter
-profile for TLS. Its profile for TLS 1.3,
+The Commercial National Security Algorithm (CNSA) Suite 2.0 is the US
+Government's algorithm policy for national security systems. A profile of
+TLS 1.3 for it,
 [draft-becker-cnsa2-tls-profile-06](https://www.ietf.org/archive/id/draft-becker-cnsa2-tls-profile-06.txt)
-(an Informational Internet-Draft of 2026-10-30 by two NSA authors, not an
-IETF standard), requires:
+(an Informational Internet-Draft of 2026-10-30, not an IETF standard, with
+one of its two authors at the NSA), requires:
 
 - TLS 1.3 only.
 - The cipher suite TLS_AES_256_GCM_SHA384 only.
@@ -69077,9 +69080,9 @@ either:
   TLS runs in AWS-LC's FIPS module. The NIST CMVP
   [certificate #5595](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5595),
   "AWS-LC 4 Cryptographic Module (dynamic)" (FIPS 140-3, validated
-  2026-11-19), lists ML-KEM among its approved algorithms. It
-  costs build tooling, build time and binary size, and the project would
-  build it only for an expected regulated deployment. Today's releases do
+  2026-11-19), lists ML-KEM among its approved algorithms. The project's
+  recommendation is to build it only if regulated deployments need it. It
+  would add build tooling, build time and binary size. Today's releases do
   not use FIPS mode.
 - **SecP384r1MLKEM1024.** RFC 10024 also defines this hybrid of P-384 and
   ML-KEM-1024. rustls 0.23.46, which sipnab uses, does not have it. When
@@ -69181,8 +69184,8 @@ check. The same check works against any sipnab TLS listener's address.
    rm api.key api.pem
    ```
 
-Steps 3 and 4 printed these lines against sipnab 0.5.283 and OpenSSL 3.5.7
-on 2026-12-04.
+Steps 3 and 4 printed these lines against sipnab 0.5.283 with OpenSSL
+3.5.7 and with OpenSSL 3.5.10, on 2026-12-04.
 
 ## Check that a connection agreed on the hybrid group
 
@@ -69199,8 +69202,8 @@ sudo journalctl -u vcon-server -o cat | grep 'agree on this key-exchange group'
 
 A forwarder on sipnab 0.5.283 or later shows as `group=X25519MLKEM768`.
 vcon-server's
-[post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/) page has
-the details.
+[SECURITY.md](https://github.com/NormB/vcon-server/blob/main/SECURITY.md#post-quantum-key-exchange)
+has the details.
 
 **Any connection, on the wire.** Capture the handshake on either host and
 read the group of the ServerHello with Wireshark's `tshark`. For a HEP sender
