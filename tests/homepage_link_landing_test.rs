@@ -303,6 +303,17 @@ const LANDINGS: &[Landing] = &[
         "CNSA 2.0 profile",
         &["ML-KEM-1024", "--tls-profile cnsa2"],
     ),
+    // The hero line and the post-quantum section.
+    (
+        "@/docs/post-quantum-tls.md",
+        "Post-quantum hybrid key exchange",
+        &["X25519MLKEM768", "first", "classical"],
+    ),
+    (
+        "@/docs/tls-cnsa2.md",
+        "Use the CNSA 2.0 TLS profile",
+        &["ML-KEM-1024", "--tls-profile cnsa2"],
+    ),
     (
         "@/docs/cli.md#security",
         "Attack detection",
