@@ -13,7 +13,7 @@ entry that carries them.
 ### Changed
 
 - **The home page and the README lead with the post-quantum key exchange.**
-  - Effect: A line under the home page tagline and a section near the top say X25519MLKEM768 is offered first by default.
+  - Effect: A line under the home page tagline and a section near the top say X25519MLKEM768 is on by default.
   - Effect: Both name the opt-in CNSA 2.0 profile, `--tls-profile cnsa2`, which uses ML-KEM-1024 alone.
   - Docs: [Post-quantum TLS](docs/post-quantum-tls.md)
 

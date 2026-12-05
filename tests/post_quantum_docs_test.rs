@@ -35,6 +35,9 @@ const HERO_LINE: &str = "<p class=\"hero-pq\">";
 /// The post-quantum section near the top of the home page, and its text.
 const SECTION: &str = "<section class=\"pq-callout\" id=\"post-quantum\">";
 const SECTION_TEXT: &str = "<p class=\"pq-text\">";
+/// The Security card's "Post-quantum TLS" row.
+const SECURITY_ROW: &str =
+    "<li><a class=\"cap-name\" href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">";
 /// The section of the page that holds the table.
 const TABLE_HEADING: &str = "What each connection uses";
 /// The calls that put a TLS configuration on the one provider.
@@ -110,7 +113,17 @@ fn home_findings(home: &str, readme: &str) -> Vec<String> {
                     found.push(format!("the hero's post-quantum line does not say {term}"));
                 }
             }
+            if text.contains("offered first") {
+                found.push("the hero's post-quantum line says offered first".to_owned());
+            }
         }
+    }
+    // Listeners take the client's order, so "offered first" holds only for the
+    // connections sipnab makes; the short surfaces must not claim it.
+    if let Some((_, _, text)) = element(home, SECURITY_ROW, "</li>")
+        && text.contains("offered first")
+    {
+        found.push("the Security row Post-quantum TLS says offered first".to_owned());
     }
     match element(home, SECTION, "</section>") {
         None => found.push("the home page has no post-quantum section".to_owned()),
@@ -355,13 +368,34 @@ fn the_page_names_every_tls_endpoint_and_each_uses_the_provider() -> Result<(), 
 
 const HOME: &str = concat!(
     "<section class=\"hero\">\n<p class=\"hero-tagline\">t</p>\n",
-    "<p class=\"hero-pq\">TLS: <a href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">X25519MLKEM768</a> offered first by default; ",
+    "<p class=\"hero-pq\">TLS: <a href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">X25519MLKEM768</a> on by default; ",
     "an opt-in <a href=\"{{ get_url(path='@/docs/tls-cnsa2.md') }}\">CNSA 2.0 profile</a>.</p>\n</section>\n",
     "<section class=\"pq-callout\" id=\"post-quantum\">\n",
     "<p class=\"pq-text\">Offers <code>X25519MLKEM768</code> first,\n      then a classical group. ",
     "<code>--tls-profile cnsa2</code> uses ML-KEM-1024 alone.</p>\n",
-    "<p><a href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">a</a> <a href=\"{{ get_url(path='@/docs/tls-cnsa2.md') }}\">b</a></p>\n</section>\n"
+    "<p><a href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">a</a> <a href=\"{{ get_url(path='@/docs/tls-cnsa2.md') }}\">b</a></p>\n</section>\n",
+    "<li><a class=\"cap-name\" href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">Post-quantum TLS</a> ",
+    "<span class=\"cap-text\"><code>X25519MLKEM768</code> on by default.</span></li>\n"
 );
+
+#[test]
+fn offered_first_in_the_hero_line_or_the_security_row_is_named() {
+    let home = HOME
+        .replacen("on by default;", "offered first by default;", 1)
+        .replacen(
+            "</code> on by default.",
+            "</code> offered first by default.",
+            1,
+        );
+    assert_eq!(
+        home_findings(&home, README),
+        [
+            "the hero's post-quantum line says offered first",
+            "the Security row Post-quantum TLS says offered first",
+        ],
+        "listeners do not offer, so neither short surface may say offered first"
+    );
+}
 
 const README: &str = "- **Post-quantum TLS.** Offers X25519MLKEM768 first, then a\n  classical group. `--tls-profile cnsa2` uses ML-KEM-1024 alone.\n  [More](docs/post-quantum-tls.md), [CNSA](docs/tls-cnsa2.md)\n";
 

@@ -315,6 +315,11 @@ const LANDINGS: &[Landing] = &[
         &["ML-KEM-1024", "--tls-profile cnsa2"],
     ),
     (
+        "@/docs/post-quantum-tls.md",
+        "post-quantum TLS",
+        &["X25519MLKEM768", "classical", "openssl s_client"],
+    ),
+    (
         "@/docs/cli.md#security",
         "Attack detection",
         &["scanner", "fraud", "wangiri", "--reg-flood"],
