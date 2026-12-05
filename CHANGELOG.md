@@ -8,6 +8,15 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The home page and the README lead with the post-quantum key exchange.**
+  - Effect: A line under the home page tagline and a section near the top say X25519MLKEM768 is on by default.
+  - Effect: Both name the opt-in CNSA 2.0 profile, `--tls-profile cnsa2`, which uses ML-KEM-1024 alone.
+  - Docs: [Post-quantum TLS](docs/post-quantum-tls.md)
+
 ## [0.5.284] - 2026-12-04
 
 ### Added

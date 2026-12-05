@@ -863,6 +863,18 @@ input:focus-visible,
   &:hover { color: $accent; border-bottom-color: $accent; }
 }
 
+// The one-line post-quantum statement under the tagline. Its links are
+// underlined: $link on $text-dim is under 3:1.
+.hero-pq {
+  font-size: 0.95rem;
+  color: $text-dim;
+  line-height: 1.5;
+  margin: 0 auto 0.85rem;
+  max-width: 36rem;
+
+  a { text-decoration: underline; }
+}
+
 .hero-sub {
   font-size: 1.05rem;
   color: $text-dim;
@@ -1993,6 +2005,31 @@ input:focus-visible,
 .arch-inner {
   max-width: 900px;
   margin: 0 auto;
+}
+
+// Post-quantum TLS section, under the system map.
+.pq-callout {
+  @extend %home-section;
+}
+
+.pq-inner {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.pq-text {
+  color: $text-dim;
+  line-height: 1.65;
+  margin: 0 0 1rem;
+}
+
+// Underlined: $link on $text-dim is under 3:1.
+.pq-links {
+  color: $text-dim;
+  line-height: 1.65;
+  margin: 0;
+
+  a { text-decoration: underline; }
 }
 
 // Four stat tiles — the column count must match or the last tile orphans.
