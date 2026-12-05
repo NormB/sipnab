@@ -4,9 +4,11 @@
 //! The post-quantum key-exchange claims of the home page, the README and
 //! `docs/post-quantum-tls.md` are held to the code.
 //!
-//! - The home page's capability row "Post-quantum TLS" links the page, names
-//!   X25519MLKEM768, and its text stands word for word in the README, which
-//!   links the page too.
+//! - The home page's hero carries a one-line post-quantum statement that
+//!   says "by default" and links the post-quantum TLS and CNSA 2.0 pages.
+//! - Its post-quantum section names X25519MLKEM768, `--tls-profile cnsa2`
+//!   and ML-KEM-1024, links both pages, and its text stands word for word
+//!   in the README (backticks aside), which links both pages too.
 //! - Each row of the page's table "What each connection uses" names a source
 //!   file whose code outside its test modules builds its TLS configuration on
 //!   the one provider: it calls `tls_files::provider()`,
@@ -26,6 +28,16 @@ type TestError = Box<dyn std::error::Error>;
 const PAGE: &str = "docs/post-quantum-tls.md";
 /// The home page's link to that page.
 const HOME_LINK: &str = "get_url(path='@/docs/post-quantum-tls.md')";
+/// The home page's link to the CNSA 2.0 page.
+const CNSA_LINK: &str = "get_url(path='@/docs/tls-cnsa2.md')";
+/// The hero's one-line post-quantum statement.
+const HERO_LINE: &str = "<p class=\"hero-pq\">";
+/// The post-quantum section near the top of the home page, and its text.
+const SECTION: &str = "<section class=\"pq-callout\" id=\"post-quantum\">";
+const SECTION_TEXT: &str = "<p class=\"pq-text\">";
+/// The Security card's "Post-quantum TLS" row.
+const SECURITY_ROW: &str =
+    "<li><a class=\"cap-name\" href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">";
 /// The section of the page that holds the table.
 const TABLE_HEADING: &str = "What each connection uses";
 /// The calls that put a TLS configuration on the one provider.
@@ -69,35 +81,80 @@ fn strip_tags(html: &str) -> String {
     out
 }
 
-/// The text of the `cap-text` span of the home page's `<li>` that links the
-/// page, tags removed; None when there is no such row.
-fn home_row_text(home: &str) -> Option<String> {
-    let at = home.find(HOME_LINK)?;
-    let start = home[..at].rfind("<li>")?;
-    let end = at + home[at..].find("</li>")?;
-    let row = &home[start..end];
-    let span = row.find("<span class=\"cap-text\">")?;
-    let body = &row[span + "<span class=\"cap-text\">".len()..];
-    let close = body.rfind("</span>")?;
-    Some(strip_tags(&body[..close]))
+/// From the first `open` in `home`: the markup up to `close` and that
+/// markup's text, tags removed; None when `open` is missing.
+fn element<'a>(home: &'a str, open: &str, close: &str) -> Option<(usize, &'a str, String)> {
+    let start = home.find(open)?;
+    let body = &home[start + open.len()..];
+    let raw = &body[..body.find(close).unwrap_or(body.len())];
+    Some((start, raw, strip_tags(raw)))
 }
 
-/// What is wrong with the home page's row and its copy in the README.
+/// What is wrong with the home page's hero line, its post-quantum section,
+/// and the section's copy in the README.
 fn home_findings(home: &str, readme: &str) -> Vec<String> {
-    let Some(text) = home_row_text(home) else {
-        return vec![
-            "the home page has no capability row that links the post-quantum TLS page".to_owned(),
-        ];
-    };
     let mut found = Vec::new();
-    if !text.contains("X25519MLKEM768") {
-        found.push("the home page's row does not name X25519MLKEM768".to_owned());
+    match element(home, HERO_LINE, "</p>") {
+        None => found.push("the hero has no post-quantum line".to_owned()),
+        Some((at, raw, text)) => {
+            let in_hero = home
+                .find("<section class=\"hero\">")
+                .is_some_and(|hero| hero < at && !home[hero..at].contains("</section>"));
+            if !in_hero {
+                found.push("the hero's post-quantum line is not inside the hero".to_owned());
+            }
+            for link in [HOME_LINK, CNSA_LINK] {
+                if !raw.contains(link) {
+                    found.push(format!("the hero's post-quantum line does not link {link}"));
+                }
+            }
+            for term in ["X25519MLKEM768", "by default"] {
+                if !text.contains(term) {
+                    found.push(format!("the hero's post-quantum line does not say {term}"));
+                }
+            }
+            if text.contains("offered first") {
+                found.push("the hero's post-quantum line says offered first".to_owned());
+            }
+        }
     }
-    if !squeeze(readme).contains(&squeeze(&text)) {
-        found.push("README.md does not carry the home page's row text word for word".to_owned());
+    // Listeners take the client's order, so "offered first" holds only for the
+    // connections sipnab makes; the short surfaces must not claim it.
+    if let Some((_, _, text)) = element(home, SECURITY_ROW, "</li>")
+        && text.contains("offered first")
+    {
+        found.push("the Security row Post-quantum TLS says offered first".to_owned());
     }
-    if !readme.contains("](docs/post-quantum-tls.md") {
-        found.push("README.md does not link docs/post-quantum-tls.md".to_owned());
+    match element(home, SECTION, "</section>") {
+        None => found.push("the home page has no post-quantum section".to_owned()),
+        Some((_, raw, _)) => {
+            let text = element(raw, SECTION_TEXT, "</p>")
+                .map(|(_, _, t)| t)
+                .unwrap_or_default();
+            for term in ["X25519MLKEM768", "ML-KEM-1024", "--tls-profile cnsa2"] {
+                if !text.contains(term) {
+                    found.push(format!("the post-quantum section does not say {term}"));
+                }
+            }
+            for link in [HOME_LINK, CNSA_LINK] {
+                if !raw.contains(link) {
+                    found.push(format!("the post-quantum section does not link {link}"));
+                }
+            }
+            if text.trim().is_empty()
+                || !squeeze(&readme.replace('`', "")).contains(&squeeze(&text))
+            {
+                found.push(
+                    "README.md does not carry the home page's post-quantum section text word for word"
+                        .to_owned(),
+                );
+            }
+        }
+    }
+    for page in ["docs/post-quantum-tls.md", "docs/tls-cnsa2.md"] {
+        if !readme.contains(&format!("]({page}")) {
+            found.push(format!("README.md does not link {page}"));
+        }
     }
     found
 }
@@ -282,7 +339,7 @@ fn provider_users() -> Result<BTreeSet<String>, TestError> {
 }
 
 #[test]
-fn the_readme_carries_the_home_pages_post_quantum_row() -> Result<(), TestError> {
+fn the_home_page_leads_with_post_quantum_tls_and_the_readme_carries_it() -> Result<(), TestError> {
     let found = home_findings(&read("website/templates/index.html")?, &read("README.md")?);
     assert!(
         found.is_empty(),
@@ -310,50 +367,123 @@ fn the_page_names_every_tls_endpoint_and_each_uses_the_provider() -> Result<(), 
 // ---- The checks themselves, on made-up pages ----
 
 const HOME: &str = concat!(
+    "<section class=\"hero\">\n<p class=\"hero-tagline\">t</p>\n",
+    "<p class=\"hero-pq\">TLS: <a href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">X25519MLKEM768</a> on by default; ",
+    "an opt-in <a href=\"{{ get_url(path='@/docs/tls-cnsa2.md') }}\">CNSA 2.0 profile</a>.</p>\n</section>\n",
+    "<section class=\"pq-callout\" id=\"post-quantum\">\n",
+    "<p class=\"pq-text\">Offers <code>X25519MLKEM768</code> first,\n      then a classical group. ",
+    "<code>--tls-profile cnsa2</code> uses ML-KEM-1024 alone.</p>\n",
+    "<p><a href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">a</a> <a href=\"{{ get_url(path='@/docs/tls-cnsa2.md') }}\">b</a></p>\n</section>\n",
     "<li><a class=\"cap-name\" href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">Post-quantum TLS</a> ",
-    "<span class=\"cap-text\">Offers <code>X25519MLKEM768</code> first,\n      then a classical group.</span></li>"
+    "<span class=\"cap-text\"><code>X25519MLKEM768</code> on by default.</span></li>\n"
 );
 
 #[test]
-fn a_readme_with_the_row_text_and_the_link_passes() {
-    let readme = "- **Post-quantum TLS.** Offers X25519MLKEM768 first, then a\n  classical group. [More](docs/post-quantum-tls.md)\n";
+fn offered_first_in_the_hero_line_or_the_security_row_is_named() {
+    let home = HOME
+        .replacen("on by default;", "offered first by default;", 1)
+        .replacen(
+            "</code> on by default.",
+            "</code> offered first by default.",
+            1,
+        );
     assert_eq!(
-        home_findings(HOME, readme),
+        home_findings(&home, README),
+        [
+            "the hero's post-quantum line says offered first",
+            "the Security row Post-quantum TLS says offered first",
+        ],
+        "listeners do not offer, so neither short surface may say offered first"
+    );
+}
+
+const README: &str = "- **Post-quantum TLS.** Offers X25519MLKEM768 first, then a\n  classical group. `--tls-profile cnsa2` uses ML-KEM-1024 alone.\n  [More](docs/post-quantum-tls.md), [CNSA](docs/tls-cnsa2.md)\n";
+
+#[test]
+fn a_home_page_and_readme_that_agree_pass() {
+    assert_eq!(
+        home_findings(HOME, README),
         Vec::<String>::new(),
-        "the same words without the tags, wrapped differently"
+        "the same words without the tags or backticks, wrapped differently"
     );
 }
 
 #[test]
-fn a_readme_without_the_text_or_the_link_is_named() {
+fn a_readme_without_the_text_or_the_links_is_named() {
     assert_eq!(
         home_findings(HOME, "Offers X25519MLKEM768 first.\n"),
         [
-            "README.md does not carry the home page's row text word for word",
+            "README.md does not carry the home page's post-quantum section text word for word",
             "README.md does not link docs/post-quantum-tls.md",
+            "README.md does not link docs/tls-cnsa2.md",
         ],
-        "both missing"
+        "all missing"
     );
 }
 
 #[test]
-fn a_home_page_without_the_row_is_named() {
+fn a_home_page_without_the_hero_line_or_the_section_is_named() {
     assert_eq!(
-        home_findings("<li>Other</li>", "x"),
-        ["the home page has no capability row that links the post-quantum TLS page"],
-        "no row"
+        home_findings("<section class=\"hero\"></section>", README),
+        [
+            "the hero has no post-quantum line",
+            "the home page has no post-quantum section",
+        ],
+        "neither is there"
     );
 }
 
 #[test]
-fn a_row_without_the_group_name_is_named() {
-    let home = HOME.replace("<code>X25519MLKEM768</code>", "a hybrid group");
-    let readme =
-        "Offers a hybrid group first, then a classical group. [x](docs/post-quantum-tls.md)";
+fn a_hero_line_outside_the_hero_is_named() {
+    let home = HOME.replacen("</section>", "", 1).replacen(
+        "<p class=\"hero-tagline\">t</p>",
+        "<p class=\"hero-tagline\">t</p>\n</section>",
+        1,
+    );
+    assert_eq!(
+        home_findings(&home, README),
+        ["the hero's post-quantum line is not inside the hero"],
+        "the line moved below the hero"
+    );
+}
+
+#[test]
+fn a_hero_line_without_a_link_or_a_term_is_named() {
+    let home = HOME
+        .replacen("{{ get_url(path='@/docs/tls-cnsa2.md') }}", "x", 1)
+        .replacen(" by default;", ";", 1);
+    assert_eq!(
+        home_findings(&home, README),
+        [
+            "the hero's post-quantum line does not link get_url(path='@/docs/tls-cnsa2.md')",
+            "the hero's post-quantum line does not say by default",
+        ],
+        "the CNSA link and the scope are gone"
+    );
+}
+
+#[test]
+fn a_section_without_the_group_the_profile_or_a_link_is_named() {
+    let home = HOME
+        .replace("<code>X25519MLKEM768</code>", "a hybrid group")
+        .replace(
+            "<code>--tls-profile cnsa2</code> uses ML-KEM-1024",
+            "it uses a level",
+        )
+        .replace(
+            "<a href=\"{{ get_url(path='@/docs/post-quantum-tls.md') }}\">a</a>",
+            "a",
+        );
+    let readme = "Offers a hybrid group first, then a classical group. it uses a level alone. [x](docs/post-quantum-tls.md) [y](docs/tls-cnsa2.md)";
     assert_eq!(
         home_findings(&home, readme),
-        ["the home page's row does not name X25519MLKEM768"],
-        "the group is not named"
+        [
+            "the post-quantum section does not say X25519MLKEM768",
+            "the post-quantum section does not say ML-KEM-1024",
+            "the post-quantum section does not say --tls-profile cnsa2",
+            "the post-quantum section does not link get_url(path='@/docs/post-quantum-tls.md')",
+        ],
+        "the terms and one link are gone"
     );
 }
 
