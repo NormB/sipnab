@@ -15,7 +15,8 @@
 //! worktree B or A, builds again, and reads two facts:
 //!
 //! - whether cargo ran the build script again (`cargo build -v` prints
-//!   `Running `.../build-script-build`` only when it does), and
+//!   `Running `.../build-script-build`` only when it does; a newer cargo
+//!   names the binary `build_script_build`, and either counts), and
 //! - what the binary embedded (`SIPNAB_GIT_COMMIT`, `SIPNAB_GIT_TAG`), so a
 //!   rerun that was needed is also shown to have produced the right value.
 //!
@@ -229,7 +230,12 @@ impl Scratch {
         assert!(ok, "cargo build in worktree A failed:\n{cargo_log}");
         let reran = cargo_log.lines().any(|line| {
             let line = line.trim();
-            line.starts_with("Running `") && line.ends_with("/build-script-build`")
+            // Cargo 1.99 names the build script's binary `build-script-build`;
+            // the nightly of December 2026 (cargo 1.102) names it
+            // `build_script_build`. Both are the script running.
+            line.starts_with("Running `")
+                && (line.ends_with("/build-script-build`")
+                    || line.ends_with("/build_script_build`"))
         });
         let bin = self.target.join("debug/rerun-scratch");
         let (ok, stdout, stderr) = run(Command::new(&bin), test_timeout(60))?;
