@@ -77,6 +77,7 @@ mod pipefail_scan;
 // into the binary the commit-msg hook runs (COMMIT-MSG-HOOK-BUILDS-CARGO).
 #[path = "support/message_identity.rs"]
 mod message_identity;
+use tracked::git;
 
 use message_identity::{
     Finding, SCISSORS, Scissors, all_message_findings, guidance, guidance_for, message_findings,
@@ -2317,13 +2318,7 @@ fn commit_through_the_hook(
         root.join("scripts/lib-commit-mode.sh"),
     )?;
     let git = |extra: &[&str]| -> Result<std::process::Output, TestError> {
-        let mut cmd = Command::new("git");
-        cmd.current_dir(root);
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("GIT_") {
-                cmd.env_remove(key);
-            }
-        }
+        let mut cmd = git::isolated(root);
         Ok(cmd
             .env("SIPNAB_MESSAGE_CHECK_BIN", check_binary()?)
             .env("GIT_EDITOR", editor.unwrap_or(":"))
@@ -2531,14 +2526,7 @@ impl SignedRepo {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, TestError> {
-        let mut cmd = Command::new("git");
-        cmd.current_dir(&self.root);
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("GIT_") {
-                cmd.env_remove(key);
-            }
-        }
-        let out = cmd.args(args).output()?;
+        let out = git::isolated(&self.root).args(args).output()?;
         assert!(
             out.status.success(),
             "git {args:?}: {}",
@@ -3420,7 +3408,7 @@ fn i_e23_a_pattern_that_does_not_compile_refuses() {
 /// repository configuration and runs outside any repository.
 #[test]
 fn i_e17_the_trailer_parse_reads_no_git_configuration() {
-    let cmd = trailer_command(std::ffi::OsStr::new("git"), Scissors::Read);
+    let cmd = trailer_command(git::program(), Scissors::Read);
     let envs: Vec<(String, Option<String>)> = cmd
         .get_envs()
         .map(|(k, v)| {

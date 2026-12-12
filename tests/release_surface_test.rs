@@ -43,7 +43,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::OnceLock;
 
 use clap::CommandFactory;
@@ -52,6 +52,7 @@ use clap::CommandFactory;
 mod markdown;
 #[path = "support/release_tags.rs"]
 mod release_tags;
+use markdown::tracked::git;
 
 type TestError = Box<dyn std::error::Error>;
 
@@ -212,10 +213,7 @@ fn tag_version(tag: &str) -> Option<Version> {
 
 /// Run git in the repository and return its stdout.
 fn git(args: &[&str]) -> Result<String, TestError> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(repo())
-        .output()?;
+    let out = git::project(repo(), args)?.output()?;
     if !out.status.success() {
         return Err(format!(
             "git {args:?} failed: {}",
@@ -247,9 +245,7 @@ fn release_tags() -> Result<Vec<(Version, String)>, TestError> {
 
 /// The contents of every blob id given, through one `git cat-file --batch`.
 fn read_blobs(ids: &BTreeSet<String>) -> Result<HashMap<String, String>, TestError> {
-    let mut child = Command::new("git")
-        .args(["cat-file", "--batch"])
-        .current_dir(repo())
+    let mut child = git::project(repo(), &["cat-file", "--batch"])?
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;

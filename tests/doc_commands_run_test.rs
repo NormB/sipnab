@@ -1803,7 +1803,8 @@ fn the_hand_written_site_pages_are_walked_and_the_mirrors_are_not() -> Result<()
         ("tls-capture.md", 8),
         ("website/content/docs/api-clients.md", 1),
         ("plugins.md", 2),
-        ("website/content/docs/benchmarks.md", 1),
+        // A mirror of docs/benchmarks.md since 2026-12-11.
+        ("benchmarks.md", 1),
     ] {
         assert!(
             on(page) >= at_least,
@@ -1824,6 +1825,11 @@ fn the_hand_written_site_pages_are_walked_and_the_mirrors_are_not() -> Result<()
         on("website/content/docs/examples.md"),
         0,
         "a generated mirror was walked a second time"
+    );
+    assert_eq!(
+        on("website/content/docs/benchmarks.md"),
+        0,
+        "the generated benchmarks mirror was walked a second time"
     );
     Ok(())
 }

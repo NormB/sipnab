@@ -226,7 +226,7 @@ sipnab -N -d eth0 -O /var/captures/sip.pcapng --pcapng --split filesize:50 --aut
 
 - Verify: the run ends by itself, and `ls -l /var/captures` shows `sip.pcapng` and `sip_00001.pcapng` to `sip_00003.pcapng`, about 200 MiB together.
 - Troubleshoot: before 0.5.264, `--autostop filesize` read only the size of the open file, which each rotation starts again, so with a `--split` smaller than the limit the run never stopped. Upgrade, or stop that run with `--duration` or Ctrl-C.
-- In the TUI (no `-N`), the limit stops the capture and closes `-O` the same way. The status line shows `Autostop: filesize limit reached (200 MiB)`, and the session stays open on the calls captured so far. Releases up to 0.5.284 ignored `--autostop` in the TUI and wrote on past the limit.
+- In the TUI (no `-N`), the limit stops the capture and closes `-O` the same way. The status line shows `Autostop: filesize limit reached (200 MiB)`, and the session stays open on the calls captured so far. Releases up to 0.5.285 ignored `--autostop` in the TUI and wrote on past the limit.
 
 Stop the capture while 2 GiB are still free under `/var/captures`. The run closes its files and exits `4`:
 

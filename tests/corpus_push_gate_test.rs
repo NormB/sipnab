@@ -39,6 +39,8 @@ const END: &str = "# <<< END corpus-gate";
 #[path = "support/repo.rs"]
 mod repo;
 use repo::repo;
+#[path = "support/git.rs"]
+mod git;
 
 /// The corpus gate, exactly as it ships.
 ///
@@ -157,7 +159,7 @@ fn run_gate_seeded(
     std::fs::create_dir_all(&corpus)?;
     stub_cargo(&bindir, cargo_exit, cargo_stdout)?;
 
-    let init = Command::new("git")
+    let init = git::isolated(tmp.path())
         .args(["init", "--bare", "-q"])
         .arg(&gitdir)
         .output()?;
@@ -457,7 +459,7 @@ fn gate_targets(tree: &Path) -> Result<Vec<String>, TestError> {
             shell_quote(&args.to_string_lossy())
         ),
     )?;
-    let init = Command::new("git")
+    let init = git::isolated(tmp.path())
         .args(["init", "--bare", "-q"])
         .arg(&gitdir)
         .output()?;

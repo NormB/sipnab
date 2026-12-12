@@ -13931,7 +13931,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.283 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.284 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -13954,7 +13954,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.283` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.284` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -14143,7 +14143,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.5.283) | Plugin | `Recommends` |
+| Artifact (0.5.284) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -14183,11 +14183,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.5.283 for the
+it first, in the same shell, to the release you want, e.g. 0.5.284 for the
 latest:
 
 ```bash
-VERSION=0.5.283
+VERSION=0.5.284
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -14327,13 +14327,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.5.283, as in
+you want, e.g. 0.5.284, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.5.283
+   VERSION=0.5.284
    ```
 
 - Download the package:
@@ -14454,25 +14454,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.283-1.x86_64.rpm
+sudo dnf install ./sipnab-0.5.284-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.5.283-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.284-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.283-1.aarch64.rpm
+sudo dnf install ./sipnab-0.5.284-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.5.283-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.284-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -14958,14 +14958,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.283
+docker pull ghcr.io/normb/sipnab:0.5.284
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.5.283` | That release |
+| `0.5.284` | That release |
 | `0.5` | The newest release in the 0.5 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -15003,7 +15003,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.5.283 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.5.284 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -15016,11 +15016,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.5.283 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.5.284 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.5.283` that is
-`.github/workflows/docker.yml@refs/tags/v0.5.283`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.5.284` that is
+`.github/workflows/docker.yml@refs/tags/v0.5.284`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -15218,7 +15218,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.5.284 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.5.285 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -15442,7 +15442,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.283
+docker pull ghcr.io/normb/sipnab:0.5.284
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -22055,7 +22055,7 @@ sipnab -N -d eth0 -O /var/captures/sip.pcapng --pcapng --split filesize:50 --aut
 
 - Verify: the run ends by itself, and `ls -l /var/captures` shows `sip.pcapng` and `sip_00001.pcapng` to `sip_00003.pcapng`, about 200 MiB together.
 - Troubleshoot: before 0.5.264, `--autostop filesize` read only the size of the open file, which each rotation starts again, so with a `--split` smaller than the limit the run never stopped. Upgrade, or stop that run with `--duration` or Ctrl-C.
-- In the TUI (no `-N`), the limit stops the capture and closes `-O` the same way. The status line shows `Autostop: filesize limit reached (200 MiB)`, and the session stays open on the calls captured so far. Releases up to 0.5.284 ignored `--autostop` in the TUI and wrote on past the limit.
+- In the TUI (no `-N`), the limit stops the capture and closes `-O` the same way. The status line shows `Autostop: filesize limit reached (200 MiB)`, and the session stays open on the calls captured so far. Releases up to 0.5.285 ignored `--autostop` in the TUI and wrote on past the limit.
 
 Stop the capture while 2 GiB are still free under `/var/captures`. The run closes its files and exits `4`:
 
@@ -39833,7 +39833,7 @@ that's the laptop itself):
    build came from:
 
    ```text
-   sipnab 0.5.284 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.5.285 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -40535,7 +40535,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.284"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.285"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -41220,7 +41220,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.5.284",
+  "version": "0.5.285",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls",
                "tui", "vcon", "wasm"],
@@ -42144,7 +42144,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.284"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.285"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -53880,7 +53880,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.284",
+  "version": "0.5.285",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp", "mcp-http",
                "metrics", "native", "opus", "plugins", "tls", "tui", "vcon", "wasm"],
   "can_decrypt": true,           // tls
@@ -56748,6 +56748,227 @@ with stdout-writing flags (--json)`.
 Remove the flag, or run that analysis in a separate sipnab process. Combine
 `--mcp` with `--quiet` if you want the surrounding text-mode capture output
 suppressed entirely.
+
+---
+
+<!-- source: docs/benchmarks.md -->
+
+# Benchmarks
+
+How to measure sipnab's throughput and memory on your own capture, and the
+reference results measured on one host.
+
+- Use the how-to to size a deployment from your own traffic.
+- Use the reference tables to compare your host against a known one.
+
+The history of past regressions and the A/B sessions that measured them is in
+[Profiling: Throughput history](internals/profiling.md#throughput-history).
+
+## Measure sipnab on your own capture
+
+You need the capture, a release build of sipnab, and GNU `time`
+(`/usr/bin/time` on Linux, `gtime` from Homebrew on macOS). Run on an idle
+host: other load on the machine shows up in the result.
+
+### Time one run
+
+```sh
+/usr/bin/time -f '%e s elapsed, %M KiB peak RSS' sipnab -N -I capture.pcap --cores 4 --report --no-cli-print
+```
+
+`--report --no-cli-print` prints only the end-of-run report, so the time
+measures reconstruction rather than terminal output. The report goes to
+standard output and the measurements to standard error.
+
+The example below ran against a capture that ships with the repository. It
+discards the report and keeps the last three lines of standard error, which
+hold the packet count and the measurements:
+
+```sh
+/usr/bin/time -f '%e s elapsed, %M KiB peak RSS' sipnab -N -I tests/pcap-samples/sipp-branch-scenario.pcapng --cores 4 --report --no-cli-print 2>&1 >/dev/null | tail -n 3
+```
+
+```text
+2026-10-18T15:24:09.970240Z  INFO sipnab::capture::file: Read 8989 packets: 1 of 1 file(s) read in full
+2026-10-18T15:24:11.102812Z  INFO sipnab::app::batch: sipnab: 8989 packets, 8989 SIP messages, 0 RTP packets across 0 streams (4 cores)
+2.89 s elapsed, 54348 KiB peak RSS
+```
+
+This example ran a debug build on a host that was 12% idle. The figures show
+the format, not sipnab's throughput.
+
+Divide the packet count by the elapsed time for packets per second: 8,989
+packets in 2.89 s is about 3,100 packets per second.
+
+### Compare core counts
+
+From a checkout of the sipnab repository, [`bench/scaling.sh`](https://github.com/NormB/sipnab/blob/main/bench/scaling.sh) runs the same
+measurement at several core counts, discards one warmup run, and reports the
+median:
+
+```sh
+bench/scaling.sh "$BIN" capture.pcap --cores 1,4 --runs 3
+```
+
+Set `BIN` to the path of the sipnab binary. With no packet count given, the
+script asks sipnab to count the packets first. Output, from the same debug
+build and capture as above:
+
+```text
+binary:  sipnab 0.5.222 (16f7b0ea) features: native,tui,audio,metrics
+corpus:  capture.pcap (53500 packets)
+method:  median-of-3 after 1 discarded warmup
+host:    Linux aarch64, 14 cores
+
+cores      pkts/s    wall(s)   RSS(MiB)       runs
+------ ---------- ---------- ---------- ----------
+1           0.06M     0.8373       44.0          3
+4           0.17M     0.3170       43.7          3
+```
+
+Pick the core count with the highest `pkts/s`. On the reference host, four
+cores is faster than eight. See [Multi-core offline reconstruction](#multi-core-offline-reconstruction).
+
+### Estimate memory for a larger capture
+
+Peak memory grows with the number of calls the capture holds, at about
+27 KiB per call on the reference corpus (a dialog, two RTP streams, and their
+jitter and loss accounting). The [carrier-scale table](#throughput-and-memory-at-carrier-scale)
+gives measured points from 500 to 20,000 calls.
+
+Queries over a loaded capture add to that. Each SIP message keeps the
+position of its CSeq header, and the first query that reads a message's SDP
+(an MCP `get_capture_report` or `find_problems`, a `GET /metrics` scrape)
+keeps a summary of its media lines, so later queries do not parse the body
+again. On a 100,000-call capture this raised resident memory by 3.2% after
+the load and by 4.6% after three `get_capture_report` calls, and cut the
+instructions of three such calls by 33%. A capture that no query reads
+builds no summary.
+
+## What the throughput is for
+
+The throughput decides how much traffic one sipnab process can take, and
+therefore whether you need a collector tier.
+
+- Kamailio, OpenSIPS and Asterisk send HEP copies of their signaling to one
+  sipnab listener, so one process can answer for many proxies.
+- A proxy running 100 calls per second at roughly ten SIP messages per call
+  emits about 1,000 signaling packets per second.
+- The reference tables below measure 1.18M packets per second on one core and
+  3.52M on four, on a corpus that is 93.5% RTP. A signaling-only HEP feed
+  carries no RTP.
+
+Two limits on that arithmetic:
+
+- The tables measure offline pcap reconstruction, not the HEP receive path.
+  Read the ratio as a budget, not as a measured HEP ceiling.
+- [`--hep-rate-limit`](cli-reference.md#network-listeners) caps what a HEP
+  listener accepts. Its default is 50,000 packets per second, well below these
+  tables. Size a HEP deployment against that setting.
+
+## What the throughput includes
+
+On the reference corpus, while it posts the figures below, sipnab:
+
+- parses every SIP message into dialogs, with state, timing and PDD,
+- associates all 500,000 RTP packets into **200 media streams**, each with its
+  codec, jitter, loss and MOS,
+- mints frame pointers for anything a report can cite later, so you can
+  resolve a finding back to the captured bytes.
+
+That is full reconstruction, not line matching. A tool that only searches SIP
+text does a fraction of this work and posts a larger raw number for that reason.
+
+## Test host & method
+
+**Measured on a local release build of 0.5.211 (`15e5e7bd`), 2026-10-11, on an idle host.**
+
+- **Host:** NVIDIA Jetson Thor devboard (aarch64), 14 cores, PREEMPT_RT
+  kernel. `vmstat` showed the host 99% idle before every run, with no CI job
+  or toolchain build running.
+- **Corpus:** [`bench/carrier.py`](https://github.com/NormB/sipnab/blob/main/bench/carrier.py) — N concurrent calls, each
+  `INVITE → 100 → 180 → 200 → ACK → [bidirectional RTP] → BYE → 200`,
+  G.711 PCMU at 20 ms. At `--calls 5000` it writes 535,000 packets:
+  35,000 SIP messages and 500,000 RTP (93.5%), across 100 Call-IDs and 200 streams.
+- **Method:** offline pcap reconstruction (`-I file`), median-of-5 after one
+  discarded warmup. `pkts/s = packets ÷ wall-clock seconds`, startup included.
+- **Version:** sipnab 0.5.211, local release build `15e5e7bd` (main after
+  the v0.5.211 tag), with every feature.
+- **Published figure:** the LOWEST of three replicates, per core count.
+  The peak RSS cell is the HIGHEST of the three, the figure to plan memory against.
+  [`bench/baseline.json`](https://github.com/NormB/sipnab/blob/main/bench/baseline.json)
+  records every replicate.
+
+## Multi-core offline reconstruction
+
+`--cores N` shards packets by host pair across N worker threads. On the
+535k-packet corpus (100 Call-IDs, 200 streams), with three replicates per row:
+
+| cores | pkts/s | replicates | peak RSS |
+|------:|-------:|-----------:|---------:|
+| 1 | 1.18M | 1.18 / 1.18 / 1.18M | 168.4 MiB |
+| 2 | 2.57M | 2.59 / 2.57 / 2.60M | 107.9 MiB |
+| 4 | **3.52M** | 3.56 / 3.56 / 3.52M | 103.4 MiB |
+| 8 | 3.15M | 3.15 / 3.16 / 3.17M | 107.0 MiB |
+
+- Four cores is the peak. Eight is slower in every replicate.
+- One core uses the most memory: 168.4 MiB, against about 105 MiB on two or
+  more cores.
+
+The nightly throughput gate measures against the four-core figure.
+
+## Throughput and memory at carrier scale
+
+This sweep gives every call a unique Call-ID and unique RTP endpoints
+(`--call-ids 0 --stream-pairs 0`), so the dialog and stream tables grow with
+the call count. Measured at `--cores 4`, in the same session and on the same
+host as the table above:
+
+| calls | pkts | dialogs | streams | pkts/s | peak RSS |
+|------:|-----:|--------:|--------:|-------:|---------:|
+| 500 | 53.5k | 500 | 1,000 | 2.08M | 33.5 MiB |
+| 2,000 | 214k | 2,000 | 4,000 | 2.74M | 73.6 MiB |
+| 8,000 | 856k | 8,000 | 16,000 | 3.05M | 233.2 MiB |
+| 20,000 | 2.14M | 20,000 | 40,000 | 3.06M | 531.1 MiB |
+
+- Throughput is flat from 8,000 calls up. Reconstruction cost is per packet,
+  not per dialog, and 40,000 concurrent streams do not reduce it.
+- The smaller captures post lower figures because startup time is inside the
+  measurement. A 53.5k-packet read finishes in about 26 ms.
+- Memory grows close to linearly with tracked state, about 27 KiB per call,
+  reaching 531 MiB at 20,000 calls.
+- sipnab returns the pages of the capture file to the kernel as it reads past
+  them, so a capture larger than RAM does not need a larger working set than
+  a small one.
+
+Repeated sessions on the same host differ by more than the replicates within
+one session. Compare your results with these tables as a range, not to the
+digit.
+
+## Reproduce
+
+Full instructions, including artifact download and checksum verification, are in
+[`bench/README.md`](https://github.com/NormB/sipnab/blob/main/bench/README.md).
+The generator runs first, because both harnesses read the corpus it writes:
+
+```sh
+# Run all of these, in order.
+python3 bench/carrier.py --calls 5000 --out corpus.pcap
+bench/scaling.sh "$BIN" corpus.pcap 535000 --cores 1,2,4,8 --runs 5
+```
+
+`carrier.py` prints the composition it wrote, for example at `--calls 500`:
+
+```text
+capture.pcap: 53500 packets (3500 SIP, 50000 RTP = 93.5%), 500 calls, 100 unique Call-IDs, 200 RTP streams
+```
+
+A single timed run at four cores, with the per-message output suppressed so
+only the end-of-run report prints:
+
+```sh
+sipnab -N -I corpus.pcap --cores 4 --report --no-cli-print
+```
 
 ---
 
@@ -86798,12 +87019,16 @@ SIPNAB_GOLDEN_APPLY=1 cargo test --features full --lib capture::writer::tests::g
   "wiki-only by design". That contradicted the instruction twenty lines above
   it to run `build-site-internals.py`.)
 
-`benchmarks.md` is the one page that exists on both sides and is deliberately
-**not** generated.
+A generator writes every site copy of a docs page. `benchmarks.md` was the
+one exception until 2026-12-11.
 
-- The two copies frame the numbers differently on purpose.
-- `benchmark_tables_match_between_docs_and_website` gates the part that must
-  not differ: the measured tables.
+- Contributors edited its two copies by hand, and a test compared only their
+  tables. A measured paragraph reached `docs/` and not the site, and the two
+  copies held different figures.
+- `build-site-pages.py` now writes it, and refuses to run while a
+  `DOCS_TO_SITE` entry names a site page no generator writes.
+- `site_pages_mirror_is_current` runs that generator, so the same refusal
+  fails the gate.
 
 Both trees are in the flag-drift corpus in `tests/docs_drift_test.rs`. Both are
 in the link corpus in `tests/link_integrity_test.rs`. So the gates check each
@@ -95125,6 +95350,19 @@ The carrier-scale table moves more between sessions than within one.
 The benchmarks page once compared each carrier-scale row against the same sweep
 on 0.5.104. That table never appeared on the page, so the page dropped the comparison.
 
+### The `-N --json` export sink, 0.5.20
+
+0.5.20 rewrote the `-N --json` export sink: buffered batch writes and direct
+JSON serialization.
+
+- A same-toolchain A/B with byte-identical output measured about 29% less
+  wall-clock time and 98.5% fewer `write()` system calls on that path.
+- The figure came from a development branch, not from a released artifact,
+  and nobody has measured it again since.
+- [`--group-by`](../cli-reference.md#output), added in 0.5.44, buffers
+  messages to the end of the capture when passed. The measurement predates it.
+- The benchmarks tables do not exercise the JSON sink.
+
 ### Figures before 0.5.47
 
 Every number on the benchmarks page has been reproducible since 0.5.47, which
@@ -96493,6 +96731,7 @@ Each successful run gets a row here.
 | 0.5.281 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-02 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.282 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-03 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.283 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-04 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.284 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-04 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it

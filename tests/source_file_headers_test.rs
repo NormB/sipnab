@@ -26,18 +26,10 @@ type TestError = Box<dyn std::error::Error>;
 #[path = "support/repo.rs"]
 mod repo;
 use repo::repo;
+use tracked::git;
 
 const CONFIG: &str = ".config/source-headers.txt";
 const FIXER: &str = "scripts/add-source-headers.py";
-
-/// What a git hook exports into its children; see the fixer test.
-const HOOK_GIT_ENV: [&str; 5] = [
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_PREFIX",
-    "GIT_OBJECT_DIRECTORY",
-];
 
 /// How a file in scope is matched, and the comment syntax it is written in.
 #[derive(Debug, Clone)]
@@ -377,15 +369,8 @@ fn the_fixer_output_passes_the_gate_and_is_idempotent() -> Result<(), TestError>
     // being committed to. Inherited, `git init` and `git add` below would act
     // on THAT index instead of the scratch tree, and so would the fixer's own
     // `git ls-files`.
-    let scrubbed = |cmd: &mut Command| {
-        for var in HOOK_GIT_ENV {
-            cmd.env_remove(var);
-        }
-    };
     let run = |args: &[&str]| -> Result<(), TestError> {
-        let mut cmd = Command::new("git");
-        scrubbed(&mut cmd);
-        let out = cmd.args(args).current_dir(root).output()?;
+        let out = git::isolated(root).args(args).output()?;
         assert!(
             out.status.success(),
             "git {args:?} failed in the scratch tree"
@@ -430,7 +415,7 @@ fn the_fixer_output_passes_the_gate_and_is_idempotent() -> Result<(), TestError>
 
     let fix = || -> Result<(), TestError> {
         let mut cmd = Command::new("python3");
-        scrubbed(&mut cmd);
+        git::scrub(&mut cmd);
         let out = cmd
             .arg(repo().join(FIXER))
             .arg("--apply")

@@ -30,6 +30,8 @@ use std::process::{Command, Output};
 
 #[path = "../build_script/bpf_flags.rs"]
 mod bpf_flags;
+#[path = "support/git.rs"]
+mod git;
 
 type TestError = Box<dyn std::error::Error>;
 
@@ -206,10 +208,8 @@ fn build_runs_the_release_command_with_every_flag() -> Result<(), TestError> {
     // wall-clock time of the build into the binary: the one difference left
     // after the remaps, measured. GCC takes both from SOURCE_DATE_EPOCH when
     // it is set, and the commit's own time is the one every rebuild agrees on.
-    let commit_time = Command::new("git")
-        .args(["log", "-1", "--format=%ct", "HEAD"])
-        .current_dir(canonical_repo()?)
-        .output()?;
+    let commit_time =
+        git::project(canonical_repo()?, &["log", "-1", "--format=%ct", "HEAD"])?.output()?;
     let want = String::from_utf8_lossy(&commit_time.stdout)
         .trim()
         .to_string();

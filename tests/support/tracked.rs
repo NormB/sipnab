@@ -27,6 +27,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 
+// Public: a test that includes this file reaches the shared git constructors
+// as `tracked::git`, because clippy refuses one file loaded as two modules.
+#[path = "git.rs"]
+pub mod git;
+
 /// The error [`ls_files`] returns: any error, boxed, so `?` works in a test
 /// that returns `Box<dyn std::error::Error>`.
 pub type ListError = Box<dyn std::error::Error>;
@@ -49,27 +54,35 @@ pub fn unique_paths(listing: &[u8]) -> Vec<String> {
 /// The paths `git ls-files -z <args>` lists in the repository at `root`, each
 /// once.
 ///
-/// The git environment is inherited: under a hook, `GIT_INDEX_FILE` names the
-/// index being committed, and that is the one a gate must read.
+/// The git environment is inherited (`git::project`): under a hook,
+/// `GIT_INDEX_FILE` names the index being committed, and that is the one a gate
+/// must read. `root` must be inside the work tree under test.
 ///
 /// # Errors
 ///
 /// When git cannot be started, or exits with a failure status.
 pub fn ls_files(root: impl AsRef<Path>, args: &[&str]) -> Result<Vec<String>, ListError> {
-    let mut git = Command::new("git");
-    git.current_dir(root.as_ref());
-    ls_files_from(git, args)
+    run_listing(git::project(root, &[LS_FILES])?, args)
 }
 
-/// [`ls_files`] over a `git` command the caller prepared (its directory and
-/// its environment), for a test that builds a repository of its own.
+/// The subcommand this module is the one reader of.
+const LS_FILES: &str = "ls-files";
+
+/// [`ls_files`] over a `git` command the caller prepared with
+/// `git::isolated(dir)`, for a test that builds a repository of its own.
 ///
 /// # Errors
 ///
 /// When git cannot be started, or exits with a failure status.
 pub fn ls_files_from(mut git: Command, args: &[&str]) -> Result<Vec<String>, ListError> {
+    git.arg(LS_FILES);
+    run_listing(git, args)
+}
+
+/// Runs `git` (already holding its `ls-files` subcommand) with `-z <args>`.
+fn run_listing(mut git: Command, args: &[&str]) -> Result<Vec<String>, ListError> {
     let out = git
-        .args(["ls-files", "-z"])
+        .args(["-z"])
         .args(args)
         .output()
         .map_err(|e| format!("git ls-files could not start: {e}"))?;

@@ -25,6 +25,8 @@
 
 type TestError = Box<dyn std::error::Error>;
 
+#[path = "support/git.rs"]
+mod git;
 #[path = "../build_script/git_triggers.rs"]
 mod git_triggers;
 #[path = "../src/test_prereq.rs"]
@@ -151,18 +153,8 @@ fn a_tarball_build_watches_nothing() -> Result<(), TestError> {
 #[test]
 fn this_checkout_watches_its_head_and_nothing_missing() -> Result<(), TestError> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut git = std::process::Command::new("git");
-    for var in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-    ] {
-        git.env_remove(var);
-    }
-    let out = git
+    let out = git::isolated(repo)
         .args(["rev-parse", "--path-format=absolute", "--git-path", "HEAD"])
-        .current_dir(repo)
         .output()?;
     let probe = if out.status.success() {
         Ok(())

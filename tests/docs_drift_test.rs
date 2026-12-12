@@ -25,6 +25,7 @@ use std::collections::BTreeSet;
 
 #[path = "support/cli_flags.rs"]
 mod cli_flags;
+use markdown::tracked::git;
 #[path = "support/howto_parts.rs"]
 mod howto_parts;
 #[path = "support/markdown.rs"]
@@ -3569,36 +3570,13 @@ fn docs_current_version_markers_match_cargo() -> Result<(), TestError> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// The benchmarks page exists twice — docs/benchmarks.md (source of the GitHub
-// Wiki) and website/content/docs/benchmarks.md (the site) — with deliberately
-// different framing but the SAME measured data. A re-benchmark once landed
-// only on the website (0.5.18 numbers) while the wiki kept publishing the
-// 0.4.16 tables plus a perf claim the same PR had retracted. The prose may
-// differ; the tables may not.
-// ---------------------------------------------------------------------------
-
-/// The markdown table rows of docs/benchmarks.md and the website benchmarks page are identical.
-#[test]
-fn benchmark_tables_match_between_docs_and_website() -> Result<(), TestError> {
-    /// The markdown table rows (lines starting with `|`) of a document,
-    /// trailing whitespace trimmed.
-    fn rows(text: &str) -> Vec<&str> {
-        text.lines()
-            .filter(|l| l.starts_with('|'))
-            .map(str::trim_end)
-            .collect()
-    }
-    let docs = rows(include_str!("../docs/benchmarks.md"));
-    let site = rows(include_str!("../website/content/docs/benchmarks.md"));
-    assert_eq!(
-        docs, site,
-        "benchmark tables differ between docs/benchmarks.md (wiki source) and \
-         website/content/docs/benchmarks.md — re-benchmarks must update BOTH \
-         files in the same commit, or the wiki publishes stale numbers"
-    );
-    Ok(())
-}
+// The benchmarks page once existed twice, both copies edited by hand, and a
+// test here compared only their table rows. A re-benchmark once landed only
+// on the website (0.5.18 numbers) while the wiki kept the 0.4.16 tables, and
+// later a measured paragraph landed only in docs/ (SITE-MIRROR-SYNC-NOT-GATED).
+// Since 2026-12-11 build-site-pages.py writes the site copy from
+// docs/benchmarks.md, and `site_pages_mirror_is_current` compares the whole
+// page, tables and prose.
 
 /// `response_class()` agrees with the classification in the reference page.
 ///
@@ -3811,9 +3789,7 @@ fn root_lockfile_pins_the_current_crate_version() -> Result<(), TestError> {
     // The sibling fuzz gate below reads its file directly and is sound doing
     // so, for a reason worth stating: `cargo test` at the repository root
     // never touches `fuzz/Cargo.lock`, so nothing repairs it underfoot.
-    let staged = std::process::Command::new("git")
-        .args(["show", ":Cargo.lock"])
-        .output()?;
+    let staged = git::project(env!("CARGO_MANIFEST_DIR"), &["show", ":Cargo.lock"])?.output()?;
     assert!(
         staged.status.success(),
         "could not read Cargo.lock from the git index: {}",

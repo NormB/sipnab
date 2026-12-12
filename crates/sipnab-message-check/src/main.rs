@@ -42,6 +42,9 @@ mod ai_attribution;
 )]
 #[path = "../../../tests/support/message_identity.rs"]
 mod message_identity;
+// The one place the shared rules build a `git` command (its trailer parse).
+#[path = "../../../tests/support/git.rs"]
+mod git;
 
 use message_identity::{Scissors, all_message_findings, guidance_for};
 
