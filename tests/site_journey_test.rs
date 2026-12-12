@@ -12607,3 +12607,97 @@ fn pages_writes_the_doc_history_before_it_builds_the_site() -> Result<(), TestEr
     );
     Ok(())
 }
+
+/// The file "Edit this page on GitHub" names, by the rule in
+/// `website/templates/page.html`: the page's `[extra] source` when it has one
+/// (a generated mirror), else the page's own file under `website/content/`.
+fn footer_source(page_rel: &str, page_text: &str) -> String {
+    let front = page_text
+        .strip_prefix("+++\n")
+        .and_then(|rest| rest.split_once("\n+++").map(|(front, _)| front))
+        .unwrap_or("");
+    let mut in_extra = false;
+    for line in front.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_extra = line == "[extra]";
+            continue;
+        }
+        if in_extra && let Some(value) = line.strip_prefix("source = ") {
+            return value.trim_matches('"').to_owned();
+        }
+    }
+    page_rel.to_owned()
+}
+
+/// The `[url, source]` footer pins of `e2e/tests/smoke.spec.js`.
+fn smoke_footer_pins(spec: &str) -> Vec<(String, String)> {
+    spec.lines()
+        .filter_map(|line| {
+            let inner = line.trim().strip_prefix("['/docs/")?.strip_suffix("'],")?;
+            let (url, source) = inner.split_once("', '")?;
+            Some((format!("/docs/{url}"), source.to_owned()))
+        })
+        .collect()
+}
+
+#[test]
+fn footer_source_reads_the_generated_pages_source() {
+    let page = "+++\ntitle = \"T\"\n\n[extra]\nsource = \"docs/x.md\"\n+++\nbody\n";
+    assert_eq!(
+        footer_source("website/content/docs/x.md", page),
+        "docs/x.md",
+        "a generated mirror's footer names its docs/ source"
+    );
+}
+
+#[test]
+fn footer_source_names_a_hand_written_page_itself() {
+    let page = "+++\ntitle = \"T\"\n+++\nsource = \"docs/x.md\" in the body\n";
+    assert_eq!(
+        footer_source("website/content/docs/x.md", page),
+        "website/content/docs/x.md",
+        "a page with no [extra] source names its own file; body text is not front matter"
+    );
+}
+
+#[test]
+fn footer_source_ignores_a_source_key_outside_extra() {
+    let page = "+++\nsource = \"docs/y.md\"\n[taxonomies]\nsource = \"docs/z.md\"\n+++\n";
+    assert_eq!(
+        footer_source("website/content/docs/x.md", page),
+        "website/content/docs/x.md",
+        "only [extra] source is read by the template"
+    );
+}
+
+/// The e2e footer pins run only in CI (this host has no Playwright browser),
+/// so a page that changes from hand-written to generated left a stale pin
+/// that only CI saw. This reads each pin against the page's front matter, by
+/// the template's rule, so the suite fails first.
+#[test]
+fn the_e2e_footer_pins_match_each_pages_front_matter() -> Result<(), TestError> {
+    let pins = smoke_footer_pins(&read("e2e/tests/smoke.spec.js")?);
+    assert!(
+        pins.len() >= 4,
+        "found {} footer pin(s) in smoke.spec.js; the parse no longer matches its table",
+        pins.len()
+    );
+    for (url, pinned) in &pins {
+        let rel = format!("website/content{}.md", url.trim_end_matches('/'));
+        let want = footer_source(&rel, &read(&rel)?);
+        assert_eq!(
+            pinned, &want,
+            "smoke.spec.js pins {url} to {pinned}, but {rel}'s footer names {want}"
+        );
+    }
+    assert!(
+        pins.iter().any(|(_, s)| s.starts_with("docs/")),
+        "no pin covers a generated page"
+    );
+    assert!(
+        pins.iter().any(|(_, s)| s.starts_with("website/content/")),
+        "no pin covers a hand-written page"
+    );
+    Ok(())
+}
