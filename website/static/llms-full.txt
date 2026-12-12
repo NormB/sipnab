@@ -40617,6 +40617,7 @@ The script maps each status to its cause.
 | `404` | The request never reached sipnab's MCP route | Check for a proxy rewrite. **Not** a trailing slash: `/mcp` and `/mcp/` both answer `200` |
 | `406` | `Accept` missing a type | Offer `application/json, text/event-stream` |
 | `422` | Session id not echoed | Send `Mcp-Session-Id` on every post after `initialize` |
+| `429` | This address sent more than 10 bad tokens, so sipnab locked it out | Fix the token, then wait the `Retry-After` seconds. Each further bad token doubles the lockout, up to 5 minutes |
 
 An unknown Call-ID is different from all of these.
 
@@ -41388,6 +41389,8 @@ What the design already gives you (details in
 - **Fail-closed remote access.**
   - Non-loopback HTTP binds refuse to start without a bearer token.
   - Tokens compare in constant time.
+  - After 10 bad tokens from one address, sipnab locks that address out,
+    from 1 second up to 5 minutes, and logs a warning naming it.
   - DNS-rebind protection rejects unexpected `Host:` headers.
   - The listener binds after privilege drop.
 
@@ -68388,6 +68391,7 @@ A failure is not automatically a `401`:
 |---|---|
 | `403` | The `Host` header names a host that is not on the allowlist (`--api-allowed-host` / `--mcp-allowed-host`). sipnab checks it before the rate limiter and authentication, so the credential was never read. |
 | `503` | The client is over its per-IP rate budget (`--api-rate-limit-per-peer`, 100 requests a second by default) or the in-flight cap (`--api-max-conn`, 100 by default). **The rate limiter runs before authentication**, so this answer arrives whether the credential is good, bad, or missing — see [rest-api.md](rest-api.md#bind-address--connection-limits). |
+| `429` | HTTP MCP only: this client address presented more than 10 bad tokens, so sipnab locked it out. The lockout starts at 1 second and doubles with each further bad token, up to 5 minutes; `Retry-After` gives the seconds remaining. sipnab answers this before reading the credential, so a good token gets it too. A good token clears the count; a request with no credential does not add to it. |
 | `401` | Missing, non-Bearer, malformed, expired, revoked, wrong-audience, or wrong-key credential — **or a good credential scoped too narrowly for the route**. A `metrics` token verifies fine and still gets `401` on `/v1/dialogs`, because that route demands `full`. |
 | `404` | The credential passed, but nothing matches: no dialog carries that Call-ID on `/v1/dialogs/{call_id}`, or no stream carries that SSRC on `/v1/streams/{id}`. |
 | `400` | The credential passed, but the request does not parse: `/v1/streams/{id}` got an id that is not hexadecimal. |

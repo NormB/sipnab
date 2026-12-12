@@ -22,6 +22,8 @@
 //! - Bearer tokens verified via `auth::TokenVerifier` (signed `s1.` tokens
 //!   with expiry/rotation/revocation, plus constant-time static-secret
 //!   fallback).
+//! - An address that keeps presenting bad tokens is locked out with a
+//!   doubling backoff (`super::login_throttle`).
 //!
 //! # Discovery (RFC 9728 / RFC 6750)
 //!
@@ -116,6 +118,7 @@ mod http {
     use super::SipnabMcp;
     use crate::auth::{TokenVerifier, VerifierConfig};
     use crate::host_allowlist::HostAllowlist;
+    use crate::mcp::login_throttle::LoginThrottle;
 
     /// The well-known URI path suffix [RFC 9728 section 3](https://www.rfc-editor.org/rfc/rfc9728.html#section-3) registers for OAuth 2.0
     /// protected-resource metadata, with its leading `/.well-known/`.
@@ -327,6 +330,9 @@ mod http {
         /// supplied one. `None` narrows the challenge to `realm` and mounts no
         /// well-known route.
         resource: Option<Arc<ProtectedResource>>,
+        /// Failed bearer logins by client address, and the lockouts they
+        /// earn. Consulted only while a verifier is configured.
+        throttle: Arc<LoginThrottle>,
     }
 
     impl McpHttpState {
@@ -351,6 +357,20 @@ mod http {
             }
             resp
         }
+    }
+
+    /// The `429` a locked-out client gets, with `Retry-After` in whole
+    /// seconds, rounded up so a client that waits that long is let in.
+    fn locked_out(wait: std::time::Duration) -> Response {
+        let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+        let mut resp = (
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many failed logins from this address; retry later\n",
+        )
+            .into_response();
+        resp.headers_mut()
+            .insert(axum::http::header::RETRY_AFTER, HeaderValue::from(secs));
+        resp
     }
 
     /// How the auth layer admitted this request — stamped into the request's
@@ -423,6 +443,11 @@ mod http {
     /// information" and SHOULD NOT be answered with an error code, while one
     /// that presented a token which failed verification is `invalid_token`.
     /// Both are still `401`, and both still admit nothing.
+    ///
+    /// A client address that keeps presenting tokens that fail is locked out
+    /// ([`crate::mcp::login_throttle`]): while it is, every request from it
+    /// gets `429` with `Retry-After`, before the credential is read. A
+    /// request with no credential is not counted as a failure.
     async fn auth_layer(
         axum::extract::State(state): axum::extract::State<McpHttpState>,
         headers: HeaderMap,
@@ -432,6 +457,17 @@ mod http {
         let auth = if state.verifier.is_unconfigured() {
             McpAuth::Unauthenticated
         } else {
+            // The socket's address, never a forwarding header a client
+            // writes. Both serve paths stamp it; without it the request is
+            // still verified, only not counted.
+            let peer = request
+                .extensions()
+                .get::<axum::extract::ConnectInfo<SocketAddr>>()
+                .map(|ci| ci.0.ip());
+            let now = std::time::Instant::now();
+            if let Some(wait) = peer.and_then(|ip| state.throttle.locked_for(ip, now)) {
+                return locked_out(wait);
+            }
             let Some(provided) = headers
                 .get(axum::http::header::AUTHORIZATION)
                 .and_then(|v| v.to_str().ok())
@@ -443,8 +479,19 @@ mod http {
                 .verifier
                 .verify_claims(provided, chrono::Utc::now().timestamp())
             else {
+                if let Some(lock) = peer.and_then(|ip| state.throttle.record_failure(ip, now)) {
+                    tracing::warn!(
+                        "MCP HTTP locked out {} for {}s after {} failed bearer logins",
+                        lock.peer,
+                        lock.duration.as_secs(),
+                        lock.failures
+                    );
+                }
                 return state.unauthorized(Some(ERROR_INVALID_TOKEN));
             };
+            if let Some(ip) = peer {
+                state.throttle.record_success(ip);
+            }
             McpAuth::BearerVerified {
                 scope: accepted.scope,
                 token_id: accepted.id,
@@ -596,6 +643,8 @@ mod http {
     /// * `tls` — from [`mcp_tls_config`]: `Some` serves HTTPS only on the
     ///   listener, through the accept loop the REST API uses
     ///   (`crate::tls_listener::TlsListener`); `None` serves plain HTTP.
+    /// * `max_tracked_peers` — `[limits] max_tracked_peers`: how many client
+    ///   addresses the failed-login lockout tracks.
     ///
     /// # Errors
     ///
@@ -614,6 +663,7 @@ mod http {
         extra_allowed_hosts: Vec<String>,
         resource: Option<ProtectedResource>,
         tls: Option<Arc<rustls::ServerConfig>>,
+        max_tracked_peers: usize,
     ) -> anyhow::Result<()> {
         let listener = tokio::net::TcpListener::from_std(listener)?;
         let actual = listener.local_addr()?;
@@ -621,6 +671,7 @@ mod http {
         let state = McpHttpState {
             verifier: Arc::new(TokenVerifier::new(auth_config)),
             resource: resource.map(Arc::new),
+            throttle: Arc::new(LoginThrottle::new(max_tracked_peers)),
         };
         // The bound address: the allowlist reads only its IP, which is the
         // one `--mcp-bind` named.
@@ -955,6 +1006,7 @@ mod http {
             let state = McpHttpState {
                 verifier: Arc::new(TokenVerifier::new(config)),
                 resource: resource.map(Arc::new),
+                throttle: Arc::new(LoginThrottle::new(16)),
             };
             Router::new()
                 .route("/probe", axum::routing::get(probe))
@@ -1120,6 +1172,109 @@ mod http {
                 .await
                 .map_err(|e| format!("oneshot: {e:?}"))?;
             assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            Ok(())
+        }
+
+        /// A GET /probe from `peer`, as the serve loop stamps the socket
+        /// address, with an optional bearer token.
+        fn probe_from(peer: [u8; 4], bearer: Option<&str>) -> Result<Request<Body>, TestError> {
+            let mut req = probe_request(bearer)?;
+            req.extensions_mut()
+                .insert(axum::extract::ConnectInfo(SocketAddr::from((peer, 40000))));
+            Ok(req)
+        }
+
+        /// Past its free failed logins an address is locked out: even a good
+        /// token from it gets `429` with `Retry-After`, while another address
+        /// with the same token is admitted. Requests with no credential never
+        /// count, so a client's discovery round trip cannot lock it out.
+        #[tokio::test]
+        async fn repeated_bad_tokens_lock_the_address_out() -> Result<(), TestError> {
+            use crate::mcp::login_throttle::FREE_FAILURES;
+            let app = router(guarded());
+            let good = crate::auth::mint(
+                key(),
+                "agent",
+                chrono::Utc::now().timestamp() + 3600,
+                crate::auth::AUDIENCE_MCP,
+                crate::auth::SCOPE_FULL,
+            );
+            let attacker = [192, 0, 2, 66];
+            for _ in 0..3 * FREE_FAILURES {
+                let resp = app
+                    .clone()
+                    .oneshot(probe_from(attacker, None)?)
+                    .await
+                    .map_err(|e| format!("oneshot: {e:?}"))?;
+                assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "no credential");
+            }
+            for _ in 0..=FREE_FAILURES {
+                let resp = app
+                    .clone()
+                    .oneshot(probe_from(attacker, Some("guess"))?)
+                    .await
+                    .map_err(|e| format!("oneshot: {e:?}"))?;
+                assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "a counted guess");
+            }
+            let resp = app
+                .clone()
+                .oneshot(probe_from(attacker, Some(&good))?)
+                .await
+                .map_err(|e| format!("oneshot: {e:?}"))?;
+            assert_eq!(
+                resp.status(),
+                StatusCode::TOO_MANY_REQUESTS,
+                "a locked-out address is refused even with a good token"
+            );
+            assert_eq!(
+                resp.headers()
+                    .get(axum::http::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok()),
+                Some("1"),
+                "the first lockout is one second"
+            );
+            let resp = app
+                .oneshot(probe_from([192, 0, 2, 7], Some(&good))?)
+                .await
+                .map_err(|e| format!("oneshot: {e:?}"))?;
+            assert_eq!(
+                resp.status(),
+                StatusCode::OK,
+                "another address is not locked"
+            );
+            Ok(())
+        }
+
+        /// A good login clears the address's failures, so a client that
+        /// mistyped its token a few times keeps all its free failures.
+        #[tokio::test]
+        async fn a_good_login_resets_the_failure_count() -> Result<(), TestError> {
+            use crate::mcp::login_throttle::FREE_FAILURES;
+            let app = router(guarded());
+            let good = crate::auth::mint(
+                key(),
+                "agent",
+                chrono::Utc::now().timestamp() + 3600,
+                crate::auth::AUDIENCE_MCP,
+                crate::auth::SCOPE_FULL,
+            );
+            let client = [192, 0, 2, 9];
+            for round in 0..3 {
+                for _ in 0..FREE_FAILURES {
+                    let resp = app
+                        .clone()
+                        .oneshot(probe_from(client, Some("typo"))?)
+                        .await
+                        .map_err(|e| format!("oneshot: {e:?}"))?;
+                    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED, "round {round}");
+                }
+                let resp = app
+                    .clone()
+                    .oneshot(probe_from(client, Some(&good))?)
+                    .await
+                    .map_err(|e| format!("oneshot: {e:?}"))?;
+                assert_eq!(resp.status(), StatusCode::OK, "round {round}");
+            }
             Ok(())
         }
 

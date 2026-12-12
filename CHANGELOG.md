@@ -16,6 +16,15 @@ entry that carries them.
   - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
   - Effect: osv.dev lists no advisory against 3.1.0.
 
+### Security
+
+- **HTTP MCP locks out an address that keeps sending bad bearer tokens.**
+  - Was: Nothing limited failed logins, so a client could guess a short static `--mcp-token` as fast as sipnab answered `401`.
+  - Effect: After 10 bad tokens from one address, its requests get `429` with `Retry-After` for 1 second, doubling per further bad token up to 5 minutes.
+  - Effect: Each lockout logs a warning. A good token clears the count; a tokenless request adds nothing. IPv6 counts per `/64`.
+  - Limit: Clients behind one NAT or reverse proxy share one count, so one of them guessing locks out the others.
+  - Docs: [Authentication](docs/auth.md#use-a-token)
+
 ## [0.5.286] - 2026-12-12
 
 ### Changed
