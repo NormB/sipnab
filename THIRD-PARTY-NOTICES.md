@@ -65,7 +65,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 |---|---|---|
 | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 |
 | aes | 0.9.4 | MIT OR Apache-2.0 |
-| ahash | 0.8.15 | MIT OR Apache-2.0 |
+| ahash | 0.8.16 | MIT OR Apache-2.0 |
 | aho-corasick | 1.1.4 | Unlicense OR MIT |
 | allocator-api2 | 0.2.21 | MIT OR Apache-2.0 |
 | android_system_properties | 0.1.5 | MIT/Apache-2.0 |
@@ -165,7 +165,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | either | 1.15.0 | MIT OR Apache-2.0 |
 | elliptic-curve | 0.14.1 | Apache-2.0 OR MIT |
 | env_filter | 2.0.0 | MIT OR Apache-2.0 |
-| env_logger | 0.11.12 | MIT OR Apache-2.0 |
+| env_logger | 0.11.13 | MIT OR Apache-2.0 |
 | equivalent | 1.0.2 | Apache-2.0 OR MIT |
 | errno | 0.2.8 | MIT/Apache-2.0 |
 | errno | 0.3.14 | MIT OR Apache-2.0 |
@@ -198,7 +198,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | generic-array | 0.14.7 | MIT |
 | getrandom | 0.2.17 | MIT OR Apache-2.0 |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 |
-| getrandom | 0.4.3 | MIT OR Apache-2.0 |
+| getrandom | 0.4.4 | MIT OR Apache-2.0 |
 | glob | 0.3.4 | MIT OR Apache-2.0 |
 | group | 0.14.0 | MIT/Apache-2.0 |
 | h2 | 0.4.16 | MIT |
@@ -216,7 +216,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | httparse | 1.10.1 | MIT OR Apache-2.0 |
 | httpdate | 1.0.3 | MIT OR Apache-2.0 |
 | hybrid-array | 0.4.15 | MIT OR Apache-2.0 |
-| hyper | 1.13.0 | MIT |
+| hyper | 1.13.1 | MIT |
 | hyper-util | 0.1.21 | MIT |
 | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 |
 | iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 |
@@ -254,7 +254,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | mac_address | 1.1.8 | MIT OR Apache-2.0 |
 | matchers | 0.2.0 | MIT |
 | matchit | 0.8.4 | MIT AND BSD-3-Clause |
-| memchr | 2.8.3 | Unlicense OR MIT |
+| memchr | 2.8.4 | Unlicense OR MIT |
 | memmap2 | 0.9.12 | MIT OR Apache-2.0 |
 | memmem | 0.1.1 | MIT/Apache-2.0 |
 | memoffset | 0.9.1 | MIT |
@@ -316,7 +316,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | quote | 1.0.47 | MIT OR Apache-2.0 |
 | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
-| r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
+| r-efi | 7.2.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later |
 | rand | 0.10.1 | MIT OR Apache-2.0 |
 | rand | 0.8.6 | MIT OR Apache-2.0 |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 |
@@ -341,7 +341,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | rsa | 0.10.0 | MIT OR Apache-2.0 |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
-| rustls | 0.23.47 | Apache-2.0 OR ISC OR MIT |
+| rustls | 0.23.48 | Apache-2.0 OR ISC OR MIT |
 | rustls-pki-types | 1.14.0 | MIT OR Apache-2.0 |
 | rustls-webpki | 0.103.16 | ISC |
 | rustversion | 1.0.22 | MIT OR Apache-2.0 |

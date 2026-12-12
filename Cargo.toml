@@ -217,9 +217,11 @@ zeroize = { version = "1", features = ["derive"], optional = true }
 # tests/config_wiring_test.rs holds the rule.
 aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"], optional = true }
 # Every TLS endpoint's one provider (src/tls_files.rs `provider`): aws-lc-rs,
-# with `prefer-post-quantum` so the hybrid X25519MLKEM768 group is offered
-# and preferred first (SECURITY.md, "Post-quantum key exchange"). ring has no
-# post-quantum group. Default features OFF so the list is explicit.
+# with the hybrid X25519MLKEM768 group offered and preferred first (SECURITY.md,
+# "Post-quantum key exchange"); src/tls_files.rs HYBRID_KX_ORDER sets the group
+# order. Since rustls 0.23.48 `prefer-post-quantum` has no effect beyond
+# enabling aws_lc_rs. ring has no post-quantum group. Default features OFF so
+# the list is explicit.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "logging", "std", "tls12"], optional = true }
 aes = { version = "0.9", optional = true }
 # The fleet center's history store (feature `fleet-store`): the column writer

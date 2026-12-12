@@ -24,11 +24,11 @@ use anyhow::{Context, Result, ensure};
 
 /// The crypto provider every TLS configuration sipnab builds is based on.
 ///
-/// aws-lc-rs, built with rustls's `prefer-post-quantum` feature, so its
-/// key-exchange groups are X25519MLKEM768 first, then X25519, secp256r1 and
-/// secp384r1. A sipnab client offers the hybrid group first; a sipnab server
-/// takes the first group in the client's list that it supports. The
-/// `post_quantum` tests below hold the order.
+/// aws-lc-rs, with the key-exchange groups in [`HYBRID_KX_ORDER`]:
+/// X25519MLKEM768 first, then X25519, secp256r1 and secp384r1. A sipnab
+/// client offers the hybrid group first; a sipnab server takes the first
+/// group in the client's list that it supports. The `post_quantum` tests
+/// below hold the order.
 ///
 /// Named explicitly rather than taken from the process default, which
 /// `ClientConfig::builder()` panics on when no provider is installed. A capture
@@ -80,9 +80,63 @@ pub(crate) fn served_versions(profile: TlsProfile) -> &'static str {
 /// algorithms: every client, listener and verifier is built from it.
 pub(crate) fn provider_for(profile: TlsProfile) -> std::sync::Arc<rustls::crypto::CryptoProvider> {
     std::sync::Arc::new(match profile {
-        TlsProfile::Hybrid => rustls::crypto::aws_lc_rs::default_provider(),
+        TlsProfile::Hybrid => hybrid_provider(),
         TlsProfile::Cnsa2 => cnsa2::provider(),
     })
+}
+
+/// The key-exchange groups of the `hybrid` profile, in sipnab's order.
+///
+/// Named here, not taken from rustls's default list: rustls 0.23.48 moved
+/// secp384r1 ahead of X25519 in that list (rustls PR 3491), which changed the
+/// group a classical peer agreed with sipnab in a patch release.
+pub(crate) const HYBRID_KX_ORDER: [rustls::NamedGroup; 4] = [
+    rustls::NamedGroup::X25519MLKEM768,
+    rustls::NamedGroup::X25519,
+    rustls::NamedGroup::secp256r1,
+    rustls::NamedGroup::secp384r1,
+];
+
+/// The `hybrid` profile's provider: aws-lc-rs's default provider, with its
+/// own group objects put in [`HYBRID_KX_ORDER`].
+///
+/// When the default provider lacks a named group, the provider is kept as
+/// rustls ships it, with every group it has, and the run logs an error naming
+/// the missing group; no group is dropped. The test
+/// `the_default_provider_has_every_named_group` fails on such a rustls.
+fn hybrid_provider() -> rustls::crypto::CryptoProvider {
+    let base = rustls::crypto::aws_lc_rs::default_provider();
+    match ordered_kx_groups(&base.kx_groups, &HYBRID_KX_ORDER) {
+        Ok(kx_groups) => rustls::crypto::CryptoProvider { kx_groups, ..base },
+        Err(missing) => {
+            tracing::error!(
+                "the TLS provider has no {missing:?} key-exchange group; using its own \
+                 group order instead of sipnab's"
+            );
+            base
+        }
+    }
+}
+
+/// The groups of `available` that `order` names, in `order`'s order.
+///
+/// # Errors
+///
+/// The first group of `order` that `available` lacks.
+fn ordered_kx_groups(
+    available: &[&'static dyn rustls::crypto::SupportedKxGroup],
+    order: &[rustls::NamedGroup],
+) -> std::result::Result<Vec<&'static dyn rustls::crypto::SupportedKxGroup>, rustls::NamedGroup> {
+    order
+        .iter()
+        .map(|name| {
+            available
+                .iter()
+                .find(|g| g.name() == *name)
+                .copied()
+                .ok_or(*name)
+        })
+        .collect()
 }
 
 /// The requirement of `profile` that the rustls error `e` failed, for the
@@ -1180,6 +1234,98 @@ pub(crate) mod post_quantum {
         );
     }
 
+    /// rustls 0.23.48's aws-lc-rs default order: the hybrid group, then
+    /// secp384r1 ahead of X25519 and secp256r1 (rustls PR 3491).
+    const RUSTLS_0_23_48_ORDER: [&'static dyn SupportedKxGroup; 4] = [
+        kx_group::X25519MLKEM768,
+        kx_group::SECP384R1,
+        kx_group::X25519,
+        kx_group::SECP256R1,
+    ];
+
+    /// The names of `groups`, in order.
+    fn names(groups: &[&'static dyn SupportedKxGroup]) -> Vec<NamedGroup> {
+        groups.iter().map(|g| g.name()).collect()
+    }
+
+    /// The groups are taken in the order sipnab names, whatever order the
+    /// provider lists them in.
+    #[test]
+    fn ordered_kx_groups_follow_the_named_order() {
+        let got = super::ordered_kx_groups(&RUSTLS_0_23_48_ORDER, &super::HYBRID_KX_ORDER);
+        assert_eq!(
+            got.as_deref().map(names),
+            Ok(vec![
+                HYBRID,
+                NamedGroup::X25519,
+                NamedGroup::secp256r1,
+                NamedGroup::secp384r1
+            ]),
+            "the named order, not the provider's"
+        );
+    }
+
+    /// A named group the provider lacks is named in the error, not dropped.
+    #[test]
+    fn ordered_kx_groups_name_a_missing_group() {
+        let without_p256 = [
+            kx_group::X25519MLKEM768,
+            kx_group::SECP384R1,
+            kx_group::X25519,
+        ];
+        let got = super::ordered_kx_groups(&without_p256, &super::HYBRID_KX_ORDER);
+        assert_eq!(
+            got.as_deref().map(names),
+            Err(&NamedGroup::secp256r1),
+            "the missing group must be named"
+        );
+    }
+
+    /// An empty provider lacks the first named group, and that is the one named.
+    #[test]
+    fn ordered_kx_groups_of_an_empty_provider_name_the_first_group() {
+        let got = super::ordered_kx_groups(&[], &super::HYBRID_KX_ORDER);
+        assert_eq!(
+            got.as_deref().map(names),
+            Err(&HYBRID),
+            "the first missing group must be named"
+        );
+    }
+
+    /// A group the provider has but sipnab does not name is left out: the
+    /// list is the named one exactly.
+    #[test]
+    fn ordered_kx_groups_leave_out_an_unnamed_group() {
+        let with_extra = [
+            kx_group::MLKEM1024,
+            kx_group::SECP384R1,
+            kx_group::X25519,
+            kx_group::SECP256R1,
+            kx_group::X25519MLKEM768,
+        ];
+        let got = super::ordered_kx_groups(&with_extra, &super::HYBRID_KX_ORDER);
+        assert_eq!(
+            got.as_deref().map(names),
+            Ok(super::HYBRID_KX_ORDER.to_vec()),
+            "only the named groups, in the named order"
+        );
+    }
+
+    /// The aws-lc-rs default provider this rustls ships has every group
+    /// sipnab names, so the hybrid profile never falls back to rustls's own
+    /// order. A rustls that drops one turns this red.
+    #[test]
+    fn the_default_provider_has_every_named_group() {
+        let base = rustls::crypto::aws_lc_rs::default_provider();
+        let got = super::ordered_kx_groups(&base.kx_groups, &super::HYBRID_KX_ORDER);
+        assert!(
+            got.is_ok(),
+            "rustls's aws-lc-rs default provider lacks {got:?} of {:?}; it lists {:?}",
+            super::HYBRID_KX_ORDER,
+            names(&base.kx_groups)
+        );
+    }
+
     /// The hybrid group is a TLS 1.3 group; TLS 1.2 keeps the classical ones.
     #[test]
     fn the_provider_offers_the_hybrid_group_for_tls13_only() {
@@ -1771,6 +1917,33 @@ pub(crate) mod post_quantum {
         let server = peer_server(&pki, &[kx_group::SECP384R1], BOTH)?;
         let agreed = handshake(server, sipnab_client(&pki)?)?;
         assert_group(&agreed, NamedGroup::secp384r1, "a secp384r1-only server");
+        Ok(())
+    }
+
+    /// A server without the hybrid group that lists secp384r1 first, as a
+    /// rustls 0.23.48 server with its defaults does, is met on X25519 with no
+    /// retry: a TLS 1.3 server takes the first group in the CLIENT's list it
+    /// supports, and sipnab lists X25519 before secp384r1.
+    #[cfg(any(feature = "vcon", feature = "g729", feature = "api"))]
+    #[test]
+    fn the_https_client_meets_a_p384_first_classical_server_on_x25519() -> Result<(), TestError> {
+        let pki = test_pki("pq-cli-9")?;
+        let server = peer_server(
+            &pki,
+            &[kx_group::SECP384R1, kx_group::X25519, kx_group::SECP256R1],
+            BOTH,
+        )?;
+        let agreed = handshake(server, sipnab_client(&pki)?)?;
+        assert_group(
+            &agreed,
+            NamedGroup::X25519,
+            "a P-384-first classical server",
+        );
+        assert_eq!(
+            agreed.kind,
+            Some(HandshakeKind::Full),
+            "no HelloRetryRequest: {agreed:?}"
+        );
         Ok(())
     }
 
