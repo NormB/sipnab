@@ -53,10 +53,20 @@ elif [ $# -gt 0 ]; then
 	exit 2
 fi
 
-# --list runs no rustfmt, so it does not need one.
+# `rustfmt +<nightly>` is a rustup proxy call, and rustup (1.29.2, measured
+# 2026-12-12) installs a missing nightly BY NAME for it, with the settings
+# profile: on a host set to `profile = "minimal"` that is a nightly without
+# rustfmt, and without the rust-src bpf/rust-toolchain.toml asks for on the
+# same nightly. So no call here may install anything.
+export RUSTUP_AUTO_INSTALL=0
+
+# --list runs no rustfmt, so it does not need one. When the pinned rustfmt
+# cannot run, the fix comes from scripts/check-hook-prerequisites.py, which
+# derives it from every pin file that names this nightly (one rule, not a
+# second copy here).
 if [ -z "$list_only" ] && ! rustfmt "+$pin" --version > /dev/null 2>&1; then
-	echo "rustfmt for $pin is not installed. Install it with:" >&2
-	echo "    rustup toolchain install $pin --profile minimal --component rustfmt" >&2
+	echo "rustfmt for $pin cannot run." >&2
+	python3 "$here/scripts/check-hook-prerequisites.py" pre-push --root "$here" >&2 || true
 	exit 2
 fi
 

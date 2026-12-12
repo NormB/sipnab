@@ -71,8 +71,14 @@ fi
 # This hook used to find a missing input deep into its run: 25 minutes into
 # the suite (52 G.729 tests, crates/g729/test-vectors empty). What it needs
 # is checked first, and each missing one is printed with the command that
-# fixes it. The rule is scripts/check-hook-prerequisites.py: today the pinned
-# cargo-nextest, which runs the source gates.
+# fixes it. The rule is scripts/check-hook-prerequisites.py: the pinned
+# cargo-nextest, which runs the source gates, and the toolchain parts this
+# file's gates use, read from its command lines and the pin files: clippy on
+# the active toolchain, rustfmt on the .rustfmt-toolchain nightly, and the
+# bpf/rust-toolchain.toml nightly with its components for the --all-features
+# clippy build when bpf-linker is on PATH (on 2026-12-11 a gate failed on a
+# nightly without rustfmt, and the eBPF build degraded without rust-src). It
+# reads rustup state with RUSTUP_AUTO_INSTALL=0 and installs nothing.
 # Like the same-checkout check above, this is a precondition of running the
 # gates, not a gate: CI provisions these inputs itself, so nothing in CI
 # mirrors it, and it is not one of the hook's counted gates.

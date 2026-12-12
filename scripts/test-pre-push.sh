@@ -136,10 +136,12 @@ fi
 # The format gate runs the dated nightly rustfmt named in .rustfmt-toolchain.
 # Without it the gate exits 2 in every scenario, and each later gate would
 # read as "blocked, but not by that gate". Stop once, with the fix.
+# RUSTUP_AUTO_INSTALL=0: `rustfmt +<nightly>` would otherwise install a missing
+# nightly by name, without rustfmt or rust-src (scripts/check-rustfmt.sh).
 PIN=$(tr -d '[:space:]' < "$REPO_ROOT/.rustfmt-toolchain")
-if ! rustfmt "+$PIN" --version >/dev/null 2>&1; then
-	bad "the format gate's rustfmt ($PIN) is not installed, so no scenario can run"
-	printf '    rustup toolchain install %s --profile minimal --component rustfmt\n' "$PIN"
+if ! RUSTUP_AUTO_INSTALL=0 rustfmt "+$PIN" --version >/dev/null 2>&1; then
+	bad "the format gate's rustfmt ($PIN) cannot run, so no scenario can run"
+	python3 "$REPO_ROOT/scripts/check-hook-prerequisites.py" pre-push --root "$REPO_ROOT" || true
 	exit 1
 fi
 

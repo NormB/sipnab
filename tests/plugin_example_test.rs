@@ -34,6 +34,27 @@ use sipnab::plugin::{ABI_VERSION, Plugin};
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
+/// The target the example plugin is built for, read from
+/// `.config/test-toolchain.toml`, the one place it is declared.
+/// `scripts/check-hook-prerequisites.py tests plugin_example_test` reads the
+/// same entry and checks, before any build, that the active toolchain has it.
+fn plugin_target() -> Result<String, TestError> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/.config/test-toolchain.toml");
+    let table: toml::Table = toml::from_str(&std::fs::read_to_string(path)?)?;
+    let targets = table
+        .get("plugin_example_test")
+        .and_then(|entry| entry.get("targets"))
+        .and_then(toml::Value::as_array)
+        .map(Vec::as_slice);
+    match targets {
+        Some([one]) => one
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{path}: plugin_example_test's target is not a string").into()),
+        _ => Err(format!("{path} must give plugin_example_test exactly one target").into()),
+    }
+}
+
 /// Build the example plugin the way the spec's "Writing a plugin" section says
 /// to, and return the artifact path.
 fn build_example() -> Result<PathBuf, TestError> {
@@ -98,12 +119,13 @@ fn build_example_once() -> Result<PathBuf, TestError> {
     let lock = std::fs::File::create(target_root.join(".sipnab-plugin-example.lock"))?;
     lock.lock()?;
 
+    let target = plugin_target()?;
     let out = cmd
         .args([
             "build",
             "--release",
             "--target",
-            "wasm32-unknown-unknown",
+            &target,
             "-p",
             "sipnab-plugin-example",
         ])
@@ -112,8 +134,9 @@ fn build_example_once() -> Result<PathBuf, TestError> {
     assert!(
         out.status.success(),
         "the documented build command failed — if this is a missing target, \
-         `rustup target add wasm32-unknown-unknown` is what the docs tell a \
-         reader to run:\n{}",
+         `rustup target add {target}` is what the docs tell a reader to run \
+         (`python3 scripts/check-hook-prerequisites.py tests plugin_example_test` \
+         checks it):\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
 
@@ -124,7 +147,9 @@ fn build_example_once() -> Result<PathBuf, TestError> {
     // manifest. All five tests in this file then failed with a message claiming
     // the build produced nothing, which reads as a toolchain fault and sends the
     // reader hunting for a break that does not exist.
-    let path = target_root.join("wasm32-unknown-unknown/release/sipnab_plugin_example.wasm");
+    let path = target_root
+        .join(&target)
+        .join("release/sipnab_plugin_example.wasm");
     assert!(
         path.is_file(),
         "the build reported success but no artifact is at {}. That directory \
@@ -157,8 +182,9 @@ fn private_copy_path(target_root: &std::path::Path) -> std::io::Result<PathBuf> 
 #[test]
 fn wasm_plugin_artifact_is_a_private_copy_of_the_build() -> Result<(), TestError> {
     let path = build_example()?;
+    let built = PathBuf::from(plugin_target()?).join("release/sipnab_plugin_example.wasm");
     assert!(
-        !path.ends_with("wasm32-unknown-unknown/release/sipnab_plugin_example.wasm"),
+        !path.ends_with(&built),
         "a test must not read the file other builds re-link: {}",
         path.display()
     );
