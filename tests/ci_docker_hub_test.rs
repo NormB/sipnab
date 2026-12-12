@@ -98,7 +98,6 @@ const ACTIONS: &[(&str, Runs)] = &[
     ("docker/login-action", Runs::Node),
     ("docker/metadata-action", Runs::Node),
     ("docker/setup-buildx-action", Runs::Node),
-    ("dtolnay/rust-toolchain", Runs::Composite),
     ("github/codeql-action/analyze", Runs::Node),
     ("github/codeql-action/init", Runs::Node),
     ("github/codeql-action/upload-sarif", Runs::Node),

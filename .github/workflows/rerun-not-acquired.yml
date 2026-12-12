@@ -22,7 +22,11 @@ name: Re-run jobs no runner took
 #   - a run or a job canceled by a person (no such annotation);
 #   - a run in which any job failed, timed out, or was canceled after it
 #     started, even when another job of the same run never started;
-#   - a run on its third attempt: no fourth attempt is started;
+#   - a run past its limit: six hours from its creation to its last update,
+#     or its 25th attempt (MAX_ELAPSED_S and MAX_ATTEMPTS in the script; a
+#     run of attempts that each lost a job to the queue for 15 minutes
+#     reaches the time first). The job then prints a warning that names the
+#     run, so a person re-runs it;
 #   - a self-hosted runner that did not take a job (another message);
 #   - a workflow other than the two named under `workflows:`.
 #

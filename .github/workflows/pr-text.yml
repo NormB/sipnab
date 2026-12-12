@@ -104,7 +104,7 @@ jobs:
           # The whole history, so base..head excludes everything main has.
           fetch-depth: 0
 
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: ./.github/actions/rust-toolchain
 
       - name: Check the title, the branch name and every commit message
         env:
@@ -248,7 +248,7 @@ jobs:
           # third-party actions to read. Nothing here pushes with it.
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: ./.github/actions/rust-toolchain
 
       - name: Check the description
         env:

@@ -114,9 +114,9 @@ updates:
     ignore:
       # The builder image carries the pinned Rust toolchain, and
       # rust_toolchain_pins_agree asserts `FROM rust:X.Y` matches the version
-      # every workflow pins. Letting Dependabot bump it would fight that gate
-      # rather than update anything — same reasoning as the
-      # dtolnay/rust-toolchain ignore below. Bump it with the toolchain.
+      # every workflow pins (the default of .github/actions/rust-toolchain).
+      # Letting Dependabot bump it would fight that gate rather than update
+      # anything. Bump it with the toolchain.
       - dependency-name: "rust"
 
   # Compose files. The docker entry does not read them: its fetcher takes
@@ -157,7 +157,3 @@ updates:
           - "*"
     commit-message:
       prefix: "ci"
-    ignore:
-      # The CI Rust toolchain is pinned deliberately; Dependabot misreads the
-      # action tag as a version bump (e.g. proposing a non-existent 1.100.0).
-      - dependency-name: "dtolnay/rust-toolchain"

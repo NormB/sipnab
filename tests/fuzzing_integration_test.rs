@@ -508,7 +508,7 @@ fn the_fuzzing_image_selects_its_toolchain_by_environment() -> Result<(), TestEr
     let dockerfile = read(".clusterfuzzlite/Dockerfile")?;
     let code = code_lines(&dockerfile);
     assert!(
-        code.contains("rustup toolchain install"),
+        code.contains("rustup-retry.sh toolchain install"),
         ".clusterfuzzlite/Dockerfile installs no toolchain, so it inherits the \
          builder image's — which is a year older than this crate's \
          rust-version and cannot resolve the dependency graph"
@@ -547,7 +547,7 @@ fn the_installed_toolchain_and_the_selected_one_are_the_same_value() -> Result<(
          build with a different compiler every day"
     );
 
-    for directive in ["rustup toolchain install", "ENV RUSTUP_TOOLCHAIN"] {
+    for directive in ["rustup-retry.sh toolchain install", "ENV RUSTUP_TOOLCHAIN"] {
         let line = dockerfile
             .lines()
             .find(|l| l.contains(directive))
@@ -575,7 +575,7 @@ fn the_fuzzing_image_installs_the_standard_library_source() -> Result<(), TestEr
     let dockerfile = read(".clusterfuzzlite/Dockerfile")?;
     let install = dockerfile
         .lines()
-        .find(|l| l.contains("rustup toolchain install"))
+        .find(|l| l.contains("rustup-retry.sh toolchain install"))
         .ok_or("the Dockerfile must install a toolchain")?;
     assert!(
         install.contains("--component rust-src"),

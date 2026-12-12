@@ -557,8 +557,9 @@ fn the_non_linux_check_runs_on_every_pull_request() -> Result<(), TestError> {
         "the non-Linux check swaps Linux for another target and needs a Linux runner: {step}"
     );
     assert!(
-        step.contains("rustup target add x86_64-unknown-freebsd"),
-        "without the target its rustdoc phase says NOT CHECKED: {step}"
+        step.contains("bash scripts/rustup-retry.sh target add x86_64-unknown-freebsd"),
+        "without the target its rustdoc phase says NOT CHECKED, and the target is \
+         downloaded through the retry (CI-TOOLCHAIN-DOWNLOAD-NO-RETRY): {step}"
     );
     assert!(
         step.contains("rc=0") && step.contains("|| rc=$?") && step.contains("exit 1"),

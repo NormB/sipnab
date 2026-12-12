@@ -39,7 +39,14 @@ ARG RUST_NIGHTLY=nightly-2026-09-01
 # inside std. Without it the build dies at `cp: cannot stat
 # '.../lib/rustlib/src/rust/library/'`, after the image is built and every
 # flag is right.
-RUN rustup toolchain install "$RUST_NIGHTLY" --profile minimal --component rust-src
+#
+# Through scripts/rustup-retry.sh, as every CI toolchain download: rustup
+# makes one request for a channel manifest and does not retry it, so one HTTP
+# 503 from static.rust-lang.org failed a whole build
+# (CI-TOOLCHAIN-DOWNLOAD-NO-RETRY). The script reads its delays from
+# fetch-pinned.sh beside it.
+COPY scripts/rustup-retry.sh scripts/fetch-pinned.sh /opt/rustup-retry/
+RUN bash /opt/rustup-retry/rustup-retry.sh toolchain install "$RUST_NIGHTLY" --profile minimal --component rust-src
 
 # ENV, not `rustup default`. The base image exports
 # `RUSTUP_TOOLCHAIN=nightly-2025-09-05`, and an environment override beats

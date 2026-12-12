@@ -159,7 +159,7 @@ jobs:
         shell: bash
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+        uses: ./.github/actions/rust-toolchain
         with:
           targets: ${{ matrix.target }}
           components: llvm-tools
@@ -422,7 +422,7 @@ jobs:
           # name installs the toolchain that file selects. Never a bare
           # `nightly`: the eBPF object is embedded in the binary, and a floating
           # nightly would make every release impossible to rebuild bit for bit.
-          (cd bpf && rustup toolchain install --profile minimal && rustc --version)
+          (cd bpf && bash ../scripts/rustup-retry.sh toolchain install --profile minimal && rustc --version)
 
           # zstd is how the upstream tarball is compressed; bookworm's tar needs
           # the binary present for `--zstd`.
@@ -933,7 +933,7 @@ jobs:
       # in scripts/no-itu-values.py; the values it looks for are imported from
       # the fetched ITU-T package by the sipnab-g729 crate's own importer.
       - uses: ./.github/actions/g729-vectors
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: ./.github/actions/rust-toolchain
       - name: Install the package extractors
         uses: ./.github/actions/system-deps
         with:
@@ -1224,7 +1224,7 @@ jobs:
         with:
           packages: libpcap-dev libasound2-dev
 
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: ./.github/actions/rust-toolchain
       # Exchanges this job's OIDC identity for a crates.io token, and revokes
       # the token when the job ends. No crates.io credential is stored in the
       # repository.

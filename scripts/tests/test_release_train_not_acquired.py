@@ -15,7 +15,7 @@ script's own rule (`rerun_coming` in scripts/rerun-not-acquired.py, the rule
 that script applies through `decide`) whether the job will be re-run, and
 counts such a job as pending while its run is in progress and for
 `rerun_grace_s` after it completed. A job the re-run workflow will not touch
-(its third attempt, a job that ran a step, a cancel without the message, a
+(a run past its limit, a job that ran a step, a cancel without the message, a
 workflow it does not watch) is still failed, and so is one whose re-run did
 not come within the grace: the wait is bounded.
 
@@ -69,8 +69,9 @@ def job(attempt=1, steps=(), conclusion="cancelled", status="completed", job_id=
             "status": status, "conclusion": conclusion, "steps": list(steps), "name": NAME}
 
 
-def gh_run(attempt=1, status="in_progress", conclusion=None, updated=T0 + 20 * MIN, name="CI"):
-    r = {"id": RUN_ID, "name": name, "status": status, "conclusion": conclusion, "run_attempt": attempt}
+def gh_run(attempt=1, status="in_progress", conclusion=None, updated=T0 + 20 * MIN, name="CI", created=T0):
+    r = {"id": RUN_ID, "name": name, "status": status, "conclusion": conclusion, "run_attempt": attempt,
+         "created_at": iso(created)}
     if updated is not None:
         r["updated_at"] = iso(updated)
     return r
@@ -240,8 +241,26 @@ def test_success_the_train_says_once_which_job_awaits_a_rerun(cfg, capsys):
 # ---------------------------------------------------------------------------
 
 
-def test_failure_the_third_attempt_is_failed():
-    assert awaits(run_=gh_run(attempt=3), job_=job(attempt=3)) is False, "the re-run script stops at 3"
+def test_failure_the_last_attempt_is_failed():
+    assert awaits(run_=gh_run(attempt=25), job_=job(attempt=25)) is False, "the re-run script stops at 25"
+
+
+def test_failure_a_run_past_six_hours_is_failed():
+    run_ = gh_run(attempt=4, updated=T0 + 6 * 60 * MIN)
+    assert awaits(run_=run_, job_=job(attempt=4)) is False, "the re-run script stops six hours in"
+
+
+def test_success_the_third_attempt_still_awaits_a_rerun():
+    run_ = gh_run(attempt=3, updated=T0 + 66 * MIN)
+    assert awaits(run_=run_, job_=job(attempt=3)) is True, (
+        "run 45444463083's third attempt, 66 minutes in, is re-run by the script"
+    )
+
+
+def test_edge_a_run_with_no_creation_time_is_failed():
+    run_ = gh_run()
+    del run_["created_at"]
+    assert awaits(run_=run_) is False, "the limit cannot be judged, so no wait"
 
 
 def test_failure_a_job_that_ran_a_step_is_failed():
@@ -428,7 +447,9 @@ def test_edge_the_grace_is_a_setting_of_the_train(cfg):
 AGREE = [
     ("the 0.5.263 job", 1, (), NOT_ACQUIRED, True),
     ("attempt 2", 2, (), NOT_ACQUIRED, True),
-    ("attempt 3", 3, (), NOT_ACQUIRED, False),
+    ("attempt 3", 3, (), NOT_ACQUIRED, True),
+    ("attempt 24", 24, (), NOT_ACQUIRED, True),
+    ("attempt 25", 25, (), NOT_ACQUIRED, False),
     ("a step ran", 1, ({"name": "Set up job", "number": 1},), NOT_ACQUIRED, False),
     ("no message", 1, (), notes(NOTICE), False),
     ("message with spaces around it", 1, (), notes(f"  {MESSAGE}  "), True),

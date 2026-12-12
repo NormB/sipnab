@@ -1,1 +1,1 @@
-{"conclusion":"failure","event":"push","head_branch":"v0.5.249","head_sha":"cd3fcfdf9420416ff01496a5d01f9837855d7c1a","id":43270479515,"name":"Release","run_attempt":1,"status":"completed"}
+{"conclusion":"failure","created_at":"2026-11-12T17:32:15Z","event":"push","head_branch":"v0.5.249","head_sha":"cd3fcfdf9420416ff01496a5d01f9837855d7c1a","id":43270479515,"name":"Release","run_attempt":1,"status":"completed","updated_at":"2026-11-12T18:14:07Z"}

@@ -83,14 +83,14 @@ jobs:
           packages: libpcap-dev libasound2-dev
 
       # llvm-tools carries the llvm-objcopy the symbol split uses.
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: ./.github/actions/rust-toolchain
         with:
           components: llvm-tools
 
       # The dated nightly bpf/rust-toolchain.toml pins, installed the way
       # release.yml installs it.
       - name: Install the pinned eBPF nightly
-        run: (cd bpf && rustup toolchain install --profile minimal && rustc --version) && bpf-linker --version
+        run: (cd bpf && bash ../scripts/rustup-retry.sh toolchain install --profile minimal && rustc --version) && bpf-linker --version
 
       # Deliberately NOT ./.github/actions/runner-target, which the other
       # self-hosted jobs use to keep a warm target directory between runs. This

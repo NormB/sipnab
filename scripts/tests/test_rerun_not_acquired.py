@@ -48,6 +48,8 @@ def fixture(name):
 
 
 def run(conclusion="failure", attempt=1, status="completed"):
+    # Twenty minutes from creation to the last update: inside the time limit,
+    # which the tests at the end of this file hold.
     return {
         "id": 500,
         "name": "CI",
@@ -55,6 +57,8 @@ def run(conclusion="failure", attempt=1, status="completed"):
         "status": status,
         "conclusion": conclusion,
         "run_attempt": attempt,
+        "created_at": "2026-11-24T17:04:36Z",
+        "updated_at": "2026-11-24T17:24:36Z",
     }
 
 
@@ -166,8 +170,8 @@ def test_every_attempt_below_the_limit_is_rerun(attempt):
     assert action(run(attempt=attempt), [never_ran(3)], acquired_never(3)) == "rerun"
 
 
-def test_the_limit_is_three_attempts():
-    assert rerun.MAX_ATTEMPTS == 3
+def test_the_attempt_backstop_is_twenty_five_attempts():
+    assert rerun.MAX_ATTEMPTS == 25
 
 
 # ---------------------------------------------------------------------------
@@ -201,14 +205,14 @@ def test_a_canceled_job_with_no_annotations_entry_is_left():
     assert action(run(), [job(1), never_ran(3)], {}) == "leave"
 
 
-def test_the_third_attempt_is_left():
-    verdict, reason = rerun.decide(run(attempt=3), [never_ran(3)], acquired_never(3))
+def test_the_twenty_fifth_attempt_is_left():
+    verdict, reason = rerun.decide(run(attempt=25), [never_ran(3)], acquired_never(3))
     assert verdict == "leave"
-    assert "attempt 3" in reason
+    assert "attempt 25" in reason
 
 
-def test_a_fourth_attempt_is_left():
-    assert action(run(attempt=4), [never_ran(3)], acquired_never(3)) == "leave"
+def test_a_twenty_sixth_attempt_is_left():
+    assert action(run(attempt=26), [never_ran(3)], acquired_never(3)) == "leave"
 
 
 def test_a_successful_run_is_left():
@@ -547,13 +551,35 @@ def test_without_an_attempt_the_command_takes_the_runs_latest(tmp_path):
     assert "decision: rerun" in out.stdout
 
 
-def test_the_third_attempt_is_left_before_any_job_is_read(tmp_path):
-    bindir = _stub_gh(tmp_path, run(attempt=3), [_page([never_ran(3)])], acquired_never(3))
-    out, calls = _cli(tmp_path, bindir, "--run-id", "500", "--attempt", "3", "--apply")
+def test_the_last_attempt_is_left_and_a_person_is_told(tmp_path):
+    # Past the limit the jobs are still read, so that a run lost only to
+    # "not acquired" carries a warning for a person to re-run it.
+    bindir = _stub_gh(tmp_path, run(attempt=25), [_page([never_ran(3)])], acquired_never(3))
+    out, calls = _cli(tmp_path, bindir, "--run-id", "500", "--attempt", "25", "--apply")
     assert out.returncode == 0, out.stderr
     assert _posts(calls) == []
-    assert not any("/jobs?" in c for c in calls)
+    assert any("/jobs?" in c for c in calls), calls
     assert "decision: leave" in out.stdout
+    assert "::warning::" in out.stdout, out.stdout
+
+
+def test_past_the_limit_a_real_failure_carries_no_warning(tmp_path):
+    bindir = _stub_gh(tmp_path, run(attempt=25), [_page([job(1, conclusion="failure"), never_ran(3)])],
+                      acquired_never(3))
+    out, calls = _cli(tmp_path, bindir, "--run-id", "500", "--attempt", "25", "--apply")
+    assert out.returncode == 0, out.stderr
+    assert _posts(calls) == []
+    assert "decision: leave" in out.stdout
+    assert "::warning::" not in out.stdout, f"a run with a real failure asks for a re-run:\n{out.stdout}"
+
+
+def test_past_the_limit_a_moved_on_run_is_not_read(tmp_path):
+    bindir = _stub_gh(tmp_path, run(attempt=26), [_page([never_ran(3)])], acquired_never(3))
+    out, calls = _cli(tmp_path, bindir, "--run-id", "500", "--attempt", "25", "--apply")
+    assert out.returncode == 0, out.stderr
+    assert not any("/jobs?" in c for c in calls), calls
+    assert "moved on from attempt 25 to attempt 26" in out.stdout, out.stdout
+    assert "::warning::" not in out.stdout, out.stdout
 
 
 @pytest.mark.parametrize("failing", ["/actions/runs/500 ", "/jobs?", "/annotations", "POST"])
@@ -666,12 +692,12 @@ def job_of(attempt=1, steps=0, conclusion="cancelled", status="completed"):
     return j
 
 
-@pytest.mark.parametrize("attempt", [1, 2])
+@pytest.mark.parametrize("attempt", [1, 2, 3, 24])
 def test_attempts_left_below_the_limit(attempt):
     assert rerun.attempts_left(attempt) is True, f"attempt {attempt} of {rerun.MAX_ATTEMPTS} is re-run"
 
 
-@pytest.mark.parametrize("attempt", [3, 4, 0, -1, True, 1.0, "1", None])
+@pytest.mark.parametrize("attempt", [25, 26, 0, -1, True, 1.0, "1", None])
 def test_attempts_left_refuses_the_limit_and_what_is_not_a_count(attempt):
     assert rerun.attempts_left(attempt) is False, f"{attempt!r} must not be re-run"
 
@@ -687,7 +713,7 @@ def test_rerun_coming_on_the_second_attempt():
 
 RERUN_NOT_COMING = [
     ("a workflow it does not watch", "CodeQL", run(), job_of(), [annotation()]),
-    ("the third attempt", "CI", run(attempt=3), job_of(attempt=3), [annotation()]),
+    ("the last attempt", "CI", run(attempt=25), job_of(attempt=25), [annotation()]),
     ("a job of an earlier attempt", "CI", run(attempt=2), job_of(attempt=1), [annotation()]),
     ("a job that ran a step", "CI", run(), job_of(steps=1), [annotation()]),
     ("a cancel with no such message", "CI", run(), job_of(), [annotation(NOTICE, "notice")]),
@@ -930,3 +956,243 @@ def test_retry_delays_that_are_not_a_short_list_of_seconds_are_refused(tmp_path,
 
 def test_the_workflow_uses_the_default_retry_delays():
     assert "--retry-delays" not in _code(_workflow())
+
+
+# ---------------------------------------------------------------------------
+# The limit is time, not three attempts (MACOS-RERUN-CAP-EXHAUSTED).
+#
+# Main's CI run 45444463083 (2026-11-24) lost "Test (macos-26, shard 1)" to "not
+# acquired" on three attempts. Each such loss is a job that waited about 15
+# minutes in GitHub's queue (job 138657231057: started 17:54:21Z, canceled
+# 18:09:22Z, no steps), so three attempts spent about an hour of a shortage
+# that lasted longer, and the script left the run at "attempt 3 of at most 3".
+# The run was red, it held the 0.5.271 release, and a person re-ran it. The
+# limit is now the time since the run was created, MAX_ELAPSED_S, read from the
+# run's own `created_at` and `updated_at`, with MAX_ATTEMPTS a backstop above
+# what that time allows.
+#
+# The incident's fixtures: the jobs of attempt 3 and the annotations of its job
+# that never started, as GitHub's API answered on 2026-12-12; the run as the
+# runs endpoint answered when attempt 3 completed: `created_at` from that
+# endpoint (it keeps the first attempt's time), `updated_at` from attempt 3.
+# ---------------------------------------------------------------------------
+
+INCIDENT_RUN = {
+    "id": 45444463083,
+    "name": "CI",
+    "event": "push",
+    "head_branch": "main",
+    "status": "completed",
+    "conclusion": "failure",
+    "run_attempt": 3,
+    "created_at": "2026-11-24T17:04:36Z",
+    "updated_at": "2026-11-24T18:11:02Z",
+}
+
+SIX_HOURS = 6 * 3600
+
+
+def timed_run(attempt=1, created="2026-11-24T17:04:36Z", updated="2026-11-24T17:24:36Z", **kw):
+    r = run(attempt=attempt, **kw)
+    r["created_at"] = created
+    r["updated_at"] = updated
+    return r
+
+
+def after(seconds, created="2026-11-24T17:04:36Z"):
+    """A run created at `created` whose last update came `seconds` later."""
+    import datetime
+
+    start = datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    end = start + datetime.timedelta(seconds=seconds)
+    return end.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def incident_jobs():
+    return fixture("ci_run_45444463083_attempt_3_jobs.json")["jobs"]
+
+
+def incident_notes():
+    return {138657231057: fixture("ci_run_45444463083_job_138657231057_annotations.json")}
+
+
+# Success.
+
+
+def test_the_run_that_held_0_5_271_is_rerun_on_its_third_attempt():
+    verdict, reason = rerun.decide(INCIDENT_RUN, incident_jobs(), incident_notes())
+    assert verdict == "rerun", f"run 45444463083 attempt 3 was left: {reason}"
+    assert "Test (macos-26, shard 1)" in reason, reason
+
+
+def test_the_incident_fixture_has_one_job_that_never_started():
+    jobs = incident_jobs()
+    never = [j for j in jobs if j["conclusion"] != "success"]
+    assert [j["id"] for j in never] == [138657231057], "the fixture is not the incident's attempt 3"
+    assert rerun.never_started(never[0], incident_notes()[138657231057]), "the captured job reads as started"
+
+
+@pytest.mark.parametrize("attempt", [3, 4, 5, 10, 24])
+def test_attempts_past_three_are_rerun_within_the_time(attempt):
+    r = timed_run(attempt=attempt, updated=after(attempt * 14 * 60))
+    verdict, reason = rerun.decide(r, [job(1), never_ran(3)], acquired_never(3))
+    assert verdict == "rerun", f"attempt {attempt} was left: {reason}"
+
+
+@pytest.mark.parametrize("seconds", [0, 60, 66 * 60, 2 * 3600, SIX_HOURS - 1])
+def test_a_run_younger_than_the_limit_is_rerun(seconds):
+    r = timed_run(attempt=2, updated=after(seconds))
+    verdict, reason = rerun.decide(r, [never_ran(3)], acquired_never(3))
+    assert verdict == "rerun", f"a run {seconds} s old was left: {reason}"
+
+
+@pytest.mark.parametrize("attempt", [3, 24])
+def test_rerun_coming_past_three_attempts(attempt):
+    r = timed_run(attempt=attempt, updated=after(3600), status="in_progress")
+    assert rerun.rerun_coming("CI", r, job_of(attempt=attempt), [annotation()]) is True, (
+        f"attempt {attempt}, one hour in, is not taken as re-run"
+    )
+
+
+def test_the_command_reruns_a_third_attempt(tmp_path):
+    bindir = _stub_gh(tmp_path, INCIDENT_RUN, [_page(incident_jobs())], incident_notes())
+    out, calls = _cli(tmp_path, bindir, "--run-id", "45444463083", "--attempt", "3", "--apply")
+    assert out.returncode == 0, out.stderr
+    assert _posts(calls) == ["api -X POST repos/example/project/actions/runs/45444463083/rerun-failed-jobs"], calls
+    assert "decision: rerun" in out.stdout, out.stdout
+
+
+# Failure.
+
+
+@pytest.mark.parametrize("attempt", [25, 26, 100])
+def test_the_attempt_backstop_still_holds(attempt):
+    r = timed_run(attempt=attempt, updated=after(60))
+    verdict, reason = rerun.decide(r, [never_ran(3)], acquired_never(3))
+    assert verdict == "leave", f"attempt {attempt} was re-run"
+    assert f"attempt {attempt} of at most {rerun.MAX_ATTEMPTS}" in reason, reason
+
+
+@pytest.mark.parametrize("seconds", [SIX_HOURS, SIX_HOURS + 1, 12 * 3600, 3 * 86400])
+def test_a_run_at_or_past_the_limit_is_left(seconds):
+    r = timed_run(attempt=2, updated=after(seconds))
+    verdict, reason = rerun.decide(r, [never_ran(3)], acquired_never(3))
+    assert verdict == "leave", f"a run {seconds} s old was re-run"
+    assert "since it was created" in reason, reason
+
+
+TIMES_NOT_READABLE = [
+    ("no created_at", None, "2026-11-24T17:24:36Z"),
+    ("no updated_at", "2026-11-24T17:04:36Z", None),
+    ("a created_at that is a number", 1795000000, "2026-11-24T17:24:36Z"),
+    ("a created_at that is words", "yesterday", "2026-11-24T17:24:36Z"),
+    ("a time without its zone", "2026-11-24T17:04:36", "2026-11-24T17:24:36Z"),
+    ("an update before the creation", "2026-11-24T17:04:36Z", "2026-11-24T17:04:35Z"),
+    ("a date that does not exist", "2026-02-30T17:04:36Z", "2026-03-01T17:24:36Z"),
+]
+
+
+@pytest.mark.parametrize("kind,created,updated", TIMES_NOT_READABLE, ids=[t[0] for t in TIMES_NOT_READABLE])
+def test_a_run_whose_times_cannot_be_read_is_left(kind, created, updated):
+    r = timed_run(attempt=1, created=created, updated=updated)
+    if created is None:
+        del r["created_at"]
+    if updated is None:
+        del r["updated_at"]
+    verdict, reason = rerun.decide(r, [never_ran(3)], acquired_never(3))
+    assert verdict == "leave", f"{kind}: re-run"
+    assert "time" in reason, f"{kind}: the reason does not name the times: {reason}"
+
+
+def test_rerun_not_coming_past_the_time():
+    r = timed_run(attempt=2, updated=after(SIX_HOURS), status="in_progress")
+    assert rerun.rerun_coming("CI", r, job_of(attempt=2), [annotation()]) is False, (
+        "a run six hours old is still taken as re-run"
+    )
+
+
+def test_the_command_warns_when_the_time_is_spent(tmp_path):
+    r = timed_run(attempt=9, updated=after(SIX_HOURS + 60))
+    bindir = _stub_gh(tmp_path, r, [_page([never_ran(3)])], acquired_never(3))
+    out, calls = _cli(tmp_path, bindir, "--run-id", "500", "--attempt", "9", "--apply")
+    assert out.returncode == 0, out.stderr
+    assert _posts(calls) == [], calls
+    assert "decision: leave" in out.stdout, out.stdout
+    assert "::warning::" in out.stdout and "re-run it by hand" in out.stdout, (
+        f"no warning that a person must re-run the run:\n{out.stdout}"
+    )
+
+
+# Edge.
+
+
+def test_the_time_boundary_is_exact():
+    assert action(timed_run(attempt=2, updated=after(SIX_HOURS - 1)), [never_ran(3)], acquired_never(3)) == "rerun"
+    assert action(timed_run(attempt=2, updated=after(SIX_HOURS)), [never_ran(3)], acquired_never(3)) == "leave"
+
+
+def test_the_attempt_boundary_is_exact():
+    assert action(timed_run(attempt=24, updated=after(60)), [never_ran(3)], acquired_never(3)) == "rerun"
+    assert action(timed_run(attempt=25, updated=after(60)), [never_ran(3)], acquired_never(3)) == "leave"
+
+
+def test_the_limits_are_six_hours_and_twenty_five_attempts():
+    # 6 h of 15-minute losses is 24 of them; the first attempt makes 25.
+    assert rerun.MAX_ELAPSED_S == SIX_HOURS
+    assert rerun.MAX_ATTEMPTS == 25
+    assert rerun.MAX_ATTEMPTS - 1 >= rerun.MAX_ELAPSED_S // (15 * 60), "the backstop binds before the time"
+
+
+def test_a_shorter_time_limit_can_be_given():
+    r = timed_run(attempt=2, updated=after(120))
+    assert action(r, [never_ran(3)], acquired_never(3), max_elapsed=60) == "leave"
+    assert action(r, [never_ran(3)], acquired_never(3), max_elapsed=121) == "rerun"
+
+
+def test_created_and_updated_at_the_same_second_is_rerun():
+    r = timed_run(attempt=1, updated="2026-11-24T17:04:36Z")
+    assert action(r, [never_ran(3)], acquired_never(3)) == "rerun"
+
+
+@pytest.mark.parametrize("created,updated", [
+    ("2026-12-31T23:00:00Z", "2027-01-01T01:00:00Z"),
+    ("2028-02-28T23:00:00Z", "2028-02-29T01:00:00Z"),
+])
+def test_elapsed_time_across_a_year_and_a_leap_day(created, updated):
+    r = timed_run(attempt=2, created=created, updated=updated)
+    assert rerun.elapsed_seconds(r) == 7200, f"{created} to {updated} is not two hours"
+    assert action(r, [never_ran(3)], acquired_never(3)) == "rerun"
+
+
+@pytest.mark.parametrize("stamp", ["2026-11-24T17:04:36.123Z", "2026-11-24T17:04:36+00:00", " 2026-11-24T17:04:36Z",
+                                   "2026-11-4T17:04:36Z"])
+def test_only_githubs_own_time_format_is_read(stamp):
+    r = timed_run(attempt=1, created=stamp)
+    assert rerun.elapsed_seconds(r) is None, f"{stamp!r} was read"
+    assert action(r, [never_ran(3)], acquired_never(3)) == "leave"
+
+
+def test_the_decision_does_not_read_the_clock(monkeypatch):
+    import time as clock
+
+    monkeypatch.setattr(clock, "time", lambda: 4102444800.0)  # 2100-01-01
+    assert rerun.decide(INCIDENT_RUN, incident_jobs(), incident_notes())[0] == "rerun", (
+        "the decision changed with the clock; it must read only the run's own times"
+    )
+
+
+def test_the_reason_names_the_time_spent_and_the_limit():
+    r = timed_run(attempt=2, updated=after(SIX_HOURS + 30 * 60))
+    reason = rerun.decide(r, [never_ran(3)], acquired_never(3))[1]
+    assert "6 h 30 min" in reason and "at most 6 h 0 min" in reason, reason
+
+
+def test_the_captured_release_run_carries_its_times():
+    run_ = fixture("release_run_attempt_1.json")
+    assert rerun.elapsed_seconds(run_) == 41 * 60 + 52, "the 2026-11-12 run's times are not the captured ones"
+
+
+def test_the_workflow_names_the_time_limit_and_not_three_attempts():
+    text = _workflow()
+    assert "third attempt" not in text, "the workflow still documents a limit of three attempts"
+    assert "six hours" in text, "the workflow does not name the time limit"
