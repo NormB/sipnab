@@ -978,7 +978,16 @@ def pre_push_sandbox(tmp_path):
             f'for a in "$@"; do [ -f "{harness}/fail-$a" ] && exit 1; done\nexit 0\n'
         ),
         "rustfmt": "exit 0\n",
-        "rustup": "printf 'wasm32-unknown-unknown\\nx86_64-unknown-linux-gnu\\n'\n",
+        # Every toolchain the sandbox's pins name is installed with every part:
+        # scripts/check-hook-prerequisites.py asks for components, the
+        # feature-matrix and non-Linux gates for targets.
+        "rustup": (
+            'case "$1 $2" in\n'
+            '"show active-toolchain") echo "stub-x86_64-unknown-linux-gnu (default)" ;;\n'
+            '"component list") printf \'clippy-x86_64-unknown-linux-gnu\\nrustfmt-x86_64-unknown-linux-gnu\\nrust-src\\n\' ;;\n'
+            "*) printf 'wasm32-unknown-unknown\\nx86_64-unknown-linux-gnu\\n' ;;\n"
+            'esac\n'
+        ),
         # GitHub, as tag-push-proof.py and the tag CI gate read it. Switch files
         # in the harness: gh-down (every call fails), gh-compare (the compare
         # status, default behind), gh-ci (CI success's conclusion, default

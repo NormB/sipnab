@@ -1,0 +1,9 @@
+# Rust targets a test binary builds for, beyond the host. One table per test
+# binary, named as under tests/. The test reads its target from here, and
+# `python3 scripts/check-hook-prerequisites.py tests [NAME...]` checks that the
+# active toolchain has it, before the build (fix: `rustup target add <target>`).
+# No hook runs these tests (CI does); a hook prints their gap as a note.
+
+# Builds crates/sipnab-plugin-example the way the plugin docs tell a reader to.
+[plugin_example_test]
+targets = ["wasm32-unknown-unknown"]

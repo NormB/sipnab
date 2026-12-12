@@ -275,6 +275,53 @@ def pg_cargo_args():
     return list(load("pin-gates").CARGO_ARGS)
 
 
+# A test that builds for another target declares it in .config/test-toolchain.toml;
+# its quick line checks that target first, in seconds, rather than failing in the
+# build (plugin_example_test failed 0/8 on 2026-12-11 on a host without wasm32).
+DECLARED = '[x_test]\ntargets = ["wasm32-unknown-unknown"]\n[empty_test]\ntargets = []\n'
+PREFIX = "python3 scripts/check-hook-prerequisites.py tests "
+
+
+def _declared_jobs(paths, decl=DECLARED):
+    files = {"tests/x_test.rs": "#[test]\nfn a() {}\n", "tests/y_test.rs": "#[test]\nfn a() {}\n",
+             "tests/empty_test.rs": "#[test]\nfn a() {}\n"}
+    if decl is not None:
+        files[".config/test-toolchain.toml"] = decl
+    return {j.name: j.command for j in select(files, paths)}
+
+
+def test_success_a_test_that_declares_a_target_checks_it_before_its_quick_line():
+    cmd = _declared_jobs(["tests/x_test.rs"])["x_test"]
+    assert cmd.startswith(PREFIX + "x_test && heavy-run --quick -- cargo "), cmd
+
+
+def test_failure_a_test_that_declares_no_target_runs_its_quick_line_alone():
+    cmd = _declared_jobs(["tests/y_test.rs"])["y_test"]
+    assert cmd.startswith("heavy-run --quick -- cargo "), cmd
+
+
+def test_edge_an_empty_target_list_adds_no_check():
+    cmd = _declared_jobs(["tests/empty_test.rs"])["empty_test"]
+    assert cmd.startswith("heavy-run --quick -- cargo "), cmd
+
+
+def test_edge_a_tree_without_the_declaration_file_adds_no_check():
+    cmd = _declared_jobs(["tests/x_test.rs"], decl=None)["x_test"]
+    assert cmd.startswith("heavy-run --quick -- cargo "), cmd
+
+
+def test_success_the_real_plugin_example_test_checks_its_target_first(real):
+    jobs = {j.name: j.command for j in tfp.select(real, ["tests/plugin_example_test.rs"],
+                                                  script_tests_needed=lambda p: False)}
+    assert jobs["plugin_example_test"].startswith(PREFIX + "plugin_example_test && heavy-run --quick -- ")
+
+
+def test_edge_the_check_runs_outside_the_quick_slot_and_reads_only():
+    # The check is a few rustup reads, so it is not a quick-slot job of its own.
+    cmd = _declared_jobs(["tests/x_test.rs"])["x_test"]
+    assert cmd.index(PREFIX) == 0 and cmd.count("heavy-run") == 1
+
+
 def test_success_a_change_the_lib_compiles_also_runs_the_doctests_as_the_hook_does():
     jobs = select({"src/lib.rs": "pub mod cli;\n", "src/cli.rs": "pub fn f() {}\n"}, ["src/cli.rs"])
     assert [j.command for j in jobs if j.name == "doctests"] == [
