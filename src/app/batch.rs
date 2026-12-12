@@ -5168,26 +5168,18 @@ impl BatchRunner {
     /// Whether an `--autostop` duration or file-size limit has been reached,
     /// saying which when one has.
     fn autostop_reached(&self, lp: &ReceiveLoop) -> bool {
-        // Check --autostop duration
-        if let Some(autostop_dur) = self.policy.autostop_duration
-            && lp.start.elapsed() >= autostop_dur
-        {
-            tracing::info!("Autostop: duration limit reached ({autostop_dur:?})");
-            return true;
+        // The file size counts what the run wrote to EVERY file (FILE-1). The
+        // TUI's packet thread stops on the same rule.
+        let reached = autostop_reached(
+            self.policy.autostop_duration,
+            self.policy.autostop_filesize_bytes,
+            lp.start.elapsed(),
+            self.writer.as_ref().map(PcapWriter::run_bytes_written),
+        );
+        if let Some(reached) = reached {
+            tracing::info!("Autostop: {reached}");
         }
-
-        // Check --autostop filesize, against what the run wrote to EVERY file
-        // (FILE-1).
-        let written = self.writer.as_ref().map(PcapWriter::run_bytes_written);
-        if filesize_autostop_reached(self.policy.autostop_filesize_bytes, written) {
-            tracing::info!(
-                "Autostop: filesize limit reached ({} MiB)",
-                self.policy.autostop_filesize_bytes.unwrap_or_default()
-                    / crate::capture::writer::BYTES_PER_MIB
-            );
-            return true;
-        }
-        false
+        reached.is_some()
     }
 
     /// Everything the run still holds for stdout and `-O`, written out once
@@ -5595,6 +5587,63 @@ const DURATION_FINISH_GRACE: std::time::Duration = std::time::Duration::from_sec
 /// `true` once `written` reaches `limit`; `false` when either is absent.
 fn filesize_autostop_reached(limit: Option<u64>, written: Option<u64>) -> bool {
     matches!((limit, written), (Some(limit), Some(written)) if written >= limit)
+}
+
+/// Which `--autostop` limit a run reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutostopReached {
+    /// `--autostop duration:N`: the run has lasted this long.
+    Duration(std::time::Duration),
+    /// `--autostop filesize:N`: the run's `-O` output, every split file
+    /// counted, reached this many bytes.
+    Filesize(u64),
+}
+
+impl std::fmt::Display for AutostopReached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Duration(limit) => write!(f, "duration limit reached ({limit:?})"),
+            Self::Filesize(limit) => write!(
+                f,
+                "filesize limit reached ({} MiB)",
+                limit / crate::capture::writer::BYTES_PER_MIB
+            ),
+        }
+    }
+}
+
+/// The `--autostop` rule, for every run mode that captures: the headless
+/// receive loop and the TUI's packet thread both stop on what this returns.
+///
+/// # Arguments
+///
+/// * `duration` — `--autostop duration:N`, `None` without it.
+/// * `filesize_bytes` — `--autostop filesize:N` in bytes, `None` without it.
+/// * `elapsed` — how long the run has captured.
+/// * `written` — the bytes the run wrote to all its `-O` files together
+///   ([`PcapWriter::run_bytes_written`]), `None` without `-O`.
+///
+/// # Returns
+///
+/// The limit reached, the duration first when both are; `None` while neither
+/// is.
+pub(crate) fn autostop_reached(
+    duration: Option<std::time::Duration>,
+    filesize_bytes: Option<u64>,
+    elapsed: std::time::Duration,
+    written: Option<u64>,
+) -> Option<AutostopReached> {
+    if let Some(limit) = duration
+        && elapsed >= limit
+    {
+        return Some(AutostopReached::Duration(limit));
+    }
+    match filesize_bytes {
+        Some(limit) if filesize_autostop_reached(filesize_bytes, written) => {
+            Some(AutostopReached::Filesize(limit))
+        }
+        _ => None,
+    }
 }
 
 /// The receive loop's next step after `--duration` was reached at or before
@@ -23168,6 +23217,352 @@ mod filesize_autostop_tests {
     fn the_largest_values_compare() {
         assert!(reached(Some(u64::MAX), Some(u64::MAX)), "equal at the top");
         assert!(!reached(Some(u64::MAX), Some(u64::MAX - 1)), "one short");
+    }
+}
+
+/// FILE-1-TUI-AUTOSTOP: the one `--autostop` rule the headless loop and the
+/// TUI's packet thread share.
+#[cfg(test)]
+mod autostop_rule_tests {
+    use super::AutostopReached;
+    use super::autostop_reached as rule;
+    use std::time::Duration;
+
+    const MIB: u64 = crate::capture::writer::BYTES_PER_MIB;
+    const SECS_30: Duration = Duration::from_secs(30);
+
+    // ── success: a limit is reached ────────────────────────────────────
+
+    #[test]
+    fn success_the_duration_reached_exactly_stops() {
+        assert_eq!(
+            rule(Some(SECS_30), None, SECS_30, None),
+            Some(AutostopReached::Duration(SECS_30)),
+            "30 s of a 30 s limit stops"
+        );
+    }
+
+    #[test]
+    fn success_a_duration_passed_stops() {
+        assert_eq!(
+            rule(Some(SECS_30), None, Duration::from_secs(31), None),
+            Some(AutostopReached::Duration(SECS_30)),
+            "31 s of a 30 s limit stops"
+        );
+    }
+
+    #[test]
+    fn success_the_filesize_reached_exactly_stops() {
+        assert_eq!(
+            rule(None, Some(10 * MIB), Duration::ZERO, Some(10 * MIB)),
+            Some(AutostopReached::Filesize(10 * MIB)),
+            "10 MiB of a 10 MiB limit stops"
+        );
+    }
+
+    #[test]
+    fn success_a_filesize_passed_stops() {
+        assert_eq!(
+            rule(None, Some(10 * MIB), Duration::ZERO, Some(11 * MIB)),
+            Some(AutostopReached::Filesize(10 * MIB)),
+            "11 MiB of a 10 MiB limit stops"
+        );
+    }
+
+    #[test]
+    fn success_both_set_and_only_the_duration_reached() {
+        assert_eq!(
+            rule(Some(SECS_30), Some(10 * MIB), SECS_30, Some(1)),
+            Some(AutostopReached::Duration(SECS_30)),
+            "the duration alone stops"
+        );
+    }
+
+    #[test]
+    fn success_both_set_and_only_the_filesize_reached() {
+        assert_eq!(
+            rule(
+                Some(SECS_30),
+                Some(10 * MIB),
+                Duration::ZERO,
+                Some(10 * MIB)
+            ),
+            Some(AutostopReached::Filesize(10 * MIB)),
+            "the filesize alone stops"
+        );
+    }
+
+    #[test]
+    fn success_both_reached_names_the_duration() {
+        assert_eq!(
+            rule(Some(SECS_30), Some(MIB), SECS_30, Some(MIB)),
+            Some(AutostopReached::Duration(SECS_30)),
+            "the duration is checked first, as the headless loop always did"
+        );
+    }
+
+    #[test]
+    fn success_a_one_byte_limit_stops_at_the_first_byte() {
+        assert_eq!(
+            rule(None, Some(1), Duration::ZERO, Some(1)),
+            Some(AutostopReached::Filesize(1)),
+            "one byte of a one-byte limit stops"
+        );
+    }
+
+    #[test]
+    fn success_the_duration_reads_as_the_headless_log_line() {
+        assert_eq!(
+            AutostopReached::Duration(SECS_30).to_string(),
+            "duration limit reached (30s)",
+            "the words the headless log line has always used"
+        );
+    }
+
+    #[test]
+    fn success_the_filesize_reads_in_mib() {
+        assert_eq!(
+            AutostopReached::Filesize(10 * MIB).to_string(),
+            "filesize limit reached (10 MiB)",
+            "the limit in the unit --autostop takes"
+        );
+    }
+
+    #[test]
+    fn success_a_one_mib_filesize_reads_as_one() {
+        assert_eq!(
+            AutostopReached::Filesize(MIB).to_string(),
+            "filesize limit reached (1 MiB)",
+            "1 MiB reads as 1"
+        );
+    }
+
+    #[test]
+    fn success_a_sub_second_duration_reads_as_debug() {
+        assert_eq!(
+            AutostopReached::Duration(Duration::from_millis(1500)).to_string(),
+            "duration limit reached (1.5s)",
+            "the Debug form of the limit"
+        );
+    }
+
+    // ── failure: no limit is reached ───────────────────────────────────
+
+    #[test]
+    fn failure_no_limits_never_stop() {
+        assert_eq!(
+            rule(None, None, Duration::MAX, Some(u64::MAX)),
+            None,
+            "nothing asked, nothing stops"
+        );
+    }
+
+    #[test]
+    fn failure_a_duration_not_yet_reached() {
+        assert_eq!(
+            rule(Some(SECS_30), None, Duration::from_secs(29), None),
+            None,
+            "29 s of 30 goes on"
+        );
+    }
+
+    #[test]
+    fn failure_a_filesize_not_yet_reached() {
+        assert_eq!(
+            rule(None, Some(10 * MIB), Duration::ZERO, Some(9 * MIB)),
+            None,
+            "9 MiB of 10 goes on"
+        );
+    }
+
+    #[test]
+    fn failure_a_filesize_without_an_output_never_stops() {
+        assert_eq!(
+            rule(None, Some(1), Duration::MAX, None),
+            None,
+            "no -O, nothing measured"
+        );
+    }
+
+    #[test]
+    fn failure_both_set_and_neither_reached() {
+        assert_eq!(
+            rule(Some(SECS_30), Some(MIB), Duration::from_secs(1), Some(1)),
+            None,
+            "both short goes on"
+        );
+    }
+
+    #[test]
+    fn failure_one_nanosecond_short_goes_on() {
+        assert_eq!(
+            rule(Some(SECS_30), None, SECS_30 - Duration::from_nanos(1), None),
+            None,
+            "a nanosecond short goes on"
+        );
+    }
+
+    #[test]
+    fn failure_one_byte_short_goes_on() {
+        assert_eq!(
+            rule(None, Some(MIB), Duration::ZERO, Some(MIB - 1)),
+            None,
+            "a byte short goes on"
+        );
+    }
+
+    #[test]
+    fn failure_the_largest_filesize_one_byte_short() {
+        assert_eq!(
+            rule(None, Some(u64::MAX), Duration::ZERO, Some(u64::MAX - 1)),
+            None,
+            "one short at the top goes on"
+        );
+    }
+
+    #[test]
+    fn failure_the_largest_duration_is_never_reached_early() {
+        assert_eq!(
+            rule(
+                Some(Duration::MAX),
+                None,
+                Duration::from_secs(u64::MAX / 2),
+                None
+            ),
+            None,
+            "half the largest duration goes on"
+        );
+    }
+
+    #[test]
+    fn failure_a_written_count_alone_never_stops() {
+        assert_eq!(
+            rule(Some(SECS_30), None, Duration::ZERO, Some(u64::MAX)),
+            None,
+            "bytes do not count against a duration"
+        );
+    }
+
+    #[test]
+    fn failure_elapsed_time_alone_never_stops_a_filesize() {
+        assert_eq!(
+            rule(None, Some(MIB), Duration::MAX, Some(0)),
+            None,
+            "time does not count against a filesize"
+        );
+    }
+
+    #[test]
+    fn failure_nothing_written_yet_goes_on() {
+        assert_eq!(
+            rule(None, Some(1), Duration::ZERO, Some(0)),
+            None,
+            "an output with nothing in it goes on"
+        );
+    }
+
+    // ── edge: the boundaries ───────────────────────────────────────────
+
+    #[test]
+    fn edge_the_largest_filesize_reached() {
+        assert_eq!(
+            rule(None, Some(u64::MAX), Duration::ZERO, Some(u64::MAX)),
+            Some(AutostopReached::Filesize(u64::MAX)),
+            "equal at the top stops"
+        );
+    }
+
+    #[test]
+    fn edge_the_largest_duration_reached() {
+        assert_eq!(
+            rule(Some(Duration::MAX), None, Duration::MAX, None),
+            Some(AutostopReached::Duration(Duration::MAX)),
+            "equal at the top stops"
+        );
+    }
+
+    #[test]
+    fn edge_a_zero_duration_stops_at_once() {
+        assert_eq!(
+            rule(Some(Duration::ZERO), None, Duration::ZERO, None),
+            Some(AutostopReached::Duration(Duration::ZERO)),
+            "the parser refuses 0; the rule still stops on it"
+        );
+    }
+
+    #[test]
+    fn edge_a_zero_filesize_stops_on_an_empty_output() {
+        assert_eq!(
+            rule(None, Some(0), Duration::ZERO, Some(0)),
+            Some(AutostopReached::Filesize(0)),
+            "the parser refuses 0; the rule still stops on it"
+        );
+    }
+
+    #[test]
+    fn edge_a_zero_filesize_without_output_goes_on() {
+        assert_eq!(
+            rule(None, Some(0), Duration::ZERO, None),
+            None,
+            "no -O, nothing measured, even at 0"
+        );
+    }
+
+    #[test]
+    fn edge_one_nanosecond_past_stops() {
+        assert_eq!(
+            rule(Some(SECS_30), None, SECS_30 + Duration::from_nanos(1), None),
+            Some(AutostopReached::Duration(SECS_30)),
+            "a nanosecond past stops"
+        );
+    }
+
+    #[test]
+    fn edge_the_result_carries_the_limit_not_the_measure() {
+        assert_eq!(
+            rule(None, Some(MIB), Duration::ZERO, Some(5 * MIB)),
+            Some(AutostopReached::Filesize(MIB)),
+            "the limit asked for, not the bytes written"
+        );
+        assert_eq!(
+            rule(Some(SECS_30), None, Duration::from_secs(90), None),
+            Some(AutostopReached::Duration(SECS_30)),
+            "the limit asked for, not the time elapsed"
+        );
+    }
+
+    #[test]
+    fn edge_a_filesize_under_one_mib_reads_as_zero() {
+        assert_eq!(
+            AutostopReached::Filesize(MIB - 1).to_string(),
+            "filesize limit reached (0 MiB)",
+            "whole MiB only; --autostop takes whole MiB"
+        );
+    }
+
+    #[test]
+    fn edge_the_duration_is_checked_before_a_missing_output() {
+        assert_eq!(
+            rule(Some(SECS_30), Some(MIB), SECS_30, None),
+            Some(AutostopReached::Duration(SECS_30)),
+            "no -O does not hide the duration"
+        );
+    }
+
+    #[test]
+    fn edge_the_rule_is_the_filesize_predicate() {
+        for (limit, written) in [
+            (Some(5), Some(4)),
+            (Some(5), Some(5)),
+            (None, Some(5)),
+            (Some(5), None),
+        ] {
+            assert_eq!(
+                rule(None, limit, Duration::ZERO, written).is_some(),
+                super::filesize_autostop_reached(limit, written),
+                "the rule and the FILE-1 predicate agree on {limit:?}/{written:?}"
+            );
+        }
     }
 }
 

@@ -844,6 +844,14 @@ An `--alert` (or `[security] alert`) value containing `:` is not a valid alert r
 
 **Exit code:** None. This is a warning, and the run continues.
 
+### `--split-keep {n} needs --split: nothing rotates without it, so there is no older split file to delete. Add --split filesize:N or --split duration:N, or drop --split-keep.`
+
+The run has `--split-keep` above 0 and no `--split`. `{n}` is the value given. `--split-keep` deletes the older files that `--split` rotation creates. Without `--split` the run writes one file, so the flag would do nothing. Before this check, sipnab accepted the flag and did nothing without saying so.
+
+**What to do:** Add `--split filesize:N` (rotate every N MiB) or `--split duration:N` (every N seconds) for a ring buffer, or drop `--split-keep`. `--split-keep 0` turns the bound off, and sipnab accepts it without `--split`.
+
+**Exit code:** 2.
+
 ### `start and end must differ; "{start}-{end}" is a zero-width window that would treat every call as off-hours`
 
 A business-hours window has the same start and end hour. sipnab uses this window to flag calls placed outside office hours.

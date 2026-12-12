@@ -3155,6 +3155,59 @@ fn split_without_a_bound_keeps_every_file() -> Result<(), TestError> {
     Ok(())
 }
 
+/// SPLIT-KEEP-WITHOUT-SPLIT: `--split-keep N` without `--split` is refused
+/// with exit 2 and a message naming `--split`, before any output is created.
+/// It did nothing before: no file rotates, so there is nothing to delete, and
+/// nothing said so.
+#[test]
+fn split_keep_without_split_is_refused_before_any_output() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("out.pcap");
+    let (_stdout, stderr, code) = run_support::run(
+        &[
+            "-N",
+            "--no-cli-print",
+            "-I",
+            FIXTURE,
+            "-O",
+            out.to_str().ok_or("out is not UTF-8")?,
+            "--split-keep",
+            "2",
+        ],
+        None,
+    )?;
+    assert_eq!(code, Some(2), "a usage error: {stderr}");
+    assert!(
+        stderr.contains("--split-keep 2 needs --split"),
+        "the message names the flag it needs: {stderr}"
+    );
+    assert!(!out.exists(), "a refused run writes no output");
+    Ok(())
+}
+
+/// `--split-keep 0` alone still runs: 0 already means "off".
+#[test]
+fn split_keep_zero_without_split_still_runs() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("out.pcap");
+    let (_stdout, stderr, code) = run_support::run(
+        &[
+            "-N",
+            "--no-cli-print",
+            "-I",
+            FIXTURE,
+            "-O",
+            out.to_str().ok_or("out is not UTF-8")?,
+            "--split-keep",
+            "0",
+        ],
+        None,
+    )?;
+    assert_eq!(code, Some(0), "0 is off and accepted alone: {stderr}");
+    assert!(out.exists(), "the run wrote its output");
+    Ok(())
+}
+
 /// `--split-keep 2` leaves exactly the two newest files and reports what it
 /// removed.
 ///

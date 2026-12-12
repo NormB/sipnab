@@ -2702,6 +2702,25 @@ fn event_loop(
     Ok(false)
 }
 
+/// The queue other threads push status-line messages into: the session drains
+/// one message per tick. The clipboard worker and the
+/// capture's packet thread (an `--autostop` stop) both report through it.
+#[derive(Clone, Default)]
+pub struct StatusFeed(Arc<parking_lot::Mutex<Vec<StatusMessage>>>);
+
+impl StatusFeed {
+    /// Queue `msg` for the status line.
+    pub(crate) fn push(&self, msg: StatusMessage) {
+        self.0.lock().push(msg);
+    }
+
+    /// What is queued and not yet shown, oldest first.
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> Vec<StatusMessage> {
+        self.0.lock().clone()
+    }
+}
+
 /// A status-line message and whether it reports a failure. Carried by
 /// messages that cross a thread (the clipboard worker's outcome), where the
 /// sender, not the words, knows whether something went wrong.
@@ -2931,6 +2950,29 @@ mod tests {
             options.into_app(d, s).status_error.as_deref(),
             Some("Reading A. Also present and NOT read: B.")
         );
+        Ok(())
+    }
+
+    /// FILE-1-TUI-AUTOSTOP: what the capture's packet thread queues on the
+    /// feed it was handed reaches the session's status line.
+    #[test]
+    fn the_status_feed_reaches_the_status_line() -> Result<(), TestError> {
+        let (d, s) = stores();
+        let feed = StatusFeed::default();
+        let mut app = TuiOptions {
+            status_feed: Some(feed.clone()),
+            ..TuiOptions::default()
+        }
+        .into_app(d, s);
+        assert_eq!(app.status_error, None, "nothing queued, nothing shown");
+        feed.push(StatusMessage::info("Autostop: reached"));
+        app.drain_async_messages();
+        assert_eq!(
+            app.status_error.as_deref(),
+            Some("Autostop: reached"),
+            "the session shows what the packet thread queued"
+        );
+        assert!(!app.status_is_error(), "drawn as information");
         Ok(())
     }
 

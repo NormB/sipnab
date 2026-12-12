@@ -590,6 +590,10 @@ pub struct TuiOptions {
     /// not carry out, when it has one: shown when the session opens, and
     /// marked on status line 1 for the whole session.
     pub vcon_rules_unrun: Option<String>,
+    /// The queue the capture's packet thread reports on (an `--autostop`
+    /// stop), drained into the status line like the clipboard worker's
+    /// results. `None` keeps the session's own queue.
+    pub status_feed: Option<super::StatusFeed>,
 }
 
 /// Where a session's saves write, or why it may not save.
@@ -679,6 +683,9 @@ impl TuiOptions {
         app.set_capture_options(self.capture_options);
         app.set_notes(self.notes, self.notes_path);
         app.capture_meter = self.capture_meter;
+        if let Some(feed) = self.status_feed {
+            app.async_messages = feed.0;
+        }
         app.mouse_capture_enabled = !self.mouse_capture_off;
         app.view_filter_detail = self.view_filter_detail;
         if let Some(prefs) = self.display {
