@@ -72921,6 +72921,245 @@ More:
 
 ---
 
+<!-- source: docs/vcon-server-store.md -->
+
+# Store vCons in vcon-server
+
+[vcon-server](https://vcon-server.com) stores
+[vCons](glossary.md#vcon), encrypted at rest, and serves them back over HTTPS.
+This page sends the containers sipnab writes to it with `sipnab
+--vcon-forward`, the forwarder that
+[Deliver the spool to a store](vcon.md#deliver-the-spool-to-a-store)
+describes, and reads one back with `sipnab --vcon-fetch`.
+
+This vcon-server is not the conserver that
+[Add a vCon server to an OpenSIPS voice stack](vcon-server.md) installs. That
+one takes vCons on `/vcon/external-ingress` and has its own kind,
+`conserver`. This one takes them on `POST /vcons` with a bearer key. No kind
+names it: the `generic` kind with three flags reaches it.
+
+The forwarder sends each container byte for byte: it does not change what
+sipnab wrote.
+
+## Before you start
+
+- **A sipnab binary that carries the `vcon` feature.** The forwarder and the
+  fetcher are part of it. `sipnab --version` lists the features of a binary.
+  - The `-noaudio` packages carry it from 0.5.253.
+  - The static musl build does not carry it.
+- **A running vcon-server on the other system**, reachable over HTTPS from
+  this machine. Its address is `https://<host>:8443` on this page; `8443` is
+  the port its configuration's `listen` names.
+- **The CA certificate that issued the server's TLS certificate**, as a PEM
+  file. A vcon-server usually has a certificate from a private CA. This page
+  calls the file `ca.pem`.
+- **A tenant key with the `write` scope**, and the `read` scope to read
+  containers back. The operator of the other system makes it. On the server
+  host, while no server runs:
+
+  ```sh
+  # Run all of these, in order.
+  vcon-server tenant create sipnab --config /etc/vcon-server/vcon-server.toml
+  vcon-server key create --config /etc/vcon-server/vcon-server.toml \
+    --tenant "$TENANT" --scope write --scope read --label sipnab
+  ```
+
+  `tenant create` prints the tenant's id; set `TENANT` to it before
+  `key create`. `key create` prints the key's id and
+  its `token`, shown this once. The steps call the token `$VCON_KEY`. A key
+  expires in 90 days unless `--expires-days` or `--no-expiry` says otherwise.
+- **Containers to send**: a spool that `--export-vcon-dir` or a
+  `[[vcon.rule]]` writes. [Write calls by rule](vcon.md#write-calls-by-rule)
+  says how.
+- **A decision on what may leave the machine.**
+  [Send sipnab's vCons to vcon.store](vcon-store.md#before-you-send-anything)
+  lists what a container carries, and `--redact` removes the identities.
+
+## Tested on
+
+Every command on this page ran on 2026-12-12 on Ubuntu 24.04.5 (aarch64):
+
+| Software | Version |
+|---|---|
+| sipnab | 0.5.285 (the container image) and a build of `main` |
+| vcon-server | 0.4.24, the aarch64 release binary |
+
+The log lines and answers quoted below are that run's.
+[`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
+runs the same commands against a vcon-server release binary that
+`SIPNAB_VCON_SERVER` names: delivery with `201`, the read-back byte for byte,
+the `409` and the `401`. CI has no vcon-server, so that test runs where the
+variable is set.
+
+## Put the key in a file
+
+vcon-server takes the key as `Authorization: Bearer <token>`. The `generic`
+kind sends the header line exactly as the file holds it, so write the whole
+line. Only you may read the file:
+
+```sh
+# Run all of these, in order.
+umask 077
+printf 'Authorization: Bearer %s\n' "$VCON_KEY" > vcon-server.auth
+```
+
+- The forwarder refuses a file other users can read or write, and exits `2`.
+- It never prints the key, and removes it from any answer it keeps.
+- `SIPNAB_VCON_FORWARD_AUTH` can hold the same line instead of the file.
+
+## Send them
+
+`STORE` below is the server's address; set it to yours.
+
+```sh
+# Run all of these, in order.
+STORE=https://vcon.example.net:8443
+sipnab --vcon-forward spool \
+  --vcon-forward-url "$STORE/vcons" \
+  --vcon-forward-auth-file vcon-server.auth \
+  --vcon-forward-ca ca.pem \
+  --vcon-forward-content-type application/vcon \
+  --vcon-forward-once
+echo "exit $?"
+```
+
+What each flag does here:
+
+| Flag | Why |
+|---|---|
+| `--vcon-forward-url "$STORE/vcons"` | The `generic` kind, the default, posts to the URL as written. `/vcons` is vcon-server's ingest route |
+| `--vcon-forward-auth-file vcon-server.auth` | The `Authorization: Bearer` line |
+| `--vcon-forward-ca ca.pem` | Trust the private CA, and only it. Use `--vcon-forward-extra-ca` instead to trust the host's CA bundle as well |
+| `--vcon-forward-content-type application/vcon` | The media type vcon-server serves vCons with. It took `application/json` too in the run above |
+| `--vcon-forward-once` | One pass, then exit. Leave it out to keep watching the spool |
+
+For each container, the forwarder logs a `delivered` line with the store's
+answer and moves the file to `spool/delivered`:
+
+```text
+INFO sipnab::app::vcon_forward: vCon forwarder watching 'spool', delivering to https://localhost:8443/vcons
+INFO sipnab::app::vcon_forward: delivered test-call-1_192.0.2.1-d3da5f38d2fde06a.vcon.json: POST https://localhost:8443/vcons answered 201; moved to 'spool/delivered'
+```
+
+vcon-server answers `201` for a uuid it did not hold, and `200` for the same
+container sent again; both count as delivered. With `--vcon-forward-once`,
+the exit status is:
+
+- `0` when the store accepted every container, or there was none;
+- `1` when the store refused any container, or any is still waiting;
+- `3` when the store answered `401` or `403`.
+
+The same settings can live in `sipnab.toml`:
+
+```toml
+[vcon_forward]
+url = "https://vcon.example.net:8443/vcons"
+auth_file = "/etc/sipnab/secrets/vcon-forward.auth"
+ca = "/etc/sipnab/ca.pem"
+content_type = "application/vcon"
+```
+
+## Check that the store holds each container
+
+Read the spool's counts without sending anything:
+
+```sh
+sipnab --vcon-spool-status spool
+```
+
+The delivery worked when `pending` and `failed` are `0` and `delivered` is the
+number of containers the export wrote.
+
+Then read one back by its uuid, with the same key file and CA. The `generic`
+kind takes a URL template holding `{uuid}`:
+
+```sh
+# Run all of these, in order.
+sipnab --vcon-fetch 018bcfe5-6800-834d-872c-02716ccaa297 \
+  --vcon-fetch-url "$STORE/vcons/{uuid}" \
+  --vcon-fetch-auth-file vcon-server.auth --vcon-fetch-ca ca.pem \
+  --vcon-fetch-out fetched
+cmp fetched/018bcfe5-6800-834d-872c-02716ccaa297.vcon.json \
+  spool/delivered/test-call-1_192.0.2.1-d3da5f38d2fde06a.vcon.json && echo same
+```
+
+The fetcher logs one line, and `cmp` finds the stored container identical to
+the one sipnab sent:
+
+```text
+INFO sipnab::app::vcon_fetch: 018bcfe5-6800-834d-872c-02716ccaa297: written to fetched/018bcfe5-6800-834d-872c-02716ccaa297.vcon.json
+same
+```
+
+## Run it as a service
+
+The forwarder is a long-running process of its own: drop
+`--vcon-forward-once`. In a container, beside the capture that writes the
+spool, the run above used this command, with an image of the same release
+built on that host:
+
+```sh
+docker run -d --name sipnab-forward --restart unless-stopped \
+  --network host --cap-drop ALL \
+  -v sipnab-spool:/var/spool/sipnab-vcon \
+  -v sipnab-secrets:/etc/sipnab/secrets:ro \
+  -v /etc/sipnab/ca.pem:/etc/sipnab/ca.pem:ro \
+  ghcr.io/normb/sipnab:0.5.285 -F --user sipnab \
+  --vcon-forward /var/spool/sipnab-vcon/all \
+  --vcon-forward-url https://localhost:8443/vcons \
+  --vcon-forward-auth-file /etc/sipnab/secrets/vcon-forward.auth \
+  --vcon-forward-ca /etc/sipnab/ca.pem \
+  --vcon-forward-content-type application/vcon
+```
+
+- `-F` keeps it in the foreground, so the container's log is its log.
+- Started as root, it reads the key file and the CA as root, then runs as
+  `--user sipnab`, which must own the spool.
+  [Run the forwarder or the fetcher from root](vcon-store.md#run-the-forwarder-or-the-fetcher-from-root)
+  says more.
+- `--network host` lets `localhost` reach a vcon-server that publishes `8443`
+  on the host's loopback.
+
+[Run sipnab as a service](run-as-a-service.md) covers a systemd unit; the
+forwarder's flags are the same there.
+
+## When something does not work
+
+- **A container lands in `spool/failed` with status `409`.**
+  - vcon-server already holds another container under that uuid:
+    `Another vCon holds the uuid`. The log line reads:
+
+    ```text
+    WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json
+    ```
+
+  - sipnab rewrites a container when a call changes after it was written.
+    vcon-server replaces a stored vCon only with a `PUT` that carries
+    `If-Match` with the stored version. The forwarder's
+    `--vcon-forward-replace-url` sends no `If-Match`, so vcon-server answers
+    it `428`. Leave that flag out against vcon-server.
+- **The forwarder exits `3` and logs `answered 401`.**
+  - The key is wrong, revoked or expired, or the file does not hold the
+    `Authorization: Bearer` line. Every container stays in `spool`.
+
+    ```text
+    ERROR sipnab::app::vcon_forward: vCon forwarder stopped: POST https://localhost:8443/vcons answered 401 for b.vcon.json: "{"status":401,"title":"A valid bearer key is needed","type":"https://vcon-server.com/problems/unauthorized"}". A 401 refuses the credentials or the client for every container alike, so nothing more is sent and every container stays in the spool. Check the credential, and that nothing replaces the User-Agent: a Cloudflare front refuses some clients with a 403 whose body names error code 1010
+    ```
+
+  - A key without the `write` scope is refused with `403`, the same way.
+- **The log says `invalid peer certificate: UnknownIssuer; will retry`.**
+  - The forwarder does not trust the server's certificate: `--vcon-forward-ca`
+    is missing or names another CA. The container waits in `spool`.
+
+    ```text
+    WARN sipnab::app::vcon_forward: b.vcon.json: https://localhost:8443/vcons not reached: sending: invalid peer certificate: UnknownIssuer; will retry
+    ```
+
+- **The forwarder exits `2` and names the auth file's mode.**
+  - Other users can read the key file. Run `chmod 600` on it.
+
+---
+
 <!-- source: docs/tfps.md -->
 
 # Add TFPS to your voice stack

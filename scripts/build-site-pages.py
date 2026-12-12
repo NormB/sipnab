@@ -782,6 +782,17 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "and what the store's signature and consent fields do and do not mean.",
     ),
     (
+        "docs/vcon-server-store.md",
+        "vcon-server-store.md",
+        "Store vCons in vcon-server",
+        "Store vCons in vcon-server",
+        # A weight no other page uses: 97 was the next free one.
+        97,
+        "Forward sipnab's vCons to vcon-server (vcon-server.com) with "
+        "sipnab --vcon-forward over HTTPS with a private CA and a bearer write "
+        "key, and read each one back with sipnab --vcon-fetch.",
+    ),
+    (
         "docs/tfps.md",
         "tfps.md",
         "Add TFPS to your voice stack",

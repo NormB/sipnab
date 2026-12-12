@@ -54,6 +54,13 @@ peers. We intend to run them against real servers. We intend to keep the
 resulting captures and expected results as tests:
 
 - vCon export against a running vCon server ([vCon export](docs/vcon.md)).
+  - Proven for vcon-server (vcon-server.com) 0.4.24: a test forwards a vCon
+    sipnab exported from a capture to a vcon-server release binary over HTTPS
+    with a private CA, sees `201`, and reads the same bytes back
+    ([Store vCons in vcon-server](docs/vcon-server-store.md)).
+  - That test runs only where `SIPNAB_VCON_SERVER` names the binary; CI has
+    none. The conserver and vcon.store kinds are still checked against
+    stand-ins only.
 - TFPS, the attack-blocking tool sipnab can feed, as a real peer in CI
   ([Add TFPS to your voice stack](docs/tfps.md)).
 - Mobile-core (GTP-U) decoding on real, not synthetic, headers.

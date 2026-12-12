@@ -105,6 +105,7 @@ pub const KNOWN: &[&str] = &[
     "real-world-captures",
     "tfps-ctl",
     "tfps-labels",
+    "vcon-server",
     "git-checkout",
     "git-dir",
     "tracked-file",
