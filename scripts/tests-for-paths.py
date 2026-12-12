@@ -147,6 +147,7 @@ def _load(stem: str, name: str):
 
 pg = _load("pin-gates", "pin_gates_for_tests_for_paths")
 pt = _load("parallel-tests", "parallel_tests_for_tests_for_paths")
+prereqs = _load("check-hook-prerequisites", "check_hook_prerequisites_for_tests_for_paths")
 
 # ── the rule ────────────────────────────────────────────────────────────────
 
@@ -428,6 +429,24 @@ def cargo_command(target: Target) -> str:
     return f"{QUICK}cargo test -p {target.package} --test {target.name}"
 
 
+def declared_targets(tree: Tree) -> dict[str, tuple[str, ...]]:
+    """{test binary: targets} from the tree's .config/test-toolchain.toml, the one place they are declared."""
+    text = tree.read(prereqs.TEST_TOOLCHAIN)
+    return {} if text is None else prereqs.declared_test_targets(text)
+
+
+def target_check(target: Target, declared: dict[str, tuple[str, ...]]) -> str:
+    """The prefix that checks a root test binary's declared targets before its quick line.
+
+    A few read-only rustup calls, so it runs in the caller's shell rather than
+    as a quick-slot job: plugin_example_test failed 0/8 on 2026-12-11 on a host
+    without wasm32-unknown-unknown, after its build had started.
+    """
+    if target.package is None and not target.lib and declared.get(target.name):
+        return f"python3 scripts/check-hook-prerequisites.py tests {target.name} && "
+    return ""
+
+
 def doctest_command() -> str:
     """The hook's doctest run, nextest's second command in scripts/parallel-tests.py."""
     return f"{QUICK}cargo " + " ".join(pt.suite_commands(list(pg.CARGO_ARGS))[1])
@@ -468,6 +487,7 @@ def select(
     if script_tests_needed is None:
         script_tests_needed = script_tests_read
     jobs: list[Job] = []
+    declared = declared_targets(tree)
     for target in targets(tree):
         files = compiled(target, tree)
         tests = test_code(target, tree)
@@ -493,7 +513,8 @@ def select(
                 reasons.append(f"walks {', '.join(sorted(sc.roots))} ({', '.join(found)})")
                 phase = PHASE_SCOPED
         if reasons:
-            jobs.append(Job("cargo", target.name, target.file, cargo_command(target), reasons, phase))
+            jobs.append(Job("cargo", target.name, target.file, target_check(target, declared) + cargo_command(target),
+                            reasons, phase))
         compiles = [p for p in paths if target.lib and target.package is None and p in files]
         if compiles:
             jobs.append(Job("cargo", "doctests", None, doctest_command(),
