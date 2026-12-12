@@ -24,6 +24,10 @@ entry that carries them.
   - Effect: At the limit the TUI stops capturing, closes `-O` and names the limit on the status line.
   - Limit: The session stays open on the calls captured so far; quit it as usual.
   - Docs: [Bound split and multi-interface captures](docs/cli-reference.md#bound-split-and-multi-interface-captures)
+- **`--autostop duration:N` now stops on time when no packets arrive.**
+  - Was: The limit was checked only when a packet arrived, so an idle link captured past N until the next packet.
+  - Effect: Headless runs and the TUI stop within a fraction of a second after N seconds, with or without traffic.
+  - Docs: [Bound split and multi-interface captures](docs/cli-reference.md#bound-split-and-multi-interface-captures)
 
 ## [0.5.285] - 2026-12-12
 

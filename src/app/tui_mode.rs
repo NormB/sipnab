@@ -1327,6 +1327,9 @@ struct TuiProcessor {
     /// Whether the run has been asked to stop: the process-wide flag, read
     /// through a function so a test can drive the loop without it.
     shutdown: fn() -> bool,
+    /// The clock `--duration` and `--autostop` read: `Instant::now`, or a
+    /// test's clock, so a test can let time pass without waiting for it.
+    now: fn() -> std::time::Instant,
     /// Flipped when the loop ends for any reason but a stop; see
     /// `TuiProcessorInputs::source_exhausted`.
     source_exhausted: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -1363,6 +1366,7 @@ impl TuiProcessor {
             max_count: inputs.max_count,
             duration: inputs.duration,
             shutdown: signals::shutdown_requested,
+            now: std::time::Instant::now,
             source_exhausted: inputs.source_exhausted,
             autostop: inputs.autostop,
             status_feed: inputs.status_feed,
@@ -1372,7 +1376,7 @@ impl TuiProcessor {
     /// Process packets until a stop condition, then close the output.
     fn run(mut self) {
         let sweep_interval = std::time::Duration::from_secs(5);
-        let start = std::time::Instant::now();
+        let start = (self.now)();
         let mut total_count: u64 = 0;
 
         loop {
@@ -1384,7 +1388,14 @@ impl TuiProcessor {
 
             let packet = match self.rx.recv_timeout(std::time::Duration::from_millis(50)) {
                 Ok(pkt) => pkt,
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+                // No packet within the timeout: `--autostop duration` is
+                // checked on this wakeup too, or an idle link ran past it.
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    if self.autostop_reached((self.now)().saturating_duration_since(start)) {
+                        break;
+                    }
+                    continue;
+                }
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
             };
 
@@ -1408,11 +1419,12 @@ impl TuiProcessor {
                 break;
             }
 
-            if self.duration.is_some_and(|d| start.elapsed() >= d) {
+            let elapsed = (self.now)().saturating_duration_since(start);
+            if self.duration.is_some_and(|d| elapsed >= d) {
                 break;
             }
 
-            if self.autostop_reached(start.elapsed()) {
+            if self.autostop_reached(elapsed) {
                 break;
             }
         }
@@ -3130,54 +3142,12 @@ mod processor_tests {
     /// An Ethernet/IPv4/UDP frame from 192.0.2.10:5060 to 192.0.2.20:5060
     /// carrying `payload`, as a captured packet.
     fn udp_packet(payload: &[u8]) -> Result<capture::Packet, TestError> {
-        let udp_len = 8 + payload.len();
-        let total = u16::try_from(20 + udp_len)?;
-        let mut f = vec![0u8; 12];
-        f.extend_from_slice(&[0x08, 0x00]);
-        let mut ip = vec![
-            0x45, 0, 0, 0, 0, 1, 0x40, 0, 64, 17, 0, 0, 192, 0, 2, 10, 192, 0, 2, 20,
-        ];
-        ip[2..4].copy_from_slice(&total.to_be_bytes());
-        let sum = ip
-            .chunks(2)
-            .map(|w| u32::from(u16::from_be_bytes([w[0], w[1]])))
-            .sum::<u32>();
-        let folded = (sum & 0xffff) + (sum >> 16);
-        let checksum = !u16::try_from((folded & 0xffff) + (folded >> 16))?;
-        ip[10..12].copy_from_slice(&checksum.to_be_bytes());
-        f.extend_from_slice(&ip);
-        f.extend_from_slice(&5060u16.to_be_bytes());
-        f.extend_from_slice(&5060u16.to_be_bytes());
-        f.extend_from_slice(&u16::try_from(udp_len)?.to_be_bytes());
-        f.extend_from_slice(&[0, 0]);
-        f.extend_from_slice(payload);
-        Ok(capture::Packet {
-            timestamp: chrono::DateTime::from_timestamp(1_700_000_000, 0)
-                .ok_or("a valid timestamp")?,
-            caplen: f.len(),
-            origlen: f.len(),
-            data: f.into(),
-            interface: None,
-            link_type: 1,
-            pre_parsed: None,
-            origin: None,
-        })
+        Ok(crate::test_utils::udp_packet(payload)?)
     }
 
     /// An INVITE opening the dialog `call_id`.
     fn invite(call_id: &str) -> Result<capture::Packet, TestError> {
-        let call = format!("Call-ID: {call_id}");
-        udp_packet(&crate::test_utils::build_sip_message(
-            "INVITE sip:b@example.com SIP/2.0",
-            &[
-                "Via: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-1",
-                "From: <sip:a@example.com>;tag=1",
-                "To: <sip:b@example.com>",
-                &call,
-                "CSeq: 1 INVITE",
-            ],
-            b"",
-        ))
+        Ok(crate::test_utils::invite_packet(call_id)?)
     }
 
     /// A processor over a channel already holding `packets` and then closed,
@@ -3188,12 +3158,23 @@ mod processor_tests {
         limits: (Option<u64>, Option<std::time::Duration>),
         security_engine: Option<Arc<RwLock<crate::security::AlertEngine>>>,
     ) -> Result<(TuiProcessor, Arc<RwLock<DialogStore>>), TestError> {
-        let config = Config::default();
         let (tx, rx) = capture::channel::packet_channel(64);
         for p in packets {
             tx.send(p).map_err(|e| format!("queue a packet: {e:?}"))?;
         }
         drop(tx);
+        Ok(processor_on(cli, rx, limits, security_engine))
+    }
+
+    /// A processor reading `rx`, with the process-wide shutdown flag
+    /// replaced by `false`.
+    fn processor_on(
+        cli: &Cli,
+        rx: capture::channel::PacketRx,
+        limits: (Option<u64>, Option<std::time::Duration>),
+        security_engine: Option<Arc<RwLock<crate::security::AlertEngine>>>,
+    ) -> (TuiProcessor, Arc<RwLock<DialogStore>>) {
+        let config = Config::default();
         let (dialogs, streams) = build_stores(cli, &config, &Default::default());
         let mut p = TuiProcessor::new(TuiProcessorInputs {
             cli: cli.clone(),
@@ -3215,7 +3196,7 @@ mod processor_tests {
             status_feed: None,
         });
         p.shutdown = || false;
-        Ok((p, dialogs))
+        (p, dialogs)
     }
 
     /// What a run of the packet thread under `--autostop` left: the dialogs
@@ -4186,6 +4167,551 @@ mod processor_tests {
             !orphans.is_empty(),
             "the stream nothing explains is offered"
         );
+        Ok(())
+    }
+
+    // ── AUTOSTOP-DURATION-WAITS-FOR-A-PACKET: the idle link ────────────
+    //
+    // `--autostop duration:N` was checked only after a packet, so on a link
+    // with no traffic the TUI captured past N until the next packet. Time is
+    // the test clock: each pass of the loop moves it one step, through the
+    // stand-in for the stop flag, which also asks for a stop after
+    // `IDLE_PASSES` passes so that a loop that never stops ends.
+
+    /// Passes of the loop an idle run is given before it is asked to stop.
+    const IDLE_PASSES: u32 = 40;
+
+    thread_local! {
+        /// The idle run of this thread: the step one pass moves the clock,
+        /// and the passes so far.
+        static IDLE_RUN: std::cell::Cell<(std::time::Duration, u32)> =
+            const { std::cell::Cell::new((std::time::Duration::ZERO, 0)) };
+    }
+
+    /// The idle runs' stop flag: one pass of the loop, which moves the test
+    /// clock one step; true after [`IDLE_PASSES`] passes.
+    fn idle_pass() -> bool {
+        IDLE_RUN.with(|c| {
+            let (step, passes) = c.get();
+            c.set((step, passes + 1));
+            crate::test_utils::test_clock_advance(step);
+            passes + 1 > IDLE_PASSES
+        })
+    }
+
+    /// One idle run's settings.
+    #[derive(Clone)]
+    struct IdleCase {
+        /// `--autostop duration:N`.
+        duration: Option<std::time::Duration>,
+        /// `--autostop filesize:N`, in bytes.
+        filesize: Option<u64>,
+        /// `--duration`.
+        run_duration: Option<std::time::Duration>,
+        /// `--count`.
+        count: Option<u64>,
+        /// Write `-O` (into a fresh directory).
+        output: bool,
+        /// Run the thread paused.
+        paused: bool,
+        /// Queue the status line's messages.
+        feed: bool,
+        /// How far one pass of the loop moves the clock.
+        step: std::time::Duration,
+        /// Packets queued before the run; the link is idle after them.
+        packets: Vec<capture::Packet>,
+        /// Keep the channel open after the packets (an idle link); false
+        /// closes it (the input ended).
+        open: bool,
+    }
+
+    impl Default for IdleCase {
+        fn default() -> Self {
+            Self {
+                duration: None,
+                filesize: None,
+                run_duration: None,
+                count: None,
+                output: false,
+                paused: false,
+                feed: true,
+                step: std::time::Duration::from_secs(1),
+                packets: Vec::new(),
+                open: true,
+            }
+        }
+    }
+
+    /// What an idle run left.
+    struct IdleRun {
+        /// Passes of the loop before it ended.
+        passes: u32,
+        /// Whether the stand-in stop flag ended it, not the loop itself.
+        asked_to_stop: bool,
+        /// Dialogs in the store when the thread ended.
+        dialogs: usize,
+        /// The status line's messages.
+        said: Vec<String>,
+        /// Every `-O` file, concatenated in name order.
+        written: Vec<u8>,
+        /// Whether the thread marked the source exhausted.
+        exhausted: bool,
+    }
+
+    /// `--autostop duration:` `secs` seconds.
+    fn secs(secs: u64) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_secs(secs))
+    }
+
+    /// Run the packet thread as `case` says, on the test clock.
+    fn run_idle(case: IdleCase) -> Result<IdleRun, TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("out.pcap");
+        let path_text = path.to_string_lossy().into_owned();
+        let args: Vec<&str> = if case.output {
+            vec!["-O", &path_text]
+        } else {
+            Vec::new()
+        };
+        let cli = cli_from(&args);
+        let (tx, rx) = capture::channel::packet_channel(64);
+        for p in case.packets {
+            tx.send(p).map_err(|e| format!("queue a packet: {e:?}"))?;
+        }
+        let tx = case.open.then_some(tx);
+        let (mut p, dialogs) = processor_on(&cli, rx, (case.count, case.run_duration), None);
+        let feed = crate::tui::StatusFeed::default();
+        let exhausted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        p.autostop = (case.duration, case.filesize);
+        p.status_feed = case.feed.then(|| feed.clone());
+        p.source_exhausted = Some(Arc::clone(&exhausted));
+        p.paused
+            .store(case.paused, std::sync::atomic::Ordering::Relaxed);
+        crate::test_utils::test_clock_start();
+        IDLE_RUN.with(|c| c.set((case.step, 0)));
+        p.now = crate::test_utils::test_clock_now;
+        p.shutdown = idle_pass;
+        p.run();
+        drop(tx);
+        // The loop's own passes, without the one read after it ended.
+        let passes = IDLE_RUN.with(std::cell::Cell::get).1 - 1;
+        let mut names: Vec<PathBuf> = std::fs::read_dir(dir.path())?
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<_, _>>()?;
+        names.sort();
+        let mut written = Vec::new();
+        for name in names {
+            written.extend(std::fs::read(name)?);
+        }
+        Ok(IdleRun {
+            passes,
+            asked_to_stop: passes >= IDLE_PASSES,
+            dialogs: dialogs.read().len(),
+            said: feed.queued().into_iter().map(|m| m.text).collect(),
+            written,
+            exhausted: exhausted.load(std::sync::atomic::Ordering::Relaxed),
+        })
+    }
+
+    /// Whether the run stopped on `--autostop` by itself, before the
+    /// stand-in stop flag.
+    fn stopped_by_autostop(run: &IdleRun) -> bool {
+        !run.asked_to_stop
+            && run
+                .said
+                .iter()
+                .any(|s| s.contains("Autostop: duration limit reached"))
+    }
+
+    // Success: an idle link stops at the limit.
+
+    #[test]
+    fn idle_success_a_duration_limit_stops_an_idle_link() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3),
+            ..IdleCase::default()
+        })?;
+        assert!(
+            stopped_by_autostop(&run),
+            "an idle link must stop at --autostop duration:3, not run on: {} passes, said {:?}",
+            run.passes,
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_the_stop_comes_on_the_wakeup_that_reaches_the_limit() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3),
+            ..IdleCase::default()
+        })?;
+        assert_eq!(
+            run.passes, 3,
+            "three one-second passes reach three seconds: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_the_idle_stop_is_said_once_on_the_status_line() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(2),
+            ..IdleCase::default()
+        })?;
+        assert_eq!(run.said.len(), 1, "one stop, one message: {:?}", run.said);
+        assert!(
+            run.said[0].contains("duration limit reached (2s)"),
+            "the message names the limit: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_the_idle_stop_closes_o_as_a_whole_pcap() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3),
+            output: true,
+            // The Call-ID of `one_packet_file_size`, so the sizes compare.
+            packets: vec![invite("one@x")?],
+            ..IdleCase::default()
+        })?;
+        assert!(
+            stopped_by_autostop(&run),
+            "the idle link stops: {:?}",
+            run.said
+        );
+        assert_eq!(
+            u64::try_from(run.written.len())?,
+            one_packet_file_size()?,
+            "-O holds the header and the one packet, flushed and closed"
+        );
+        assert!(
+            holds(&run.written, "one@x"),
+            "the packet before the idle time is in -O"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_the_status_line_says_o_was_closed() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(2),
+            output: true,
+            ..IdleCase::default()
+        })?;
+        assert!(
+            run.said
+                .iter()
+                .any(|s| s.contains("Capture stopped and -O closed")),
+            "a run with -O says -O was closed: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_packets_before_the_limit_are_all_analyzed() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(5),
+            packets: vec![invite("a@x")?, invite("b@x")?],
+            ..IdleCase::default()
+        })?;
+        assert!(
+            stopped_by_autostop(&run),
+            "the idle link stops: {:?}",
+            run.said
+        );
+        assert_eq!(run.dialogs, 2, "both packets before the limit are analyzed");
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_a_paused_capture_stops_on_an_idle_link() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3),
+            paused: true,
+            ..IdleCase::default()
+        })?;
+        assert!(
+            stopped_by_autostop(&run),
+            "pausing the view does not hold the limit: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_an_unreached_count_does_not_hold_the_stop() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3),
+            count: Some(10),
+            ..IdleCase::default()
+        })?;
+        assert!(
+            stopped_by_autostop(&run),
+            "--count 10 with no packets does not hold the duration stop: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_every_packet_before_the_idle_stop_is_in_o() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(4),
+            output: true,
+            packets: vec![invite("first@x")?, invite("second@x")?],
+            ..IdleCase::default()
+        })?;
+        assert!(
+            stopped_by_autostop(&run),
+            "the idle link stops: {:?}",
+            run.said
+        );
+        assert!(
+            holds(&run.written, "first@x") && holds(&run.written, "second@x"),
+            "both packets written before the idle time are in -O"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_success_an_idle_stop_marks_the_source_exhausted() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(2),
+            ..IdleCase::default()
+        })?;
+        assert!(
+            stopped_by_autostop(&run),
+            "the idle link stops: {:?}",
+            run.said
+        );
+        assert!(
+            run.exhausted,
+            "an autostop is the end of the capture, as after a packet"
+        );
+        Ok(())
+    }
+
+    // Failure: an idle link short of a limit keeps capturing, and nothing
+    // else is taken for an autostop.
+
+    #[test]
+    fn idle_failure_an_idle_link_short_of_the_limit_keeps_capturing() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3600),
+            ..IdleCase::default()
+        })?;
+        assert!(run.asked_to_stop, "an hour's limit is not reached in 40 s");
+        assert!(run.said.is_empty(), "no stop is said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_failure_without_autostop_an_idle_link_keeps_capturing() -> Result<(), TestError> {
+        let run = run_idle(IdleCase::default())?;
+        assert!(run.asked_to_stop, "no limit, no stop");
+        assert!(run.said.is_empty(), "nothing is said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_failure_a_filesize_limit_without_o_never_stops() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            filesize: Some(1),
+            ..IdleCase::default()
+        })?;
+        assert!(run.asked_to_stop, "no -O, no size to reach");
+        assert!(run.said.is_empty(), "nothing is said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_failure_an_unreached_filesize_limit_keeps_capturing() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            filesize: Some(1024 * 1024),
+            output: true,
+            packets: vec![invite("small@x")?],
+            ..IdleCase::default()
+        })?;
+        assert!(run.asked_to_stop, "one INVITE is far below 1 MiB");
+        assert!(run.said.is_empty(), "nothing is said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_failure_an_input_that_ends_first_is_no_autostop() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3),
+            open: false,
+            ..IdleCase::default()
+        })?;
+        assert_eq!(run.passes, 1, "the closed input ends the first pass");
+        assert!(run.said.is_empty(), "no autostop is said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_failure_a_stop_request_first_is_not_an_exhausted_source() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3600),
+            ..IdleCase::default()
+        })?;
+        assert!(run.asked_to_stop, "the stop request ends the run");
+        assert!(!run.exhausted, "a stop request is not an exhausted source");
+        Ok(())
+    }
+
+    #[test]
+    fn idle_failure_run_duration_alone_is_left_to_the_capture_source() -> Result<(), TestError> {
+        // `--duration` is enforced by the capture source on its own bounded
+        // poll (capture/live.rs), which then ends the input; the idle wakeup
+        // checks only `--autostop`.
+        let run = run_idle(IdleCase {
+            run_duration: secs(2),
+            ..IdleCase::default()
+        })?;
+        assert!(
+            run.asked_to_stop,
+            "the open channel here stands for a source that has not ended"
+        );
+        assert!(run.said.is_empty(), "no autostop is said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_failure_time_that_stands_still_never_stops() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(1),
+            step: std::time::Duration::ZERO,
+            ..IdleCase::default()
+        })?;
+        assert!(run.asked_to_stop, "no time passed, no limit reached");
+        assert!(run.said.is_empty(), "nothing is said: {:?}", run.said);
+        Ok(())
+    }
+
+    // Edge: where exactly the idle stop lands.
+
+    #[test]
+    fn idle_edge_the_limit_is_reached_at_equality() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(1),
+            ..IdleCase::default()
+        })?;
+        assert_eq!(run.passes, 1, "one second elapsed meets duration:1");
+        assert!(stopped_by_autostop(&run), "said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_edge_a_step_past_the_limit_stops_on_the_first_wakeup() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(1),
+            step: std::time::Duration::from_secs(10),
+            ..IdleCase::default()
+        })?;
+        assert_eq!(run.passes, 1, "the first wakeup is past the limit");
+        Ok(())
+    }
+
+    #[test]
+    fn idle_edge_a_limit_between_wakeups_stops_on_the_next_one() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(1),
+            step: std::time::Duration::from_millis(400),
+            ..IdleCase::default()
+        })?;
+        assert_eq!(run.passes, 3, "0.4, 0.8, 1.2 s: the third wakeup");
+        Ok(())
+    }
+
+    #[test]
+    fn idle_edge_the_last_pass_before_the_stop_request_still_stops() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(u64::from(IDLE_PASSES)),
+            ..IdleCase::default()
+        })?;
+        assert_eq!(run.passes, IDLE_PASSES, "the 40th pass reaches 40 s");
+        assert!(
+            run.said
+                .iter()
+                .any(|s| s.contains("duration limit reached")),
+            "the limit, not the stop request, ended it: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_edge_one_second_past_the_horizon_is_not_reached() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(u64::from(IDLE_PASSES) + 1),
+            ..IdleCase::default()
+        })?;
+        assert!(run.asked_to_stop, "41 s is not reached in 40 passes");
+        assert!(run.said.is_empty(), "nothing is said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_edge_a_packet_just_before_the_limit_is_kept() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3),
+            packets: vec![invite("early@x")?, invite("late@x")?],
+            ..IdleCase::default()
+        })?;
+        assert_eq!(run.dialogs, 2, "packets at 1 s and 2 s are analyzed");
+        assert_eq!(run.passes, 3, "the idle wakeup at 3 s stops");
+        Ok(())
+    }
+
+    #[test]
+    fn idle_edge_a_packet_just_after_the_limit_is_not_analyzed() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(2),
+            packets: vec![invite("one@x")?, invite("two@x")?, invite("three@x")?],
+            ..IdleCase::default()
+        })?;
+        assert_eq!(
+            run.dialogs, 2,
+            "the packet at 2 s stops the run; the one after it is left"
+        );
+        assert_eq!(run.said.len(), 1, "one stop: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn idle_edge_an_idle_stop_with_o_and_no_packet_writes_no_file() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(2),
+            output: true,
+            ..IdleCase::default()
+        })?;
+        assert!(
+            stopped_by_autostop(&run),
+            "the idle link stops: {:?}",
+            run.said
+        );
+        assert!(
+            run.written.is_empty(),
+            "-O opens on the first packet; none came"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn idle_edge_without_a_status_feed_the_idle_link_still_stops() -> Result<(), TestError> {
+        let run = run_idle(IdleCase {
+            duration: secs(3),
+            feed: false,
+            ..IdleCase::default()
+        })?;
+        assert_eq!(run.passes, 3, "the stop does not depend on the status line");
+        assert!(!run.asked_to_stop, "the loop ended itself");
         Ok(())
     }
 }

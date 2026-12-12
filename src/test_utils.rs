@@ -596,6 +596,104 @@ impl TestHold {
     }
 }
 
+/// An Ethernet/IPv4/UDP frame from 192.0.2.10:5060 to 192.0.2.20:5060
+/// carrying `payload`, as a captured packet stamped 1,700,000,000 s after the
+/// Unix epoch.
+///
+/// # Errors
+///
+/// A payload too long for one IPv4 datagram.
+pub fn udp_packet(payload: &[u8]) -> Result<crate::capture::Packet, String> {
+    let udp_len = 8 + payload.len();
+    let total = u16::try_from(20 + udp_len).map_err(|e| format!("datagram length: {e}"))?;
+    let mut f = vec![0u8; 12];
+    f.extend_from_slice(&[0x08, 0x00]);
+    let mut ip = vec![
+        0x45, 0, 0, 0, 0, 1, 0x40, 0, 64, 17, 0, 0, 192, 0, 2, 10, 192, 0, 2, 20,
+    ];
+    ip[2..4].copy_from_slice(&total.to_be_bytes());
+    let sum = ip
+        .chunks(2)
+        .map(|w| u32::from(u16::from_be_bytes([w[0], w[1]])))
+        .sum::<u32>();
+    let folded = (sum & 0xffff) + (sum >> 16);
+    let checksum =
+        !u16::try_from((folded & 0xffff) + (folded >> 16)).map_err(|e| format!("checksum: {e}"))?;
+    ip[10..12].copy_from_slice(&checksum.to_be_bytes());
+    f.extend_from_slice(&ip);
+    f.extend_from_slice(&5060u16.to_be_bytes());
+    f.extend_from_slice(&5060u16.to_be_bytes());
+    f.extend_from_slice(
+        &u16::try_from(udp_len)
+            .map_err(|e| format!("UDP length: {e}"))?
+            .to_be_bytes(),
+    );
+    f.extend_from_slice(&[0, 0]);
+    f.extend_from_slice(payload);
+    Ok(crate::capture::Packet {
+        timestamp: chrono::DateTime::from_timestamp(1_700_000_000, 0).ok_or("a valid timestamp")?,
+        caplen: f.len(),
+        origlen: f.len(),
+        data: f.into(),
+        interface: None,
+        link_type: 1,
+        pre_parsed: None,
+        origin: None,
+    })
+}
+
+/// [`udp_packet`] carrying an INVITE that opens the dialog `call_id`.
+///
+/// # Errors
+///
+/// As [`udp_packet`].
+pub fn invite_packet(call_id: &str) -> Result<crate::capture::Packet, String> {
+    let call = format!("Call-ID: {call_id}");
+    udp_packet(&build_sip_message(
+        "INVITE sip:b@example.com SIP/2.0",
+        &[
+            "Via: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-1",
+            "From: <sip:a@example.com>;tag=1",
+            "To: <sip:b@example.com>",
+            &call,
+            "CSeq: 1 INVITE",
+        ],
+        b"",
+    ))
+}
+
+thread_local! {
+    /// The test clock of this thread: its zero, and how far it has been
+    /// moved. `None` until [`test_clock_start`].
+    static TEST_CLOCK: std::cell::Cell<Option<(Instant, Duration)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Start this thread's test clock at the present instant. A loop that reads
+/// time through a `fn() -> Instant` field is given [`test_clock_now`]; the
+/// test then moves time with [`test_clock_advance`] instead of waiting.
+pub fn test_clock_start() {
+    TEST_CLOCK.with(|c| c.set(Some((Instant::now(), Duration::ZERO))));
+}
+
+/// The test clock's present instant: its zero plus every advance so far.
+/// Reading it does not move it. Before [`test_clock_start`] on this thread,
+/// the real clock.
+pub fn test_clock_now() -> Instant {
+    TEST_CLOCK
+        .with(std::cell::Cell::get)
+        .map_or_else(Instant::now, |(zero, moved)| zero + moved)
+}
+
+/// Move this thread's test clock forward by `by`.
+pub fn test_clock_advance(by: Duration) {
+    TEST_CLOCK.with(|c| {
+        if let Some((zero, moved)) = c.get() {
+            c.set(Some((zero, moved.saturating_add(by))));
+        }
+    });
+}
+
 #[cfg(all(test, feature = "native"))]
 mod tests {
     use super::capture_logs;
