@@ -23,18 +23,16 @@ type TestError = Box<dyn std::error::Error>;
 #[path = "support/repo.rs"]
 mod repo;
 use repo::repo;
+#[path = "support/git.rs"]
+mod git;
 
 fn script() -> PathBuf {
     repo().join("scripts/tag-signature-check.sh")
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<(), TestError> {
-    let out = Command::new("git")
-        .current_dir(dir)
+    let out = git::isolated(dir)
         .args(args)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
         .output()
         .map_err(|e| format!("git runs: {e}"))?;
     assert!(
@@ -105,12 +103,8 @@ fn check_with(
     path_prefix: Option<&Path>,
 ) -> Result<(bool, String), TestError> {
     let sha = String::from_utf8(
-        Command::new("git")
-            .current_dir(&f.root)
+        git::isolated(&f.root)
             .args(["rev-parse", tag])
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
             .output()
             .map_err(|e| format!("rev-parse: {e}"))?
             .stdout,
@@ -121,16 +115,12 @@ fn check_with(
         let path = std::env::var("PATH").unwrap_or_default();
         cmd.env("PATH", format!("{}:{path}", prefix.display()));
     }
+    cmd.arg(script).arg(sha.trim()).current_dir(&f.root);
+    // A commit hook exports GIT_DIR and GIT_INDEX_FILE for the repository
+    // being committed; inherited, they point every git call here at that
+    // repository instead of the fixture.
+    git::scrub(&mut cmd);
     let out = cmd
-        .arg(script)
-        .arg(sha.trim())
-        .current_dir(&f.root)
-        // A commit hook exports GIT_DIR and GIT_INDEX_FILE for the repository
-        // being committed; inherited, they point every git call here at that
-        // repository instead of the fixture.
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
         .env("SIPNAB_ALLOWED_SIGNERS", &f.allowed)
         .output()
         .map_err(|e| format!("script runs: {e}"))?;

@@ -20,6 +20,8 @@ mod ports;
 #[path = "support/tracked.rs"]
 mod tracked;
 
+use tracked::git;
+
 #[path = "support/tool_counts.rs"]
 mod tool_counts;
 
@@ -985,14 +987,7 @@ fn unique_paths_returns_a_non_utf8_name_once() {
 /// exports removed, so the child discovers `dir` and not the repository being
 /// committed to.
 fn fixture_git(dir: &std::path::Path) -> std::process::Command {
-    let mut git = std::process::Command::new("git");
-    git.current_dir(dir);
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("GIT_") {
-            git.env_remove(name);
-        }
-    }
-    git
+    git::isolated(dir)
 }
 
 /// Runs `git <args>` in the fixture with `input` on stdin; returns stdout.
@@ -1175,18 +1170,13 @@ fn raw_listing_lines_reports_a_direct_call_and_exempts_stage_free_questions() {
 const RAW_LISTING_ALLOWED: &[(&str, &str, &str)] = &[
     (
         "tests/support/tracked.rs",
-        ".args([",
+        "const LS_FILES",
         "the shared reader itself",
     ),
     (
         "scripts/lib_tracked.py",
         "\"-z\", *args]",
         "the shared reader for the scripts",
-    ),
-    (
-        "tests/staged_inputs_gate_test.rs",
-        "!builds_its_own_repository(",
-        "source text handed to a predicate, never run",
     ),
     (
         "scripts/tests/test_lib_tracked.py",

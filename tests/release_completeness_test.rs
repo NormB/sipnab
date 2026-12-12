@@ -27,6 +27,8 @@
 //! cannot answer, these tests say so rather than passing: a gate that reports
 //! safety it did not check is worse than one that is absent.
 
+#[path = "support/git.rs"]
+mod git;
 #[path = "support/release_tags.rs"]
 mod tag_rule;
 #[path = "../src/test_prereq.rs"]

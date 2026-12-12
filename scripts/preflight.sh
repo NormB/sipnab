@@ -235,9 +235,9 @@ rm -f "$PROSE_OUTPUT"
 #    one leaves the other's pages stale, which fails as a table mismatch rather
 #    than as anything mentioning mirrors.
 #
-#    `benchmarks.md` is deliberately NOT generated: both copies are
-#    hand-maintained because they frame the same tables differently. Editing one
-#    without the other fails `benchmark_tables_match_between_docs_and_website`.
+#    Every site copy of a docs page is generated: build-site-pages.py refuses
+#    to run while a DOCS_TO_SITE entry names a site page no generator writes
+#    (SITE-MIRROR-SYNC-NOT-GATED), so this step also catches a copy kept by hand.
 # ---------------------------------------------------------------------------
 # >>> BEGIN site-mirror-gate
 step "site mirrors current"
@@ -277,16 +277,6 @@ else
     rm -f "$GEN_OUT"
 fi
 # <<< END site-mirror-gate
-if BENCH_DIFF=$(git diff --name-only HEAD -- docs/benchmarks.md website/content/docs/benchmarks.md 2>/dev/null) \
-    && [ -n "$BENCH_DIFF" ]; then
-    CHANGED=$(git diff --name-only HEAD -- docs/benchmarks.md website/content/docs/benchmarks.md | wc -l)
-    if [ "$CHANGED" = "1" ]; then
-        step "benchmarks pages in step"
-        bad
-        note "only ONE benchmarks copy changed. They are hand-maintained in"
-        note "pairs and their TABLES must match exactly; edit both."
-    fi
-fi
 
 # ---------------------------------------------------------------------------
 # 4b. Untracked files that the ratchets count.

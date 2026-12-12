@@ -13,14 +13,14 @@
 //! the file that actually wires it: `deny.toml`, the tracked lockfiles,
 //! `.github/dependabot.yml`, and the two workflows that run the scanners.
 
-use std::process::Command;
-
 /// Any error a test can return; `?` converts into it.
 type TestError = Box<dyn std::error::Error>;
 
 #[path = "support/repo.rs"]
 mod repo;
 use repo::repo;
+#[path = "support/git.rs"]
+mod git;
 
 fn read(rel: &str) -> Result<String, TestError> {
     let p = repo().join(rel);
@@ -146,15 +146,16 @@ fn default_features_advice_matches_cargo_toml() -> Result<(), TestError> {
 /// Both lockfiles are committed: tracked by git, not merely present on disk.
 #[test]
 fn lockfiles_are_tracked() -> Result<(), TestError> {
-    let out = Command::new("git")
-        .args([
+    let out = git::project(
+        repo(),
+        &[
             "ls-files",
             "--error-unmatch",
             "Cargo.lock",
             "fuzz/Cargo.lock",
-        ])
-        .current_dir(repo())
-        .output()?;
+        ],
+    )?
+    .output()?;
     assert!(
         out.status.success(),
         "a lockfile the Dependencies section calls committed is not tracked: {}",

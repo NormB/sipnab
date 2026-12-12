@@ -30,6 +30,7 @@ mod test_scratch;
 mod test_prereq;
 #[path = "support/tracked.rs"]
 mod tracked;
+use tracked::git;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -94,9 +95,7 @@ fn the_git_directory_holds_no_stray_logs() -> Result<(), TestError> {
 /// after that, and a stale one silently misleads the next person to look.
 #[test]
 fn the_working_tree_holds_no_conflict_or_snapshot_detritus() -> Result<(), TestError> {
-    let out = Command::new("git")
-        .args(["status", "--porcelain", "--untracked-files=all"])
-        .current_dir(repo())
+    let out = git::project(repo(), &["status", "--porcelain", "--untracked-files=all"])?
         .output()
         .map_err(|e| format!("git status: {e}"))?;
     let listing = String::from_utf8_lossy(&out.stdout);
@@ -141,18 +140,7 @@ fn the_working_tree_holds_no_conflict_or_snapshot_detritus() -> Result<(), TestE
 /// long as the worktree existed — while passing when run by hand, because by
 /// hand there is nothing to leak.
 fn worktree_git(path: &str) -> Command {
-    let mut c = Command::new("git");
-    c.current_dir(path);
-    for var in [
-        "GIT_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_WORK_TREE",
-        "GIT_PREFIX",
-        "GIT_COMMON_DIR",
-    ] {
-        c.env_remove(var);
-    }
-    c
+    git::isolated(path)
 }
 
 /// Whether a worktree holds anything a person would miss.
@@ -338,6 +326,11 @@ fn the_process_reader_lists_this_tests_own_working_directory() -> Result<(), Tes
 }
 
 /// The probe must scrub the hook's variables, or it reports the wrong repo.
+///
+/// The probe is `git::isolated`, which removes every hook variable this
+/// process holds; under `git commit` that set includes `GIT_DIR`,
+/// `GIT_INDEX_FILE` and `GIT_WORK_TREE`. The removal rule itself, driven with a
+/// hook's names, is tested in `staged_inputs_gate_test`.
 #[test]
 fn the_worktree_probe_scrubs_the_hooks_git_environment() -> Result<(), TestError> {
     let c = worktree_git(".");
@@ -346,13 +339,18 @@ fn the_worktree_probe_scrubs_the_hooks_git_environment() -> Result<(), TestError
         .filter(|(_, v)| v.is_none())
         .map(|(k, _)| k)
         .collect();
-    for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"] {
+    for (var, _) in std::env::vars_os().filter(|(k, _)| git::is_hook_git_var(k)) {
         assert!(
             removed.iter().any(|k| *k == var),
-            "{var} is not scrubbed; under `git commit` the probe would report the \
+            "{var:?} is not scrubbed; under `git commit` the probe would report the \
              parent repository and call a live worktree abandoned"
         );
     }
+    assert_eq!(
+        c.get_current_dir(),
+        Some(Path::new(".")),
+        "the probe runs in the worktree it reports on"
+    );
     Ok(())
 }
 
@@ -552,9 +550,7 @@ HEAD 0
 
 #[test]
 fn no_worktree_is_abandoned_with_nothing_worth_keeping() -> Result<(), TestError> {
-    let out = Command::new("git")
-        .args(["worktree", "list", "--porcelain"])
-        .current_dir(repo())
+    let out = git::project(repo(), &["worktree", "list", "--porcelain"])?
         .output()
         .map_err(|e| format!("git worktree list: {e}"))?;
     let listing = String::from_utf8_lossy(&out.stdout);

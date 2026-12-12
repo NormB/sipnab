@@ -26,6 +26,8 @@ const ZERO: &str = "0000000000000000000000000000000000000000";
 #[path = "support/repo.rs"]
 mod repo;
 use repo::repo;
+#[path = "support/git.rs"]
+mod git;
 
 fn script() -> PathBuf {
     repo().join("scripts/commit-signature-check.sh")
@@ -35,12 +37,7 @@ fn script() -> PathBuf {
 /// inherited, they point every git call here at the repository being committed
 /// instead of the fixture.
 fn git_cmd(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE");
-    cmd
+    git::isolated(dir)
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, TestError> {

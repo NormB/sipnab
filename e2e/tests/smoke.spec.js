@@ -133,7 +133,8 @@ test.describe('documentation', () => {
     ['/docs/filter-dsl/', 'docs/filter-dsl.md'],
     ['/docs/cli/', 'docs/cli-reference.md'],
     ['/docs/internals/threading/', 'docs/internals/threading.md'],
-    ['/docs/benchmarks/', 'website/content/docs/benchmarks.md'],
+    ['/docs/benchmarks/', 'docs/benchmarks.md'],
+    ['/docs/api-clients/', 'website/content/docs/api-clients.md'],
   ]) {
     test(`${url} links to ${source} on GitHub`, async ({ page }) => {
       const res = await page.goto(url);

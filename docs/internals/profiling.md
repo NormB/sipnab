@@ -517,6 +517,19 @@ The carrier-scale table moves more between sessions than within one.
 The benchmarks page once compared each carrier-scale row against the same sweep
 on 0.5.104. That table never appeared on the page, so the page dropped the comparison.
 
+### The `-N --json` export sink, 0.5.20
+
+0.5.20 rewrote the `-N --json` export sink: buffered batch writes and direct
+JSON serialization.
+
+- A same-toolchain A/B with byte-identical output measured about 29% less
+  wall-clock time and 98.5% fewer `write()` system calls on that path.
+- The figure came from a development branch, not from a released artifact,
+  and nobody has measured it again since.
+- [`--group-by`](../cli-reference.md#output), added in 0.5.44, buffers
+  messages to the end of the capture when passed. The measurement predates it.
+- The benchmarks tables do not exercise the JSON sink.
+
 ### Figures before 0.5.47
 
 Every number on the benchmarks page has been reproducible since 0.5.47, which

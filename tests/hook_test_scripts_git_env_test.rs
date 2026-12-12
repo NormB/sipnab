@@ -34,20 +34,15 @@ mod executable;
 #[path = "support/repo.rs"]
 mod repo;
 use repo::repo;
+#[path = "support/git.rs"]
+mod git;
 
 /// A `git` for the scratch repository itself, with every `GIT_*` variable
 /// this process inherited removed: this test may itself be running under a
 /// hook (the pre-commit hook runs the suite), and its own setup must not
 /// reach the checkout that hook is for.
 fn scrubbed_git(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.current_dir(dir);
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(key);
-        }
-    }
-    cmd
+    git::isolated(dir)
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, TestError> {

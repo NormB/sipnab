@@ -16,6 +16,10 @@ entry that carries them.
   - Effect: A line under the home page tagline and a section near the top say X25519MLKEM768 is on by default.
   - Effect: Both name the opt-in CNSA 2.0 profile, `--tls-profile cnsa2`, which uses ML-KEM-1024 alone.
   - Docs: [Post-quantum TLS](docs/post-quantum-tls.md)
+- **The site's benchmarks page matches the docs and shows how to measure your capture.**
+  - Effect: The site page is now generated from `docs/benchmarks.md`, so both hold the same figures and the same how-to.
+  - Effect: The past measurements the site page carried are on the profiling page, under Throughput history.
+  - Docs: [Benchmarks](docs/benchmarks.md)
 
 ## [0.5.284] - 2026-12-04
 
