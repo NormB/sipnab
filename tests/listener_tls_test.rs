@@ -576,10 +576,27 @@ mod metrics {
             Some(rustls::ProtocolVersion::TLSv1_2),
             "the agreed version"
         );
+        // A server takes the first group in the CLIENT's list it supports, so
+        // the group is the test client's first TLS 1.2 group: the first
+        // classical group in rustls's default order, which rustls 0.23.48
+        // changed from X25519 to secp384r1.
+        let first_tls12 = super::tls_pki::provider()
+            .kx_groups
+            .iter()
+            .map(|g| {
+                (
+                    g.name(),
+                    g.usable_for_version(rustls::ProtocolVersion::TLSv1_2),
+                )
+            })
+            .find_map(|(name, tls12)| tls12.then_some(name));
+        assert!(
+            first_tls12.is_some() && first_tls12 != Some(rustls::NamedGroup::X25519MLKEM768),
+            "the test client must have a classical TLS 1.2 group: {first_tls12:?}"
+        );
         assert_eq!(
-            got.kx_group,
-            Some(rustls::NamedGroup::X25519),
-            "the agreed key-exchange group"
+            got.kx_group, first_tls12,
+            "the agreed key-exchange group is the client's first TLS 1.2 group"
         );
         stop(run);
         Ok(())
