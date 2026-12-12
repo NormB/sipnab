@@ -1124,6 +1124,10 @@ pub struct CaptureArgs {
     ///
     /// With `--split`, `filesize` counts the output of every split file
     /// together, the files `--split-keep` deleted included.
+    ///
+    /// In the TUI the limit stops the capture and closes `-O`, as it ends a
+    /// `-N` run; the status line says which limit was reached, and the
+    /// session stays open on the calls captured so far.
     #[arg(help_heading = "Capture", long, value_name = "CONDITION")]
     pub autostop: Option<String>,
 
@@ -1140,6 +1144,9 @@ pub struct CaptureArgs {
     /// earlier run, another tool, or you stays where it is however closely its
     /// name resembles a rotation. A run killed mid-capture leaves behind
     /// whatever it had not yet deleted, and the next run will not adopt it.
+    ///
+    /// Needs `--split`: without rotation there is nothing to delete, so a
+    /// value above 0 without `--split` is refused (exit 2).
     #[arg(help_heading = "Capture", long, value_name = "N")]
     pub split_keep: Option<u32>,
 

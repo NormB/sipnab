@@ -357,6 +357,328 @@ fn split_keep_reaches_the_capture_policy_only_when_asked_for() -> Result<(), Tes
     Ok(())
 }
 
+/// SPLIT-KEEP-WITHOUT-SPLIT: the plan for `args` (`-N -I FIXTURE` added) and
+/// its refusal, failing when it was accepted.
+fn split_keep_plan_refusal(args: &[&str]) -> Result<bootstrap::PlanError, TestError> {
+    let mut all = vec!["-N", "-I", FIXTURE];
+    all.extend_from_slice(args);
+    match bootstrap::plan(&cli(&all), &Config::default()) {
+        Err(e) => Ok(e),
+        Ok(_) => Err(format!("{args:?} was accepted").into()),
+    }
+}
+
+/// SPLIT-KEEP-WITHOUT-SPLIT: the `split_keep` the plan resolves for `args`.
+fn split_keep_plan(args: &[&str]) -> Result<Option<u32>, TestError> {
+    let mut all = vec!["-N", "-I", FIXTURE];
+    all.extend_from_slice(args);
+    let p = bootstrap::plan(&cli(&all), &Config::default()).map_err(|e| e.message)?;
+    Ok(p.policy.split_keep)
+}
+
+#[test]
+fn split_keep_plan_success_with_a_size_split() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["--split", "filesize:1", "--split-keep", "2"])?,
+        Some(2),
+        "the ring buffer it is for"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_success_with_a_time_split() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["--split", "duration:5", "--split-keep", "3"])?,
+        Some(3),
+        "a time split rotates too"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_success_zero_alone_is_off() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["--split-keep", "0"])?,
+        None,
+        "0 already means off, with or without --split"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_success_neither_flag() -> Result<(), TestError> {
+    assert_eq!(split_keep_plan(&[])?, None, "no ring buffer asked for");
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_success_with_output_and_split() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("o.pcap");
+    let out = out.to_str().ok_or("path is not UTF-8")?;
+    assert_eq!(
+        split_keep_plan(&["-O", out, "--split", "filesize:1", "--split-keep", "1"])?,
+        Some(1),
+        "the documented use"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_success_with_autostop_and_split() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&[
+            "--split",
+            "filesize:1",
+            "--split-keep",
+            "4",
+            "--autostop",
+            "filesize:10"
+        ])?,
+        Some(4),
+        "the two flags together, as docs/cli-reference.md shows"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_alone_is_refused() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--split-keep", "2"])?;
+    assert_eq!(e.exit_code, 2, "a usage error: {}", e.message);
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_names_split() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--split-keep", "2"])?;
+    assert!(
+        e.message.contains("--split"),
+        "names --split: {}",
+        e.message
+    );
+    assert!(
+        e.message.contains("--split-keep 2"),
+        "names what was given: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_with_output_is_refused() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("o.pcap");
+    let out = out.to_str().ok_or("path is not UTF-8")?;
+    let e = split_keep_plan_refusal(&["-O", out, "--split-keep", "3"])?;
+    assert_eq!(e.exit_code, 2, "-O alone does not rotate: {}", e.message);
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_with_autostop_is_refused() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--autostop", "filesize:10", "--split-keep", "3"])?;
+    assert!(
+        e.message.starts_with("--split-keep 3 "),
+        "autostop does not rotate: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_with_count_is_refused() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["-n", "5", "--split-keep", "1"])?;
+    assert_eq!(e.exit_code, 2, "--count does not rotate: {}", e.message);
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_with_duration_is_refused() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--duration", "5s", "--split-keep", "1"])?;
+    assert_eq!(e.exit_code, 2, "--duration does not rotate: {}", e.message);
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_a_bad_split_is_reported_first() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--split", "bogus", "--split-keep", "2"])?;
+    assert!(
+        !e.message.starts_with("--split-keep"),
+        "a malformed --split is the error to fix first: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_the_largest_value_alone_is_refused() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--split-keep", "4294967295"])?;
+    assert!(
+        e.message.contains("4294967295"),
+        "u32::MAX in full: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_one_alone_is_refused() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--split-keep", "1"])?;
+    assert_eq!(e.exit_code, 2, "the smallest bound: {}", e.message);
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_the_flag_order_does_not_matter() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["--split-keep", "2", "--split", "filesize:1"])?,
+        Some(2),
+        "--split after --split-keep"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_success_with_pcapng_output_and_split() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("o.pcapng");
+    let out = out.to_str().ok_or("path is not UTF-8")?;
+    assert_eq!(
+        split_keep_plan(&[
+            "-O",
+            out,
+            "--pcapng",
+            "--split",
+            "filesize:50",
+            "--split-keep",
+            "4"
+        ])?,
+        Some(4),
+        "the documented pcapng ring buffer"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_success_with_split_and_count() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["-n", "10", "--split", "filesize:1", "--split-keep", "1"])?,
+        Some(1),
+        "--count beside a ring buffer"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_success_the_largest_value_with_split() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["--split", "duration:1", "--split-keep", "4294967295"])?,
+        Some(u32::MAX),
+        "any N with --split"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_with_pcapng_output_is_refused() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let out = dir.path().join("o.pcapng");
+    let out = out.to_str().ok_or("path is not UTF-8")?;
+    let e = split_keep_plan_refusal(&["-O", out, "--pcapng", "--split-keep", "4"])?;
+    assert_eq!(
+        e.exit_code, 2,
+        "pcapng does not rotate either: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_with_min_free_disk_is_refused() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--min-free-disk", "1G", "--split-keep", "2"])?;
+    assert!(
+        e.message.starts_with("--split-keep 2 "),
+        "a disk floor does not rotate: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_says_how_to_turn_it_off() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--split-keep", "5"])?;
+    assert!(
+        e.message.contains("drop --split-keep"),
+        "the other way out: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_failure_names_a_time_split() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--split-keep", "5"])?;
+    assert!(
+        e.message.contains("--split duration:N"),
+        "both kinds of rotation are named: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_a_padded_zero_alone_is_off() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["--split-keep", "00"])?,
+        None,
+        "00 is 0, which is off"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_zero_with_split_is_off() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["--split", "filesize:1", "--split-keep", "0"])?,
+        None,
+        "0 is off with --split too"
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_a_bad_filter_is_reported_first() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--filter", "(((", "--split-keep", "2"])?;
+    assert!(
+        e.message.contains("--filter") && !e.message.starts_with("--split-keep"),
+        "the capture filter is checked before the split flags: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_a_bad_autostop_is_reported_first() -> Result<(), TestError> {
+    let e = split_keep_plan_refusal(&["--autostop", "bogus:1", "--split-keep", "2"])?;
+    assert!(
+        e.message.contains("--autostop"),
+        "a malformed --autostop is read first: {}",
+        e.message
+    );
+    Ok(())
+}
+
+#[test]
+fn split_keep_plan_edge_one_with_split_keeps_one() -> Result<(), TestError> {
+    assert_eq!(
+        split_keep_plan(&["--split", "filesize:1", "--split-keep", "1"])?,
+        Some(1),
+        "the smallest bound with --split"
+    );
+    Ok(())
+}
+
 /// The hook-command queue depth reaches the engine the plan builds, and
 /// decides how many slow hooks may be in flight before events are dropped.
 ///

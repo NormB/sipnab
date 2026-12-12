@@ -657,6 +657,12 @@ pub fn plan(cli: &Cli, config: &Config) -> Result<RunPlan, PlanError> {
         }
         None => (None, None),
     };
+    if let Some(refusal) = split_keep_refusal(
+        cli.capture_args.split_keep,
+        cli.capture_args.split.is_some(),
+    ) {
+        return Err(refusal);
+    }
 
     let matcher = build_matcher(cli, config)?;
 
@@ -7510,6 +7516,30 @@ pub(crate) fn parse_autostop(
     }
 }
 
+/// The refusal of `--split-keep N` without `--split`.
+///
+/// `--split-keep` deletes the older files rotation creates. With no `--split`
+/// nothing rotates, so the flag would do nothing and say nothing. A run that
+/// asks for a ring buffer it will not get is refused instead (exit 2). `0`
+/// already means "off" and is accepted alone.
+///
+/// # Arguments
+///
+/// * `split_keep` — `--split-keep`, as given.
+/// * `split_given` — whether the run has `--split`.
+///
+/// # Returns
+///
+/// The refusal (exit 2), or `None` when the pair is coherent.
+fn split_keep_refusal(split_keep: Option<u32>, split_given: bool) -> Option<PlanError> {
+    match split_keep {
+        Some(n) if n > 0 && !split_given => Some(PlanError::arg(format!(
+            "--split-keep {n} needs --split: nothing rotates without it, so there is no older split file to delete. Add --split filesize:N or --split duration:N, or drop --split-keep."
+        ))),
+        _ => None,
+    }
+}
+
 // ── Filter expression building ──────────────────────────────────────
 
 /// The DSL form of `-c` / `--calls-only`: dialogs an INVITE started, the
@@ -10354,6 +10384,172 @@ mod tests {
         assert!(parse_autostop("duration:30").is_ok());
         assert!(parse_autostop("filesize:100").is_ok());
         Ok(())
+    }
+
+    // ── split_keep_refusal (SPLIT-KEEP-WITHOUT-SPLIT) ──────────────────
+
+    /// The refusal's message for `n` without `--split`, or a failure naming
+    /// what was accepted.
+    fn split_keep_refused(n: u32) -> Result<PlanError, TestError> {
+        split_keep_refusal(Some(n), false)
+            .ok_or_else(|| format!("--split-keep {n} without --split was accepted").into())
+    }
+
+    #[test]
+    fn split_keep_success_with_split_is_accepted() {
+        assert!(
+            split_keep_refusal(Some(4), true).is_none(),
+            "the ring buffer it is for"
+        );
+    }
+
+    #[test]
+    fn split_keep_success_one_with_split_is_accepted() {
+        assert!(split_keep_refusal(Some(1), true).is_none(), "keep one file");
+    }
+
+    #[test]
+    fn split_keep_success_the_largest_with_split_is_accepted() {
+        assert!(
+            split_keep_refusal(Some(u32::MAX), true).is_none(),
+            "any N with --split"
+        );
+    }
+
+    #[test]
+    fn split_keep_success_absent_without_split_is_accepted() {
+        assert!(split_keep_refusal(None, false).is_none(), "neither flag");
+    }
+
+    #[test]
+    fn split_keep_success_absent_with_split_is_accepted() {
+        assert!(split_keep_refusal(None, true).is_none(), "--split alone");
+    }
+
+    #[test]
+    fn split_keep_success_zero_with_split_is_accepted() {
+        assert!(
+            split_keep_refusal(Some(0), true).is_none(),
+            "0 turns the bound off"
+        );
+    }
+
+    #[test]
+    fn split_keep_failure_without_split_is_refused() {
+        assert!(
+            split_keep_refusal(Some(4), false).is_some(),
+            "nothing rotates, nothing to keep"
+        );
+    }
+
+    #[test]
+    fn split_keep_failure_one_without_split_is_refused() {
+        assert!(
+            split_keep_refusal(Some(1), false).is_some(),
+            "keep one of no rotation"
+        );
+    }
+
+    #[test]
+    fn split_keep_failure_the_largest_without_split_is_refused() {
+        assert!(
+            split_keep_refusal(Some(u32::MAX), false).is_some(),
+            "any N above 0"
+        );
+    }
+
+    #[test]
+    fn split_keep_failure_exits_2() -> Result<(), TestError> {
+        assert_eq!(split_keep_refused(4)?.exit_code, 2, "a usage error");
+        Ok(())
+    }
+
+    #[test]
+    fn split_keep_failure_names_split() -> Result<(), TestError> {
+        let msg = split_keep_refused(4)?.message;
+        assert!(
+            msg.contains("--split filesize:N"),
+            "names the flag it needs: {msg}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn split_keep_failure_names_the_flag_and_value_given() -> Result<(), TestError> {
+        let msg = split_keep_refused(7)?.message;
+        assert!(
+            msg.starts_with("--split-keep 7 "),
+            "names what was given: {msg}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn split_keep_failure_says_why() -> Result<(), TestError> {
+        let msg = split_keep_refused(3)?.message;
+        assert!(msg.contains("nothing rotates"), "the reason: {msg}");
+        Ok(())
+    }
+
+    #[test]
+    fn split_keep_failure_says_how_to_turn_it_off() -> Result<(), TestError> {
+        let msg = split_keep_refused(3)?.message;
+        assert!(
+            msg.contains("drop --split-keep"),
+            "the other way out: {msg}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn split_keep_edge_zero_without_split_is_accepted() {
+        assert!(
+            split_keep_refusal(Some(0), false).is_none(),
+            "0 already means off"
+        );
+    }
+
+    #[test]
+    fn split_keep_edge_one_is_the_smallest_refused() {
+        assert!(split_keep_refusal(Some(0), false).is_none(), "0 accepted");
+        assert!(split_keep_refusal(Some(1), false).is_some(), "1 refused");
+    }
+
+    #[test]
+    fn split_keep_edge_the_largest_value_prints_whole() -> Result<(), TestError> {
+        let msg = split_keep_refused(u32::MAX)?.message;
+        assert!(
+            msg.starts_with("--split-keep 4294967295 "),
+            "u32::MAX in full: {msg}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn split_keep_edge_the_message_is_one_line() -> Result<(), TestError> {
+        let msg = split_keep_refused(2)?.message;
+        assert!(!msg.contains('\n'), "one line on stderr: {msg:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn split_keep_edge_every_n_above_zero_is_refused_alone() {
+        for n in [1, 2, 3, 10, 100, 1000, u32::MAX - 1, u32::MAX] {
+            assert!(
+                split_keep_refusal(Some(n), false).is_some(),
+                "{n} without --split"
+            );
+        }
+    }
+
+    #[test]
+    fn split_keep_edge_every_n_is_accepted_with_split() {
+        for n in [0, 1, 2, 3, 10, 100, 1000, u32::MAX] {
+            assert!(
+                split_keep_refusal(Some(n), true).is_none(),
+                "{n} with --split"
+            );
+        }
     }
 
     // ── build_filter_expr ──────────────────────────────────────────────

@@ -8,6 +8,23 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **`--split-keep` without `--split` is refused instead of doing nothing.**
+  - Effect: `--split-keep N` with N above 0 and no `--split` exits `2` with a message naming `--split`.
+  - Do: Add `--split filesize:N` or `--split duration:N`, or drop `--split-keep`; `--split-keep 0` is still accepted.
+  - Docs: [Bound split and multi-interface captures](docs/cli-reference.md#bound-split-and-multi-interface-captures)
+
+### Fixed
+
+- **`--autostop` now stops a TUI capture at its limit.**
+  - Was: The TUI ignored `--autostop`, so `-O` grew past a `filesize` limit and no message said so.
+  - Effect: At the limit the TUI stops capturing, closes `-O` and names the limit on the status line.
+  - Limit: The session stays open on the calls captured so far; quit it as usual.
+  - Docs: [Bound split and multi-interface captures](docs/cli-reference.md#bound-split-and-multi-interface-captures)
+
 ## [0.5.285] - 2026-12-12
 
 ### Changed

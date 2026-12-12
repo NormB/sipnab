@@ -40,6 +40,30 @@ fn count_and_check_limit(paused: bool, total_count: &mut u64, max_count: Option<
     matches!(max_count, Some(max) if *total_count >= max)
 }
 
+/// The status-line message for an `--autostop` stop in the TUI.
+///
+/// The TUI does what the headless run does at the limit, stop capturing and
+/// close `-O`, and then keeps the session open on what it captured, as it
+/// does at `--count` and `--duration`.
+///
+/// # Arguments
+///
+/// * `reached` — the limit [`crate::app::batch::autostop_reached`] returned.
+/// * `has_output` — whether the run writes `-O`.
+fn autostop_status(
+    reached: crate::app::batch::AutostopReached,
+    has_output: bool,
+) -> crate::tui::StatusMessage {
+    let stopped = if has_output {
+        "Capture stopped and -O closed"
+    } else {
+        "Capture stopped"
+    };
+    crate::tui::StatusMessage::info(format!(
+        "Autostop: {reached}. {stopped}; the calls captured so far stay on screen."
+    ))
+}
+
 /// The BPF expression the TUI's status bar reports for this session.
 ///
 /// Reads the RESOLVED capture config — the one `bootstrap::plan` finished —
@@ -699,6 +723,9 @@ pub fn run_tui_mode(
     );
     let source_exhausted = servers.as_ref().and_then(|h| h.source_exhausted.clone());
     let persistence_gate = servers.as_ref().map(|h| Arc::clone(&h.persistence_gate));
+    // The packet thread says here why it stopped on `--autostop`; the session
+    // shows it on the status line.
+    let status_feed = crate::tui::StatusFeed::default();
 
     let processing_thread = spawn_tui_processor(TuiProcessorInputs {
         cli: cli.clone(),
@@ -721,6 +748,8 @@ pub fn run_tui_mode(
         duration: capture_config.duration,
         source_exhausted,
         persistence_gate,
+        autostop: (policy.autostop_duration, policy.autostop_filesize_bytes),
+        status_feed: Some(status_feed.clone()),
     });
 
     // Build resolved theme and keymap from config
@@ -843,6 +872,7 @@ pub fn run_tui_mode(
                 cli.sngrep_mode(&config),
             )),
             csv_columns: tui_csv_columns(&config),
+            status_feed: Some(status_feed),
         },
     )
     .err();
@@ -1246,6 +1276,11 @@ struct TuiProcessorInputs {
     /// The persistence gate the servers move, which `-O` obeys. `None` when
     /// no server runs.
     persistence_gate: Option<Arc<crate::output::persistence::PersistenceGate>>,
+    /// `--autostop`: the duration, and the output size in bytes.
+    autostop: (Option<std::time::Duration>, Option<u64>),
+    /// Where the thread says why it stopped on `--autostop`, for the status
+    /// line. `None` logs only.
+    status_feed: Option<crate::tui::StatusFeed>,
 }
 
 /// Spawn the packet processing thread.
@@ -1295,6 +1330,10 @@ struct TuiProcessor {
     /// Flipped when the loop ends for any reason but a stop; see
     /// `TuiProcessorInputs::source_exhausted`.
     source_exhausted: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// `--autostop`: the duration, and the output size in bytes.
+    autostop: (Option<std::time::Duration>, Option<u64>),
+    /// Where an `--autostop` stop is reported for the status line.
+    status_feed: Option<crate::tui::StatusFeed>,
 }
 
 impl TuiProcessor {
@@ -1325,6 +1364,8 @@ impl TuiProcessor {
             duration: inputs.duration,
             shutdown: signals::shutdown_requested,
             source_exhausted: inputs.source_exhausted,
+            autostop: inputs.autostop,
+            status_feed: inputs.status_feed,
         }
     }
 
@@ -1370,6 +1411,10 @@ impl TuiProcessor {
             if self.duration.is_some_and(|d| start.elapsed() >= d) {
                 break;
             }
+
+            if self.autostop_reached(start.elapsed()) {
+                break;
+            }
         }
 
         // A stop (quitting the TUI, a signal) discards what the decrypted
@@ -1385,6 +1430,29 @@ impl TuiProcessor {
         if !stopped && let Some(flag) = self.source_exhausted.as_ref() {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    /// Whether `--autostop` has been reached after `elapsed` of capture, by
+    /// the headless run's rule (FILE-1-TUI-AUTOSTOP); the thread then stops,
+    /// which closes `-O`.
+    ///
+    /// # Side effects
+    ///
+    /// When a limit is reached, logs it and queues its status-line message.
+    fn autostop_reached(&self, elapsed: std::time::Duration) -> bool {
+        let reached = crate::app::batch::autostop_reached(
+            self.autostop.0,
+            self.autostop.1,
+            elapsed,
+            self.thread.output.run_bytes_written(),
+        );
+        if let Some(reached) = reached {
+            tracing::info!("Autostop: {reached}");
+            if let Some(feed) = self.status_feed.as_ref() {
+                feed.push(autostop_status(reached, self.thread.output.path.is_some()));
+            }
+        }
+        reached.is_some()
     }
 
     /// Sweep reassembly and compact idle dialogs when the sweep is due.
@@ -1575,6 +1643,12 @@ impl TuiOutput {
             );
         }
         Ok(())
+    }
+
+    /// What the run wrote to all its `-O` files together, every split file
+    /// counted; `None` without `-O` or before the first packet opened it.
+    fn run_bytes_written(&self) -> Option<u64> {
+        self.writer.as_ref().map(PcapWriter::run_bytes_written)
     }
 
     /// Write what the decrypted export has held long enough.
@@ -3137,9 +3211,685 @@ mod processor_tests {
             duration: limits.1,
             source_exhausted: None,
             persistence_gate: None,
+            autostop: (None, None),
+            status_feed: None,
         });
         p.shutdown = || false;
         Ok((p, dialogs))
+    }
+
+    /// What a run of the packet thread under `--autostop` left: the dialogs
+    /// it analyzed, what it said for the status line, and the `-O` bytes.
+    struct AutostopRun {
+        /// Dialogs in the store when the thread ended.
+        dialogs: usize,
+        /// The messages the thread queued for the status line.
+        said: Vec<crate::tui::StatusMessage>,
+        /// Every `-O` file the run left, concatenated in name order.
+        written: Vec<u8>,
+    }
+
+    /// The packet-thread settings an `--autostop` test varies.
+    #[derive(Default, Clone, Copy)]
+    struct AutostopCase {
+        /// `--autostop duration:N`.
+        duration: Option<std::time::Duration>,
+        /// `--autostop filesize:N`, in bytes.
+        filesize: Option<u64>,
+        /// Write `-O` (into a fresh directory).
+        output: bool,
+        /// `--split filesize`, in bytes.
+        split_bytes: Option<u64>,
+        /// Run the thread paused.
+        paused: bool,
+        /// `--count`.
+        count: Option<u64>,
+    }
+
+    /// Run the packet thread over `packets` as `case` says.
+    fn run_autostop(
+        case: AutostopCase,
+        packets: Vec<capture::Packet>,
+    ) -> Result<AutostopRun, TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("out.pcap");
+        let path_text = path.to_string_lossy().into_owned();
+        let args: Vec<&str> = if case.output {
+            vec!["-O", &path_text]
+        } else {
+            Vec::new()
+        };
+        let cli = cli_from(&args);
+        let (mut p, dialogs) = processor(&cli, packets, (case.count, None), None)?;
+        let feed = crate::tui::StatusFeed::default();
+        p.autostop = (case.duration, case.filesize);
+        p.status_feed = Some(feed.clone());
+        p.thread.output.split = (case.split_bytes, None, None);
+        p.paused
+            .store(case.paused, std::sync::atomic::Ordering::Relaxed);
+        p.run();
+        let mut names: Vec<PathBuf> = std::fs::read_dir(dir.path())?
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<_, _>>()?;
+        names.sort();
+        let mut written = Vec::new();
+        for name in names {
+            written.extend(std::fs::read(name)?);
+        }
+        let said = feed.queued();
+        let dialogs = dialogs.read().len();
+        Ok(AutostopRun {
+            dialogs,
+            said,
+            written,
+        })
+    }
+
+    /// Whether `bytes` holds the Call-ID `id`.
+    fn holds(bytes: &[u8], id: &str) -> bool {
+        bytes.windows(id.len()).any(|w| w == id.as_bytes())
+    }
+
+    /// The bytes one INVITE takes in a fresh `-O` file, header included.
+    fn one_packet_file_size() -> Result<u64, TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                output: true,
+                ..AutostopCase::default()
+            },
+            vec![invite("one@x")?],
+        )?;
+        Ok(u64::try_from(run.written.len())?)
+    }
+
+    /// What the `--autostop filesize` counter holds after one INVITE: the
+    /// file less the classic pcap global header, which the writer has never
+    /// counted (`PcapWriter::new`, 24 bytes).
+    fn one_record_bytes() -> Result<u64, TestError> {
+        Ok(one_packet_file_size()? - 24)
+    }
+
+    // ── FILE-1-TUI-AUTOSTOP, success: the TUI stops at the limit ───────
+
+    #[test]
+    fn autostop_success_a_filesize_limit_stops_the_thread() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(
+            run.dialogs, 1,
+            "the thread must stop after the packet that reached the limit"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_success_nothing_past_the_limit_is_written() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert!(
+            holds(&run.written, "one@x"),
+            "the packet before the stop is in -O"
+        );
+        assert!(
+            !holds(&run.written, "two@x"),
+            "the packet after the stop must not be in -O"
+        );
+        assert!(!holds(&run.written, "three@x"), "no later packet is in -O");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_success_a_filesize_stop_is_said_on_the_status_line() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(
+            run.said.len(),
+            1,
+            "one status message for one stop: {:?}",
+            run.said
+        );
+        assert!(
+            run.said[0]
+                .text
+                .starts_with("Autostop: filesize limit reached"),
+            "the status line names the limit: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_success_a_duration_limit_stops_the_thread() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                duration: Some(std::time::Duration::ZERO),
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(
+            run.dialogs, 1,
+            "a spent --autostop duration must stop the loop"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_success_a_duration_stop_is_said_on_the_status_line() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                duration: Some(std::time::Duration::ZERO),
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert!(
+            run.said
+                .iter()
+                .any(|m| m.text.starts_with("Autostop: duration limit reached")),
+            "the status line names the duration: {:?}",
+            run.said
+        );
+        assert!(
+            run.said.iter().all(|m| !m.text.contains("-O")),
+            "a run without -O names no -O: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_success_the_output_is_a_whole_pcap_after_the_stop() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        let one = one_packet_file_size()?;
+        assert_eq!(
+            u64::try_from(run.written.len())?,
+            one,
+            "-O holds the header and the one packet, flushed and closed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_success_the_limit_after_two_packets_keeps_two() -> Result<(), TestError> {
+        let record = one_record_bytes()?;
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(record + 1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(
+            run.dialogs, 2,
+            "a limit just past one packet stops after the second"
+        );
+        assert!(
+            !holds(&run.written, "three@x"),
+            "the third packet is not written"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_success_the_status_text_names_the_output() {
+        let msg = autostop_status(crate::app::batch::AutostopReached::Filesize(10 << 20), true);
+        assert_eq!(
+            msg.text,
+            "Autostop: filesize limit reached (10 MiB). Capture stopped and -O closed; \
+             the calls captured so far stay on screen.",
+            "the stop, the file and what the session keeps"
+        );
+    }
+
+    #[test]
+    fn autostop_success_the_status_text_without_output() {
+        let msg = autostop_status(
+            crate::app::batch::AutostopReached::Duration(std::time::Duration::from_secs(60)),
+            false,
+        );
+        assert_eq!(
+            msg.text,
+            "Autostop: duration limit reached (60s). Capture stopped; \
+             the calls captured so far stay on screen.",
+            "no -O to name"
+        );
+    }
+
+    #[test]
+    fn autostop_success_the_status_message_is_information() {
+        let msg = autostop_status(crate::app::batch::AutostopReached::Filesize(1), true);
+        assert!(
+            !msg.is_error,
+            "a stop the operator asked for is not an error"
+        );
+    }
+
+    #[test]
+    fn autostop_success_a_duration_stop_with_output_closes_it() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                duration: Some(std::time::Duration::ZERO),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert!(holds(&run.written, "one@x"), "the first packet is written");
+        assert!(
+            !holds(&run.written, "two@x"),
+            "nothing after the stop is written"
+        );
+        assert!(
+            run.said.iter().any(|m| m.text.contains("-O closed")),
+            "the status line says -O was closed: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    // ── FILE-1-TUI-AUTOSTOP, failure: no limit, no stop ────────────────
+
+    #[test]
+    fn autostop_failure_no_autostop_reads_every_packet() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 3, "no --autostop, no stop");
+        assert!(run.said.is_empty(), "nothing to say: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_a_large_filesize_reads_every_packet() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(10 << 20),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 3, "10 MiB is not reached by three packets");
+        assert!(holds(&run.written, "three@x"), "every packet is written");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_a_filesize_without_output_never_stops() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(1),
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 3, "no -O, nothing measured, no stop");
+        assert!(run.said.is_empty(), "nothing to say: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_a_long_duration_reads_every_packet() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                duration: Some(std::time::Duration::from_secs(3600)),
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 3, "an hour is not reached");
+        assert!(run.said.is_empty(), "nothing to say: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_both_limits_unreached_read_every_packet() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                duration: Some(std::time::Duration::from_secs(3600)),
+                filesize: Some(10 << 20),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 3, "neither limit is reached");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_a_count_stop_says_nothing_about_autostop() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                count: Some(1),
+                filesize: Some(10 << 20),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 1, "--count stops first");
+        assert!(
+            run.said.is_empty(),
+            "--count is not an autostop: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_an_empty_input_says_nothing() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            Vec::new(),
+        )?;
+        assert!(
+            run.said.is_empty(),
+            "no packet, no limit reached: {:?}",
+            run.said
+        );
+        assert!(run.written.is_empty(), "no packet opens no -O");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_a_limit_of_three_packets_reads_all_three() -> Result<(), TestError> {
+        let record = one_record_bytes()?;
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(3 * record),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(
+            run.dialogs, 3,
+            "the limit equals three packets, reached on the third"
+        );
+        assert_eq!(
+            run.said.len(),
+            1,
+            "reached on the last packet: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_no_status_feed_still_stops() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("out.pcap");
+        let cli = cli_from(&["-O", &path.to_string_lossy()]);
+        let (mut p, dialogs) = processor(&cli, three_invites()?, (None, None), None)?;
+        p.autostop = (None, Some(1));
+        p.run();
+        assert_eq!(dialogs.read().len(), 1, "a stop needs no status line");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_a_shutdown_before_the_limit_says_nothing() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("out.pcap");
+        let cli = cli_from(&["-O", &path.to_string_lossy()]);
+        let (mut p, _) = processor(&cli, three_invites()?, (None, None), None)?;
+        let feed = crate::tui::StatusFeed::default();
+        p.autostop = (None, Some(1));
+        p.status_feed = Some(feed.clone());
+        p.shutdown = || true;
+        p.run();
+        assert!(
+            feed.queued().is_empty(),
+            "a stop by signal is not an autostop"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_failure_the_status_text_never_reads_as_an_error() {
+        for has_output in [true, false] {
+            let msg = autostop_status(
+                crate::app::batch::AutostopReached::Duration(std::time::Duration::from_secs(1)),
+                has_output,
+            );
+            assert!(!msg.is_error, "information, with or without -O");
+        }
+    }
+
+    // ── FILE-1-TUI-AUTOSTOP, edge ──────────────────────────────────────
+
+    #[test]
+    fn autostop_edge_paused_packets_count_toward_the_filesize() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(1),
+                output: true,
+                paused: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 0, "paused packets are not analyzed");
+        assert!(
+            holds(&run.written, "one@x"),
+            "a paused packet is still written"
+        );
+        assert!(
+            !holds(&run.written, "two@x"),
+            "and the limit still stops the writing"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_split_files_count_together() -> Result<(), TestError> {
+        let record = one_record_bytes()?;
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(record + 1),
+                output: true,
+                split_bytes: Some(1),
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(
+            run.dialogs, 2,
+            "a rotation must not start the count again (FILE-1)"
+        );
+        assert!(
+            !holds(&run.written, "three@x"),
+            "the third packet is in no split file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_the_limit_reached_on_the_first_packet() -> Result<(), TestError> {
+        let record = one_record_bytes()?;
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(record),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 1, "a limit equal to one packet stops after it");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_one_byte_short_of_one_packet_still_stops_after_it() -> Result<(), TestError> {
+        let record = one_record_bytes()?;
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(record - 1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(
+            run.dialogs, 1,
+            "the packet that crosses the limit is kept whole"
+        );
+        assert!(holds(&run.written, "one@x"), "a packet is never cut");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_both_limits_reached_says_the_duration() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                duration: Some(std::time::Duration::ZERO),
+                filesize: Some(1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.said.len(), 1, "one stop, one message: {:?}", run.said);
+        assert!(
+            run.said[0].text.contains("duration limit reached"),
+            "the duration is named first, as headless: {:?}",
+            run.said
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_one_packet_input_at_the_limit() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(1),
+                output: true,
+                ..AutostopCase::default()
+            },
+            vec![invite("only@x")?],
+        )?;
+        assert_eq!(run.dialogs, 1, "the only packet is analyzed");
+        assert_eq!(run.said.len(), 1, "the limit is still said: {:?}", run.said);
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_the_largest_filesize_never_stops() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                filesize: Some(u64::MAX),
+                output: true,
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 3, "u64::MAX bytes is never reached");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_the_largest_duration_never_stops() -> Result<(), TestError> {
+        let run = run_autostop(
+            AutostopCase {
+                duration: Some(std::time::Duration::MAX),
+                ..AutostopCase::default()
+            },
+            three_invites()?,
+        )?;
+        assert_eq!(run.dialogs, 3, "Duration::MAX is never reached");
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_the_writer_reports_nothing_before_the_first_packet() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("out.pcap");
+        let cli = cli_from(&["-O", &path.to_string_lossy()]);
+        let mut out = TuiOutput::new(&cli, (None, None, None));
+        assert_eq!(
+            out.run_bytes_written(),
+            None,
+            "no writer before the first packet"
+        );
+        out.on_packet(&invite("one@x")?)?;
+        assert!(
+            out.run_bytes_written().is_some_and(|n| n > 0),
+            "bytes counted once written"
+        );
+        let _ = out.close(false);
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_the_writer_counts_across_a_rotation() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("out.pcap");
+        let cli = cli_from(&["-O", &path.to_string_lossy()]);
+        let mut out = TuiOutput::new(&cli, (Some(1), None, None));
+        out.on_packet(&invite("one@x")?)?;
+        let first = out.run_bytes_written().unwrap_or_default();
+        out.on_packet(&invite("two@x")?)?;
+        let second = out.run_bytes_written().unwrap_or_default();
+        assert!(
+            second > first,
+            "the run total grows across a rotation: {first} then {second}"
+        );
+        let _ = out.close(false);
+        Ok(())
+    }
+
+    #[test]
+    fn autostop_edge_a_closed_gate_writes_nothing_and_never_stops() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("out.pcap");
+        let cli = cli_from(&["-O", &path.to_string_lossy()]);
+        let (mut p, dialogs) = processor(&cli, three_invites()?, (None, None), None)?;
+        let gate = Arc::new(crate::output::persistence::PersistenceGate::new(false));
+        p.thread.output = TuiOutput::new(&cli, (None, None, None)).with_gate(Some(gate));
+        p.autostop = (None, Some(one_record_bytes()? + 1));
+        p.run();
+        assert_eq!(
+            dialogs.read().len(),
+            3,
+            "withheld packets are not written, so they do not count"
+        );
+        Ok(())
     }
 
     /// The end of the input flips the servers' `source_exhausted` flag, so

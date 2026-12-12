@@ -359,7 +359,9 @@ static SPECS: &[Spec] = &[
             lo: 0,
             hi: 4294967295,
         },
-        &[],
+        // A value above 0 without `--split` is refused (exit 2): nothing
+        // rotates, so there is nothing to keep (SPLIT-KEEP-WITHOUT-SPLIT).
+        &["--split", "filesize:1"],
     ),
     (
         "min-free-disk",
@@ -4024,7 +4026,10 @@ fn context_requirements_are_refused_when_missing() -> Result<(), TestError> {
         let value: Option<String> = match kind {
             Kind::Switch => None,
             Kind::Choice => continue,
-            Kind::Int { lo, .. } => Some(lo.to_string()),
+            // The lowest value that turns the flag on: 0 is "off" for a count
+            // such as `--split-keep 0`, which needs no context and is accepted
+            // alone, so a range that starts at 0 is asked at 1.
+            Kind::Int { lo, hi } => Some((*lo).max(1).min(*hi).to_string()),
             Kind::Real { accept, .. } => accept.first().map(|s| (*s).to_string()),
             Kind::Text { accept, .. } => accept.first().map(|s| (*s).to_string()),
         };
