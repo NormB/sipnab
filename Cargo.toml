@@ -149,7 +149,7 @@ flate2 = "1"
 # wrong, and walkdir carries the symlink-loop protection a naive recursive
 # read_dir does not.
 glob = "0.3"
-walkdir = "2"
+walkdir = "3"
 tempfile = { version = "3", optional = true }
 # 0.21.1 fixes RUSTSEC-2026-0596 (out-of-bounds read iterating the IPv6
 # extension headers of a laxly parsed packet).
