@@ -469,7 +469,7 @@ fn the_gate_reads_every_kind_of_file_it_names() -> Result<(), TestError> {
         "src/cli.rs",
         "docs/cli-reference.md",
         "docs/internals/README.md",
-        "website/content/docs/benchmarks.md",
+        "website/content/docs/api-clients.md",
         "website/templates/base.html",
     ] {
         assert!(docs.iter().any(|d| d == want), "{want} is not read");

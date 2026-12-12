@@ -491,6 +491,20 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "The MCP wire contract: security model, what the write verbs may do, "
         "untrusted capture text, the stdio invariant, and error semantics.",
     ),
+    # Registered 2026-12-11 (SITE-MIRROR-SYNC-NOT-GATED). The site copy was
+    # kept by hand beside docs/benchmarks.md, and the two copies differed in
+    # their measured figures with no gate comparing them. Weight 19 is the
+    # weight the hand-kept page had.
+    (
+        "docs/benchmarks.md",
+        "benchmarks.md",
+        "Benchmarks",
+        "Check how fast sipnab is",
+        19,
+        "Measure sipnab's throughput and memory on your own capture, and compare "
+        "with reference results: multi-core scaling and full SIP and RTP "
+        "reconstruction at carrier scale.",
+    ),
     # Registered when the conformance linter reached MCP. The page was in
     # build-wiki.py's PAGES and not this one, so `docs/mcp.md`'s link to it
     # rewrote to a GitHub blob URL: a site reader following the rule catalog
@@ -1395,6 +1409,57 @@ def check_descriptions() -> None:
         )
 
 
+def written_pairs() -> set[tuple[str, str]]:
+    """Every (source, site page) pair the two site generators write.
+
+    The source is a repository path (`docs/library.md`, `CONTRIBUTING.md`);
+    the site page is relative to `website/content/docs/`, the form
+    `DOCS_TO_SITE` values take.
+    """
+    written = {(src, site) for src, site, *_ in PAGES}
+    written |= {
+        (f"docs/internals/{src}", f"internals/{site}") for src, site, *_ in _INT.PAGES
+    }
+    return written
+
+
+def copies_no_generator_writes(
+    docs_to_site: dict[str, str], written: set[tuple[str, str]]
+) -> list[str]:
+    """The `DOCS_TO_SITE` entries whose site page no generator writes.
+
+    Such a site page is a second copy of a docs page kept by hand, and two
+    copies kept by hand drift: on main 5f17bbc1f a measured paragraph reached
+    docs/benchmarks.md and not its site copy, and no gate compared the two
+    (SITE-MIRROR-SYNC-NOT-GATED). One rule for the gate and the fixer: this
+    generator writes every site copy of a docs page, and refuses to run while
+    an entry names one it does not write. `site_pages_mirror_is_current` runs
+    this generator, so the same refusal fails that gate.
+
+    `docs_to_site` keys are relative to `docs/` (`../CONTRIBUTING.md` names a
+    repository-root page). Returns `docs/X -> website/content/docs/Y` lines,
+    sorted.
+    """
+    missing = []
+    for key, site in docs_to_site.items():
+        source = posixpath.normpath(posixpath.join("docs", key))
+        if (source, site) not in written:
+            missing.append(f"{source} -> website/content/docs/{site}")
+    return sorted(missing)
+
+
+def check_every_copy_is_generated() -> None:
+    """Refuse to run while a site copy of a docs page is kept by hand."""
+    missing = copies_no_generator_writes(DOCS_TO_SITE, written_pairs())
+    if missing:
+        raise SystemExit(
+            "refusing to generate: DOCS_TO_SITE names site pages that no generator "
+            "writes, so each is a second copy kept by hand:\n  "
+            + "\n  ".join(missing)
+            + "\nRegister each source in PAGES (or in build-site-internals.py PAGES)."
+        )
+
+
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
     """The two optional paths. argparse, not a fixed slot of the argument list: on 2026-11-25
     `build-site-pages.py --help` wrote 88 pages into a directory named
@@ -1424,6 +1489,7 @@ def main(argv: list[str] | None = None) -> int:
     root = Path(__file__).resolve().parent.parent
     out_dir = args.pages_dir or root / "website" / "content" / "docs"
     static_dir = args.static_dir or root / "website" / "static"
+    check_every_copy_is_generated()
     static_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     check_descriptions()

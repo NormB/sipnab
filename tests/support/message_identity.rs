@@ -19,6 +19,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// The crate that includes this file names tests/support/git.rs as `git` at
+// its root (`mod git;`, or `use tracked::git;` when it includes
+// tests/support/tracked.rs): one file loaded as two modules is refused by
+// clippy.
+use crate::git;
+
 // The one rule for a process started from tests/ (TEST-CHILD-ORPHAN,
 // tests/child_lifetime_test.rs): `git interpret-trailers` ends with the
 // thread that started it, which waits for it in both crates.
@@ -450,7 +456,7 @@ pub fn message_findings_from(text: &str, scissors: Scissors) -> Vec<Finding> {
 
 /// The trailers of a message, as `git interpret-trailers --parse` reads them.
 pub fn message_trailers(text: &str, scissors: Scissors) -> Result<Vec<String>, CheckError> {
-    message_trailers_with(std::ffi::OsStr::new("git"), text, scissors)
+    message_trailers_with(git::program(), text, scissors)
 }
 
 /// The comment character the whole-message mode gives git: a control
@@ -471,7 +477,10 @@ pub const NO_COMMENT_CHAR: &str = "\u{1}";
 /// `GIT_DIR` removed -- so a `trailer.*` setting on one machine cannot change
 /// the verdict there (i_e17).
 pub fn trailer_command(git: &std::ffi::OsStr, scissors: Scissors) -> Command {
-    let mut cmd = Command::new(git);
+    // Every hook GIT_* variable removed; the four named below are also
+    // removed explicitly, so the command states them whatever the
+    // environment holds (i_e17 reads them).
+    let mut cmd = git::isolated_program(git, "/");
     if scissors == Scissors::Read {
         cmd.arg("-c")
             .arg(format!("core.commentChar={NO_COMMENT_CHAR}"));

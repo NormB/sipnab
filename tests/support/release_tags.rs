@@ -25,6 +25,12 @@
 use std::path::Path;
 use std::process::Command;
 
+// The crate that includes this file names tests/support/git.rs as `git` at
+// its root (`mod git;`, or `use tracked::git;` when it includes
+// tests/support/tracked.rs): one file loaded as two modules is refused by
+// clippy.
+use crate::git;
+
 /// The `git` arguments that list the release tags which count. `merging`
 /// says whether a merge is in progress.
 pub fn tag_list_args(merging: bool) -> Vec<&'static str> {
@@ -36,15 +42,10 @@ pub fn tag_list_args(merging: bool) -> Vec<&'static str> {
 }
 
 /// A `git` command in `repo` that the environment of a running git hook
-/// cannot point at another repository.
+/// cannot point at another repository: `git::isolated` removes every hook
+/// `GIT_*` variable.
 fn git_in(repo: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C")
-        .arg(repo)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE");
-    cmd
+    git::isolated(repo)
 }
 
 /// Whether a merge is in progress in `repo`: `MERGE_HEAD` names a commit.

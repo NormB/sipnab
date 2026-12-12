@@ -48,6 +48,8 @@ type TestError = Box<dyn std::error::Error>;
 #[path = "support/repo.rs"]
 mod repo;
 use repo::repo;
+#[path = "support/git.rs"]
+mod git;
 
 /// Read a repository file, panicking with the path on failure.
 fn read(rel: &str) -> Result<String, TestError> {
@@ -78,7 +80,10 @@ fn local_backlog() -> Option<String> {
 /// and a git that could not run look identical to a caller that folds them
 /// together, and every gate below would then pass by examining nothing.
 fn git(args: &[&str]) -> Option<String> {
-    git_stdout(Command::new("git").arg("-C").arg(repo()).args(args))
+    // A refusal is a defect in this file, never "git could not answer".
+    let refused = git::project_refusal(&git::project_root(), repo(), args);
+    assert!(refused.is_none(), "git {args:?}: {refused:?}");
+    git_stdout(&mut git::project(repo(), args).ok()?)
 }
 
 /// The trimmed stdout of a git command, or `None` when it could not answer.
@@ -1046,24 +1051,12 @@ fn a_gate_that_cannot_tell_fails_at_push_time() -> Result<(), TestError> {
 
 // ── The changed-file list is taken from the tree the gates read ─────
 
-/// The variables `git commit` exports to a hook. A fixture's git must not
-/// inherit them, or it reads and writes the repository being committed to.
-const HOOK_GIT_ENV: &[&str] = &[
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_PREFIX",
-    "GIT_COMMON_DIR",
-];
-
-/// A git command in a fixture directory, without the hook's environment and
-/// without the user's or the system's configuration.
+/// A git command in a fixture directory, without the hook's environment
+/// (`git::isolated`: a fixture's git that inherited it would read and write the
+/// repository being committed to) and without the user's or the system's
+/// configuration.
 fn fixture_git(dir: &std::path::Path) -> Command {
-    let mut c = Command::new("git");
-    c.current_dir(dir);
-    for var in HOOK_GIT_ENV {
-        c.env_remove(var);
-    }
+    let mut c = git::isolated(dir);
     c.env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1");
     c
@@ -1235,11 +1228,26 @@ fn an_unknown_tag_gives_no_answer() -> Result<(), TestError> {
 #[test]
 fn the_fixture_git_drops_the_hook_environment() {
     let c = fixture_git(std::path::Path::new("."));
-    for var in HOOK_GIT_ENV {
+    // Every hook variable this process holds is removed; the two the fixture
+    // pins are checked below.
+    for (var, _) in std::env::vars_os().filter(|(k, _)| git::is_hook_git_var(k)) {
+        if var == "GIT_CONFIG_GLOBAL" || var == "GIT_CONFIG_NOSYSTEM" {
+            continue;
+        }
         assert!(
             c.get_envs()
-                .any(|(k, v)| k == std::ffi::OsStr::new(var) && v.is_none()),
-            "{var} is inherited by the fixture's git"
+                .any(|(k, v)| k == var.as_os_str() && v.is_none()),
+            "{var:?} is inherited by the fixture's git"
+        );
+    }
+    for (var, want) in [
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ] {
+        assert!(
+            c.get_envs()
+                .any(|(k, v)| k == var && v == Some(std::ffi::OsStr::new(want))),
+            "the fixture's git must set {var}={want}, so no user or system configuration is read"
         );
     }
 }
@@ -1664,12 +1672,11 @@ fn the_tag_listing_ignores_a_hooks_git_variables() -> Result<(), TestError> {
     let f = TagFixture::new("tags-hook-env")?;
     f.run(&["checkout", "-q", "main"])?;
     let text = std::fs::read_to_string(repo().join("tests/support/release_tags.rs"))?;
-    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
-        assert!(
-            text.contains(&format!(".env_remove(\"{var}\")")),
-            "tests/support/release_tags.rs does not clear {var}"
-        );
-    }
+    assert!(
+        text.contains("git::isolated(repo)"),
+        "tests/support/release_tags.rs does not build its git with git::isolated, \
+         which removes every hook GIT_* variable"
+    );
     assert_eq!(counted_tags(&f)?, ["v1.0.0"], "the fixture's own tags");
     Ok(())
 }

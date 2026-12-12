@@ -21,6 +21,8 @@ type TestError = Box<dyn std::error::Error>;
 #[path = "support/repo.rs"]
 mod repo;
 use repo::repo;
+#[path = "support/git.rs"]
+mod git;
 
 fn read(rel: &str) -> Result<String, TestError> {
     let p = repo().join(rel);
@@ -299,10 +301,7 @@ fn no_test_reads_a_file_git_does_not_track() -> Result<(), TestError> {
 /// guarding nothing and should be deleted rather than left to look useful.
 #[test]
 fn the_harness_env_file_really_is_untracked() -> Result<(), TestError> {
-    let out = std::process::Command::new("git")
-        .args(["check-ignore", "harness/.env"])
-        .current_dir(repo())
-        .output();
+    let out = git::project(repo(), &["check-ignore", "harness/.env"])?.output();
     // No git in the environment is not a reason to fail a unit test, so an
     // error running it is skipped rather than asserted on.
     if let Ok(o) = out {

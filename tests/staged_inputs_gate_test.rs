@@ -32,25 +32,37 @@ type TestError = Box<dyn std::error::Error>;
 mod repo;
 use repo::repo;
 
+#[path = "support/tracked.rs"]
+mod tracked;
+use tracked::git;
+
 fn script() -> PathBuf {
     repo().join("scripts/check-generated-inputs-staged.py")
 }
 
-fn run_in(dir: &Path) -> Result<(i32, String), TestError> {
-    // Scrubbed for the same reason `scrubbed_git` is, one layer further out.
-    // The script under test shells out to git itself, so under `git commit`
-    // it inherited the hook's `GIT_DIR` and `GIT_INDEX_FILE` and read the
-    // REPOSITORY BEING COMMITTED TO instead of the fixture beside it. Four
-    // tests here then reported on the real tree's staging: they passed when
-    // the hook was run by hand, where those variables are unset, and failed
-    // only under a real `git commit`. Scrubbing the child git was never
-    // enough while the child PYTHON kept the variables and handed them on.
+/// The script under test, run in `dir`, with each hook git variable among
+/// `names` removed.
+///
+/// Scrubbed for the same reason the fixture's git is, one layer further out.
+/// The script under test shells out to git itself, so under `git commit` it
+/// inherited the hook's `GIT_DIR` and `GIT_INDEX_FILE` and read the
+/// REPOSITORY BEING COMMITTED TO instead of the fixture beside it. Four tests
+/// here then reported on the real tree's staging: they passed when the hook was
+/// run by hand, where those variables are unset, and failed only under a real
+/// `git commit`. Scrubbing the child git was never enough while the child
+/// PYTHON kept the variables and handed them on.
+fn script_command<I>(dir: &Path, names: I) -> Command
+where
+    I: IntoIterator<Item = std::ffi::OsString>,
+{
     let mut cmd = Command::new("python3");
     cmd.arg(script()).current_dir(dir);
-    for var in HOOK_GIT_ENV {
-        cmd.env_remove(var);
-    }
-    let out = cmd.output()?;
+    git::scrub_names(&mut cmd, names);
+    cmd
+}
+
+fn run_in(dir: &Path) -> Result<(i32, String), TestError> {
+    let out = script_command(dir, std::env::vars_os().map(|(name, _)| name)).output()?;
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -65,57 +77,66 @@ fn run_in(dir: &Path) -> Result<(i32, String), TestError> {
 /// diff --cached` reports, and a fake index would test the fake.
 struct Scratch(test_scratch::ScratchDir);
 
-/// A `git` that acts on the fixture and nothing else.
-///
-/// # The defect this exists for
-///
-/// Under `git commit` the pre-commit hook runs with `GIT_DIR`, `GIT_INDEX_FILE`
-/// and `GIT_WORK_TREE` set for the repository being committed to, and a child
-/// git inherits them: `git add` in a fixture directory then writes to the REAL
-/// repository's index. A partial commit surfaced it — its temporary index is
-/// where the fixture's staging went, and two tests here failed reading state
-/// they had never written. The worktree gate in `repo_hygiene_test` had the
-/// identical hole, found the same day.
-fn scrubbed_git(dir: &std::path::Path) -> Command {
-    let mut c = Command::new("git");
-    c.current_dir(dir);
-    for var in HOOK_GIT_ENV {
-        c.env_remove(var);
-    }
-    c
+/// The names `cmd` removes from the environment it passes on.
+fn removed(cmd: &Command) -> std::collections::BTreeSet<String> {
+    cmd.get_envs()
+        .filter(|(_, v)| v.is_none())
+        .map(|(k, _)| k.to_string_lossy().into_owned())
+        .collect()
 }
 
-/// The variables `git commit` exports to a hook, which any child that talks to
-/// git will otherwise inherit.
-///
-/// One list, used by BOTH the fixture's `git` and the runner that spawns the
-/// script under test. Two lists is how the second leak happened: the child git
-/// was scrubbed, the child python was not, and it handed the variables on to a
-/// git of its own.
-const HOOK_GIT_ENV: &[&str] = &[
-    "GIT_DIR",
-    "GIT_INDEX_FILE",
-    "GIT_WORK_TREE",
-    "GIT_PREFIX",
-    "GIT_COMMON_DIR",
-];
+/// A hook's environment, as `git commit` in a linked worktree exports it, plus
+/// names that are not git's.
+fn hook_names() -> Vec<std::ffi::OsString> {
+    [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+        "GIT_PREFIX",
+        "GIT_COMMON_DIR",
+        "GIT_EDITOR",
+        "PATH",
+        "HOME",
+        "MY_GIT_DIR",
+    ]
+    .iter()
+    .map(std::ffi::OsString::from)
+    .collect()
+}
 
-/// The scrub must actually be applied, or the fixtures write to the real repo.
+/// The fixture's git removes every hook variable, or the fixtures write to the
+/// real repository: under `git commit`, a fixture's `git add` would stage into
+/// the repository being committed to. A partial commit surfaced it — its
+/// temporary index is where the fixture's staging went, and two tests here
+/// failed reading state they had never written.
 #[test]
 fn fixture_git_scrubs_the_hooks_environment() -> Result<(), TestError> {
-    let c = scrubbed_git(std::path::Path::new("."));
-    let removed: Vec<&std::ffi::OsStr> = c
-        .get_envs()
-        .filter(|(_, v)| v.is_none())
-        .map(|(k, _)| k)
-        .collect();
-    for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"] {
+    let mut cmd = git::isolated(Path::new("."));
+    let got = removed(git::scrub_names(&mut cmd, hook_names()));
+    for var in [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+    ] {
+        assert!(got.contains(var), "{var} not scrubbed: {got:?}");
+    }
+    for var in ["PATH", "HOME", "MY_GIT_DIR"] {
         assert!(
-            removed.iter().any(|k| *k == var),
-            "{var} not scrubbed: under `git commit`, a fixture's `git add` would stage \
-             into the repository being committed to"
+            !got.contains(var),
+            "{var} is not a git variable, yet removed: {got:?}"
         );
     }
+    // And `isolated` itself applies the scrub to the environment it runs in.
+    let from_env: std::collections::BTreeSet<String> = std::env::vars_os()
+        .map(|(k, _)| k)
+        .filter(|k| git::is_hook_git_var(k))
+        .map(|k| k.to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        from_env.is_subset(&removed(&git::isolated(Path::new(".")))),
+        "git::isolated keeps a hook variable of this environment: {from_env:?}"
+    );
     Ok(())
 }
 
@@ -127,19 +148,16 @@ fn fixture_git_scrubs_the_hooks_environment() -> Result<(), TestError> {
 /// actually reads the index in every test here.
 #[test]
 fn the_script_runner_scrubs_the_hooks_environment() -> Result<(), TestError> {
-    let mut cmd = Command::new("python3");
-    cmd.arg(script()).current_dir(Path::new("."));
-    for var in HOOK_GIT_ENV {
-        cmd.env_remove(var);
-    }
-    let removed: Vec<&std::ffi::OsStr> = cmd
-        .get_envs()
-        .filter(|(_, v)| v.is_none())
-        .map(|(k, _)| k)
-        .collect();
-    for var in HOOK_GIT_ENV {
+    let got = removed(&script_command(Path::new("."), hook_names()));
+    for var in [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+        "GIT_PREFIX",
+        "GIT_COMMON_DIR",
+    ] {
         assert!(
-            removed.iter().any(|k| *k == *var),
+            got.contains(var),
             "{var} reaches the script under test; under `git commit` it would \
              then read the repository being committed to rather than the \
              fixture"
@@ -148,27 +166,29 @@ fn the_script_runner_scrubs_the_hooks_environment() -> Result<(), TestError> {
     Ok(())
 }
 
-/// **Second of two.** Both children scrub the SAME list.
+/// **Second of two.** Both children scrub the SAME set.
 ///
-/// The leak was not a missing variable, it was a second list. Comparing the
-/// two as sets is what stops the next variable from being added to one of them
-/// and not the other — which fails, again, only under a real commit.
+/// The leak was not a missing variable, it was a second list. Both children now
+/// take the set from `git::scrub_names`, and this compares what each removes
+/// from one environment: this process's own (a hook's, under `git commit`)
+/// plus the planted hook names. `git::isolated` always reads this process's
+/// environment, so the runner must be given it too, as `run_in` does.
 #[test]
 fn every_child_that_talks_to_git_scrubs_the_same_variables() -> Result<(), TestError> {
-    let from_git: std::collections::BTreeSet<String> = scrubbed_git(Path::new("."))
-        .get_envs()
-        .filter(|(_, v)| v.is_none())
-        .map(|(k, _)| k.to_string_lossy().into_owned())
-        .collect();
-    let listed: std::collections::BTreeSet<String> =
-        HOOK_GIT_ENV.iter().map(|s| (*s).to_string()).collect();
+    let names = || {
+        std::env::vars_os()
+            .map(|(name, _)| name)
+            .chain(hook_names())
+    };
+    let mut fixture = git::isolated(Path::new("."));
+    let from_git = removed(git::scrub_names(&mut fixture, names()));
+    let from_runner = removed(&script_command(Path::new("."), names()));
     assert_eq!(
-        from_git, listed,
-        "the fixture's git scrubs a different set than HOOK_GIT_ENV names, so \
-         the runner and the git no longer agree about what a hook exports"
+        from_git, from_runner,
+        "the fixture's git and the script runner remove different variables"
     );
     assert!(
-        listed.contains("GIT_INDEX_FILE"),
+        from_git.contains("GIT_INDEX_FILE"),
         "GIT_INDEX_FILE is the one a partial commit sets, and the one that \
          sent a fixture's staging into the real repository"
     );
@@ -181,7 +201,7 @@ impl Scratch {
             .map_err(|e| format!("scratch dir: {e}"))?;
         std::fs::create_dir_all(dir.join("src"))?;
         let git = |args: &[&str]| -> Result<(), TestError> {
-            scrubbed_git(&dir).args(args).output()?;
+            git::isolated(&*dir).args(args).output()?;
             Ok(())
         };
         git(&["init", "-q"])?;
@@ -194,7 +214,7 @@ impl Scratch {
         Ok(Self(dir))
     }
     fn git(&self, args: &[&str]) -> Result<(), TestError> {
-        scrubbed_git(&self.0).args(args).output()?;
+        git::isolated(&*self.0).args(args).output()?;
         Ok(())
     }
     fn write(&self, rel: &str, body: &str) -> Result<(), TestError> {
@@ -364,189 +384,609 @@ fn the_pre_commit_hook_runs_the_staged_inputs_check() -> Result<(), TestError> {
     Ok(())
 }
 
-// ── The leak, as a rule over the whole test tree ────────────────────────
+// ── Per call: every git command comes from tests/support/git.rs ─────────
 //
-// Two tests owed for the four tests that read the wrong repository under
-// `git commit`. The pair already here proves THIS file's two children are
-// clean. Neither says anything about the other thirteen test files that spawn
-// `git`, and the defect was never about this file — it was about a variable
-// the hook exports that any child inherits.
+// GATE-GIT-ENV-PER-FILE. The rule this replaced (until 2026-12-11) decided per
+// FILE: a file passed when `env_remove("GIT_DIR")`, `.env("GIT_DIR"` or a
+// `GIT_*` removal loop appeared anywhere in it, so one guarded git call passed
+// every other call in the file, a second, unguarded `git init` in a temporary
+// directory included. The rule below decides per CALL, in the one form a text
+// scan can decide without guessing what a builder chain does: no test builds a
+// `git` command itself. `git::isolated` (every
+// hook variable removed) and `git::project` (read-only, inside the work tree)
+// are the only constructors, and each refuses its misuse at run time.
 
-/// Whether a test file that runs `git` inside its own fixture handles the
-/// hook environment at all.
-///
-/// These patterns are correct and this accepts each, because they are the same
-/// decision made in different ways:
-///
-/// * **Scrub it** — `env_remove("GIT_DIR")`, what this file's fixtures do.
-///   The child then discovers the fixture the way an ordinary invocation
-///   would.
-/// * **Scrub every `GIT_*`** — a loop over the environment that removes each
-///   variable whose name starts `GIT_`, as `scripts/lib-git-sandbox.sh` does
-///   in shell and the hook-script fixtures do in Rust.
-/// * **Set it** — `.env("GIT_DIR", &fixture)`, what `corpus_push_gate_test`
-///   does when it points the gate at a throwaway gitdir on purpose.
-///
-/// Inheriting is the third option and the only wrong one: under `git commit`
-/// the child then acts on the repository being committed to, and every
-/// assertion in the test is about state it never wrote.
-fn handles_the_hook_environment(src: &str) -> bool {
-    let scrubs = src.contains(r#"env_remove("GIT_DIR")"#)
-        || src.contains(r#"env_remove(var)"#) && src.contains(r#""GIT_DIR""#)
-        // Every exported GIT_* variable removed, GIT_DIR among them.
-        || src.contains(r#"starts_with("GIT_")"#) && src.contains(".env_remove(");
-    let sets = src.contains(r#".env("GIT_DIR""#);
-    scrubs || sets
-}
+/// The module allowed to name the `git` program.
+const GIT_MODULE: &str = "tests/support/git.rs";
 
-/// Whether a file builds a git repository of its own to run against.
+/// The 1-based lines of `src` that build a command for the `git` program
+/// directly: `Command::new("git")` or `OsStr::new("git")`, in any spelling of
+/// the string literal (`"git"`, `r"git"`, `r#"git"#`) and with any whitespace
+/// inside the parentheses. Text in comments and in string literals is not code
+/// and is not reported.
 ///
-/// The population at risk. A test that only asks the real repository
-/// questions — `git ls-files`, `git status` — wants the repository the hook
-/// points at, and inheriting is correct there.
-fn builds_its_own_repository(src: &str) -> bool {
-    let temp = src.contains("tempdir") || src.contains("temp_dir");
-    let inits = src.contains(r#""init""#);
-    temp && inits
-}
-
-/// **Ninth of ten tests owed for the five defects 0.5.159 uncovered.** Every
-/// test that runs `git` in its own fixture accounts for the hook environment.
-///
-/// The rule the defect implies, over the tree rather than over one file.
-/// Fifteen files in `tests/` spawn `git`; most of them ask the real repository
-/// a question and should. The ones that build a repository of their own are
-/// the ones a hook can hijack, and each of those has to have decided what to
-/// do about it.
-#[test]
-fn every_test_that_runs_git_in_its_own_fixture_handles_the_hook_environment()
--> Result<(), TestError> {
-    let dir = repo().join("tests");
-    let mut at_risk = Vec::new();
-    let mut careless = Vec::new();
-    let mut scanned = 0usize;
-
-    let mut stack = vec![dir];
-    while let Some(d) = stack.pop() {
-        for entry in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                stack.push(p);
-                continue;
-            }
-            if p.extension().is_some_and(|e| e == "rs") {
-                let src = std::fs::read_to_string(&p).unwrap_or_default();
-                scanned += 1;
-                if !src.contains(r#"Command::new("git")"#) {
-                    continue;
-                }
-                if !builds_its_own_repository(&src) {
-                    continue;
-                }
-                let name = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                at_risk.push(name.clone());
-                if !handles_the_hook_environment(&src) {
-                    careless.push(name);
-                }
-            }
+/// A program named through a variable (`Command::new(program)`) is not seen;
+/// the literal is what a scan can decide.
+fn direct_git_commands(src: &str) -> Vec<usize> {
+    let tokens = code_tokens(src);
+    let mut lines = Vec::new();
+    for (i, window) in tokens.windows(4).enumerate() {
+        let [(_, ctor), (_, open), (_, arg), (_, close)] = window else {
+            continue;
+        };
+        let names_git = matches!(arg, Token::Str(s) if s == "git");
+        let builds = matches!(ctor, Token::Path(p) if p.ends_with("Command::new") || p.ends_with("OsStr::new"));
+        let call = matches!(open, Token::Punct('(')) && matches!(close, Token::Punct(')' | ','));
+        if builds && call && names_git {
+            lines.push(tokens[i].0);
         }
     }
+    lines
+}
 
+/// One token of Rust source, as far as [`direct_git_commands`] needs.
+#[derive(Debug, PartialEq)]
+enum Token {
+    /// An identifier path such as `std::process::Command::new`.
+    Path(String),
+    /// The contents of a string literal (escapes kept as written).
+    Str(String),
+    /// Any other character outside whitespace, comments and literals.
+    Punct(char),
+}
+
+/// When a raw string literal starts at `chars[i]` (`r"`, `r#"`, `br"`,
+/// `br#"`, at the start of a token), the length of its `r`/`br` prefix.
+fn raw_string_prefix(chars: &[char], i: usize) -> Option<usize> {
+    if i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_') {
+        return None;
+    }
+    let prefix = match (chars.get(i), chars.get(i + 1)) {
+        (Some('r'), _) => 1,
+        (Some('b'), Some('r')) => 2,
+        _ => return None,
+    };
+    let hashes = chars[i + prefix..]
+        .iter()
+        .take_while(|&&h| h == '#')
+        .count();
+    (chars.get(i + prefix + hashes) == Some(&'"')).then_some(prefix)
+}
+
+/// The tokens of `src`, each with its 1-based line, with comments (nested
+/// block comments included), whitespace and char literals dropped.
+fn code_tokens(src: &str) -> Vec<(usize, Token)> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = Vec::new();
+    let mut line = 1;
+    let mut i = 0;
+    // Advances past `chars[i]`, counting newlines.
+    let step = |i: &mut usize, line: &mut usize| {
+        if chars[*i] == '\n' {
+            *line += 1;
+        }
+        *i += 1;
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c == '/' && next == Some('/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && next == Some('*') {
+            let mut depth = 0usize;
+            while i < chars.len() {
+                if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    i += 2;
+                } else if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    step(&mut i, &mut line);
+                }
+            }
+        } else if let Some(prefix) = raw_string_prefix(&chars, i) {
+            // A raw string: `r` or `br`, any number of #, then a quote.
+            i += prefix - 1;
+            let hashes = chars[i + 1..].iter().take_while(|&&h| h == '#').count();
+            let start_line = line;
+            i += 2 + hashes;
+            let mut text = String::new();
+            while i < chars.len() {
+                let closes = chars[i] == '"'
+                    && chars[i + 1..]
+                        .iter()
+                        .take(hashes)
+                        .filter(|&&h| h == '#')
+                        .count()
+                        == hashes
+                    && chars.len() >= i + 1 + hashes;
+                if closes {
+                    i += 1 + hashes;
+                    break;
+                }
+                text.push(chars[i]);
+                step(&mut i, &mut line);
+            }
+            out.push((start_line, Token::Str(text)));
+        } else if c == '"' {
+            let start_line = line;
+            i += 1;
+            let mut text = String::new();
+            while i < chars.len() && chars[i] != '"' {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    text.push(chars[i]);
+                    step(&mut i, &mut line);
+                }
+                text.push(chars[i]);
+                step(&mut i, &mut line);
+            }
+            i += 1;
+            out.push((start_line, Token::Str(text)));
+        } else if c == '\'' {
+            // A char literal ('x', '\n', '\'', '"') is skipped whole; a
+            // lifetime ('a) is a quote followed by an identifier with no
+            // closing quote, and only its quote is skipped.
+            if next == Some('\\') {
+                // Quote, backslash and the escaped character, then up to the
+                // closing quote (`'\u{1F600}'` runs longer).
+                i += 3;
+                while i < chars.len() && chars[i] != '\'' {
+                    i += 1;
+                }
+                i += 1;
+            } else if chars.get(i + 2) == Some(&'\'') {
+                i += 3;
+            } else {
+                i += 1;
+            }
+        } else if c.is_alphanumeric() || c == '_' {
+            let start = i;
+            while i < chars.len()
+                && (chars[i].is_alphanumeric()
+                    || chars[i] == '_'
+                    || (chars[i] == ':' && chars.get(i + 1) == Some(&':'))
+                    || (chars[i] == ':' && i > 0 && chars[i - 1] == ':'))
+            {
+                i += 1;
+            }
+            out.push((line, Token::Path(chars[start..i].iter().collect())));
+        } else if c.is_whitespace() {
+            step(&mut i, &mut line);
+        } else {
+            out.push((line, Token::Punct(c)));
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The planted fixture the backlog entry asks for: one guarded call and one
+/// unguarded `git init` in a temporary directory, in one file. The per-file
+/// rule passed it (seen red against that rule on 2026-12-11); the per-call
+/// rule reports the unguarded call's line.
+#[test]
+fn an_unguarded_call_beside_a_scrubbed_one_is_reported() {
+    let src = "fn fixture(dir: &Path) {\n\
+               \x20   let mut ok = Command::new(\"git\");\n\
+               \x20   ok.current_dir(dir).env_remove(\"GIT_DIR\");\n\
+               \x20   let tmp = std::env::temp_dir();\n\
+               \x20   Command::new(\"git\").args([\"init\"]).current_dir(&tmp).output();\n\
+               }\n";
+    assert_eq!(
+        direct_git_commands(src),
+        [2, 5],
+        "both direct calls are reported, the unguarded `git init` on line 5 among them"
+    );
+}
+
+/// The same hole when the guard SETS `GIT_DIR` on another call.
+#[test]
+fn an_unguarded_call_beside_one_that_sets_git_dir_is_reported() {
+    let src = "let tmp = tempdir();\n\
+               Command::new(\"git\").env(\"GIT_DIR\", &gitdir).arg(\"status\");\n\
+               Command::new(\"git\").args([\"config\", \"user.name\", \"t\"]).current_dir(&tmp);\n\
+               git(&[\"init\"]);\n";
+    assert_eq!(
+        direct_git_commands(src),
+        [2, 3],
+        "the unguarded `git config` on line 3 is reported"
+    );
+}
+
+/// The same hole when the guard is a loop removing every `GIT_*` variable.
+#[test]
+fn an_unguarded_call_beside_a_git_star_loop_is_reported() {
+    let src = "fn ok(dir: &Path) -> Command {\n\
+               \x20   let mut c = std::process::Command::new(\"git\");\n\
+               \x20   for (k, _) in std::env::vars_os() {\n\
+               \x20       if k.to_string_lossy().starts_with(\"GIT_\") { c.env_remove(k); }\n\
+               \x20   }\n\
+               \x20   c\n\
+               }\n\
+               fn bad(tmp: &Path) { std::process::Command::new(\"git\").arg(\"add\").current_dir(tmp); }\n";
+    assert_eq!(
+        direct_git_commands(src),
+        [2, 8],
+        "the unguarded `git add` on line 8 is reported"
+    );
+}
+
+/// Every spelling of a direct `git` command is reported.
+#[test]
+fn every_spelling_of_a_direct_git_command_is_reported() {
+    for (src, why) in [
+        ("Command::new(\"git\")", "plain literal"),
+        ("std::process::Command::new(\"git\")", "full path"),
+        ("Command::new( \"git\" )", "spaces inside the parentheses"),
+        (
+            "Command::new(\n    \"git\",\n)",
+            "the formatter's one-argument-per-line form",
+        ),
+        ("Command::new(r\"git\")", "raw string"),
+        ("Command::new(r#\"git\"#)", "raw string with hashes"),
+        (
+            "trailer_command(std::ffi::OsStr::new(\"git\"))",
+            "OsStr naming the program",
+        ),
+    ] {
+        assert_eq!(direct_git_commands(src), [1], "{why}: {src:?}");
+    }
+}
+
+/// Text that only MENTIONS a git command is not one.
+#[test]
+fn comments_strings_and_other_programs_are_not_reported() {
+    for (src, why) in [
+        ("// Command::new(\"git\") in a comment", "line comment"),
+        ("/* Command::new(\"git\") */ let x = 1;", "block comment"),
+        (
+            "/* outer /* Command::new(\"git\") */ still comment */",
+            "nested block comment",
+        ),
+        (
+            "let s = \"Command::new(\\\"git\\\")\";",
+            "inside a string literal",
+        ),
+        (
+            "let s = r#\"Command::new(\"git\")\"#;",
+            "inside a raw string literal",
+        ),
+        ("Command::new(\"gitk\")", "another program"),
+        (
+            "Command::new(\"python3\").arg(\"git\")",
+            "git as an argument, not the program",
+        ),
+        (
+            "git::isolated(dir).args([\"init\"])",
+            "the shared constructor",
+        ),
+        (
+            "let q = '\"'; let r = 'a'; fn f<'a>(x: &'a str) {}",
+            "char literals and lifetimes",
+        ),
+    ] {
+        assert!(direct_git_commands(src).is_empty(), "{why}: {src:?}");
+    }
+    // A quote in a char literal does not open a string that hides the call
+    // after it.
+    assert_eq!(
+        direct_git_commands("let q = '\"';\nCommand::new(\"git\");"),
+        [2],
+        "a char literal holding a quote must not swallow the next line"
+    );
+    assert_eq!(
+        direct_git_commands(
+            "let a = '\\''; let b = '\\\\'; let c = b'\"';\nCommand::new(\"git\");"
+        ),
+        [2],
+        "escaped char literals and a byte char holding a quote end where they end"
+    );
+    assert_eq!(
+        direct_git_commands("let s = br#\"a \" b\"#;\nCommand::new(\"git\");"),
+        [2],
+        "a raw byte string holding a quote ends at its closing quote and hashes"
+    );
+}
+
+/// Over `(path, source)` pairs: how many direct `git` commands
+/// [`GIT_MODULE`] holds, and every `path:line` outside it that builds one.
+fn direct_git_commands_in(sources: &[(String, String)]) -> (usize, Vec<String>) {
+    let mut direct = Vec::new();
+    let mut in_module = 0;
+    for (rel, src) in sources {
+        let lines = direct_git_commands(src);
+        if rel == GIT_MODULE {
+            in_module = lines.len();
+            continue;
+        }
+        direct.extend(lines.iter().map(|line| format!("{rel}:{line}")));
+    }
+    (in_module, direct)
+}
+
+/// The tree rule reports a planted file and exempts only the module.
+#[test]
+fn the_tree_rule_reports_every_file_but_the_module() {
+    let sources = [
+        (GIT_MODULE.to_owned(), "OsStr::new(\"git\")".to_owned()),
+        (
+            "tests/planted_test.rs".to_owned(),
+            "fn ok() {}\nCommand::new(\"git\").arg(\"init\");".to_owned(),
+        ),
+        (
+            "tests/support/other.rs".to_owned(),
+            "Command::new(\"git\")".to_owned(),
+        ),
+        (
+            "tests/clean_test.rs".to_owned(),
+            "git::isolated(dir)".to_owned(),
+        ),
+    ];
+    let (in_module, direct) = direct_git_commands_in(&sources);
+    assert_eq!(
+        in_module, 1,
+        "the module's own literal is counted, not reported"
+    );
+    assert_eq!(
+        direct,
+        ["tests/planted_test.rs:2", "tests/support/other.rs:1"],
+        "every direct call outside the module is reported, a support file included"
+    );
+}
+
+/// **The rule over the tree.** No test file builds a `git` command itself;
+/// `tests/support/git.rs` is the one module that does.
+#[test]
+fn every_git_command_in_the_tests_is_built_by_the_shared_module() -> Result<(), TestError> {
+    let files = tracked::ls_files(repo(), &["--", "tests/*.rs", "tests/**/*.rs"])?;
     assert!(
-        scanned > 40,
-        "only {scanned} test file(s) were read; the walk is broken and this \
-         gate covers nothing"
+        files.len() > 40,
+        "only {} test file(s) listed; the listing is broken and this gate covers nothing",
+        files.len()
+    );
+    let sources: Vec<(String, String)> = files
+        .iter()
+        .map(|rel| {
+            let src = std::fs::read_to_string(repo().join(rel)).unwrap_or_default();
+            (rel.clone(), src)
+        })
+        .collect();
+    let (in_module, direct) = direct_git_commands_in(&sources);
+    assert_eq!(
+        in_module, 1,
+        "{GIT_MODULE} names the program once, in `program()`; the scan found {in_module} \
+         there, so it no longer recognizes the call it bans"
     );
     assert!(
-        at_risk.len() >= 2,
-        "only {at_risk:?} build a git repository of their own. Two did when \
-         this was written -- this file and `corpus_push_gate_test` -- and a \
-         shorter list means the detection stopped matching rather than that \
-         the risk went away.\n\n\
-         `repo_hygiene_test` scrubs the same variables and is deliberately NOT \
-         in this population: it runs git in other WORKTREES, which are real \
-         repositories rather than fixtures. Same variable, same fix, different \
-         reason -- so counting it here would inflate the floor with a file \
-         that would still pass if the fixture rule were deleted."
-    );
-    assert!(
-        careless.is_empty(),
-        "these test files build a git repository and inherit the hook's \
-         environment into it: {careless:?}\nUnder `git commit`, GIT_DIR and \
-         GIT_INDEX_FILE point at the repository being committed to, so the \
-         child acts on that instead of the fixture — and the test passes \
-         whenever the hook is run by hand, which is where those variables are \
-         unset."
+        direct.is_empty(),
+        "these lines build a `git` command outside {GIT_MODULE}:\n  {}\n\
+         Use `git::isolated(dir)` for a repository of the test's own (it removes every \
+         hook GIT_* variable) or `git::project(dir, args)` for a read-only question to \
+         the repository under test. Under `git commit` the hook exports GIT_DIR and \
+         GIT_INDEX_FILE, and a git that inherits them in a fixture writes to the \
+         repository being committed to.",
+        direct.join("\n  ")
     );
     Ok(())
 }
 
-/// **Tenth of ten.** The rule distinguishes the three cases.
-///
-/// A scan that reported nothing would be indistinguishable from one whose
-/// substring checks stopped matching — and substring checks over source are
-/// exactly the kind that rot silently when a helper is renamed. Both
-/// predicates are driven directly, on all three shapes.
+// ── The shared module's own rules ───────────────────────────────────────
+
+/// Which names are a hook's git variables.
 #[test]
-fn the_hook_environment_rule_tells_the_three_cases_apart() -> Result<(), TestError> {
-    // Scrubbing, in both the direct and the list-driven spelling this tree
-    // uses.
-    assert!(handles_the_hook_environment(r#"c.env_remove("GIT_DIR");"#));
-    assert!(handles_the_hook_environment(
-        "const HOOK_GIT_ENV: &[&str] = &[\"GIT_DIR\"];\n cmd.env_remove(var);"
-    ));
-    // Scrubbing every exported GIT_* variable, the form
-    // scripts/lib-git-sandbox.sh's clear_git_env takes and the hook-script
-    // and commit-msg fixtures use: GIT_DIR is one of them.
-    assert!(
-        handles_the_hook_environment(
-            "for (key, _) in std::env::vars_os() {\n\
-             if key.to_string_lossy().starts_with(\"GIT_\") { cmd.env_remove(key); } }"
-        ),
-        "removing every GIT_* variable removes GIT_DIR"
-    );
-    // A GIT_ prefix test that removes nothing is not a scrub.
-    assert!(
-        !handles_the_hook_environment(
-            "if key.starts_with(\"GIT_\") { println!(\"{key:?}\"); }\n\
-             Command::new(\"git\").current_dir(&fixture).output()"
-        ),
-        "reading GIT_* without removing it must still be reported"
-    );
-    // Setting it on purpose.
-    assert!(handles_the_hook_environment(
-        r#"cmd.env("GIT_DIR", &gitdir);"#
-    ));
-    // Inheriting: the one wrong answer.
-    assert!(
-        !handles_the_hook_environment(r#"Command::new("git").current_dir(&fixture).output()"#),
-        "a spawn that neither scrubs nor sets must be reported"
-    );
+fn the_hook_git_variables_are_every_git_underscore_name() {
+    for name in [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+        "GIT_X_9",
+        "GIT_",
+    ] {
+        assert!(
+            git::is_hook_git_var(std::ffi::OsStr::new(name)),
+            "{name} is a hook variable"
+        );
+    }
+    for name in [
+        "GITX",
+        "git_dir",
+        "MY_GIT_DIR",
+        "GIT",
+        "GIT_A.B",
+        "GIT_A-B",
+        "GIT_\u{e9}",
+    ] {
+        assert!(
+            !git::is_hook_git_var(std::ffi::OsStr::new(name)),
+            "{name} is not one: clear_git_env's `GIT_[A-Za-z0-9_]*=` pattern does not match it"
+        );
+    }
+}
 
-    // And the population filter: a fixture-building file is at risk, a file
-    // that only questions the real repository is not.
-    assert!(builds_its_own_repository(
-        r#"let dir = std::env::temp_dir(); git(&["init", "-q"]);"#
-    ));
+/// `scripts/lib-git-sandbox.sh`'s `clear_git_env` and `git::is_hook_git_var`
+/// are one definition: run the shell function on an environment of chosen
+/// names and compare what it leaves with what the Rust predicate keeps.
+#[test]
+fn the_shell_sandbox_clears_exactly_the_rust_set() -> Result<(), TestError> {
+    let names = [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_X_9",
+        // Not `GIT_A.B`: a name that is not a shell identifier never becomes a
+        // shell variable (dash drops it from the environment it passes on), so
+        // the shell side has no answer to compare; the Rust side keeps it
+        // because git reads no such name.
+        "GITX",
+        "MY_GIT_DIR",
+        "git_dir",
+    ];
+    let mut sh = Command::new("sh");
+    sh.arg("-c")
+        .arg(". scripts/lib-git-sandbox.sh && clear_git_env && env")
+        .current_dir(repo())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+    for name in names {
+        sh.env(name, "/nonexistent.example.invalid");
+    }
+    let out = sh.output()?;
     assert!(
-        !builds_its_own_repository(r#"Command::new("git").args(["ls-files"]).current_dir(repo())"#),
-        "a read-only question to the real repository is not at risk and must \
-         not be demanded to scrub — the hook's repository is the one it wants"
+        out.status.success(),
+        "clear_git_env did not run: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
-
-    // This file is itself in the at-risk population, which is what makes the
-    // scan above non-vacuous.
-    let own = std::fs::read_to_string(repo().join("tests/staged_inputs_gate_test.rs"))?;
+    let left = String::from_utf8_lossy(&out.stdout);
+    let survivors: std::collections::BTreeSet<&str> = left
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, _)| k)
+        .collect();
+    for name in names {
+        let shell_kept = survivors.contains(name);
+        let rust_kept = !git::is_hook_git_var(std::ffi::OsStr::new(name));
+        assert_eq!(
+            shell_kept,
+            rust_kept,
+            "{name}: clear_git_env {} it, git::is_hook_git_var {} it",
+            if shell_kept { "keeps" } else { "unsets" },
+            if rust_kept { "keeps" } else { "removes" }
+        );
+    }
     assert!(
-        builds_its_own_repository(&own),
-        "this file builds a fixture"
-    );
-    assert!(
-        handles_the_hook_environment(&own),
-        "and it must be its own first passing case"
+        survivors.contains("PATH") && survivors.contains("GITX"),
+        "the comparison read the environment the shell printed: {survivors:?}"
     );
     Ok(())
+}
+
+/// `git::project` runs a read-only subcommand inside the work tree.
+#[test]
+fn project_runs_read_only_questions_inside_the_work_tree() {
+    let root = git::project_root();
+    for (dir, args) in [
+        (root.clone(), vec!["rev-parse", "--show-toplevel"]),
+        (root.clone(), vec!["status", "--porcelain"]),
+        (root.clone(), vec!["show", ":Cargo.lock"]),
+        (root.join("docs"), vec!["log", "-1"]),
+        (root.clone(), vec!["worktree", "list", "--porcelain"]),
+        (root.clone(), vec!["cat-file", "--batch"]),
+    ] {
+        assert_eq!(
+            git::project_refusal(&root, &dir, &args),
+            None,
+            "{args:?} in {} is a read-only question to the project",
+            dir.display()
+        );
+    }
+}
+
+/// `git::project` refuses a directory outside the work tree: that is a
+/// fixture, and a git there would inherit the hook's environment.
+#[test]
+fn project_refuses_a_directory_outside_the_work_tree() -> Result<(), TestError> {
+    let root = git::project_root();
+    let outside = test_scratch::ScratchDir::new("sipnab-git-project-")
+        .map_err(|e| format!("scratch dir: {e}"))?;
+    for dir in [
+        outside.path().to_path_buf(),
+        std::path::PathBuf::from("/nonexistent.example.invalid"),
+        std::path::PathBuf::from("/"),
+    ] {
+        let why = git::project_refusal(&root, &dir, &["rev-parse", "HEAD"]);
+        assert!(
+            why.as_deref().is_some_and(|w| w.contains("git::isolated")),
+            "{} is outside the work tree and must be refused, naming the \
+             constructor to use instead: {why:?}",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
+/// `git::project` refuses every subcommand that writes.
+#[test]
+fn project_refuses_a_subcommand_that_writes() {
+    let root = git::project_root();
+    for args in [
+        vec!["init", "-q"],
+        vec!["config", "user.name", "t"],
+        vec!["add", "-A"],
+        vec!["commit", "-qm", "x"],
+        vec!["tag", "v1"],
+        vec!["worktree", "add", "x"],
+        vec!["checkout", "main"],
+        vec![],
+    ] {
+        let why = git::project_refusal(&root, &root, &args);
+        assert!(
+            why.as_deref().is_some_and(|w| w.contains("read-only")),
+            "{args:?} writes (or names no subcommand) and must be refused: {why:?}"
+        );
+    }
+}
+
+/// `git::project` keeps the hook's environment and points git at the
+/// directory with `-C`, so a later `current_dir` cannot move it.
+#[test]
+fn project_inherits_the_environment_and_pins_the_directory() -> Result<(), TestError> {
+    let root = git::project_root();
+    let cmd = git::project(&root, &["rev-parse"])?;
+    assert!(
+        git::project("/", &["rev-parse"]).is_err(),
+        "a refused question builds no command"
+    );
+    assert_eq!(cmd.get_program(), "git", "the program");
+    let args: Vec<_> = cmd.get_args().collect();
+    assert_eq!(
+        args,
+        [
+            std::ffi::OsStr::new("-C"),
+            root.as_os_str(),
+            std::ffi::OsStr::new("rev-parse")
+        ],
+        "`-C <dir>` precedes the subcommand"
+    );
+    assert_eq!(
+        cmd.get_envs().count(),
+        0,
+        "the environment is inherited untouched: under a hook GIT_INDEX_FILE names \
+         the index being committed, the one a gate must read"
+    );
+    Ok(())
+}
+
+/// `git::isolated` runs git in the directory it is given.
+#[test]
+fn isolated_runs_git_in_the_given_directory() {
+    let cmd = git::isolated(Path::new("/nonexistent.example.invalid"));
+    assert_eq!(cmd.get_program(), "git", "the program");
+    assert_eq!(
+        cmd.get_current_dir(),
+        Some(Path::new("/nonexistent.example.invalid")),
+        "the directory"
+    );
+}
+
+/// The work tree is found from the crate directory.
+#[test]
+fn the_project_root_is_the_work_tree() {
+    let root = git::project_root();
+    assert!(
+        root.join(".git").exists(),
+        "{} holds no .git",
+        root.display()
+    );
+    assert!(
+        root.join("Cargo.toml").is_file() && root.join("tests/support/git.rs").is_file(),
+        "{} is not this repository's work tree",
+        root.display()
+    );
 }

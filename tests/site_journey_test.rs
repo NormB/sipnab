@@ -32,6 +32,7 @@ use std::process::Command;
 mod test_prereq;
 #[path = "support/tracked.rs"]
 mod tracked;
+use tracked::git;
 
 #[path = "support/mcp_reference.rs"]
 mod mcp_reference;
@@ -3463,23 +3464,14 @@ fn homepage_test_count_comes_from_the_generated_data_file() -> Result<(), TestEr
     // Generated, so never committed: a committed copy would be the hand-set
     // number again under another name.
     let rel = "website/data/test-count.toml";
-    let tracked = Command::new("git")
-        .args(["ls-files", "--error-unmatch", rel])
-        .current_dir(repo())
-        .output()
-        .map_err(|e| format!("git ls-files: {e}"))?;
+    let (tracked, ignored) = tracked_and_ignored(rel)?;
     assert!(
-        !tracked.status.success(),
+        !tracked,
         "{rel} is tracked by git. It is generated at deploy time; remove it with \
          `git rm --cached {rel}`"
     );
-    let ignored = Command::new("git")
-        .args(["check-ignore", "-q", "--no-index", rel])
-        .current_dir(repo())
-        .status()
-        .map_err(|e| format!("git check-ignore: {e}"))?;
     assert!(
-        ignored.success(),
+        ignored,
         "{rel} is not in .gitignore, so a local generator run leaves a file \
          that `git add` would commit"
     );
@@ -12502,21 +12494,9 @@ fn homepage_star_count_comes_from_the_generated_data_file() -> Result<(), TestEr
         "the \"View on GitHub\" button does not carry the generated count:\n{button}"
     );
     let rel = "website/data/github.toml";
-    let tracked = Command::new("git")
-        .args(["ls-files", "--error-unmatch", rel])
-        .current_dir(repo())
-        .output()
-        .map_err(|e| format!("git ls-files: {e}"))?;
-    assert!(
-        !tracked.status.success(),
-        "{rel} is tracked; it is generated at deploy time"
-    );
-    let ignored = Command::new("git")
-        .args(["check-ignore", "-q", "--no-index", rel])
-        .current_dir(repo())
-        .status()
-        .map_err(|e| format!("git check-ignore: {e}"))?;
-    assert!(ignored.success(), "{rel} is not in .gitignore");
+    let (tracked, ignored) = tracked_and_ignored(rel)?;
+    assert!(!tracked, "{rel} is tracked; it is generated at deploy time");
+    assert!(ignored, "{rel} is not in .gitignore");
     Ok(())
 }
 
@@ -12576,22 +12556,23 @@ fn pages_writes_the_star_count_before_it_builds_the_site() -> Result<(), TestErr
 #[test]
 fn doc_history_comes_from_the_generated_data_file() -> Result<(), TestError> {
     let rel = "website/data/doc-history.toml";
-    let tracked = Command::new("git")
-        .args(["ls-files", "--error-unmatch", rel])
-        .current_dir(repo())
+    let (tracked, ignored) = tracked_and_ignored(rel)?;
+    assert!(!tracked, "{rel} is tracked; it is generated at deploy time");
+    assert!(ignored, "{rel} is not in .gitignore");
+    Ok(())
+}
+
+/// Whether git tracks `rel` (`ls-files --error-unmatch`), and whether
+/// `.gitignore` ignores it (`check-ignore --no-index`), in the repository
+/// under test.
+fn tracked_and_ignored(rel: &str) -> Result<(bool, bool), TestError> {
+    let tracked = git::project(repo(), &["ls-files", "--error-unmatch", rel])?
         .output()
         .map_err(|e| format!("git ls-files: {e}"))?;
-    assert!(
-        !tracked.status.success(),
-        "{rel} is tracked; it is generated at deploy time"
-    );
-    let ignored = Command::new("git")
-        .args(["check-ignore", "-q", "--no-index", rel])
-        .current_dir(repo())
+    let ignored = git::project(repo(), &["check-ignore", "-q", "--no-index", rel])?
         .status()
         .map_err(|e| format!("git check-ignore: {e}"))?;
-    assert!(ignored.success(), "{rel} is not in .gitignore");
-    Ok(())
+    Ok((tracked.status.success(), ignored.success()))
 }
 
 /// The deploy checks out the full history with its tags, writes the docs

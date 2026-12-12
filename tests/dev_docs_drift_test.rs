@@ -1904,9 +1904,9 @@ fn docs_to_site_map_is_complete() -> Result<(), TestError> {
         }
     }
     // The direction the generator lists could not supply. Every entry above is
-    // derived from what a generator WRITES, so the one site page no generator
-    // writes — `benchmarks.md`, hand-maintained on both sides on purpose — had
-    // its map entry guarded by nothing at all. Deleting it would send readers
+    // derived from what a generator WRITES, so a site page no generator
+    // writes — `benchmarks.md` was one until 2026-12-11 — had its map entry
+    // guarded by nothing at all. Deleting it would send readers
     // to GitHub past a site page that exists: the identical `tui-walkthrough.md`
     // regression the comment above this map memorializes.
     //

@@ -17,13 +17,13 @@
 //! a determined bypass (`--no-verify`, editing this file) can defeat any gate.
 //! It makes recurrence loud instead of silent, which is what a gate can do.
 
-use std::process::Command;
-
 // The detector is the one every gate shares: the commit-msg hook, pre-push
 // and CI's pull-request check reach it through class H of
 // tests/private_identity_test.rs, which mounts the same file.
 #[path = "support/ai_attribution.rs"]
 mod ai_attribution;
+#[path = "support/git.rs"]
+mod git;
 #[path = "../src/test_prereq.rs"]
 mod test_prereq;
 use ai_attribution::{is_ai_attribution_line, message_attributes_an_ai};
@@ -31,18 +31,22 @@ use ai_attribution::{is_ai_attribution_line, message_attributes_an_ai};
 /// Recent commit messages, newest first, null-separated so a body's blank
 /// lines cannot split one message into two.
 fn recent_commit_messages(limit: usize) -> Option<Vec<String>> {
-    let probe = Command::new("git")
-        .args(["log", "-z", &format!("-n{limit}"), "--format=%B"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .map_err(|e| format!("`git log` did not start: {e}"))
-        .and_then(|out| {
-            if out.status.success() {
-                Ok(out)
-            } else {
-                Err(format!("`git log` exited with {}", out.status))
-            }
-        });
+    let count = format!("-n{limit}");
+    let probe = git::project(
+        env!("CARGO_MANIFEST_DIR"),
+        &["log", "-z", &count, "--format=%B"],
+    )
+    .and_then(|mut cmd| {
+        cmd.output()
+            .map_err(|e| format!("`git log` did not start: {e}"))
+    })
+    .and_then(|out| {
+        if out.status.success() {
+            Ok(out)
+        } else {
+            Err(format!("`git log` exited with {}", out.status))
+        }
+    });
     let out = test_prereq::decide(
         "git-checkout",
         test_prereq::Need::Optional(

@@ -325,14 +325,15 @@ They exist because every one of them was, at some point, a doc that lied.
     The site's Filter DSL page carried fourteen operational recipes `docs/` did not have.
     So every wiki reader got that page without them.
 
-  `benchmarks.md` is the deliberate exception.
+  `benchmarks.md` was the last exception, until 2026-12-11.
 
-  - Both copies exist, and no generator writes either one.
-  - A gate covers only the measured tables
-    (`benchmark_tables_match_between_docs_and_website`).
-    The framing around them should differ.
+  - Both copies existed, and no generator wrote either one.
+  - A gate covered only the measured tables.
+    The two copies held different figures in their prose.
   - The wiki renders from `docs/`.
     So it showed whichever copy was thinner as though it were the whole page.
+  - The generator now writes it, and refuses to run while a `DOCS_TO_SITE`
+    entry names a site page no generator writes.
   - Register a page there. Never copy the script.
 
   The site mirror exists because GitHub's wiki mermaid viewer pins its controls over the diagram.

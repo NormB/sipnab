@@ -29,6 +29,9 @@ type TestError = Box<dyn std::error::Error>;
 include!("support/timeout.rs");
 include!("support/child_lifetime.rs");
 
+#[path = "support/git.rs"]
+mod git;
+
 use std::io::Read as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -85,13 +88,7 @@ fn run(mut cmd: Command, wait: Duration) -> Result<(bool, String, String), TestE
 /// system git configuration, so signing settings and hooks of the host do
 /// not reach the scratch repository.
 fn isolated(program: impl AsRef<std::ffi::OsStr>, dir: &Path) -> Command {
-    let mut cmd = Command::new(program);
-    cmd.current_dir(dir);
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(key);
-        }
-    }
+    let mut cmd = git::isolated_program(program.as_ref(), dir);
     cmd.env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_AUTHOR_NAME", "Scratch")
@@ -102,7 +99,7 @@ fn isolated(program: impl AsRef<std::ffi::OsStr>, dir: &Path) -> Command {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, TestError> {
-    let mut cmd = isolated("git", dir);
+    let mut cmd = isolated(git::program(), dir);
     cmd.args(args);
     let (ok, stdout, stderr) = run(cmd, test_timeout(60))?;
     assert!(ok, "git {args:?} in {} failed: {stderr}", dir.display());

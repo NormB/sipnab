@@ -956,12 +956,16 @@ SIPNAB_GOLDEN_APPLY=1 cargo test --features full --lib capture::writer::tests::g
   "wiki-only by design". That contradicted the instruction twenty lines above
   it to run `build-site-internals.py`.)
 
-`benchmarks.md` is the one page that exists on both sides and is deliberately
-**not** generated.
+A generator writes every site copy of a docs page. `benchmarks.md` was the
+one exception until 2026-12-11.
 
-- The two copies frame the numbers differently on purpose.
-- `benchmark_tables_match_between_docs_and_website` gates the part that must
-  not differ: the measured tables.
+- Contributors edited its two copies by hand, and a test compared only their
+  tables. A measured paragraph reached `docs/` and not the site, and the two
+  copies held different figures.
+- `build-site-pages.py` now writes it, and refuses to run while a
+  `DOCS_TO_SITE` entry names a site page no generator writes.
+- `site_pages_mirror_is_current` runs that generator, so the same refusal
+  fails the gate.
 
 Both trees are in the flag-drift corpus in `tests/docs_drift_test.rs`. Both are
 in the link corpus in `tests/link_integrity_test.rs`. So the gates check each
