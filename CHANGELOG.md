@@ -12,6 +12,11 @@ entry that carries them.
 
 ### Changed
 
+- **Exec hooks no longer inherit sipnab's environment.**
+  - Was: `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands started with sipnab's whole environment, so a secret set there, such as `SIPNAB_API_KEY` or `SIPNAB_MCP_TOKEN`, reached every hook.
+  - Effect: A hook starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from sipnab's environment, then the event's `SIPNAB_*` variables.
+  - Do: Pass any other variable a hook reads by name: `--exec-pass-env NAME` (repeatable, or a comma list) or `[security] exec_pass_env = ["NAME"]`.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
 - **`walkdir` moves to 3.1.0, its new major release.**
   - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
   - Effect: osv.dev lists no advisory against 3.1.0.

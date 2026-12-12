@@ -2477,6 +2477,7 @@ It also refuses a boundary that is not a finite number of 0 or more, such as
 | `--on-quality-exec` | `<CMD>` | -- | 0.3.0 | Execute command when RTP quality drops below threshold. How-to: [Measure call quality](@/docs/call-quality.md#run-a-command-when-quality-drops) |
 | `--exec-rate-limit` | `<N>` | `10` | 0.3.0 | Maximum exec invocations per second (rate limit). `0` means no limit |
 | `--exec-queue-depth` | `<N>` | `100` | 0.5.100 | Hook commands allowed to be running at once before sipnab drops `--on-dialog-exec` and `--on-quality-exec` events. The second ceiling above `--exec-rate-limit`, and the binding one for any hook that takes longer than a second: its slot is still occupied when the next second's budget arrives, so on a busy trunk this is what events actually meet. Config: `[limits] exec_queue_depth` |
+| `--exec-pass-env` | `<NAME>` | -- | Unreleased | Pass this variable of sipnab's environment to the `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands (repeatable, or a comma list). A hook otherwise starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from it, then the event's `SIPNAB_*` variables. A name sipnab's environment does not hold passes nothing. A name that is not a letter or `_` followed by letters, digits and `_` is refused (exit 2). Config: `[security] exec_pass_env` |
 
 **What a hook receives.** Every command gets the event as environment
 variables.
@@ -2489,18 +2490,21 @@ variables.
 - `--alert-exec` hooks set `SIPNAB_SRC` (the source address), `SIPNAB_RULE` and
   `SIPNAB_DETAIL`.
 
-**A hook inherits sipnab's whole environment, credentials included.**
+**A hook gets only the environment it needs.**
 
-- sipnab does not clear the environment before spawning.
-- So a hook sees `SIPNAB_API_SIGNING_KEY`, `SIPNAB_MCP_TOKEN` and
-  `SIPNAB_HEP_AUTH` if you set them there. [Authentication](@/docs/auth.md)
-  recommends exactly that.
-- A hook that calls back into the API uses those credentials.
+- sipnab starts each command with an empty environment.
+- It then sets `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from its
+  own environment, and after them the event's `SIPNAB_*` variables.
+- So a hook does not see `SIPNAB_API_SIGNING_KEY`, `SIPNAB_MCP_TOKEN`,
+  `SIPNAB_HEP_AUTH` or any other variable of sipnab's environment.
+  [Authentication](@/docs/auth.md) recommends setting those there.
+- `--exec-pass-env NAME`, or `[security] exec_pass_env`, passes a variable by
+  name. A hook that calls back into the API needs its credential passed so.
 
-It does mean a hook command is as trusted as the process.
+A hook command still runs as the process does.
 
 - Do not pass one a string built from capture data.
-- Do not run one you would not run by hand with your keys exported.
+- Do not run one you would not run by hand as sipnab's user.
 
 **Hooks cannot gain privileges.**
 
@@ -2525,6 +2529,7 @@ This applies to root runs and to unprivileged runs set up with
 
 - `sudo sipnab -d eth0 --on-dialog-exec 'logger sipnab $SIPNAB_CALL_ID' --exec-rate-limit 5 --exec-queue-depth 20` — a slow syslog hook on a busy trunk, where twenty concurrent children is the ceiling events actually meet rather than the five-a-second budget
 - `sipnab -N -I trunk.pcap --on-quality-exec 'curl -m 30 -X POST http://hook/quality' --exec-queue-depth 4` — a webhook that may take thirty seconds, held to four in flight so a stalled endpoint cannot fork the box flat
+- `sipnab -N -I trunk.pcap --on-dialog-exec 'curl -m 30 -H "Authorization: Bearer $HOOK_TOKEN" -d "$SIPNAB_JSON" https://hook/dialog' --exec-pass-env HOOK_TOKEN` — a webhook that needs the credential exported as `HOOK_TOKEN`: the hook gets that one variable and no other secret of sipnab's environment
 
 
 ## Network listeners

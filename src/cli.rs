@@ -3316,6 +3316,33 @@ pub struct EventExecArgs {
         value_parser = clap::value_parser!(u64).range(1..)
     )]
     pub exec_queue_depth: Option<u64>,
+
+    /// Pass this variable of sipnab's environment to the hook commands
+    /// (repeatable, or a comma list).
+    ///
+    /// `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands
+    /// start with an empty environment plus PATH, HOME, LANG, the LC_*
+    /// variables and TZ, then the event's SIPNAB_* variables. Every other
+    /// variable, a secret such as SIPNAB_API_KEY included, stays out unless
+    /// named here. A name sipnab's environment does not hold passes nothing.
+    #[arg(
+        help_heading = "Event execution",
+        long = "exec-pass-env",
+        value_name = "NAME",
+        value_delimiter = ',',
+        value_parser = parse_env_name,
+        action = clap::ArgAction::Append
+    )]
+    pub exec_pass_env: Vec<String>,
+}
+
+/// Parse one `--exec-pass-env` name, refusing one that is not a portable
+/// environment variable name.
+fn parse_env_name(s: &str) -> Result<String, String> {
+    match crate::security::hook_env::name_problem(s) {
+        None => Ok(s.to_string()),
+        Some(problem) => Err(problem),
+    }
 }
 
 /// `Network listeners` flags.
@@ -8578,6 +8605,15 @@ impl Cli {
             .map_or(crate::output::event_exec::DEFAULT_QUEUE_DEPTH, |v| {
                 v as usize
             })
+    }
+
+    /// The variables passed to the hook commands by name: `[security]
+    /// exec_pass_env` with `--exec-pass-env` added.
+    #[must_use]
+    pub fn exec_pass_env(&self, config: &crate::config::Config) -> Vec<String> {
+        let mut names = config.security.exec_pass_env.clone().unwrap_or_default();
+        names.extend(self.exec_args.exec_pass_env.iter().cloned());
+        names
     }
 
     /// Lint per-rule cap: `--lint-max-per-rule`, else

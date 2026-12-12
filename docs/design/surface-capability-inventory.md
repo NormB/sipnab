@@ -11,9 +11,9 @@ reachable three ways and not four is visible only once these four are set
 beside one another. [`tests/capability_matrix_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/capability_matrix_test.rs) keeps
 this current and requires the matrix to account for every row here.
 
-Totals: CLI 422, TUI 25, REST 53, MCP 80.
+Totals: CLI 423, TUI 25, REST 53, MCP 80.
 
-## CLI flags (422)
+## CLI flags (423)
 
 - `--ack-timeout`
 - `--active-idle-window`
@@ -88,6 +88,7 @@ Totals: CLI 422, TUI 25, REST 53, MCP 80.
 - `--endpoint-ip`
 - `--endpoint-user`
 - `--evidence-out`
+- `--exec-pass-env`
 - `--exec-queue-depth`
 - `--exec-rate-limit`
 - `--expect`

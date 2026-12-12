@@ -226,6 +226,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "fraud_destination",
             "alert",
             "alert_exec",
+            "exec_pass_env",
             "reg_flood_threshold",
             "reg_flood_window_secs",
             "reg_flood_transaction_timeout_ms",
@@ -2517,6 +2518,11 @@ pub struct SecurityConfig {
     pub alert: Option<Vec<String>>,
     /// Command to execute on alert.
     pub alert_exec: Option<String>,
+    /// Variables of sipnab's environment passed to the hook commands by
+    /// name. A hook otherwise gets only PATH, HOME, LANG, the LC_* variables
+    /// and TZ, then the event's SIPNAB_* variables. `--exec-pass-env` adds to
+    /// it.
+    pub exec_pass_env: Option<Vec<String>>,
     /// Challenged failures from one source inside one
     /// `reg_flood_window_secs` window before a registration flood is reported
     /// (default: 50): REGISTERs that carried credentials and drew a 401 or 407
@@ -2638,9 +2644,20 @@ impl SecurityConfig {
     /// `crate::Error::ConfigInvalid`, naming the offending key, when
     /// `kill_response` is outside 100-699, when a detection threshold is `0`,
     /// when `hep_hmac_window_secs` is `0` or above
-    /// [`MAX_HEP_HMAC_WINDOW_SECS`], or when `business_hours` is not two whole
-    /// hours in `0..=23`.
+    /// [`MAX_HEP_HMAC_WINDOW_SECS`], when `business_hours` is not two whole
+    /// hours in `0..=23`, or when `exec_pass_env` holds a name that is not an
+    /// environment variable name.
     pub fn validate(&self) -> Result<(), crate::Error> {
+        if let Some(problem) = self
+            .exec_pass_env
+            .iter()
+            .flatten()
+            .find_map(|name| crate::security::hook_env::name_problem(name))
+        {
+            return Err(crate::Error::ConfigInvalid(format!(
+                "[security] exec_pass_env: {problem}"
+            )));
+        }
         if let Some(raw) = self.fraud_destination.as_deref()
             && let Some(bad) = crate::security::destination::unknown_destination(raw)
         {

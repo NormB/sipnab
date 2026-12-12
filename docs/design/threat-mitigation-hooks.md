@@ -77,7 +77,7 @@ copying. `--fail2ban` on its own now arms no detector, so it emits nothing — a
 an operator who asked for a jail log and receives an empty file will read it as
 "nothing attacked me". That is the most dangerous way for a security tool to be
 silent, so it says so, once, at startup
-([`batch.rs:3612-3617`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3612-L3617)<!-- "--fail2ban writes scanner and registration-flood detections" -->):
+([`batch.rs:3615-3620`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3615-L3620)<!-- "--fail2ban writes scanner and registration-flood detections" -->):
 
 > "--fail2ban writes scanner and registration-flood detections, but no detector
 > is running, so this run will emit nothing. An empty jail log means 'nothing was
@@ -91,7 +91,7 @@ safety.**
 
 The obvious repair for the above — arm the existing behavioral scanner detector
 from `--fail2ban` — was measured before it was made, and the measurement is
-recorded in the tree at [`batch.rs:3565-3573`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3565-L3573)<!-- "/// Deliberately NOT armed by `--fail2ban` alone." -->:
+recorded in the tree at [`batch.rs:3568-3576`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3568-L3576)<!-- "/// Deliberately NOT armed by `--fail2ban` alone." -->:
 
 > on a real carrier trunk […] produces 7008 detections naming 180 peers, because
 > the behavioral signature counts OPTIONS and the busiest "scanners" are the
@@ -123,7 +123,7 @@ suite.
 This is already how the tree behaves, and it should be written down as policy
 rather than left as a judgement call that happened to go well once. The
 `scanner_detector` is `Some` only when the kill path is active
-([`batch.rs:3563-3581`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3563-L3581)<!-- "/// The scanner detector, when `--kill-scanner`" -->), and the comment above it declines
+([`batch.rs:3566-3584`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3566-L3584)<!-- "/// The scanner detector, when `--kill-scanner`" -->), and the comment above it declines
 to arm it from `--fail2ban` "until the signature can tell a keepalive from an
 enumeration". That is the rule being applied. Section 4 is what it takes to
 satisfy it.
@@ -184,7 +184,7 @@ Two tiers, and the boundary is not about detector confidence. It is about
 ### Tier 1 — alert a human. The default for everything.
 
 Every detection reaches `tracing::warn!` under the `sipnab::alert` target
-([`alerting.rs:758-762`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L758-L762)<!-- "tracing::warn!( target: "sipnab::alert", alert_type, %src_ip, %sanitized_detail," -->), optionally a JSON line on
+([`alerting.rs:764-768`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L764-L768)<!-- "tracing::warn!( target: "sipnab::alert", alert_type, %src_ip, %sanitized_detail," -->), optionally a JSON line on
 stderr, optionally syslog, and the in-memory findings ring buffer
 (`DEFAULT_FINDINGS_HISTORY = 1000`, [`alerting.rs:274`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L274)<!-- "pub const DEFAULT_FINDINGS_HISTORY: usize = 1000;" -->).
 Being wrong here costs a log line.
@@ -309,7 +309,7 @@ would have made the global limiter look sufficient.
 ([`alerting.rs:393-403`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L393-L403)<!-- "#[derive(Debug, Clone, serde::Serialize)]" -->) carries `rule_name`,
 `src_ip`, `detail` and `timestamp`, and **no field recording whether an action
 was taken.** Findings are written after the cooldown check
-([`:696-741`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L696-L741)<!-- "// Check cooldown" -->), so suppressed firings are absent
+([`:702-747`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L702-L747)<!-- "// Check cooldown" -->), so suppressed firings are absent
 from history. Asked "did we ban this peer, and why", sipnab today cannot answer
 from its own state.
 

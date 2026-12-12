@@ -251,7 +251,7 @@ Two cleanups land before any MCP work because every subsequent sub-phase builds 
 
 **8.0a — Parse-path consolidation** (~1.5 days)
 
-- [ ] **Audit the double-parse in batch+API mode.** Verified call chain today: `processor.process()` ([`src/app/batch.rs:2468`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L2468)<!-- "tls.late_still_held ));" -->) does Ethernet/IP/TCP/UDP reassembly only — no SIP parsing. `process_parsed_packet()` ([`src/app/batch.rs:6271`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L6271)<!-- "fn process_parsed_packet(" -->) does the first SIP parse + `dialog_store.process_message` against the local store. `mirror_to_shared_stores()` (`:1326` invocation, `:2142` definition) does a second full SIP parse + a second `dialog_store.process_message` against the `Arc<RwLock<...>>` shared store. Result: every matching packet is parsed twice when `--api` is on in batch mode.
+- [ ] **Audit the double-parse in batch+API mode.** Verified call chain today: `processor.process()` ([`src/app/batch.rs:2471`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L2471)<!-- "tls.late_still_held ));" -->) does Ethernet/IP/TCP/UDP reassembly only — no SIP parsing. `process_parsed_packet()` ([`src/app/batch.rs:6274`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L6274)<!-- "fn process_parsed_packet(" -->) does the first SIP parse + `dialog_store.process_message` against the local store. `mirror_to_shared_stores()` (`:1326` invocation, `:2142` definition) does a second full SIP parse + a second `dialog_store.process_message` against the `Arc<RwLock<...>>` shared store. Result: every matching packet is parsed twice when `--api` is on in batch mode.
 - [ ] **Refactor batch mode to share stores from the start**, mirroring the TUI mode pattern (which already passes `Arc<RwLock<...>>` between the processing thread and `start_api_server`). After the refactor: one parse per packet, regardless of how many output sinks are attached. The EventBus from 8.4a will subscribe off this single parse path.
 - [ ] **Gate:** `cargo bench parser_bench` shows no regression in batch-without-API throughput, and shows the previous batch-with-API throughput approximately double (because the second parse is gone). An end-to-end test confirms `cargo run -- -I <pcap> --api :0 --json` produces JSON output identical to the pre-refactor output.
 
@@ -1696,7 +1696,7 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 
 | Phase 8.4 sink | Wraps |
 |---|---|
-| `ExecSink` | Existing `EventExecEngine::fire_dialog_event` / `fire_quality_event` ([`src/output/event_exec.rs:544`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L544)<!-- "pub fn fire_quality_event(&mut" -->, `:131`) — refactored to be one of N sinks rather than the only one |
+| `ExecSink` | Existing `EventExecEngine::fire_dialog_event` / `fire_quality_event` ([`src/output/event_exec.rs:556`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L556)<!-- "pub fn fire_quality_event(&mut" -->, `:131`) — refactored to be one of N sinks rather than the only one |
 | `McpSink` | New, publishes to MCP via rmcp `notifications/resources/updated` and custom `sipnab/dialog_event` |
 | `WsSink` | New, broadcasts NDJSON over `axum::extract::ws::WebSocketUpgrade` |
 | `SseSink` | New, broadcasts SSE frames over `axum::response::sse::Sse` |
