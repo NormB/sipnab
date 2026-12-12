@@ -283,6 +283,12 @@ def test_success_a_branch_push_keeps_the_changelog_hint():
     assert "[Unreleased] section in CHANGELOG.md" in text and "work sits past the last tag" in text, text
 
 
+def test_success_a_branch_push_names_the_trailer_for_a_change_no_user_sees():
+    # RELEASE-GATE-VS-FORMAT-RULE-6: the other way to declare a change.
+    text = "\n".join(tp.delivery_hint([], False, HEAD_OLD))
+    assert "Changelog-Internal: <why>" in text, text
+
+
 def test_success_a_tag_push_from_another_checkout_names_both_commits_and_the_command():
     text = "\n".join(tp.delivery_hint([C1], False, HEAD_OLD))
     assert "this checkout is at 444444444" in text and "111111111" in text, text

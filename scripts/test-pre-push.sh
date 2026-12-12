@@ -242,6 +242,11 @@ ensure_repo_shape() {
 	# scripts/tests/test_deny_yanked_probe.py, so the fixture passes it.
 	[ -f "$CRATE/scripts/deny-yanked-probe.py" ] \
 		|| printf 'raise SystemExit(0)\n' >"$CRATE/scripts/deny-yanked-probe.py"
+	# The scheduled-workflow gate reads GitHub; its verdicts are tested in
+	# scripts/tests/test_scheduled_runs.py, so the fixture reports green
+	# unless a scenario below writes another answer.
+	[ -f "$CRATE/scripts/scheduled-runs.py" ] \
+		|| printf 'raise SystemExit(0)\n' >"$CRATE/scripts/scheduled-runs.py"
 	# The tag gate's first check is the signature rule itself, copied rather
 	# than stubbed so these scenarios exercise the script the hook ships with.
 	cp "$REPO_ROOT/scripts/tag-signature-check.sh" "$CRATE/scripts/"
@@ -859,6 +864,56 @@ else
 	bad "tag gate BLOCKED a tag on a green commit"
 	sed 's/^/    /' "$TMP/out.log"
 fi
+
+# -- SCHEDULED-FAILURES-UNSEEN: a red scheduled workflow on main --------------
+# scripts/scheduled-runs.py exits 1 for a red workflow and 3 when it could not
+# read GitHub. A v* tag push is refused on either; a branch push only prints.
+scheduled_answer() { # $1 = exit status, $2 = the line it prints
+	printf 'import sys\nprint(%s)\nsys.exit(%s)\n' "'$2'" "$1" >"$CRATE/scripts/scheduled-runs.py"
+}
+scheduled_answer 1 'RED   quality.yml: red since 2026-12-03'
+if PATH="$STUB_BIN:$PATH" run_hook "" "$REFLINE"; then
+	bad "a tag push was ALLOWED while a scheduled workflow on main is red"
+	sed 's/^/    /' "$TMP/out.log"
+elif ! blocked_for "Push blocked: a scheduled workflow on main is red" || ! blocked_for "quality.yml"; then
+	bad "a tag push with a red scheduled workflow: blocked, but not by that gate"
+	sed 's/^/    /' "$TMP/out.log"
+else
+	ok "a tag push is refused while a scheduled workflow on main is red, and names it"
+fi
+scheduled_answer 3 'scheduled-runs: could not read the runs: no answer'
+if PATH="$STUB_BIN:$PATH" run_hook "" "$REFLINE"; then
+	bad "a tag push was ALLOWED although the scheduled runs could not be read"
+	sed 's/^/    /' "$TMP/out.log"
+elif ! blocked_for "Push blocked: a scheduled workflow on main is red, or its runs could not be read"; then
+	bad "a tag push whose scheduled runs are unknown: blocked, but not by that gate"
+	sed 's/^/    /' "$TMP/out.log"
+else
+	ok "a tag push is refused when the scheduled runs cannot be read"
+fi
+scheduled_answer 1 'RED   quality.yml: red since 2026-12-03'
+run_hook "" "refs/heads/topic $OLD refs/heads/topic $ZERO" || true
+if blocked_for "Push blocked: a scheduled workflow"; then
+	bad "a branch push was REFUSED for a red scheduled workflow"
+	sed 's/^/    /' "$TMP/out.log"
+elif blocked_for "WARNING: a scheduled workflow on main is red" && blocked_for "    RED   quality.yml"; then
+	ok "a branch push prints a red scheduled workflow as a warning and is not refused for it"
+else
+	bad "a branch push with a red scheduled workflow printed no warning"
+	sed 's/^/    /' "$TMP/out.log"
+fi
+scheduled_answer 3 'scheduled-runs: could not read the runs: no answer'
+run_hook "" "refs/heads/topic $OLD refs/heads/topic $ZERO" || true
+if blocked_for "Push blocked: a scheduled workflow"; then
+	bad "an offline branch push was REFUSED by the scheduled-workflow check"
+	sed 's/^/    /' "$TMP/out.log"
+elif blocked_for "scheduled workflows on main: NOT CHECKED (scheduled-runs: could not read the runs: no answer)"; then
+	ok "an offline branch push says the scheduled workflows were not checked, and goes on"
+else
+	bad "an offline branch push did not say the scheduled workflows were not checked"
+	sed 's/^/    /' "$TMP/out.log"
+fi
+rm -f "$CRATE/scripts/scheduled-runs.py"
 
 # -- TAG-PUSH-GATE-RUNS-FROM-TAG-COMMIT: origin/main's proof copy judges ------
 # The tagged commit's checkout ran its own tag-push-proof.py, so a gate fix

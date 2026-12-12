@@ -683,6 +683,7 @@ def delivery_hint(tag_commits: list[str], pending: bool, head: str) -> list[str]
         "Push blocked: work sits past the last tag and the tree does not say so.",
         *REPRODUCE,
         "Usually the fix is an [Unreleased] section in CHANGELOG.md naming what changed.",
+        "A change no user can see has no entry: its commit carries a `Changelog-Internal: <why>` trailer.",
     ]
 
 

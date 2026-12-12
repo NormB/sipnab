@@ -51,6 +51,14 @@ type TestError = Box<dyn std::error::Error>;
 /// would still fail this guard instead of being silently whitelisted. The
 /// label is the first element of each `docs` tuple in `readme_long_flags_exist_in_cli`.
 const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
+    // scripts/scheduled-runs.py reads saved runs in place of GitHub.
+    (
+        "runs-file",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
     // The commit-message rule (class I) names `git interpret-trailers --parse`
     // and `--no-divider`.
     (

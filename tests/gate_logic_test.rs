@@ -834,3 +834,409 @@ fn a_changelog_without_an_unreleased_heading_has_no_section() -> Result<(), Test
     );
     Ok(())
 }
+
+// ── G. A change no user can see: one rule ───────────────────────────
+//
+// RELEASE-GATE-VS-FORMAT-RULE-6. The changelog format gives a change that no
+// user of a released artifact can see no entry; the delivery gate refused a
+// `src/` change after a tag unless `[Unreleased]` held text. The interim text,
+// a `Not released.` line, was release text the moment a release renamed the
+// heading. A change no user can see now says so in its own commit, with a
+// `Changelog-Internal:` trailer, and the changelog carries nothing for it.
+mod internal_change {
+    use super::release_logic::{
+        INTERIM_MARKER, INTERNAL_CHANGE_TRAILER, PostTagCommit, change_declared, interim_lines,
+        says_something, undeclared_changes, unreleased_accumulation, unreleased_declares_work,
+    };
+
+    const REASON: &str = "test fixture only; the binary is byte for byte the same";
+
+    fn commit(id: &str, reasons: &[&str]) -> PostTagCommit {
+        PostTagCommit {
+            id: id.to_string(),
+            reasons: reasons.iter().map(|r| (*r).to_string()).collect(),
+        }
+    }
+
+    fn paths(p: &[&str]) -> Vec<String> {
+        p.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    // ── success ──
+
+    #[test]
+    fn success_a_commit_with_a_reason_is_declared() {
+        let found = undeclared_changes(&[commit("a1", &[REASON])], &[], &[]);
+        assert!(
+            found.is_empty(),
+            "a commit with a reason is declared: {found:?}"
+        );
+    }
+
+    #[test]
+    fn success_every_commit_with_a_reason_leaves_nothing_undeclared() {
+        let commits = [
+            commit("a1", &[REASON]),
+            commit("b2", &[REASON]),
+            commit("c3", &[REASON]),
+        ];
+        let found = undeclared_changes(&commits, &paths(&["src/a.rs"]), &[]);
+        assert!(found.is_empty(), "three declared commits: {found:?}");
+    }
+
+    #[test]
+    fn success_no_commits_and_no_changes_leave_nothing_undeclared() {
+        let found = undeclared_changes(&[], &[], &[]);
+        assert!(found.is_empty(), "nothing to declare: {found:?}");
+    }
+
+    #[test]
+    fn success_an_unreleased_entry_declares_the_change() {
+        assert!(
+            change_declared(true, false, &paths(&["commit a1 ..."])),
+            "an [Unreleased] entry declares every change past the tag"
+        );
+    }
+
+    #[test]
+    fn success_a_newer_version_section_declares_the_change() {
+        assert!(
+            change_declared(false, true, &paths(&["commit a1 ..."])),
+            "a section for a version past the tag declares the change"
+        );
+    }
+
+    #[test]
+    fn success_trailers_alone_declare_the_change() {
+        assert!(
+            change_declared(false, false, &[]),
+            "with every commit declared, no changelog text is needed"
+        );
+    }
+
+    #[test]
+    fn success_one_entry_declares_work() {
+        assert!(
+            unreleased_declares_work("\n- **A lead.**\n  - Effect: x.\n"),
+            "one entry is work"
+        );
+    }
+
+    #[test]
+    fn success_an_entry_under_a_kind_heading_declares_work() {
+        assert!(
+            unreleased_declares_work("\n### Fixed\n\n- **A lead.**\n  - Was: x.\n"),
+            "an entry under ### Fixed is work"
+        );
+    }
+
+    #[test]
+    fn success_one_reason_that_says_something_is_enough() {
+        let found = undeclared_changes(&[commit("a1", &["", REASON])], &[], &[]);
+        assert!(
+            found.is_empty(),
+            "one of two trailers says something: {found:?}"
+        );
+    }
+
+    #[test]
+    fn success_twelve_letters_say_something() {
+        assert!(
+            says_something("abcdefghijkl"),
+            "twelve letters are a reason"
+        );
+    }
+
+    #[test]
+    fn success_an_uncommitted_file_the_tag_already_holds_is_not_listed() {
+        // A merge of the release in progress: the released files differ from
+        // HEAD but not from the tag.
+        let found = undeclared_changes(
+            &[commit("a1", &[REASON])],
+            &paths(&["src/topic.rs"]),
+            &paths(&["src/released.rs"]),
+        );
+        assert!(found.is_empty(), "the tag holds src/released.rs: {found:?}");
+    }
+
+    #[test]
+    fn success_a_committed_change_is_judged_by_its_commit_not_listed_as_a_file() {
+        let found = undeclared_changes(&[commit("a1", &[REASON])], &paths(&["src/a.rs"]), &[]);
+        assert!(
+            found.is_empty(),
+            "src/a.rs is committed and declared: {found:?}"
+        );
+    }
+
+    #[test]
+    fn success_a_body_of_entries_has_no_interim_line() {
+        let lines = interim_lines("\n### Added\n\n- **A lead.**\n  - Effect: x.\n");
+        assert!(lines.is_empty(), "no interim line: {lines:?}");
+    }
+
+    #[test]
+    fn success_a_held_reason_still_passes_the_accumulation_bound() {
+        assert_eq!(
+            unreleased_accumulation(40, false, Some("waiting on the upstream fix")),
+            Ok(()),
+            "the Held rule reads the same `says_something`"
+        );
+    }
+
+    // ── failure ──
+
+    #[test]
+    fn failure_a_commit_without_a_trailer_is_listed() {
+        let found = undeclared_changes(&[commit("a1b2c3", &[])], &[], &[]);
+        assert_eq!(found.len(), 1, "one undeclared commit: {found:?}");
+        assert!(
+            found[0].contains("a1b2c3"),
+            "the commit is named: {found:?}"
+        );
+    }
+
+    #[test]
+    fn failure_a_blank_reason_is_listed() {
+        let found = undeclared_changes(&[commit("a1", &["   "])], &[], &[]);
+        assert_eq!(
+            found.len(),
+            1,
+            "a blank trailer declares nothing: {found:?}"
+        );
+    }
+
+    #[test]
+    fn failure_a_placeholder_reason_is_listed() {
+        let found = undeclared_changes(&[commit("a1", &["n/a"])], &[], &[]);
+        assert_eq!(found.len(), 1, "`n/a` says nothing: {found:?}");
+    }
+
+    #[test]
+    fn failure_eleven_letters_say_nothing() {
+        assert!(
+            !says_something("abcdefghijk"),
+            "eleven letters are under the floor"
+        );
+    }
+
+    #[test]
+    fn failure_an_uncommitted_change_past_the_tag_is_listed() {
+        let found = undeclared_changes(&[], &paths(&["src/a.rs"]), &paths(&["src/a.rs"]));
+        assert_eq!(
+            found.len(),
+            1,
+            "an uncommitted change has no commit to declare it: {found:?}"
+        );
+        assert!(
+            found[0].contains("src/a.rs"),
+            "the file is named: {found:?}"
+        );
+    }
+
+    #[test]
+    fn failure_every_undeclared_commit_is_listed_in_order() {
+        let commits = [
+            commit("first", &[]),
+            commit("ok", &[REASON]),
+            commit("second", &[]),
+        ];
+        let found = undeclared_changes(&commits, &[], &[]);
+        assert_eq!(found.len(), 2, "two undeclared commits: {found:?}");
+        assert!(
+            found[0].contains("first") && found[1].contains("second"),
+            "in order: {found:?}"
+        );
+    }
+
+    #[test]
+    fn failure_the_message_names_the_trailer() {
+        let found = undeclared_changes(&[commit("a1", &[])], &[], &[]);
+        assert!(
+            !found.is_empty() && found.iter().all(|m| m.contains(INTERNAL_CHANGE_TRAILER)),
+            "the remedy is named: {found:?}"
+        );
+    }
+
+    #[test]
+    fn failure_an_interim_line_is_found() {
+        let lines = interim_lines("\nNot released. A test fix that no user can see.\n");
+        assert_eq!(lines.len(), 1, "the interim line is found: {lines:?}");
+    }
+
+    #[test]
+    fn failure_an_indented_interim_line_is_found() {
+        let lines = interim_lines("\n   Not released. internal\n");
+        assert_eq!(lines.len(), 1, "indentation does not hide it: {lines:?}");
+    }
+
+    #[test]
+    fn failure_nothing_declares_an_undeclared_commit() {
+        assert!(
+            !change_declared(false, false, &paths(&["commit a1 has no trailer"])),
+            "no entry, no newer section and an undeclared commit"
+        );
+    }
+
+    #[test]
+    fn failure_kind_headings_alone_declare_no_work() {
+        assert!(
+            !unreleased_declares_work("\n### Added\n\n### Fixed\n"),
+            "headings are not entries"
+        );
+    }
+
+    #[test]
+    fn failure_an_interim_line_declares_no_work() {
+        assert!(
+            !unreleased_declares_work("\nNot released. A test fix that no user can see.\n"),
+            "the interim line is not an entry"
+        );
+    }
+
+    #[test]
+    fn failure_a_held_line_alone_declares_no_work() {
+        assert!(
+            !unreleased_declares_work("\n**Held:** waiting on the upstream fix\n"),
+            "a Held line says why work waits, it is not work"
+        );
+    }
+
+    #[test]
+    fn failure_an_entry_inside_a_code_fence_declares_no_work() {
+        assert!(
+            !unreleased_declares_work("\n```markdown\n- **A lead.**\n```\n"),
+            "a fenced example is not an entry"
+        );
+    }
+
+    // ── edge ──
+
+    #[test]
+    fn edge_punctuation_says_nothing() {
+        assert!(
+            !says_something("..............--------"),
+            "punctuation is not a reason"
+        );
+    }
+
+    #[test]
+    fn edge_letters_of_any_script_count() {
+        assert!(
+            says_something("ÄÖÜäöüßéèêëç"),
+            "twelve non-ASCII letters are a reason"
+        );
+    }
+
+    #[test]
+    fn edge_a_sub_bullet_alone_is_not_an_entry() {
+        assert!(
+            !unreleased_declares_work("\n  - Effect: x.\n"),
+            "a sub-bullet without its entry is not work"
+        );
+    }
+
+    #[test]
+    fn edge_a_dash_without_a_space_is_not_an_entry() {
+        assert!(
+            !unreleased_declares_work("\n---\n"),
+            "a rule is not an entry"
+        );
+    }
+
+    #[test]
+    fn edge_an_entry_that_starts_with_the_marker_is_not_an_interim_line() {
+        let lines = interim_lines("\n- Not released. as an entry\n");
+        assert!(
+            lines.is_empty(),
+            "an entry is judged as an entry: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn edge_an_interim_line_inside_a_code_fence_is_not_found() {
+        let lines = interim_lines("\n```text\nNot released. example\n```\n");
+        assert!(lines.is_empty(), "a fenced example is not text: {lines:?}");
+    }
+
+    #[test]
+    fn edge_an_empty_body_declares_no_work_and_has_no_interim_line() {
+        assert!(!unreleased_declares_work(""), "nothing is no work");
+        assert!(interim_lines("").is_empty(), "nothing holds no line");
+    }
+
+    #[test]
+    fn edge_only_merges_past_the_tag_leave_nothing_undeclared() {
+        // The gate lists non-merge commits; a range of merges lists none, and
+        // a merge's own text is the commits it brings.
+        let found = undeclared_changes(&[], &paths(&["src/a.rs"]), &[]);
+        assert!(
+            found.is_empty(),
+            "no commit and no uncommitted file: {found:?}"
+        );
+    }
+
+    #[test]
+    fn edge_a_file_listed_twice_is_named_once() {
+        let found = undeclared_changes(
+            &[],
+            &paths(&["src/a.rs", "src/a.rs"]),
+            &paths(&["src/a.rs", "src/a.rs"]),
+        );
+        assert_eq!(found.len(), 1, "one file, one line: {found:?}");
+    }
+
+    #[test]
+    fn edge_the_trailer_and_marker_names_are_the_documented_ones() {
+        assert_eq!(
+            INTERNAL_CHANGE_TRAILER, "Changelog-Internal",
+            "the docs name this trailer"
+        );
+        assert_eq!(
+            INTERIM_MARKER, "Not released.",
+            "the marker the format gate refuses"
+        );
+    }
+
+    #[test]
+    fn edge_crlf_line_ends_still_read_as_entries() {
+        assert!(
+            unreleased_declares_work("\r\n- **A lead.**\r\n  - Effect: x.\r\n"),
+            "a CRLF file still has its entry"
+        );
+    }
+
+    #[test]
+    fn edge_a_reason_with_surrounding_space_is_judged_by_its_words() {
+        let found = undeclared_changes(
+            &[commit("a1", &["   only the tests changed here   "])],
+            &[],
+            &[],
+        );
+        assert!(
+            found.is_empty(),
+            "space around a reason does not hide it: {found:?}"
+        );
+    }
+
+    #[test]
+    fn edge_a_declared_commit_does_not_cover_an_uncommitted_file() {
+        let found = undeclared_changes(
+            &[commit("a1", &[REASON])],
+            &paths(&["src/a.rs"]),
+            &paths(&["src/a.rs"]),
+        );
+        assert_eq!(
+            found.len(),
+            1,
+            "the edit after the commit is undeclared: {found:?}"
+        );
+    }
+
+    #[test]
+    fn edge_a_held_reason_of_eleven_letters_is_still_refused() {
+        assert!(
+            unreleased_accumulation(40, false, Some("abcdefghijk")).is_err(),
+            "the shared floor is twelve"
+        );
+    }
+}

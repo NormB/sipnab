@@ -1,0 +1,484 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-FileCopyrightText: The sipnab contributors
+
+"""A red scheduled workflow on main is seen before a release ships over it.
+
+Scheduled workflows gate no pull request, and a scheduled run that failed was
+seen by nobody: in October 2026 one was red every week for three weeks
+(SCHEDULED-FAILURES-UNSEEN). scripts/scheduled-runs.py reads which workflows
+run on a schedule from .github/workflows, asks GitHub for the newest finished
+scheduled or manual run of each on main, and names each red one with its run
+and the date it went red. The pre-push hook refuses a v* tag push on that
+answer and prints it as a warning on any other push.
+
+GitHub is never asked here: every run list comes from a fake `runner` or a
+file, which is the injected source the script takes (`--runs-file`).
+"""
+
+import json
+import pathlib
+import subprocess
+
+import pytest
+from conftest import load
+
+sr = load("scheduled-runs")
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+WORKFLOWS = ROOT / ".github" / "workflows"
+REPO = "example/sipnab"
+
+SCHEDULED = """name: Nightly
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+jobs:
+  a:
+    runs-on: ubuntu-24.04
+"""
+
+NOT_SCHEDULED = """name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  a:
+    runs-on: ubuntu-24.04
+"""
+
+
+def run(path, conclusion, created, *, event="schedule", branch="main", status="completed", rid=None, name="Nightly"):
+    """One entry of GitHub's `actions/runs` list."""
+    return {
+        "id": rid if rid is not None else int(created.replace("-", "").replace("T", "").replace(":", "").rstrip("Z")),
+        "name": name,
+        "path": path,
+        "event": event,
+        "head_branch": branch,
+        "status": status,
+        "conclusion": conclusion,
+        "created_at": created,
+        "html_url": f"https://github.com/{REPO}/actions/runs/{rid or created}",
+    }
+
+
+N = ".github/workflows/nightly.yml"
+W = ".github/workflows/weekly.yml"
+
+
+def tree(tmp_path, files):
+    """A workflows directory holding FILES ({name: text})."""
+    d = tmp_path / "workflows"
+    d.mkdir()
+    for name, text in files.items():
+        (d / name).write_text(text, encoding="utf-8")
+    return d
+
+
+def answer(stdout="", returncode=0, stderr=""):
+    return subprocess.CompletedProcess([], returncode, stdout, stderr)
+
+
+class Runner:
+    """A stand-in for subprocess.run: it answers each gh call in turn and
+    records the arguments."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append(argv)
+        a = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(a, BaseException):
+            raise a
+        return a
+
+
+def page(*runs):
+    return json.dumps({"total_count": len(runs), "workflow_runs": list(runs)})
+
+
+def main_with(tmp_path, runs, capsys, extra=()):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED, "ci.yml": NOT_SCHEDULED})
+    f = tmp_path / "runs.json"
+    f.write_text(json.dumps(runs), encoding="utf-8")
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--runs-file", str(f), *extra])
+    return rc, capsys.readouterr()
+
+
+# ── success ─────────────────────────────────────────────────────────────
+
+
+def test_success_a_schedule_key_under_on_is_scheduled():
+    assert sr.scheduled(SCHEDULED), "a block `on:` with `schedule:` is scheduled"
+
+
+def test_success_the_list_is_every_scheduled_file_sorted(tmp_path):
+    d = tree(tmp_path, {"weekly.yml": SCHEDULED, "ci.yml": NOT_SCHEDULED, "nightly.yml": SCHEDULED})
+    assert sr.scheduled_workflows(d) == [N, W], "two scheduled files, by name"
+
+
+def test_success_a_green_newest_run_is_green():
+    (v,) = sr.verdicts([N], [run(N, "success", "2026-12-10T05:17:00Z")])
+    assert v.state == "green", f"the newest run passed: {v}"
+
+
+def test_success_all_green_exits_0_and_names_each(tmp_path, capsys):
+    rc, out = main_with(tmp_path, [run(N, "success", "2026-12-10T05:17:00Z")], capsys)
+    assert rc == 0, f"every scheduled workflow is green: {out}"
+    assert "nightly.yml" in out.out, f"the workflow is named: {out.out}"
+
+
+def test_success_a_manual_run_after_a_red_scheduled_run_clears_it():
+    runs = [
+        run(N, "failure", "2026-12-09T05:17:00Z"),
+        run(N, "success", "2026-12-10T09:00:00Z", event="workflow_dispatch"),
+    ]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "green", f"a manual run on main after the fix speaks for it: {v}"
+
+
+def test_success_fetch_asks_for_scheduled_and_manual_runs_on_the_branch():
+    r = Runner(answer(page(run(N, "success", "2026-12-10T05:17:00Z"))), answer(page()))
+    runs = sr.fetch(REPO, "main", runner=r, delays=())
+    assert len(r.calls) == 2, f"one read per event: {r.calls}"
+    joined = [" ".join(c) for c in r.calls]
+    assert any("event=schedule" in c for c in joined), f"scheduled runs asked: {joined}"
+    assert any("event=workflow_dispatch" in c for c in joined), f"manual runs asked: {joined}"
+    assert all("branch=main" in c and "per_page=100" in c for c in joined), f"main, 100 a page: {joined}"
+    assert all(c[:2] == ["gh", "api"] for c in r.calls), f"gh api reads: {r.calls}"
+    assert len(runs) == 1, f"the runs of both answers: {runs}"
+
+
+def test_success_main_reads_the_runs_from_gh_when_no_file_is_given(tmp_path, capsys):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED})
+    r = Runner(answer(page(run(N, "success", "2026-12-10T05:17:00Z"))), answer(page()))
+    rc = sr.main(["--repo", REPO, "--workflows", str(d)], runner=r)
+    assert rc == 0, f"green from gh: {capsys.readouterr()}"
+    assert any(REPO in " ".join(c) for c in r.calls), f"the repository is asked: {r.calls}"
+
+
+def test_success_a_quoted_on_key_is_read():
+    text = SCHEDULED.replace("on:", '"on":', 1)
+    assert sr.scheduled(text), "`\"on\":` is the same key"
+
+
+def test_success_a_flow_mapping_on_is_read():
+    assert sr.scheduled("name: x\non: {schedule: [{cron: '1 1 * * *'}], push: {}}\njobs: {}\n"), "flow form"
+
+
+def test_success_the_repository_list_matches_its_workflow_files():
+    derived = sr.scheduled_workflows(WORKFLOWS)
+    # An independent reading: a `schedule:` key two spaces in, the indent
+    # every workflow here gives the keys of `on:`.
+    by_line = sorted(
+        f".github/workflows/{p.name}"
+        for p in WORKFLOWS.glob("*.yml")
+        if any(line.rstrip() == "  schedule:" for line in p.read_text(encoding="utf-8").splitlines())
+    )
+    assert derived == by_line, f"derived {derived} against {by_line}"
+    assert ".github/workflows/quality.yml" in derived, "quality.yml runs weekly"
+    assert ".github/workflows/ci.yml" not in derived, "ci.yml has no schedule"
+
+
+def test_success_a_runs_file_may_hold_the_api_object(tmp_path, capsys):
+    rc, out = main_with(tmp_path, {"workflow_runs": [run(N, "success", "2026-12-10T05:17:00Z")]}, capsys)
+    assert rc == 0, f"the API's own answer is read: {out}"
+
+
+def test_success_runs_on_other_branches_are_not_read():
+    runs = [run(N, "success", "2026-12-09T05:17:00Z"), run(N, "failure", "2026-12-10T05:17:00Z", branch="topic")]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "green", f"a branch run does not speak for main: {v}"
+
+
+def test_failure_a_manual_run_on_another_branch_does_not_clear_main():
+    # A fix proven by a manual run on its own branch has not reached main.
+    runs = [
+        run(N, "failure", "2026-12-09T05:17:00Z"),
+        run(N, "success", "2026-12-10T09:00:00Z", event="workflow_dispatch", branch="fix/branch-coverage-nightly"),
+    ]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "red", f"only a run on main speaks for main: {v}"
+
+
+def test_failure_a_scheduled_failure_after_a_manual_success_is_red_again():
+    runs = [
+        run(N, "success", "2026-12-10T09:00:00Z", event="workflow_dispatch"),
+        run(N, "failure", "2026-12-11T05:17:00Z"),
+    ]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "red", f"the newest run on main decides, whatever started it: {v}"
+
+
+def test_success_push_runs_are_not_read():
+    runs = [run(N, "success", "2026-12-09T05:17:00Z"), run(N, "failure", "2026-12-10T05:17:00Z", event="push")]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "green", f"a push run is CI's, not the schedule's: {v}"
+
+
+def test_success_the_report_of_green_runs_says_so():
+    rc, lines = sr.report(sr.verdicts([N], [run(N, "success", "2026-12-10T05:17:00Z")]))
+    assert rc == 0, f"green: {lines}"
+    assert any("green" in line for line in lines), f"the state is printed: {lines}"
+
+
+# ── failure ─────────────────────────────────────────────────────────────
+
+
+def test_failure_a_failed_newest_run_is_red():
+    (v,) = sr.verdicts([N], [run(N, "failure", "2026-12-10T05:17:00Z")])
+    assert v.state == "red", f"the newest run failed: {v}"
+
+
+def test_failure_a_red_workflow_exits_1_and_names_its_run(tmp_path, capsys):
+    rc, out = main_with(tmp_path, [run(N, "failure", "2026-12-10T05:17:00Z", rid=987654321)], capsys)
+    assert rc == 1, f"red: {out}"
+    assert "nightly.yml" in out.out and "987654321" in out.out, f"workflow and run named: {out.out}"
+
+
+def test_failure_the_date_it_went_red_follows_the_last_green_run():
+    runs = [
+        run(N, "success", "2026-11-20T05:17:00Z"),
+        run(N, "failure", "2026-11-27T05:17:00Z"),
+        run(N, "failure", "2026-12-04T05:17:00Z"),
+    ]
+    (v,) = sr.verdicts([N], runs)
+    assert (v.since, v.since_exact) == ("2026-11-27", True), f"red since the first failure after green: {v}"
+
+
+def test_failure_a_timed_out_run_is_red():
+    (v,) = sr.verdicts([N], [run(N, "timed_out", "2026-12-10T05:17:00Z")])
+    assert v.state == "red", f"a time-out is a failure: {v}"
+
+
+def test_failure_a_startup_failure_is_red():
+    (v,) = sr.verdicts([N], [run(N, "startup_failure", "2026-12-10T05:17:00Z")])
+    assert v.state == "red", f"a workflow that could not start is red: {v}"
+
+
+def test_failure_no_gh_cannot_check(tmp_path, capsys):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED})
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--no-retry"], runner=Runner(FileNotFoundError("gh")))
+    out = capsys.readouterr()
+    assert rc == 3, f"no gh: cannot check: {out}"
+    assert "could not" in out.err, f"says it could not check: {out.err}"
+
+
+def test_failure_a_gh_refusal_cannot_check_and_shows_why(tmp_path, capsys):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED})
+    r = Runner(answer("", 1, "gh: API rate limit exceeded (HTTP 403)"))
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--no-retry"], runner=r)
+    out = capsys.readouterr()
+    assert rc == 3, f"an error answer: cannot check: {out}"
+    assert "rate limit" in out.err, f"gh's reason is shown: {out.err}"
+
+
+def test_failure_a_gh_that_hangs_cannot_check(tmp_path, capsys):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED})
+    r = Runner(subprocess.TimeoutExpired(["gh"], 20))
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--no-retry"], runner=r)
+    assert rc == 3, f"a hang ends as cannot check: {capsys.readouterr()}"
+
+
+def test_failure_gh_output_that_is_not_json_cannot_check(tmp_path, capsys):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED})
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--no-retry"], runner=Runner(answer("<html>")))
+    assert rc == 3, f"not JSON: {capsys.readouterr()}"
+
+
+def test_failure_an_unreadable_runs_file_cannot_check(tmp_path, capsys):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED})
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--runs-file", str(tmp_path / "absent.json")])
+    assert rc == 3, f"no file: {capsys.readouterr()}"
+
+
+def test_failure_a_missing_workflows_directory_cannot_check(tmp_path, capsys):
+    f = tmp_path / "runs.json"
+    f.write_text("[]", encoding="utf-8")
+    rc = sr.main(["--repo", REPO, "--workflows", str(tmp_path / "none"), "--runs-file", str(f)])
+    assert rc == 3, f"no workflows directory: {capsys.readouterr()}"
+
+
+def test_failure_two_red_workflows_are_both_named(tmp_path, capsys):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED, "weekly.yml": SCHEDULED})
+    f = tmp_path / "runs.json"
+    f.write_text(json.dumps([run(N, "failure", "2026-12-10T05:17:00Z"), run(W, "failure", "2026-12-09T05:17:00Z")]))
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--runs-file", str(f)])
+    out = capsys.readouterr().out
+    assert rc == 1, out
+    assert "nightly.yml" in out and "weekly.yml" in out, f"both red workflows named: {out}"
+
+
+def test_failure_unknown_arguments_exit_2(capsys):
+    assert sr.main(["--frobnicate"]) == 2, "usage"
+    assert "usage" in capsys.readouterr().err, "the usage is printed"
+
+
+def test_failure_an_api_object_without_runs_cannot_check(tmp_path, capsys):
+    rc, out = main_with(tmp_path, {"message": "Not Found"}, capsys)
+    assert rc == 3, f"an answer with no run list: {out}"
+
+
+def test_failure_the_red_report_says_red_and_the_date():
+    runs = [run(N, "success", "2026-11-20T05:17:00Z"), run(N, "failure", "2026-11-27T05:17:00Z")]
+    rc, lines = sr.report(sr.verdicts([N], runs))
+    assert rc == 1, f"red: {lines}"
+    assert any("red since 2026-11-27" in line for line in lines), f"the date is printed: {lines}"
+
+
+# ── edge ────────────────────────────────────────────────────────────────
+
+
+def test_edge_a_schedule_input_of_another_trigger_is_not_a_schedule():
+    text = "on:\n  workflow_dispatch:\n    inputs:\n      schedule:\n        type: string\njobs: {}\n"
+    assert not sr.scheduled(text), "an input named schedule is not a trigger"
+
+
+def test_edge_a_commented_out_schedule_is_not_a_schedule():
+    text = "on:\n  # schedule:\n  #   - cron: '1 1 * * *'\n  push:\njobs: {}\n"
+    assert not sr.scheduled(text), "a comment is not a trigger"
+
+
+def test_edge_an_on_line_with_a_comment_keeps_its_block():
+    text = "on: # triggers\n  schedule:\n    - cron: '1 1 * * *'\njobs: {}\n"
+    assert sr.scheduled(text), "a comment after `on:` leaves the block"
+
+
+def test_edge_a_file_with_no_on_key_is_not_scheduled():
+    assert not sr.scheduled("name: x\njobs:\n  schedule:\n    runs-on: x\n"), "a job named schedule is not a trigger"
+
+
+def test_edge_a_run_still_going_is_passed_over():
+    runs = [run(N, "failure", "2026-12-09T05:17:00Z"), run(N, None, "2026-12-10T05:17:00Z", status="in_progress")]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "red", f"the newest finished run decides: {v}"
+
+
+def test_edge_a_canceled_run_is_passed_over():
+    runs = [run(N, "success", "2026-12-09T05:17:00Z"), run(N, "cancelled", "2026-12-10T05:17:00Z")]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "green", f"a canceled run says nothing about the code: {v}"
+
+
+def test_edge_no_finished_run_is_none_and_passes(tmp_path, capsys):
+    rc, out = main_with(tmp_path, [], capsys)
+    assert rc == 0, f"a workflow that has not run yet is not red: {out}"
+    assert "no finished" in out.out, f"and the report says so: {out.out}"
+
+
+def test_edge_a_streak_to_the_end_of_the_window_says_at_or_before():
+    runs = [run(N, "failure", "2026-11-27T05:17:00Z"), run(N, "failure", "2026-12-04T05:17:00Z")]
+    (v,) = sr.verdicts([N], runs)
+    assert (v.since, v.since_exact) == ("2026-11-27", False), f"no green run seen before it: {v}"
+    rc, lines = sr.report([v])
+    assert any("at or before" in line for line in lines), f"the report says so: {lines}"
+
+
+def test_edge_a_path_with_a_ref_suffix_matches():
+    (v,) = sr.verdicts([N], [run(N + "@refs/heads/main", "failure", "2026-12-10T05:17:00Z")])
+    assert v.state == "red", f"`path@ref` is the same workflow: {v}"
+
+
+def test_edge_a_yaml_extension_is_read(tmp_path):
+    d = tree(tmp_path, {"other.yaml": SCHEDULED})
+    assert sr.scheduled_workflows(d) == [".github/workflows/other.yaml"], ".yaml counts too"
+
+
+def test_edge_runs_of_the_same_second_order_by_id():
+    runs = [
+        run(N, "success", "2026-12-10T05:17:00Z", rid=1),
+        run(N, "failure", "2026-12-10T05:17:00Z", rid=2),
+    ]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "red", f"the later id is the newer run: {v}"
+
+
+def test_edge_a_list_form_on_naming_schedule_is_read():
+    assert sr.scheduled("on:\n  - push\n  - schedule\njobs: {}\n"), "list form"
+
+
+def test_edge_no_scheduled_workflow_passes_and_says_so(tmp_path, capsys):
+    d = tree(tmp_path, {"ci.yml": NOT_SCHEDULED})
+    f = tmp_path / "runs.json"
+    f.write_text("[]", encoding="utf-8")
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--runs-file", str(f)])
+    out = capsys.readouterr().out
+    assert rc == 0, out
+    assert "no workflow" in out, f"the empty list is stated: {out}"
+
+
+def test_edge_an_action_required_run_is_passed_over():
+    runs = [run(N, "success", "2026-12-09T05:17:00Z"), run(N, "action_required", "2026-12-10T05:17:00Z")]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "green", f"a run waiting for approval has not run: {v}"
+
+
+def test_edge_a_top_level_key_after_on_ends_its_block():
+    text = "on:\n  push:\njobs:\n  schedule:\n    runs-on: x\n"
+    assert not sr.scheduled(text), "`jobs:` ends the triggers"
+
+
+def test_success_each_workflow_has_one_report_line():
+    runs = [run(N, "success", "2026-12-10T05:17:00Z"), run(W, "success", "2026-12-10T05:17:00Z")]
+    rc, lines = sr.report(sr.verdicts([N, W], runs))
+    assert rc == 0 and len(lines) == 2, f"one line each: {lines}"
+
+
+def test_success_the_default_repository_is_this_one():
+    assert sr.DEFAULT_REPO == "NormB/sipnab", "the hook runs it with no --repo"
+
+
+def test_failure_a_red_run_behind_a_canceled_one_stays_red():
+    runs = [run(N, "failure", "2026-12-09T05:17:00Z"), run(N, "cancelled", "2026-12-10T05:17:00Z")]
+    (v,) = sr.verdicts([N], runs)
+    assert v.state == "red", f"a cancel does not clear a failure: {v}"
+
+
+def test_failure_each_gh_call_is_bounded_in_time():
+    seen = []
+
+    def runner(argv, **kwargs):
+        seen.append(kwargs.get("timeout"))
+        return answer(page())
+
+    sr.fetch(REPO, "main", runner=runner, delays=())
+    assert seen and all(t is not None and 0 < t <= 60 for t in seen), f"every call has a time limit: {seen}"
+
+
+def test_edge_an_empty_page_is_no_runs():
+    r = Runner(answer(page()), answer(page()))
+    assert sr.fetch(REPO, "main", runner=r, delays=()) == [], "no runs at all"
+
+
+def test_edge_a_comment_at_the_margin_inside_on_does_not_end_it():
+    text = "on:\n# the triggers\n  schedule:\n    - cron: '1 1 * * *'\njobs: {}\n"
+    assert sr.scheduled(text), "a comment line is not a top-level key"
+
+
+def test_edge_a_key_that_only_starts_with_schedule_is_not_one():
+    assert not sr.scheduled("on:\n  scheduled_report:\n  push:\njobs: {}\n"), "the key is `schedule` exactly"
+
+
+def test_failure_no_retry_on_the_command_line_makes_one_read(tmp_path, capsys):
+    d = tree(tmp_path, {"nightly.yml": SCHEDULED})
+    r = Runner(answer("", 1, "HTTP 502"), answer(page()))
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--no-retry"], runner=r)
+    assert rc == 3 and len(r.calls) == 1, f"an offline push must not wait on retries: {r.calls} {capsys.readouterr()}"
+
+
+def test_edge_retries_are_off_with_no_retry():
+    r = Runner(answer("", 1, "gh: connection refused"))
+    with pytest.raises(sr.CannotCheck):
+        sr.fetch(REPO, "main", runner=r, delays=())
+    assert len(r.calls) == 1, f"no retry: {r.calls}"
+
+
+def test_edge_a_transient_error_is_retried_through_gh_retry():
+    r = Runner(answer("", 1, "HTTP 502"), answer(page()), answer(page()))
+    slept = []
+    sr.fetch(REPO, "main", runner=r, delays=(1,), sleep=slept.append)
+    assert slept == [1] and len(r.calls) == 3, f"one retry after a 502: {r.calls} {slept}"

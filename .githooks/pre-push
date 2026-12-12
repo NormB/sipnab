@@ -339,6 +339,7 @@ else
 		printf 'Reproduce with:\n'
 		printf '    cargo test --features full --test release_delivery_test\n'
 		printf 'Usually the fix is an [Unreleased] section in CHANGELOG.md naming what changed.\n'
+		printf 'A change no user can see has no entry: its commit carries a `Changelog-Internal: <why>` trailer.\n'
 	fi
 	printf '\n'
 	printf 'Emergency bypass (discouraged): SKIP_FMT_HOOK=1 git push\n'
@@ -614,6 +615,52 @@ for commit in $tag_commits; do
 	printf '  hour of outage while somebody read it as a deploy that had not\n'
 	printf '  landed. The checker names which of the two it is.%b\n' "$NC"
 done
+
+# -- Scheduled workflows on main: hard for a v* tag, a warning otherwise ------
+# SCHEDULED-FAILURES-UNSEEN. A scheduled workflow gates no pull request, and in
+# October 2026 one was red every week for three weeks before anyone looked.
+# scripts/scheduled-runs.py derives the scheduled workflows from
+# .github/workflows and reads the newest finished scheduled or manual run of
+# each on main. A v* tag is refused while one is red, or while GitHub cannot
+# be read: nothing ships over a red scheduled check. Any other push only
+# prints the report: refusing it would block the push that fixes the red run,
+# and a push must work without the network. --no-retry keeps an offline push
+# from waiting on gh-retry.py's 65 s of retries.
+# The checkout's own copy, as for scripts/deny-yanked-probe.py: git runs the
+# hook at the top of the tree being pushed.
+SCHEDULED_RUNS="scripts/scheduled-runs.py"
+if [ -f "$SCHEDULED_RUNS" ]; then
+	if [ -n "$tag_commits" ]; then
+		printf '  python3 scripts/scheduled-runs.py ... '
+		SCHEDULED_RC=0
+		SCHEDULED_OUT=$(python3 "$SCHEDULED_RUNS" 2>&1) || SCHEDULED_RC=$?
+		if [ "$SCHEDULED_RC" = 0 ]; then
+			printf '%bOK%b\n' "$GREEN" "$NC"
+		else
+			printf '%bFAIL%b\n' "$RED" "$NC"
+			printf '%s\n' "$SCHEDULED_OUT"
+			printf '%bPush blocked: a scheduled workflow on main is red, or its runs could not be read.%b\n' "$RED" "$NC"
+			printf 'Fix it, then run the workflow on main by hand (gh workflow run <file> --ref main)\n'
+			printf 'and push the tag again once that run is green. Reproduce with:\n'
+			printf '    python3 scripts/scheduled-runs.py\n'
+			exit 1
+		fi
+	else
+		SCHEDULED_RC=0
+		SCHEDULED_OUT=$(python3 "$SCHEDULED_RUNS" --no-retry 2>&1) || SCHEDULED_RC=$?
+		case "$SCHEDULED_RC" in
+		0) printf '  scheduled workflows on main: green\n' ;;
+		1)
+			printf '%b  WARNING: a scheduled workflow on main is red (a v* tag push is refused until it is green):%b\n' "$YELLOW" "$NC"
+			printf '%s\n' "$SCHEDULED_OUT" | sed 's/^/    /'
+			;;
+		*)
+			printf '  scheduled workflows on main: NOT CHECKED (%s)\n' "$(printf '%s\n' "$SCHEDULED_OUT" | tail -n 1)"
+			printf '    Check with gh logged in and online: python3 scripts/scheduled-runs.py (a v* tag push requires it)\n'
+			;;
+		esac
+	fi
+fi
 
 # -- Conditional gate: the real capture corpus --------------------------------
 # The standing rule in this project is 100% validation against the real capture

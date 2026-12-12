@@ -27,6 +27,9 @@
 
 use std::path::Path;
 
+#[path = "support/release_logic.rs"]
+mod release_logic;
+
 /// The oldest release section that is held to the outline format. Every
 /// section is converted: 0.1.0 is the release of the oldest heading,
 /// `0.1.0-alpha`, so the whole file is judged.
@@ -297,7 +300,18 @@ fn violations(changelog: &str, marker: (u32, u32, u32)) -> Vec<String> {
                     shown(line.trim())
                 ));
             }
-        } else if line.starts_with("Not released.") || line.starts_with("**Held:** ") {
+        } else if section == "Unreleased" && line.starts_with(release_logic::INTERIM_MARKER) {
+            // RELEASE-GATE-VS-FORMAT-RULE-6: the rule is in release_logic.
+            close(&section, entry.take(), &mut out);
+            out.push(format!(
+                "[{section}] (no entry): a release would publish it as release text: {}. \
+                 A change no user can see has no entry; its commit carries a \
+                 `{}: <why>` trailer",
+                shown(line),
+                release_logic::INTERNAL_CHANGE_TRAILER
+            ));
+        } else if line.starts_with(release_logic::INTERIM_MARKER) || line.starts_with("**Held:** ")
+        {
             close(&section, entry.take(), &mut out);
         } else {
             close(&section, entry.take(), &mut out);
@@ -791,6 +805,44 @@ fn edge_a_not_released_note_passes() {
         violations(log, (0, 5, 250)),
         Vec::<String>::new(),
         "release_completeness_test requires this note"
+    );
+}
+
+// RELEASE-GATE-VS-FORMAT-RULE-6: a change no user can see declares itself
+// with a `Changelog-Internal:` trailer on its commit. A `Not released.` line
+// in [Unreleased] became release text when a release renamed the heading.
+
+#[test]
+fn failure_an_interim_line_in_unreleased_is_refused() {
+    refused(
+        "Not released. A test fix that no user of the released artifacts can see.\n",
+        "Changelog-Internal",
+    );
+}
+
+#[test]
+fn failure_an_interim_line_beside_entries_is_refused() {
+    refused(
+        &format!("Not released. Internal only.\n\n{GOOD}"),
+        "a release would publish it",
+    );
+}
+
+#[test]
+fn success_a_held_line_in_unreleased_still_passes() {
+    accepted(&format!(
+        "**Held:** waiting on the upstream fix to land.\n\n{GOOD}"
+    ));
+}
+
+#[test]
+fn edge_an_untagged_note_in_a_released_section_still_passes() {
+    let log = "## [Unreleased]\n\n- **A lead.**\n  - Effect: yes.\n\n\
+               ## [0.5.250] - 2026-11-13\n\nNot released. These changes first shipped in 0.5.251.\n";
+    assert_eq!(
+        violations(log, (0, 5, 250)),
+        Vec::<String>::new(),
+        "only [Unreleased] refuses the marker"
     );
 }
 
