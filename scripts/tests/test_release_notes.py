@@ -837,3 +837,50 @@ def test_the_release_page_documents_what_the_release_text_holds():
     part = page.split("### The text of a release\n", 1)[1].split("\n## ", 1)[0].split("\n### ", 1)[0]
     for needed in ("scripts/release-notes.py", "ops/release/platform-table.sh", "100,000"):
         assert needed in part, f"`{needed}` is not in the section"
+
+
+# RELEASE-GATE-VS-FORMAT-RULE-6. A `Not released.` line once stood in
+# [Unreleased] for a change no user can see, and a release that renamed the
+# heading would print it as its release text. A tagged release is released,
+# so its text never holds one.
+
+
+def test_a_release_text_that_says_not_released_is_refused():
+    message = refusal(notes_of, "Not released. A test fix that no user can see.")
+    assert "Not released." in message, message
+    assert "Changelog-Internal" in message, f"the remedy is named: {message}"
+
+
+def test_a_release_text_with_the_line_beside_entries_is_refused():
+    message = refusal(notes_of, "### Fixed\n\n- **A fix.**\n  - Was: x.\n\nNot released. Internal only.")
+    assert "Not released." in message, message
+
+
+def test_the_command_refuses_a_release_text_that_says_not_released(tmp_path):
+    changelog = "## [1.0.0] - 2026-01-01\n\nNot released. internal\n\n## [0.9.0] - 2025-12-01\n\n- Older.\n"
+    done = run(["1.0.0", "--repo", REPO], tmp_path, changelog)
+    assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout)
+    assert "Not released." in done.stderr, done.stderr
+
+
+def test_the_marker_in_a_code_block_is_text_of_the_release():
+    text = notes_of("- **A lead.**\n  - Effect: x.\n\n```text\nNot released. quoted\n```")
+    assert "Not released. quoted" in text, text
+
+
+def test_the_marker_inside_an_entry_is_not_the_line():
+    text = notes_of("- **Not released. builds stop at the gate.**\n  - Effect: x.")
+    assert "Not released." in text, text
+
+
+def test_an_untagged_version_keeps_its_note_in_every_release_text():
+    # every_release_text holds each section to the release's rules of form;
+    # the note of a version with no tag is its text, and no release publishes it.
+    texts = dict(rn.every_release_text(one("Not released. These changes first shipped in 1.0.1."), REPO))
+    assert texts["1.0.0"].startswith("Not released."), texts
+
+
+def test_the_marker_is_the_one_the_rust_gates_name():
+    logic = (ROOT / "tests" / "support" / "release_logic.rs").read_text(encoding="utf-8")
+    assert f'pub const INTERIM_MARKER: &str = "{rn.INTERIM_MARKER}";' in logic, rn.INTERIM_MARKER
+    assert f'pub const INTERNAL_CHANGE_TRAILER: &str = "{rn.INTERNAL_CHANGE_TRAILER}";' in logic

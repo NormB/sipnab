@@ -91301,6 +91301,56 @@ So `quality.yml` has a second job, `coverage-branch`.
 - Once the real number clears 80, set the floor just under it.
   This is the same ratchet as the line floor.
 
+### Scheduled workflows
+
+A scheduled workflow gates no pull request, so nobody sees a failed scheduled run unless someone looks.
+In October 2026 a scheduled workflow failed every week for three weeks before anyone did.
+[`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) looks for you, and the pre-push hook runs it.
+
+- The hook refuses a `v*` tag push while a scheduled workflow on `main` has failed, or while GitHub does not answer.
+  Nothing ships over a failed scheduled check.
+- Any other push prints the report as a warning and goes on.
+  Refusing it would block the push that fixes the failed run, and a push must work without the network.
+
+Which workflows and which runs:
+
+- The script reads every file in `.github/workflows` on each run and keeps those whose `on:` names `schedule`.
+  A new scheduled workflow needs no list to edit.
+- It reads the newest 100 scheduled and the newest 100 manual runs on `main`, two `gh api` reads through [`scripts/gh-retry.py`](../../scripts/gh-retry.py).
+  A run on another branch, manual or not, does not count.
+- The newest finished run of each workflow decides.
+  `success` passes; `failure`, `timed_out` and `startup_failure` fail.
+  The script skips a run still going, and the conclusions `"cancelled"`, `skipped` and `action_required`.
+- For a failed workflow the report gives its newest run and the date it began to fail.
+  When no passing run falls in the window, the date reads "at or before" the oldest run it read.
+
+Before you start:
+
+- Install `gh` and log in with an account that can read the repository's Actions runs.
+- A tag push needs GitHub to answer; a branch push does not.
+
+Steps, when the hook refuses a tag push for a failed scheduled workflow:
+
+1. Open the run the report names and fix the cause on `main` through a pull request.
+2. Run the workflow on `main` by hand: `gh workflow run <file> --ref main`.
+   A manual run counts, so the fix does not wait for the next scheduled run.
+3. When that run is green, push the tag again.
+
+Check that it works:
+
+- `python3 scripts/scheduled-runs.py` prints one line for each scheduled workflow and exits `0`.
+- The pre-push hook prints `scheduled workflows on main: green` on a branch push.
+
+Troubleshooting:
+
+- `scheduled workflows on main: NOT CHECKED (<reason>)` on a branch push: `gh` is missing, logged out, offline or over its rate limit.
+  The line ends with the reason `gh` gave. The push goes on; the hook would refuse a tag push.
+- Exit `3`: GitHub or a file did not answer; the message says why.
+  `--runs-file <file>` reads saved runs in place of GitHub, to repeat a verdict offline.
+- A workflow shows `--` and no run: it has not run on `main` in the newest 100 runs of either kind.
+  The check passes it; run it by hand to give it a verdict.
+- [`scripts/tests/test_scheduled_runs.py`](../../scripts/tests/test_scheduled_runs.py) tests the script, and [`scripts/test-pre-push.sh`](../../scripts/test-pre-push.sh) tests the hook's use of it.
+
 ### What actually gates a merge
 
 `ci-success` requires every other job in `ci.yml` but the macOS leg of Check — sixteen of them: **`check`,
@@ -94019,6 +94069,7 @@ What goes into an entry:
 - That constant names 0.1.0, the release of the oldest heading `0.1.0-alpha`, so the test judges every section of the file; a pre-release label counts as its release.
 - It prints the section, the lead and the rule for each entry that departs from the format.
 - A `Not released.` paragraph and a `**Held:**` line are the only text it allows outside an entry.
+  `[Unreleased]` may not hold a `Not released.` paragraph: see [A change no user can see](#a-change-no-user-can-see).
 
 **A size statement carries its numbers.**
 An entry that compares binary sizes names the two sizes it compared, or the release workflow run that printed them.
@@ -94071,6 +94122,51 @@ Two more checks read the changelog.
   - It requires the notes to name each addition in its release's section or a later one.
   - Whatever the working tree adds over the last tag, the notes must name above that tag's section.
     Before a release, that means under `[Unreleased]`.
+
+#### A change no user can see
+
+A change that no user of a released artifact can see has no changelog entry.
+Its commit says so instead, with a trailer as the last paragraph of the commit message:
+
+```text
+Changelog-Internal: <why no user of a released artifact can see the change>
+```
+
+[`release_delivery_test`](../../tests/release_delivery_test.rs) refuses a change to `src/`, `Cargo.toml` or `Cargo.lock` after the newest tag that nothing declares.
+The trailer declares a change that needs no entry.
+The changelog carries nothing for it, so a release has nothing to remove.
+
+Before you start:
+
+- The trailer is for tests, refactors and other changes that leave every released artifact's behavior the same.
+- A change a user can see gets an `[Unreleased]` entry, and that entry declares every change since the tag.
+
+Steps:
+
+1. Put the trailer in each commit that changes one of those paths, as the last paragraph of its message.
+   git reads trailers there only.
+2. Give a reason of at least 12 letters or digits; the gate refuses `n/a`.
+3. A change to a security-relevant path declares itself in each commit that makes it.
+   One trailer does not cover a later commit.
+
+Check that it works:
+
+- `git log -1 --format='%(trailers:key=Changelog-Internal,valueonly)'` prints the reason.
+- `cargo test --features full --test release_delivery_test` passes; the pre-push hook runs it.
+
+Troubleshooting:
+
+- The gate's message lists each commit with no trailer and each changed file that is not committed.
+- Before the push, add the trailer to the message of each listed commit, or add an `[Unreleased]` entry when users see the change.
+- Commit a listed file that is not committed, with its own trailer.
+
+The rule is in [`tests/support/release_logic.rs`](../../tests/support/release_logic.rs), and three checks read it.
+
+- The delivery gates read the trailer when `[Unreleased]` holds no entry.
+- [`changelog_format_test`](../../tests/changelog_format_test.rs) refuses a `Not released.` line in `[Unreleased]`.
+  That line once stood in for the trailer, and a release that renamed the heading published it as the release text.
+- [`scripts/release-notes.py`](../../scripts/release-notes.py) refuses to write a release text that holds a `Not released.` line.
+  A tag means the version shipped, so such a line can only come from an old `[Unreleased]`.
 
 #### After a merge of main
 

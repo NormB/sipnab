@@ -235,6 +235,103 @@ fn changed_since_newest_tag() -> Option<Vec<String>> {
     Some(name_lines(&git(&args)?))
 }
 
+/// The git arguments that list the non-merge commits past `tag` that changed
+/// one of `paths`. `--full-history` keeps the commits of a merged branch that
+/// history simplification would drop; a merge is not listed, since the
+/// commits it brings are.
+fn post_tag_commit_args(tag: &str, paths: &[&str]) -> Vec<String> {
+    let mut args: Vec<String> = ["rev-list", "--no-merges", "--full-history"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    args.push(format!("{tag}..HEAD"));
+    args.push("--".into());
+    args.extend(paths.iter().map(|p| (*p).to_string()));
+    args
+}
+
+/// The git arguments that print the values of one commit's
+/// `Changelog-Internal:` trailers, separated by U+001F. git reads trailers in
+/// the last paragraph of the message only.
+fn trailer_args(id: &str) -> Vec<String> {
+    vec![
+        "log".into(),
+        "-1".into(),
+        format!(
+            "--format=%(trailers:key={},valueonly,separator=%x1f)",
+            release_logic::INTERNAL_CHANGE_TRAILER
+        ),
+        id.into(),
+    ]
+}
+
+/// The git arguments that list the files among `paths` that `HEAD` and the
+/// working tree differ in.
+fn uncommitted_args(paths: &[&str]) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "diff".into(),
+        "--name-only".into(),
+        "HEAD".into(),
+        "--".into(),
+    ];
+    args.extend(paths.iter().map(|p| (*p).to_string()));
+    args
+}
+
+/// The non-merge commits past `tag` that changed `paths`, each with its
+/// trailer values, through `ask` (git's trimmed stdout, or `None`).
+fn post_tag_commits_with(
+    ask: &mut dyn FnMut(&[String]) -> Option<String>,
+    tag: &str,
+    paths: &[&str],
+) -> Option<Vec<release_logic::PostTagCommit>> {
+    let ids = ask(&post_tag_commit_args(tag, paths))?;
+    let mut out = Vec::new();
+    for id in ids.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let values = ask(&trailer_args(id))?;
+        out.push(release_logic::PostTagCommit {
+            id: id.to_string(),
+            reasons: values
+                .split('\u{1f}')
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+                .collect(),
+        });
+    }
+    Some(out)
+}
+
+/// What no `Changelog-Internal:` trailer declares among the changes to
+/// `paths` since the newest tag, or `None` when git cannot answer.
+fn undeclared_since_newest_tag(paths: &[&str]) -> Option<Vec<String>> {
+    let t = newest_tag()?;
+    let tag = format!("v{}.{}.{}", t.0, t.1, t.2);
+    let mut ask = |args: &[String]| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        git(&args)
+    };
+    let commits = post_tag_commits_with(&mut ask, &tag, paths)?;
+    let watched = |f: &String| paths.iter().any(|p| f.starts_with(p));
+    let changed: Vec<String> = changed_since_newest_tag()?
+        .into_iter()
+        .filter(watched)
+        .collect();
+    let args = uncommitted_args(paths);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let uncommitted = name_lines(&git(&args)?);
+    Some(release_logic::undeclared_changes(
+        &commits,
+        &changed,
+        &uncommitted,
+    ))
+}
+
+/// Whether `[Unreleased]` holds at least one entry.
+fn unreleased_entry() -> Result<bool, TestError> {
+    Ok(unreleased_body()?.is_some_and(|b| release_logic::unreleased_declares_work(&b)))
+}
+
 /// Whether anything shippable changed since the newest tag.
 fn has_unreleased_code() -> Option<bool> {
     Some(
@@ -357,23 +454,38 @@ fn code_changed_since_the_last_tag_is_declared_in_the_changelog() -> Result<(), 
         // not a prerequisite: phase two of a release, so nothing is waiting to ship
         return Ok(());
     }
-    let (_, has_unreleased_heading) = changelog_sections()?;
-    let newest_changelog = {
-        let mut v = changelog_sections()?.0;
-        v.sort_unstable();
-        v.last().copied()
+    let entry = unreleased_entry()?;
+    let ahead_of_changelog = changelog_ahead_of_newest_tag()?;
+    if entry || ahead_of_changelog {
+        // not a prerequisite: the changelog declares the change, so no commit needs a trailer
+        return Ok(());
+    }
+    let Some(undeclared) = undeclared_since_newest_tag(SHIPPABLE) else {
+        cannot_tell("git could not list the commits since the newest tag")?;
+        return Ok(());
     };
-    let ahead_of_changelog =
-        newest_changelog.is_some_and(|c| c > newest_tag().unwrap_or((0, 0, 0)));
     assert!(
-        has_unreleased_heading || ahead_of_changelog,
-        "src/ or the manifest changed since {:?} and CHANGELOG.md has neither an \
-         [Unreleased] section nor an entry for a version newer than that tag. \
-         Finished work that users do not have must be visible in the tree; a \
-         green suite says the code is right, not that anyone has it.",
-        newest_tag()
+        release_logic::change_declared(entry, ahead_of_changelog, &undeclared),
+        "src/ or the manifest changed since {:?} and nothing declares it: CHANGELOG.md \
+         has no [Unreleased] entry and no section for a newer version, and these \
+         carry no `Changelog-Internal:` trailer:\n{}\n\
+         A change users will see gets an [Unreleased] entry. A change no user of a \
+         released artifact can see gets the trailer, as the last paragraph of its \
+         commit message: `Changelog-Internal: <why no user can see it>`.",
+        newest_tag(),
+        undeclared.join("\n")
     );
     Ok(())
+}
+
+/// Whether `CHANGELOG.md` has a section for a version newer than the newest
+/// tag: the release commit, before its tag.
+fn changelog_ahead_of_newest_tag() -> Result<bool, TestError> {
+    let mut v = changelog_sections()?.0;
+    v.sort_unstable();
+    Ok(v.last()
+        .copied()
+        .is_some_and(|c| c > newest_tag().unwrap_or((0, 0, 0))))
 }
 
 /// An `[Unreleased]` section must not be empty.
@@ -387,18 +499,20 @@ fn an_unreleased_section_is_never_an_empty_promise() -> Result<(), TestError> {
         // not a prerequisite: with no [Unreleased] section there is no promise to check
         return Ok(());
     };
-    let meaningful = body
+    // An entry is the one thing that makes the section a promise. A
+    // `Not released.` line once stood in for one, and a release published it
+    // as its text (RELEASE-GATE-VS-FORMAT-RULE-6). A `**Held:**` line is the
+    // accumulation gate's remedy, and it lives here even when every held
+    // commit is internal.
+    let held = body
         .lines()
-        .filter(|l| {
-            let t = l.trim();
-            !t.is_empty() && !t.starts_with("###") && !t.starts_with("<!--")
-        })
-        .count();
+        .any(|l| l.trim_start().starts_with("**Held:**"));
     assert!(
-        meaningful > 0,
+        release_logic::unreleased_declares_work(&body) || held,
         "CHANGELOG.md has an [Unreleased] heading with no entries under it. \
          Delete the heading or fill it in — an empty section claims the \
-         question was asked and answered."
+         question was asked and answered. A change no user can see needs no \
+         heading: its commit carries a `Changelog-Internal: <why>` trailer."
     );
     Ok(())
 }
@@ -499,20 +613,26 @@ fn a_security_relevant_change_since_the_tag_is_declared() -> Result<(), TestErro
         // not a prerequisite: phase two of a release, so nothing is waiting to ship
         return Ok(());
     }
-    let (_, has_unreleased) = changelog_sections()?;
-    let newest_changelog = {
-        let mut v = changelog_sections()?.0;
-        v.sort_unstable();
-        v.last().copied()
+    let entry = unreleased_entry()?;
+    let ahead_of_changelog = changelog_ahead_of_newest_tag()?;
+    if entry || ahead_of_changelog {
+        // not a prerequisite: the changelog declares the change, so no commit needs a trailer
+        return Ok(());
+    }
+    // Each commit that changed a security-relevant path declares itself: one
+    // trailer on an earlier commit does not cover a later one.
+    let Some(undeclared) = undeclared_since_newest_tag(SECURITY_PATHS) else {
+        cannot_tell("git could not list the commits since the newest tag")?;
+        return Ok(());
     };
-    let declared =
-        has_unreleased || newest_changelog.is_some_and(|c| c > newest_tag().unwrap_or((0, 0, 0)));
     assert!(
-        declared,
-        "security-relevant files changed since {:?} and nothing in CHANGELOG.md \
-         says so: {touched:?}. A fix that exists only in this repository \
-         protects nobody.",
-        newest_tag()
+        release_logic::change_declared(entry, ahead_of_changelog, &undeclared),
+        "security-relevant files changed since {:?} and nothing declares it: \
+         {touched:?}. CHANGELOG.md has no [Unreleased] entry, and these carry no \
+         `Changelog-Internal:` trailer:\n{}\nA fix that exists only in this \
+         repository protects nobody: give it an [Unreleased] entry.",
+        newest_tag(),
+        undeclared.join("\n")
     );
     Ok(())
 }
@@ -1219,6 +1339,195 @@ fn an_unknown_tag_gives_no_answer() -> Result<(), TestError> {
         git_stdout(fixture_git(&f.0).args(&args)),
         None,
         "a tag git does not have must not read as an empty change list"
+    );
+    Ok(())
+}
+
+// ── The `Changelog-Internal:` trailer, read from git ────────────────
+//
+// The rule is in tests/support/release_logic.rs and is driven there with
+// values; these drive the git reading behind it in a fixture repository.
+
+impl TagFixture {
+    /// Commit everything with `subject` and, as the last paragraph of the
+    /// message, `trailers`.
+    fn commit_with(&self, subject: &str, trailers: &str) -> Result<(), TestError> {
+        self.run(&["add", "-A"])?;
+        self.run(&["commit", "-q", "-m", subject, "-m", trailers])
+    }
+
+    /// The post-tag commits the gate reads in this fixture, for `paths`.
+    fn post_tag(&self, paths: &[&str]) -> Result<Vec<release_logic::PostTagCommit>, TestError> {
+        let mut ask = |args: &[String]| git_stdout(fixture_git(&self.0).args(args));
+        post_tag_commits_with(&mut ask, "v1.0.0", paths)
+            .ok_or_else(|| "git could not list the post-tag commits in the fixture".into())
+    }
+
+    /// The watched files `HEAD` and the working tree differ in.
+    fn uncommitted(&self, paths: &[&str]) -> Result<Vec<String>, TestError> {
+        let out = git_stdout(fixture_git(&self.0).args(uncommitted_args(paths)))
+            .ok_or("git could not list the uncommitted files in the fixture")?;
+        Ok(name_lines(&out))
+    }
+}
+
+#[test]
+fn success_a_commit_with_the_trailer_is_read_with_its_reason() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-read")?;
+    f.write("src/a.rs", "// internal\n")?;
+    f.commit_with(
+        "refactor",
+        "Changelog-Internal: a rename inside the tests only",
+    )?;
+    let commits = f.post_tag(SHIPPABLE)?;
+    assert_eq!(commits.len(), 1, "one shippable commit past the tag");
+    assert_eq!(
+        commits[0].reasons,
+        ["a rename inside the tests only"],
+        "the trailer's value is the reason"
+    );
+    Ok(())
+}
+
+#[test]
+fn success_two_trailers_are_both_read() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-two")?;
+    f.write("src/a.rs", "// internal\n")?;
+    f.commit_with(
+        "refactor",
+        "Changelog-Internal: first reason given here\nChangelog-Internal: second reason given here",
+    )?;
+    let commits = f.post_tag(SHIPPABLE)?;
+    assert_eq!(
+        commits.first().map(|c| c.reasons.len()),
+        Some(2),
+        "both trailers are read"
+    );
+    Ok(())
+}
+
+#[test]
+fn success_commits_of_a_merged_branch_are_listed() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-side")?;
+    f.run(&["checkout", "-q", "-b", "side"])?;
+    f.write("src/side.rs", "// side\n")?;
+    f.commit("side work")?;
+    f.run(&["checkout", "-q", "topic"])?;
+    f.run(&["merge", "--no-ff", "-q", "-m", "merge side", "side"])?;
+    let commits = f.post_tag(SHIPPABLE)?;
+    assert_eq!(commits.len(), 1, "the side branch's commit is judged");
+    assert!(commits[0].reasons.is_empty(), "and it carries no trailer");
+    Ok(())
+}
+
+#[test]
+fn failure_a_commit_without_the_trailer_has_no_reason() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-none")?;
+    f.write("src/a.rs", "// visible\n")?;
+    f.commit("a change")?;
+    let commits = f.post_tag(SHIPPABLE)?;
+    assert_eq!(commits.len(), 1, "one shippable commit past the tag");
+    assert!(
+        commits[0].reasons.is_empty(),
+        "no trailer, no reason: {:?}",
+        commits[0].reasons
+    );
+    Ok(())
+}
+
+#[test]
+fn failure_an_uncommitted_shippable_change_is_listed() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-dirty")?;
+    f.write("src/lib.rs", "// edited, not committed\n")?;
+    assert_eq!(
+        f.uncommitted(SHIPPABLE)?,
+        ["src/lib.rs"],
+        "the working tree's edit has no commit to declare it"
+    );
+    Ok(())
+}
+
+#[test]
+fn failure_another_trailer_is_not_a_reason() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-other")?;
+    f.write("src/a.rs", "// x\n")?;
+    f.commit_with("x", "Reviewed-by: a reviewer of the change")?;
+    let commits = f.post_tag(SHIPPABLE)?;
+    assert!(
+        commits.first().is_some_and(|c| c.reasons.is_empty()),
+        "only Changelog-Internal declares"
+    );
+    Ok(())
+}
+
+#[test]
+fn edge_a_merge_commit_is_not_listed() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-merge")?;
+    f.run(&["merge", "--no-ff", "-q", "-m", "merge main", "main"])?;
+    let commits = f.post_tag(SHIPPABLE)?;
+    assert!(
+        commits.is_empty(),
+        "a merge brings commits, it is not one: {:?}",
+        commits.iter().map(|c| &c.id).collect::<Vec<_>>()
+    );
+    Ok(())
+}
+
+#[test]
+fn edge_a_commit_outside_the_paths_is_not_listed() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-docs")?;
+    f.write("docs.md", "more\n")?;
+    f.commit("docs only")?;
+    assert!(
+        f.post_tag(SHIPPABLE)?.is_empty(),
+        "a docs change is not the delivery gate's"
+    );
+    Ok(())
+}
+
+#[test]
+fn edge_a_trailer_in_the_body_text_is_not_read() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-body")?;
+    f.write("src/a.rs", "// x\n")?;
+    f.commit_with(
+        "x",
+        "Changelog-Internal: written in the middle of the text\n\nThe last paragraph is prose.",
+    )?;
+    let commits = f.post_tag(SHIPPABLE)?;
+    assert!(
+        commits.first().is_some_and(|c| c.reasons.is_empty()),
+        "git reads trailers in the last paragraph only"
+    );
+    Ok(())
+}
+
+/// History simplification follows one parent of a merge whose tree equals
+/// it, and drops the other side's commits; the gate reads every commit.
+#[test]
+fn edge_the_commit_list_keeps_full_history_and_drops_merges() {
+    let args = post_tag_commit_args("v1.2.3", &["src/", "Cargo.lock"]);
+    assert_eq!(
+        args,
+        [
+            "rev-list",
+            "--no-merges",
+            "--full-history",
+            "v1.2.3..HEAD",
+            "--",
+            "src/",
+            "Cargo.lock"
+        ],
+        "the gate's commit list"
+    );
+}
+
+#[test]
+fn edge_an_unknown_tag_lists_no_commits() -> Result<(), TestError> {
+    let f = TagFixture::new("trailer-unknown")?;
+    let mut ask = |args: &[String]| git_stdout(fixture_git(&f.0).args(args));
+    assert!(
+        post_tag_commits_with(&mut ask, "v7.7.7", SHIPPABLE).is_none(),
+        "a tag git does not have is cannot-tell, not an empty list"
     );
     Ok(())
 }

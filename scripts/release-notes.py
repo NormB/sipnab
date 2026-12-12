@@ -33,7 +33,8 @@ lines of a code block, a table and a quote stay as they are.
 Refused, with exit status 1 and nothing on standard output: a version with
 no section or with two, a section with no text, a link target that leaves
 the repository (`..`) or is written in angle brackets, a repository that is
-not `owner/name`, and a section longer than BOUND characters.
+not `owner/name`, a section longer than BOUND characters, and a section
+with a line that starts `Not released.` outside a code block.
 
 Usage:
     release-notes.py VERSION --repo OWNER/NAME [--changelog PATH]
@@ -70,6 +71,17 @@ ACTION_CUT = GITHUB_LIMIT - 1
 # is never what a cut removes. The largest section of CHANGELOG.md is 0.5.233,
 # about 37,000 characters as the file writes it.
 BOUND = 100000
+
+# RELEASE-GATE-VS-FORMAT-RULE-6. A `Not released.` line once stood in
+# [Unreleased] for a change no user can see, and a release that renamed the
+# heading printed it as its release text. A tagged version is released, so
+# `notes` refuses a section that holds one; `every_release_text` does not,
+# since a dated version that was never tagged says `Not released.` by rule
+# (tests/release_completeness_test.rs). The same two names are constants in
+# tests/support/release_logic.rs, and scripts/tests/test_release_notes.py
+# holds them equal.
+INTERIM_MARKER = "Not released."
+INTERNAL_CHANGE_TRAILER = "Changelog-Internal"
 
 _VERSION = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?")
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -254,12 +266,32 @@ def _bounded(text, version):
     return f"{text}\n"
 
 
+def _interim(text):
+    """The lines of a release text that start with INTERIM_MARKER, outside
+    code blocks."""
+    found, code = [], False
+    for line in text.split("\n"):
+        if _FENCE.match(line):
+            code = not code
+        elif not code and line.lstrip().startswith(INTERIM_MARKER):
+            found.append(line.strip())
+    return found
+
+
 def notes(changelog, version, repo):
     """The first part of the release text of `version` in the repository
     `repo`."""
     if not _REPO.fullmatch(repo):
         raise Refused(f"`{repo}` is not a repository: give it as owner/name")
-    return _bounded(section(changelog, version, repo), version)
+    text = section(changelog, version, repo)
+    interim = _interim(text)
+    if interim:
+        raise Refused(
+            f"the section `## [{version}]` holds `{interim[0]}`, and a tagged version is "
+            f"released: a change no user can see declares itself with a "
+            f"`{INTERNAL_CHANGE_TRAILER}:` trailer in its commit, not in CHANGELOG.md"
+        )
+    return _bounded(text, version)
 
 
 def every_release_text(changelog, repo):

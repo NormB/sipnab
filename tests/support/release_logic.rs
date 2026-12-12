@@ -244,10 +244,7 @@ pub fn unreleased_accumulation(
     if commits <= MAX_UNRELEASED_COMMITS || cutting {
         return Ok(());
     }
-    let says_something = held
-        .map(|r| r.chars().filter(|c| c.is_alphanumeric()).count() >= 12)
-        .unwrap_or(false);
-    if says_something {
+    if held.is_some_and(says_something) {
         Ok(())
     } else {
         Err(format!(
@@ -256,6 +253,113 @@ pub fn unreleased_accumulation(
              work is being held."
         ))
     }
+}
+
+/// Whether a stated reason says something: at least 12 letters or digits, so
+/// blank text, punctuation and placeholders such as `n/a` are refused. The
+/// one floor for a `**Held:**` reason and a [`INTERNAL_CHANGE_TRAILER`].
+pub fn says_something(reason: &str) -> bool {
+    reason.chars().filter(|c| c.is_alphanumeric()).count() >= 12
+}
+
+// ── A change no user can see (RELEASE-GATE-VS-FORMAT-RULE-6) ────────
+//
+// The one rule, read by the delivery gates in tests/release_delivery_test.rs
+// and by tests/changelog_format_test.rs: a change that no user of a released
+// artifact can see has no changelog entry, and its commit says so with a
+// `Changelog-Internal: <why>` trailer. The changelog never carries a line for
+// it, so a release has nothing to drop: before this rule the stand-in was a
+// `Not released.` line in `[Unreleased]`, which a release that renamed the
+// heading published as its release text. scripts/release-notes.py refuses a
+// release text that holds one.
+
+/// The git trailer of a commit whose change no user of a released artifact
+/// can see. Its value says why, and must pass [`says_something`].
+pub const INTERNAL_CHANGE_TRAILER: &str = "Changelog-Internal";
+
+/// The start of the line that once stood in `[Unreleased]` for an
+/// internal-only change. Released sections still use it for a version that
+/// was never tagged; `[Unreleased]` may not.
+pub const INTERIM_MARKER: &str = "Not released.";
+
+/// One non-merge commit past the newest tag that changed a watched path, with
+/// the values of its [`INTERNAL_CHANGE_TRAILER`] trailers.
+pub struct PostTagCommit {
+    pub id: String,
+    pub reasons: Vec<String>,
+}
+
+/// The lines of one changelog section's `body` outside code fences.
+fn unfenced_lines(body: &str) -> Vec<&str> {
+    let mut fenced = false;
+    let mut out = Vec::new();
+    for line in body.lines() {
+        let line = line.trim_end_matches('\r');
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if !fenced {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// Whether an `[Unreleased]` `body` holds at least one entry: a `- ` line at
+/// the start of a line, outside a code fence. Headings, a `**Held:**` line
+/// and an interim line are not work.
+pub fn unreleased_declares_work(body: &str) -> bool {
+    unfenced_lines(body).iter().any(|l| l.starts_with("- "))
+}
+
+/// The lines of an `[Unreleased]` `body` that start with [`INTERIM_MARKER`],
+/// outside code fences and entries.
+pub fn interim_lines(body: &str) -> Vec<String> {
+    unfenced_lines(body)
+        .into_iter()
+        .filter(|l| l.trim_start().starts_with(INTERIM_MARKER))
+        .map(str::to_string)
+        .collect()
+}
+
+/// What past the newest tag no `Changelog-Internal:` trailer declares, one
+/// line each: every commit in `commits` with no reason that says something,
+/// then every file that is in both `changed` (the tag against the working
+/// tree) and `uncommitted` (`HEAD` against the working tree), since no commit
+/// carries it yet. A file `HEAD` lacks but the tag holds, as in a merge of
+/// the release in progress, is in `uncommitted` only, and is not listed.
+pub fn undeclared_changes(
+    commits: &[PostTagCommit],
+    changed: &[String],
+    uncommitted: &[String],
+) -> Vec<String> {
+    let mut out: Vec<String> = commits
+        .iter()
+        .filter(|c| !c.reasons.iter().any(|r| says_something(r)))
+        .map(|c| {
+            format!(
+                "commit {} has no `{INTERNAL_CHANGE_TRAILER}: <why no user can see it>` trailer",
+                c.id
+            )
+        })
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for path in changed {
+        if uncommitted.contains(path) && seen.insert(path.as_str()) {
+            out.push(format!("{path} is changed and not committed"));
+        }
+    }
+    out
+}
+
+/// Whether the change past the newest tag is declared: by an entry in
+/// `[Unreleased]`, by a section for a version newer than the tag, or by a
+/// `Changelog-Internal:` trailer on every commit that made it (`undeclared`
+/// is what [`undeclared_changes`] listed).
+pub fn change_declared(unreleased_entry: bool, newer_section: bool, undeclared: &[String]) -> bool {
+    unreleased_entry || newer_section || undeclared.is_empty()
 }
 
 /// The body of `changelog`'s `[Unreleased]` section: every line after its
