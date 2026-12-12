@@ -4575,7 +4575,16 @@ impl BatchRunner {
         self.poll_keylog_if_due(lp);
 
         let Some(parsed_packets) = self.receive(lp, rx)? else {
-            return ControlFlow::Continue(());
+            // No packet within the receive timeout. `--autostop duration` is
+            // enforced only here, not by the capture source, so the wakeup
+            // checks it too; otherwise an idle link ran past the limit until
+            // the next packet. `--count` cannot change without a packet, and
+            // the source ends the input at `--duration` on its own poll.
+            return if self.autostop_reached(lp.elapsed()) {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            };
         };
         self.process_packets(lp, &parsed_packets);
 
@@ -4590,9 +4599,7 @@ impl BatchRunner {
         match self.limit_reached(lp, capture_config) {
             None => ControlFlow::Continue(()),
             Some(LimitStop::Now) => ControlFlow::Break(()),
-            Some(LimitStop::AfterInput) => {
-                finish_after_duration(&mut lp.finish_by, std::time::Instant::now())
-            }
+            Some(LimitStop::AfterInput) => finish_after_duration(&mut lp.finish_by, (lp.now)()),
         }
     }
 
@@ -5157,23 +5164,24 @@ impl BatchRunner {
         // limit on a clock that started earlier, then delivers what it holds
         // and ends the input; ending here as well dropped what it had queued
         // (CAP-2).
+        let elapsed = lp.elapsed();
         if let Some(duration) = capture_config.duration
-            && lp.start.elapsed() >= duration
+            && elapsed >= duration
         {
             return Some(LimitStop::AfterInput);
         }
-        self.autostop_reached(lp).then_some(LimitStop::Now)
+        self.autostop_reached(elapsed).then_some(LimitStop::Now)
     }
 
-    /// Whether an `--autostop` duration or file-size limit has been reached,
-    /// saying which when one has.
-    fn autostop_reached(&self, lp: &ReceiveLoop) -> bool {
+    /// Whether an `--autostop` duration or file-size limit has been reached
+    /// after `elapsed` of capture, saying which when one has.
+    fn autostop_reached(&self, elapsed: std::time::Duration) -> bool {
         // The file size counts what the run wrote to EVERY file (FILE-1). The
         // TUI's packet thread stops on the same rule.
         let reached = autostop_reached(
             self.policy.autostop_duration,
             self.policy.autostop_filesize_bytes,
-            lp.start.elapsed(),
+            elapsed,
             self.writer.as_ref().map(PcapWriter::run_bytes_written),
         );
         if let Some(reached) = reached {
@@ -5723,6 +5731,9 @@ struct ReceiveLoop {
     effects: DeferredEffects,
     /// When the receive loop started, for `--duration` and `--autostop`.
     start: std::time::Instant,
+    /// The clock `start` and every limit check read: `Instant::now`, or a
+    /// test's clock, so a test can let time pass without waiting for it.
+    now: fn() -> std::time::Instant,
     /// Frames read from the capture source.
     total_count: u64,
     /// Set once the capture channel closes, so the end-of-input release
@@ -5774,6 +5785,7 @@ impl ReceiveLoop {
                 .on_first_failure(Box::new(report_first_output_failure)),
             effects,
             start: std::time::Instant::now(),
+            now: std::time::Instant::now,
             total_count: 0,
             input_ended: false,
             finish_by: None,
@@ -5787,6 +5799,11 @@ impl ReceiveLoop {
                 dtmf_seen: rtp::dtmf::DtmfDedupe::default(),
             },
         }
+    }
+
+    /// How long the loop has run, on its clock.
+    fn elapsed(&self) -> std::time::Duration {
+        (self.now)().saturating_duration_since(self.start)
     }
 }
 
@@ -11013,6 +11030,9 @@ fn apply_plugins(
 
 #[cfg(test)]
 mod run_stores_tests;
+
+#[cfg(all(test, feature = "native"))]
+mod autostop_idle_tests;
 
 #[cfg(test)]
 mod tests {

@@ -224,7 +224,7 @@ configuration**. Enumerated from the code, everything below runs after
 | Idle wait | `libc::poll`, [`src/capture/live.rs:109-122`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L109-L122)<!-- "let mut pfd = libc::pollfd" --> | `poll`/`ppoll` |
 | Drop stats | `cap.stats()`, [`src/capture/live.rs:925`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L925)<!-- "match cap.stats()" -->; *"a `getsockopt` on Linux"*, [`:1193`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1193)<!-- "/// `pcap_stats`" --> | `getsockopt` |
 | Fanout join | [`src/capture/live.rs:808`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L808)<!-- "if let Err(e) = super::fanout::join_fanout_group(cap.as_raw_fd()," --> | `setsockopt` |
-| Output pcap, created **lazily on the first packet** | [`src/app/batch.rs:4805-4810`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4805-L4810)<!-- "// Lazily initialize the writer on first packet" --> → [`src/capture/writer.rs:113-116`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L113-L116)<!-- "fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode)" --> | file create + write |
+| Output pcap, created **lazily on the first packet** | [`src/app/batch.rs:4812-4817`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4812-L4817)<!-- "// Lazily initialize the writer on first packet" --> → [`src/capture/writer.rs:113-116`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L113-L116)<!-- "fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode)" --> | file create + write |
 | `--split` rotation, mid-run | [`src/capture/writer.rs:1023-1040`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L1023-L1040)<!-- "// Drop the old backend (flushes and closes) by replacing it" --> | more file creates |
 | REST API listener bind | [`src/app/servers.rs:841`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L841)<!-- "let listener = api::prepare_listener(bind," --> | socket/bind/listen/accept |
 | Metrics listener, raw TCP + threads | [`src/app/servers.rs:591`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L591)<!-- "let (_bound, _handle)" --> | the same, plus thread creation |
@@ -468,7 +468,7 @@ Verified ordering today:
 | `init_syslog` | [`src/app/bootstrap.rs:4177-4180`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4177-L4180)<!-- "// 16b. Initialize syslog if --syslog is set" --> |
 | `disable_core_dumps` (conditional on key material) | [`src/app/bootstrap.rs:4190-4193`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4190-L4193)<!-- "// 17. Disable core dumps if any decryption keys are loaded" --> |
 | `start_servers` — binds API, MCP, metrics | [`src/app/batch.rs:4273`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4273)<!-- "let servers = crate::app::servers::start_servers(" --> |
-| receive loop; writer created on first packet | [`src/app/batch.rs:4384-4388`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4384-L4388)<!-- "// 18. Main receive loop" -->, [`:4805`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4805)<!-- "// Lazily initialize the writer on first packet" --> |
+| receive loop; writer created on first packet | [`src/app/batch.rs:4384-4388`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4384-L4388)<!-- "// 18. Main receive loop" -->, [`:4812`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4812)<!-- "// Lazily initialize the writer on first packet" --> |
 
 The first row runs on **every** start — that is the point of where it sits, and
 it is why it is first. Rows two and three run **only on a root start**, and the
@@ -508,7 +508,7 @@ routine case on the configuration most users run.
 
 **The writer stays lazy.** Making it eager would let the filter drop the file
 syscalls, but the writer needs `link_type`, which comes from the first packet
-([`src/app/batch.rs:4805`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4805)<!-- "// Lazily initialize the writer on first packet" -->). Re-architecting that to tighten a
+([`src/app/batch.rs:4812`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4812)<!-- "// Lazily initialize the writer on first packet" -->). Re-architecting that to tighten a
 syscall list is the wrong trade. Instead: seccomp permits the file syscalls,
 and **Landlock bounds where they may point** ([section 5, "Landlock: weaker, cheaper, and the one to ship first"](#5-landlock-weaker-cheaper-and-the-one-to-ship-first)). That division of labor is
 what G5 means by Landlock being *"additionally"* useful, and it is why the two
