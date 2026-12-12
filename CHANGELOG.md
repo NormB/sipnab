@@ -8,6 +8,14 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **`walkdir` moves to 3.1.0, its new major release.**
+  - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
+  - Effect: osv.dev lists no advisory against 3.1.0.
+
 ## [0.5.286] - 2026-12-12
 
 ### Changed
