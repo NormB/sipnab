@@ -3701,22 +3701,27 @@ fn ci_derives_the_test_count_and_hands_the_suite_output_to_the_site() -> Result<
 
 /// Every Rust toolchain pin in the repo names the same version.
 ///
-/// The pin appears in six workflow steps, the Dockerfile base image and two
-/// `rust-version` fields. "Keep in sync" by comment is what let the glibc floor
-/// drift; this is the same shape of duplication with no comparison.
+/// The workflow pin, the Dockerfile base images and the `rust-version` fields.
+/// "Keep in sync" by comment is what let the glibc floor drift; this is the
+/// same shape of duplication with no comparison.
 ///
-/// The actions are pinned by commit SHA (a moved tag is a supply-chain
-/// injection, and OpenSSF Scorecard flags an unpinned one), so the version now
-/// lives in the trailing `# X.Y.Z` comment Dependabot maintains. That comment
-/// is the only place the version survives, which makes it load-bearing rather
-/// than decorative — so this asserts the SHA is really a SHA. Without that, a
-/// future edit could drop back to `@1.98.0`, silently contribute no pin here,
-/// and leave the set empty rather than disagreeing.
+/// The workflows install Rust through `.github/actions/rust-toolchain`
+/// (CI-TOOLCHAIN-DOWNLOAD-NO-RETRY), whose `toolchain` input default is the one
+/// place the stable version is written. A workflow step that passes a version
+/// of its own (`toolchain: X.Y.Z`) is read too, so a second pin disagrees here
+/// instead of hiding.
 #[test]
 fn rust_toolchain_pins_agree() -> Result<(), TestError> {
-    let pin_re = regex::Regex::new(r"dtolnay/rust-toolchain@(\S+)\s*#\s*([0-9]+\.[0-9]+\.[0-9]+)")?;
-    let sha_re = regex::Regex::new(r"^[0-9a-f]{40}$")?;
+    let action = std::fs::read_to_string(repo().join(".github/actions/rust-toolchain/action.yml"))
+        .map_err(|e| format!("read the toolchain action: {e}"))?;
+    let default_re =
+        regex::Regex::new(r"(?ms)^  toolchain:.*?^    default: '?([0-9]+\.[0-9]+\.[0-9]+)'?$")?;
+    let version_re = regex::Regex::new(r"(?m)^\s+toolchain:\s*'?([0-9]+\.[0-9]+\.[0-9]+)'?\s*$")?;
     let mut pins: BTreeSet<String> = BTreeSet::new();
+    let default = default_re
+        .captures(&action)
+        .ok_or("no `default: X.Y.Z` for the `toolchain` input of .github/actions/rust-toolchain")?;
+    pins.insert(default[1].to_string());
     for entry in std::fs::read_dir(repo().join(".github/workflows"))
         .map_err(|e| format!("workflows dir: {e}"))?
     {
@@ -3728,24 +3733,10 @@ fn rust_toolchain_pins_agree() -> Result<(), TestError> {
             continue;
         }
         let text = std::fs::read_to_string(&p).map_err(|e| format!("read workflow: {e}"))?;
-        for c in pin_re.captures_iter(&text) {
-            assert!(
-                sha_re.is_match(&c[1]),
-                "dtolnay/rust-toolchain in {} is pinned to {:?}, not a 40-hex commit SHA — \
-                 a tag can be moved under you, and this gate reads the version from the \
-                 trailing comment, so an unpinned ref contributes nothing here instead of \
-                 disagreeing",
-                p.display(),
-                &c[1]
-            );
-            pins.insert(c[2].to_string());
+        for c in version_re.captures_iter(&text) {
+            pins.insert(c[1].to_string());
         }
     }
-    assert!(
-        !pins.is_empty(),
-        "no `dtolnay/rust-toolchain@<sha> # X.Y.Z` pin found in any workflow — the \
-         version comment was dropped, and every comparison below would compare nothing"
-    );
     assert_eq!(
         pins.len(),
         1,

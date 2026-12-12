@@ -151,7 +151,8 @@ def test_a_run_the_group_canceled_is_not_rerun():
     # The canceled CI run triggers rerun-not-acquired.yml (it reads every CI
     # run that ends without success). A job the group canceled carries no
     # "not acquired" annotation, so the rule leaves the run alone.
-    run = {"status": "completed", "conclusion": "cancelled", "run_attempt": 1}
+    run = {"status": "completed", "conclusion": "cancelled", "run_attempt": 1,
+           "created_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:20:00Z"}
     jobs = [
         {"id": 1, "name": "Check", "status": "completed", "conclusion": "success", "steps": [{"name": "x"}]},
         {"id": 2, "name": "Features (group 0, aarch64)", "status": "completed", "conclusion": "cancelled", "steps": [{"name": "x"}]},
@@ -168,7 +169,8 @@ def test_a_run_the_group_canceled_is_not_rerun():
 def test_a_run_the_group_canceled_while_its_jobs_were_queued_is_not_rerun():
     # The shape that depends on the annotation alone: every job the group
     # canceled was still waiting for a runner, so none has a step.
-    run = {"status": "completed", "conclusion": "cancelled", "run_attempt": 1}
+    run = {"status": "completed", "conclusion": "cancelled", "run_attempt": 1,
+           "created_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:20:00Z"}
     jobs = [
         {"id": 1, "name": "Check", "status": "completed", "conclusion": "success", "steps": [{"name": "x"}]},
         {"id": 2, "name": "Features (group 0, aarch64)", "status": "completed", "conclusion": "cancelled", "steps": []},

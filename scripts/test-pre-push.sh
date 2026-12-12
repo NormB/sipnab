@@ -634,16 +634,17 @@ fmt_fixture
 # from a worktree's target/ during a concurrent build made the copy fail and
 # the self-check refuse the v0.5.226 tag ("1327 sentinel, expected 1859"; the
 # tree itself had 266). That failure was a race; the gated source file below
-# makes one certain. Its path is just short of PATH_MAX (4096) here and longer
+# makes one certain. Its path is just short of this host's PATH_MAX and longer
 # than it under target/nonlinux-shim/tree/, so any step that handles the copy
-# by its full path fails on it.
+# by its full path fails on it. PATH_MAX is the host's (4096 on Linux, 1024 on
+# macOS): a fixed 4096 made `mkdir -p` fail on macOS and stopped this script
+# there (TEST-PRE-PUSH-SH-STOPS-ON-DARWIN). scripts/lib-long-path.sh holds the
+# length rule.
+. "$REPO_ROOT/scripts/lib-long-path.sh"
 NESTED="$CRATE/.claude/worktrees/other"
 mkdir -p "$NESTED/src" "$CRATE/.cargo"
 printf 'gitdir: /nonexistent/.git/worktrees/other\n' >"$NESTED/.git"
-LONG="$NESTED/src"
-SEG=$(printf '%0200d' 0)
-while [ $((${#LONG} + 201 + 6)) -le 4088 ]; do LONG="$LONG/$SEG"; done
-LONG="$LONG/$(printf "%0$((4088 - ${#LONG} - 7))d" 0)"
+LONG=$(long_dir "$NESTED/src" "$(getconf PATH_MAX "$NESTED/src")")
 mkdir -p "$LONG"
 printf '#[cfg(target_os = "linux")]\npub fn other() {}\n' >"$LONG/x.rs"
 printf '[build]\nincremental = true\n' >"$CRATE/.cargo/config.toml"

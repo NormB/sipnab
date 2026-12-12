@@ -269,15 +269,29 @@ fn branch_coverage_runs_weekly_on_the_shared_nightly_pin() -> Result<(), TestErr
          line report"
     );
 
+    // The toolchain step: .github/actions/rust-toolchain and the `toolchain:`
+    // it is given, in the lines after its `uses:`.
+    let toolchain_of = |text: &str| -> Option<String> {
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+        let at = lines
+            .iter()
+            .position(|l| l.ends_with("uses: ./.github/actions/rust-toolchain"))?;
+        lines[at + 1..]
+            .iter()
+            .take_while(|l| !l.starts_with("- "))
+            .find_map(|l| l.strip_prefix("toolchain: "))
+            .map(str::to_string)
+    };
     let fuzz = read(".github/workflows/fuzz.yml")?;
-    let pin = fuzz
-        .lines()
-        .map(str::trim)
-        .find(|l| l.contains("dtolnay/rust-toolchain@") && l.ends_with("# nightly"))
-        .ok_or("fuzz.yml pins a nightly toolchain")?;
-    assert!(
-        branch.contains(pin),
-        "the branch job must use the nightly pin fuzz.yml uses (`{pin}`), \
+    let pin = toolchain_of(&fuzz).ok_or("fuzz.yml names a toolchain for its toolchain step")?;
+    assert_eq!(
+        pin, "nightly",
+        "fuzz.yml's toolchain step is not the nightly"
+    );
+    assert_eq!(
+        toolchain_of(&branch).as_deref(),
+        Some(pin.as_str()),
+        "the branch job must use the nightly fuzz.yml uses (`{pin}`), \
          not a second nightly of its own"
     );
 

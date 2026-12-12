@@ -22,14 +22,25 @@ never started when all of these hold:
 Anything else is left for a person: a job that failed or timed out, a job
 canceled after its first step began, a job canceled in the queue by a
 person (no such annotation), a self-hosted runner that did not take a job (a
-different message), a run that is not completed, and a run already on
-attempt MAX_ATTEMPTS. A skipped job blocks nothing: the jobs that need a job
-that never started are skipped, and GitHub's "re-run failed jobs" runs them
-again with it.
+different message), a run that is not completed, and a run past its limit. A
+skipped job blocks nothing: the jobs that need a job that never started are
+skipped, and GitHub's "re-run failed jobs" runs them again with it.
 
-The limit counts attempts of one run, as GitHub numbers them
-(`run_attempt`): attempts 1 and 2 may be re-run, so a run has at most
-MAX_ATTEMPTS attempts made without a person.
+The limit is time: a run is re-run only while less than MAX_ELAPSED_S (six
+hours) has passed from its `created_at` to its `updated_at`, both read from the
+run as GitHub reports it, so the decision does not read a clock. A run whose
+times cannot be read is left. MAX_ATTEMPTS, counted as GitHub numbers attempts
+(`run_attempt`), is a backstop above what that time allows.
+
+Why time (MACOS-RERUN-CAP-EXHAUSTED): every attempt this script starts follows
+an attempt that lost jobs to "not acquired", and each such loss is a job that
+waited in GitHub's queue for about 15 minutes. The limit was three attempts,
+about an hour of a capacity shortage. On 2026-11-24 main's CI run 45444463083
+lost a macOS job on three attempts in 66 minutes, the script left it at
+"attempt 3 of at most 3", and the red run held the 0.5.271 release until a
+person re-ran it. Six hours of 15-minute losses is 24 of them, so the backstop
+of 25 attempts does not bind first; it bounds a run whose jobs would be
+canceled faster than that.
 
 Usage:
     rerun-not-acquired.py --repo OWNER/NAME --run-id N [--attempt N] [--apply]
@@ -50,6 +61,7 @@ re-run a workflow (GH_TOKEN with `actions: write` in a workflow).
 """
 
 import argparse
+import datetime
 import importlib.util
 import json
 import pathlib
@@ -61,8 +73,17 @@ import time
 # The annotation GitHub puts on a job that no hosted runner took.
 NOT_ACQUIRED = "The job was not acquired by Runner of type hosted even after multiple attempts"
 
-# The most attempts one run gets without a person, the first included.
-MAX_ATTEMPTS = 3
+# The longest a run is re-run for without a person: from its `created_at` to
+# its `updated_at`, in seconds.
+MAX_ELAPSED_S = 6 * 3600
+
+# The most attempts one run gets without a person, the first included: a
+# backstop, above the 24 losses of 15 minutes MAX_ELAPSED_S allows.
+MAX_ATTEMPTS = 25
+
+# How GitHub writes a time in a run: UTC, whole seconds.
+TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 # The conclusions of a run this script looks into. The workflow's `if:` names
 # the same two, so that a run that passed does not start a job to say so.
@@ -125,7 +146,55 @@ def attempts_left(attempt, max_attempts=MAX_ATTEMPTS) -> bool:
     return _is_count(attempt) and attempt < max_attempts
 
 
-def run_blocks(run, max_attempts=MAX_ATTEMPTS):
+def _epoch(text):
+    """Seconds since the epoch of a time in TIME_FORMAT, or None."""
+    if not isinstance(text, str) or not TIME_RE.fullmatch(text):
+        return None
+    try:
+        moment = datetime.datetime.strptime(text, TIME_FORMAT)
+    except ValueError:
+        return None
+    return int(moment.replace(tzinfo=datetime.timezone.utc).timestamp())
+
+
+def elapsed_seconds(run):
+    """Seconds from the run's `created_at` to its `updated_at`, or None when
+    either cannot be read or the update comes before the creation."""
+    if not isinstance(run, dict):
+        return None
+    created = _epoch(run.get("created_at"))
+    updated = _epoch(run.get("updated_at"))
+    if created is None or updated is None or updated < created:
+        return None
+    return updated - created
+
+
+def _duration(seconds):
+    return f"{seconds // 3600} h {seconds % 3600 // 60} min"
+
+
+def limit_blocks(run, max_attempts=MAX_ATTEMPTS, max_elapsed=MAX_ELAPSED_S):
+    """Why the run is past its limit, or None while it may still be re-run."""
+    attempt = run.get("run_attempt")
+    if not _is_count(attempt):
+        return f"the run's attempt number is {attempt!r}"
+    if not attempts_left(attempt, max_attempts):
+        return f"the run is on attempt {attempt} of at most {max_attempts}"
+    spent = elapsed_seconds(run)
+    if spent is None:
+        return (
+            f"the run's times cannot be read (created_at {run.get('created_at')!r}, "
+            f"updated_at {run.get('updated_at')!r})"
+        )
+    if spent >= max_elapsed:
+        return (
+            f"the run has spent {_duration(spent)} since it was created, "
+            f"at most {_duration(max_elapsed)}"
+        )
+    return None
+
+
+def run_blocks(run, max_attempts=MAX_ATTEMPTS, max_elapsed=MAX_ELAPSED_S):
     """Why the run itself rules a re-run out, or None when it does not."""
     if not isinstance(run, dict):
         return "the run was not readable"
@@ -134,20 +203,17 @@ def run_blocks(run, max_attempts=MAX_ATTEMPTS):
     conclusion = run.get("conclusion")
     if conclusion not in RERUN_CONCLUSIONS:
         return f"the run concluded {conclusion!r}"
-    attempt = run.get("run_attempt")
-    if not _is_count(attempt):
-        return f"the run's attempt number is {attempt!r}"
-    if not attempts_left(attempt, max_attempts):
-        return f"the run is on attempt {attempt} of at most {max_attempts}"
-    return None
+    return limit_blocks(run, max_attempts, max_elapsed)
 
 
-def rerun_coming(workflow, run, job, annotations, max_attempts=MAX_ATTEMPTS) -> bool:
+def rerun_coming(workflow, run, job, annotations, max_attempts=MAX_ATTEMPTS,
+                 max_elapsed=MAX_ELAPSED_S) -> bool:
     """Whether this script will re-run `job` when its run completes, as far
     as one job can tell: the run belongs to a watched workflow, the job never
-    started, it belongs to the run's current attempt, and that attempt is
-    below the limit. A run that is not completed yet counts by its attempt
-    alone; a completed one must also have concluded as `decide` looks into.
+    started, it belongs to the run's current attempt, and the run is within
+    its limit (`limit_blocks`). A run that is not completed yet counts by its
+    limit alone; a completed one must also have concluded as `decide` looks
+    into.
 
     scripts/release-train.py reads a canceled check through this, so that a
     job this script re-runs is waited for, not taken as a failure
@@ -158,8 +224,9 @@ def rerun_coming(workflow, run, job, annotations, max_attempts=MAX_ATTEMPTS) -> 
         return False
     if not never_started(job, annotations):
         return False
-    attempt = run.get("run_attempt")
-    if job.get("run_attempt") != attempt or not attempts_left(attempt, max_attempts):
+    if job.get("run_attempt") != run.get("run_attempt"):
+        return False
+    if limit_blocks(run, max_attempts, max_elapsed) is not None:
         return False
     if run.get("status") == "completed":
         return run.get("conclusion") in RERUN_CONCLUSIONS
@@ -179,16 +246,23 @@ def _label(job):
     return name if isinstance(name, str) and name else "a job without a name"
 
 
-def decide(run, jobs, annotations, max_attempts=MAX_ATTEMPTS):
+def decide(run, jobs, annotations, max_attempts=MAX_ATTEMPTS, max_elapsed=MAX_ELAPSED_S):
     """`("rerun", reason)` or `("leave", reason)` for one attempt of a run.
 
     `jobs` is the `jobs` list of GitHub's "list jobs for a workflow run
     attempt"; `annotations` maps a job id to that job's "list check run
     annotations" answer.
     """
-    blocked = run_blocks(run, max_attempts)
+    blocked = run_blocks(run, max_attempts, max_elapsed)
     if blocked:
         return "leave", blocked
+    return judge_jobs(jobs, annotations)
+
+
+def judge_jobs(jobs, annotations):
+    """`decide` for the jobs alone, the run's own state and limit aside:
+    `("rerun", reason)` when every job that did not pass or was not skipped
+    never started, else `("leave", reason)`."""
     if not isinstance(jobs, list) or not jobs:
         return "leave", "the run lists no jobs"
 
@@ -324,9 +398,14 @@ def main(argv=None) -> int:
         run = gh_json(f"repos/{args.repo}/actions/runs/{args.run_id}", delays=delays)
         latest = run.get("run_attempt") if isinstance(run, dict) else None
         blocked = run_blocks(run)
-        if blocked is None and args.attempt is not None and latest != args.attempt:
+        # Past its limit, the run is still read: when its jobs alone would be
+        # re-run, a person is told to do it.
+        at_limit = blocked is not None and isinstance(run, dict) and blocked == limit_blocks(run)
+        if (blocked is None or at_limit) and args.attempt is not None and latest != args.attempt:
             blocked = f"the run has moved on from attempt {args.attempt} to attempt {latest}"
-        if blocked:
+            at_limit = False
+        jobs_verdict = None
+        if blocked and not at_limit:
             verdict, reason = "leave", blocked
         else:
             jobs = read_jobs(args.repo, args.run_id, latest, delays)
@@ -336,9 +415,15 @@ def main(argv=None) -> int:
                 if is_candidate(job) and _is_count(job.get("id"))
             }
             verdict, reason = decide(run, jobs, annotations)
+            jobs_verdict = judge_jobs(jobs, annotations)[0]
 
         print(f"run {args.run_id} attempt {latest}")
         print(f"decision: {verdict}: {reason}")
+        if at_limit and jobs_verdict == "rerun":
+            print(
+                f"::warning::Run {args.run_id} failed only because no hosted runner took jobs, "
+                f"and it is past the limit ({reason}): re-run it by hand"
+            )
         if verdict != "rerun":
             return 0
         if not args.apply:
@@ -350,7 +435,8 @@ def main(argv=None) -> int:
         gh_api("-X", "POST", f"repos/{args.repo}/actions/runs/{args.run_id}/rerun-failed-jobs")
         print(
             f"::notice::Re-ran the failed jobs of run {args.run_id} after attempt "
-            f"{latest} of at most {MAX_ATTEMPTS}: {reason}"
+            f"{latest} ({_duration(elapsed_seconds(run))} since it was created, at most "
+            f"{_duration(MAX_ELAPSED_S)}): {reason}"
         )
         return 0
     except ApiError as err:

@@ -382,7 +382,7 @@ fn every_cargo_cache_key_names_os_arch_toolchain_and_lockfile() -> Result<(), Te
             }
         }
         // The toolchain: the `cachekey` output of the job's
-        // dtolnay/rust-toolchain step, by that step's id.
+        // .github/actions/rust-toolchain step, by that step's id.
         let toolchain_id = key
             .find(".outputs.cachekey")
             .and_then(|at| key[..at].rsplit("steps.").next());
@@ -394,16 +394,17 @@ fn every_cargo_cache_key_names_os_arch_toolchain_and_lockfile() -> Result<(), Te
             Some(id) => {
                 // The `id:` and the `uses:` are adjacent lines of one step.
                 let declared = s.job_body.lines().collect::<Vec<_>>().windows(2).any(|w| {
-                    w.iter()
-                        .any(|l| l.contains("uses: dtolnay/rust-toolchain@"))
-                        && w.iter().any(|l| {
-                            let t = l.trim();
-                            t.strip_prefix("- ").unwrap_or(t) == format!("id: {id}")
-                        })
+                    w.iter().any(|l| {
+                        l.trim_end()
+                            .ends_with("uses: ./.github/actions/rust-toolchain")
+                    }) && w.iter().any(|l| {
+                        let t = l.trim();
+                        t.strip_prefix("- ").unwrap_or(t) == format!("id: {id}")
+                    })
                 });
                 if !declared {
                     defects.push(format!(
-                        "{}: no dtolnay/rust-toolchain step with `id: {id}` in the job",
+                        "{}: no .github/actions/rust-toolchain step with `id: {id}` in the job",
                         s.origin
                     ));
                 }

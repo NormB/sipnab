@@ -114,7 +114,7 @@ jobs:
           packages: libpcap-dev libasound2-dev libyang2-tools tmux cmake
 
       - id: toolchain
-        uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+        uses: ./.github/actions/rust-toolchain
         with:
           components: clippy, rustfmt
           # `cargo test --all-features` includes `plugins`, and
@@ -152,7 +152,7 @@ jobs:
         # whose formatting fixer runs scripts/check-rustfmt.sh, which needs the
         # dated nightly rustfmt in .rustfmt-toolchain. The Format step below
         # installs it too, but only after this test has run.
-        run: rustup toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
+        run: bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
 
       # git merges CHANGELOG.md line by line: five merges of main on
       # 2026-11-13 and 2026-11-14 put entries under another heading or inside
@@ -349,8 +349,8 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: bpf
         run: |
-          rustup toolchain install
-          rustup component add clippy
+          bash ../scripts/rustup-retry.sh toolchain install
+          bash ../scripts/rustup-retry.sh component add clippy
           cargo clippy -- -D warnings
 
       - name: Format
@@ -361,7 +361,7 @@ jobs:
         # Only rustfmt runs on the nightly; the build stays on stable. The
         # hooks run the same script.
         run: |
-          rustup toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
+          bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
           scripts/check-rustfmt.sh
 
       - name: Docs
@@ -383,7 +383,7 @@ jobs:
         # failure here: this is the one place that must not be able to skip.
         if: runner.os == 'Linux'
         run: |
-          rustup target add x86_64-unknown-freebsd
+          bash scripts/rustup-retry.sh target add x86_64-unknown-freebsd
           rc=0
           sh scripts/check-non-linux.sh || rc=$?
           if [ "$rc" -ne 0 ]; then
@@ -535,7 +535,7 @@ jobs:
           packages: libpcap-dev libasound2-dev libyang2-tools tmux cmake groff-base
 
       - id: toolchain
-        uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+        uses: ./.github/actions/rust-toolchain
         with:
           components: clippy, rustfmt
           # plugin_example_test builds the example plugin for wasm32.
@@ -568,7 +568,7 @@ jobs:
       # rustfmt, Go, Node.js and tshark.
       - name: Install the pinned rustfmt (Linux)
         if: runner.os == 'Linux'
-        run: rustup toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
+        run: bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
       - name: Install the pinned Go for the suite (Linux)
         if: runner.os == 'Linux'
         uses: ./.github/actions/pinned-tool
@@ -826,7 +826,7 @@ jobs:
           packages: libpcap-dev
 
       - id: toolchain
-        uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+        uses: ./.github/actions/rust-toolchain
         with:
           targets: ${{ matrix.target }}
           # llvm-objcopy, which the split uses on Linux.
@@ -1164,14 +1164,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: ./.github/actions/rust-toolchain
         with:
           components: clippy, rustfmt
       - name: Install the pinned rustfmt
         # The pre-push scenarios run the real format gate, which needs the
         # dated nightly rustfmt; the stable one above ignores the Google style
         # options. Without it every scenario is blocked by the format step.
-        run: rustup toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
+        run: bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
       - name: Run the pre-push hook against its scenarios
         run: sh scripts/test-pre-push.sh
       - name: Run the pre-commit hook against its scenarios
@@ -1359,7 +1359,7 @@ jobs:
         with:
           packages: libpcap-dev libasound2-dev
 
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: ./.github/actions/rust-toolchain
       - name: Package and verify the three crates
         run: cargo package --locked -p sipnab-bpf-types -p sipnab-g729 -p sipnab
 
@@ -1384,7 +1384,7 @@ jobs:
         with:
           packages: libpcap-dev
 
-      - uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+      - uses: ./.github/actions/rust-toolchain
       # Pinned and sha256-checked, with fetch-pinned.sh's retries
       # (.github/actions/pinned-tool, RELEASE-FAST D).
       - name: Install cargo-audit
@@ -1443,7 +1443,9 @@ jobs:
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@4fd1da8b0805d2d2e936788875a7d65dbd677dc2 # nightly
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: nightly
       - name: Install libpcap
         uses: ./.github/actions/system-deps
         with:

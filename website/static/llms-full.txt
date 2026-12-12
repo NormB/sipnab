@@ -91481,9 +91481,15 @@ The script re-runs the run's failed jobs when every job of the attempt is in one
   The jobs that need a job that never started end this way.
 - The job never started: its status is `completed`, its conclusion is `"cancelled"`, its list of steps is empty, and one of its annotations has exactly that message.
 
-A run gets at most three attempts this way.
-The script re-runs attempts 1 and 2, and leaves attempt 3 as it ended.
-The limit is `MAX_ATTEMPTS` in the script, and the workflow file holds no second copy of it.
+The limit is time: the script re-runs a run only while less than six hours have passed from its `created_at` to its `updated_at`.
+It reads both times from the run as GitHub reports it, and leaves a run whose times it cannot read.
+A run also gets at most 25 attempts, a backstop that six hours of jobs lost to the queue do not reach.
+The limits are `MAX_ELAPSED_S` and `MAX_ATTEMPTS` in the script, and the workflow file holds no second copy of them.
+When a run past the limit failed only because no runner took its jobs, the job prints a warning that names the run, and a person re-runs it.
+
+The limit was three attempts until 2026-12.
+Each job no runner takes waits about 15 minutes in GitHub's queue before GitHub cancels it, so three attempts covered about an hour.
+On 2026-11-24 main's CI run 45444463083 lost a macOS job on three attempts in 66 minutes, and the red run held the 0.5.271 release until a person re-ran it.
 
 When GitHub answers a read with HTTP 5xx, or the read gets no answer at all, the script tries it again after 5, 15 and 45 seconds.
 It makes a 4xx read only once, because a 4xx answer is about the request.
@@ -91502,7 +91508,7 @@ The script leaves these cases for a person:
   Such a job has no annotation with that message.
 - A self-hosted runner that did not take a job.
   Its annotation has another message.
-- A run on its third attempt.
+- A run past the limit.
 - A workflow other than `CI` and `Release`.
 
 The workflow's one job holds `actions: write` and no other permission.
@@ -92649,24 +92655,56 @@ That job installs the pinned nightly rustfmt as well as the stable toolchain, be
 
 ## The toolchain
 
-**Rust 1.99.0**, pinned across seven files and enforced in none of them
+**Rust 1.99.0**, pinned across six files and enforced in none of them
 locally:
 
 | Location | Form |
 |---|---|
-| `ci.yml` (5 jobs), `quality.yml` (3 jobs), `release.yml` | `dtolnay/rust-toolchain@<sha> # 1.99.0` |
+| [`.github/actions/rust-toolchain`](../../.github/actions/rust-toolchain/action.yml), which every workflow uses | `default: '1.99.0'` of the `toolchain` input |
 | `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](../../crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](../../crates/sipnab-bpf-types/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
 | `Dockerfile`, [`harness/sipnab/Dockerfile`](../../harness/sipnab/Dockerfile) | `FROM rust:1.99-slim-trixie@sha256:<digest>` |
 
-A commit SHA pins the action, so the **version lives in the trailing comment**.
-That makes the comment load-bearing rather than decorative.
+- `rust_toolchain_pins_agree` reads the action's default, and any `toolchain: X.Y.Z` a workflow step passes, and requires one version.
+- The Dockerfiles keep the tag beside the digest, because that gate parses `FROM rust:X.Y`.
 
-- `rust_toolchain_pins_agree` reads it.
-- It also asserts the ref really is a 40-hex SHA.
-  Otherwise an edit dropping back to `@1.98.0` would contribute
-  nothing to the comparison instead of failing it.
-- The Dockerfiles keep the tag beside the digest for the same reason.
-  That gate parses `FROM rust:X.Y`.
+### Toolchain downloads
+
+Every CI step that downloads a Rust toolchain, component or target retries a failed download.
+
+On 2026-11-19 the step "Install the pinned rustfmt (Linux)" of pull request #855's run 44439626369 failed on one HTTP 503 from `static.rust-lang.org`, before any test ran.
+
+- `rustup` makes one request for a channel manifest and does not retry it.
+  Measured with `rustup` 1.29.2 against a local server that answered 503: one request, exit status 1, with `RUSTUP_MAX_RETRIES=3` set.
+- The step ran a bare `rustup toolchain install`.
+- `dtolnay/rust-toolchain`, which installed the toolchain in 23 other steps, retried only a checksum mismatch during an update of the release server.
+
+The rule:
+
+- [`scripts/rustup-retry.sh`](../../scripts/rustup-retry.sh) runs `rustup` with the arguments the step passes.
+  - When `rustup` fails, the script waits and runs it again, on the schedule of [`scripts/fetch-pinned.sh`](../../scripts/fetch-pinned.sh): 5, 10, 20, 40, 60, 60 and 60 seconds, 8 attempts.
+  - The script makes one attempt only when the output shows HTTP 404 or 410, or "no release found": `rustup` gives those answers for a toolchain that does not exist.
+  - The exit status is the one `rustup` gave on the last attempt.
+- [`.github/actions/rust-toolchain`](../../.github/actions/rust-toolchain/action.yml) replaces `dtolnay/rust-toolchain` in every workflow.
+  It runs [`scripts/ci-rust-toolchain.sh`](../../scripts/ci-rust-toolchain.sh), which installs through `rustup-retry.sh` and gives the outputs `cachekey` and `name` in the form the old action gave them, so the cargo cache keys do not change.
+- A `run:` step that installs a toolchain, a component or a target calls `bash scripts/rustup-retry.sh <rustup arguments>`.
+- [`.clusterfuzzlite/Dockerfile`](../../.clusterfuzzlite/Dockerfile), which ClusterFuzzLite builds in CI, copies the script and `fetch-pinned.sh` into the image and installs its nightly through them.
+- [`scripts/tests/test_rustup_retry.py`](../../scripts/tests/test_rustup_retry.py) fails a step under `.github/`, or a Dockerfile line, that runs a downloading `rustup` command (`toolchain install`, `component add`, `target add`, `update`, `install`, `default`) without the script, or uses a third-party toolchain action.
+
+To add a step that needs Rust:
+
+1. Check out the repository first: GitHub reads the action from the checked-out tree.
+2. Add `uses: ./.github/actions/rust-toolchain`.
+   Pass `toolchain: nightly` for the floating nightly, and `components:` or `targets:` as comma-separated lists.
+3. For another `rustup` download in a `run:` step, write `bash scripts/rustup-retry.sh component add <name>` (from `bpf/`, `bash ../scripts/rustup-retry.sh`).
+
+To check it, run `python3 -m pytest scripts/tests/test_rustup_retry.py scripts/tests/test_rust_toolchain_action.py`.
+In a job's log, a retried download shows `rustup-retry: attempt N of 8 failed (exit S); trying again in D s`.
+
+If a step still fails:
+
+- `giving up` after 8 attempts means `static.rust-lang.org` failed for more than four minutes; re-run the job.
+- `not retried` means a 404, a 410 or "no release found": the toolchain name or date is wrong.
+- `rustup is not on PATH` means the runner has no `rustup`; the action does not install it.
 
 There is **no `rust-toolchain.toml` governing the crate**.
 

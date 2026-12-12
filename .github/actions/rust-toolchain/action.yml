@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+name: Rust toolchain
+description: >-
+  Install a Rust toolchain with rustup, retrying a failed download, and make
+  it the default. scripts/ci-rust-toolchain.sh does the work.
+
+# WHY THIS EXISTS (CI-TOOLCHAIN-DOWNLOAD-NO-RETRY)
+#
+# On 2026-11-19 the step "Install the pinned rustfmt (Linux)" of PR #855's run
+# 44439626369 failed on one HTTP 503 from static.rust-lang.org, before any test
+# ran, and failed "CI success". rustup makes one request for a channel manifest
+# and does not retry it. dtolnay/rust-toolchain, which installed the toolchain
+# in 23 steps, retried only a checksum mismatch during an update of the release
+# server, so a 503 failed those steps too.
+#
+# ONE RULE. Every toolchain, component and target download in a workflow goes
+# through scripts/rustup-retry.sh: through this action, or, for a `run:` step,
+# as `bash scripts/rustup-retry.sh <rustup arguments>`.
+# scripts/tests/test_rustup_retry.py fails a step under .github/ that
+# downloads one any other way.
+#
+# The default toolchain below is the one place the stable pin is written; a job
+# that needs another passes `toolchain:`. tests/site_journey_test.rs holds it
+# equal to the `rust-version` lines and the Docker images.
+#
+# The action is read from the checked-out tree, so a job checks out first
+# (a test holds that too). In pr-text.yml, a pull_request_target workflow, the
+# checkout names no ref, so the action and the script are main's.
+inputs:
+  toolchain:
+    description: A rustup toolchain name, e.g. 1.99.0 or nightly.
+    required: false
+    default: '1.99.0'
+  targets:
+    description: Target triples to install as well, separated by commas.
+    required: false
+    default: ''
+  components:
+    description: Components to install as well, separated by commas.
+    required: false
+    default: ''
+outputs:
+  cachekey:
+    description: >-
+      The rustc commit date and hash, 12 characters, as dtolnay/rust-toolchain
+      gave it, for cache keys.
+    value: ${{ steps.install.outputs.cachekey }}
+  name:
+    description: The toolchain that was installed.
+    value: ${{ steps.install.outputs.name }}
+runs:
+  using: composite
+  steps:
+    - id: install
+      name: Install Rust ${{ inputs.toolchain }}
+      shell: bash
+      env:
+        INPUT_TOOLCHAIN: ${{ inputs.toolchain }}
+        INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_COMPONENTS: ${{ inputs.components }}
+      run: |
+        bash "$GITHUB_WORKSPACE/scripts/ci-rust-toolchain.sh"

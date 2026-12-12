@@ -407,6 +407,10 @@ def test_every_action_the_job_uses_is_pinned_by_a_full_commit():
     uses = [s["uses"] for s in size_steps() if "uses" in s]
     assert uses, "the job uses no action, so this checks nothing"
     for u in uses:
+        # An action of this repository (./.github/actions/...) is the checked-out
+        # tree itself; every other one is pinned by a full commit.
+        if u.startswith("./.github/actions/"):
+            continue
         assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u), f"not pinned by a full commit: {u}"
 
 
@@ -431,9 +435,17 @@ def test_the_job_splits_the_symbols_before_it_measures():
 
 
 def test_the_job_uses_the_release_toolchain_pin():
-    def pin(steps):
-        return next(s["uses"] for s in steps if s.get("uses", "").startswith("dtolnay/rust-toolchain@"))
-    assert pin(size_steps()) == pin(release_steps())
+    # Both install Rust through .github/actions/rust-toolchain and neither
+    # passes a `toolchain:` of its own, so both get the action's one pin.
+    def job_text(text, job):
+        lines = text.splitlines()
+        start = lines.index(f"  {job}:")
+        end = next((k for k in range(start + 1, len(lines)) if re.match(r"  [\w-]+:\s*$", lines[k])), len(lines))
+        return "\n".join(lines[start:end])
+    for steps in (size_steps(), release_steps()):
+        assert any(s.get("uses") == "./.github/actions/rust-toolchain" for s in steps), "no toolchain step"
+    assert not re.search(r"(?m)^\s+toolchain:", job_text((ROOT / ".github/workflows/release.yml").read_text(), "build"))
+    assert not re.search(r"(?m)^\s+toolchain:", size_text())
 
 
 def test_the_job_reads_the_repository_and_nothing_more():

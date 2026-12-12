@@ -1329,7 +1329,7 @@ fn linux_packages(job: &Job) -> Vec<String> {
 /// What a job's steps run that the pinned toolchain installs only when asked,
 /// and the rustup component that provides it.
 ///
-/// `dtolnay/rust-toolchain` installs the minimal profile, which has neither
+/// `.github/actions/rust-toolchain` installs the minimal profile, which has neither
 /// clippy nor rustfmt. The self-hosted machine has both installed for its
 /// own use, so the feature matrix ran `cargo clippy` there for a month
 /// without asking for the component, and every leg but wasm failed on its
@@ -1345,7 +1345,7 @@ const COMPONENT_NEEDS: &[(&str, &str)] = &[
 fn toolchain_components(job: &Job) -> Vec<String> {
     steps_of(&job.body)
         .iter()
-        .filter(|s| s.contains("uses: dtolnay/rust-toolchain@"))
+        .filter(|s| s.contains("uses: ./.github/actions/rust-toolchain"))
         .flat_map(|s| {
             s.lines()
                 .filter_map(|l| l.trim_start().strip_prefix("components:"))

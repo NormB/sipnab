@@ -250,9 +250,9 @@ fn the_tree_is_formatted() -> Result<(), TestError> {
 }
 
 /// The command that installs the rustfmt named in .rustfmt-toolchain, as CI's
-/// Format step runs it.
-const PIN_INSTALL: &str =
-    r#"rustup toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt"#;
+/// Format step runs it: through scripts/rustup-retry.sh, which retries a failed
+/// download (CI-TOOLCHAIN-DOWNLOAD-NO-RETRY).
+const PIN_INSTALL: &str = r#"bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt"#;
 
 /// The lines of a shell script or workflow that are not comments.
 fn code_lines(body: &str) -> impl Iterator<Item = &str> {

@@ -208,7 +208,7 @@ jobs:
       # rather than the instance — a build product that is generated cannot go
       # stale.
       - id: toolchain
-        uses: dtolnay/rust-toolchain@70dec6087f2cb6bab9fbac4da23160afbe848e91 # 1.99.0
+        uses: ./.github/actions/rust-toolchain
         with:
           targets: wasm32-unknown-unknown
       # Restored on every run and saved, at the end of this job, from main
