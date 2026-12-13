@@ -27,6 +27,13 @@ entry that carries them.
 - **Dependencies move to their latest compatible releases.**
   - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
 
+### Security
+
+- **A HEP listener warns when its `plain` secret crosses the network in clear text.**
+  - Was: a non-loopback listener in `--hep-auth-mode plain` without TLS started silently, though each packet carries the secret readably and replayably.
+  - Effect: it logs a startup warning naming `--hep-auth-mode hmac` and `--hep-listen-transport tls`, then starts as before.
+  - Docs: [HEP](docs/hep.md), [Threat model](docs/threat-model.md).
+
 ## [0.5.286] - 2026-12-12
 
 ### Changed

@@ -316,6 +316,10 @@ Each item below is a threat the code does not fully answer today.
     - So anyone on the path can read and reuse it.
     - Nothing stops replays.
   - The HMAC mode fixes both, but only another sipnab sends it.
+  - The listener still starts in `plain` mode on a non-loopback address
+    without TLS, because Kamailio's `siptrace` speaks only `plain`. It logs
+    a warning that names the fixes
+    ([`src/capture/hep.rs::plain_secret_warning`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs)).
   - A source allowlist alone trusts UDP source addresses. An attacker can
     forge those.
 - **Exec hooks inherit the environment.**
