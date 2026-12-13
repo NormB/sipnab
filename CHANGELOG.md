@@ -24,6 +24,8 @@ entry that carries them.
 - **`walkdir` moves to 3.1.0, its new major release.**
   - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
   - Effect: osv.dev lists no advisory against 3.1.0.
+- **Dependencies move to their latest compatible releases.**
+  - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
 
 ## [0.5.286] - 2026-12-12
 
