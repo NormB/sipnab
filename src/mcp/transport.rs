@@ -480,12 +480,23 @@ mod http {
                 .verify_claims(provided, chrono::Utc::now().timestamp())
             else {
                 if let Some(lock) = peer.and_then(|ip| state.throttle.record_failure(ip, now)) {
-                    tracing::warn!(
-                        "MCP HTTP locked out {} for {}s after {} failed bearer logins",
-                        lock.peer,
-                        lock.duration.as_secs(),
-                        lock.failures
-                    );
+                    if lock.shared {
+                        tracing::warn!(
+                            "MCP HTTP locked out every address it does not track, {} among \
+                             them, for {}s after {} failed bearer logins: more addresses are \
+                             failing than [limits] max_tracked_peers holds",
+                            lock.peer,
+                            lock.duration.as_secs(),
+                            lock.failures
+                        );
+                    } else {
+                        tracing::warn!(
+                            "MCP HTTP locked out {} for {}s after {} failed bearer logins",
+                            lock.peer,
+                            lock.duration.as_secs(),
+                            lock.failures
+                        );
+                    }
                 }
                 return state.unauthorized(Some(ERROR_INVALID_TOKEN));
             };
