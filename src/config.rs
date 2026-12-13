@@ -337,7 +337,10 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
     );
     // [metrics] and [hep] hold the listeners' TLS files, the settings a
     // deployment fixes once rather than types on every run.
-    m.insert("metrics", ["tls_cert", "tls_key"].as_slice());
+    m.insert(
+        "metrics",
+        ["allowed_hosts", "tls_cert", "tls_key"].as_slice(),
+    );
     m.insert(
         "hep",
         [
@@ -794,6 +797,10 @@ impl ClientCertAuth {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default)]
 pub struct MetricsConfig {
+    /// `Host` header values the metrics endpoint accepts beyond `localhost`,
+    /// `127.0.0.1`, `::1` and the bound address, against DNS rebinding.
+    /// `"*"` disables the check. `--metrics-allowed-host` replaces the list.
+    pub allowed_hosts: Option<Vec<String>>,
     /// PEM certificate chain the metrics endpoint serves HTTPS with. Needs
     /// `tls_key`. `--metrics-tls-cert` replaces it.
     pub tls_cert: Option<String>,

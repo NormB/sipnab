@@ -8,6 +8,22 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Security
+
+- **The `--metrics` endpoint refuses a `Host` it does not know, against DNS rebinding.**
+  - Was: The endpoint served any `Host`, so a web page could read a loopback metrics endpoint through your browser.
+  - Effect: It answers `localhost`, `127.0.0.1`, `::1` and the bound address; any IP on a wildcard bind. Others get `403`, before the credential check.
+  - Do: When Prometheus scrapes by name, add `--metrics-allowed-host <name>` or `[metrics] allowed_hosts`; `*` turns the check off.
+  - Docs: [Which `Host` names the metrics server answers](docs/prometheus-metrics.md#which-host-names-the-metrics-server-answers)
+- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
+  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
+  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
+  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
+  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
+  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
+
 ## [0.5.287] - 2026-12-13
 
 ### Added
@@ -29,12 +45,6 @@ entry that carries them.
 
 ### Security
 
-- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
-  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
-  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
-  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
-  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
-  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
 - **HTTP MCP locks out an address that keeps sending bad bearer tokens.**
   - Was: Nothing limited failed logins, so a client could guess a short static `--mcp-token` as fast as sipnab answered `401`.
   - Effect: After 10 bad tokens from one address, its requests get `429` with `Retry-After` for 1 second, doubling per further bad token up to 5 minutes.

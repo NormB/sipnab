@@ -1495,6 +1495,10 @@ A standalone metrics endpoint, which takes HTTP Basic:
 sipnab -N -d eth0 --metrics 0.0.0.0:9100 --metrics-auth-file /etc/sipnab/metrics.cred --json
 ```
 
+When Prometheus scrapes it by name rather than by IP address, add
+`--metrics-allowed-host <that name>`. The endpoint refuses names it does not
+know, against DNS rebinding.
+
 Or serve the metrics from the REST API, so one port carries both.
 That side takes the same Bearer token as every other REST route:
 
