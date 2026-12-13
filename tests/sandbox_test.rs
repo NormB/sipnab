@@ -610,8 +610,9 @@ fn seccomp_enforce_without_an_allowlist_refuses_to_capture() -> Result<(), TestE
 ///
 /// Until 0.5.286 the ruleset installed first and left the list out, so the
 /// filter's read came back `EACCES` and `enforce` refused every run that
-/// asked for both. The list here permits every system call number below 512,
-/// so the filter installs and kills nothing on any host.
+/// asked for both. The list here permits every system call number below 231
+/// and every higher one a run makes on x86_64 and aarch64, so the filter
+/// installs and kills nothing.
 #[test]
 fn the_path_sandbox_and_an_enforcing_filter_run_together() -> Result<(), TestError> {
     if !landlock_or_skip() {
@@ -628,7 +629,15 @@ fn the_path_sandbox_and_an_enforcing_filter_run_together() -> Result<(), TestErr
     }
     let dir = tempfile::tempdir()?;
     let list = dir.path().join("seccomp.allow");
-    let numbers: Vec<String> = (0..512).map(|n| n.to_string()).collect();
+    // A classic-BPF filter holds at most 254 calls, so not every number fits:
+    // every call below 231, and the higher ones a run makes on x86_64 and
+    // aarch64 (openat, newfstatat, accept4, epoll, prlimit64, getrandom,
+    // statx, rseq, clone3, faccessat2 and their neighbors).
+    let high = [
+        231, 232, 233, 242, 257, 262, 270, 273, 278, 281, 288, 290, 291, 293, 302, 318, 332, 334,
+        435, 439,
+    ];
+    let numbers: Vec<String> = (0..231).chain(high).map(|n: u32| n.to_string()).collect();
     let header = format!(
         "{} {}\n",
         sipnab::seccomp::FEATURES_HEADER,
