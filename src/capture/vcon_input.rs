@@ -398,8 +398,8 @@ pub fn reset_read_report() {
 #[cfg(feature = "vcon")]
 pub use reader::{
     ContainerError, ReaderKeys, Rebuilt, RebuiltMessage, Refused, form_of_bytes, into_stores,
-    open_bytes, opener, packets, read_file, read_file_reporting, read_opened, rebuild,
-    set_reader_keys,
+    open_bytes, opener, packets, read_file, read_file_reporting, read_file_reporting_no_links,
+    read_opened, rebuild, set_reader_keys,
 };
 
 #[cfg(all(feature = "native", not(feature = "vcon")))]
@@ -664,6 +664,21 @@ mod reader {
     pub fn read_file_reporting(path: &std::path::Path) -> Result<Rebuilt, Box<Refused>> {
         let source = crate::capture::archive::source_name(path);
         let file = std::fs::File::open(path)
+            .map_err(|e| unread(&source, ContainerError::Unreadable(e.to_string())))?;
+        read_opened_reporting_as(file, &source)
+    }
+
+    /// [`read_file_reporting`] of a canonical `path`, opened through no
+    /// symbolic link in any of its components ([`crate::no_links`]), for a
+    /// directory a remote caller names: a link swapped in after the path was
+    /// listed fails the open instead of being followed.
+    ///
+    /// # Errors
+    ///
+    /// As [`read_file_reporting`].
+    pub fn read_file_reporting_no_links(path: &std::path::Path) -> Result<Rebuilt, Box<Refused>> {
+        let source = crate::capture::archive::source_name(path);
+        let file = crate::no_links::open(path, crate::no_links::Access::Read)
             .map_err(|e| unread(&source, ContainerError::Unreadable(e.to_string())))?;
         read_opened_reporting_as(file, &source)
     }

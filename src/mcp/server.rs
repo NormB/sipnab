@@ -1173,11 +1173,15 @@ impl SipnabMcp {
     /// member's own file name may happen to match a separate capture in the
     /// root, and following it there would return a different frame.
     ///
+    /// The file is opened here, confined to the root
+    /// ([`Self::open_in_root`]), and the pointer is followed through that
+    /// descriptor, so a link swapped in after the check cannot lead the read
+    /// out of the root.
+    ///
     /// # Returns
     ///
-    /// `(confined source, name to show)`. The confined source is what
-    /// [`crate::capture::resolve`] is handed; the name is the in-root file
-    /// name, or `<archive name>/<member>`.
+    /// The [`ConfinedSource`]: the source string, the name to show, and the
+    /// open file to follow the pointer through.
     ///
     /// # Errors
     ///
@@ -1186,18 +1190,18 @@ impl SipnabMcp {
     pub(crate) fn confine_pointer_source(
         &self,
         source: &str,
-    ) -> Result<(String, String), rmcp::ErrorData> {
+    ) -> Result<ConfinedSource, rmcp::ErrorData> {
         let path = std::path::Path::new(source);
         for ancestor in path.ancestors().skip(1) {
             let Some(name) = ancestor.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let Ok(archive) = self.resolve_in_root(name) else {
+            let Ok((archive, Ok(file))) = self.open_in_root(name) else {
                 continue;
             };
-            let is_archive = archive.is_file()
+            let is_archive = file.metadata().is_ok_and(|m| m.is_file())
                 && matches!(
-                    crate::capture::archive::container_format(&archive),
+                    crate::capture::file::Member::opened(&archive, &file).container_format(),
                     Ok(Some(f)) if crate::capture::archive::unwraps(f)
                 );
             if !is_archive {
@@ -1207,17 +1211,55 @@ impl SipnabMcp {
                 continue;
             };
             let rest = rest.to_string_lossy();
-            return Ok((
-                format!("{}/{rest}", archive.display()),
-                format!("{name}/{rest}"),
-            ));
+            return Ok(ConfinedSource {
+                source: format!("{}/{rest}", archive.display()),
+                name: format!("{name}/{rest}"),
+                opened: crate::capture::resolve::OpenedSource::pinned(archive, Ok(file), true),
+            });
         }
         let leaf = path
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let resolved = self.resolve_in_root(&leaf)?;
-        Ok((resolved.display().to_string(), leaf))
+        // A failed open travels in the source, so following the pointer
+        // reports it as the unreadable source it is.
+        let (resolved, opened) = self.open_in_root(&leaf)?;
+        Ok(ConfinedSource {
+            source: resolved.display().to_string(),
+            name: leaf,
+            opened: crate::capture::resolve::OpenedSource::pinned(resolved, opened, false),
+        })
+    }
+
+    /// Open a caller-supplied FILENAME inside the configured root, for a
+    /// tool that READS it.
+    ///
+    /// [`Self::resolve_in_root`]'s rules, and then the open itself is
+    /// confined to the root ([`crate::capture::output_guard::open_bare_name`]):
+    /// a link swapped in after the check cannot lead the open out of it. A
+    /// FIFO or device at the name is refused through the descriptor.
+    ///
+    /// # Returns
+    ///
+    /// The resolved path, for messages, and the open's result, which the
+    /// caller words in its own terms. Read through the file, never by the
+    /// path.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::resolve_in_root`]: file tools off, or a name that is not
+    /// bare or leads outside the root, at the check or at the open.
+    pub(crate) fn open_in_root(
+        &self,
+        name: &str,
+    ) -> Result<(std::path::PathBuf, std::io::Result<std::fs::File>), rmcp::ErrorData> {
+        use crate::capture::output_guard::{OpenBareNameError, open_bare_name};
+        let root = self.file_root.as_ref().ok_or_else(file_tools_disabled)?;
+        match open_bare_name(root, name) {
+            Ok((path, file)) => Ok((path, crate::capture::file::refuse_opened_non_file(file))),
+            Err(OpenBareNameError::Refused(refusal)) => Err(bare_name_refusal(name, refusal)),
+            Err(OpenBareNameError::Io(e)) => Ok((root.join(name), Err(e))),
+        }
     }
 
     /// Resolve a caller-supplied FILENAME inside the configured root.
@@ -1235,14 +1277,7 @@ impl SipnabMcp {
         &self,
         name: &str,
     ) -> Result<std::path::PathBuf, rmcp::ErrorData> {
-        let root = self.file_root.as_ref().ok_or_else(|| {
-            errors::refuse(
-                Reason::NotEnabled,
-                "file tools are disabled: start sipnab with --mcp-file-root <DIR> \
-                 to enable them"
-                    .to_string(),
-            )
-        })?;
+        let root = self.file_root.as_ref().ok_or_else(file_tools_disabled)?;
 
         // A symlink someone already placed in the root is one normal
         // component and passes every string check, and the kernel follows it
@@ -1253,36 +1288,8 @@ impl SipnabMcp {
         // `-O` uses, and it is the rule the REST file routes apply as well, so
         // the two surfaces cannot drift apart. The resolved path is what gets
         // returned, so a caller is told where the bytes will actually land.
-        use crate::capture::output_guard::{BareNameRefusal, confine_bare_name};
-        confine_bare_name(root, name).map_err(|refusal| match refusal {
-            BareNameRefusal::Empty => errors::refuse(
-                Reason::InvalidValue,
-                "filename must not be empty".to_string(),
-            ),
-            BareNameRefusal::ControlCharacter => errors::refuse(
-                Reason::PathRefused,
-                format!(
-                    "{name:?} contains a control character. These tools take a \
-                     plain file name inside the configured --mcp-file-root."
-                ),
-            ),
-            BareNameRefusal::NotBare => errors::refuse(
-                Reason::PathRefused,
-                format!(
-                    "'{name}' is not a bare filename. These tools take a name, not \
-                     a path, and write only inside the configured --mcp-file-root."
-                ),
-            ),
-            BareNameRefusal::Outside(resolved) => errors::refuse(
-                Reason::PathRefused,
-                format!(
-                    "'{name}' resolves outside the configured --mcp-file-root. \
-                     The name is a link to '{}', and these tools write only \
-                     inside the root.",
-                    resolved.display()
-                ),
-            ),
-        })
+        crate::capture::output_guard::confine_bare_name(root, name)
+            .map_err(|refusal| bare_name_refusal(name, refusal))
     }
 
     /// A directory a read-only tool reads: `.` for `--mcp-file-root` itself,
@@ -1301,14 +1308,7 @@ impl SipnabMcp {
         name: &str,
     ) -> Result<std::path::PathBuf, rmcp::ErrorData> {
         if name == "." {
-            let root = self.file_root.as_ref().ok_or_else(|| {
-                errors::refuse(
-                    Reason::NotEnabled,
-                    "file tools are disabled: start sipnab with --mcp-file-root <DIR> \
-                     to enable them"
-                        .to_string(),
-                )
-            })?;
+            let root = self.file_root.as_ref().ok_or_else(file_tools_disabled)?;
             return Ok(root.canonicalize().unwrap_or_else(|_| root.clone()));
         }
         self.resolve_in_root(name)
@@ -1342,7 +1342,20 @@ impl SipnabMcp {
         // naming that flag, which is the cause. Its gate is never authorized
         // (nothing writes), so asking the gate first answered "persistence is
         // off", which is true and names the wrong remedy.
-        let target = self.resolve_in_root(name)?;
+        self.resolve_in_root(name)?;
+        // The write goes to the NAME in the canonical root, never to where a
+        // link at the name leads, and every writer opens its output with
+        // `CreateMode::NewNoLinks`: a link anywhere in the path, at the name
+        // or a directory on the way, dangling or swapped in after this check,
+        // fails the open (`crate::no_links`). Writing to a link's target
+        // instead left a window in which a directory the link passes through
+        // could be swapped for a link out of the root.
+        let target = self
+            .file_root
+            .as_ref()
+            .map(|root| root.canonicalize().unwrap_or_else(|_| root.clone()))
+            .ok_or_else(file_tools_disabled)?
+            .join(name);
         // Then the persistence gate: while an operator has switched
         // persistence off, no tool writes call content into the root. Every
         // file tool that writes resolves its output here, so this is the one
@@ -1389,6 +1402,68 @@ impl SipnabMcp {
     }
 }
 
+/// A frame pointer's source confined to the file root by
+/// [`SipnabMcp::confine_pointer_source`].
+pub(crate) struct ConfinedSource {
+    /// What [`crate::capture::resolve`] is handed as the pointer's source:
+    /// the in-root capture's path, or `<archive path>/<member>`.
+    pub(crate) source: String,
+    /// The name to show: the in-root file name, or `<archive name>/<member>`.
+    pub(crate) name: String,
+    /// The capture, or the archive that holds it, opened confined to the
+    /// root. Follow the pointer through it
+    /// ([`crate::capture::resolve::resolve_opened`]), never by `source`.
+    pub(crate) opened: crate::capture::resolve::OpenedSource,
+}
+
+/// The refusal every file tool gives when no `--mcp-file-root` is set.
+fn file_tools_disabled() -> rmcp::ErrorData {
+    errors::refuse(
+        Reason::NotEnabled,
+        "file tools are disabled: start sipnab with --mcp-file-root <DIR> \
+         to enable them"
+            .to_string(),
+    )
+}
+
+/// The file tools' wording of a [`crate::capture::output_guard::BareNameRefusal`]
+/// of `name`.
+fn bare_name_refusal(
+    name: &str,
+    refusal: crate::capture::output_guard::BareNameRefusal,
+) -> rmcp::ErrorData {
+    use crate::capture::output_guard::BareNameRefusal;
+    match refusal {
+        BareNameRefusal::Empty => errors::refuse(
+            Reason::InvalidValue,
+            "filename must not be empty".to_string(),
+        ),
+        BareNameRefusal::ControlCharacter => errors::refuse(
+            Reason::PathRefused,
+            format!(
+                "{name:?} contains a control character. These tools take a \
+                 plain file name inside the configured --mcp-file-root."
+            ),
+        ),
+        BareNameRefusal::NotBare => errors::refuse(
+            Reason::PathRefused,
+            format!(
+                "'{name}' is not a bare filename. These tools take a name, not \
+                 a path, and write only inside the configured --mcp-file-root."
+            ),
+        ),
+        BareNameRefusal::Outside(resolved) => errors::refuse(
+            Reason::PathRefused,
+            format!(
+                "'{name}' resolves outside the configured --mcp-file-root. \
+                 The name is a link to '{}', and these tools write only \
+                 inside the root.",
+                resolved.display()
+            ),
+        ),
+    }
+}
+
 impl SipnabMcp {
     /// The suppression list governing a lint run, explicit or discovered.
     ///
@@ -1407,9 +1482,12 @@ impl SipnabMcp {
     ) -> Result<Option<crate::sip::lint::SuppressionFile>, rmcp::ErrorData> {
         if let Some(name) = explicit {
             // The same one-component, symlink-resolved resolver every file
-            // tool uses, rather than a second path check that could differ.
-            let path = self.resolve_in_root(name)?;
-            let file = crate::sip::lint::SuppressionFile::load(&path).map_err(|e| {
+            // tool uses, rather than a second path check that could differ,
+            // and read through the descriptor its confined open returned.
+            let (path, opened) = self.open_in_root(name)?;
+            let file =
+                opened.and_then(|file| crate::sip::lint::SuppressionFile::read_from(&path, file));
+            let file = file.map_err(|e| {
                 errors::refuse_param(
                     Reason::InvalidValue,
                     "suppression_file",
@@ -4652,11 +4730,15 @@ impl SipnabMcp {
                 ),
             )
         })?;
-        let path = self.resolve_in_root(name)?;
-
-        let size = std::fs::metadata(&path)
-            .map_err(|e| errors::refuse_param(Reason::NotFound, "uri", format!("'{name}': {e}")))?
-            .len();
+        // Read through the descriptor the confined open returned, never by
+        // the path: the bytes go back to the agent, so a link swapped in after
+        // the check must not be able to hand it a file from outside the root.
+        let (_, opened) = self.open_in_root(name)?;
+        let not_found = |e: std::io::Error| {
+            errors::refuse_param(Reason::NotFound, "uri", format!("'{name}': {e}"))
+        };
+        let mut file = opened.map_err(not_found)?;
+        let size = file.metadata().map_err(not_found)?.len();
         refuse_past_resource_limit(
             &format!("'{name}'"),
             size,
@@ -4664,7 +4746,8 @@ impl SipnabMcp {
             "copy the file from --mcp-file-root instead",
         )?;
 
-        let bytes = std::fs::read(&path)
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut file, &mut bytes)
             .map_err(|e| rmcp::ErrorData::internal_error(format!("'{name}': {e}"), None))?;
 
         // A capture is bytes, not text, and a lossy UTF-8 conversion would
@@ -8318,7 +8401,11 @@ impl SipnabMcp {
                                     pointer.source, e.message
                                 ),
                             }),
-                            Ok((confined_source, name)) => {
+                            Ok(ConfinedSource {
+                                source: confined_source,
+                                name,
+                                opened,
+                            }) => {
                                 // Resolve against the CONFINED path, never the
                                 // one the pointer carried.
                                 let confined = crate::capture::packet::FrameRef {
@@ -8329,7 +8416,7 @@ impl SipnabMcp {
                                     // kind of thing the pointer named.
                                     kind: pointer.kind.clone(),
                                 };
-                                match crate::capture::resolve::resolve(&confined) {
+                                match crate::capture::resolve::resolve_opened(&confined, opened) {
                                     Err(e) => serde_json::json!({
                                         "pointer": text,
                                         "status": "unresolvable",
@@ -8504,17 +8591,22 @@ impl SipnabMcp {
         // Listing a directory is one syscall per entry and stays on this
         // thread; reading the files is the sweep's job, on its own.
         // The listing `list_captures` answers with, symbolic links excluded,
-        // so the sweep never reads a file outside the root through one.
-        let candidates: Vec<std::path::PathBuf> = crate::capture::archive::listed_files(root)
-            .map_err(|e| {
-                rmcp::ErrorData::internal_error(
-                    format!("cannot read {}: {e}", root.display()),
-                    None,
-                )
-            })?
-            .into_iter()
-            .map(|(path, _)| path)
-            .collect();
+        // so the sweep never reads a file outside the root through one. The
+        // root is listed by its canonical path, so each candidate is one the
+        // sweep can open through no link at all: a link swapped in after the
+        // listing is unreadable, not followed.
+        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.clone());
+        let candidates: Vec<std::path::PathBuf> =
+            crate::capture::archive::listed_files(&canonical_root)
+                .map_err(|e| {
+                    rmcp::ErrorData::internal_error(
+                        format!("cannot read {}: {e}", root.display()),
+                        None,
+                    )
+                })?
+                .into_iter()
+                .map(|(path, _)| path)
+                .collect();
 
         let job_id = self
             .sweeps
@@ -8745,7 +8837,7 @@ impl SipnabMcp {
             let summary = crate::rtp::audio_export::write_dialog_audio(
                 &audio,
                 &path,
-                crate::new_file::CreateMode::NewOnly,
+                crate::new_file::CreateMode::NewNoLinks,
             )
             .map_err(writing)?;
             (summary, absence)
@@ -8819,7 +8911,9 @@ impl SipnabMcp {
         // output guard, and the outcome is right for a different reason: that
         // file is already loaded, and re-reading it under a new identity would
         // duplicate what the store holds.
-        let path = self.resolve_in_root(&params.filename)?;
+        // Opened here, confined to the root, and read through this
+        // descriptor: a link swapped in after the check is not followed.
+        let (path, opened) = self.open_in_root(&params.filename)?;
 
         // A live capture's writer never finishes, so a second writer against
         // the same stores would race it for as long as the process runs. This
@@ -8915,6 +9009,7 @@ impl SipnabMcp {
             let load = super::load::spawn(
                 super::load::LoadSource {
                     path: path.clone(),
+                    opened: Some(opened),
                     options: self.pipeline_options,
                 },
                 &params.filename,
@@ -10781,7 +10876,7 @@ pub(crate) fn write_messages_to_pcap(
             export_mode: PcapExportMode::Raw,
             interface: None,
             provenance: Some(note),
-            create: crate::new_file::CreateMode::NewOnly,
+            create: crate::new_file::CreateMode::NewNoLinks,
         },
     )?;
     let mut written = 0;

@@ -103,10 +103,24 @@ impl SuppressionFile {
     /// opposite of what they asked for.
     pub fn load(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let path = path.as_ref();
-        let text = std::fs::read_to_string(path)?;
+        Self::read_from(path, std::fs::File::open(path)?)
+    }
+
+    /// Read a suppression list from `reader`, a file the caller opened for
+    /// `path`, which names it and is not opened again.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the read error, or one for text that is not UTF-8.
+    pub fn read_from(
+        path: impl AsRef<Path>,
+        mut reader: impl std::io::Read,
+    ) -> std::io::Result<Self> {
+        let mut text = String::new();
+        reader.read_to_string(&mut text)?;
         let config = LintConfig::new().suppress_list(&text);
         Ok(Self {
-            path: path.to_path_buf(),
+            path: path.as_ref().to_path_buf(),
             patterns: config.suppressions().to_vec(),
         })
     }

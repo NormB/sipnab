@@ -16,6 +16,11 @@ pub enum CreateMode {
     Replace,
     /// Create the file only if nothing is at the path yet.
     NewOnly,
+    /// [`Self::NewOnly`], through no symbolic link in any component of the
+    /// path ([`crate::no_links`]). For a canonical path inside a directory a
+    /// remote caller writes into, such as `--mcp-file-root`: a directory on
+    /// the way swapped for a link after the path was checked fails the open.
+    NewNoLinks,
 }
 
 /// Open `path` for writing as `mode` says. `NewOnly` creates with `mode_bits`
@@ -55,6 +60,12 @@ pub fn open_for_write(
             let _ = mode_bits;
             opts.open(path)
         }
+        #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+        CreateMode::NewNoLinks => {
+            crate::no_links::open(path, crate::no_links::Access::CreateNew(mode_bits))
+        }
+        #[cfg(not(all(not(target_arch = "wasm32"), feature = "native")))]
+        CreateMode::NewNoLinks => open_for_write(path, CreateMode::NewOnly, mode_bits),
     }
 }
 
@@ -64,8 +75,23 @@ pub fn open_for_write(
 ///
 /// What the open or the write returned.
 pub fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_created(path, bytes, CreateMode::NewOnly)
+}
+
+/// [`write_new`] through no symbolic link in any component of `path`
+/// ([`CreateMode::NewNoLinks`]).
+///
+/// # Errors
+///
+/// What the open or the write returned.
+pub fn write_new_no_links(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_created(path, bytes, CreateMode::NewNoLinks)
+}
+
+/// Create `path` as `mode` says and write `bytes` to it.
+fn write_created(path: &Path, bytes: &[u8], mode: CreateMode) -> std::io::Result<()> {
     use std::io::Write;
-    let mut file = open_for_write(path, CreateMode::NewOnly, 0o666)?;
+    let mut file = open_for_write(path, mode, 0o666)?;
     file.write_all(bytes)
 }
 
