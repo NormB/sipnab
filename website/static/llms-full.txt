@@ -2778,6 +2778,10 @@ A standalone metrics endpoint, which takes HTTP Basic:
 sipnab -N -d eth0 --metrics 0.0.0.0:9100 --metrics-auth-file /etc/sipnab/metrics.cred --json
 ```
 
+When Prometheus scrapes it by name rather than by IP address, add
+`--metrics-allowed-host <that name>`. The endpoint refuses names it does not
+know, against DNS rebinding.
+
 Or serve the metrics from the REST API, so one port carries both.
 That side takes the same Bearer token as every other REST route:
 
@@ -7053,6 +7057,24 @@ Both publish the same series with the same values, so a rule or dashboard
 built against one works against the other. Every series in the table above is
 on both.
 
+### Which `Host` names the metrics server answers
+
+The standalone metrics server refuses a request whose `Host` header names a
+host it does not know, as the REST API does. This stops DNS rebinding: a web
+page that points its own name at `127.0.0.1` cannot read a loopback endpoint
+through your browser.
+
+- It answers `localhost`, `127.0.0.1`, `::1` and the address `--metrics`
+  binds, on any port. On a `0.0.0.0` or `::` bind it answers any IP address.
+- Any other name gets `403`, before the credential check. A request with no
+  `Host` gets `400`.
+- When Prometheus scrapes by name, add that name with
+  `--metrics-allowed-host capture01.example.net` (repeatable), or list it
+  in `[metrics] allowed_hosts` in `sipnab.toml`. A `name:port` entry
+  accepts that port only.
+- `--metrics-allowed-host '*'` turns the check off. Pair that with a
+  firewall that admits only your scrapers.
+
 ## Prometheus scrape config
 
 ```yaml
@@ -7079,7 +7101,8 @@ server (`--metrics`) serves HTTPS instead of plain HTTP on its port:
 ```bash
 sudo sipnab -N -d eth0 --user sipnab --metrics 0.0.0.0:9090 \
   --metrics-auth-file /etc/sipnab/metrics.auth \
-  --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key
+  --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key \
+  --metrics-allowed-host capture01.example.net
 ```
 
 A root run reads the credential file, the certificate and the key after it
@@ -18250,7 +18273,7 @@ account, for example `root:sipnab` mode `640` with `--user sipnab`.
 | `401` | REST API, MCP | No bearer token, an expired or revoked one, one from the other surface's key, or one scoped too narrowly for the route. A `metrics` token gets `401` on `/v1/stats` |
 | `401` | MCP `/health` | No token: on MCP, `/health` needs one. The REST API's `/health` does not |
 | `401` | metrics | No HTTP Basic credential, on a routable bind |
-| `403` | REST API, MCP | The `Host` header names a host not on `--api-allowed-host` or `--mcp-allowed-host` |
+| `403` | REST API, MCP, metrics | The `Host` header names a host not on `--api-allowed-host`, `--mcp-allowed-host` or `--metrics-allowed-host` |
 | `404` | metrics `/health` | The standalone metrics server has no `/health`. Check `/metrics` instead |
 | `503` | REST API, MCP, metrics | The client is over its rate limit or the in-flight cap. The limiter runs before authentication, so `503` says nothing about the credential |
 
@@ -24364,6 +24387,7 @@ This applies to root runs and to unprivileged runs set up with
 | `--metrics` | `<ADDR>` | -- | 0.3.0 | Prometheus metrics endpoint (e.g., `127.0.0.1:9090`). Serves in BOTH TUI and headless (`-N`) runs — headless is where a container or systemd unit uses it. sipnab **refuses** a non-loopback bind (e.g. `0.0.0.0:9090`) unless you also pass `--metrics-auth`/`--metrics-auth-file`, and the run then exits non-zero rather than carrying on without an endpoint — so in `sipnab -N -d eth0 --metrics 0.0.0.0:9090 && echo serving` the `echo` never runs, matching `--api`. Note a file run (`-I`) exits as soon as it finishes the capture, so there is little to scrape; the endpoint is for long-lived runs — a live device, `--hep-listen`, or a served API/MCP. Not served on the `--cores N` parallel offline path, which finishes and exits before a scrape could land; sipnab warns when you combine them. Feature: `metrics` |
 | `--metrics-auth` | `<USER:PASS>` | -- | 0.3.0 | HTTP Basic auth credentials (`user:pass`) required by the metrics endpoint; requests must send `Authorization: Basic <base64>`. Prefer `--metrics-auth-file`. Feature: `metrics` |
 | `--metrics-auth-file` | `<FILE>` | -- | 0.5.28 | Read the metrics Basic-auth `user:pass` from a file (contents trimmed), keeping the secret out of the process list. Takes precedence over `--metrics-auth`. Feature: `metrics` |
+| `--metrics-allowed-host` | `<HOST>` | -- | Unreleased | Additional `Host` header values the standalone metrics endpoint accepts (repeatable), against DNS rebinding: the same rule as [`--api-allowed-host`](#network-listeners). Accepted by default: `localhost`, `127.0.0.1`, `::1` and the address `--metrics` binds, on any port, and any IP address when it binds `0.0.0.0` or `::`. Add the name Prometheus scrapes by; `name:port` accepts that port only. Any other `Host` gets `403`, and a request with no `Host` gets `400`. `*` disables the check (not recommended). Refused without `--metrics`. See [Which `Host` names the metrics server answers](prometheus-metrics.md#which-host-names-the-metrics-server-answers). Config: `[metrics] allowed_hosts`, which the flag replaces. Feature: `metrics` |
 | `--metrics-tls-cert` | `<FILE>` | -- | 0.5.203 | Serve the metrics endpoint over HTTPS with this PEM certificate chain, the server's certificate first. Needs `--metrics-tls-key`; either alone stops sipnab at startup rather than serving plain HTTP on a port meant for HTTPS. The port then speaks HTTPS only: TLS 1.2 and 1.3 (TLS 1.3 alone under `--tls-profile cnsa2`), no client certificates; scrapers still authenticate with `--metrics-auth`. A file sipnab cannot read, or that holds no certificate, stops it at startup naming the file. Refused without `--metrics`. See [Metrics TLS](prometheus-metrics.md#metrics-tls). sipnab refuses an empty path with exit `2`, and an empty `[metrics] tls_cert` with exit `1`. Feature: `metrics`. Config: `[metrics] tls_cert` |
 | `--metrics-tls-key` | `<FILE>` | -- | 0.5.203 | PEM private key for `--metrics-tls-cert`. sipnab **refuses a key that every user on the host can read** (`chmod 600` it; group-readable stays allowed), a file with no private key, and a key that does not belong to the certificate, each at startup and naming the file. Refused without `--metrics`. sipnab refuses an empty path with exit `2`, and an empty `[metrics] tls_key` with exit `1`. Feature: `metrics`. Config: `[metrics] tls_key` |
 | `--api` | `<ADDR>` | -- | 0.3.0 | REST API endpoint (e.g., `0.0.0.0:8080`). Feature: `api` |
@@ -24482,6 +24506,7 @@ This applies to root runs and to unprivileged runs set up with
 - `sipnab -N -L 0.0.0.0:9063 --hep-listen-transport tls --hep-tls-cert /etc/sipnab/collector.pem --hep-tls-key /etc/sipnab/collector.key --hep-parse --hep-allow 192.0.2.0/24` — the same listener bounded by source address instead: TLS encrypts the path, and `--hep-allow` is still what says which addresses may speak on it
 - `sipnab -N -I capture.pcap --metrics 127.0.0.1:9090 --metrics-auth-file /etc/sipnab/metrics.cred` — loopback metrics endpoint reading its Basic-auth credential from a file (keeps user:pass out of the process list)
 - `sudo sipnab -d eth0 --metrics 0.0.0.0:9090 --metrics-auth-file /etc/sipnab/metrics.cred` — routable metrics endpoint (non-loopback requires auth) using a file-backed credential. Terminate TLS at a reverse proxy
+- `sudo sipnab -N -d eth0 --metrics 0.0.0.0:9090 --metrics-auth-file /etc/sipnab/metrics.cred --metrics-allowed-host capture01.example.net` — the routable endpoint, scraped by name: sipnab serves `Host: capture01.example.net`, while a page that rebinds any other name to the host gets `403`
 - `sudo sipnab -N -d eth0 --metrics 0.0.0.0:9090 --metrics-auth-file /etc/sipnab/metrics.cred --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key` — the same routable endpoint serving HTTPS itself, so the Basic credential crosses the network encrypted with no reverse proxy; Prometheus scrapes it with `scheme: https` and the issuing CA in `tls_config`
 - `sipnab -N -L 127.0.0.1:9060 --hep-parse --metrics 127.0.0.1:9443 --metrics-tls-cert metrics.pem --metrics-tls-key metrics.key` — HTTPS on loopback, for a scraper on the same host that only speaks `https://`; `metrics.pem` must name `127.0.0.1` for the scraper to accept it
 - `sipnab --mint-token --token-id alice-2026 --api-signing-key-file /etc/sipnab/signing.key --api-token-ttl 3600` — mint a signed bearer token with a fixed id (for later revocation) and a 1-hour TTL, then exit
@@ -38680,6 +38705,7 @@ How the metrics endpoint serves when `--metrics` starts it.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| `allowed_hosts` | list of strings | `[]` | Extra `Host` values the metrics endpoint serves, such as the name Prometheus scrapes. `"*"` turns the check off. See [Which `Host` names the metrics server answers](prometheus-metrics.md#which-host-names-the-metrics-server-answers). `--metrics-allowed-host` replaces the list |
 | `tls_cert` | string | -- | PEM certificate chain the metrics endpoint serves HTTPS with, the server's certificate first. Needs `tls_key`. See [Metrics TLS](prometheus-metrics.md#metrics-tls). An empty string fails validation and names the key. `--metrics-tls-cert` overrides it |
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--metrics-tls-key` overrides it |
 
@@ -68647,7 +68673,7 @@ sipnab -N \
   --mcp --mcp-transport http --mcp-bind 0.0.0.0:8731 --mcp-signing-key-file mcp-signing.key \
     --mcp-tls-cert capture01.pem --mcp-tls-key capture01.key --mcp-allowed-host capture01.example.net \
   --metrics 0.0.0.0:9443 --metrics-auth-file metrics.auth \
-    --metrics-tls-cert capture01.pem --metrics-tls-key capture01.key
+    --metrics-tls-cert capture01.pem --metrics-tls-key capture01.key --metrics-allowed-host capture01.example.net
 ```
 
 Make the three credential files first:
@@ -80489,7 +80515,8 @@ Then change the drop-in's `--metrics` flag:
 
 ```text
 --metrics 0.0.0.0:9091 --metrics-auth-file /etc/sipnab/metrics.auth \
-  --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key
+  --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key \
+  --metrics-allowed-host capture01.example.net
 ```
 
 On the Prometheus machine, put the CA certificate and the password where the
