@@ -334,6 +334,63 @@ pub fn confine_bare_name(root: &Path, name: &str) -> Result<PathBuf, BareNameRef
     Ok(resolved)
 }
 
+/// Why [`open_bare_name`] did not open a caller's file name.
+#[derive(Debug)]
+pub enum OpenBareNameError {
+    /// The name broke a rule of [`confine_bare_name`], or led out of the
+    /// root when it was opened.
+    Refused(BareNameRefusal),
+    /// The open failed.
+    Io(std::io::Error),
+}
+
+/// Open `name`, a bare name inside `root`, for reading, so that the file
+/// opened is the file the check passed.
+///
+/// [`confine_bare_name`] alone leaves two steps: it resolves the name and
+/// checks the result, and the caller opens the path afterwards. A local user
+/// who can change links inside the root can swap the file, or a directory on
+/// its way, for a link that leads out between the two. Here the resolved,
+/// canonical path is opened through no link at all ([`crate::no_links`]), so
+/// a link swapped in after the check fails the open instead of redirecting
+/// it. A link at the name that stays inside the root still works: the check
+/// resolved it, and the open goes to its target.
+///
+/// The open is read-only and non-blocking, so a FIFO put at the name does
+/// not hang the caller; the caller checks the file's type through the
+/// descriptor.
+///
+/// # Returns
+///
+/// The resolved path, for messages, and the open file. Read through the
+/// file, never by the path.
+///
+/// # Errors
+///
+/// [`OpenBareNameError::Refused`] for a name [`confine_bare_name`] refuses,
+/// or one that leads out of the root by the time of the open;
+/// [`OpenBareNameError::Io`] for an open that failed.
+pub fn open_bare_name(
+    root: &Path,
+    name: &str,
+) -> Result<(PathBuf, std::fs::File), OpenBareNameError> {
+    let resolved = confine_bare_name(root, name).map_err(OpenBareNameError::Refused)?;
+    match crate::no_links::open(&resolved, crate::no_links::Access::Read) {
+        Ok(file) => Ok((resolved, file)),
+        Err(e) => {
+            // Where the name leads now: out of the root is the refusal the
+            // caller words, anything else is the open's own error.
+            let now = canonical_target(&root.join(name));
+            let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            if now.starts_with(&canonical_root) {
+                Err(OpenBareNameError::Io(e))
+            } else {
+                Err(OpenBareNameError::Refused(BareNameRefusal::Outside(now)))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

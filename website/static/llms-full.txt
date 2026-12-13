@@ -13954,7 +13954,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.286 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.287 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -13977,7 +13977,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.286` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.287` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -14166,7 +14166,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.5.286) | Plugin | `Recommends` |
+| Artifact (0.5.287) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -14206,11 +14206,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.5.286 for the
+it first, in the same shell, to the release you want, e.g. 0.5.287 for the
 latest:
 
 ```bash
-VERSION=0.5.286
+VERSION=0.5.287
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -14350,13 +14350,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.5.286, as in
+you want, e.g. 0.5.287, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.5.286
+   VERSION=0.5.287
    ```
 
 - Download the package:
@@ -14477,25 +14477,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.286-1.x86_64.rpm
+sudo dnf install ./sipnab-0.5.287-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.5.286-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.287-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.286-1.aarch64.rpm
+sudo dnf install ./sipnab-0.5.287-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.5.286-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.287-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -14981,14 +14981,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.286
+docker pull ghcr.io/normb/sipnab:0.5.287
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.5.286` | That release |
+| `0.5.287` | That release |
 | `0.5` | The newest release in the 0.5 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -15026,7 +15026,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.5.286 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.5.287 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -15039,11 +15039,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.5.286 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.5.287 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.5.286` that is
-`.github/workflows/docker.yml@refs/tags/v0.5.286`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.5.287` that is
+`.github/workflows/docker.yml@refs/tags/v0.5.287`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -15241,7 +15241,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.5.287 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.5.288 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -15465,7 +15465,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.286
+docker pull ghcr.io/normb/sipnab:0.5.287
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -24387,7 +24387,7 @@ This applies to root runs and to unprivileged runs set up with
 | `--metrics` | `<ADDR>` | -- | 0.3.0 | Prometheus metrics endpoint (e.g., `127.0.0.1:9090`). Serves in BOTH TUI and headless (`-N`) runs — headless is where a container or systemd unit uses it. sipnab **refuses** a non-loopback bind (e.g. `0.0.0.0:9090`) unless you also pass `--metrics-auth`/`--metrics-auth-file`, and the run then exits non-zero rather than carrying on without an endpoint — so in `sipnab -N -d eth0 --metrics 0.0.0.0:9090 && echo serving` the `echo` never runs, matching `--api`. Note a file run (`-I`) exits as soon as it finishes the capture, so there is little to scrape; the endpoint is for long-lived runs — a live device, `--hep-listen`, or a served API/MCP. Not served on the `--cores N` parallel offline path, which finishes and exits before a scrape could land; sipnab warns when you combine them. Feature: `metrics` |
 | `--metrics-auth` | `<USER:PASS>` | -- | 0.3.0 | HTTP Basic auth credentials (`user:pass`) required by the metrics endpoint; requests must send `Authorization: Basic <base64>`. Prefer `--metrics-auth-file`. Feature: `metrics` |
 | `--metrics-auth-file` | `<FILE>` | -- | 0.5.28 | Read the metrics Basic-auth `user:pass` from a file (contents trimmed), keeping the secret out of the process list. Takes precedence over `--metrics-auth`. Feature: `metrics` |
-| `--metrics-allowed-host` | `<HOST>` | -- | Unreleased | Additional `Host` header values the standalone metrics endpoint accepts (repeatable), against DNS rebinding: the same rule as [`--api-allowed-host`](#network-listeners). Accepted by default: `localhost`, `127.0.0.1`, `::1` and the address `--metrics` binds, on any port, and any IP address when it binds `0.0.0.0` or `::`. Add the name Prometheus scrapes by; `name:port` accepts that port only. Any other `Host` gets `403`, and a request with no `Host` gets `400`. `*` disables the check (not recommended). Refused without `--metrics`. See [Which `Host` names the metrics server answers](prometheus-metrics.md#which-host-names-the-metrics-server-answers). Config: `[metrics] allowed_hosts`, which the flag replaces. Feature: `metrics` |
+| `--metrics-allowed-host` | `<HOST>` | -- | 0.5.288 | Additional `Host` header values the standalone metrics endpoint accepts (repeatable), against DNS rebinding: the same rule as [`--api-allowed-host`](#network-listeners). Accepted by default: `localhost`, `127.0.0.1`, `::1` and the address `--metrics` binds, on any port, and any IP address when it binds `0.0.0.0` or `::`. Add the name Prometheus scrapes by; `name:port` accepts that port only. Any other `Host` gets `403`, and a request with no `Host` gets `400`. `*` disables the check (not recommended). Refused without `--metrics`. See [Which `Host` names the metrics server answers](prometheus-metrics.md#which-host-names-the-metrics-server-answers). Config: `[metrics] allowed_hosts`, which the flag replaces. Feature: `metrics` |
 | `--metrics-tls-cert` | `<FILE>` | -- | 0.5.203 | Serve the metrics endpoint over HTTPS with this PEM certificate chain, the server's certificate first. Needs `--metrics-tls-key`; either alone stops sipnab at startup rather than serving plain HTTP on a port meant for HTTPS. The port then speaks HTTPS only: TLS 1.2 and 1.3 (TLS 1.3 alone under `--tls-profile cnsa2`), no client certificates; scrapers still authenticate with `--metrics-auth`. A file sipnab cannot read, or that holds no certificate, stops it at startup naming the file. Refused without `--metrics`. See [Metrics TLS](prometheus-metrics.md#metrics-tls). sipnab refuses an empty path with exit `2`, and an empty `[metrics] tls_cert` with exit `1`. Feature: `metrics`. Config: `[metrics] tls_cert` |
 | `--metrics-tls-key` | `<FILE>` | -- | 0.5.203 | PEM private key for `--metrics-tls-cert`. sipnab **refuses a key that every user on the host can read** (`chmod 600` it; group-readable stays allowed), a file with no private key, and a key that does not belong to the certificate, each at startup and naming the file. Refused without `--metrics`. sipnab refuses an empty path with exit `2`, and an empty `[metrics] tls_key` with exit `1`. Feature: `metrics`. Config: `[metrics] tls_key` |
 | `--api` | `<ADDR>` | -- | 0.3.0 | REST API endpoint (e.g., `0.0.0.0:8080`). Feature: `api` |
@@ -39876,7 +39876,7 @@ that's the laptop itself):
    build came from:
 
    ```text
-   sipnab 0.5.287 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.5.288 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -40578,7 +40578,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.287"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.288"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -41264,7 +41264,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.5.287",
+  "version": "0.5.288",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls",
                "tui", "vcon", "wasm"],
@@ -42190,7 +42190,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.287"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.288"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -53926,7 +53926,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.287",
+  "version": "0.5.288",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp", "mcp-http",
                "metrics", "native", "opus", "plugins", "tls", "tui", "vcon", "wasm"],
   "can_decrypt": true,           // tls
@@ -59201,6 +59201,12 @@ the key. sipnab checks it in one of two modes:
 |---|---|---|
 | `plain` (default) | The secret itself, in the HEP auth-key chunk (`0x000e`) | Kamailio `siptrace`, another sipnab. A sniffer on the path can read and replay it |
 | `hmac` | A per-packet HMAC-SHA256 token over the whole packet, with a timestamp and a nonce | Another sipnab only |
+
+A listener in `plain` mode on a non-loopback address, without
+`--hep-listen-transport tls`, logs a warning at startup that begins
+`HEP listener on ADDRESS is non-loopback and takes --hep-auth-mode plain
+without TLS`, then starts. To clear it, use `hmac` mode when the sender is
+sipnab, or `--hep-listen-transport tls`, or bind to loopback.
 
 ### Create the key
 
@@ -91359,7 +91365,7 @@ It also runs on a push to `main` that changes a file those suites compile.
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 163 `unsafe` blocks are libc FFI.
+- Most of this crate's 166 `unsafe` blocks are libc FFI.
 - They concentrate in privilege dropping ([`privilege.rs`](../../src/privilege.rs)
   and [`process_isolation.rs`](../../src/process_isolation.rs)) and capture setup.
 - Recount with `grep -rc 'unsafe {' src/` rather than trusting that figure.
@@ -97175,6 +97181,7 @@ Each successful run gets a row here.
 | 0.5.284 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-04 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.285 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-12 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.286 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-12 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.287 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-13 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it
