@@ -267,8 +267,9 @@ through your browser.
 - Any other name gets `403`, before the credential check. A request with no
   `Host` gets `400`.
 - When Prometheus scrapes by name, add that name with
-  `--metrics-allowed-host capture01.example.net` (repeatable). A
-  `name:port` entry accepts that port only.
+  `--metrics-allowed-host capture01.example.net` (repeatable), or list it
+  in `[metrics] allowed_hosts` in `sipnab.toml`. A `name:port` entry
+  accepts that port only.
 - `--metrics-allowed-host '*'` turns the check off. Pair that with a
   firewall that admits only your scrapers.
 

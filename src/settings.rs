@@ -561,7 +561,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("mcp-tools", Link::Key("mcp", "tools", Merge::Override)),
     ("mcp-transport", Link::Pending),
     ("metrics", Link::Pending),
-    ("metrics-allowed-host", Link::Pending),
+    (
+        "metrics-allowed-host",
+        Link::Key("metrics", "allowed_hosts", Merge::Override),
+    ),
     ("metrics-auth", Link::Secret),
     ("metrics-auth-file", Link::Pending),
     (

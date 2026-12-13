@@ -339,7 +339,7 @@ guards, each visible in the code:
    ([`server.rs:1017`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1017)<!-- "pub fn with_shutdown(mut" -->) and only set by `with_shutdown()`
    ([`server.rs:1017`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1017)<!-- "pub fn with_shutdown(mut" -->), which `servers.rs` calls only
    when `cli.mcp_allow_shutdown` is set
-   ([`servers.rs:972-976`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L972-L976)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
+   ([`servers.rs:976-980`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L976-L980)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
    statement of the handler ([`server.rs:9210`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9210)<!-- "if !self.allow_shutdown {" -->).
 2. **Dry run by default.** `params.dry_run.unwrap_or(true)`
    ([`server.rs:9221`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9221)<!-- "let dry_run = params.dry_run.unwrap_or(true);" -->) — an agent that omits the
@@ -548,7 +548,7 @@ with the reason stated above it: *"a HEP sender asserts the inner src/dst
 addresses, so absent receiver-side authentication an attacker could steer the
 kill response at a chosen victim (SSRF-style)."* `--hep-allow-kill` is off by
 default and a test pins that it stays off
-([`cli.rs:12264-12269`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12264-L12269)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
+([`cli.rs:12307-12312`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12307-L12312)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
 be opt-in (SN-01)"*).
 
 **Field injection into the input of a ban decision.** `fail2ban.rs`'s
@@ -734,7 +734,7 @@ would have to refuse outright when `capture.live`.
 
 **A long read inside a handler stalls every other surface.** The API and MCP
 servers share one thread running one `tokio::runtime::Builder::new_current_thread()`
-([`servers.rs:1124`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1124)<!-- "let rt = match tokio::runtime::Builder::new_current_thread()" -->). Reading a multi-gigabyte pcap
+([`servers.rs:1128`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1128)<!-- "let rt = match tokio::runtime::Builder::new_current_thread()" -->). Reading a multi-gigabyte pcap
 inside a tool handler blocks that thread for the duration — every other MCP tool
 call and every REST request behind it. This is not a lock-across-await violation
 (invariant "No lock across `.await`" is enforced by `clippy::await_holding_lock = "deny"` and would not
@@ -747,9 +747,9 @@ to MCP — the real cost of the feature, and it is not small.
 documents *"the tool server; cloned per HTTP session"* and
 [`:794-795`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L794-L795)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
-built once at startup ([`servers.rs:648-673`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L648-L673)<!-- "let capture_state" -->) with
+built once at startup ([`servers.rs:652-677`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L652-L677)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
-argument ([`cli.rs:8811-8813`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L8811-L8813)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
+argument ([`cli.rs:8823-8825`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L8823-L8825)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
 `capture_status` ([`server.rs:1548`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L1548)) would keep naming
 the old file, in the calling session as well as every other one, unless the
 field moves behind a shared lock. Two agents on one HTTP server would read the

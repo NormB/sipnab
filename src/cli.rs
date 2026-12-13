@@ -7477,6 +7477,18 @@ impl Cli {
         }
     }
 
+    /// The metrics endpoint's `Host` allowlist additions:
+    /// `--metrics-allowed-host`, else `[metrics] allowed_hosts`, else none.
+    /// The flag replaces the key's list, as `--api-allowed-host` does.
+    #[must_use]
+    pub fn metrics_allowed_hosts(&self, config: &crate::config::Config) -> Vec<String> {
+        if self.listener_args.metrics_allowed_host.is_empty() {
+            config.metrics.allowed_hosts.clone().unwrap_or_default()
+        } else {
+            self.listener_args.metrics_allowed_host.clone()
+        }
+    }
+
     /// The REST API's certificate and key: each flag, else its `[api]` key.
     ///
     /// Each half resolves on its own, so a file can hold the key while the
@@ -11414,6 +11426,37 @@ mod tests {
         assert!(
             Cli::try_parse_from(["sipnab", "--api-console=maybe"]).is_err(),
             "a value that is not a boolean is refused"
+        );
+        Ok(())
+    }
+
+    /// `--metrics-allowed-host` replaces `[metrics] allowed_hosts`; with
+    /// neither, there are no additions.
+    #[test]
+    fn metrics_allowed_hosts_none_then_config_then_flag() -> Result<(), TestError> {
+        let mut config = crate::config::Config::default();
+        let plain = Cli::try_parse_from(["sipnab", "--metrics", "127.0.0.1:0"])?;
+        assert!(
+            plain.metrics_allowed_hosts(&config).is_empty(),
+            "none by default"
+        );
+        config.metrics.allowed_hosts = Some(vec!["cfg.example".into()]);
+        assert_eq!(
+            plain.metrics_allowed_hosts(&config),
+            vec!["cfg.example".to_string()],
+            "the key applies without the flag"
+        );
+        let flagged = Cli::try_parse_from([
+            "sipnab",
+            "--metrics",
+            "127.0.0.1:0",
+            "--metrics-allowed-host",
+            "prom.example",
+        ])?;
+        assert_eq!(
+            flagged.metrics_allowed_hosts(&config),
+            vec!["prom.example".to_string()],
+            "the flag replaces the key's list"
         );
         Ok(())
     }
