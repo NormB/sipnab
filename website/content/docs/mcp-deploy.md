@@ -964,6 +964,7 @@ The script maps each status to its cause.
 | `404` | The request never reached sipnab's MCP route | Check for a proxy rewrite. **Not** a trailing slash: `/mcp` and `/mcp/` both answer `200` |
 | `406` | `Accept` missing a type | Offer `application/json, text/event-stream` |
 | `422` | Session id not echoed | Send `Mcp-Session-Id` on every post after `initialize` |
+| `429` | This address sent more than 10 bad tokens, so sipnab locked it out | Fix the token, then wait the `Retry-After` seconds. Each further bad token doubles the lockout, up to 5 minutes |
 
 An unknown Call-ID is different from all of these.
 
@@ -1735,6 +1736,8 @@ What the design already gives you (details in
 - **Fail-closed remote access.**
   - Non-loopback HTTP binds refuse to start without a bearer token.
   - Tokens compare in constant time.
+  - After 10 bad tokens from one address, sipnab locks that address out,
+    from 1 second up to 5 minutes, and logs a warning naming it.
   - DNS-rebind protection rejects unexpected `Host:` headers.
   - The listener binds after privilege drop.
 

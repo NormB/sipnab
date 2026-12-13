@@ -10,14 +10,31 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **A guide to storing sipnab's vCons in vcon-server.**
+  - Effect: The exact flags for vcon-server (vcon-server.com): `POST /vcons`, a bearer key file, `--vcon-forward-ca` and `--vcon-forward-content-type application/vcon`.
+  - Effect: `--vcon-fetch` with the same key reads a stored container back.
+  - Effect: A test runs these commands against a vcon-server binary named by `SIPNAB_VCON_SERVER`: `201`, byte-identical read-back, `409`, exit `3`.
+  - Limit: vcon-server replaces a stored vCon only with a `PUT` carrying `If-Match`; `--vcon-forward-replace-url` sends none, so a changed container stays in `failed`.
+  - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#send-them)
+
 ### Changed
 
 - **`walkdir` moves to 3.1.0, its new major release.**
   - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
   - Effect: osv.dev lists no advisory against 3.1.0.
+- **Dependencies move to their latest compatible releases.**
+  - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
 
 ### Security
 
+- **HTTP MCP locks out an address that keeps sending bad bearer tokens.**
+  - Was: Nothing limited failed logins, so a client could guess a short static `--mcp-token` as fast as sipnab answered `401`.
+  - Effect: After 10 bad tokens from one address, its requests get `429` with `Retry-After` for 1 second, doubling per further bad token up to 5 minutes.
+  - Effect: Each lockout logs a warning. A good token clears the count; a tokenless request adds nothing. IPv6 counts per `/64`.
+  - Limit: Clients behind one NAT or reverse proxy share one count, so one of them guessing locks out the others.
+  - Docs: [Authentication](docs/auth.md#use-a-token)
 - **The `--metrics` endpoint refuses a `Host` it does not know, against DNS rebinding.**
   - Was: The endpoint served any `Host`, so a web page could read a loopback metrics endpoint through your browser.
   - Effect: It answers `localhost`, `127.0.0.1`, `::1` and the bound address; any IP on a wildcard bind. Others get `403`, before the credential check.

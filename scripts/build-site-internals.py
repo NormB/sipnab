@@ -326,6 +326,7 @@ DOCS_TO_SITE = {
     "vcon-server.md": "vcon-server.md",
     "vcon-sipnab.md": "vcon-sipnab.md",
     "vcon-store.md": "vcon-store.md",
+    "vcon-server-store.md": "vcon-server-store.md",
     "tfps.md": "tfps.md",
     "tfps-sipnab.md": "tfps-sipnab.md",
     "rtpengine-relay.md": "rtpengine-relay.md",
