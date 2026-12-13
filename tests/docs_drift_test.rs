@@ -2602,6 +2602,24 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     ("enable-tls13", CNSA2_HOWTO),
     ("enable-wolfclu", CNSA2_HOWTO),
     ("pqc", CNSA2_HOWTO),
+    // vcon-server's `key create`, in the vcon-server guide's prerequisites.
+    ("tenant", VCON_SERVER_STORE),
+    ("scope", VCON_SERVER_STORE),
+    ("label", VCON_SERVER_STORE),
+    ("expires-days", VCON_SERVER_STORE),
+    ("no-expiry", VCON_SERVER_STORE),
+    // docker run's, in the vcon-server guide's forwarder container.
+    ("name", VCON_SERVER_STORE),
+    ("restart", VCON_SERVER_STORE),
+    ("network", VCON_SERVER_STORE),
+    ("cap-drop", VCON_SERVER_STORE),
+];
+
+/// The vcon-server guide and its site copy, where vcon-server's and docker's
+/// flags appear.
+const VCON_SERVER_STORE: &[&str] = &[
+    "docs/vcon-server-store.md",
+    "website/content/docs/vcon-server-store.md",
 ];
 
 /// The CNSA 2.0 how-to and its site copy, where wolfSSL's flags appear.
