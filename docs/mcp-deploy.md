@@ -955,7 +955,7 @@ The script maps each status to its cause.
 | `404` | The request never reached sipnab's MCP route | Check for a proxy rewrite. **Not** a trailing slash: `/mcp` and `/mcp/` both answer `200` |
 | `406` | `Accept` missing a type | Offer `application/json, text/event-stream` |
 | `422` | Session id not echoed | Send `Mcp-Session-Id` on every post after `initialize` |
-| `429` | This address sent more than 10 bad tokens, so sipnab locked it out | Fix the token, then wait the `Retry-After` seconds. Each further bad token doubles the lockout, up to 5 minutes |
+| `429` | This address sent more than 10 bad tokens, so sipnab locked it out. Or more addresses are failing than `[limits] max_tracked_peers` holds, and this one shares their count | Fix the token, then wait the `Retry-After` seconds. Each further bad token doubles the lockout, up to 5 minutes |
 
 An unknown Call-ID is different from all of these.
 
