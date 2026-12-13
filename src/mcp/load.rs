@@ -125,6 +125,11 @@ pub struct LoadSource {
     pub path: PathBuf,
     /// The options every packet of the file is classified with.
     pub options: crate::pipeline::PipelineOptions,
+    /// The capture as the caller opened it, confined to the file root: the
+    /// load reads through this descriptor and never opens `path`, so a link
+    /// swapped in after the check cannot lead it out of the root. A failed
+    /// open is reported as the load's error. `None` opens `path`.
+    pub opened: Option<std::io::Result<std::fs::File>>,
 }
 
 /// Start reading `source.path` into the stores on a background thread.
@@ -185,10 +190,15 @@ pub fn spawn(
     std::thread::Builder::new()
         .name("mcp-pcap-load".to_string())
         .spawn(move || {
-            let LoadSource { path, options } = source;
+            let LoadSource {
+                path,
+                options,
+                opened,
+            } = source;
             let read = || {
                 read_into_stores(
                     &path,
+                    opened.as_ref(),
                     &options,
                     &dialog_store,
                     &stream_store,
@@ -252,7 +262,8 @@ pub fn archive_note(locked: u64) -> Option<String> {
 }
 
 /// Read every packet of `path` into the two stores with `opts`, the run's
-/// pipeline options, tracking completeness.
+/// pipeline options, tracking completeness. With `opened`, the file is read
+/// through that descriptor and `path` only names it.
 ///
 /// A thin wrapper over [`crate::capture::replay::read_into_stores`], the shared
 /// non-mcp reader. This layer adds the one thing that reader deliberately does
@@ -272,13 +283,36 @@ pub fn archive_note(locked: u64) -> Option<String> {
 /// open reports zero and the reason.
 pub(crate) fn read_into_stores(
     path: &Path,
+    opened: Option<&std::io::Result<std::fs::File>>,
     opts: &crate::pipeline::PipelineOptions,
     dialog_store: &Arc<RwLock<DialogStore>>,
     stream_store: &Arc<RwLock<StreamStore>>,
     progress: &AtomicU64,
 ) -> Result<u64, (u64, String)> {
-    let outcome =
-        crate::capture::replay::read_into_stores(path, opts, dialog_store, stream_store, progress);
+    let outcome = match opened {
+        None => crate::capture::replay::read_into_stores(
+            path,
+            opts,
+            dialog_store,
+            stream_store,
+            progress,
+        ),
+        Some(Ok(file)) => crate::capture::replay::read_member_into_stores_until(
+            crate::capture::file::Member::opened(path, file),
+            opts,
+            dialog_store,
+            stream_store,
+            progress,
+            &|| None,
+        ),
+        // Zero of the file was read: the most partial read there is.
+        Some(Err(e)) => crate::capture::replay::ReadOutcome {
+            packets: 0,
+            error: Some(format!("cannot open {}: {e}", path.display())),
+            stopped_early: true,
+            vcon_inputs: Vec::new(),
+        },
+    };
     if outcome.stopped_early {
         super::completeness::note_source_stopped_early();
     }
@@ -313,6 +347,7 @@ mod tests {
         let load = spawn(
             LoadSource {
                 path,
+                opened: None,
                 options: crate::pipeline::PipelineOptions::default(),
             },
             "sip-rtp-g711.pcap",
@@ -362,6 +397,7 @@ mod tests {
         let load = spawn(
             LoadSource {
                 path: std::path::PathBuf::from("/nonexistent/sipnab-open-capture-test.pcap"),
+                opened: None,
                 options: crate::pipeline::PipelineOptions::default(),
             },
             "sipnab-open-capture-test.pcap",

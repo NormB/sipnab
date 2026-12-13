@@ -1388,7 +1388,11 @@ fn decode_ng_one(server: &SipnabMcp, pointer: &str) -> NgDecode {
         );
     };
 
-    let (confined_source, leaf) = match server.confine_pointer_source(&parsed.source) {
+    let crate::mcp::server::ConfinedSource {
+        source: confined_source,
+        name: leaf,
+        opened,
+    } = match server.confine_pointer_source(&parsed.source) {
         Ok(found) => found,
         Err(e) => {
             return ng_unresolvable(
@@ -1413,10 +1417,11 @@ fn decode_ng_one(server: &SipnabMcp, pointer: &str) -> NgDecode {
     // The link type comes back from the same open that found the frame. It
     // decides how many bytes precede the IP header, and a pointer into an
     // archive member has no file of its own to reopen for it.
-    let (resolution, link_type) = match crate::capture::resolve::resolve_with_link_type(&confined) {
-        Ok(r) => r,
-        Err(e) => return ng_unresolvable(pointer, e.to_string()),
-    };
+    let (resolution, link_type) =
+        match crate::capture::resolve::resolve_opened_with_link_type(&confined, opened) {
+            Ok(r) => r,
+            Err(e) => return ng_unresolvable(pointer, e.to_string()),
+        };
     let frame = resolution.bytes();
     let status = if resolution.is_verified() {
         "verified"
