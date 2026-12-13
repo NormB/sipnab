@@ -12,11 +12,11 @@ entry that carries them.
 
 ### Changed
 
-- **Your own secret files open to others, and any every user can write, are refused.**
+- **A secret file every user can write, or your own all can read, is refused.**
   - Was: sipnab read `--tls-key`, `--keylog`, `--srtp-keys`, `--dtls-keylog`, `--redact-key-file`, the token, auth and signing-key files, and the config file whatever their mode.
-  - Effect: sipnab stops, naming the flag, path and mode. Another user's file, such as `root:sipnab 0640` or a `root 0644` Kubernetes mount, is read.
-  - Effect: A file every user can write is refused whoever owns it; such a config file exits `1`, a group-writable one warns.
-  - Do: `chmod 600` the file (`chmod o-w` a config file). Create a key log first: `install -m 600 /dev/null "$SSLKEYLOGFILE"`.
+  - Effect: sipnab stops, naming the flag, path and mode. Group bits are never refused: `root:sipnab 0640` and a `root 0644` Kubernetes mount still work.
+  - Effect: A config file every user can write stops the run with exit `1`; a group-writable one loads with a warning.
+  - Do: `chmod o-rw` the file (`chmod o-w` a config file). Create a key log first: `install -m 600 /dev/null "$SSLKEYLOGFILE"`.
   - Docs: [Run sipnab as a service](docs/run-as-a-service.md#write-a-unit-of-your-own)
 
 ## [0.5.288] - 2026-12-13

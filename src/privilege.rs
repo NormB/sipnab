@@ -483,17 +483,14 @@ pub fn setup_capabilities() -> Result<()> {
 
 /// Whether a secret file may be read, by OpenSSH's rule for private keys.
 ///
-/// Refused when the file is a regular file and either every user can write
-/// it, whoever owns it, or it is owned by the user running sipnab and any
-/// group or other permission bit is set. So:
+/// Refused only when the file is a regular file owned by the user running
+/// sipnab AND any group or other permission bit is set. So:
 ///
 /// - `chmod 644` or `chmod 640` on your own file is refused. Other users can
 ///   read it.
-/// - A file another user owns is accepted whatever its read bits: a
-///   Kubernetes secret mount is `root 0644`, and a systemd credential is
-///   `0400` with an ACL. Its owner decided who reads it.
-/// - A file every user can write (`o+w`) is refused whoever owns it: any user
-///   of the host could put a key or a token there that sipnab then trusts.
+/// - A file another user owns is accepted whatever its mode: a Kubernetes
+///   secret mount is `root 0644`, and a systemd credential is `0400` with an
+///   ACL. Its owner decided who reads it.
 /// - A pipe, a FIFO or a device is accepted: `<(pass show pcaps)` and
 ///   `/dev/stdin` stat as a pipe, and a pipe's mode says nothing about who
 ///   can read what passes through it.
@@ -510,9 +507,39 @@ pub fn permission_refusal(owner: u32, me: u32, mode: u32, regular: bool) -> Opti
             mode & 0o7777
         ));
     }
-    if regular && mode & 0o002 != 0 {
+    None
+}
+
+/// Whether a key, token or key-log file may be read: [`permission_refusal`]
+/// judging only the "other" bits, for the files sipnab reads before it drops
+/// from root to `sipnab`.
+///
+/// Read as root, the packaged `root:sipnab 0640` is the reader's own file, so
+/// the group bits cannot be held against it. So:
+///
+/// - A file every user can write (`o+w`) is refused, whoever owns it: any user
+///   of the host could put a key there that sipnab then trusts.
+/// - Your own file every user can read (`o+r`) is refused.
+/// - A file another user owns is otherwise accepted whatever its mode: a
+///   Kubernetes secret mount is `root 0644`.
+/// - Group bits are never refused.
+/// - A pipe, a FIFO or a device is accepted, as by [`permission_refusal`].
+///
+/// Returns the refusal's text, naming the mode, or `None` to proceed.
+#[must_use]
+pub fn secret_file_refusal(owner: u32, me: u32, mode: u32, regular: bool) -> Option<String> {
+    if !regular {
+        return None;
+    }
+    if mode & 0o002 != 0 {
         return Some(format!(
             "can be written by every user (mode {:04o}); chmod o-w it",
+            mode & 0o7777
+        ));
+    }
+    if owner == me && mode & 0o004 != 0 {
+        return Some(format!(
+            "can be read by every user (mode {:04o}); chmod o-r it",
             mode & 0o7777
         ));
     }
@@ -1279,6 +1306,47 @@ mod tests {
     use super::*;
 
     type TestError = Box<dyn std::error::Error>;
+
+    /// The secret-file rule judges only the "other" bits: the packaged
+    /// `root:sipnab 0640` read by a run started as root is accepted, our own
+    /// `0604` is refused, another owner's `0644` is accepted, and `0646` is
+    /// refused whoever owns it.
+    #[test]
+    fn the_secret_file_rule_judges_only_the_other_bits() {
+        let (root, me) = (0, 1000);
+        assert_eq!(
+            secret_file_refusal(root, root, 0o100_640, true),
+            None,
+            "root:sipnab 0640 read before the drop is accepted"
+        );
+        assert_eq!(
+            secret_file_refusal(me, me, 0o100_660, true),
+            None,
+            "group bits are never refused"
+        );
+        assert_eq!(
+            secret_file_refusal(me, me, 0o100_604, true).as_deref(),
+            Some("can be read by every user (mode 0604); chmod o-r it"),
+            "our own world-readable file is refused"
+        );
+        assert_eq!(
+            secret_file_refusal(root, me, 0o100_644, true),
+            None,
+            "another owner's 0644, a Kubernetes secret mount, is accepted"
+        );
+        for owner in [me, root] {
+            assert_eq!(
+                secret_file_refusal(owner, me, 0o100_646, true).as_deref(),
+                Some("can be written by every user (mode 0646); chmod o-w it"),
+                "a world-writable file owned by {owner} is refused"
+            );
+        }
+        assert_eq!(
+            secret_file_refusal(me, me, 0o010_666, false),
+            None,
+            "a FIFO's mode says nothing about who reads what passes through it"
+        );
+    }
 
     /// A root run with a drop user drops: no reason to skip.
     #[cfg(not(target_os = "macos"))]

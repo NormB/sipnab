@@ -663,7 +663,7 @@ mod tests {
             .err()
             .ok_or("a world-readable key log must be refused")?;
         assert!(
-            format!("{err:#}").contains("can be read or written by other users (mode 0604)"),
+            format!("{err:#}").contains("can be read by every user (mode 0604)"),
             "names the exposure and the mode: {err:#}"
         );
         Ok(())

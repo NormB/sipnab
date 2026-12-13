@@ -321,13 +321,13 @@ fn utf8(bytes: Vec<u8>) -> std::io::Result<String> {
 }
 
 /// The refusal for a secret file owned by `owner` with permission bits
-/// `mode`, by [`crate::privilege::permission_refusal`] (the one rule for
-/// every file that holds a secret), judged against the user this process
+/// `mode`, by [`crate::privilege::secret_file_refusal`], judged against the user this process
 /// runs as now, as an `io::Error` a reader reports after naming the setting
 /// and the path.
 #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native"))]
 fn refusal(owner: u32, mode: u32) -> std::io::Result<()> {
-    match crate::privilege::permission_refusal(owner, crate::privilege::current_uid(), mode, true) {
+    match crate::privilege::secret_file_refusal(owner, crate::privilege::current_uid(), mode, true)
+    {
         None => Ok(()),
         Some(why) => Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
@@ -337,10 +337,11 @@ fn refusal(owner: u32, mode: u32) -> std::io::Result<()> {
 }
 
 /// [`read`] for a file that holds a secret, refused by
-/// [`crate::privilege::permission_refusal`]: a file the running user owns
-/// that other users can read or write, or a file every user can write,
-/// whoever owns it. A file another user owns is otherwise accepted whatever
-/// its mode (a Kubernetes secret mount is `root 0644`).
+/// [`crate::privilege::secret_file_refusal`]: a file every user can write,
+/// whoever owns it, or one of the running user's own that every user can
+/// read. Group bits are never refused, and a file another user owns is
+/// otherwise accepted whatever its mode (a Kubernetes secret mount is
+/// `root 0644`).
 ///
 /// The owner and the permission bits judged are the ones the bytes came
 /// with: the advance read's, for a file read before the privilege drop, else
@@ -370,7 +371,7 @@ pub fn read_private(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Refuse an open secret file by [`crate::privilege::permission_refusal`]
+/// Refuse an open secret file by [`crate::privilege::secret_file_refusal`]
 /// when it is a regular file, as [`read_private`] does; for a reader that
 /// holds the descriptor open, such as a key log read while its producer
 /// appends.
@@ -1219,8 +1220,9 @@ mod tests {
         Ok(())
     }
 
-    /// A secret file of our own that other users can read or write is
-    /// refused, by the mode on disk and by the mode the advance read kept.
+    /// A secret file of our own that every user can read, or any file every
+    /// user can write, is refused, by the mode on disk and by the mode the
+    /// advance read kept; the group bits never are.
     #[test]
     fn a_secret_file_other_users_can_reach_is_refused() -> Result<(), TestError> {
         use std::os::unix::fs::PermissionsExt;
@@ -1228,21 +1230,24 @@ mod tests {
         for (mode, refused) in [
             (0o600, None),
             (0o400, None),
+            // The packaged `root:sipnab 0640`, read as root: our own file.
+            (0o640, None),
+            (0o660, None),
             (
-                0o640,
-                Some("can be read or written by other users (mode 0640)"),
+                0o604,
+                Some("can be read by every user (mode 0604); chmod o-r it"),
             ),
             (
                 0o644,
-                Some("can be read or written by other users (mode 0644)"),
+                Some("can be read by every user (mode 0644); chmod o-r it"),
             ),
             (
                 0o602,
-                Some("can be read or written by other users (mode 0602)"),
+                Some("can be written by every user (mode 0602); chmod o-w it"),
             ),
             (
                 0o666,
-                Some("can be read or written by other users (mode 0666)"),
+                Some("can be written by every user (mode 0666); chmod o-w it"),
             ),
         ] {
             let path = dir.path().join(format!("on-disk-{mode:o}"));
@@ -1292,10 +1297,7 @@ mod tests {
                 other,
                 "can be written by every user (mode 0646); chmod o-w it",
             ),
-            (
-                me,
-                "can be read or written by other users (mode 0646); chmod 600 it",
-            ),
+            (me, "can be written by every user (mode 0646); chmod o-w it"),
         ] {
             let open = install_as_found(dir.path(), "open", b"s3cret", owner, 0o646);
             let err = read_private(&open)

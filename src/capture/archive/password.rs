@@ -1288,23 +1288,8 @@ mod tests {
         assert_eq!(permission_refusal(me, me, 0o100_400, true), None);
         // Another owner (a root 0644 Kubernetes mount): accepted.
         assert_eq!(permission_refusal(0, me, 0o100_644, true), None);
-        // Every user can write it: refused whoever owns it, naming the cure.
-        let why = permission_refusal(0, me, 0o100_646, true)
-            .ok_or("another owner's world-writable file is refused")?;
-        assert!(
-            why.contains("written by every user (mode 0646)") && why.contains("chmod o-w"),
-            "{why}"
-        );
-        let why = permission_refusal(me, me, 0o100_646, true)
-            .ok_or("an own world-writable file is refused")?;
-        assert!(why.contains("(mode 0646); chmod 600 it"), "{why}");
         // A pipe or FIFO: accepted whatever its mode.
         assert_eq!(permission_refusal(me, me, 0o010_644, false), None);
-        assert_eq!(
-            permission_refusal(0, me, 0o010_666, false),
-            None,
-            "a FIFO's mode says nothing about who reads what passes through it"
-        );
         Ok(())
     }
 

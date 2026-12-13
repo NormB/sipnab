@@ -345,15 +345,19 @@ Each item below is a threat the code does not fully answer today.
       ([`src/output/vcon_jose.rs::read_private_key`](https://github.com/NormB/sipnab/blob/main/src/output/vcon_jose.rs)),
     - a fleet member's token file and spool key
       ([`src/app/fleet_member.rs::read_token`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_member.rs)).
+  - It refuses these when they belong to the user sipnab runs as and any
+    other user can read or write them: the archive password file, the
+    credential files of the vCon forwarder, fetch and enrich, the
+    forwarder's SCITT signing key, the `token_file` of a `sipnab fleet` hosts
+    entry, and the fleet center's signing key, store key and store
+    ([`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
   - It refuses these when every user can write them, whoever owns them, or
-    when they belong to the user sipnab runs as and any other user can read
-    or write them; a file another user owns is otherwise read whatever its
-    mode, as a Kubernetes secret mount (`root 0644`) is
-    ([`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)):
-    - the archive password file, the credential files of the vCon forwarder,
-      fetch and enrich, the forwarder's SCITT signing key, the `token_file`
-      of a `sipnab fleet` hosts entry, and the fleet center's signing key,
-      store key and store,
+    when they belong to the user sipnab reads them as and every user can read
+    them. Group bits are never refused, since a run started as root reads the
+    packaged `root:sipnab 0640` as its own file, and a file another user owns
+    is otherwise read whatever its mode, as a Kubernetes secret mount
+    (`root 0644`) is
+    ([`src/privilege.rs::secret_file_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)):
     - the REST API and MCP signing-key files, `--mcp-token-file`,
       `--metrics-auth-file` and `--hep-auth-file`,
     - `--tls-key`, `--keylog` (also a file a producer puts in its place
