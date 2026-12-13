@@ -4139,6 +4139,14 @@ fn confine_privileged(
                 privilege::drop_to(target)
                     .map_err(|e| PlanError::new(1, format!("Failed to drop privileges: {e}")))?;
             }
+            // 16a-caps. A non-root run keeps the capabilities `--setup-caps`
+            // or a unit granted it, since it has no root to drop. Nothing past
+            // this point opens a capture socket or the raw kill socket, so
+            // this thread empties its sets, and every thread it starts from
+            // here inherits the empty ones. Each capture thread empties its
+            // own once it holds its socket.
+            privilege::shed_thread_capabilities()
+                .map_err(|e| PlanError::new(1, format!("Failed to give up capabilities: {e}")))?;
             #[cfg(feature = "tls")]
             let confined: PrivilegedKeylog = keylog_source;
             #[cfg(not(feature = "tls"))]

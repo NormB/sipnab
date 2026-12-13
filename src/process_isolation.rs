@@ -767,7 +767,13 @@ impl ScannerKillHandle {
             .name("scanner-kill-fwd".to_string())
             .spawn({
                 let shared = Arc::clone(&shared);
-                move || forward_requests(&rx, requests, &shared)
+                move || {
+                    // Started before the main thread sheds at 16a: a non-root
+                    // run's file or ambient capabilities would otherwise stay
+                    // in this thread for the whole run. It only moves bytes.
+                    crate::privilege::shed_thread_capabilities_or_warn("scanner-kill forwarder");
+                    forward_requests(&rx, requests, &shared)
+                }
             })
             .and_then(|forwarder| {
                 std::thread::Builder::new()
@@ -775,7 +781,12 @@ impl ScannerKillHandle {
                     .spawn({
                         let shared = Arc::clone(&shared);
                         let child = Arc::clone(&child);
-                        move || read_outcomes(responses, &resp_tx, &shared, &child)
+                        move || {
+                            crate::privilege::shed_thread_capabilities_or_warn(
+                                "scanner-kill reader",
+                            );
+                            read_outcomes(responses, &resp_tx, &shared, &child)
+                        }
                     })
                     .map(|reader| (forwarder, reader))
             });
