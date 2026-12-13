@@ -333,14 +333,7 @@ Each item below is a threat the code does not fully answer today.
     quotes them. A script that runs `eval $SIPNAB_FROM` reintroduces the
     injection.
 - **Secret files follow several permission rules, and the config file's owner is not checked.**
-  - sipnab refuses these when every user can read them; group-readable stays
-    allowed, for a `root:sipnab 0640` service account:
-    - the private key of every TLS listener: REST API, HTTP MCP, metrics, HEP
-      and the fleet center
-      ([`src/tls_files.rs::pem_private_key`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)),
-    - `[sip] th_callid_secret_file`
-      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)).
-  - It refuses these when any other user can read or write them:
+  - sipnab refuses these when any other user can read or write them:
     - vCon signing and decryption keys
       ([`src/output/vcon_jose.rs::read_private_key`](https://github.com/NormB/sipnab/blob/main/src/output/vcon_jose.rs)),
     - a fleet member's token file and spool key
@@ -358,6 +351,11 @@ Each item below is a threat the code does not fully answer today.
     is otherwise read whatever its mode, as a Kubernetes secret mount
     (`root 0644`) is
     ([`src/privilege.rs::secret_file_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)):
+    - the private key of every TLS listener: REST API, HTTP MCP, metrics, HEP
+      and the fleet center
+      ([`src/tls_files.rs::pem_private_key`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)),
+    - `[sip] th_callid_secret_file`
+      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)),
     - the REST API and MCP signing-key files, `--mcp-token-file`,
       `--metrics-auth-file` and `--hep-auth-file`,
     - `--tls-key`, `--keylog` (also a file a producer puts in its place

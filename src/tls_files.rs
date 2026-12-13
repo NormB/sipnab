@@ -736,21 +736,19 @@ pub(crate) fn pem_private_key(
     path: &std::path::Path,
     surface: &str,
 ) -> Result<rustls::pki_types::PrivateKeyDer<'static>> {
-    // The mode and the bytes as the read before the privilege drop found
-    // them, when this run drops: a root-only key is unreadable after it. The
-    // world-readable refusal applies to that mode. See `crate::secret_files`.
-    #[cfg(unix)]
-    {
-        let mode =
-            crate::secret_files::mode(path).with_context(|| format!("{}", path.display()))?;
-        ensure!(
-            mode & 0o004 == 0,
-            "{}: the {surface} private key is world-readable (mode {:04o}); chmod 600 it",
-            path.display(),
-            mode & 0o7777
-        );
-    }
-    let pem = crate::secret_files::read(path).with_context(|| format!("{}", path.display()))?;
+    // The owner, mode and bytes as the read before the privilege drop found
+    // them, when this run drops: a root-only key is unreadable after it.
+    // Judged by `privilege::secret_file_refusal`, the rule of every secret
+    // file. See `crate::secret_files::read_private`.
+    let pem = crate::secret_files::read_private(path).map_err(|e| {
+        // A refusal by the rule (no OS error) names the key's role; an OS
+        // error keeps the `path: reason` shape every reader gives.
+        if e.kind() == std::io::ErrorKind::PermissionDenied && e.raw_os_error().is_none() {
+            anyhow::anyhow!("{}: the {surface} private key: {e}", path.display())
+        } else {
+            anyhow::Error::new(e).context(format!("{}", path.display()))
+        }
+    })?;
     for (label, der) in pem_blocks(&pem).with_context(|| format!("{}", path.display()))? {
         let key = match label.as_str() {
             "PRIVATE KEY" => rustls::pki_types::PrivateKeyDer::Pkcs8(der.into()),

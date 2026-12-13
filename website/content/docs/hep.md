@@ -375,7 +375,7 @@ sipnab -N -L 198.51.100.1:9063 --hep-listen-transport tls \
 
 The start of the run names the transport, as in `HEP listener started on
 198.51.100.1:9063 (tls)`. A key with mode `0644` stops it instead:
-`the HEP TLS private key is world-readable (mode 0644); chmod 600 it`.
+`the HEP TLS private key: the file can be read by every user (mode 0644); chmod o-r it`.
 
 - A TCP or TLS listener reads HEP v3 only. HEP v1 and v2 carry no length, so
   they work over UDP only.

@@ -12504,7 +12504,10 @@ mod tests {
             err.contains(&*key.to_string_lossy()),
             "names the file: {err}"
         );
-        assert!(err.contains("world-readable"), "says what is wrong: {err}");
+        assert!(
+            err.contains("can be read by every user"),
+            "says what is wrong: {err}"
+        );
         Ok(())
     }
 

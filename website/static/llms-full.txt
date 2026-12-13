@@ -59320,7 +59320,7 @@ sipnab -N -L 198.51.100.1:9063 --hep-listen-transport tls \
 
 The start of the run names the transport, as in `HEP listener started on
 198.51.100.1:9063 (tls)`. A key with mode `0644` stops it instead:
-`the HEP TLS private key is world-readable (mode 0644); chmod 600 it`.
+`the HEP TLS private key: the file can be read by every user (mode 0644); chmod o-r it`.
 
 - A TCP or TLS listener reads HEP v3 only. HEP v1 and v2 carry no length, so
   they work over UDP only.
@@ -68643,7 +68643,7 @@ deployment, make a small CA and sign one certificate for the capture host:
   ```
 
 - Restrict the key. sipnab refuses a key every user can read (world-readable), with
-  `the API TLS private key is world-readable (mode 0644); chmod 600 it` and
+  `the API TLS private key: the file can be read by every user (mode 0644); chmod o-r it` and
   exit status 2:
 
   ```bash
@@ -70936,7 +70936,7 @@ The refusals a service meets most often:
 | `HEP listener refuses to start: --hep-listen "19060" is not an address. Give it as IP:PORT, for example 127.0.0.1:9060.` | 2 | Give the listener an address and a port, such as `127.0.0.1:19060` |
 | `HEP listener refuses to start: --hep-listen localhost:19060 names a host, and sipnab does not resolve a name to decide whether it is loopback.` | 2 | Use a literal address such as `127.0.0.1:19060`, or add `--hep-allow` or a secret |
 | `--api-tls-cert (or [api] tls_cert) c.pem was given without --api-tls-key (or [api] tls_key)` | 2 | Give both halves of the pair |
-| `k.pem: the API TLS private key is world-readable (mode 0644); chmod 600 it` | 2 | `chmod 600` the key, or `640` with the `sipnab` group |
+| `k.pem: the API TLS private key: the file can be read by every user (mode 0644); chmod o-r it` | 2 | `chmod o-r` the key: `640` with the `sipnab` group works |
 | `failed to bind API to 127.0.0.1:18081: Address already in use (os error 98)` | 2 | Another process holds the port. `ss -ltnp` names it |
 | `Permission denied on 'eth0'. This process runs with NoNewPrivs set` | 1 | Grant capture in the unit with `AmbientCapabilities=`, as in [Write a unit of your own](#write-a-unit-of-your-own) |
 | `Permission denied on 'eth0'. CAP_NET_RAW is not in this process's capability bounding set` | 1 | Add `CAP_NET_RAW CAP_NET_ADMIN` to the unit's `CapabilityBoundingSet=` |

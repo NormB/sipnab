@@ -555,8 +555,26 @@ mod tests {
             .err()
             .ok_or("a world-readable key must be refused")?;
         assert!(
-            format!("{err:#}").contains("world-readable (mode 0644)"),
+            format!("{err:#}").contains("can be read by every user (mode 0644)"),
             "{err:#}"
+        );
+        let writable = installed_then_removed(dir.path(), "writable.pem", &pem, 0o602)?;
+        let err = crate::tls_files::pem_private_key(&writable, "API TLS")
+            .err()
+            .ok_or("a key every user can write must be refused")?;
+        assert!(
+            format!("{err:#}").contains("can be written by every user (mode 0602)"),
+            "{err:#}"
+        );
+        // A key another user owns at 0644, as a Kubernetes secret mount is.
+        let me = crate::privilege::current_uid();
+        let other = if me == 0 { 1 } else { 0 };
+        let mount = install_as_found(dir.path(), "mount.pem", &pem, other, 0o644);
+        let loaded = crate::tls_files::pem_private_key(&mount, "API TLS");
+        assert!(
+            loaded.is_ok(),
+            "a 0644 key uid {other} owns loads for uid {me}: {:?}",
+            loaded.err()
         );
         Ok(())
     }

@@ -6898,7 +6898,7 @@ mod tests {
             .ok_or("a world-readable key must be refused")?;
         let text = format!("{err:#}");
         assert!(
-            text.contains("world-readable"),
+            text.contains("can be read by every user"),
             "the refusal must say what is wrong with the file: {text}"
         );
 
