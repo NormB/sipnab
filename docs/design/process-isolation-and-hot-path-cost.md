@@ -28,7 +28,7 @@ rather than `fork()`:
 |---|---|---|
 | [`src/output/event_exec.rs:608`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L608)<!-- "/// Spawn every queued" --> | `sh -c` per `--on-*-exec` event | Operator-supplied code. Must not share our address space. |
 | [`src/security/alerting.rs:841`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L841)<!-- "let mut command = Command::new("sh");" --> | `sh -c` per `--alert-exec` alert | Same. |
-| [`src/privilege.rs:416`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L416)<!-- "let status = std::process::Command::new(&program)" --> | `setcap` | One-shot install helper. |
+| [`src/privilege.rs:530`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L530)<!-- "let status = std::process::Command::new(&program)" --> | `setcap` | One-shot install helper. |
 | [`src/tui/clipboard.rs:107`](https://github.com/NormB/sipnab/blob/main/src/tui/clipboard.rs#L107)<!-- "let Some(mut child)" --> | `xclip`/`pbcopy` | Holds an X11 selection; must outlive the copy. |
 
 Both exec paths are already correct: non-blocking `spawn` (never `status`),
@@ -161,7 +161,7 @@ installed after the privilege drop, designed in
 ### 2c. Per-process pcap handles — no
 
 Multi-device capture already gives each device its own thread and its own pcap
-handle ([`capture/native.rs:698-757`](https://github.com/NormB/sipnab/blob/main/src/capture/native.rs#L698-L757)<!-- "pub fn start_multi_capture(" -->). Nothing is
+handle ([`capture/native.rs:701-760`](https://github.com/NormB/sipnab/blob/main/src/capture/native.rs#L701-L760)<!-- "pub fn start_multi_capture(" -->). Nothing is
 contended. There is no handle problem to solve.
 
 ### 2d. Bypassing a shared-lock bottleneck — **no, and this is measured**
@@ -348,7 +348,7 @@ moves work *toward* the thing that is already the limit.
 
 **Hand-vectorizing is a dead end because the hot loop is not arithmetic.** The
 per-packet cost is dominated by a `memcpy` and an allocation
-([`capture/live.rs:1011`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1011)<!-- "pkt.data.to_vec()," -->: `pkt.data.to_vec()`), a
+([`capture/live.rs:1017`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1017)<!-- "pkt.data.to_vec()," -->: `pkt.data.to_vec()`), a
 hash lookup, and pointer chasing through the stores. There is no scalar inner
 loop for SIMD to widen.
 

@@ -15092,20 +15092,22 @@ The log names the device the capture opened, here for `-d lo`:
 INFO sipnab::capture::live: Capturing on 'lo' (link_type=1, snaplen=65535)
 ```
 
-The process's capability sets show both capabilities effective. From a second shell, while the capture runs:
+Once the capture is open, sipnab has given both capabilities up: they open
+the device, and nothing after needs them. From a second shell, while the
+capture runs:
 
 ```bash
-docker exec sipnab grep -E '^Cap(Prm|Eff)' /proc/1/status
+docker exec sipnab sh -c 'grep -hE "^Cap(Prm|Eff)" /proc/1/task/*/status | sort -u'
 ```
 
 ```text
-CapPrm:	0000000000003000
-CapEff:	0000000000003000
+CapEff:	0000000000000000
+CapPrm:	0000000000000000
 ```
 
-`0x3000` is `CAP_NET_ADMIN` (bit 12) and `CAP_NET_RAW` (bit 13). Under the
-default set, with no `--cap-add`, both lines read `0000000000002000`: Docker
-grants `CAP_NET_RAW` by default, which is enough to open the capture.
+Each thread empties its own sets: the capture thread once it holds its
+socket, the main thread a moment later. The `Capturing on 'lo'` line is what
+proves the capabilities were there.
 
 The output and the values above came from an arm64 image built from this
 [`Dockerfile`](https://github.com/NormB/sipnab/blob/main/Dockerfile)'s runtime stage with a locally built binary, capturing `lo`.
@@ -24886,7 +24888,10 @@ Run sipnab as a Model Context Protocol server so an AI agent can drive it.
   at `debug` level.
 - So after the recommended install (`--setup-caps`, then run without `sudo`),
   sipnab accepts `--user` and does nothing with it. An unprivileged process has
-  nothing to drop.
+  no user to drop.
+- It still gives up the capture capabilities. Each capture thread empties its
+  capability sets once its device is open, and the main thread empties its own
+  where a root run drops its user.
 
 The platforms also differ.
 
@@ -31940,6 +31945,14 @@ The run loads decryption keys (`--tls-key`, `--keylog`, `--keylog-fd`, `--srtp-k
 Running as root, sipnab switches to an unprivileged account after opening the capture, and the switch failed. The account is `--user`, else `[privilege] user`, else `nobody`. `{e}` gives the reason, for example an account that does not exist or a credential call that failed.
 
 **What to do:** Name an existing account with `--user <USER>` or `[privilege] user`, or pass `--no-priv-drop` to keep the current account.
+
+**Exit code:** 1.
+
+### `Failed to give up capabilities: {e}`
+
+Running as an ordinary user that holds capture capabilities, from `--setup-caps` or a unit's `AmbientCapabilities=`, sipnab empties its capability sets once the capture is open, and that failed. `{e}` names the call that failed, or says a set was still not empty after it. The run stops rather than parse packets with `CAP_NET_RAW` in hand.
+
+**What to do:** Report it: lowering a capability set needs no privilege, so the kernel or a security module refused something it normally allows. Run as root with `--user <USER>` meanwhile. The user switch clears the capabilities.
 
 **Exit code:** 1.
 
@@ -70281,20 +70294,22 @@ curl -s 127.0.0.1:9090/metrics | head -3
 sipnab_responses_total{code="1xx"} 0
 ```
 
-Confirm it runs as `sipnab` and holds only the two capabilities:
+Confirm it runs as `sipnab` and has given its capabilities up once the
+capture opened:
 
 ```bash
 # Run all of these, in order.
 ps -o user=,args= -C sipnab
-grep CapEff "/proc/$(pgrep -x sipnab)/status"
+grep -h CapEff /proc/"$(pgrep -x sipnab)"/task/*/status | sort -u
 ```
 
 ```text
 sipnab   /usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090
-CapEff:	0000000000003000
+CapEff:	0000000000000000
 ```
 
-`0x3000` is bit 12 (`CAP_NET_ADMIN`) and bit 13 (`CAP_NET_RAW`).
+The unit grants `CAP_NET_RAW` and `CAP_NET_ADMIN` to open the device. Each
+thread empties its capability sets once the capture is open.
 
 Prometheus also listens on port 9090 by default. On a host that runs both,
 move one of them, for example with `--metrics 127.0.0.1:9100` in a drop-in.
@@ -91349,7 +91364,7 @@ It also runs on a push to `main` that changes a file those suites compile.
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 166 `unsafe` blocks are libc FFI.
+- Most of this crate's 169 `unsafe` blocks are libc FFI.
 - They concentrate in privilege dropping ([`privilege.rs`](../../src/privilege.rs)
   and [`process_isolation.rs`](../../src/process_isolation.rs)) and capture setup.
 - Recount with `grep -rc 'unsafe {' src/` rather than trusting that figure.
