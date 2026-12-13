@@ -364,6 +364,22 @@ shape offline-split "$BIN" -N -I "$FIXTURE" -O "$OUT/split.pcap" --split filesiz
 shape offline-hexdump "$BIN" -N -I "$FIXTURE" --hexdump --seccomp log
 shape offline-audio "$BIN" -N -I "$FIXTURE" --retain-audio --seccomp log
 shape offline-vcon "$BIN" -N -I "$FIXTURE" --export-vcon "$CALL_ID" --vcon-out "$OUT/out.vcon" --seccomp log
+# The MCP file tools open, write and create directories under
+# --mcp-file-root through openat2 and mkdirat, calls no other shape makes:
+# a list without them kills the first file-tool call. Driven over stdio.
+mcp_file_tools() {
+	printf '%s\n' \
+		'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"derive","version":"0"}}}' \
+		'{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+		'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open_capture","arguments":{"filename":"in.pcap"}}}' \
+		'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"export_capture","arguments":{"filename":"out-mcp.pcap"}}}' \
+		"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"build_evidence_package\",\"arguments\":{\"call_ids\":[\"$CALL_ID\"],\"filename\":\"evidence\"}}}"
+	# Answers come before the end of input closes the server.
+	sleep 8
+}
+cp "$FIXTURE" "$OUT/in.pcap"
+chmod 0644 "$OUT/in.pcap"
+mcp_file_tools | shape offline-mcp-files timeout 30 "$BIN" --mcp -N -I "$FIXTURE" --mcp-file-root "$OUT" --mcp-allow-open-capture --quiet --seccomp log
 if [ -n "$IFACE" ]; then
 	shape live-count timeout 20 "$BIN" -N -d "$IFACE" --count 200 --seccomp log
 	shape live-report timeout 20 "$BIN" -N -d "$IFACE" --count 150 --report --seccomp log

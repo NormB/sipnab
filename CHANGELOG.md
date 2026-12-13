@@ -30,11 +30,11 @@ entry that carries them.
   - Was: A set that had not settled ended the script before it printed the verdict or "Not writing", and nothing explained the exit.
   - Effect: The verdict is printed, and with `SIPNAB_DERIVE_OUT` the "Not writing" line that says why no list was written.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
-- **`derive-seccomp-allowlist.sh` records writing a capture, a split capture and a vCon.**
+- **`derive-seccomp-allowlist.sh` records writing captures, vCons and MCP files.**
   - Was: The `-O` shapes wrote where the dropped user could not, `--split 1` is refused, and `--vcon-out` lacked `--export-vcon`; all three recorded nothing.
   - Effect: They write where the dropped user can, with `--split filesize:1` and `--export-vcon`.
-  - Effect: `SIPNAB_DERIVE_CALL_ID` names the Call-ID for a fixture of your own.
-  - Do: Derive the list again if you run with `-O`, `--split` or `--export-vcon`.
+  - Effect: A new shape calls the MCP file tools that open, write and create directories under `--mcp-file-root`; `SIPNAB_DERIVE_CALL_ID` names your fixture's Call-ID.
+  - Do: Derive the list again if you run with `-O`, `--split`, `--export-vcon` or `--mcp-file-root`.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
 
 ## [0.5.288] - 2026-12-13
