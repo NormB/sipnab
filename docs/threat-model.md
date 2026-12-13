@@ -169,6 +169,7 @@ agent's judgment. [MCP deployment](mcp-deploy.md) covers running it safely.
 | A web page uses DNS rebinding to reach a loopback MCP server through a browser. | Requests must carry a `Host` header on the allowlist (`localhost`, `127.0.0.1`, `::1` and the bound address, plus `--mcp-allowed-host` entries), checked before the bearer guard by the same rule the REST API uses. | [`src/host_allowlist.rs::HostAllowlist`](https://github.com/NormB/sipnab/blob/main/src/host_allowlist.rs), [`src/mcp/transport.rs::host_layer`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
 | An agent replaces the capture, installs TLS probes, stops the server or writes findings. | Each of these tools refuses unless the operator started sipnab with its own opt-in flag: `--mcp-allow-open-capture`, `--mcp-allow-tls-capture`, `--mcp-allow-shutdown` and `--mcp-allow-save-findings`. | [`src/mcp/server.rs::open_capture`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs) and the `allow_*` fields beside it |
 | An agent writes or reads outside a chosen directory. | File tools accept a bare file name only, resolve symlinks, and refuse any result outside `--mcp-file-root`. With no root set, the file tools refuse. | [`src/mcp/server.rs::resolve_in_root`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs) |
+| An attacker guesses a short static `--mcp-token`. | After 10 failed bearer logins from one client address, sipnab locks the address out for 1 second, and each further failure doubles the lockout, up to 5 minutes. During a lockout, every request from the address gets `429` with `Retry-After`, before sipnab reads the credential. A good login clears the count. An IPv6 client counts as its `/64`. Each lockout logs a warning naming the address. | [`src/mcp/login_throttle.rs::LoginThrottle`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs), [`src/mcp/transport.rs::auth_layer`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
 | One agent monopolizes the server. | A per-caller cap on tool calls per second (`--mcp-rate-limit-per-peer`, default 100) and a 2 MiB request body cap. | [`src/mcp/server.rs::with_rate_limit_per_peer`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs), [`src/mcp/transport.rs::serve_http`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs) |
 
 ## Fleet center and members
@@ -305,12 +306,13 @@ Each item below is a threat the code does not fully answer today.
   - The REST API and MCP answer with the real addresses and identities.
     Neither calls the redactor
     ([`src/output/redact.rs`](https://github.com/NormB/sipnab/blob/main/src/output/redact.rs)).
-- **Failed MCP logins face no throttle.**
-  - The MCP rate limit counts tool calls after authentication.
-  - The HTTP bearer check has no limiter of its own
-    ([`src/mcp/transport.rs::auth_layer`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs)).
-  - Signed tokens resist guessing through their 256-bit signature. A short
-    static `--mcp-token` does not.
+- **The MCP login lockout counts client addresses.**
+  - Clients behind one NAT or reverse proxy share one address. A client
+    guessing tokens there locks out the others for up to 5 minutes
+    ([`src/mcp/login_throttle.rs::LoginThrottle`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs)).
+  - An attacker with many addresses gets 10 free guesses from each. A short
+    static `--mcp-token` still falls faster than a signed token's 256-bit
+    signature.
 - **Plain HEP authentication is weak.**
   - In the default `plain` mode, each packet carries the shared secret in
     clear text.
