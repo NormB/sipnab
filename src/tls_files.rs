@@ -714,7 +714,8 @@ pub(crate) fn pem_certificates(
     Ok(certs)
 }
 
-/// The first private key in a PEM file, refusing one every user can read.
+/// The first private key in a PEM file, refusing one every user can read or
+/// write ([`crate::secret_files::exposure`]).
 ///
 /// A key file the world can read is not a private key, and a tool that loads
 /// it anyway lets the operator believe the listener is authenticated when any
@@ -729,8 +730,8 @@ pub(crate) fn pem_certificates(
 ///
 /// # Errors
 ///
-/// The file cannot be read or stat'd, it is world-readable, it holds no
-/// private key, or a block does not decode.
+/// The file cannot be read or stat'd, it is world-readable or
+/// world-writable, it holds no private key, or a block does not decode.
 #[cfg(any(feature = "hep", feature = "api", feature = "metrics"))]
 pub(crate) fn pem_private_key(
     path: &std::path::Path,
@@ -743,12 +744,13 @@ pub(crate) fn pem_private_key(
     {
         let mode =
             crate::secret_files::mode(path).with_context(|| format!("{}", path.display()))?;
-        ensure!(
-            mode & 0o004 == 0,
-            "{}: the {surface} private key is world-readable (mode {:04o}); chmod 600 it",
-            path.display(),
-            mode & 0o7777
-        );
+        if let Some(how) = crate::secret_files::exposure(mode) {
+            anyhow::bail!(
+                "{}: the {surface} private key is {how} (mode {:04o}); chmod 600 it",
+                path.display(),
+                mode & 0o7777
+            );
+        }
     }
     let pem = crate::secret_files::read(path).with_context(|| format!("{}", path.display()))?;
     for (label, der) in pem_blocks(&pem).with_context(|| format!("{}", path.display()))? {

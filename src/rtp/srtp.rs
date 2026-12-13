@@ -264,7 +264,7 @@ fn split_key_salt(suite: &SrtpSuite, material: &[u8]) -> Result<(Vec<u8>, Vec<u8
 pub fn parse_srtp_key_file(path: &Path) -> Result<Vec<SrtpKeyMaterial>> {
     // Read before the privilege drop when this run drops; see
     // `crate::secret_files`.
-    let contents = crate::secret_files::read_to_string(path)
+    let contents = crate::secret_files::read_private_to_string(path)
         .with_context(|| format!("Failed to read SRTP key file: {}", path.display()))?;
 
     let mut entries = Vec::new();
@@ -2399,7 +2399,7 @@ mod tests {
         for (line, secret, field) in cases {
             let dir = tempfile::tempdir()?;
             let path = dir.path().join("srtp.keys");
-            std::fs::write(&path, format!("# keys\n{line}\n"))?;
+            crate::test_utils::write_private(&path, format!("# keys\n{line}\n"))?;
             let err = parse_srtp_key_file(&path)
                 .err()
                 .ok_or("a malformed line must be refused")?;

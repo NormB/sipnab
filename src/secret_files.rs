@@ -300,12 +300,112 @@ pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
 /// As [`read`], or `InvalidData` when the bytes are not UTF-8 (the error
 /// [`std::fs::read_to_string`] gives).
 pub fn read_to_string(path: &Path) -> std::io::Result<String> {
-    String::from_utf8(read(path)?).map_err(|_| {
+    utf8(read(path)?)
+}
+
+/// `bytes` as a `String`, with the error [`std::fs::read_to_string`] gives.
+fn utf8(bytes: Vec<u8>) -> std::io::Result<String> {
+    String::from_utf8(bytes).map_err(|_| {
         std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             "stream did not contain valid UTF-8",
         )
     })
+}
+
+/// What makes a file with permission bits `mode` unfit to hold a secret:
+/// `"world-readable"`, `"world-writable"`, both, or `None` when neither.
+///
+/// The one rule for every file that holds a secret sipnab reads (a private
+/// key, a token, a key log). A file any user of the host can read hands the
+/// secret to all of them; one any user can write lets any of them substitute
+/// a key or a token sipnab then trusts. The group bits are allowed on
+/// purpose: `root:sipnab 0640` is how a secret is normally handed to a
+/// service account, and the file's owner decided who is in that group.
+#[must_use]
+pub fn exposure(mode: u32) -> Option<&'static str> {
+    match (mode & 0o004 != 0, mode & 0o002 != 0) {
+        (true, true) => Some("world-readable and world-writable"),
+        (true, false) => Some("world-readable"),
+        (false, true) => Some("world-writable"),
+        (false, false) => None,
+    }
+}
+
+/// The refusal for a secret file with permission bits `mode`, by
+/// [`exposure`], as an `io::Error` a reader reports after naming the setting
+/// and the path.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn exposure_error(mode: u32) -> std::io::Result<()> {
+    match exposure(mode) {
+        None => Ok(()),
+        Some(how) => Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "the file is {how} (mode {:04o}); chmod 600 it, or chmod o-rw it to keep \
+                 the group's access",
+                mode & 0o7777
+            ),
+        )),
+    }
+}
+
+/// [`read`] for a file that holds a secret: refused by [`exposure`] when it
+/// is a regular file other users can read or write.
+///
+/// The permission bits judged are the ones the bytes came with: the advance
+/// read's, for a file read before the privilege drop, else those of the
+/// descriptor that is read. A pipe, a FIFO or a device (`<(pass show key)`,
+/// `/dev/stdin`) is read unjudged: its mode says nothing about who can read
+/// what passes through it.
+///
+/// # Errors
+///
+/// As [`read`], or `PermissionDenied` naming the exposure and the mode.
+pub fn read_private(path: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+    if let Some(entry) = installed(path) {
+        return match entry {
+            Entry::Read { bytes, mode, .. } => exposure_error(mode).map(|()| bytes),
+            Entry::Failed { .. } => Err(entry.into_error()),
+        };
+    }
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path)?;
+    refuse_exposed(&file)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Refuse an open secret file by [`exposure`] when it is a regular file, as
+/// [`read_private`] does; for a reader that holds the descriptor open, such
+/// as a key log read while its producer appends.
+///
+/// # Errors
+///
+/// `fstat` fails, or `PermissionDenied` naming the exposure and the mode.
+pub fn refuse_exposed(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = file.metadata()?;
+        if meta.is_file() {
+            exposure_error(meta.permissions().mode())?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = file;
+    Ok(())
+}
+
+/// [`read_private`] as UTF-8.
+///
+/// # Errors
+///
+/// As [`read_private`], or `InvalidData` when the bytes are not UTF-8.
+pub fn read_private_to_string(path: &Path) -> std::io::Result<String> {
+    utf8(read_private(path)?)
 }
 
 /// The permission bits (`st_mode & 0o7777`) of `path`: as found before the
@@ -1123,6 +1223,60 @@ mod tests {
         let path = installed_then_removed(dir.path(), "h.auth", b"X-Api-Key: k3y\n", 0o600)?;
         let header = fetch_credential(&path)?;
         assert_eq!(header.name(), "X-Api-Key", "the header name from the file");
+        Ok(())
+    }
+
+    /// A secret file other users can read or write is refused, by the mode
+    /// on disk and by the mode the advance read kept; the group's bits are
+    /// not judged.
+    #[test]
+    fn a_secret_file_other_users_can_reach_is_refused() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        for (mode, refused) in [
+            (0o600, None),
+            (0o640, None),
+            (0o660, None),
+            (0o644, Some("world-readable (mode 0644)")),
+            (0o602, Some("world-writable (mode 0602)")),
+            (0o666, Some("world-readable and world-writable (mode 0666)")),
+        ] {
+            let path = dir.path().join(format!("on-disk-{mode:o}"));
+            std::fs::write(&path, b"s3cret")?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+            let stored =
+                installed_then_removed(dir.path(), &format!("read-{mode:o}"), b"s3cret", mode)?;
+            for (how, got) in [
+                ("on disk", read_private(&path)),
+                ("read in advance", read_private(&stored)),
+            ] {
+                match (refused, got) {
+                    (None, Ok(bytes)) => assert_eq!(bytes, b"s3cret", "{mode:o} {how}"),
+                    (Some(text), Err(e)) => {
+                        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied, "{e}");
+                        assert!(e.to_string().contains(text), "{mode:o} {how}: {e}");
+                        assert!(!e.to_string().contains("s3cret"), "no content: {e}");
+                    }
+                    (want, got) => {
+                        return Err(
+                            format!("mode {mode:o} {how}: want {want:?}, got {got:?}").into()
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// A pipe's mode says nothing about who reads what passes through it, so
+    /// `/dev/null`, a character device every user can read, is read.
+    #[test]
+    fn a_secret_that_is_not_a_regular_file_is_read_unjudged() -> Result<(), TestError> {
+        assert_eq!(
+            read_private(Path::new("/dev/null"))?,
+            b"",
+            "a 0666 device is not a file other users can read the secret from"
+        );
         Ok(())
     }
 }

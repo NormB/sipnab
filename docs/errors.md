@@ -932,6 +932,22 @@ sipnab could not parse an `--alert` (or `[security] alert`) rule. `{from}` names
 
 ## Configuration file
 
+### `{}: the config file is world-writable (mode {mode:04o}), so any user of this host could make sipnab run a command through alert_exec; chmod o-w it`
+
+Every user of the host can write the config file sipnab was about to read. `{}` is the file and `{mode:04o}` its permission bits. The file decides which command `alert_exec` runs, so anyone who can write it can run a command as sipnab. sipnab judges the file it opened, and reads nothing from it. The printed line starts with `invalid config value: `.
+
+**What to do:** Remove the other users' write access with `chmod o-w` on the file, then start sipnab again.
+
+**Exit code:** 1.
+
+### `{}: the config file is group-writable (mode {mode:04o}), so every member of its group can make sipnab run a command through alert_exec; chmod g-w it unless that group is its owner alone`
+
+A warning, not an error: sipnab loads the file and the run goes on. `{}` is the file and `{mode:04o}` its permission bits. Every member of the file's group can change which command `alert_exec` runs. On a host that gives each user a group of their own (created under `umask 002`), that group is the owner alone and nothing is wrong.
+
+**What to do:** `chmod g-w` the file unless its group holds only its owner.
+
+**Exit code:** None. The run continues.
+
 ### `cannot read config file {path}: {source}`
 
 sipnab found a config file but could not read it as text.

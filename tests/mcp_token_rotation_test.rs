@@ -17,6 +17,9 @@
 //! Reuses the shared spawn/post helpers in `tests/support/mcp.rs`.
 #![cfg(all(unix, feature = "mcp-http"))]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 #[path = "support/mcp.rs"]
 mod mcp;
 
@@ -102,7 +105,7 @@ fn rotation_dir() -> Result<(tempfile::TempDir, std::path::PathBuf, std::path::P
     let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
     let key = dir.path().join("mcp.signing-key");
     // A non-trivial key with a trailing newline the script/reader must trim.
-    std::fs::write(&key, "harness-rotation-signing-key-0123456789ab\n")
+    secret_file::write(&key, "harness-rotation-signing-key-0123456789ab\n")
         .map_err(|e| format!("write key: {e}"))?;
     let token = dir.path().join("mcp.token");
     Ok((dir, key, token))
@@ -221,7 +224,7 @@ fn rotation_fails_loudly_without_clobbering_the_published_token() -> Result<(), 
 
     // Empty signing key → fail closed, leave the good token and no temp files.
     let empty_key = dir.path().join("empty.key");
-    std::fs::write(&empty_key, "").map_err(|e| format!("write empty key: {e}"))?;
+    secret_file::write(&empty_key, "").map_err(|e| format!("write empty key: {e}"))?;
     let (ok_empty, _) = rotate(&empty_key, &token_path, 3600)?;
     assert!(!ok_empty, "rotation with an empty signing key must fail");
 

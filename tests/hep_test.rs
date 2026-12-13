@@ -14,6 +14,9 @@
 //! format the listener parses.
 #![cfg(all(unix, feature = "hep"))]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use std::io::{BufRead, BufReader};
 use std::net::UdpSocket;
 use std::process::{Child, Command, Stdio};
@@ -718,7 +721,7 @@ fn the_skew_warning_quotes_the_configured_window() -> Result<(), TestError> {
 fn a_sender_refused_on_every_packet_trips_the_silence_warning() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let key_file = dir.path().join("hep.key");
-    std::fs::write(&key_file, "the-right-key\n")?;
+    secret_file::write(&key_file, "the-right-key\n")?;
     let srv = HepListener::spawn(&[
         "--hep-allow",
         "127.0.0.1/32",
@@ -831,7 +834,7 @@ fn a_hep_senders_roster_that_cannot_be_written_fails_the_run() -> Result<(), Tes
 fn hep_senders_reports_who_fed_the_listener_and_who_it_refused() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let key_file = dir.path().join("hep.key");
-    std::fs::write(&key_file, "the-right-key\n")?;
+    secret_file::write(&key_file, "the-right-key\n")?;
     let srv = HepListener::spawn(&[
         "--hep-allow",
         "127.0.0.1/32",

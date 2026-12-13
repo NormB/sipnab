@@ -6,6 +6,9 @@
 //! flag's real effect, not just its name.
 #![cfg(feature = "api")] // `api` implies `native` (pcap + mint + auth available)
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use std::io::Write;
 
 use sipnab::auth::{TokenVerifier, VerifierConfig};
@@ -314,7 +317,7 @@ fn mint_with_api_signing_key_file_and_ttl_roundtrips_with_expiry() -> Result<(),
     let dir = tempfile::tempdir()?;
     let key_path = dir.path().join("api.key");
     let key = b"file-loaded-signing-key-0123456789";
-    std::fs::File::create(&key_path)?.write_all(key)?;
+    secret_file::write(&key_path, key)?;
 
     let token = run(&[
         "--mint-token",
@@ -370,7 +373,7 @@ fn mint_with_mcp_signing_key_file_produces_token() -> Result<(), TestError> {
     // --mcp-signing-key-file: mint using an MCP signing key loaded from a file.
     let dir = tempfile::tempdir()?;
     let key_path = dir.path().join("mcp.key");
-    std::fs::File::create(&key_path)?.write_all(b"mcp-file-signing-key-987654321")?;
+    secret_file::write(&key_path, b"mcp-file-signing-key-987654321")?;
 
     let token = run(&[
         "--mint-token",
@@ -414,8 +417,8 @@ fn with_keys_on_both_surfaces_the_api_key_signs() -> Result<(), TestError> {
     let mcp_path = dir.path().join("mcp.key");
     let api_key = b"both-surfaces-api-key-0123456789";
     let mcp_key = b"both-surfaces-mcp-key-9876543210";
-    std::fs::write(&api_path, api_key)?;
-    std::fs::write(&mcp_path, mcp_key)?;
+    secret_file::write(&api_path, api_key)?;
+    secret_file::write(&mcp_path, mcp_key)?;
 
     let token = run(&[
         "--mint-token",
@@ -2499,7 +2502,7 @@ fn token_scope_flag_mints_a_scope_the_verifier_honors() -> Result<(), TestError>
     let dir = tempfile::tempdir()?;
     let key_path = dir.path().join("api.key");
     let key = b"scope-flag-signing-key-0123456789";
-    std::fs::File::create(&key_path)?.write_all(key)?;
+    secret_file::write(&key_path, key)?;
 
     let mint = |scope: &str| -> Result<_, TestError> {
         Ok(run(&[
@@ -2630,7 +2633,7 @@ fn rest_only_scopes_are_refused_for_the_mcp_surface() -> Result<(), TestError> {
 fn rest_only_scope_is_refused_for_mcp(scope: &str) -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let key_path = dir.path().join("mcp.key");
-    std::fs::File::create(&key_path)?.write_all(b"mcp-scope-signing-key-0123456789")?;
+    secret_file::write(&key_path, b"mcp-scope-signing-key-0123456789")?;
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_sipnab"))
         .args([
             "--mint-token",
@@ -2733,7 +2736,7 @@ fn post_capture_json_flags_write_only_json() -> Result<(), TestError> {
 fn token_scope_metrics_is_refused_for_the_mcp_surface() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let key_path = dir.path().join("mcp.key");
-    std::fs::File::create(&key_path)?.write_all(b"mcp-scope-signing-key-0123456789")?;
+    secret_file::write(&key_path, b"mcp-scope-signing-key-0123456789")?;
 
     let (_out, err, code) = run_support::run(
         &[
@@ -2764,7 +2767,7 @@ fn token_scope_metrics_is_refused_for_the_mcp_surface() -> Result<(), TestError>
 fn token_scope_read_is_refused_for_the_api_surface() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let key_path = dir.path().join("api.key");
-    std::fs::File::create(&key_path)?.write_all(b"api-read-scope-signing-key-01234")?;
+    secret_file::write(&key_path, b"api-read-scope-signing-key-01234")?;
 
     let (_out, err, code) = run_support::run(
         &[
@@ -2801,7 +2804,7 @@ fn token_scope_read_mints_an_mcp_token_carrying_the_read_claim() -> Result<(), T
     let dir = tempfile::tempdir()?;
     let key_path = dir.path().join("mcp.key");
     let key = b"mcp-read-scope-signing-key-01234";
-    std::fs::File::create(&key_path)?.write_all(key)?;
+    secret_file::write(&key_path, key)?;
 
     let token = run(&[
         "--mint-token",

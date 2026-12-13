@@ -3864,6 +3864,7 @@ mod tests {
 
         let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
         let path = dir.path().join("sip.keylog");
+        crate::test_utils::write_private(&path, "")?;
         {
             let mut f =
                 std::fs::File::create(&path).map_err(|e| format!("create keylog: {e:?}"))?;

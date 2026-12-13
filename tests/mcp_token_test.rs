@@ -11,6 +11,9 @@
 //! (same key the server is started with). Mirrors `tests/mcp_http_test.rs`.
 #![cfg(all(unix, feature = "mcp-http"))]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use mcp::TestError;
 
 #[path = "support/mcp.rs"]
@@ -229,7 +232,7 @@ fn mint_token_cli_mode_produces_verifiable_token() -> Result<(), TestError> {
 fn static_mcp_token_file_backward_compat() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("mcp.token");
-    std::fs::write(&path, "file-static-mcp-secret\n")?;
+    secret_file::write(&path, "file-static-mcp-secret\n")?;
 
     let (child, addr) = spawn_http(&[
         "--mcp-token-file",

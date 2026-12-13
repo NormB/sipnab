@@ -9739,7 +9739,7 @@ pub fn resolve_named_secret(
     if let Some(path) = file {
         // Through `secret_files`: a run that drops privileges read the file
         // before the drop, so a root-only secret still resolves after it.
-        let contents = crate::secret_files::read_to_string(path)
+        let contents = crate::secret_files::read_private_to_string(path)
             .map_err(|e| format!("{flag} '{}': {e}", path.display()))?;
         let trimmed = contents.trim();
         if trimmed.is_empty() {
@@ -12038,7 +12038,7 @@ mod tests {
     fn resolve_secret_prefers_file_over_inline() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("secret");
-        std::fs::write(&path, "  file-secret\n")?;
+        crate::test_utils::write_private(&path, "  file-secret\n")?;
         let got = resolve_file_or_inline_secret(Some("inline"), Some(&path), "--x")?;
         assert_eq!(
             got.as_deref(),

@@ -10,6 +10,23 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+/// Write `contents` to `path` as a secret file: mode 0600, which
+/// `crate::secret_files::read_private` reads. `std::fs::write` leaves the
+/// umask's mode, 0644 under the usual 022, which it refuses.
+///
+/// # Errors
+///
+/// The write or the `chmod` fails.
+pub fn write_private(path: &std::path::Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    std::fs::write(path, contents)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
 /// One UDP datagram from `src` to `dst` as the parser hands it on, captured
 /// off the wire at the Unix epoch.
 #[must_use]

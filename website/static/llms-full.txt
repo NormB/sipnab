@@ -26241,6 +26241,22 @@ sipnab could not parse an `--alert` (or `[security] alert`) rule. `{from}` names
 
 ## Configuration file
 
+### `{}: the config file is world-writable (mode {mode:04o}), so any user of this host could make sipnab run a command through alert_exec; chmod o-w it`
+
+Every user of the host can write the config file sipnab was about to read. `{}` is the file and `{mode:04o}` its permission bits. The file decides which command `alert_exec` runs, so anyone who can write it can run a command as sipnab. sipnab judges the file it opened, and reads nothing from it. The printed line starts with `invalid config value: `.
+
+**What to do:** Remove the other users' write access with `chmod o-w` on the file, then start sipnab again.
+
+**Exit code:** 1.
+
+### `{}: the config file is group-writable (mode {mode:04o}), so every member of its group can make sipnab run a command through alert_exec; chmod g-w it unless that group is its owner alone`
+
+A warning, not an error: sipnab loads the file and the run goes on. `{}` is the file and `{mode:04o}` its permission bits. Every member of the file's group can change which command `alert_exec` runs. On a host that gives each user a group of their own (created under `umask 002`), that group is the owner alone and nothing is wrong.
+
+**What to do:** `chmod g-w` the file unless its group holds only its owner.
+
+**Exit code:** None. The run continues.
+
 ### `cannot read config file {path}: {source}`
 
 sipnab found a config file but could not read it as text.
@@ -70396,6 +70412,16 @@ Two rules decide whether such a unit can capture and read its files:
 
   A file systemd reads itself, such as an `EnvironmentFile=`, can stay
   `root:root` mode 0600.
+- **No secret file may be open to every user.** sipnab refuses a key, token or
+  key-log file that every user of the host can read or write, whichever flag
+  names it:
+
+  ```text
+  --mcp-token-file '/etc/sipnab/mcp.token': the file is world-readable (mode 0644); chmod 600 it, or chmod o-rw it to keep the group's access
+  ```
+
+  It refuses a config file every user can write, and warns about one its group
+  can write.
 
 To confine the process further, sipnab has a Landlock file sandbox
 (`--sandbox`) and a seccomp filter (`--seccomp`). Their reference rows are in
@@ -70877,6 +70903,8 @@ The refusals a service meets most often:
 | `Permission denied on 'eth0'. This process runs with NoNewPrivs set` | 1 | Grant capture in the unit with `AmbientCapabilities=`, as in [Write a unit of your own](#write-a-unit-of-your-own) |
 | `Permission denied on 'eth0'. CAP_NET_RAW is not in this process's capability bounding set` | 1 | Add `CAP_NET_RAW CAP_NET_ADMIN` to the unit's `CapabilityBoundingSet=` |
 | `--mcp-token-file '/etc/sipnab/mcp.token': Permission denied (os error 13)` | 2 | Make the file readable by the unit's user |
+| `--mcp-token-file '/etc/sipnab/mcp.token': the file is world-readable (mode 0644); chmod 600 it, or chmod o-rw it to keep the group's access` | 2 | `chmod 640` the file with the `sipnab` group |
+| `invalid config value: /etc/sipnab/sipnab.toml: the config file is world-writable (mode 0666), so any user of this host could make sipnab run a command through alert_exec; chmod o-w it` | 1 | `chmod o-w` the config file |
 | `--mcp-audit-file /var/log/sipnab2/mcp-audit.jsonl: Read-only file system (os error 30)` | 2 | Add `LogsDirectory=sipnab` and write under `/var/log/sipnab` |
 | `invalid config value: [capture] snaplen must be > 0` | 1 | Correct the key the message names in `sipnab.toml` |
 
@@ -85559,9 +85587,14 @@ NSS or GnuTLS writes session keys to the file named by `SSLKEYLOGFILE`.
 ```sh
 # Run all of these, in order.
 export SSLKEYLOGFILE=/tmp/sip-keys.log
+install -m 600 /dev/null "$SSLKEYLOGFILE"
 # start your softphone or daemon from this shell, then:
 sudo sipnab -d eth0 --keylog /tmp/sip-keys.log --keylog-watch
 ```
+
+sipnab refuses a key log that every user of the host can read or write, and
+names its mode. A TLS library appends to the file it finds and keeps its mode,
+so create it `0600` first, as above.
 
 `--keylog-watch` re-reads the file as it grows.
 
@@ -85790,6 +85823,8 @@ ssrc=1584364171 key=AQIDBAUGBwgJCgsMDQ4PEA== salt=ERITFBUWFxgZGhscHR4= suite=AES
   `AES_CM_128_HMAC_SHA1_32` or `AES_256_CM_HMAC_SHA1_80`.
 - A line sipnab cannot read stops the run with exit `1`, naming the file and
   the line.
+- sipnab refuses the file when every user of the host can read or write it
+  (exit `1`). `chmod 600 srtp.keys` first.
 
 ```bash
 sipnab -N -I srtp-call.pcap --srtp-keys srtp.keys --export-audio call-2c9d47@192.0.2.10

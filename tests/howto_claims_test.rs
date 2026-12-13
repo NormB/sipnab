@@ -14,6 +14,9 @@
 // Every test runs the `sipnab` binary.
 #![cfg(feature = "native")]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -1081,7 +1084,7 @@ fn tls_call(dir: &Path) -> Result<(String, String), TestError> {
     let capture = dir.join("tls-capture.pcap");
     let keys = dir.join("sip-keys.log");
     pcap_build::write_pcap(&capture, &encrypted_captures::tls_session_frames()?)?;
-    std::fs::write(&keys, encrypted_captures::tls_keylog())?;
+    secret_file::write(&keys, encrypted_captures::tls_keylog())?;
     Ok((capture.display().to_string(), keys.display().to_string()))
 }
 
@@ -1196,7 +1199,7 @@ fn a_key_log_with_no_key_line_gives_the_message_the_page_quotes() -> Result<(), 
     let dir = tempfile::tempdir()?;
     let (capture, _) = tls_call(dir.path())?;
     let empty = dir.path().join("empty-keys.log");
-    std::fs::write(&empty, "# no key line\n")?;
+    secret_file::write(&empty, "# no key line\n")?;
     let run = sipnab(&[
         "-N",
         "-I",
@@ -1226,7 +1229,7 @@ fn a_key_log_of_another_connection_gives_the_message_the_page_quotes() -> Result
     let dir = tempfile::tempdir()?;
     let (capture, _) = tls_call(dir.path())?;
     let other = dir.path().join("other-keys.log");
-    std::fs::write(
+    secret_file::write(
         &other,
         format!(
             "CLIENT_TRAFFIC_SECRET_0 {} {}\n",
@@ -1282,7 +1285,7 @@ fn a_capture_without_the_handshake_gives_the_message_the_page_quotes() -> Result
     let capture = dir.path().join("late-capture.pcap");
     pcap_build::write_pcap(&capture, &late)?;
     let keys = dir.path().join("one-key.log");
-    std::fs::write(
+    secret_file::write(
         &keys,
         format!(
             "CLIENT_TRAFFIC_SECRET_0 {} {}\n",
@@ -1328,7 +1331,7 @@ fn tls_call_without(dir: &Path, left_out: &[usize]) -> Result<(String, String), 
     let capture = dir.join("gap-capture.pcap");
     let keys = dir.join("sip-keys.log");
     pcap_build::write_pcap(&capture, &kept)?;
-    std::fs::write(&keys, encrypted_captures::tls_keylog())?;
+    secret_file::write(&keys, encrypted_captures::tls_keylog())?;
     Ok((capture.display().to_string(), keys.display().to_string()))
 }
 
@@ -1437,7 +1440,7 @@ fn records_behind_a_gap_read_with_another_key_log_name_the_missing_handshake()
 -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let (capture, keys) = tls_call_without(dir.path(), &[2, 3])?;
-    std::fs::write(
+    secret_file::write(
         &keys,
         format!(
             "CLIENT_TRAFFIC_SECRET_0 {} {}\n",
@@ -1531,7 +1534,7 @@ fn cut_record_run(behind: &[&str]) -> Result<(), TestError> {
     let capture = dir.path().join("cut-record.pcap");
     let keys = dir.path().join("sip-keys.log");
     pcap_build::write_pcap(&capture, &frames)?;
-    std::fs::write(&keys, encrypted_captures::tls_keylog())?;
+    secret_file::write(&keys, encrypted_captures::tls_keylog())?;
     let run = sipnab(&[
         "-N",
         "--json",

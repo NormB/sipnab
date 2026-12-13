@@ -6,6 +6,9 @@
 //! configuration, or startup verdict rather than a private implementation detail.
 #![cfg(feature = "native")]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use clap::Parser;
 use sipnab::capture::{PcapExportMode, PcapWriter};
 use sipnab::cli::Cli;
@@ -24,7 +27,7 @@ fn exported_secrets_require_an_explicit_mode() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let keylog = dir.path().join("keys.log");
     let secret = b"CLIENT_RANDOM 00112233 aabbccdd\n";
-    std::fs::write(&keylog, secret)?;
+    secret_file::write(&keylog, secret)?;
     let cli = Cli::try_parse_from(["sipnab"])?;
     let default = cli.tls_args.pcap_export_mode;
     for (name, mode, expected) in [
@@ -297,7 +300,7 @@ fn explicit_filter_narrows_a_matching_diagnostic_alias() -> Result<(), TestError
 fn token_file_beats_environment_but_explicit_token_beats_file() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("token");
-    std::fs::write(&file, " file-token\n")?;
+    secret_file::write(&file, " file-token\n")?;
     for scenario in ["file", "explicit", "environment"] {
         let out = std::process::Command::new(std::env::current_exe()?)
             .args([

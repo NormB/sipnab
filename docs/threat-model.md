@@ -325,14 +325,21 @@ Each item below is a threat the code does not fully answer today.
   - Passing data through variables also only helps while the hook script
     quotes them. A script that runs `eval $SIPNAB_FROM` reintroduces the
     injection.
-- **Some secret files, and the config file, get no permission check.**
-  - sipnab refuses these when every user can read them; group-readable stays
-    allowed, for a `root:sipnab 0640` service account:
+- **Secret files follow three permission rules, and the config file's owner is not checked.**
+  - sipnab refuses a secret file that every user of the host can read or
+    write; group access stays allowed, for a `root:sipnab 0640` service
+    account
+    ([`src/secret_files.rs::exposure`](https://github.com/NormB/sipnab/blob/main/src/secret_files.rs)):
     - the private key of every TLS listener: REST API, HTTP MCP, metrics, HEP
       and the fleet center
       ([`src/tls_files.rs::pem_private_key`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)),
     - `[sip] th_callid_secret_file`
-      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)).
+      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)),
+    - the REST API and MCP signing-key files, `--mcp-token-file`,
+      `--metrics-auth-file` and `--hep-auth-file`,
+    - `--tls-key`, `--keylog` (also a file a producer puts in its place
+      later), `--srtp-keys`, `--dtls-keylog` and `--redact-key-file`
+      ([`src/secret_files.rs::read_private`](https://github.com/NormB/sipnab/blob/main/src/secret_files.rs)).
   - It refuses these when any other user can read or write them:
     - vCon signing and decryption keys
       ([`src/output/vcon_jose.rs::read_private_key`](https://github.com/NormB/sipnab/blob/main/src/output/vcon_jose.rs)),
@@ -347,14 +354,15 @@ Each item below is a threat the code does not fully answer today.
   - It refuses a client CA file (`--api-tls-client-ca`,
     `--mcp-tls-client-ca`) that every user can write
     ([`src/tls_files.rs::client_verifier`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)).
-  - It reads these without checking who else can read or write them:
-    - the REST API and MCP signing-key files
-      ([`src/app/servers.rs::read_signing_key_file`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs)),
-      `--mcp-token-file`, `--metrics-auth-file` and `--hep-auth-file`,
-    - `--tls-key`, `--keylog`, `--srtp-keys`, `--dtls-keylog` and
-      `--redact-key-file`,
-    - the config file.
-  - Whoever can write the config file can set `alert_exec`.
+  - sipnab does not judge a secret passed as a pipe or a device
+    (`<(pass show key)`, `/dev/stdin`): its mode says nothing about who reads
+    what passes through it.
+  - Whoever can write the config file can set `alert_exec`. sipnab refuses a
+    config file every user can write, and only warns about one its group can
+    write: on a host with a group per user (created under `umask 002`) that group is the
+    owner alone. It does not check the file's owner or the directory that
+    holds it
+    ([`src/config.rs::read_config_text`](https://github.com/NormB/sipnab/blob/main/src/config.rs)).
 - **The sandbox and system-call filter are off by default.**
   - Landlock and seccomp both default to `off`
     ([`src/sandbox.rs::SandboxMode`](https://github.com/NormB/sipnab/blob/main/src/sandbox.rs),

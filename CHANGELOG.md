@@ -12,6 +12,12 @@ entry that carries them.
 
 ### Changed
 
+- **A key, token or key-log file every user can read or write is refused.**
+  - Was: sipnab read `--tls-key`, `--keylog`, `--srtp-keys`, `--dtls-keylog`, `--redact-key-file`, the token, auth and signing-key files, and the config file whatever their mode.
+  - Effect: sipnab stops, naming the flag, the path and the mode; `root:sipnab 0640` still works. A world-writable TLS listener key is refused too.
+  - Effect: A config file every user can write stops the run with exit `1`; a group-writable one loads with a warning.
+  - Do: `chmod 600` the file (`chmod o-w` a config file). Create a key log first: `install -m 600 /dev/null "$SSLKEYLOGFILE"`.
+  - Docs: [Run sipnab as a service](docs/run-as-a-service.md#write-a-unit-of-your-own)
 - **`walkdir` moves to 3.1.0, its new major release.**
   - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
   - Effect: osv.dev lists no advisory against 3.1.0.

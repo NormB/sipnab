@@ -603,7 +603,7 @@ impl Drop for KeyLogEntry {
 pub fn parse_keylog_file(path: &Path) -> Result<Vec<KeyLogEntry>> {
     // `--dtls-keylog` is read before the privilege drop when this run drops;
     // see `crate::secret_files`. A path that was not read then is read here.
-    let contents = crate::secret_files::read_to_string(path)
+    let contents = crate::secret_files::read_private_to_string(path)
         .with_context(|| format!("Failed to read keylog file: {}", path.display()))?;
 
     let mut entries = Vec::new();
@@ -1699,7 +1699,7 @@ mod tests {
         for (line, value, field) in cases {
             let dir = tempfile::tempdir_in(parent)?;
             let path = dir.path().join("keys.log");
-            std::fs::write(&path, format!("# SSL key log\n{line}\n"))?;
+            crate::test_utils::write_private(&path, format!("# SSL key log\n{line}\n"))?;
             let err = parse_keylog_file(&path)
                 .err()
                 .ok_or("a malformed line must be refused")?;

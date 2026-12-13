@@ -23,6 +23,9 @@
 //! capture bytes are committed.
 #![cfg(all(feature = "native", feature = "tls"))]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -168,7 +171,7 @@ fn sip_messages(stdout: &str, _stderr: &str) -> String {
 fn tls_with_a_keylog_decrypts_the_same_in_every_wrapper() -> Result<(), TestError> {
     let keydir = tempfile::tempdir().map_err(|e| format!("keys: {e}"))?;
     let keylog = keydir.path().join("session.keylog");
-    std::fs::write(&keylog, tls_keylog()).map_err(|e| format!("keylog: {e}"))?;
+    secret_file::write(&keylog, tls_keylog()).map_err(|e| format!("keylog: {e}"))?;
     let keylog = keylog.display().to_string();
     matrix(
         "TLS --keylog",
@@ -211,7 +214,7 @@ fn tls_call_read_with(keylog: &str, messages: usize) -> Result<String, TestError
     let capture = dir.path().join("tls.pcap");
     pcap_build::write_pcap(&capture, &tls_session_frames()?)?;
     let keys = dir.path().join("keys.log");
-    std::fs::write(&keys, keylog).map_err(|e| format!("keylog: {e}"))?;
+    secret_file::write(&keys, keylog).map_err(|e| format!("keylog: {e}"))?;
     let (capture, keys) = (capture.display().to_string(), keys.display().to_string());
     let (stdout, stderr, code) = sipnab(
         &[
@@ -453,7 +456,7 @@ fn dtls_srtp_frames() -> Result<Vec<Vec<u8>>, TestError> {
 fn dtls_srtp_decrypts_the_same_in_every_wrapper() -> Result<(), TestError> {
     let keydir = tempfile::tempdir().map_err(|e| format!("keys: {e}"))?;
     let keylog = keydir.path().join("dtls.keylog");
-    std::fs::write(
+    secret_file::write(
         &keylog,
         format!(
             "CLIENT_RANDOM {} {}\n",
@@ -581,7 +584,7 @@ fn decrypt_wss(frames: &[Vec<u8>]) -> Result<(Vec<(String, String)>, String), Te
     let dir = tempfile::tempdir().map_err(|e| format!("dir: {e}"))?;
     let tmp = tempfile::tempdir().map_err(|e| format!("tmp: {e}"))?;
     let keylog = dir.path().join("session.keylog");
-    std::fs::write(&keylog, tls_keylog()).map_err(|e| format!("keylog: {e}"))?;
+    secret_file::write(&keylog, tls_keylog()).map_err(|e| format!("keylog: {e}"))?;
     let capture = dir.path().join("wss.pcap");
     std::fs::write(&capture, classic_pcap(frames)?).map_err(|e| format!("capture: {e}"))?;
     let (stdout, stderr, code) = sipnab(
