@@ -347,13 +347,23 @@ with_client() {
 # made, and a list derived one shape earlier would have killed every live
 # capture.
 FIXTURE=${SIPNAB_DERIVE_FIXTURE:-tests/pcap-samples/sip-rtp-g711.pcap}
+# A Call-ID in FIXTURE, for the vCon shape. Set it with your own fixture.
+CALL_ID=${SIPNAB_DERIVE_CALL_ID:-1-1966@10.0.2.20}
+# Where the writing shapes write. Run as root, sipnab drops to an
+# unprivileged user before it opens an output, and that user cannot enter
+# the 0700 work directory: every write failed and the shapes recorded
+# nothing of the write path. A sticky directory the dropped user can write,
+# under a work directory it can traverse but not list.
+chmod 0711 "$WORK"
+OUT="$WORK/out"
+mkdir -m 1777 "$OUT"
 shape offline-report "$BIN" -N -I "$FIXTURE" --report --seccomp log
 shape offline-json "$BIN" -N -I "$FIXTURE" --json --seccomp log
-shape offline-output "$BIN" -N -I "$FIXTURE" -O "$WORK/copy.pcap" --seccomp log
-shape offline-split "$BIN" -N -I "$FIXTURE" -O "$WORK/split.pcap" --split 1 --seccomp log
+shape offline-output "$BIN" -N -I "$FIXTURE" -O "$OUT/copy.pcap" --seccomp log
+shape offline-split "$BIN" -N -I "$FIXTURE" -O "$OUT/split.pcap" --split filesize:1 --seccomp log
 shape offline-hexdump "$BIN" -N -I "$FIXTURE" --hexdump --seccomp log
 shape offline-audio "$BIN" -N -I "$FIXTURE" --retain-audio --seccomp log
-shape offline-vcon "$BIN" -N -I "$FIXTURE" --vcon-out "$WORK/out.vcon" --seccomp log
+shape offline-vcon "$BIN" -N -I "$FIXTURE" --export-vcon "$CALL_ID" --vcon-out "$OUT/out.vcon" --seccomp log
 if [ -n "$IFACE" ]; then
 	shape live-count timeout 20 "$BIN" -N -d "$IFACE" --count 200 --seccomp log
 	shape live-report timeout 20 "$BIN" -N -d "$IFACE" --count 150 --report --seccomp log
@@ -377,8 +387,12 @@ while IFS= read -r name; do
 	cat "$WORK/$name.log" >> "$COMBINED"
 done < "$WORK/order"
 
-classify < "$COMBINED" > "$WORK/verdict"
-status=$?
+# `|| status=$?`, not `status=$?` on the next line: under `set -e` a verdict
+# other than SETTLED (exit 1 or 2) would end the script right here, before the
+# verdict is printed and before the "Not writing" line, and the EXIT trap
+# would delete the file holding it.
+status=0
+classify < "$COMBINED" > "$WORK/verdict" || status=$?
 cat "$WORK/verdict"
 # With SIPNAB_DERIVE_OUT set and the set SETTLED, write the list
 # `--seccomp enforce` reads: the union, one number per line, under a
