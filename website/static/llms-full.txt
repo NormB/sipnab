@@ -58793,7 +58793,7 @@ force.
    which you derive on the host that runs the capture and name with
    `SIPNAB_SECCOMP_ALLOWLIST`: a file of syscall numbers, one per line, `#`
    comments allowed, with a `# sipnab-features: <features>` line naming the
-   features of the binary the list was derived against. `enforce` refuses a
+   features of the binary the script derived the list against. `enforce` refuses a
    list without that line, and a binary carrying a feature the line does not
    name. With `SIPNAB_DERIVE_OUT=<file>`, the script below writes the file in
    that form once the set settles.
