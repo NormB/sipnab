@@ -170,6 +170,7 @@ const PAGES: &[(&str, Kind)] = &[
     ("vcon", Task),
     ("vcon-harness", Task),
     ("vcon-server", Task),
+    ("vcon-server-store", Task),
     ("vcon-sipnab", Task),
     ("vcon-store", Task),
 ];
