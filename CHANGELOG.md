@@ -18,6 +18,15 @@ entry that carries them.
 - **Dependencies move to their latest compatible releases.**
   - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
 
+### Security
+
+- **An MCP file tool no longer follows a link swapped in after its path check.**
+  - Was: a file tool checked a name inside `--mcp-file-root`, then opened it, so a link swapped in between could redirect the read or write.
+  - Effect: each tool opens the checked path through no link and reads through that descriptor; Linux refuses a link inside the open itself.
+  - Effect: a write goes to the name in the root; a link at that name, even one inside the root, is refused.
+  - Limit: off Linux, or without `openat2`, the check follows the open, so a swapped link can still make one new file outside the root.
+  - Docs: [Threat model](docs/threat-model.md).
+
 ## [0.5.286] - 2026-12-12
 
 ### Changed

@@ -246,6 +246,33 @@ pub fn open_source_up_front(source: &str) -> OpenedSource {
     }
 }
 
+impl OpenedSource {
+    /// A source the caller opened: `file`, the open's result for `path`, the
+    /// source itself or, with `above`, the archive whose member the source
+    /// names. For a caller that confines the open itself, as the MCP file
+    /// root does.
+    #[must_use]
+    pub(crate) fn pinned(
+        path: std::path::PathBuf,
+        file: std::io::Result<std::fs::File>,
+        above: bool,
+    ) -> Self {
+        Self { path, file, above }
+    }
+}
+
+/// [`resolve_with_link_type`] through a source opened up front.
+///
+/// # Errors
+///
+/// As [`resolve`].
+pub fn resolve_opened_with_link_type(
+    pointer: &FrameRef,
+    opened: OpenedSource,
+) -> Result<(Resolution, i32), ResolveError> {
+    resolve_from(pointer, Some(opened))
+}
+
 /// [`resolve`] through a source opened up front: the capture, or the archive
 /// that holds it, is read through its descriptor and never by its path.
 ///

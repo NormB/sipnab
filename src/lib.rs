@@ -364,6 +364,8 @@ pub mod lru;
 pub mod names;
 pub mod net;
 pub mod new_file;
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+pub mod no_links;
 // Every build: the audit sink and `--evidence-out` both follow log rotation
 // through it, and `security` is compiled in every build.
 pub mod append_file;

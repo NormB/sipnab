@@ -309,8 +309,16 @@ impl SipnabMcp {
         // The MCP resolver confines both names to `--mcp-file-root` and
         // canonicalizes them; the shared `compare` catches two names for one
         // file. A guard on `a` alone would let `b` walk out of the root.
-        let path_a = self.resolve_in_root(&params.a)?;
-        let path_b = self.resolve_in_root(&params.b)?;
+        // Each side is opened confined to the root and read through that
+        // descriptor, so a link swapped in after the check cannot lead the
+        // read out of it.
+        let (path_a, opened_a) = self.open_in_root(&params.a)?;
+        let (path_b, opened_b) = self.open_in_root(&params.b)?;
+        let cannot_open = |name: &str, e: std::io::Error| {
+            rmcp::ErrorData::internal_error(format!("cannot open '{name}': {e}"), None)
+        };
+        let file_a = opened_a.map_err(|e| cannot_open(&params.a, e))?;
+        let file_b = opened_b.map_err(|e| cannot_open(&params.b, e))?;
 
         let (name_a, name_b) = (params.a.clone(), params.b.clone());
         let max_dialogs = crate::cli::Cli::DEFAULT_DIALOG_LIMIT as usize;
@@ -319,15 +327,21 @@ impl SipnabMcp {
         // On a blocking thread: two whole captures inside a handler would hold
         // the single runtime thread the MCP server and the REST API share.
         let comparison = tokio::task::spawn_blocking(move || {
-            crate::capture::compare::compare(
-                crate::capture::compare::CaptureRef {
-                    path: &path_a,
-                    name: &name_a,
-                },
-                crate::capture::compare::CaptureRef {
-                    path: &path_b,
-                    name: &name_b,
-                },
+            crate::capture::compare::compare_opened(
+                (
+                    crate::capture::compare::CaptureRef {
+                        path: &path_a,
+                        name: &name_a,
+                    },
+                    Some(&file_a),
+                ),
+                (
+                    crate::capture::compare::CaptureRef {
+                        path: &path_b,
+                        name: &name_b,
+                    },
+                    Some(&file_b),
+                ),
                 &dims,
                 &options,
                 max_dialogs,
@@ -541,7 +555,7 @@ impl SipnabMcp {
         let write = |name: &str, body: &str| -> Result<(), rmcp::ErrorData> {
             // New-only: the directory is fresh, but a file or link placed in it
             // before this write must be refused, not written through.
-            crate::new_file::write_new(&dir.join(name), body.as_bytes()).map_err(|e| {
+            crate::new_file::write_new_no_links(&dir.join(name), body.as_bytes()).map_err(|e| {
                 // A part-built package must not survive: it would hold the
                 // name against a retry and read as complete evidence.
                 let _ = std::fs::remove_dir_all(&dir);
@@ -650,6 +664,7 @@ mod tests {
         let progress = AtomicU64::new(0);
         crate::mcp::load::read_into_stores(
             &fixture(name),
+            None,
             &crate::pipeline::PipelineOptions::default(),
             &ds,
             &ss,
@@ -711,6 +726,7 @@ mod tests {
         let progress = AtomicU64::new(0);
         crate::mcp::load::read_into_stores(
             &fixture(name),
+            None,
             &crate::pipeline::PipelineOptions::default(),
             &ds,
             &ss,
