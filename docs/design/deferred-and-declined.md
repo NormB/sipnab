@@ -339,7 +339,7 @@ guards, each visible in the code:
    ([`server.rs:1017`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1017)<!-- "pub fn with_shutdown(mut" -->) and only set by `with_shutdown()`
    ([`server.rs:1017`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1017)<!-- "pub fn with_shutdown(mut" -->), which `servers.rs` calls only
    when `cli.mcp_allow_shutdown` is set
-   ([`servers.rs:964-968`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L964-L968)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
+   ([`servers.rs:969-973`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L969-L973)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
    statement of the handler ([`server.rs:9305`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9305)<!-- "if !self.allow_shutdown {" -->).
 2. **Dry run by default.** `params.dry_run.unwrap_or(true)`
    ([`server.rs:9316`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9316)<!-- "let dry_run = params.dry_run.unwrap_or(true);" -->) — an agent that omits the
@@ -734,7 +734,7 @@ would have to refuse outright when `capture.live`.
 
 **A long read inside a handler stalls every other surface.** The API and MCP
 servers share one thread running one `tokio::runtime::Builder::new_current_thread()`
-([`servers.rs:1115`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1115)<!-- "let rt = match tokio::runtime::Builder::new_current_thread()" -->). Reading a multi-gigabyte pcap
+([`servers.rs:1121`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1121)<!-- "let rt = match tokio::runtime::Builder::new_current_thread()" -->). Reading a multi-gigabyte pcap
 inside a tool handler blocks that thread for the duration — every other MCP tool
 call and every REST request behind it. This is not a lock-across-await violation
 (invariant "No lock across `.await`" is enforced by `clippy::await_holding_lock = "deny"` and would not
@@ -743,11 +743,11 @@ thread plus a progress-polling tool, which is the TUI's `pcap-load` design porte
 to MCP — the real cost of the feature, and it is not small.
 
 **The server's own idea of what it is holding is per-session and immutable.**
-`SipnabMcp` is cloned per HTTP session — [`transport.rs:587`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L587)<!-- "/// * `server` — the tool" -->
+`SipnabMcp` is cloned per HTTP session — [`transport.rs:634`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L634)<!-- "/// * `server` — the tool" -->
 documents *"the tool server; cloned per HTTP session"* and
-[`:743-744`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L743-L744)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
+[`:794-795`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L794-L795)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
-built once at startup ([`servers.rs:640-665`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L640-L665)<!-- "let capture_state" -->) with
+built once at startup ([`servers.rs:645-670`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L645-L670)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
 argument ([`cli.rs:8797-8799`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L8797-L8799)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
 `capture_status` ([`server.rs:1548`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L1548)) would keep naming

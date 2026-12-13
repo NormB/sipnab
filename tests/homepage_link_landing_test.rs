@@ -484,6 +484,11 @@ const LANDINGS: &[Landing] = &[
         "Send to vcon.store",
         &["vcon.store"],
     ),
+    (
+        "@/docs/vcon-server-store.md",
+        "Store in vcon-server",
+        &["vcon-server", "--vcon-forward", "--vcon-forward-ca"],
+    ),
     ("@/docs/tfps.md", "Use TFPS", &["TFPS"]),
     ("@/docs/tfps-sipnab.md", "Run sipnab beside it", &["TFPS"]),
     ("@/docs/fail2ban.md", "Use fail2ban", &["fail2ban"]),

@@ -10,6 +10,26 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Security
+
+- **An MCP file tool no longer follows a link swapped in after its path check.**
+  - Was: a file tool checked a name inside `--mcp-file-root`, then opened it, so a link swapped in between could redirect the read or write.
+  - Effect: each tool opens the checked path through no link and reads through that descriptor; Linux refuses a link inside the open itself.
+  - Effect: a write goes to the name in the root; a link at that name, even one inside the root, is refused.
+  - Limit: off Linux, or without `openat2`, the check follows the open, so a swapped link can still make one new file outside the root.
+  - Docs: [Threat model](docs/threat-model.md).
+
+## [0.5.287] - 2026-12-13
+
+### Added
+
+- **A guide to storing sipnab's vCons in vcon-server.**
+  - Effect: The exact flags for vcon-server (vcon-server.com): `POST /vcons`, a bearer key file, `--vcon-forward-ca` and `--vcon-forward-content-type application/vcon`.
+  - Effect: `--vcon-fetch` with the same key reads a stored container back.
+  - Effect: A test runs these commands against a vcon-server binary named by `SIPNAB_VCON_SERVER`: `201`, byte-identical read-back, `409`, exit `3`.
+  - Limit: vcon-server replaces a stored vCon only with a `PUT` carrying `If-Match`; `--vcon-forward-replace-url` sends none, so a changed container stays in `failed`.
+  - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#send-them)
+
 ### Changed
 
 - **`walkdir` moves to 3.1.0, its new major release.**
@@ -20,12 +40,12 @@ entry that carries them.
 
 ### Security
 
-- **An MCP file tool no longer follows a link swapped in after its path check.**
-  - Was: a file tool checked a name inside `--mcp-file-root`, then opened it, so a link swapped in between could redirect the read or write.
-  - Effect: each tool opens the checked path through no link and reads through that descriptor; Linux refuses a link inside the open itself.
-  - Effect: a write goes to the name in the root; a link at that name, even one inside the root, is refused.
-  - Limit: off Linux, or without `openat2`, the check follows the open, so a swapped link can still make one new file outside the root.
-  - Docs: [Threat model](docs/threat-model.md).
+- **HTTP MCP locks out an address that keeps sending bad bearer tokens.**
+  - Was: Nothing limited failed logins, so a client could guess a short static `--mcp-token` as fast as sipnab answered `401`.
+  - Effect: After 10 bad tokens from one address, its requests get `429` with `Retry-After` for 1 second, doubling per further bad token up to 5 minutes.
+  - Effect: Each lockout logs a warning. A good token clears the count; a tokenless request adds nothing. IPv6 counts per `/64`.
+  - Limit: Clients behind one NAT or reverse proxy share one count, so one of them guessing locks out the others.
+  - Docs: [Authentication](docs/auth.md#use-a-token)
 
 ## [0.5.286] - 2026-12-12
 

@@ -13931,7 +13931,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.285 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.286 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -13954,7 +13954,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.285` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.286` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -14143,7 +14143,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.5.285) | Plugin | `Recommends` |
+| Artifact (0.5.286) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -14183,11 +14183,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.5.285 for the
+it first, in the same shell, to the release you want, e.g. 0.5.286 for the
 latest:
 
 ```bash
-VERSION=0.5.285
+VERSION=0.5.286
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -14327,13 +14327,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.5.285, as in
+you want, e.g. 0.5.286, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.5.285
+   VERSION=0.5.286
    ```
 
 - Download the package:
@@ -14454,25 +14454,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.285-1.x86_64.rpm
+sudo dnf install ./sipnab-0.5.286-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.5.285-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.286-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.285-1.aarch64.rpm
+sudo dnf install ./sipnab-0.5.286-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.5.285-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.286-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -14958,14 +14958,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.285
+docker pull ghcr.io/normb/sipnab:0.5.286
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.5.285` | That release |
+| `0.5.286` | That release |
 | `0.5` | The newest release in the 0.5 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -15003,7 +15003,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.5.285 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.5.286 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -15016,11 +15016,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.5.285 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.5.286 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.5.285` that is
-`.github/workflows/docker.yml@refs/tags/v0.5.285`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.5.286` that is
+`.github/workflows/docker.yml@refs/tags/v0.5.286`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -15218,7 +15218,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.5.286 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.5.287 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -15442,7 +15442,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.285
+docker pull ghcr.io/normb/sipnab:0.5.286
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -39834,7 +39834,7 @@ that's the laptop itself):
    build came from:
 
    ```text
-   sipnab 0.5.286 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.5.287 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -40536,7 +40536,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.286"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.287"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -40617,6 +40617,7 @@ The script maps each status to its cause.
 | `404` | The request never reached sipnab's MCP route | Check for a proxy rewrite. **Not** a trailing slash: `/mcp` and `/mcp/` both answer `200` |
 | `406` | `Accept` missing a type | Offer `application/json, text/event-stream` |
 | `422` | Session id not echoed | Send `Mcp-Session-Id` on every post after `initialize` |
+| `429` | This address sent more than 10 bad tokens, so sipnab locked it out | Fix the token, then wait the `Retry-After` seconds. Each further bad token doubles the lockout, up to 5 minutes |
 
 An unknown Call-ID is different from all of these.
 
@@ -41221,7 +41222,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.5.286",
+  "version": "0.5.287",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls",
                "tui", "vcon", "wasm"],
@@ -41388,6 +41389,8 @@ What the design already gives you (details in
 - **Fail-closed remote access.**
   - Non-loopback HTTP binds refuse to start without a bearer token.
   - Tokens compare in constant time.
+  - After 10 bad tokens from one address, sipnab locks that address out,
+    from 1 second up to 5 minutes, and logs a warning naming it.
   - DNS-rebind protection rejects unexpected `Host:` headers.
   - The listener binds after privilege drop.
 
@@ -42145,7 +42148,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.286"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.287"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -53881,7 +53884,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.286",
+  "version": "0.5.287",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp", "mcp-http",
                "metrics", "native", "opus", "plugins", "tls", "tui", "vcon", "wasm"],
   "can_decrypt": true,           // tls
@@ -68388,6 +68391,7 @@ A failure is not automatically a `401`:
 |---|---|
 | `403` | The `Host` header names a host that is not on the allowlist (`--api-allowed-host` / `--mcp-allowed-host`). sipnab checks it before the rate limiter and authentication, so the credential was never read. |
 | `503` | The client is over its per-IP rate budget (`--api-rate-limit-per-peer`, 100 requests a second by default) or the in-flight cap (`--api-max-conn`, 100 by default). **The rate limiter runs before authentication**, so this answer arrives whether the credential is good, bad, or missing — see [rest-api.md](rest-api.md#bind-address--connection-limits). |
+| `429` | HTTP MCP only: this client address presented more than 10 bad tokens, so sipnab locked it out. The lockout starts at 1 second and doubles with each further bad token, up to 5 minutes; `Retry-After` gives the seconds remaining. sipnab answers this before reading the credential, so a good token gets it too. A good token clears the count; a request with no credential does not add to it. |
 | `401` | Missing, non-Bearer, malformed, expired, revoked, wrong-audience, or wrong-key credential — **or a good credential scoped too narrowly for the route**. A `metrics` token verifies fine and still gets `401` on `/v1/dialogs`, because that route demands `full`. |
 | `404` | The credential passed, but nothing matches: no dialog carries that Call-ID on `/v1/dialogs/{call_id}`, or no stream carries that SSRC on `/v1/streams/{id}`. |
 | `400` | The credential passed, but the request does not parse: `/v1/streams/{id}` got an id that is not hexadecimal. |
@@ -72918,6 +72922,246 @@ More:
   retry`.**
   - The store failed to process the request.
   - The forwarder tries again after its back-off.
+
+---
+
+<!-- source: docs/vcon-server-store.md -->
+
+# Store sipnab's vCons in vcon-server
+
+[vcon-server](https://vcon-server.com) stores
+[vCons](glossary.md#vcon), encrypted at rest, and serves them back over HTTPS.
+This page sends the containers sipnab writes to it with `sipnab
+--vcon-forward`, the forwarder that
+[Deliver the spool to a store](vcon.md#deliver-the-spool-to-a-store)
+describes, and reads one back with `sipnab --vcon-fetch`.
+
+This vcon-server is not the conserver that
+[Add a vCon server to an OpenSIPS voice stack](vcon-server.md) installs. That
+one takes vCons on `/vcon/external-ingress` and has its own kind,
+`conserver`. This one takes them on `POST /vcons` with a bearer key. No kind
+names it: the `generic` kind with three flags reaches it.
+
+The forwarder sends each container byte for byte: it does not change what
+sipnab wrote.
+
+## Before you start
+
+- **A sipnab binary that carries the `vcon` feature.** The forwarder and the
+  fetcher are part of it. `sipnab --version` lists the features of a binary.
+  - The `-noaudio` packages carry it from 0.5.253.
+  - The static musl build does not carry it.
+- **A running vcon-server on the other system**, reachable over HTTPS from
+  this machine. Its address is `https://<host>:8443` on this page; `8443` is
+  the port its configuration's `listen` names.
+- **The CA certificate that issued the server's TLS certificate**, as a PEM
+  file. A vcon-server usually has a certificate from a private CA. This page
+  calls the file `ca.pem`.
+- **A tenant key with the `write` scope**, and the `read` scope to read
+  containers back. The operator of the other system makes it. On the server
+  host, while no server runs:
+
+  ```sh
+  # Run all of these, in order.
+  vcon-server tenant create sipnab --config /etc/vcon-server/vcon-server.toml
+  vcon-server key create --config /etc/vcon-server/vcon-server.toml \
+    --tenant "$TENANT" --scope write --scope read --label sipnab
+  ```
+
+  `tenant create` prints the tenant's id. Set `TENANT` to it before
+  `key create`. `key create` prints the key's id and
+  its `token`, shown this once. The steps call the token `$VCON_KEY`. A key
+  expires in 90 days unless `--expires-days` or `--no-expiry` says otherwise.
+- **Containers to send**: a spool that `--export-vcon-dir` or a
+  `[[vcon.rule]]` writes. [Write calls by rule](vcon.md#write-calls-by-rule)
+  says how.
+- **A decision on what may leave the machine.**
+  [Send sipnab's vCons to vcon.store](vcon-store.md#before-you-send-anything)
+  lists what a container carries, and `--redact` removes the identities.
+
+## Tested on
+
+Every command on this page ran on 2026-12-12 on Ubuntu 24.04.5 (aarch64):
+
+| Software | Version |
+|---|---|
+| sipnab | 0.5.285 (the container image) and a build of `main` |
+| vcon-server | 0.4.24, the aarch64 release binary |
+
+The log lines and answers quoted below are that run's.
+[`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
+runs the same commands against a vcon-server release binary that
+`SIPNAB_VCON_SERVER` names: delivery with `201`, the read-back byte for byte,
+the `409` and the `401`. CI has no vcon-server, so that test runs only where
+you set the variable.
+
+## Put the key in a file
+
+vcon-server takes the key as `Authorization: Bearer <token>`. The `generic`
+kind sends the header line exactly as the file holds it, so write the whole
+line. Only you may read the file:
+
+```sh
+# Run all of these, in order.
+umask 077
+printf 'Authorization: Bearer %s\n' "$VCON_KEY" > vcon-server.auth
+```
+
+- The forwarder refuses a file other users can read or write, and exits `2`.
+- It never prints the key, and removes it from any answer it keeps.
+- `SIPNAB_VCON_FORWARD_AUTH` can hold the same line instead of the file.
+
+## Send them
+
+`STORE` below is the server's address. Set it to yours.
+
+```sh
+# Run all of these, in order.
+STORE=https://vcon.example.net:8443
+sipnab --vcon-forward spool \
+  --vcon-forward-url "$STORE/vcons" \
+  --vcon-forward-auth-file vcon-server.auth \
+  --vcon-forward-ca ca.pem \
+  --vcon-forward-content-type application/vcon \
+  --vcon-forward-once
+echo "exit $?"
+```
+
+What each flag does here:
+
+| Flag | Why |
+|---|---|
+| `--vcon-forward-url "$STORE/vcons"` | The `generic` kind, the default, posts to the URL as written. `/vcons` is vcon-server's ingest route |
+| `--vcon-forward-auth-file vcon-server.auth` | The `Authorization: Bearer` line |
+| `--vcon-forward-ca ca.pem` | Trust the private CA, and only it. Use `--vcon-forward-extra-ca` instead to trust the host's CA bundle as well |
+| `--vcon-forward-content-type application/vcon` | The media type vcon-server serves vCons with. It took `application/json` too in the run above |
+| `--vcon-forward-once` | One pass, then exit. Leave it out to keep watching the spool |
+
+For each container, the forwarder logs a `delivered` line with the store's
+answer and moves the file to `spool/delivered`:
+
+```text
+INFO sipnab::app::vcon_forward: vCon forwarder watching 'spool', delivering to https://localhost:8443/vcons
+INFO sipnab::app::vcon_forward: delivered test-call-1_192.0.2.1-d3da5f38d2fde06a.vcon.json: POST https://localhost:8443/vcons answered 201; moved to 'spool/delivered'
+```
+
+vcon-server answers `201` for a uuid it did not hold, and `200` for the same
+container sent again. Both count as delivered. With `--vcon-forward-once`,
+the exit status is:
+
+- `0` when the store accepted every container, or there was none;
+- `1` when the store refused any container, or any is still waiting;
+- `3` when the store answered `401` or `403`.
+
+The same settings can live in `sipnab.toml`:
+
+```toml
+[vcon_forward]
+url = "https://vcon.example.net:8443/vcons"
+auth_file = "/etc/sipnab/secrets/vcon-forward.auth"
+ca = "/etc/sipnab/ca.pem"
+content_type = "application/vcon"
+```
+
+## Check that the store holds each container
+
+Read the spool's counts without sending anything:
+
+```sh
+sipnab --vcon-spool-status spool
+```
+
+The delivery worked when `pending` and `failed` are `0` and `delivered` is the
+number of containers the export wrote.
+
+Then read one back by its uuid, with the same key file and CA. The `generic`
+kind takes a URL template holding `{uuid}`:
+
+```sh
+# Run all of these, in order.
+sipnab --vcon-fetch 018bcfe5-6800-834d-872c-02716ccaa297 \
+  --vcon-fetch-url "$STORE/vcons/{uuid}" \
+  --vcon-fetch-auth-file vcon-server.auth --vcon-fetch-ca ca.pem \
+  --vcon-fetch-out fetched
+cmp fetched/018bcfe5-6800-834d-872c-02716ccaa297.vcon.json \
+  spool/delivered/test-call-1_192.0.2.1-d3da5f38d2fde06a.vcon.json && echo same
+```
+
+The fetcher logs one line, and `cmp` finds the stored container identical to
+the one sipnab sent:
+
+```text
+INFO sipnab::app::vcon_fetch: 018bcfe5-6800-834d-872c-02716ccaa297: written to fetched/018bcfe5-6800-834d-872c-02716ccaa297.vcon.json
+same
+```
+
+## Run it as a service
+
+The forwarder is a long-running process of its own: drop
+`--vcon-forward-once`. In a container, beside the capture that writes the
+spool, the run above used this command, with an image of the same release
+built on that host:
+
+```sh
+docker run -d --name sipnab-forward --restart unless-stopped \
+  --network host --cap-drop ALL \
+  -v sipnab-spool:/var/spool/sipnab-vcon \
+  -v sipnab-secrets:/etc/sipnab/secrets:ro \
+  -v /etc/sipnab/ca.pem:/etc/sipnab/ca.pem:ro \
+  ghcr.io/normb/sipnab:0.5.285 -F --user sipnab \
+  --vcon-forward /var/spool/sipnab-vcon/all \
+  --vcon-forward-url https://localhost:8443/vcons \
+  --vcon-forward-auth-file /etc/sipnab/secrets/vcon-forward.auth \
+  --vcon-forward-ca /etc/sipnab/ca.pem \
+  --vcon-forward-content-type application/vcon
+```
+
+- `-F` keeps it in the foreground, so the container's log is its log.
+- Started as root, it reads the key file and the CA as root, then runs as
+  `--user sipnab`, which must own the spool.
+  [Run the forwarder or the fetcher from root](vcon-store.md#run-the-forwarder-or-the-fetcher-from-root)
+  says more.
+- `--network host` lets `localhost` reach a vcon-server that publishes `8443`
+  on the host's loopback.
+
+[Run sipnab as a service](run-as-a-service.md) covers a systemd unit. The
+forwarder's flags are the same there.
+
+## When something does not work
+
+- **A container lands in `spool/failed` with status `409`.**
+  - vcon-server already holds another container under that uuid:
+    `Another vCon holds the uuid`. The log line reads:
+
+    ```text
+    WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json
+    ```
+
+  - sipnab rewrites a container when a call changes after sipnab wrote it.
+    vcon-server replaces a stored vCon only with a `PUT` that carries
+    `If-Match` with the stored version. The forwarder's
+    `--vcon-forward-replace-url` sends no `If-Match`, so vcon-server answers
+    it `428`. Leave that flag out against vcon-server.
+- **The forwarder exits `3` and logs `answered 401`.**
+  - The key is wrong, revoked or expired, or the file does not hold the
+    `Authorization: Bearer` line. Every container stays in `spool`.
+
+    ```text
+    ERROR sipnab::app::vcon_forward: vCon forwarder stopped: POST https://localhost:8443/vcons answered 401 for b.vcon.json: "{"status":401,"title":"A valid bearer key is needed","type":"https://vcon-server.com/problems/unauthorized"}". A 401 refuses the credentials or the client for every container alike, so nothing more is sent and every container stays in the spool. Check the credential, and that nothing replaces the User-Agent: a Cloudflare front refuses some clients with a 403 whose body names error code 1010
+    ```
+
+  - vcon-server answers `403` to a key without the `write` scope, and the
+    forwarder stops the same way.
+- **The log says `invalid peer certificate: UnknownIssuer; will retry`.**
+  - The forwarder does not trust the server's certificate: `--vcon-forward-ca`
+    is missing or names another CA. The container waits in `spool`.
+
+    ```text
+    WARN sipnab::app::vcon_forward: b.vcon.json: https://localhost:8443/vcons not reached: sending: invalid peer certificate: UnknownIssuer; will retry
+    ```
+
+- **The forwarder exits `2` and names the auth file's mode.**
+  - Other users can read the key file. Run `chmod 600` on it.
 
 ---
 
@@ -96868,6 +97112,7 @@ Each successful run gets a row here.
 | 0.5.283 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-04 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.284 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-04 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.285 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-12 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.286 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-12 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it
