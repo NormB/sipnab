@@ -3956,14 +3956,56 @@ fn warn_on_unverified_bind(bind_addr: &str, opts: &HepListenerOpts<'_>) {
              127.0.0.1:PORT or 0.0.0.0:PORT."
         );
     }
+    log_hep_authentication(bind_addr, class, opts);
+}
+
+/// Log whether packets must carry a key, and warn when none is required
+/// off loopback or when the key crosses the network in clear text.
+fn log_hep_authentication(bind_addr: &str, class: HepBindClass, opts: &HepListenerOpts<'_>) {
     if opts.auth_key.is_some() {
         tracing::info!("HEP receiver authentication active: packets must carry a matching key");
+        if let Some(warning) =
+            plain_secret_warning(bind_addr, class, opts.auth_mode, opts.transport)
+        {
+            tracing::warn!("{warning}");
+        }
     } else if class != HepBindClass::Loopback {
         tracing::warn!(
             "HEP listener on {bind_addr} is non-loopback and unauthenticated — the inner \
              src/dst addresses a sender asserts are trusted verbatim; prefer --hep-auth."
         );
     }
+}
+
+/// The warning for a keyed listener whose shared secret crosses the network
+/// in clear text, or `None` when it does not.
+///
+/// In `plain` mode each packet carries the secret itself, so on a
+/// non-loopback bind anyone on the path can read it and replay it; nothing
+/// stops a replay. TLS hides the secret on the wire, and `hmac` mode sends a
+/// per-packet token instead, so neither warns. The listener still starts:
+/// Kamailio's `siptrace` speaks only `plain`.
+///
+/// Takes the mode and the transport, never the secret, so nothing derived
+/// from the secret reaches the log.
+fn plain_secret_warning(
+    bind_addr: &str,
+    class: HepBindClass,
+    mode: HepAuthMode,
+    transport: HepTransport,
+) -> Option<String> {
+    let in_clear = mode == HepAuthMode::Plain
+        && transport != HepTransport::Tls
+        && class != HepBindClass::Loopback;
+    in_clear.then(|| {
+        format!(
+            "HEP listener on {bind_addr} is non-loopback and takes --hep-auth-mode plain \
+             without TLS: each packet carries the shared secret in clear text, so anyone on \
+             the path can read it and replay packets. Use --hep-auth-mode hmac when the \
+             sender is sipnab, --hep-listen-transport tls, or keep the HEP path on a \
+             network you trust."
+        )
+    })
 }
 
 /// Bind the UDP socket a datagram listener reads, with the read timeout that
@@ -11633,6 +11675,59 @@ mod tests {
             tls_key: None,
             silence_warn_after: silence,
         }
+    }
+
+    /// A `plain` secret off a routable bind, without TLS, warns; the same
+    /// secret on loopback, inside TLS or as an `hmac` key does not.
+    #[test]
+    fn a_plain_secret_in_clear_text_off_the_host_warns() {
+        let (plain, udp) = (HepAuthMode::Plain, HepTransport::Udp);
+        let warning = plain_secret_warning("0.0.0.0:9060", HepBindClass::Routable, plain, udp);
+        assert!(
+            warning
+                .as_deref()
+                .is_some_and(|w| w.contains("0.0.0.0:9060") && w.contains("--hep-auth-mode hmac")),
+            "a routable plain listener names its address and the fix"
+        );
+        assert!(
+            plain_secret_warning("host.example:9060", HepBindClass::Hostname, plain, udp).is_some(),
+            "a host name is not known to be loopback, so it warns"
+        );
+        assert!(
+            plain_secret_warning(
+                "0.0.0.0:9060",
+                HepBindClass::Routable,
+                plain,
+                HepTransport::Tcp
+            )
+            .is_some(),
+            "plain TCP carries the secret in clear text too"
+        );
+        assert_eq!(
+            plain_secret_warning("127.0.0.1:9060", HepBindClass::Loopback, plain, udp),
+            None,
+            "the secret never leaves the host on loopback"
+        );
+        assert_eq!(
+            plain_secret_warning(
+                "0.0.0.0:9060",
+                HepBindClass::Routable,
+                plain,
+                HepTransport::Tls
+            ),
+            None,
+            "TLS hides the secret on the wire"
+        );
+        assert_eq!(
+            plain_secret_warning(
+                "0.0.0.0:9060",
+                HepBindClass::Routable,
+                HepAuthMode::Hmac,
+                udp
+            ),
+            None,
+            "an hmac token is not the secret"
+        );
     }
 
     /// The OpenSIPS `E_SIPNAB_TH_MAP` datagram, byte for byte as OpenSIPS

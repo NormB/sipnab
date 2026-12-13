@@ -689,7 +689,7 @@ pub(crate) fn open_up_front(path: &Path) -> std::io::Result<std::fs::File> {
 /// [`not_a_file`] refuses a path otherwise. The check [`open_up_front`] makes
 /// after the open, by descriptor, so a FIFO or device put in a file's place
 /// after the check by path is refused too.
-fn refuse_opened_non_file(file: std::fs::File) -> std::io::Result<std::fs::File> {
+pub(crate) fn refuse_opened_non_file(file: std::fs::File) -> std::io::Result<std::fs::File> {
     match not_a_file_kind(file.metadata()?.file_type()) {
         Some(kind) => Err(std::io::Error::other(not_a_file_reason(kind))),
         None => Ok(file),
