@@ -20,8 +20,8 @@ On 2026-12-13, in an Ubuntu 24.04 virtual machine (aarch64, kernel
 6.8.0, Landlock ABI 4): the packaged unit with both drop-ins, a build of
 `main` with the fixes, and the 0.5.286 image with `--sandbox required` and
 `--seccomp log` under Docker 29.1.3. The log lines on this page are from
-those runs. Not run: the filter inside the container, which needs a release
-newer than 0.5.287.
+those runs. Not run: the filter inside the container, which needs 0.5.289
+or later.
 
 ## Before you start
 
@@ -36,9 +36,10 @@ newer than 0.5.287.
   kernel checked for this page did not list it. Without it, `--sandbox
   best-effort` captures unconfined and says so, and `--sandbox required`
   refuses to start.
-- **For the filter, a release newer than 0.5.287.** 0.5.287 and earlier
-  refuse `--seccomp enforce` with every list, and refuse it beside
-  `--sandbox`.
+- **For the filter, 0.5.289 or later.** 0.5.288 and earlier refuse
+  `--seccomp enforce` with every list and beside `--sandbox`, and their
+  derivation script writes no list when the set does not settle and leaves
+  out writing a capture.
 - **Root on the capture machine**, to derive the allowlist.
 - **No other system changes.** Both controls act on the sipnab process alone.
 
@@ -85,7 +86,9 @@ The empty `ExecStart=` clears the packaged command before the new one.
 
 Derive the list on this machine, against the installed binary, while SIP
 traffic flows on the interface. The script and the capture it replays are in
-the source tree of your release. `eth0` is your capture interface:
+the source tree of the release you installed, 0.5.289 or later; the commands
+fetch them for that version, since a list must come from the script of the
+binary it is for. `eth0` is your capture interface:
 
 ```sh
 # Run all of these, in order.
@@ -137,7 +140,8 @@ docker run -d --name sipnab --net=host --cap-add NET_RAW --cap-add NET_ADMIN \
   "ghcr.io/normb/sipnab:$TAG" -N -d eth0 -O /out/sip.pcap --sandbox required
 ```
 
-For the filter, derive the list with the image's own binary, since its
+For the filter, set `TAG` to 0.5.289 or later and fetch the script of that
+version, as on the host. Derive the list with the image's own binary, since its
 libraries differ from the host's: run the script on the host with a wrapper
 as `<sipnab>` that runs `docker run --rm --net=host --cap-add NET_RAW --cap-add NET_ADMIN -v "$PWD:$PWD" -w "$PWD" ghcr.io/normb/sipnab:$TAG "$@"`.
 The kernel log the script reads is the host's. That wrapper was not run for
