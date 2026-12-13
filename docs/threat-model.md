@@ -360,6 +360,11 @@ Each item below is a threat the code does not fully answer today.
     ([`src/sandbox.rs::SandboxMode`](https://github.com/NormB/sipnab/blob/main/src/sandbox.rs),
     [`src/seccomp.rs::SeccompMode`](https://github.com/NormB/sipnab/blob/main/src/seccomp.rs)).
   - No enforcing seccomp allowlist ships in the binary.
+  - [Turn on the file sandbox and the system-call filter](confine.md) turns
+    both on for the packaged unit and the container.
+  - Under the sandbox, features that write outside the paths a run names
+    fail: `--export-vcon-dir` and `[[vcon.rule]]` directories,
+    `--evidence-out`, and `--alert-exec` commands.
 - **Capabilities survive a non-root start.**
   - After `--setup-caps`, a non-root sipnab holds `CAP_NET_RAW` and
     `CAP_NET_ADMIN` from the file itself.

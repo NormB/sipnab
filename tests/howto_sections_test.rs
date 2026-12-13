@@ -91,6 +91,7 @@ const PAGES: &[(&str, Kind)] = &[
     ("cli-reference", Reference),
     ("client-examples", Reference),
     ("config-reference", Reference),
+    ("confine", Task),
     ("encapsulations", Reference),
     ("errors", Reference),
     ("examples", Collection),

@@ -28,6 +28,8 @@ list. We start with the network-facing ones:
   - The Landlock sandbox and the seccomp system-call filter exist. But they are
     off by default ([seccomp and Landlock](docs/design/syscall-sandbox.md)).
   - We want turning them on to be the easy, documented path.
+    [Turn on the file sandbox and the system-call filter](docs/confine.md)
+    is that path for the packaged unit and the container image.
   - We change a default only once it works on hosts other than the one we
     measured it on.
 
@@ -74,11 +76,11 @@ sipnab connects to it:
 - [Kamailio](docs/kamailio.md),
 - [rtpengine](docs/rtpengine.md),
 - [Homer](docs/homer.md),
-- [Prometheus](docs/prometheus.md).
+- [Prometheus](docs/prometheus.md),
+- [fail2ban](docs/fail2ban.md).
 
 Next are:
 
-- fail2ban,
 - SIP over TLS,
 - the rtpproxy media relay,
 - an Asterisk or a FreeSWITCH PBX behind the proxy.
