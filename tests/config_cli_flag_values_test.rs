@@ -1654,6 +1654,14 @@ static SPECS: &[Spec] = &[
         &[],
     ),
     (
+        "metrics-allowed-host",
+        Kind::Text {
+            accept: &["x", "", " ", "0"],
+            reject: &[],
+        },
+        &["--metrics", "127.0.0.1:0"],
+    ),
+    (
         "metrics-auth",
         Kind::Text {
             accept: &["x", "", " ", "0"],

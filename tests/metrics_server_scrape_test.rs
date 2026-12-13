@@ -218,3 +218,51 @@ fn standalone_scrape_publishes_the_undecodable_series() -> Result<(), TestError>
     );
     Ok(())
 }
+
+/// A name given to `--metrics-allowed-host` on the command line is served,
+/// and a name nobody listed is refused with `403`; the flag without
+/// `--metrics` is a usage error, not a silently ignored name.
+#[test]
+fn a_metrics_allowed_host_from_the_command_line_is_served_and_another_is_refused()
+-> Result<(), TestError> {
+    use sipnab::cli::Cli;
+    assert!(
+        Cli::try_parse_from_args(["sipnab", "--metrics-allowed-host", "prom.example"]).is_err(),
+        "--metrics-allowed-host without --metrics must be refused"
+    );
+    let cli = Cli::try_parse_from_args([
+        "sipnab",
+        "--metrics",
+        "127.0.0.1:0",
+        "--metrics-allowed-host",
+        "prom.example",
+    ])?;
+    let (addr, _handle) = start_metrics_server(
+        EPHEMERAL,
+        answered_call()?,
+        Arc::new(RwLock::new(StreamStore::new(100))),
+        MetricsAccess {
+            basic_auth: None,
+            allowed_hosts: cli.listener_args.metrics_allowed_host.clone(),
+        },
+        None,
+        None,
+        sipnab::output::prometheus_server::DEFAULT_MAX_CONCURRENT_CONNECTIONS,
+    )
+    .map_err(|e| format!("metrics server binds: {e}"))?;
+
+    let allowed = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: prom.example\r\n\r\n")?;
+    assert!(
+        allowed.starts_with("HTTP/1.1 200 OK"),
+        "the listed name must be served: {allowed:?}"
+    );
+    let refused = http_request(
+        addr,
+        "GET /metrics HTTP/1.1\r\nHost: rebind.example\r\n\r\n",
+    )?;
+    assert!(
+        refused.starts_with("HTTP/1.1 403"),
+        "an unlisted name must be refused: {refused:?}"
+    );
+    Ok(())
+}
