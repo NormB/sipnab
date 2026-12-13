@@ -1221,20 +1221,22 @@ The log names the device the capture opened, here for `-d lo`:
 INFO sipnab::capture::live: Capturing on 'lo' (link_type=1, snaplen=65535)
 ```
 
-The process's capability sets show both capabilities effective. From a second shell, while the capture runs:
+Once the capture is open, sipnab has given both capabilities up: they open
+the device, and nothing after needs them. From a second shell, while the
+capture runs:
 
 ```bash
-docker exec sipnab grep -E '^Cap(Prm|Eff)' /proc/1/status
+docker exec sipnab sh -c 'grep -hE "^Cap(Prm|Eff)" /proc/1/task/*/status | sort -u'
 ```
 
 ```text
-CapPrm:	0000000000003000
-CapEff:	0000000000003000
+CapEff:	0000000000000000
+CapPrm:	0000000000000000
 ```
 
-`0x3000` is `CAP_NET_ADMIN` (bit 12) and `CAP_NET_RAW` (bit 13). Under the
-default set, with no `--cap-add`, both lines read `0000000000002000`: Docker
-grants `CAP_NET_RAW` by default, which is enough to open the capture.
+Each thread empties its own sets: the capture thread once it holds its
+socket, the main thread a moment later. The `Capturing on 'lo'` line is what
+proves the capabilities were there.
 
 The output and the values above came from an arm64 image built from this
 [`Dockerfile`](https://github.com/NormB/sipnab/blob/main/Dockerfile)'s runtime stage with a locally built binary, capturing `lo`.

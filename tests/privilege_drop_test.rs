@@ -657,7 +657,7 @@ fn held_capabilities(pid: u32) -> Result<Vec<String>, TestError> {
 #[test]
 #[cfg(target_os = "linux")]
 fn a_non_root_capture_gives_up_its_file_capabilities_in_every_thread() -> Result<(), TestError> {
-    if !not_root_or_skip() || !sudo_or_skip() {
+    if !not_root_or_skip() || !sudo_or_skip() || !no_new_privs_off_or_skip()? {
         return Ok(());
     }
     let dir = tempfile::tempdir()?;
@@ -721,22 +721,32 @@ fn a_non_root_capture_gives_up_its_file_capabilities_in_every_thread() -> Result
     let _ = child.kill();
     let _ = child.wait();
     let stderr = std::fs::read_to_string(&log)?;
-    match outcome {
-        Ok(()) => Ok(()),
-        // The file capabilities did not take effect (a runner that set
-        // PR_SET_NO_NEW_PRIVS, a nosuid mount): the run never held them.
-        Err(_) if !opened && stderr.contains("CAP_NET_RAW") => {
-            let _ = test_prereq::present(
-                "file-capabilities",
-                test_prereq::Need::Optional(
-                    "the setcap'd copy could not open the loopback device, so it never held a capability to give up",
-                ),
-                Err(stderr),
-            );
+    outcome.map_err(|why| format!("the non-root capture run: {why}\n{stderr}").into())
+}
+
+/// Whether this test process runs without `PR_SET_NO_NEW_PRIVS`, decided by
+/// `src/test_prereq.rs`: a process started under it, and every process it
+/// starts, gets nothing from file capabilities, so the setcap'd copy could
+/// not open a capture at all.
+#[cfg(target_os = "linux")]
+fn no_new_privs_off_or_skip() -> Result<bool, TestError> {
+    let status = std::fs::read_to_string("/proc/self/status")?;
+    let nnp = status
+        .lines()
+        .find_map(|l| l.strip_prefix("NoNewPrivs:"))
+        .map_or("?", str::trim)
+        .to_owned();
+    Ok(test_prereq::present(
+        "no-new-privs-off",
+        test_prereq::Need::Optional(
+            "file capabilities take no effect under NoNewPrivs; CI's runners start the suite without it.",
+        ),
+        if nnp == "0" {
             Ok(())
-        }
-        Err(why) => Err(format!("the non-root capture run: {why}\n{stderr}").into()),
-    }
+        } else {
+            Err(format!("this test process runs with NoNewPrivs {nnp}"))
+        },
+    ))
 }
 
 // ── Child roles ───────────────────────────────────────────────────────────
