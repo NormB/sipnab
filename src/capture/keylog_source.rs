@@ -66,7 +66,7 @@ enum Mode {
         /// Bytes already handed to the framer from the current file.
         consumed: u64,
         /// The file at `path` last refused as open to other users
-        /// (`secret_files::exposure`), so the refusal is logged once per file
+        /// (`secret_files::refuse_exposed`), so the refusal is logged once per file
         /// rather than on every poll.
         refused: Option<FileId>,
     },
@@ -663,7 +663,7 @@ mod tests {
             .err()
             .ok_or("a world-readable key log must be refused")?;
         assert!(
-            format!("{err:#}").contains("world-readable (mode 0604)"),
+            format!("{err:#}").contains("can be read or written by other users (mode 0604)"),
             "names the exposure and the mode: {err:#}"
         );
         Ok(())

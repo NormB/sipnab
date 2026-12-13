@@ -132,9 +132,9 @@ pub fn load_secret_file(path: &Path) -> Result<ThCallidKey, String> {
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = meta.permissions().mode();
-        if let Some(how) = crate::secret_files::exposure(mode) {
+        if mode & 0o004 != 0 {
             return Err(format!(
-                "{shown}: the topology-hiding Call-ID secret file is {how} \
+                "{shown}: the topology-hiding Call-ID secret file is world-readable \
                  (mode {:04o}); chmod 600 it",
                 mode & 0o7777
             ));

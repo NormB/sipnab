@@ -112,8 +112,8 @@ install -m 600 /dev/null "$SSLKEYLOGFILE"
 sudo sipnab -d eth0 --keylog /tmp/sip-keys.log --keylog-watch
 ```
 
-sipnab refuses a key log that every user of the host can read or write, and
-names its mode. A TLS library appends to the file it finds and keeps its mode,
+sipnab refuses a key log of its own user's that any other user can read or
+write, and one every user can write whoever owns it, and names its mode. A TLS library appends to the file it finds and keeps its mode,
 so create it `0600` first, as above.
 
 `--keylog-watch` re-reads the file as it grows.
@@ -343,8 +343,9 @@ ssrc=1584364171 key=AQIDBAUGBwgJCgsMDQ4PEA== salt=ERITFBUWFxgZGhscHR4= suite=AES
   `AES_CM_128_HMAC_SHA1_32` or `AES_256_CM_HMAC_SHA1_80`.
 - A line sipnab cannot read stops the run with exit `1`, naming the file and
   the line.
-- sipnab refuses the file when every user of the host can read or write it
-  (exit `1`). `chmod 600 srtp.keys` first.
+- sipnab refuses the file when it is yours and any other user can read or
+  write it, or when every user can write it (exit `1`). `chmod 600 srtp.keys`
+  first.
 
 ```bash
 sipnab -N -I srtp-call.pcap --srtp-keys srtp.keys --export-audio call-2c9d47@192.0.2.10

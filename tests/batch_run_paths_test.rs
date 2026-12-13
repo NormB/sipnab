@@ -740,7 +740,10 @@ fn a_key_file_every_user_can_read_refuses_the_run() -> Result<(), TestError> {
         let run = sipnab(&["-N", "-I", SIP_CALL, flag, s(&path)?])?;
         assert_eq!(run.code, Some(1), "{flag}: {}", run.dump());
         assert!(
-            run.stderr.contains(flag) && run.stderr.contains("world-readable (mode 0644)"),
+            run.stderr.contains(flag)
+                && run
+                    .stderr
+                    .contains("can be read or written by other users (mode 0644)"),
             "{flag}: the refusal names the flag and the mode: {}",
             run.dump()
         );
@@ -749,9 +752,9 @@ fn a_key_file_every_user_can_read_refuses_the_run() -> Result<(), TestError> {
             "{flag}: the refusal repeats no key: {}",
             run.dump()
         );
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         let run = sipnab(&["-N", "-I", SIP_CALL, flag, s(&path)?])?;
-        assert_eq!(run.code, Some(0), "{flag} at 0640 loads: {}", run.dump());
+        assert_eq!(run.code, Some(0), "{flag} at 0600 loads: {}", run.dump());
     }
     Ok(())
 }

@@ -320,60 +320,45 @@ fn utf8(bytes: Vec<u8>) -> std::io::Result<String> {
     })
 }
 
-/// What makes a file with permission bits `mode` unfit to hold a secret:
-/// `"world-readable"`, `"world-writable"`, both, or `None` when neither.
-///
-/// The one rule for every file that holds a secret sipnab reads (a private
-/// key, a token, a key log). A file any user of the host can read hands the
-/// secret to all of them; one any user can write lets any of them substitute
-/// a key or a token sipnab then trusts. The group bits are allowed on
-/// purpose: `root:sipnab 0640` is how a secret is normally handed to a
-/// service account, and the file's owner decided who is in that group.
-#[must_use]
-pub fn exposure(mode: u32) -> Option<&'static str> {
-    match (mode & 0o004 != 0, mode & 0o002 != 0) {
-        (true, true) => Some("world-readable and world-writable"),
-        (true, false) => Some("world-readable"),
-        (false, true) => Some("world-writable"),
-        (false, false) => None,
-    }
-}
-
-/// The refusal for a secret file with permission bits `mode`, by
-/// [`exposure`], as an `io::Error` a reader reports after naming the setting
+/// The refusal for a secret file owned by `owner` with permission bits
+/// `mode`, by [`crate::privilege::permission_refusal`] (the one rule for
+/// every file that holds a secret), judged against the user this process
+/// runs as now, as an `io::Error` a reader reports after naming the setting
 /// and the path.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-fn exposure_error(mode: u32) -> std::io::Result<()> {
-    match exposure(mode) {
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "native"))]
+fn refusal(owner: u32, mode: u32) -> std::io::Result<()> {
+    match crate::privilege::permission_refusal(owner, crate::privilege::current_uid(), mode, true) {
         None => Ok(()),
-        Some(how) => Err(std::io::Error::new(
+        Some(why) => Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            format!(
-                "the file is {how} (mode {:04o}); chmod 600 it, or chmod o-rw it to keep \
-                 the group's access",
-                mode & 0o7777
-            ),
+            format!("the file {why}"),
         )),
     }
 }
 
-/// [`read`] for a file that holds a secret: refused by [`exposure`] when it
-/// is a regular file other users can read or write.
+/// [`read`] for a file that holds a secret, refused by
+/// [`crate::privilege::permission_refusal`]: a file the running user owns
+/// that other users can read or write, or a file every user can write,
+/// whoever owns it. A file another user owns is otherwise accepted whatever
+/// its mode (a Kubernetes secret mount is `root 0644`).
 ///
-/// The permission bits judged are the ones the bytes came with: the advance
-/// read's, for a file read before the privilege drop, else those of the
-/// descriptor that is read. A pipe, a FIFO or a device (`<(pass show key)`,
-/// `/dev/stdin`) is read unjudged: its mode says nothing about who can read
-/// what passes through it.
+/// The owner and the permission bits judged are the ones the bytes came
+/// with: the advance read's, for a file read before the privilege drop, else
+/// those of the descriptor that is read. A pipe, a FIFO or a device
+/// (`<(pass show key)`, `/dev/stdin`) is read unjudged: its mode says nothing
+/// about who can read what passes through it.
 ///
 /// # Errors
 ///
-/// As [`read`], or `PermissionDenied` naming the exposure and the mode.
+/// As [`read`], or `PermissionDenied` naming the mode and the cure.
 pub fn read_private(path: &Path) -> std::io::Result<Vec<u8>> {
     #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
     if let Some(entry) = installed(path) {
         return match entry {
-            Entry::Read { bytes, mode, .. } => exposure_error(mode).map(|()| bytes),
+            #[cfg(unix)]
+            Entry::Read { bytes, mode, owner } => refusal(owner, mode).map(|()| bytes),
+            #[cfg(not(unix))]
+            Entry::Read { bytes, .. } => Ok(bytes),
             Entry::Failed { .. } => Err(entry.into_error()),
         };
     }
@@ -385,23 +370,24 @@ pub fn read_private(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Refuse an open secret file by [`exposure`] when it is a regular file, as
-/// [`read_private`] does; for a reader that holds the descriptor open, such
-/// as a key log read while its producer appends.
+/// Refuse an open secret file by [`crate::privilege::permission_refusal`]
+/// when it is a regular file, as [`read_private`] does; for a reader that
+/// holds the descriptor open, such as a key log read while its producer
+/// appends.
 ///
 /// # Errors
 ///
-/// `fstat` fails, or `PermissionDenied` naming the exposure and the mode.
+/// `fstat` fails, or `PermissionDenied` naming the mode and the cure.
 pub fn refuse_exposed(file: &std::fs::File) -> std::io::Result<()> {
-    #[cfg(unix)]
+    #[cfg(all(unix, not(target_arch = "wasm32"), feature = "native"))]
     {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::MetadataExt;
         let meta = file.metadata()?;
         if meta.is_file() {
-            exposure_error(meta.permissions().mode())?;
+            refusal(meta.uid(), meta.mode())?;
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(not(all(unix, not(target_arch = "wasm32"), feature = "native")))]
     let _ = file;
     Ok(())
 }
@@ -1233,20 +1219,31 @@ mod tests {
         Ok(())
     }
 
-    /// A secret file other users can read or write is refused, by the mode
-    /// on disk and by the mode the advance read kept; the group's bits are
-    /// not judged.
+    /// A secret file of our own that other users can read or write is
+    /// refused, by the mode on disk and by the mode the advance read kept.
     #[test]
     fn a_secret_file_other_users_can_reach_is_refused() -> Result<(), TestError> {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir()?;
         for (mode, refused) in [
             (0o600, None),
-            (0o640, None),
-            (0o660, None),
-            (0o644, Some("world-readable (mode 0644)")),
-            (0o602, Some("world-writable (mode 0602)")),
-            (0o666, Some("world-readable and world-writable (mode 0666)")),
+            (0o400, None),
+            (
+                0o640,
+                Some("can be read or written by other users (mode 0640)"),
+            ),
+            (
+                0o644,
+                Some("can be read or written by other users (mode 0644)"),
+            ),
+            (
+                0o602,
+                Some("can be read or written by other users (mode 0602)"),
+            ),
+            (
+                0o666,
+                Some("can be read or written by other users (mode 0666)"),
+            ),
         ] {
             let path = dir.path().join(format!("on-disk-{mode:o}"));
             std::fs::write(&path, b"s3cret")?;
@@ -1271,6 +1268,41 @@ mod tests {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// A secret file another user owns is read whatever its read bits, as a
+    /// Kubernetes secret mount (`root 0644`) is, and refused when every user
+    /// can write it, whoever owns it. Judged by the owner the advance read
+    /// kept, against the user this process runs as.
+    #[test]
+    fn another_owners_secret_is_read_unless_every_user_can_write_it() -> Result<(), TestError> {
+        let me = crate::privilege::current_uid();
+        let other = if me == 0 { 1 } else { 0 };
+        let dir = tempfile::tempdir()?;
+        let mount = install_as_found(dir.path(), "k8s-mount", b"s3cret", other, 0o644);
+        assert_eq!(
+            read_private(&mount)?,
+            b"s3cret",
+            "a file uid {other} owns at 0644 is read by uid {me}"
+        );
+        for (owner, text) in [
+            (
+                other,
+                "can be written by every user (mode 0646); chmod o-w it",
+            ),
+            (
+                me,
+                "can be read or written by other users (mode 0646); chmod 600 it",
+            ),
+        ] {
+            let open = install_as_found(dir.path(), "open", b"s3cret", owner, 0o646);
+            let err = read_private(&open)
+                .err()
+                .ok_or(format!("a 0646 file uid {owner} owns must be refused"))?;
+            assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
+            assert!(err.to_string().contains(text), "{err}");
         }
         Ok(())
     }

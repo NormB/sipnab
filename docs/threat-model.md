@@ -332,32 +332,33 @@ Each item below is a threat the code does not fully answer today.
   - Passing data through variables also only helps while the hook script
     quotes them. A script that runs `eval $SIPNAB_FROM` reintroduces the
     injection.
-- **Secret files follow three permission rules, and the config file's owner is not checked.**
-  - sipnab refuses a secret file that every user of the host can read or
-    write; group access stays allowed, for a `root:sipnab 0640` service
-    account
-    ([`src/secret_files.rs::exposure`](https://github.com/NormB/sipnab/blob/main/src/secret_files.rs)):
+- **Secret files follow several permission rules, and the config file's owner is not checked.**
+  - sipnab refuses these when every user can read them; group-readable stays
+    allowed, for a `root:sipnab 0640` service account:
     - the private key of every TLS listener: REST API, HTTP MCP, metrics, HEP
       and the fleet center
       ([`src/tls_files.rs::pem_private_key`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)),
     - `[sip] th_callid_secret_file`
-      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)),
-    - the REST API and MCP signing-key files, `--mcp-token-file`,
-      `--metrics-auth-file` and `--hep-auth-file`,
-    - `--tls-key`, `--keylog` (also a file a producer puts in its place
-      later), `--srtp-keys`, `--dtls-keylog` and `--redact-key-file`
-      ([`src/secret_files.rs::read_private`](https://github.com/NormB/sipnab/blob/main/src/secret_files.rs)).
+      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)).
   - It refuses these when any other user can read or write them:
     - vCon signing and decryption keys
       ([`src/output/vcon_jose.rs::read_private_key`](https://github.com/NormB/sipnab/blob/main/src/output/vcon_jose.rs)),
     - a fleet member's token file and spool key
       ([`src/app/fleet_member.rs::read_token`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_member.rs)).
-  - It refuses these when they belong to the user sipnab runs as and any
-    other user can read or write them: the archive password file, the
-    credential files of the vCon forwarder, fetch and enrich, the forwarder's
-    SCITT signing key, the `token_file` of a `sipnab fleet` hosts entry, and
-    the fleet center's signing key, store key and store
-    ([`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
+  - It refuses these when every user can write them, whoever owns them, or
+    when they belong to the user sipnab runs as and any other user can read
+    or write them; a file another user owns is otherwise read whatever its
+    mode, as a Kubernetes secret mount (`root 0644`) is
+    ([`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)):
+    - the archive password file, the credential files of the vCon forwarder,
+      fetch and enrich, the forwarder's SCITT signing key, the `token_file`
+      of a `sipnab fleet` hosts entry, and the fleet center's signing key,
+      store key and store,
+    - the REST API and MCP signing-key files, `--mcp-token-file`,
+      `--metrics-auth-file` and `--hep-auth-file`,
+    - `--tls-key`, `--keylog` (also a file a producer puts in its place
+      later), `--srtp-keys`, `--dtls-keylog` and `--redact-key-file`
+      ([`src/secret_files.rs::read_private`](https://github.com/NormB/sipnab/blob/main/src/secret_files.rs)).
   - It refuses a client CA file (`--api-tls-client-ca`,
     `--mcp-tls-client-ca`) that every user can write
     ([`src/tls_files.rs::client_verifier`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)).

@@ -263,12 +263,14 @@ Two rules decide whether such a unit can capture and read its files:
 
   A file systemd reads itself, such as an `EnvironmentFile=`, can stay
   `root:root` mode 0600.
-- **No secret file may be open to every user.** sipnab refuses a key, token or
-  key-log file that every user of the host can read or write, whichever flag
-  names it:
+- **No secret file of the service's own may be open to other users.** sipnab
+  refuses a key, token or key-log file owned by the user it runs as that any
+  other user can read or write, and one every user can write whoever owns it,
+  whichever flag names it. A file another user owns, such as `root:sipnab
+  0640`, is otherwise read whatever its mode:
 
   ```text
-  --mcp-token-file '/etc/sipnab/mcp.token': the file is world-readable (mode 0644); chmod 600 it, or chmod o-rw it to keep the group's access
+  --mcp-token-file '/etc/sipnab/mcp.token': the file can be read or written by other users (mode 0644); chmod 600 it
   ```
 
   It refuses a config file every user can write, and warns about one its group
@@ -754,7 +756,7 @@ The refusals a service meets most often:
 | `Permission denied on 'eth0'. This process runs with NoNewPrivs set` | 1 | Grant capture in the unit with `AmbientCapabilities=`, as in [Write a unit of your own](#write-a-unit-of-your-own) |
 | `Permission denied on 'eth0'. CAP_NET_RAW is not in this process's capability bounding set` | 1 | Add `CAP_NET_RAW CAP_NET_ADMIN` to the unit's `CapabilityBoundingSet=` |
 | `--mcp-token-file '/etc/sipnab/mcp.token': Permission denied (os error 13)` | 2 | Make the file readable by the unit's user |
-| `--mcp-token-file '/etc/sipnab/mcp.token': the file is world-readable (mode 0644); chmod 600 it, or chmod o-rw it to keep the group's access` | 2 | `chmod 640` the file with the `sipnab` group |
+| `--mcp-token-file '/etc/sipnab/mcp.token': the file can be read or written by other users (mode 0644); chmod 600 it` | 2 | `chmod 600` the file, or give it to root with `chown root:sipnab` and `chmod 640` |
 | `invalid config value: /etc/sipnab/sipnab.toml: the config file is world-writable (mode 0666), so any user of this host could make sipnab run a command through alert_exec; chmod o-w it` | 1 | `chmod o-w` the config file |
 | `--mcp-audit-file /var/log/sipnab2/mcp-audit.jsonl: Read-only file system (os error 30)` | 2 | Add `LogsDirectory=sipnab` and write under `/var/log/sipnab` |
 | `invalid config value: [capture] snaplen must be > 0` | 1 | Correct the key the message names in `sipnab.toml` |

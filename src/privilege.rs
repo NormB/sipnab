@@ -483,14 +483,17 @@ pub fn setup_capabilities() -> Result<()> {
 
 /// Whether a secret file may be read, by OpenSSH's rule for private keys.
 ///
-/// Refused only when the file is a regular file owned by the user running
-/// sipnab AND any group or other permission bit is set. So:
+/// Refused when the file is a regular file and either every user can write
+/// it, whoever owns it, or it is owned by the user running sipnab and any
+/// group or other permission bit is set. So:
 ///
 /// - `chmod 644` or `chmod 640` on your own file is refused. Other users can
 ///   read it.
-/// - A file another user owns is accepted whatever its mode: a Kubernetes
-///   secret mount is `root 0644`, and a systemd credential is `0400` with an
-///   ACL. Its owner decided who reads it.
+/// - A file another user owns is accepted whatever its read bits: a
+///   Kubernetes secret mount is `root 0644`, and a systemd credential is
+///   `0400` with an ACL. Its owner decided who reads it.
+/// - A file every user can write (`o+w`) is refused whoever owns it: any user
+///   of the host could put a key or a token there that sipnab then trusts.
 /// - A pipe, a FIFO or a device is accepted: `<(pass show pcaps)` and
 ///   `/dev/stdin` stat as a pipe, and a pipe's mode says nothing about who
 ///   can read what passes through it.
@@ -504,6 +507,12 @@ pub fn permission_refusal(owner: u32, me: u32, mode: u32, regular: bool) -> Opti
     if regular && owner == me && mode & 0o077 != 0 {
         return Some(format!(
             "can be read or written by other users (mode {:04o}); chmod 600 it",
+            mode & 0o7777
+        ));
+    }
+    if regular && mode & 0o002 != 0 {
+        return Some(format!(
+            "can be written by every user (mode {:04o}); chmod o-w it",
             mode & 0o7777
         ));
     }
