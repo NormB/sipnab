@@ -6603,6 +6603,14 @@ Running as root, sipnab switches to an unprivileged account after opening the ca
 
 **Exit code:** 1.
 
+### `Failed to give up capabilities: {e}`
+
+Running as an ordinary user that holds capture capabilities, from `--setup-caps` or a unit's `AmbientCapabilities=`, sipnab empties its capability sets once the capture is open, and that failed. `{e}` names the call that failed, or says a set was still not empty after it. The run stops rather than parse packets with `CAP_NET_RAW` in hand.
+
+**What to do:** Report it: lowering a capability set needs no privilege, so the kernel or a security module refused something it normally allows. Run as root with `--user <USER>` meanwhile. The user switch clears the capabilities.
+
+**Exit code:** 1.
+
 ### `{command}: started as root, this command runs as user '{target}', and '{target}' cannot {access} '{path}' ({what}). Nothing was created. Choose one: chown {target} '{path}'; {user_way}; or pass --no-priv-drop to keep root`
 
 Root started a command that opens no capture: `sipnab fleet serve`, `sipnab fleet inventory`, `sipnab fleet verify`, `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch`, `--relay-holdings` or `--relay-sessions`. Since 0.5.256 such a command reads its key files as root and then runs as another user. That user cannot use a path the command needs.

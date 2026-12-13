@@ -19,6 +19,15 @@ entry that carries them.
   - Effect: the read-back takes the uuid from the delivered container, since each host derives a different one.
   - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#run-it-as-a-service)
 
+### Security
+
+- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
+  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
+  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
+  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
+  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
+  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
+
 ## [0.5.288] - 2026-12-13
 
 ### Security

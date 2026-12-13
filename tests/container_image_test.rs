@@ -1843,8 +1843,8 @@ const SMOKE_CASES: &[(&str, &str)] = &[
         "the hint a shell entry point under no-new-privileges gets",
     ),
     (
-        "0000000000003000",
-        "both capture capabilities permitted and effective",
+        "0000000000000000",
+        "every thread holding no capability once the capture is open",
     ),
 ];
 
