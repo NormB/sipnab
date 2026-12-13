@@ -3459,6 +3459,9 @@ fn capture_hep_stream(
             return Err(e);
         }
     };
+    // The listener is bound: nothing this thread does from here needs a
+    // capability.
+    crate::privilege::shed_thread_capabilities_or_warn("HEP listener");
     if let Some(ready) = ready_tx {
         let _ = ready.send(Ok(()));
     }
@@ -4065,6 +4068,7 @@ fn capture_hep_udp(start: HepListenerStart<'_, '_>, tx: PacketTx) -> Result<()> 
         Err(e) => return startup_failed(ready_tx, e),
     };
 
+    crate::privilege::shed_thread_capabilities_or_warn("HEP listener");
     // Signal that the HEP socket is bound and ready.
     if let Some(ready) = ready_tx {
         let _ = ready.send(Ok(()));

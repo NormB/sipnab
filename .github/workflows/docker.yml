@@ -335,11 +335,15 @@ jobs:
             --entrypoint sh sipnab:smoke -c 'sipnab -N -d lo --duration 2s')
           expect "capture under no-new-privileges, through a shell" \
             "This process runs with NoNewPrivs set" "$out"
+          # Once the capture is open every thread has given its capabilities
+          # up: the raise at startup let it open, and nothing after needs them.
           out=$(run_image --cap-add NET_RAW --cap-add NET_ADMIN --entrypoint sh sipnab:smoke -c \
-            'sipnab -N -d lo --duration 3s --quiet & sleep 1; grep -E "^Cap(Prm|Eff)" /proc/$!/status; wait')
+            'sipnab -N -d lo --duration 4s & sleep 2; grep -hE "^Cap(Prm|Eff)" /proc/$!/task/*/status; wait')
           echo "$out"
-          if [ "$(grep -c '0000000000003000' <<<"$out")" != 2 ]; then
-            echo "::error::CapPrm and CapEff are not both 0000000000003000 with --cap-add NET_RAW --cap-add NET_ADMIN"
+          expect "capture with --cap-add NET_RAW --cap-add NET_ADMIN" "Capturing on 'lo'" "$out"
+          caps=$(grep -E '^Cap(Prm|Eff):' <<<"$out" || true)
+          if [ -z "$caps" ] || [ "$(grep -cv '0000000000000000' <<<"$caps")" != 0 ]; then
+            echo "::error::a sipnab thread still holds a capability once the capture is open, or none was read"
             exit 1
           fi
           echo "::endgroup::"

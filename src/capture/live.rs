@@ -336,6 +336,9 @@ pub fn capture_live_fanout(
         },
         sockets,
     )?;
+    // Each socket thread started with this thread's sets and opens its own
+    // device; this one only waits for them.
+    crate::privilege::shed_thread_capabilities_or_warn(&format!("capture '{device}'"));
     first_thread_error(handles)
 }
 
@@ -565,6 +568,9 @@ fn capture_live_group(
 
     #[cfg(unix)]
     join_fanout_or_refuse(&cap, device, fanout_group)?;
+    // The socket is open, in its group: reading from it needs no capability,
+    // and this thread parses what arrives.
+    crate::privilege::shed_thread_capabilities_or_warn(&format!("capture '{device}'"));
 
     // Signal that the capture device is open and ready.
     if let Some(ready) = ready_tx {

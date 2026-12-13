@@ -372,12 +372,20 @@ Each item below is a threat the code does not fully answer today.
   - Under the sandbox, features that write outside the paths a run names
     fail: `--export-vcon-dir` and `[[vcon.rule]]` directories,
     `--evidence-out`, and `--alert-exec` commands.
-- **Capabilities survive a non-root start.**
-  - After `--setup-caps`, a non-root sipnab holds `CAP_NET_RAW` and
-    `CAP_NET_ADMIN` from the file itself.
-  - The privilege drop does nothing for a process that did not start as root
-    ([`src/privilege.rs::drop_privileges`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
-  - Only the scanner-kill worker clears its capability set.
+- **A non-root run gives up its capabilities one thread at a time.**
+  - After `--setup-caps`, or with a unit's `AmbientCapabilities=`, a non-root
+    sipnab starts with `CAP_NET_RAW` and `CAP_NET_ADMIN`. It has no user to
+    drop, so it empties its capability sets instead
+    ([`src/privilege.rs::shed_thread_capabilities`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
+  - Linux keeps capability sets per thread. Each capture thread empties its
+    own once it holds its socket, and the main thread empties its own at the
+    point a root run drops its user. Every later thread starts with empty sets.
+  - The main thread holds them until then, a moment after the capture
+    starts. It parses no packet before that point.
+  - The bounding set stays as it is: dropping from it needs `CAP_SETPCAP`. With
+    the permitted set empty and `PR_SET_NO_NEW_PRIVS` set, `execve` cannot
+    regain a capability.
+  - A uprobe capture keeps its sets: it runs only as root.
   - On macOS the drop also needs an explicit `--user`.
 - **libpcap is C, and it runs briefly as root.**
   - It parses every live packet before sipnab's Rust code does. It does this
