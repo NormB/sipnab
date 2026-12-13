@@ -143,6 +143,27 @@ mod tests {
         );
     }
 
+    /// Passing `FOO` passes `FOO` alone: never a longer name that starts
+    /// with it, such as `FOOBAR` or `FOO_TOKEN`. `LC_` is the only prefix.
+    #[test]
+    fn a_named_variable_never_passes_a_longer_name() {
+        let hook = HookEnv::from_vars(
+            env(&[
+                ("FOO", "1"),
+                ("FOOBAR", "secret"),
+                ("FOO_TOKEN", "secret"),
+                ("XFOO", "secret"),
+                ("LC_FOO", "C"),
+            ]),
+            &["FOO".to_string()],
+        );
+        assert_eq!(
+            names(&hook),
+            ["FOO", "LC_FOO"],
+            "a passed name must not act as a prefix; only LC_* is matched by prefix"
+        );
+    }
+
     #[test]
     fn a_hook_command_sees_only_the_kept_variables() -> Result<(), Box<dyn std::error::Error>> {
         let hook = HookEnv::from_vars(
