@@ -284,6 +284,9 @@ enum Prepared {
         /// The HTTPS configuration from `--mcp-tls-cert` / `--mcp-tls-key`,
         /// read at prepare time; `None` serves plain HTTP.
         tls: Option<Arc<rustls::ServerConfig>>,
+        /// `[limits] max_tracked_peers`, the bound on the client addresses
+        /// the failed-login lockout tracks.
+        max_tracked_peers: usize,
     },
 }
 
@@ -353,6 +356,7 @@ impl Prepared {
                 extra_allowed_hosts,
                 resource,
                 tls,
+                max_tracked_peers,
             } => log_server_end(
                 "MCP HTTP",
                 crate::mcp::transport::serve_http(
@@ -362,6 +366,7 @@ impl Prepared {
                     extra_allowed_hosts,
                     resource,
                     tls,
+                    max_tracked_peers,
                 )
                 .await,
             ),
@@ -1072,6 +1077,7 @@ pub fn start_servers(
                     extra_allowed_hosts: cli.mcp_args.mcp_allowed_host.clone(),
                     resource,
                     tls,
+                    max_tracked_peers: selection.max_tracked_peers,
                 })
             }
             // `bootstrap::uncompiled_flag` refuses this before any capture
