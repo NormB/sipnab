@@ -35,6 +35,26 @@ entry that carries them.
   - Effect: Those shapes poll their endpoint with `curl` while they run.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
 
+## [0.5.288] - 2026-12-13
+
+### Security
+
+- **A HEP listener warns when its `plain` secret crosses the network in clear text.**
+  - Was: a non-loopback listener in `--hep-auth-mode plain` without TLS started silently, though each packet carries the secret readably and replayably.
+  - Effect: it logs a startup warning naming `--hep-auth-mode hmac` and `--hep-listen-transport tls`, then starts as before.
+  - Docs: [HEP](docs/hep.md), [Threat model](docs/threat-model.md).
+- **An MCP file tool no longer follows a link swapped in after its path check.**
+  - Was: a file tool checked a name inside `--mcp-file-root`, then opened it, so a link swapped in between could redirect the read or write.
+  - Effect: each tool opens the checked path through no link and reads through that descriptor; Linux refuses a link inside the open itself.
+  - Effect: a write goes to the name in the root; a link at that name, even one inside the root, is refused.
+  - Limit: off Linux, or without `openat2`, the check follows the open, so a swapped link can still make one new file outside the root.
+  - Docs: [Threat model](docs/threat-model.md).
+- **The `--metrics` endpoint refuses a `Host` it does not know, against DNS rebinding.**
+  - Was: The endpoint served any `Host`, so a web page could read a loopback metrics endpoint through your browser.
+  - Effect: It answers `localhost`, `127.0.0.1`, `::1` and the bound address; any IP on a wildcard bind. Others get `403`, before the credential check.
+  - Do: When Prometheus scrapes by name, add `--metrics-allowed-host <name>` or `[metrics] allowed_hosts`; `*` turns the check off.
+  - Docs: [Which `Host` names the metrics server answers](docs/prometheus-metrics.md#which-host-names-the-metrics-server-answers)
+
 ## [0.5.287] - 2026-12-13
 
 ### Added

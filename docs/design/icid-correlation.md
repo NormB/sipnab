@@ -370,7 +370,7 @@ router name in disguise.
 
 **The good news is that the existing surface already does the right thing and
 needs no new discipline.** `find_correlated`'s response
-([`server.rs:8993`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8993)<!-- "pub async fn find_correlated(" -->) returns, per leg, `call_id`,
+([`server.rs:9088`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9088)<!-- "pub async fn find_correlated(" -->) returns, per leg, `call_id`,
 `score`, `strategy`, `identifier_match` and `observed_gap_ms` — and never the
 matched identifier. `session_id` matches today without the `Session-ID` value
 ever reaching a client. **A sixth strategy that reports only its name inherits
@@ -428,7 +428,7 @@ The shape, by file:
 Three code-level facts that a naive implementation would get wrong:
 
 **The existing `xcid_headers` knob cannot be repurposed for this.** It is
-tempting: [`config.rs:1605`](https://github.com/NormB/sipnab/blob/main/src/config.rs#L1605)<!-- "pub xcid_headers:" --> exposes `[sip] xcid_headers` and
+tempting: [`config.rs:1612`](https://github.com/NormB/sipnab/blob/main/src/config.rs#L1612)<!-- "pub xcid_headers:" --> exposes `[sip] xcid_headers` and
 [`with_xcid_headers`](../../src/sip/dialog_store.rs) at
 [`:1417`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1417)<!-- "pub fn with_xcid_headers(mut self" --> accepts any header name, so
 `xcid_headers = ["P-Charging-Vector"]` looks like a zero-code answer. It is not.

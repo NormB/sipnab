@@ -364,6 +364,8 @@ pub mod lru;
 pub mod names;
 pub mod net;
 pub mod new_file;
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+pub mod no_links;
 // Every build: the audit sink and `--evidence-out` both follow log rotation
 // through it, and `security` is compiled in every build.
 pub mod append_file;
@@ -420,9 +422,10 @@ pub mod provenance;
 pub mod journal;
 #[cfg(any(feature = "hep", feature = "mcp", feature = "api"))]
 pub mod rate_limit;
-// The Host-header allowlist against DNS rebinding, for the two HTTP servers:
-// the REST API and the MCP HTTP transport (which needs `api` to exist).
-#[cfg(feature = "api")]
+// The Host-header allowlist against DNS rebinding, for the HTTP servers: the
+// REST API, the MCP HTTP transport (which needs `api` to exist) and the
+// standalone metrics endpoint.
+#[cfg(any(feature = "api", feature = "metrics"))]
 pub mod host_allowlist;
 // Server-side TLS files (PEM chain, private key, rustls config) for the
 // listeners that terminate TLS themselves: HEP, the REST API, MCP over HTTP

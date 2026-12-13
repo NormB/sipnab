@@ -203,7 +203,7 @@ speculated about.
 
 `capture_live_fanout` gives every socket the same `tx`
 ([`live.rs:291`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L291)<!-- "/// [`crate::capture::fanout`]" -->), and there is one receiver: the
-`rx.recv_timeout` at [`batch.rs:4765`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4765)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100))" -->. So the shape is
+`rx.recv_timeout` at [`batch.rs:4766`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4766)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100))" -->. So the shape is
 N producers, one consumer, one pair of stores, one sweep.
 
 **It buys N rings and N drainers.** The overflow CT2 describes is per-socket:
@@ -228,7 +228,7 @@ distinguishable by instruments that already exist:
 |---|---|
 | `kernel_dropped` rising, queue depth low, backpressure blocks ~0 | drainer-bound — fanout is the right fix |
 | `kernel_dropped` rising, queue at capacity, backpressure blocks climbing | processor-bound — fanout buys nothing and section 4 is the only path |
-| `interface_dropped` rising | neither; the NIC discarded before libpcap, and no userspace change recovers it ([`server.rs:3724-3725`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3724-L3725)<!-- "/// Packets the NIC or its driver discarded before libpcap saw them." -->) |
+| `interface_dropped` rising | neither; the NIC discarded before libpcap, and no userspace change recovers it ([`server.rs:3802-3803`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3802-L3803)<!-- "/// Packets the NIC or its driver discarded before libpcap saw them." -->) |
 
 `sipnab_capture_queue_depth_packets` and
 `sipnab_capture_backpressure_blocks_total`
@@ -237,10 +237,10 @@ distinguishable by instruments that already exist:
 instrument, fed from `CaptureMeter`
 ([`channel.rs:157-175`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L157-L175)<!-- "pub fn in_flight(&self)" -->), and they are scrapeable
 from a headless run — `start_servers` is called with `metrics: true` and the
-real meter from [`batch.rs:4273-4289`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4273-L4289)<!-- "let servers = crate::app::servers::start_servers(" -->.
+real meter from [`batch.rs:4274-4290`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4274-L4290)<!-- "let servers = crate::app::servers::start_servers(" -->.
 
 **One gap worth fixing before the experiment.** `CaptureCounters`, the
-`capture_health` MCP response ([`server.rs:9501`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9501)<!-- "pub async fn capture_health(" -->),
+`capture_health` MCP response ([`server.rs:9596`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9596)<!-- "pub async fn capture_health(" -->),
 carries `packets`, `kernel_dropped`, `interface_dropped`, `invalid_timestamps`
 and `undecodable_frames` — and **no queue depth and no backpressure count**. So
 the surface built for production field reports
@@ -281,7 +281,7 @@ Three things happen at that EOF, and none of them has a live equivalent:
 Point 3 transfers verbatim to a live worker pool, and it is the one that should
 stop anyone from treating this as CT4's sequel. The live loop already sweeps
 every five seconds of capture time
-([`batch.rs:4606-4612`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4606-L4612)<!-- "/// Periodic sweep of reassembly state and idle-dialog compaction" -->) against one `SweepClock` fed by
+([`batch.rs:4607-4613`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4607-L4613)<!-- "/// Periodic sweep of reassembly state and idle-dialog compaction" -->) against one `SweepClock` fed by
 every packet the single receiver saw. Give each of N workers its own clock and
 the orphan/compaction verdict becomes a function of how the kernel hashed the
 flows. That is a wrong answer that renders as a normal report.

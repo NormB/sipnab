@@ -1654,6 +1654,14 @@ static SPECS: &[Spec] = &[
         &[],
     ),
     (
+        "metrics-allowed-host",
+        Kind::Text {
+            accept: &["x", "", " ", "0"],
+            reject: &[],
+        },
+        &["--metrics", "127.0.0.1:0"],
+    ),
+    (
         "metrics-auth",
         Kind::Text {
             accept: &["x", "", " ", "0"],
@@ -4322,6 +4330,13 @@ const PRECEDENCE_ELSEWHERE: &[(&str, &str)] = &[
     (
         "fleet-spool-dir",
         "src/app/fleet_member.rs a_member_plan_is_resolved_and_checked",
+    ),
+    // The metrics allowlist reaches only the running metrics server, which
+    // startup output does not describe; the resolver's test proves the flag
+    // replaces the key.
+    (
+        "metrics-allowed-host",
+        "src/cli.rs metrics_allowed_hosts_none_then_config_then_flag",
     ),
 ];
 
