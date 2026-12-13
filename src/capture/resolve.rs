@@ -246,6 +246,7 @@ pub fn open_source_up_front(source: &str) -> OpenedSource {
     }
 }
 
+#[cfg(feature = "mcp")]
 impl OpenedSource {
     /// A source the caller opened: `file`, the open's result for `path`, the
     /// source itself or, with `above`, the archive whose member the source
