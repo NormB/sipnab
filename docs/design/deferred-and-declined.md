@@ -98,7 +98,7 @@ satisfied."
 
 It is the opposite operation, and the module that implements it says so in as
 many words. `warn_on_overlap`
-([`input_set.rs:1491`](https://github.com/NormB/sipnab/blob/main/src/capture/input_set.rs#L1491)<!-- "/// A clean ring" -->) exists precisely to warn
+([`input_set.rs:1520`](https://github.com/NormB/sipnab/blob/main/src/capture/input_set.rs#L1520)<!-- "/// A clean ring" -->) exists precisely to warn
 an operator away from the comparison use case:
 
 ```
@@ -133,7 +133,7 @@ produce — silently, with `--problems` adding nothing.
 The `same instant` warning did fire, which is the design working. But the
 warning detects overlap in *time*, not overlap in *identity*: `same_instant_pairs`
 compares consecutive files' first-packet timestamps against `SAME_INSTANT_SECS`
-(1 ms, [`input_set.rs:1522`](https://github.com/NormB/sipnab/blob/main/src/capture/input_set.rs#L1522)<!-- "const SAME_INSTANT_SECS:" -->) and
+(1 ms, [`input_set.rs:1551`](https://github.com/NormB/sipnab/blob/main/src/capture/input_set.rs#L1551)<!-- "const SAME_INSTANT_SECS:" -->) and
 `overlap_message` compares the previous file's end against the next one's start.
 Two captures that share Call-IDs without overlapping in time trip neither — and
 that population is not exotic, since a load generator reuses Call-IDs across

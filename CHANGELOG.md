@@ -8,6 +8,18 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **A directory `-I` cannot read is named with the reason again.**
+  - Was: since 0.5.287 the warning read `cannot read directory entry (<dir>: i/o error for operation)`, without the cause.
+  - Effect: it names the cause, such as `Permission denied (os error 13)`, as it did before 0.5.287.
+- **A walked entry sipnab cannot open by its path is unreachable, not "not a file".**
+  - Was: in an unsearchable directory, or past PATH_MAX, each entry was named a fifo, socket or device node.
+  - Was: since 0.5.287 a tree past PATH_MAX gave one such warning per directory level.
+  - Effect: one warning names the path and the cause, such as `File name too long (os error 36)`, and the walk does not enter that directory.
+
 ## [0.5.288] - 2026-12-13
 
 ### Security
