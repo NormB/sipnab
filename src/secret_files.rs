@@ -299,6 +299,13 @@ pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
 ///
 /// As [`read`], or `InvalidData` when the bytes are not UTF-8 (the error
 /// [`std::fs::read_to_string`] gives).
+#[cfg_attr(
+    not(any(feature = "api", feature = "vcon")),
+    expect(
+        dead_code,
+        reason = "its readers, the fleet member and the vCon key and fetch files, need `api` or `vcon`"
+    )
+)]
 pub fn read_to_string(path: &Path) -> std::io::Result<String> {
     utf8(read(path)?)
 }
