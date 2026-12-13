@@ -480,19 +480,24 @@ mod http {
                 .verify_claims(provided, chrono::Utc::now().timestamp())
             else {
                 if let Some(lock) = peer.and_then(|ip| state.throttle.record_failure(ip, now)) {
+                    // The throttle counts an IPv6 client as its /64; say so.
+                    let counted = match lock.peer {
+                        std::net::IpAddr::V4(v4) => v4.to_string(),
+                        std::net::IpAddr::V6(v6) => format!("{v6}/64"),
+                    };
                     if lock.shared {
                         tracing::warn!(
                             "MCP HTTP locked out every address it does not track, {} among \
                              them, for {}s after {} failed bearer logins: more addresses are \
                              failing than [limits] max_tracked_peers holds",
-                            lock.peer,
+                            counted,
                             lock.duration.as_secs(),
                             lock.failures
                         );
                     } else {
                         tracing::warn!(
                             "MCP HTTP locked out {} for {}s after {} failed bearer logins",
-                            lock.peer,
+                            counted,
                             lock.duration.as_secs(),
                             lock.failures
                         );
