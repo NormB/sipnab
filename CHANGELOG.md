@@ -8,6 +8,16 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Security
+
+- **The `--metrics` endpoint refuses a `Host` it does not know, against DNS rebinding.**
+  - Was: The endpoint served any `Host`, so a web page could read a loopback metrics endpoint through your browser.
+  - Effect: It answers `localhost`, `127.0.0.1`, `::1` and the bound address; any IP on a wildcard bind. Others get `403`, before the credential check.
+  - Do: When Prometheus scrapes by name, add `--metrics-allowed-host <name>` or `[metrics] allowed_hosts`; `*` turns the check off.
+  - Docs: [Which `Host` names the metrics server answers](docs/prometheus-metrics.md#which-host-names-the-metrics-server-answers)
+
 ## [0.5.287] - 2026-12-13
 
 ### Added
@@ -35,11 +45,6 @@ entry that carries them.
   - Effect: Each lockout logs a warning. A good token clears the count; a tokenless request adds nothing. IPv6 counts per `/64`.
   - Limit: Clients behind one NAT or reverse proxy share one count, so one of them guessing locks out the others.
   - Docs: [Authentication](docs/auth.md#use-a-token)
-- **The `--metrics` endpoint refuses a `Host` it does not know, against DNS rebinding.**
-  - Was: The endpoint served any `Host`, so a web page could read a loopback metrics endpoint through your browser.
-  - Effect: It answers `localhost`, `127.0.0.1`, `::1` and the bound address; any IP on a wildcard bind. Others get `403`, before the credential check.
-  - Do: When Prometheus scrapes by name, add `--metrics-allowed-host <name>` or `[metrics] allowed_hosts`; `*` turns the check off.
-  - Docs: [Which `Host` names the metrics server answers](docs/prometheus-metrics.md#which-host-names-the-metrics-server-answers)
 
 ## [0.5.286] - 2026-12-12
 
