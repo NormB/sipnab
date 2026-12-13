@@ -324,7 +324,7 @@ shape() {
 	printf '%s\n' "$name" >> "$WORK/order"
 }
 
-# Run "$@" while a client polls URL once a second. A server shape with no
+# Run "$@" while a client polls URL twice a second. A server shape with no
 # client records only the calls that bind and wait: answering a request
 # (`sendto` among them) never happens, and a list derived that way kills the
 # process on its first scrape -- measured 2026-12-13, `--metrics` under such a
@@ -332,7 +332,9 @@ shape() {
 with_client() {
 	url=$1
 	shift
-	(sleep 3; while :; do curl -s -m 1 -o /dev/null "$url" || true; sleep 1; done) &
+	# From the start, not after a fixed wait: a server shape that ended
+	# before the first poll recorded nothing of answering one.
+	(while :; do curl -s -m 1 -o /dev/null "$url" || true; sleep 0.5; done) &
 	client=$!
 	"$@"
 	rc=$?
@@ -364,20 +366,39 @@ shape offline-split "$BIN" -N -I "$FIXTURE" -O "$OUT/split.pcap" --split filesiz
 shape offline-hexdump "$BIN" -N -I "$FIXTURE" --hexdump --seccomp log
 shape offline-audio "$BIN" -N -I "$FIXTURE" --retain-audio --seccomp log
 shape offline-vcon "$BIN" -N -I "$FIXTURE" --export-vcon "$CALL_ID" --vcon-out "$OUT/out.vcon" --seccomp log
+# The MCP file tools open, write and create directories under
+# --mcp-file-root through openat2 and mkdirat, calls no other shape makes:
+# a list without them kills the first file-tool call. Driven over stdio.
+mcp_file_tools() {
+	printf '%s\n' \
+		'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"derive","version":"0"}}}' \
+		'{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+		'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open_capture","arguments":{"filename":"in.pcap"}}}' \
+		'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"export_capture","arguments":{"filename":"out-mcp.pcap"}}}' \
+		"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"build_evidence_package\",\"arguments\":{\"call_ids\":[\"$CALL_ID\"],\"filename\":\"evidence\"}}}"
+	# Answers come before the end of input closes the server.
+	sleep 8
+}
+cp "$FIXTURE" "$OUT/in.pcap"
+chmod 0644 "$OUT/in.pcap"
+mcp_file_tools | shape offline-mcp-files timeout 30 "$BIN" --mcp -N -I "$FIXTURE" --mcp-file-root "$OUT" --mcp-allow-open-capture --quiet --seccomp log
 if [ -n "$IFACE" ]; then
 	shape live-count timeout 20 "$BIN" -N -d "$IFACE" --count 200 --seccomp log
 	shape live-report timeout 20 "$BIN" -N -d "$IFACE" --count 150 --report --seccomp log
 	shape live-sandbox timeout 20 "$BIN" -N -d "$IFACE" --count 150 --sandbox best-effort --seccomp log
+	# A live -O run: the disk-floor thread's fstatfs, among others, that no
+	# offline write makes.
+	shape live-output timeout 30 "$BIN" -N -d "$IFACE" --duration 15s -O "$OUT/live.pcap" --seccomp log
 	# The server surfaces, which is where the set actually grows. `live-api`
 	# added eighteen syscalls that eleven earlier shapes never made — socket,
 	# bind, listen, accept and the runtime they pull in. A list derived
 	# without them kills every run that turns a server on.
-	shape live-api with_client http://127.0.0.1:29061/health timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29061 --seccomp log
-	shape live-metrics with_client http://127.0.0.1:29062/metrics timeout 20 "$BIN" -N -d "$IFACE" --count 50 --metrics 127.0.0.1:29062 --seccomp log
-	shape live-hep timeout 20 "$BIN" -N -L 127.0.0.1:29060 --count 50 --seccomp log
-	shape live-mcp timeout 20 "$BIN" -N -d "$IFACE" --count 50 --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --seccomp log
-	shape live-all with_client http://127.0.0.1:29065/metrics timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
-	shape live-repeat timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29066 --seccomp log
+	shape live-api with_client http://127.0.0.1:29061/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29061 --seccomp log
+	shape live-metrics with_client http://127.0.0.1:29062/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --metrics 127.0.0.1:29062 --seccomp log
+	shape live-hep timeout 30 "$BIN" -N -L 127.0.0.1:29060 --duration 15s --seccomp log
+	shape live-mcp timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --seccomp log
+	shape live-all with_client http://127.0.0.1:29065/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
+	shape live-repeat with_client http://127.0.0.1:29066/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29066 --seccomp log
 fi
 
 COMBINED="$WORK/combined.log"

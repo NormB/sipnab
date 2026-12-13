@@ -108,7 +108,7 @@ sudo SIPNAB_DERIVE_FIXTURE=sip-rtp-g711.pcap SIPNAB_DERIVE_OUT=/etc/sipnab/secco
   sh derive-seccomp-allowlist.sh /usr/bin/sipnab eth0
 ```
 
-It runs sipnab in sixteen shapes under `--seccomp log` and prints
+It runs sipnab in eighteen shapes under `--seccomp log` and prints
 `SETTLED` once the last shapes add no call. Only then does it write
 `/etc/sipnab/seccomp.allow`: the numbers, one per line, under a
 `# sipnab-features:` line naming the binary's features. On `NOT CONVERGED`
@@ -148,10 +148,17 @@ docker run -d --name sipnab --net=host --cap-add NET_RAW --cap-add NET_ADMIN \
   "ghcr.io/normb/sipnab:$TAG" -N -d eth0 -O /out/sip.pcap --sandbox required
 ```
 
+`/out/sip.pcap` can stay at 0 bytes for a while: sipnab buffers a classic
+pcap file 512 KiB at a time and writes the rest when the run ends, so on light
+traffic the file grows only at the end of the capture. Read it after
+`docker stop sipnab`.
+
 For the filter, set `TAG` to 0.5.289 or later and fetch the script of that
 version, as on the host. Derive the list with the image's own binary, since its
 libraries differ from the host's: run the script on the host with a wrapper
-as `<sipnab>` that runs `docker run --rm --net=host --cap-add NET_RAW --cap-add NET_ADMIN -v "$PWD:$PWD" -w "$PWD" ghcr.io/normb/sipnab:$TAG "$@"`.
+as `<sipnab>` that runs `docker run --rm --net=host --cap-add NET_RAW --cap-add NET_ADMIN -v "$PWD:$PWD" -w "$PWD" ghcr.io/normb/sipnab:$TAG "$@"`,
+and run the script with `TMPDIR="$PWD"`: its shapes write under its work
+directory, which must be inside the one directory the wrapper mounts.
 The kernel log the script reads is the host's. That wrapper was not run for
 this page. Then mount the list and name it:
 

@@ -32,17 +32,17 @@ entry that carries them.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
 - **`derive-seccomp-allowlist.sh` exercises the servers it starts.**
   - Was: The `--api` and `--metrics` shapes had no client, so a derived list lacked the calls that answer one; the first scrape killed the capture.
-  - Effect: Those shapes poll their endpoint with `curl` while they run.
+  - Effect: Server shapes run 15 seconds, polled with `curl` from their start; ending on a packet count, they used to stop before the first poll.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
 - **`derive-seccomp-allowlist.sh` prints its verdict when the set does not settle.**
   - Was: A set that had not settled ended the script before it printed the verdict or "Not writing", and nothing explained the exit.
   - Effect: The verdict is printed, and with `SIPNAB_DERIVE_OUT` the "Not writing" line that says why no list was written.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
-- **`derive-seccomp-allowlist.sh` records writing a capture, a split capture and a vCon.**
+- **`derive-seccomp-allowlist.sh` records writing captures, vCons and MCP files.**
   - Was: The `-O` shapes wrote where the dropped user could not, `--split 1` is refused, and `--vcon-out` lacked `--export-vcon`; all three recorded nothing.
-  - Effect: They write where the dropped user can, with `--split filesize:1` and `--export-vcon`.
-  - Effect: `SIPNAB_DERIVE_CALL_ID` names the Call-ID for a fixture of your own.
-  - Do: Derive the list again if you run with `-O`, `--split` or `--export-vcon`.
+  - Effect: They write where the dropped user can, with `--split filesize:1` and `--export-vcon`; a live `-O` shape records the disk-space check.
+  - Effect: A new shape calls the MCP file tools that open, write and create directories under `--mcp-file-root`; `SIPNAB_DERIVE_CALL_ID` names your fixture's Call-ID.
+  - Do: Derive the list again if you run with `-O`, `--split`, `--export-vcon` or `--mcp-file-root`.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
 
 ## [0.5.288] - 2026-12-13
