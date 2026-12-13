@@ -313,7 +313,8 @@ Each item below is a threat the code does not fully answer today.
   - An attacker with many addresses gets 10 free guesses from each address
     sipnab tracks. Past `[limits] max_tracked_peers` addresses failing at
     once, every address sipnab does not track shares one count, so while
-    that count is locked out a new client gets `429` even with a good token.
+    sipnab locks that count out a new client gets `429` even with a good
+    token.
     A short static `--mcp-token` still falls faster than a signed token's
     256-bit signature.
 - **Plain HEP authentication is weak.**
