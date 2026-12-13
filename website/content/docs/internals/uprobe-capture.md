@@ -529,6 +529,7 @@ Each successful run gets a row here.
 | 0.5.284 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-04 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.285 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-12 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.286 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-12 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.287 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-13 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it
