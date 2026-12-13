@@ -710,6 +710,9 @@ HTTP Basic auth credentials (\fBuser:pass\fR) required by the metrics endpoint. 
 \fB\-\-metrics\-auth\-file\fR \fIFILE\fR
 Read the metrics Basic\-auth \fBuser:pass\fR from a file (contents trimmed), keeping the secret out of the process list. Takes precedence over \-\-metrics\-auth when both are set.
 .TP
+\fB\-\-metrics\-allowed\-host\fR \fIHOST\fR
+Additional \fBHost\fR header values the metrics endpoint accepts (repeatable), against DNS rebinding. Accepted by default: \fBlocalhost\fR, \fB127.0.0.1\fR, \fB::1\fR and the bound address, on any port (any IP address on a \fB0.0.0.0\fR / \fB::\fR bind). Add the name Prometheus scrapes by; \fBname:port\fR pins the port. \fB*\fR disables the check (not recommended).
+.TP
 \fB\-\-metrics\-tls\-cert\fR \fIFILE\fR
 Serve the metrics endpoint over HTTPS with this certificate chain (PEM, leaf first). Needs \-\-metrics\-tls\-key. TLS 1.2 and 1.3 (TLS 1.3 alone under \fB\-\-tls\-profile cnsa2\fR).
 .TP

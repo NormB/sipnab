@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 423 | 352 | 28 | 43 | 0 |
+| CLI flags | 423 | 353 | 28 | 42 | 0 |
 | HTTP routes | 53 | 53 | -- | 0 | 0 |
 | MCP tools | 80 | 80 | -- | 0 | 0 |
 
@@ -57,15 +57,15 @@ was driving all of them.
 
 ## What a person found that the detector could not
 
-The generator understates. Of the 43 flags it could only call
-`referenced`, a read of the tests found 82 with a real behavior test --
+The generator understates. Of the 42 flags it could only call
+`referenced`, a read of the tests found 81 with a real behavior test --
 evidence that arrives through a config-file equivalent sharing the flag's
 resolver, through a golden file, or through a library-level test, none of
 which a token search can see.
 
 | Audited verdict | Flags | What it means |
 |---|---|---|
-| `behavior` | 82 | a test asserts an observable effect; it fails if the flag stops working |
+| `behavior` | 81 | a test asserts an observable effect; it fails if the flag stops working |
 | `parse-only` | 13 | a test drives it through clap and asserts nothing downstream |
 | `mention-only` | 4 | the token appears; nothing exercises it |
 
@@ -86,7 +86,7 @@ behind them.
 | `--help` | `-h` |  | Options | e2e | `tests/api_test.rs`, `tests/batch_run_paths_test.rs` +11 |  |  |
 | `--version` | `-V` |  | Options | e2e | `tests/api_test.rs`, `tests/cli_options_test.rs` +8 |  |  |
 | `--device` | `-d` | `IFACE` | Capture | e2e | `src/app/tui_mode.rs`, `tests/capture_probe_test.rs` +7 |  |  |
-| `--input` | `-I` |  | Capture | e2e | `src/app/tui_mode.rs`, `tests/accused_sources_test.rs` +173 |  |  |
+| `--input` | `-I` |  | Capture | e2e | `src/app/tui_mode.rs`, `tests/accused_sources_test.rs` +174 |  |  |
 | `--drop-method` |  | `METHOD` | Capture | e2e | `tests/cores_parity_test.rs` |  |  |
 | `--only-method` |  | `METHOD` | Capture | e2e | `tests/cores_parity_test.rs` |  |  |
 | `--recursive` |  |  | Capture | e2e | `src/app/tui_mode.rs`, `tests/input_set_accounting_test.rs` +1 |  |  |
@@ -125,11 +125,11 @@ behind them.
 | `--archive-password` |  | `PASSWORD` | Archives | e2e | `tests/archive_password_test.rs` |  |  |
 | `--archive-password-encoding` |  | `ENC` | Archives | e2e | `tests/archive_password_test.rs` |  |  |
 | `--no-password-prompt` |  |  | Archives | referenced | `tests/archive_password_prompt_test.rs` |  |  |
-| `--no-tui` | `-N` |  | Mode | e2e | `tests/accused_sources_test.rs`, `tests/actions_journal_mcp_test.rs` +163 |  |  |
+| `--no-tui` | `-N` |  | Mode | e2e | `tests/accused_sources_test.rs`, `tests/actions_journal_mcp_test.rs` +164 |  |  |
 | `--calls-only` | `-c` |  | Mode | e2e | `tests/calls_only_dialogs_test.rs`, `tests/child_lifetime_test.rs` +7 |  |  |
 | `--telephone-event` | `-t` |  | Mode | e2e | `tests/cli_options_test.rs`, `tests/cores_refusal_test.rs` +6 |  |  |
 | `--dtmf-cleartext` |  |  | Mode | e2e | `tests/decryption_wrapper_matrix_test.rs`, `tests/dtmf_dynamic_payload_type_test.rs` +1 | **behavior** | dtmf_cleartext_emits_the_digit_value_at_debug_level (tests/dtmf_masking_test.rs), with an anti-vacuity guard |
-| `--quiet` | `-q` |  | Mode | e2e | `tests/app_servers_wiring_test.rs`, `tests/batch_run_paths_test.rs` +80 |  |  |
+| `--quiet` | `-q` |  | Mode | e2e | `tests/app_servers_wiring_test.rs`, `tests/batch_run_paths_test.rs` +81 |  |  |
 | `--resolve` |  |  | Name resolution | e2e | `tests/integration_test.rs` |  |  |
 | `--no-resolve` |  |  | Name resolution | referenced | `src/cli.rs` |  |  |
 | `--reverse-dns` |  |  | Name resolution | parsed | `src/cli.rs` |  |  |
@@ -173,8 +173,8 @@ behind them.
 | `--print-yang-module` |  |  | Output | e2e | `tests/startup_refusal_stderr_test.rs`, `tests/stdout_unwritable_test.rs` +1 |  |  |
 | `--call-report` |  |  | Output | e2e | `tests/batch_run_paths_test.rs`, `tests/call_report_siprec_test.rs` +9 |  |  |
 | `--export-vcon` |  |  | Output | e2e | `tests/batch_run_paths_test.rs`, `tests/cli_flag_behavior_test.rs` +15 |  |  |
-| `--export-vcon-when` |  | `EXPR` | Output | e2e | `tests/api_test.rs`, `tests/batch_run_paths_test.rs` +14 |  |  |
-| `--export-vcon-dir` |  | `DIR` | Output | e2e | `tests/api_test.rs`, `tests/batch_run_paths_test.rs` +15 |  |  |
+| `--export-vcon-when` |  | `EXPR` | Output | e2e | `tests/api_test.rs`, `tests/batch_run_paths_test.rs` +15 |  |  |
+| `--export-vcon-dir` |  | `DIR` | Output | e2e | `tests/api_test.rs`, `tests/batch_run_paths_test.rs` +16 |  |  |
 | `--vcon-max-inline-media` |  | `MIB` | Output | e2e | `tests/config_wiring_test.rs`, `tests/whole_call_audio_test.rs` |  |  |
 | `--content-deny-header` |  | `NAME` | Output | e2e | `tests/app_servers_wiring_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
 | `--content-deny-tombstone` |  |  | Output | parsed | `src/cli.rs` |  |  |
@@ -286,11 +286,11 @@ behind them.
 | `--on-quality-exec` |  | `CMD` | Event execution | e2e | `tests/cores_refusal_test.rs` | **mention-only** | COMMAND EXECUTION. Every EventExecEngine::new in the corpus passes None for the quality command |
 | `--exec-rate-limit` |  | `N` | Event execution | e2e | `tests/cli_options_test.rs` | **parse-only** | the value's effect is proven only via engine.set_exec_rate_limit(0) called in-test; neither wiring site is asserted |
 | `--exec-queue-depth` |  | `N` | Event execution | referenced | `tests/bootstrap_test.rs` | **behavior** | the_exec_queue_depth_reaches_the_engine_the_plan_builds (tests/bootstrap_test.rs); (spawned, queue_full) moves 2,2 -> 4,0 |
-| `--exec-pass-env` |  | `NAME` | Event execution | referenced | `tests/bootstrap_test.rs` | **behavior** | exec_pass_env_reaches_the_hooks_the_plan_builds (tests/bootstrap_test.rs); a dialog hook sees CARGO_MANIFEST_DIR only when the flag or [security] exec_pass_env names it |
 | `--tls-profile` |  | `PROFILE` | Network listeners | e2e | `tests/tls_profile_test.rs` |  |  |
 | `--metrics` |  | `ADDR` | Network listeners | e2e | `tests/batch_run_paths_test.rs`, `tests/config_cli_flag_values_test.rs` +7 |  |  |
 | `--metrics-auth` |  |  | Network listeners | e2e | `tests/http_early_answer_test.rs`, `tests/listener_tls_test.rs` | **behavior** | metrics_tls_keeps_basic_auth (tests/listener_tls_test.rs) passes --metrics-auth scrape:s3cret: no credential is 401, the right Basic credential is 200, over HTTPS; metrics_the_plaintext_credential_warning_fires_only_without_tls passes it on a 0.0.0.0 bind |
 | `--metrics-auth-file` |  | `FILE` | Network listeners | e2e | `tests/privilege_drop_test.rs` |  |  |
+| `--metrics-allowed-host` |  | `HOST` | Network listeners | e2e | `tests/doc_commands_run_test.rs` |  |  |
 | `--metrics-tls-cert` |  | `FILE` | Network listeners | e2e | `tests/cli_help_test.rs`, `tests/config_cli_flag_values_test.rs` +3 | **behavior** | metrics_tls_flags_serve_https (tests/listener_tls_test.rs): /metrics 200 in the Prometheus text format over HTTPS; plain HTTP not served; an untrusting client fails the handshake; a silent client does not block another; Basic auth 401/200 over HTTPS; the plaintext-credential warning fires only without TLS; one flag alone, missing file, world-readable key, mismatched key refused at startup; refused without --metrics; a flag replaces [metrics] tls_cert (config_keys::a_flag_replaces_its_own_key) |
 | `--metrics-tls-key` |  | `FILE` | Network listeners | e2e | `tests/config_cli_flag_values_test.rs`, `tests/privilege_drop_test.rs` +1 | **behavior** | same tests; metrics_a_world_readable_key_is_refused_naming_it and metrics_a_key_that_is_not_the_certificates_is_refused name the key file |
 | `--api` |  | `ADDR` | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/app_servers_wiring_test.rs` +20 |  |  |
@@ -426,24 +426,24 @@ behind them.
 | `--mint-token` |  |  | Token minting | e2e | `tests/cli_flag_behavior_test.rs`, `tests/feature_gate_test.rs` +2 |  |  |
 | `--token-id` |  | `ID` | Token minting | e2e | `tests/cli_flag_behavior_test.rs`, `tests/howto_claims_test.rs` +1 |  |  |
 | `--token-scope` |  | `SCOPE` | Token minting | e2e | `tests/cli_flag_behavior_test.rs` |  |  |
-| `--vcon-forward` |  | `SPOOL_DIR` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_defects_test.rs` +6 |  |  |
+| `--vcon-forward` |  | `SPOOL_DIR` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_defects_test.rs` +7 |  |  |
 | `--vcon-spool-status` |  | `SPOOL_DIR` | vCon forwarder | e2e | `tests/feature_gate_test.rs`, `tests/howto_claims_test.rs` +2 |  |  |
-| `--vcon-forward-url` |  | `URL` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +5 |  |  |
-| `--vcon-forward-auth-file` |  | `FILE` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +4 |  |  |
-| `--vcon-forward-auth` |  | `HEADER` | vCon forwarder | referenced | `src/app/bootstrap.rs`, `src/app/https_client.rs` +12 |  |  |
+| `--vcon-forward-url` |  | `URL` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +6 |  |  |
+| `--vcon-forward-auth-file` |  | `FILE` | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +5 |  |  |
+| `--vcon-forward-auth` |  | `HEADER` | vCon forwarder | referenced | `src/app/bootstrap.rs`, `src/app/https_client.rs` +13 |  |  |
 | `--vcon-forward-kind` |  | `KIND` | vCon forwarder | e2e | `tests/howto_claims_test.rs`, `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-done` |  | `DIR` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-failed` |  | `DIR` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-replace-url` |  | `TEMPLATE` | vCon forwarder | e2e | `tests/doc_commands_run_test.rs`, `tests/howto_claims_test.rs` +1 |  |  |
-| `--vcon-forward-once` |  |  | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_defects_test.rs` +4 |  |  |
+| `--vcon-forward-once` |  |  | vCon forwarder | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_defects_test.rs` +5 |  |  |
 | `--vcon-forward-interval` |  | `SECS` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-timeout` |  | `SECS` | vCon forwarder | e2e | `tests/tls_profile_test.rs`, `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-backoff-first` |  | `SECS` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +3 |  |  |
 | `--vcon-forward-backoff-cap` |  | `SECS` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +3 |  |  |
 | `--vcon-forward-max-response-head` |  | `BYTES` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +1 |  |  |
 | `--vcon-forward-max-error-body` |  | `BYTES` | vCon forwarder | referenced | `src/app/vcon_forward.rs`, `src/cli.rs` +1 |  |  |
-| `--vcon-forward-content-type` |  | `TYPE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
-| `--vcon-forward-ca` |  | `FILE` | vCon forwarder | e2e | `tests/tls_profile_test.rs`, `tests/vcon_forward_test.rs` |  |  |
+| `--vcon-forward-content-type` |  | `TYPE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs`, `tests/vcon_server_peer_test.rs` |  |  |
+| `--vcon-forward-ca` |  | `FILE` | vCon forwarder | e2e | `tests/tls_profile_test.rs`, `tests/vcon_forward_test.rs` +1 |  |  |
 | `--vcon-forward-extra-ca` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_forward_test.rs` |  |  |
 | `--vcon-forward-scitt-url` |  | `URL` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
 | `--vcon-forward-scitt-auth-file` |  | `FILE` | vCon forwarder | referenced | `src/app/bootstrap.rs`, `src/app/https_client.rs` +3 |  |  |
@@ -451,16 +451,16 @@ behind them.
 | `--vcon-forward-scitt-sign-key` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
 | `--vcon-forward-scitt-sign-cert` |  | `FILE` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
 | `--vcon-forward-scitt-issuer` |  | `URI` | vCon forwarder | e2e | `tests/vcon_scitt_test.rs` |  |  |
-| `--vcon-fetch` |  | `UUID` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +4 |  |  |
-| `--vcon-fetch-url` |  | `URL` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +4 |  |  |
-| `--vcon-fetch-auth-file` |  | `FILE` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +3 |  |  |
+| `--vcon-fetch` |  | `UUID` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +5 |  |  |
+| `--vcon-fetch-url` |  | `URL` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +5 |  |  |
+| `--vcon-fetch-auth-file` |  | `FILE` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +4 |  |  |
 | `--vcon-fetch-kind` |  | `KIND` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +2 |  |  |
-| `--vcon-fetch-out` |  | `DIR` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +2 |  |  |
+| `--vcon-fetch-out` |  | `DIR` | vCon fetcher | e2e | `tests/commands_drop_root_test.rs`, `tests/howto_claims_test.rs` +3 |  |  |
 | `--vcon-fetch-overwrite` |  |  | vCon fetcher | referenced | `src/app/vcon_fetch.rs`, `src/cli.rs` +1 |  |  |
 | `--vcon-fetch-timeout` |  | `SECS` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-max-size` |  | `BYTES` | vCon fetcher | referenced | `src/app/vcon_fetch.rs`, `src/cli.rs` +2 |  |  |
 | `--vcon-fetch-max-response-head` |  | `BYTES` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
-| `--vcon-fetch-ca` |  | `FILE` | vCon fetcher | e2e | `tests/tls_profile_test.rs`, `tests/vcon_fetch_test.rs` |  |  |
+| `--vcon-fetch-ca` |  | `FILE` | vCon fetcher | e2e | `tests/tls_profile_test.rs`, `tests/vcon_fetch_test.rs` +1 |  |  |
 | `--vcon-fetch-extra-ca` |  | `FILE` | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-decrypt-key` |  | `FILE` | vCon fetcher | e2e | `tests/config_cli_flag_values_test.rs`, `tests/vcon_fetch_test.rs` |  |  |
 | `--vcon-fetch-signer-ca` |  |  | vCon fetcher | e2e | `tests/vcon_fetch_test.rs` |  |  |
@@ -475,7 +475,7 @@ behind them.
 | `--vcon-resign-key` |  | `FILE` | vCon archive | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
 | `--vcon-resign-cert` |  | `FILE` | vCon archive | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
 | `--vcon-resign-out` |  | `FILE` | vCon archive | e2e | `tests/commands_drop_root_test.rs`, `tests/config_cli_flag_values_test.rs` +2 |  |  |
-| `--config` | `-f` | `FILE` | Config | e2e | `tests/actions_journal_mcp_test.rs`, `tests/actions_journal_rest_test.rs` +57 |  |  |
+| `--config` | `-f` | `FILE` | Config | e2e | `tests/actions_journal_mcp_test.rs`, `tests/actions_journal_rest_test.rs` +58 |  |  |
 | `--no-config` | `-F` |  | Config | e2e | `tests/annotate_cli_test.rs`, `tests/api_test.rs` +44 |  |  |
 | `--dump-config` | `-D` |  | Config | e2e | `tests/api_test.rs`, `tests/cli_flag_behavior_test.rs` +11 |  |  |
 | `--completions` |  | `SHELL` | Config | e2e | `tests/cli_help_test.rs`, `tests/stdout_unwritable_test.rs` | **behavior** | completions_emit_scripts_for_each_shell runs the real binary for bash/zsh/fish; unknown shell exits 2 |

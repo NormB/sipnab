@@ -232,6 +232,7 @@ Totals: CLI 423, TUI 25, REST 53, MCP 80.
 - `--mcp-tools`
 - `--mcp-transport`
 - `--metrics`
+- `--metrics-allowed-host`
 - `--metrics-auth`
 - `--metrics-auth-file`
 - `--metrics-max-conn`

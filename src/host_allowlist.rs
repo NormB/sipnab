@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! The `Host`-header allowlist both HTTP servers apply: the REST API
-//! (`--api-allowed-host`) and the MCP HTTP transport (`--mcp-allowed-host`).
+//! The `Host`-header allowlist every HTTP server applies: the REST API
+//! (`--api-allowed-host`), the MCP HTTP transport (`--mcp-allowed-host`) and
+//! the standalone metrics endpoint (`--metrics-allowed-host`).
 //!
 //! # What it stops
 //!
@@ -91,8 +92,8 @@ impl HostRejection {
     ///
     /// # Arguments
     ///
-    /// * `flag` -- the server's own flag, `--api-allowed-host` or
-    ///   `--mcp-allowed-host`.
+    /// * `flag` -- the server's own flag: `--api-allowed-host`,
+    ///   `--mcp-allowed-host` or `--metrics-allowed-host`.
     #[must_use]
     pub fn message(&self, flag: &str) -> String {
         match self {
@@ -134,7 +135,8 @@ impl HostAllowlist {
     /// # Arguments
     ///
     /// * `bind` -- the address the server listens on.
-    /// * `extra` -- the `--api-allowed-host` / `--mcp-allowed-host` values.
+    /// * `extra` -- the `--api-allowed-host` / `--mcp-allowed-host` /
+    ///   `--metrics-allowed-host` values.
     #[must_use]
     pub fn new(bind: SocketAddr, extra: &[String]) -> Self {
         if extra.iter().any(|e| e.trim() == "*") {

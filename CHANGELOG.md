@@ -8,6 +8,24 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **Exec hooks no longer inherit sipnab's environment.**
+  - Was: `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands started with sipnab's whole environment, so a secret set there, such as `SIPNAB_API_KEY` or `SIPNAB_MCP_TOKEN`, reached every hook.
+  - Effect: A hook starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from sipnab's environment, then the event's `SIPNAB_*` variables.
+  - Do: Pass any other variable a hook reads by name: `--exec-pass-env NAME` (repeatable, or a comma list) or `[security] exec_pass_env = ["NAME"]`.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
+
+### Security
+
+- **The `--metrics` endpoint refuses a `Host` it does not know, against DNS rebinding.**
+  - Was: The endpoint served any `Host`, so a web page could read a loopback metrics endpoint through your browser.
+  - Effect: It answers `localhost`, `127.0.0.1`, `::1` and the bound address; any IP on a wildcard bind. Others get `403`, before the credential check.
+  - Do: When Prometheus scrapes by name, add `--metrics-allowed-host <name>` or `[metrics] allowed_hosts`; `*` turns the check off.
+  - Docs: [Which `Host` names the metrics server answers](docs/prometheus-metrics.md#which-host-names-the-metrics-server-answers)
+
 ## [0.5.287] - 2026-12-13
 
 ### Added
@@ -21,11 +39,6 @@ entry that carries them.
 
 ### Changed
 
-- **Exec hooks no longer inherit sipnab's environment.**
-  - Was: `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands started with sipnab's whole environment, so a secret set there, such as `SIPNAB_API_KEY` or `SIPNAB_MCP_TOKEN`, reached every hook.
-  - Effect: A hook starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from sipnab's environment, then the event's `SIPNAB_*` variables.
-  - Do: Pass any other variable a hook reads by name: `--exec-pass-env NAME` (repeatable, or a comma list) or `[security] exec_pass_env = ["NAME"]`.
-  - Docs: [Event execution](docs/cli-reference.md#event-execution)
 - **`walkdir` moves to 3.1.0, its new major release.**
   - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
   - Effect: osv.dev lists no advisory against 3.1.0.

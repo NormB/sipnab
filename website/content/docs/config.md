@@ -1066,6 +1066,7 @@ How the metrics endpoint serves when `--metrics` starts it.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
+| `allowed_hosts` | list of strings | `[]` | Extra `Host` values the metrics endpoint serves, such as the name Prometheus scrapes. `"*"` turns the check off. See [Which `Host` names the metrics server answers](@/docs/metrics.md#which-host-names-the-metrics-server-answers). `--metrics-allowed-host` replaces the list |
 | `tls_cert` | string | -- | PEM certificate chain the metrics endpoint serves HTTPS with, the server's certificate first. Needs `tls_key`. See [Metrics TLS](@/docs/metrics.md#metrics-tls). An empty string fails validation and names the key. `--metrics-tls-cert` overrides it |
 | `tls_key` | string | -- | PEM private key for `tls_cert`. sipnab refuses a key every user on the host can read (world-readable); group-readable stays allowed. An empty string fails validation and names the key. `--metrics-tls-key` overrides it |
 

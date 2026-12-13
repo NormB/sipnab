@@ -1317,6 +1317,15 @@ static KEY_SPECS: &[KeySpec] = &[
     ),
     (
         "metrics",
+        "allowed_hosts",
+        KeyKind::Literal {
+            accept: &["[]", "[\"x\"]", "[\"syslog\"]", "[\"json\", \"syslog\"]"],
+            reject: &["[1]"],
+            ctx: "",
+        },
+    ),
+    (
+        "metrics",
         "tls_cert",
         KeyKind::Literal {
             accept: &["\"x\"", "\" \"", "\"0\""],
