@@ -621,6 +621,124 @@ fn the_shipped_binary_blocks_privilege_escalation_on_a_capture_run() -> Result<(
     Ok(())
 }
 
+/// Every capability line (`CapInh`, `CapPrm`, `CapEff`, `CapAmb`) of every
+/// thread of `pid` that is not all zeros, as `<tid> <line>`.
+#[cfg(target_os = "linux")]
+fn held_capabilities(pid: u32) -> Result<Vec<String>, TestError> {
+    let mut held = Vec::new();
+    for task in std::fs::read_dir(format!("/proc/{pid}/task"))? {
+        let task = task?;
+        // A thread that ended between the listing and the read held nothing.
+        let Ok(status) = std::fs::read_to_string(task.path().join("status")) else {
+            continue;
+        };
+        for line in status.lines() {
+            let Some((name, value)) = line.split_once(":\t") else {
+                continue;
+            };
+            if matches!(name, "CapInh" | "CapPrm" | "CapEff" | "CapAmb")
+                && value.trim_start_matches('0').trim() != ""
+            {
+                held.push(format!("{} {line}", task.file_name().to_string_lossy()));
+            }
+        }
+    }
+    Ok(held)
+}
+
+/// A non-root sipnab installed the `--setup-caps` way opens its capture
+/// with `CAP_NET_RAW`, then gives up every capability in every thread: the
+/// parser of attacker bytes must not keep the right to open raw sockets.
+///
+/// The copy of the binary gets its file capabilities through `sudo setcap`;
+/// the run itself is this test's own unprivileged user. A run that could not
+/// open the loopback device never held the capability, and is a skip, not a
+/// pass.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_non_root_capture_gives_up_its_file_capabilities_in_every_thread() -> Result<(), TestError> {
+    if !not_root_or_skip() || !sudo_or_skip() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let exe = dir.path().join("sipnab");
+    std::fs::copy(env!("CARGO_BIN_EXE_sipnab"), &exe)?;
+    let setcap = root_run::sudo()?
+        .args(["setcap", "cap_net_raw,cap_net_admin+ep"])
+        .arg(&exe)
+        .output()?;
+    let granted = if setcap.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "setcap failed: {}",
+            String::from_utf8_lossy(&setcap.stderr).trim()
+        ))
+    };
+    if !test_prereq::present(
+        "setcap",
+        test_prereq::Need::Optional(
+            "granting file capabilities needs setcap(8) and a filesystem with extended attributes",
+        ),
+        granted,
+    ) {
+        return Ok(());
+    }
+
+    let log = dir.path().join("stderr.log");
+    let mut child = Command::new(&exe)
+        .args(["-N", "-d", "lo", "--duration", "30"])
+        .env("SIPNAB_LOG", "info")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(&log)?)
+        .spawn()?;
+    // Judged only once the capture thread reports the open device: before
+    // that the run still needs its capabilities, and before the exec the
+    // child is a copy of this test process, which holds none.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut opened = false;
+    let outcome = loop {
+        if let Some(status) = child.try_wait()? {
+            break Err(format!("{status}"));
+        }
+        opened = opened || std::fs::read_to_string(&log)?.contains("Capturing on 'lo'");
+        let held = if opened {
+            held_capabilities(child.id())?
+        } else {
+            Vec::new()
+        };
+        if opened && held.is_empty() {
+            break Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            break Err(format!(
+                "after 15 s (device open: {opened}), threads still hold capabilities:\n{}",
+                held.join("\n")
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    let stderr = std::fs::read_to_string(&log)?;
+    match outcome {
+        Ok(()) => Ok(()),
+        // The file capabilities did not take effect (a runner that set
+        // PR_SET_NO_NEW_PRIVS, a nosuid mount): the run never held them.
+        Err(_) if !opened && stderr.contains("CAP_NET_RAW") => {
+            let _ = test_prereq::present(
+                "file-capabilities",
+                test_prereq::Need::Optional(
+                    "the setcap'd copy could not open the loopback device, so it never held a capability to give up",
+                ),
+                Err(stderr),
+            );
+            Ok(())
+        }
+        Err(why) => Err(format!("the non-root capture run: {why}\n{stderr}").into()),
+    }
+}
+
 // ── Child roles ───────────────────────────────────────────────────────────
 
 /// Drop to `nobody` for real, then try every way back.

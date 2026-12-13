@@ -10,6 +10,15 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Security
+
+- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
+  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
+  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
+  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
+  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
+  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
+
 ### Changed
 
 - **`walkdir` moves to 3.1.0, its new major release.**

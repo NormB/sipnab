@@ -3026,7 +3026,10 @@ Run sipnab as a Model Context Protocol server so an AI agent can drive it.
   at `debug` level.
 - So after the recommended install (`--setup-caps`, then run without `sudo`),
   sipnab accepts `--user` and does nothing with it. An unprivileged process has
-  nothing to drop.
+  no user to drop.
+- It still gives up the capture capabilities. Each capture thread empties its
+  capability sets once its device is open, and the main thread empties its own
+  where a root run drops its user.
 
 The platforms also differ.
 
