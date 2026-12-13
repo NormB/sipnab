@@ -550,6 +550,7 @@ pages = [
   { path = "docs/vcon-server.md", menu = true },
   { path = "docs/vcon-sipnab.md", menu = true },
   { path = "docs/vcon-store.md", menu = true },
+  { path = "docs/vcon-server-store.md", menu = true },
   { path = "docs/tfps.md", menu = true },
   { path = "docs/tfps-sipnab.md", menu = true },
   { path = "docs/fail2ban.md", menu = true },
