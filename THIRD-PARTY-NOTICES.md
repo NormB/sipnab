@@ -217,7 +217,7 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | httpdate | 1.0.3 | MIT OR Apache-2.0 |
 | hybrid-array | 0.4.15 | MIT OR Apache-2.0 |
 | hyper | 1.13.1 | MIT |
-| hyper-util | 0.1.21 | MIT |
+| hyper-util | 0.1.22 | MIT |
 | iana-time-zone | 0.1.65 | MIT OR Apache-2.0 |
 | iana-time-zone-haiku | 0.1.2 | MIT OR Apache-2.0 |
 | ident_case | 1.0.1 | MIT/Apache-2.0 |
@@ -336,8 +336,8 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
 | ring | 0.17.14 | Apache-2.0 AND ISC |
-| rmcp | 3.12.1 | Apache-2.0 |
-| rmcp-macros | 3.12.1 | Apache-2.0 |
+| rmcp | 3.13.0 | Apache-2.0 |
+| rmcp-macros | 3.13.0 | Apache-2.0 |
 | rsa | 0.10.0 | MIT OR Apache-2.0 |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 |
 | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
