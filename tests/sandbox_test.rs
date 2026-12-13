@@ -608,7 +608,7 @@ fn seccomp_enforce_without_an_allowlist_refuses_to_capture() -> Result<(), TestE
 /// `--sandbox required` and `--seccomp enforce` run together: the path
 /// sandbox grants the allowlist the filter reads after it.
 ///
-/// Until 0.5.286 the ruleset installed first and left the list out, so the
+/// Through 0.5.287 the ruleset installed first and left the list out, so the
 /// filter's read came back `EACCES` and `enforce` refused every run that
 /// asked for both. The list here permits every system call number below 231
 /// and every higher one a run makes on x86_64 and aarch64, so the filter

@@ -21,7 +21,7 @@ On 2026-12-13, in an Ubuntu 24.04 virtual machine (aarch64, kernel
 `main` with the fixes, and the 0.5.286 image with `--sandbox required` and
 `--seccomp log` under Docker 29.1.3. The log lines on this page are from
 those runs. Not run: the filter inside the container, which needs a release
-newer than 0.5.286.
+newer than 0.5.287.
 
 ## Before you start
 
@@ -36,7 +36,7 @@ newer than 0.5.286.
   kernel checked for this page did not list it. Without it, `--sandbox
   best-effort` captures unconfined and says so, and `--sandbox required`
   refuses to start.
-- **For the filter, a release newer than 0.5.286.** 0.5.286 and earlier
+- **For the filter, a release newer than 0.5.287.** 0.5.287 and earlier
   refuse `--seccomp enforce` with every list, and refuse it beside
   `--sandbox`.
 - **Root on the capture machine**, to derive the allowlist.

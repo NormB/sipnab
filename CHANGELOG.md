@@ -17,20 +17,6 @@ entry that carries them.
   - Effect: What each control blocks, the log line of a denial, and how to turn them off.
   - Limit: Under the sandbox, `--export-vcon-dir`, `--evidence-out` and `--alert-exec` cannot reach their files; leave it off for those runs.
   - Docs: [Turn on the file sandbox and the system-call filter](docs/confine.md#turn-them-on-in-the-packaged-systemd-unit)
-- **A guide to storing sipnab's vCons in vcon-server.**
-  - Effect: The exact flags for vcon-server (vcon-server.com): `POST /vcons`, a bearer key file, `--vcon-forward-ca` and `--vcon-forward-content-type application/vcon`.
-  - Effect: `--vcon-fetch` with the same key reads a stored container back.
-  - Effect: A test runs these commands against a vcon-server binary named by `SIPNAB_VCON_SERVER`: `201`, byte-identical read-back, `409`, exit `3`.
-  - Limit: vcon-server replaces a stored vCon only with a `PUT` carrying `If-Match`; `--vcon-forward-replace-url` sends none, so a changed container stays in `failed`.
-  - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#send-them)
-
-### Changed
-
-- **`walkdir` moves to 3.1.0, its new major release.**
-  - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
-  - Effect: osv.dev lists no advisory against 3.1.0.
-- **Dependencies move to their latest compatible releases.**
-  - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
 
 ### Fixed
 
@@ -48,6 +34,34 @@ entry that carries them.
   - Was: The `--api` and `--metrics` shapes had no client, so a derived list lacked the calls that answer one; the first scrape killed the capture.
   - Effect: Those shapes poll their endpoint with `curl` while they run.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+
+## [0.5.287] - 2026-12-13
+
+### Added
+
+- **A guide to storing sipnab's vCons in vcon-server.**
+  - Effect: The exact flags for vcon-server (vcon-server.com): `POST /vcons`, a bearer key file, `--vcon-forward-ca` and `--vcon-forward-content-type application/vcon`.
+  - Effect: `--vcon-fetch` with the same key reads a stored container back.
+  - Effect: A test runs these commands against a vcon-server binary named by `SIPNAB_VCON_SERVER`: `201`, byte-identical read-back, `409`, exit `3`.
+  - Limit: vcon-server replaces a stored vCon only with a `PUT` carrying `If-Match`; `--vcon-forward-replace-url` sends none, so a changed container stays in `failed`.
+  - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#send-them)
+
+### Changed
+
+- **`walkdir` moves to 3.1.0, its new major release.**
+  - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
+  - Effect: osv.dev lists no advisory against 3.1.0.
+- **Dependencies move to their latest compatible releases.**
+  - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
+
+### Security
+
+- **HTTP MCP locks out an address that keeps sending bad bearer tokens.**
+  - Was: Nothing limited failed logins, so a client could guess a short static `--mcp-token` as fast as sipnab answered `401`.
+  - Effect: After 10 bad tokens from one address, its requests get `429` with `Retry-After` for 1 second, doubling per further bad token up to 5 minutes.
+  - Effect: Each lockout logs a warning. A good token clears the count; a tokenless request adds nothing. IPv6 counts per `/64`.
+  - Limit: Clients behind one NAT or reverse proxy share one count, so one of them guessing locks out the others.
+  - Docs: [Authentication](docs/auth.md#use-a-token)
 
 ## [0.5.286] - 2026-12-12
 
