@@ -10,14 +10,14 @@ entry that carries them.
 
 ## [Unreleased]
 
-### Security
+### Added
 
-- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
-  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
-  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
-  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
-  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
-  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
+- **A guide to storing sipnab's vCons in vcon-server.**
+  - Effect: The exact flags for vcon-server (vcon-server.com): `POST /vcons`, a bearer key file, `--vcon-forward-ca` and `--vcon-forward-content-type application/vcon`.
+  - Effect: `--vcon-fetch` with the same key reads a stored container back.
+  - Effect: A test runs these commands against a vcon-server binary named by `SIPNAB_VCON_SERVER`: `201`, byte-identical read-back, `409`, exit `3`.
+  - Limit: vcon-server replaces a stored vCon only with a `PUT` carrying `If-Match`; `--vcon-forward-replace-url` sends none, so a changed container stays in `failed`.
+  - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#send-them)
 
 ### Changed
 
@@ -26,6 +26,15 @@ entry that carries them.
   - Effect: osv.dev lists no advisory against 3.1.0.
 - **Dependencies move to their latest compatible releases.**
   - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
+
+### Security
+
+- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
+  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
+  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
+  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
+  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
+  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
 
 ## [0.5.286] - 2026-12-12
 

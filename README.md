@@ -537,7 +537,8 @@ These are step-by-step guides.
     do not carry.
   - [Use a vCon server](docs/vcon-server.md),
     [run sipnab beside it](docs/vcon-sipnab.md),
-    [send to vcon.store](docs/vcon-store.md)
+    [send to vcon.store](docs/vcon-store.md),
+    [store in vcon-server](docs/vcon-server-store.md)
 - **Attack blocking.** TFPS stops SIP scanners and fraud in the kernel with
   XDP. fail2ban bans them with an nftables rule.
   - [Use TFPS](docs/tfps.md) and [run sipnab beside it](docs/tfps-sipnab.md)
