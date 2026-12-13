@@ -34,6 +34,8 @@ mod test_prereq;
 #[path = "support/tls_pki.rs"]
 mod tls_pki;
 
+include!("support/child_lifetime.rs");
+
 type TestError = Box<dyn std::error::Error>;
 
 /// Names the vcon-server binary to test against.
@@ -124,6 +126,7 @@ impl Server {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
+            .tied_to_test()
             .spawn()?;
         // The server binds the port the kernel picks and logs it as
         // `serving listen=<addr>`; reading it back holds no port in between.
