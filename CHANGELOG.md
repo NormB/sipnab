@@ -10,6 +10,25 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--sandbox` and `--seccomp enforce` now run together.**
+  - Was: The path sandbox installed first and did not grant the allowlist file, so `enforce` could not read it and refused to start.
+  - Effect: The sandbox grants the file `SIPNAB_SECCOMP_ALLOWLIST` names, read-only.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **`--seccomp enforce` works on release binaries.**
+  - Was: Enforcement compared the binary's features with the built-in reference list's; no release build matched, so it refused every supplied list.
+  - Effect: It compares them with the `# sipnab-features:` line of the supplied list instead, and refuses a list without one.
+  - Effect: It still refuses a binary carrying a feature the list's line does not name.
+  - Do: Add that line to an existing list, or derive again with `SIPNAB_DERIVE_OUT=<file>`, which writes it.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **`derive-seccomp-allowlist.sh` exercises the servers it starts.**
+  - Was: The `--api` and `--metrics` shapes had no client, so a derived list lacked the calls that answer one; the first scrape killed the capture.
+  - Effect: Those shapes poll their endpoint with `curl` while they run.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+
+## [0.5.287] - 2026-12-13
+
 ### Added
 
 - **A guide to storing sipnab's vCons in vcon-server.**
@@ -27,22 +46,14 @@ entry that carries them.
 - **Dependencies move to their latest compatible releases.**
   - Effect: `rmcp` and `rmcp-macros` 3.13.0, and `hyper-util` 0.1.22.
 
-### Fixed
+### Security
 
-- **`--sandbox` and `--seccomp enforce` now run together.**
-  - Was: The path sandbox installed first and did not grant the allowlist file, so `enforce` could not read it and refused to start.
-  - Effect: The sandbox grants the file `SIPNAB_SECCOMP_ALLOWLIST` names, read-only.
-  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
-- **`--seccomp enforce` works on release binaries.**
-  - Was: Enforcement compared the binary's features with the built-in reference list's; no release build matched, so it refused every supplied list.
-  - Effect: It compares them with the `# sipnab-features:` line of the supplied list instead, and refuses a list without one.
-  - Effect: It still refuses a binary carrying a feature the list's line does not name.
-  - Do: Add that line to an existing list, or derive again with `SIPNAB_DERIVE_OUT=<file>`, which writes it.
-  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
-- **`derive-seccomp-allowlist.sh` exercises the servers it starts.**
-  - Was: The `--api` and `--metrics` shapes had no client, so a derived list lacked the calls that answer one; the first scrape killed the capture.
-  - Effect: Those shapes poll their endpoint with `curl` while they run.
-  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **HTTP MCP locks out an address that keeps sending bad bearer tokens.**
+  - Was: Nothing limited failed logins, so a client could guess a short static `--mcp-token` as fast as sipnab answered `401`.
+  - Effect: After 10 bad tokens from one address, its requests get `429` with `Retry-After` for 1 second, doubling per further bad token up to 5 minutes.
+  - Effect: Each lockout logs a warning. A good token clears the count; a tokenless request adds nothing. IPv6 counts per `/64`.
+  - Limit: Clients behind one NAT or reverse proxy share one count, so one of them guessing locks out the others.
+  - Docs: [Authentication](docs/auth.md#use-a-token)
 
 ## [0.5.286] - 2026-12-12
 

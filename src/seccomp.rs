@@ -539,7 +539,7 @@ pub fn recorded_features(text: &str) -> Option<&str> {
 /// with fewer features than the list makes no call the list lacks for that
 /// reason, so it may enforce.
 ///
-/// Until 0.5.286 the comparison was with the features of the reference list
+/// Through 0.5.287 the comparison was with the features of the reference list
 /// built into the binary ([`DERIVED_ALLOWLIST`]), not with the list being
 /// enforced. No release build carried those features, so `--seccomp enforce`
 /// refused on every shipped binary, whatever list it was given.
