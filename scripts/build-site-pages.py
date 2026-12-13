@@ -784,8 +784,8 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
     (
         "docs/vcon-server-store.md",
         "vcon-server-store.md",
-        "Store vCons in vcon-server",
-        "Store vCons in vcon-server",
+        "Store sipnab's vCons in vcon-server",
+        "Store sipnab's vCons in vcon-server",
         # A weight no other page uses: 97 was the next free one.
         97,
         "Forward sipnab's vCons to vcon-server (vcon-server.com) with "

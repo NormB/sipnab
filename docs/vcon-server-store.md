@@ -1,4 +1,4 @@
-# Store vCons in vcon-server
+# Store sipnab's vCons in vcon-server
 
 [vcon-server](https://vcon-server.com) stores
 [vCons](glossary.md#vcon), encrypted at rest, and serves them back over HTTPS.
@@ -39,7 +39,7 @@ sipnab wrote.
     --tenant "$TENANT" --scope write --scope read --label sipnab
   ```
 
-  `tenant create` prints the tenant's id; set `TENANT` to it before
+  `tenant create` prints the tenant's id. Set `TENANT` to it before
   `key create`. `key create` prints the key's id and
   its `token`, shown this once. The steps call the token `$VCON_KEY`. A key
   expires in 90 days unless `--expires-days` or `--no-expiry` says otherwise.
@@ -63,8 +63,8 @@ The log lines and answers quoted below are that run's.
 [`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
 runs the same commands against a vcon-server release binary that
 `SIPNAB_VCON_SERVER` names: delivery with `201`, the read-back byte for byte,
-the `409` and the `401`. CI has no vcon-server, so that test runs where the
-variable is set.
+the `409` and the `401`. CI has no vcon-server, so that test runs only where
+you set the variable.
 
 ## Put the key in a file
 
@@ -84,7 +84,7 @@ printf 'Authorization: Bearer %s\n' "$VCON_KEY" > vcon-server.auth
 
 ## Send them
 
-`STORE` below is the server's address; set it to yours.
+`STORE` below is the server's address. Set it to yours.
 
 ```sh
 # Run all of these, in order.
@@ -117,7 +117,7 @@ INFO sipnab::app::vcon_forward: delivered test-call-1_192.0.2.1-d3da5f38d2fde06a
 ```
 
 vcon-server answers `201` for a uuid it did not hold, and `200` for the same
-container sent again; both count as delivered. With `--vcon-forward-once`,
+container sent again. Both count as delivered. With `--vcon-forward-once`,
 the exit status is:
 
 - `0` when the store accepted every container, or there was none;
@@ -195,7 +195,7 @@ docker run -d --name sipnab-forward --restart unless-stopped \
 - `--network host` lets `localhost` reach a vcon-server that publishes `8443`
   on the host's loopback.
 
-[Run sipnab as a service](run-as-a-service.md) covers a systemd unit; the
+[Run sipnab as a service](run-as-a-service.md) covers a systemd unit. The
 forwarder's flags are the same there.
 
 ## When something does not work
@@ -208,7 +208,7 @@ forwarder's flags are the same there.
     WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json
     ```
 
-  - sipnab rewrites a container when a call changes after it was written.
+  - sipnab rewrites a container when a call changes after sipnab wrote it.
     vcon-server replaces a stored vCon only with a `PUT` that carries
     `If-Match` with the stored version. The forwarder's
     `--vcon-forward-replace-url` sends no `If-Match`, so vcon-server answers
@@ -221,7 +221,8 @@ forwarder's flags are the same there.
     ERROR sipnab::app::vcon_forward: vCon forwarder stopped: POST https://localhost:8443/vcons answered 401 for b.vcon.json: "{"status":401,"title":"A valid bearer key is needed","type":"https://vcon-server.com/problems/unauthorized"}". A 401 refuses the credentials or the client for every container alike, so nothing more is sent and every container stays in the spool. Check the credential, and that nothing replaces the User-Agent: a Cloudflare front refuses some clients with a 403 whose body names error code 1010
     ```
 
-  - A key without the `write` scope is refused with `403`, the same way.
+  - vcon-server answers `403` to a key without the `write` scope, and the
+    forwarder stops the same way.
 - **The log says `invalid peer certificate: UnknownIssuer; will retry`.**
   - The forwarder does not trust the server's certificate: `--vcon-forward-ca`
     is missing or names another CA. The container waits in `spool`.

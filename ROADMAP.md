@@ -57,7 +57,7 @@ resulting captures and expected results as tests:
   - Proven for vcon-server (vcon-server.com) 0.4.24: a test forwards a vCon
     sipnab exported from a capture to a vcon-server release binary over HTTPS
     with a private CA, sees `201`, and reads the same bytes back
-    ([Store vCons in vcon-server](docs/vcon-server-store.md)).
+    ([Store sipnab's vCons in vcon-server](docs/vcon-server-store.md)).
   - That test runs only where `SIPNAB_VCON_SERVER` names the binary; CI has
     none. The conserver and vcon.store kinds are still checked against
     stand-ins only.

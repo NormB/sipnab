@@ -7,7 +7,7 @@
 //! `vcon_forward_test` holds the forwarder's contract against a fake store
 //! this crate writes. A fake agrees only with what its author believed the
 //! store does, so this file runs the commands of
-//! [Store vCons in vcon-server](../docs/vcon-server-store.md) against the
+//! [Store sipnab's vCons in vcon-server](../docs/vcon-server-store.md) against the
 //! store itself: a vcon-server release binary (<https://vcon-server.com>),
 //! started here on loopback with a private CA, a tenant and a write key of
 //! its own. Set `SIPNAB_VCON_SERVER` to that binary to run it:
