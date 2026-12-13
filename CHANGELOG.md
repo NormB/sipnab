@@ -10,6 +10,15 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **A guide to storing sipnab's vCons in vcon-server.**
+  - Effect: The exact flags for vcon-server (vcon-server.com): `POST /vcons`, a bearer key file, `--vcon-forward-ca` and `--vcon-forward-content-type application/vcon`.
+  - Effect: `--vcon-fetch` with the same key reads a stored container back.
+  - Effect: A test runs these commands against a vcon-server binary named by `SIPNAB_VCON_SERVER`: `201`, byte-identical read-back, `409`, exit `3`.
+  - Limit: vcon-server replaces a stored vCon only with a `PUT` carrying `If-Match`; `--vcon-forward-replace-url` sends none, so a changed container stays in `failed`.
+  - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#send-them)
+
 ### Changed
 
 - **Exec hooks no longer inherit sipnab's environment.**

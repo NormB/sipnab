@@ -170,6 +170,9 @@ Each answers one "how do I" question and assumes you already know what you want.
 - **[Send sipnab's vCons to vcon.store](vcon-store.md)**: the hosted store,
   through `sipnab --vcon-forward`, with what the store's signature and consent
   fields do and do not mean.
+- **[Store sipnab's vCons in vcon-server](vcon-server-store.md)**: forward sipnab's
+  vCons to a vcon-server over HTTPS with a private CA and a bearer write key,
+  and read each one back.
 - **[Add TFPS to your voice stack](tfps.md)**: block attacking SIP
   sources in the kernel before they reach your SIP server. No sipnab involved.
 - **[Let sipnab see and control TFPS](tfps-sipnab.md)**: what TFPS blocks and
