@@ -604,3 +604,51 @@ fn seccomp_enforce_without_an_allowlist_refuses_to_capture() -> Result<(), TestE
     assert!(ok, "--seccomp off must still capture:\n{log}");
     Ok(())
 }
+
+/// `--sandbox required` and `--seccomp enforce` run together: the path
+/// sandbox grants the allowlist the filter reads after it.
+///
+/// Until 0.5.286 the ruleset installed first and left the list out, so the
+/// filter's read came back `EACCES` and `enforce` refused every run that
+/// asked for both. The list here permits every system call number below 512,
+/// so the filter installs and kills nothing on any host.
+#[test]
+fn the_path_sandbox_and_an_enforcing_filter_run_together() -> Result<(), TestError> {
+    if !landlock_or_skip() {
+        return Ok(());
+    }
+    if !test_prereq::present(
+        "seccomp",
+        test_prereq::Need::Optional("seccomp exists on Linux only; CI's Linux runners have it."),
+        sipnab::seccomp::audit_arch()
+            .map(|_| ())
+            .ok_or_else(|| "this build knows no AUDIT_ARCH token".to_owned()),
+    ) {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let list = dir.path().join("seccomp.allow");
+    let numbers: Vec<String> = (0..512).map(|n| n.to_string()).collect();
+    let header = format!(
+        "{} {}\n",
+        sipnab::seccomp::FEATURES_HEADER,
+        sipnab::cli::compiled_features().join(",")
+    );
+    std::fs::write(&list, header + &numbers.join("\n"))?;
+    let out = Command::new(sipnab_bin())
+        .args(["-N", "-I"])
+        .arg(fixture_capture())
+        .args(["--sandbox", "required", "--seccomp", "enforce"])
+        .env("SIPNAB_SECCOMP_ALLOWLIST", &list)
+        .output()?;
+    let mut log = String::from_utf8_lossy(&out.stdout).into_owned();
+    log.push_str(&String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "both controls together must capture:\n{log}"
+    );
+    assert!(log.contains("path sandbox ENFORCED"), "{log}");
+    assert!(log.contains("Syscall filter ENFORCING"), "{log}");
+    assert!(log.contains("packets captured"), "{log}");
+    Ok(())
+}

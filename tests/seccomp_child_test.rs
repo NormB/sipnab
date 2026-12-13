@@ -790,9 +790,8 @@ fn child_enforcing_filter_does_not_kill_the_work_it_was_derived_for() -> Result<
                 "the filter reports a different size than the list it was given"
             );
         }
-        // On an architecture or a feature set the list was never derived for,
-        // refusing IS the correct behavior and the parent checks that
-        // separately. Say so and stop rather than asserting a kill that would
+        // With no list supplied for this host, refusing IS the correct
+        // behavior and the parent checks that separately. Say so and stop rather than asserting a kill that would
         // only prove the refusal worked.
         other => {
             println!("{CHILD_COMPLETE}");
@@ -968,13 +967,13 @@ fn something_that_runs_actually_enforces_a_supplied_list() -> Result<(), TestErr
     Ok(())
 }
 
-/// Enforcement refuses where no list was derived, rather than guessing.
+/// Enforcement refuses where no list was derived on this host, rather than
+/// guessing.
 ///
-/// Two refusals, and both are hard. An allowlist is per-ABI, so a list from
-/// another architecture names a different set of calls entirely. It is also
-/// per-build, because a binary with more features makes more calls. Enforcing
-/// either would be enforcing a list about a different program, and the cost of
-/// being wrong is a dead capture.
+/// The child runs with no `SIPNAB_SECCOMP_ALLOWLIST`: the list that ships in
+/// the binary settled on one machine and killed the process on another, so
+/// with nothing supplied `install` refuses, names the script that derives a
+/// list, and installs no filter. The cost of guessing is a dead capture.
 ///
 /// **In a child, and that is not caution for its own sake.** The first version
 /// ran in the test runner. `install` was building a LOGGING filter and
@@ -985,53 +984,57 @@ fn something_that_runs_actually_enforces_a_supplied_list() -> Result<(), TestErr
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "child role: installs a seccomp filter that cannot be removed"]
-fn child_enforcement_refuses_a_list_not_derived_for_this_binary() -> Result<(), TestError> {
+fn child_enforcement_refuses_without_a_list_derived_on_this_host() -> Result<(), TestError> {
     if !in_child_role() {
         return Ok(());
     }
-    let derived_here = cfg!(target_arch = "x86_64")
-        && sipnab::cli::compiled_features().join(",") == seccomp::DERIVED_FEATURES;
-    let status = seccomp::install(SeccompMode::Enforce);
-    if derived_here {
-        assert!(
-            matches!(status, SeccompStatus::Enforcing { .. }),
-            "a build the list WAS derived for refused to enforce: {status:?}"
-        );
-    } else {
-        match &status {
-            SeccompStatus::Unsupported(why) => {
-                assert!(
-                    why.contains("derive-seccomp-allowlist.sh") || why.contains("features"),
-                    "the refusal does not say how to get a list that would work: {why}"
-                );
-                assert!(
-                    !seccomp::in_filter_mode(),
-                    "enforcement refused and installed a filter anyway, which is the \
-                     status lying about what it did"
-                );
-            }
-            other => {
-                return Err(format!(
-                    "a build the list was NOT derived for did not refuse: {other:?}. \
-                 Enforcing a borrowed list is how a capture dies"
-                )
-                .into());
-            }
+    if std::env::var_os(seccomp::ALLOWLIST_ENV).is_some() {
+        return Err("the parent must start this role without an allowlist".into());
+    }
+    match seccomp::install(SeccompMode::Enforce) {
+        SeccompStatus::Unsupported(why) => {
+            assert!(
+                why.contains("derive-seccomp-allowlist.sh"),
+                "the refusal does not say how to get a list that would work: {why}"
+            );
+            assert!(
+                !seccomp::in_filter_mode(),
+                "enforcement refused and installed a filter anyway, which is the \
+                 status lying about what it did"
+            );
+        }
+        other => {
+            return Err(format!(
+                "enforcement with no list did not refuse: {other:?}. Enforcing a \
+                 borrowed list is how a capture dies"
+            )
+            .into());
         }
     }
     println!("{CHILD_COMPLETE}");
     Ok(())
 }
 
-/// The refusals hold, checked from a process this file may filter.
+/// The refusal holds, checked from a process this file may filter.
 #[cfg(target_os = "linux")]
 #[test]
-fn enforcement_refuses_a_list_that_was_not_derived_for_this_binary() -> Result<(), TestError> {
+fn enforcement_refuses_without_a_list_derived_on_this_host() -> Result<(), TestError> {
     if !seccomp_possible() {
         return Ok(());
     }
-    let (ok, out) = run_child("child_enforcement_refuses_a_list_not_derived_for_this_binary")?;
-    assert!(ok, "the enforcement-refusal child did not complete:\n{out}");
+    let exe = std::env::current_exe()?;
+    let role = "child_enforcement_refuses_without_a_list_derived_on_this_host";
+    let out = Command::new(exe)
+        .args(["--exact", role, "--ignored", "--nocapture"])
+        .env(CHILD_ENV, role)
+        .env_remove(seccomp::ALLOWLIST_ENV)
+        .output()?;
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success() && text.contains(CHILD_COMPLETE),
+        "the enforcement-refusal child did not complete:\n{text}"
+    );
     Ok(())
 }
 

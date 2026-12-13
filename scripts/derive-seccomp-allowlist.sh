@@ -324,6 +324,23 @@ shape() {
 	printf '%s\n' "$name" >> "$WORK/order"
 }
 
+# Run "$@" while a client polls URL once a second. A server shape with no
+# client records only the calls that bind and wait: answering a request
+# (`sendto` among them) never happens, and a list derived that way kills the
+# process on its first scrape -- measured 2026-12-13, `--metrics` under such a
+# list died with status=31/SYS on the first `curl` of /metrics.
+with_client() {
+	url=$1
+	shift
+	(sleep 3; while :; do curl -s -m 1 -o /dev/null "$url" || true; sleep 1; done) &
+	client=$!
+	"$@"
+	rc=$?
+	kill "$client" 2>/dev/null || true
+	wait "$client" 2>/dev/null || true
+	return $rc
+}
+
 # The shapes. Every surface that opens a file, a socket or a device belongs
 # here, because an unexercised surface is a kill waiting for the operator who
 # turns it on: `live-count` added six syscalls that three offline shapes never
@@ -345,11 +362,11 @@ if [ -n "$IFACE" ]; then
 	# added eighteen syscalls that eleven earlier shapes never made — socket,
 	# bind, listen, accept and the runtime they pull in. A list derived
 	# without them kills every run that turns a server on.
-	shape live-api timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29061 --seccomp log
-	shape live-metrics timeout 20 "$BIN" -N -d "$IFACE" --count 50 --metrics 127.0.0.1:29062 --seccomp log
+	shape live-api with_client http://127.0.0.1:29061/health timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29061 --seccomp log
+	shape live-metrics with_client http://127.0.0.1:29062/metrics timeout 20 "$BIN" -N -d "$IFACE" --count 50 --metrics 127.0.0.1:29062 --seccomp log
 	shape live-hep timeout 20 "$BIN" -N -L 127.0.0.1:29060 --count 50 --seccomp log
 	shape live-mcp timeout 20 "$BIN" -N -d "$IFACE" --count 50 --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --seccomp log
-	shape live-all timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
+	shape live-all with_client http://127.0.0.1:29065/metrics timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
 	shape live-repeat timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29066 --seccomp log
 fi
 
@@ -360,5 +377,25 @@ while IFS= read -r name; do
 	cat "$WORK/$name.log" >> "$COMBINED"
 done < "$WORK/order"
 
-classify < "$COMBINED"
-exit $?
+classify < "$COMBINED" > "$WORK/verdict"
+status=$?
+cat "$WORK/verdict"
+# With SIPNAB_DERIVE_OUT set and the set SETTLED, write the list
+# `--seccomp enforce` reads: the union, one number per line, under a
+# `# sipnab-features:` line naming the features of the binary it came from.
+# Enforcement refuses a list without that line, and a binary carrying a
+# feature the line does not name.
+if [ -n "${SIPNAB_DERIVE_OUT:-}" ]; then
+	if [ "$status" -ne 0 ] || ! grep -q '^SETTLED' "$WORK/verdict"; then
+		printf 'Not writing %s: the set did not settle.\n' "$SIPNAB_DERIVE_OUT" >&2
+		exit 1
+	fi
+	features=$("$BIN" --version | sed -n 's/.*features: //p' | head -n 1)
+	{
+		printf '# derived %s by derive-seccomp-allowlist.sh against %s\n' "$(date -u +%Y-%m-%d)" "$BIN"
+		printf '# sipnab-features: %s\n' "$features"
+		awk '/union is/ {getline; print; exit}' "$WORK/verdict" | tr ' ' '\n' | grep -v '^$'
+	} > "$SIPNAB_DERIVE_OUT"
+	printf 'Wrote %s.\n' "$SIPNAB_DERIVE_OUT" >&2
+fi
+exit $status

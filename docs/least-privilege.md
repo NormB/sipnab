@@ -402,7 +402,11 @@ force.
 2. **`--seccomp enforce`** kills the process on a call outside an allowlist,
    which you derive on the host that runs the capture and name with
    `SIPNAB_SECCOMP_ALLOWLIST`: a file of syscall numbers, one per line, `#`
-   comments allowed.
+   comments allowed, with a `# sipnab-features: <features>` line naming the
+   features of the binary the list was derived against. `enforce` refuses a
+   list without that line, and a binary carrying a feature the line does not
+   name. With `SIPNAB_DERIVE_OUT=<file>`, the script below writes the file in
+   that form once the set settles.
 
 Without a list, `enforce` refuses to start, with exit `1`:
 

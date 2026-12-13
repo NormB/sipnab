@@ -10,6 +10,23 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--sandbox` and `--seccomp enforce` now run together.**
+  - Was: The path sandbox installed first and did not grant the allowlist file, so `enforce` could not read it and refused to start.
+  - Effect: The sandbox grants the file `SIPNAB_SECCOMP_ALLOWLIST` names, read-only.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **`--seccomp enforce` works on release binaries.**
+  - Was: Enforcement compared the binary's features with the built-in reference list's; no release build matched, so it refused every supplied list.
+  - Effect: It compares them with the `# sipnab-features:` line of the supplied list instead, and refuses a list without one.
+  - Effect: It still refuses a binary carrying a feature the list's line does not name.
+  - Do: Add that line to an existing list, or derive again with `SIPNAB_DERIVE_OUT=<file>`, which writes it.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **`derive-seccomp-allowlist.sh` exercises the servers it starts.**
+  - Was: The `--api` and `--metrics` shapes had no client, so a derived list lacked the calls that answer one; the first scrape killed the capture.
+  - Effect: Those shapes poll their endpoint with `curl` while they run.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+
 ### Changed
 
 - **`walkdir` moves to 3.1.0, its new major release.**

@@ -360,15 +360,6 @@ pub fn audit_arch() -> Option<u32> {
 
 // ── The derived allowlist ───────────────────────────────────────────────────
 
-/// The feature set the allowlists below were derived against.
-///
-/// A build with more features makes more syscalls, and an allowlist is only
-/// true for the build it was derived from. `--seccomp enforce` refuses on a
-/// binary whose features differ rather than enforcing a list that was never
-/// about it, because the failure mode of guessing here is a dead capture.
-pub const DERIVED_FEATURES: &str =
-    "native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon";
-
 /// The environment variable naming a locally derived allowlist.
 ///
 /// Enforcement reads its list from here and from nowhere else, because a list
@@ -381,7 +372,8 @@ pub const ALLOWLIST_ENV: &str = "SIPNAB_SECCOMP_ALLOWLIST";
 /// # Provenance, because a list with none is a guess
 ///
 /// Derived 2026-09-11 by `scripts/derive-seccomp-allowlist.sh` against the
-/// published 0.5.165 `x86_64-unknown-linux-gnu` artifact, on Debian 13 (kernel
+/// published 0.5.165 `x86_64-unknown-linux-gnu` artifact (features
+/// `native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon`), on Debian 13 (kernel
 /// 6.12, no `auditd`, `printk_ratelimit=0`). Sixteen shapes, 29,048 records,
 /// nothing suppressed, verdict `SETTLED` with three shapes in a row adding
 /// nothing.
@@ -516,39 +508,77 @@ pub fn parse_allowlist(text: &str) -> Result<Vec<i64>, String> {
     Ok(out)
 }
 
+/// The comment line a derived allowlist records the deriving binary's
+/// features on: `# sipnab-features: native,tui,...`.
+/// `scripts/derive-seccomp-allowlist.sh` writes it.
+pub const FEATURES_HEADER: &str = "# sipnab-features:";
+
+/// The feature set a list records with [`FEATURES_HEADER`], or `None` when
+/// it records none.
+#[must_use]
+pub fn recorded_features(text: &str) -> Option<&str> {
+    text.lines()
+        .find_map(|l| l.trim().strip_prefix(FEATURES_HEADER))
+        .map(str::trim)
+}
+
 /// Why enforcement must not install here, or `None` when it may.
 ///
-/// Pure, and taking every input as an argument, for a reason a mutation
-/// taught. Both refusals lived inline inside `install`; deleting the
-/// architecture check SURVIVED, because on a host where the features also
-/// differ the second refusal fired and the test could not tell which one had.
-/// A predicate that can only be driven in one state is a predicate that is
-/// mostly untested.
+/// Pure, and taking every input as an argument, so each branch can be driven
+/// on any host.
 ///
-/// `derived` is how many syscalls this build carries a list for — zero means
-/// none was derived for this architecture, and the numbers are per-ABI, so a
-/// list from elsewhere names different calls. `features` is what this binary
-/// actually carries, which has to equal what the list was derived against: a
-/// build with more features makes more calls, and enforcing a list about
-/// another program ends a capture.
+/// `supplied` is how many syscalls the list named by [`ALLOWLIST_ENV`]
+/// carries: an empty list builds a filter that kills the next call, so it is
+/// refused.
+///
+/// `recorded` is the feature set the list was derived against, as its
+/// [`FEATURES_HEADER`] line says, and `features` is this binary's. A binary
+/// with a feature the deriving binary lacked makes calls the list never saw,
+/// and the first of them ends the process, so such a list is refused, and so
+/// is a list that records no feature set, which cannot be checked. A binary
+/// with fewer features than the list makes no call the list lacks for that
+/// reason, so it may enforce.
+///
+/// Until 0.5.286 the comparison was with the features of the reference list
+/// built into the binary ([`DERIVED_ALLOWLIST`]), not with the list being
+/// enforced. No release build carried those features, so `--seccomp enforce`
+/// refused on every shipped binary, whatever list it was given.
 #[must_use]
-pub fn enforcement_refusal(derived: usize, arch: &str, features: &str) -> Option<String> {
-    if derived == 0 {
+pub fn enforcement_refusal(
+    supplied: usize,
+    path: &str,
+    recorded: Option<&str>,
+    features: &str,
+) -> Option<String> {
+    const DERIVE: &str = "Derive a list with scripts/derive-seccomp-allowlist.sh on this \
+                          host, against this binary";
+    if supplied == 0 {
         return Some(format!(
-            "no syscall allowlist has been derived for {arch}. Derive one with \
-             scripts/derive-seccomp-allowlist.sh and land it before enforcing; a list \
-             borrowed from another architecture names different calls"
+            "{ALLOWLIST_ENV} names {path}, which lists no system call, and a filter that \
+             allows none ends the process on its next call. {DERIVE}"
         ));
     }
-    if features != DERIVED_FEATURES {
+    let Some(recorded) = recorded else {
         return Some(format!(
-            "the allowlist was derived against a build with features \
-             {DERIVED_FEATURES}, and this binary carries {features}. A build with \
-             different features makes different calls, so enforcing this list would be \
-             enforcing a list about another program"
+            "{path} does not record the features of the binary it was derived against \
+             (a `{FEATURES_HEADER}` line), so nothing shows it covers this binary, which \
+             carries {features}. {DERIVE}"
         ));
-    }
-    None
+    };
+    let have: Vec<&str> = recorded.split(',').map(str::trim).collect();
+    let missing: Vec<&str> = features
+        .split(',')
+        .map(str::trim)
+        .filter(|f| !f.is_empty() && !have.contains(f))
+        .collect();
+    (!missing.is_empty()).then(|| {
+        format!(
+            "{path} was derived against a binary with features {recorded}; this binary \
+             also carries {}, whose system calls the list never saw, and the first of \
+             them would end the process. {DERIVE}",
+            missing.join(",")
+        )
+    })
 }
 
 // ── What a run asked for, and what it got ───────────────────────────────────
@@ -731,7 +761,8 @@ pub fn install(mode: SeccompMode) -> SeccompStatus {
         };
         if let Some(why) = enforcement_refusal(
             supplied.len(),
-            std::env::consts::ARCH,
+            &path.to_string_lossy(),
+            recorded_features(&text),
             &crate::cli::compiled_features().join(","),
         ) {
             return SeccompStatus::Unsupported(why);
@@ -1770,75 +1801,68 @@ mod tests {
         Ok(())
     }
 
-    /// An architecture with no derived list is refused, and says which.
-    ///
-    /// Drivable on any host because the predicate takes its inputs. Inline,
-    /// this branch could not be reached on a machine whose features also
-    /// differ — and deleting it survived a mutation for exactly that reason.
+    /// An empty supplied list is refused, naming the file and the script.
     #[test]
-    fn enforcement_refuses_an_architecture_with_no_derived_list() -> Result<(), TestError> {
-        let why = enforcement_refusal(0, "riscv64", DERIVED_FEATURES)
+    fn enforcement_refuses_an_empty_list_by_name() -> Result<(), TestError> {
+        let why = enforcement_refusal(0, "/etc/s.allow", Some("native"), "native")
             .ok_or("an empty list must be refused")?;
-        assert!(
-            why.contains("riscv64"),
-            "the refusal does not name the architecture it is about: {why}"
-        );
-        assert!(
-            why.contains("derive-seccomp-allowlist.sh"),
-            "the refusal names no way to obtain a list that would work: {why}"
-        );
+        assert!(why.contains("/etc/s.allow"), "{why}");
+        assert!(why.contains("derive-seccomp-allowlist.sh"), "{why}");
         Ok(())
     }
 
-    /// A build whose features differ is refused, and says which differ.
-    ///
-    /// The second branch, driven independently of the first. A list is only
-    /// true for the build it came from: more features, more calls, and a call
-    /// the list does not carry ends the process.
+    /// A list that records no feature set cannot be checked, so it is refused.
     #[test]
-    fn enforcement_refuses_a_build_the_list_was_not_derived_against() -> Result<(), TestError> {
-        let why = enforcement_refusal(42, "x86_64", "native,tui")
-            .ok_or("a different feature set must be refused")?;
-        assert!(
-            why.contains("native,tui"),
-            "the refusal does not say what this binary carries: {why}"
-        );
-        assert!(
-            why.contains(DERIVED_FEATURES),
-            "the refusal does not say what the list was derived against: {why}"
-        );
+    fn enforcement_refuses_a_list_that_records_no_features() -> Result<(), TestError> {
+        let why = enforcement_refusal(43, "/etc/s.allow", None, "native,tui")
+            .ok_or("an unrecorded list must be refused")?;
+        assert!(why.contains(FEATURES_HEADER), "{why}");
         Ok(())
     }
 
-    /// The matching case is permitted, so the refusals are not blanket.
-    ///
-    /// The positive control. Without it both gates above would pass on a
-    /// predicate that refuses everything, which would make `--seccomp enforce`
-    /// a flag that never works and nobody would notice for months.
+    /// A binary with a feature the deriving binary lacked is refused, and the
+    /// refusal names that feature: its calls are not in the list.
     #[test]
-    fn enforcement_is_permitted_where_the_list_was_derived() -> Result<(), TestError> {
+    fn enforcement_refuses_a_binary_with_a_feature_the_list_lacks() -> Result<(), TestError> {
+        let why = enforcement_refusal(43, "/etc/s.allow", Some("native,tui"), "native,tui,api")
+            .ok_or("a missing feature must be refused")?;
+        assert!(why.contains("also carries api"), "{why}");
+        Ok(())
+    }
+
+    /// The positive controls: the same features, and fewer, may enforce. A
+    /// release binary with a list derived against itself is the first case.
+    #[test]
+    fn enforcement_is_permitted_when_the_list_covers_every_feature() -> Result<(), TestError> {
+        let release = "native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store";
         assert_eq!(
-            enforcement_refusal(42, "x86_64", DERIVED_FEATURES),
+            enforcement_refusal(43, "/l", Some(release), release),
             None,
-            "a build the list WAS derived for was refused"
+            "a list derived against this very feature set was refused"
+        );
+        assert_eq!(
+            enforcement_refusal(43, "/l", Some(release), "native,tui"),
+            None,
+            "a binary with fewer features than the list was refused"
         );
         Ok(())
     }
 
-    /// The refusals are ordered so the more fundamental one answers first.
-    ///
-    /// With no list at all, the features are beside the point: there is nothing
-    /// to enforce whatever they are. Reporting the feature mismatch there would
-    /// send someone to rebuild with different features when what they need is a
-    /// derivation.
+    /// The header is read from a comment line, which the parser skips.
     #[test]
-    fn the_architecture_refusal_answers_before_the_feature_one() -> Result<(), TestError> {
-        let why = enforcement_refusal(0, "aarch64", "native,tui")
-            .ok_or("both conditions hold, so it must refuse")?;
-        assert!(
-            why.contains("aarch64") && !why.contains("native,tui"),
-            "with no derived list at all, the refusal talks about features: {why}"
+    fn the_recorded_features_are_read_from_their_comment_line() -> Result<(), TestError> {
+        let text = "# derived 2026-12-13\n# sipnab-features: native,tui\n1\n2\n";
+        assert_eq!(
+            recorded_features(text),
+            Some("native,tui"),
+            "the header line"
         );
+        assert_eq!(
+            parse_allowlist(text)?,
+            vec![1, 2],
+            "the header is a comment"
+        );
+        assert_eq!(recorded_features("1\n2\n"), None, "no header, no features");
         Ok(())
     }
 
