@@ -681,7 +681,7 @@ Two pieces of that harness carry over unchanged and must not be reimplemented:
   proving nothing."*
 
 The existing chroot child role
-([`:920-957`](https://github.com/NormB/sipnab/blob/main/tests/privilege_drop_test.rs#L920-L957)<!-- "/// Chroot into a parent-prepared directory and check the old root is gone." -->) is the closest model: it
+([`:937-974`](https://github.com/NormB/sipnab/blob/main/tests/privilege_drop_test.rs#L937-L974)<!-- "/// Chroot into a parent-prepared directory and check the old root is gone." -->) is the closest model: it
 proves confinement by checking a marker file's visibility rather than by trusting
 a return value.
 

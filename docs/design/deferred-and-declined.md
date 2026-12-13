@@ -563,8 +563,8 @@ what made the hole invisible to the filters that were supposed to catch it.
 has a per-peer cap checked ahead of the global one
 ([`hep.rs:1206-1208`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/capture/hep.rs#L1206-L1208)) that fails closed when its
 tracking table fills; the kill worker has a global limiter (10/s,
-[`process_isolation.rs:1493`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1493)<!-- "const DEFAULT_RATE_LIMIT:" -->) and a
-per-destination one (3/min, [`process_isolation.rs:1156`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1156)<!-- "const MAX_PER_DST_PER_MINUTE:" -->)
+[`process_isolation.rs:1504`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1504)<!-- "const DEFAULT_RATE_LIMIT:" -->) and a
+per-destination one (3/min, [`process_isolation.rs:1167`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1167)<!-- "const MAX_PER_DST_PER_MINUTE:" -->)
 both applied *before* any send ([`:559`, `:565`](../../src/process_isolation.rs)).
 
 Every arming flag is off by default — `--kill-scanner`, `-K`, `--hep-allow-kill`,
@@ -583,11 +583,11 @@ verified:
 **Outcomes are computed and thrown away.** The kill worker produces a
 `KillResponse` for every request — `Sent`, `RateLimited`, `Rejected { reason }`,
 `Error { message }` ([`process_isolation.rs:433-448`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L433-L448)<!-- "pub enum KillResponse" -->)
-— and sends it on `resp_tx` ([`:1309`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1309)<!-- "if self.resp_tx.send(response).is_err() {" -->). Nothing
+— and sends it on `resp_tx` ([`:1320`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1320)<!-- "if self.resp_tx.send(response).is_err() {" -->). Nothing
 in production reads it. `try_recv_response`
-([`:908`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L908)<!-- "pub fn try_recv_response(&self)" -->) has exactly three call sites: two in
+([`:919`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L919)<!-- "pub fn try_recv_response(&self)" -->) has exactly three call sites: two in
 `process_isolation.rs` itself, both below the `#[cfg(test)] mod tests` boundary
-at [`:2163`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L2163)<!-- "#[cfg(test)] mod tests" -->, and one in
+at [`:2174`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L2174)<!-- "#[cfg(test)] mod tests" -->, and one in
 [`tests/security_test.rs:1740`](https://github.com/NormB/sipnab/blob/main/tests/security_test.rs#L1740)<!-- "while let Some(resp)" -->. Both dispatch
 sites discard the send result too — [`batch.rs:1772`, `:1813`](../../src/app/batch.rs)
 are `let _ = handle.send_kill(...)`.

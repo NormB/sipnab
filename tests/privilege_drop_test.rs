@@ -685,12 +685,29 @@ fn a_non_root_capture_gives_up_its_file_capabilities_in_every_thread() -> Result
         return Ok(());
     }
 
-    let log = dir.path().join("stderr.log");
-    let mut child = Command::new(&exe)
+    // `--kill-scanner` starts its forwarding threads before the main thread
+    // sheds its sets, so they must shed their own.
+    for extra in [&[][..], &["--kill-scanner"][..]] {
+        held_after_open(&exe, &dir.path().join("stderr.log"), extra)?;
+    }
+    Ok(())
+}
+
+/// Run `exe -N -d lo` plus `extra` as this test's user and require every
+/// thread to hold no capability once the device is open.
+#[cfg(target_os = "linux")]
+fn held_after_open(
+    exe: &std::path::Path,
+    log: &std::path::Path,
+    extra: &[&str],
+) -> Result<(), TestError> {
+    let mut child = Command::new(exe)
         .args(["-N", "-d", "lo", "--duration", "30"])
+        .args(extra)
         .env("SIPNAB_LOG", "info")
         .stdout(std::process::Stdio::null())
-        .stderr(std::fs::File::create(&log)?)
+        .stderr(std::fs::File::create(log)?)
+        .tied_to_test()
         .spawn()?;
     // Judged only once the capture thread reports the open device: before
     // that the run still needs its capabilities, and before the exec the
@@ -701,7 +718,7 @@ fn a_non_root_capture_gives_up_its_file_capabilities_in_every_thread() -> Result
         if let Some(status) = child.try_wait()? {
             break Err(format!("{status}"));
         }
-        opened = opened || std::fs::read_to_string(&log)?.contains("Capturing on 'lo'");
+        opened = opened || std::fs::read_to_string(log)?.contains("Capturing on 'lo'");
         let held = if opened {
             held_capabilities(child.id())?
         } else {
@@ -720,8 +737,8 @@ fn a_non_root_capture_gives_up_its_file_capabilities_in_every_thread() -> Result
     };
     let _ = child.kill();
     let _ = child.wait();
-    let stderr = std::fs::read_to_string(&log)?;
-    outcome.map_err(|why| format!("the non-root capture run: {why}\n{stderr}").into())
+    let stderr = std::fs::read_to_string(log)?;
+    outcome.map_err(|why| format!("the non-root capture run {extra:?}: {why}\n{stderr}").into())
 }
 
 /// Whether this test process runs without `PR_SET_NO_NEW_PRIVS`, decided by
@@ -2802,3 +2819,5 @@ fn a_root_run_prints_the_tshark_command_for_a_root_only_input() -> Result<(), Te
     assert!(!stderr.contains("Permission denied"), "{stderr}");
     Ok(())
 }
+
+include!("support/child_lifetime.rs");
