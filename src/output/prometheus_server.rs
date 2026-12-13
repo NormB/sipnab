@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use parking_lot::RwLock;
 
+use crate::host_allowlist::{HostAllowlist, HostRejection};
 use crate::output::prometheus::{PrometheusMetrics, format_metrics};
 use crate::rtp::stream_store::StreamStore;
 use crate::sip::dialog_store::DialogStore;
@@ -97,19 +98,35 @@ impl ConnGate {
     }
 }
 
+/// Who the metrics endpoint answers: the Basic-auth credential it demands
+/// and the `Host` names it serves.
+#[derive(Debug, Clone, Default)]
+pub struct MetricsAccess {
+    /// Expected `user:pass` credential (`--metrics-auth` /
+    /// `--metrics-auth-file`), or `None` to disable auth (loopback binds
+    /// only).
+    pub basic_auth: Option<String>,
+    /// `--metrics-allowed-host` additions to the `Host` allowlist
+    /// ([`crate::host_allowlist`]: loopback names and the bound address by
+    /// default); a literal `*` disables the check.
+    pub allowed_hosts: Vec<String>,
+}
+
 /// Start a standalone Prometheus metrics HTTP server in a background thread.
 ///
 /// Serves `/metrics` with Prometheus text exposition format. Any other path
-/// returns 404. Optionally requires HTTP Basic authentication when
-/// `basic_auth` is `Some("user:pass")`.
+/// returns 404. A request whose `Host` is not on the allowlist gets 403 (400
+/// when it has no `Host` or a malformed one) before anything else, the rule
+/// the REST API and MCP apply against DNS rebinding. Optionally requires HTTP
+/// Basic authentication when `access.basic_auth` is `Some("user:pass")`.
 ///
 /// # Arguments
 ///
 /// * `bind_addr` — Address to listen on.
 /// * `dialog_store` — Shared dialog store snapshotted per scrape.
 /// * `stream_store` — Shared stream store snapshotted per scrape.
-/// * `basic_auth` — Expected `user:pass` credential, or `None` to disable
-///   auth (loopback binds only).
+/// * `access` — the Basic-auth credential and the `Host` allowlist
+///   additions.
 /// * `capture_meter` — Optional capture-queue meter for queue-depth and
 ///   backpressure gauges.
 /// * `tls` — from [`metrics_tls_config`]: `Some` serves HTTPS only on the
@@ -141,11 +158,15 @@ pub fn start_metrics_server(
     bind_addr: SocketAddr,
     dialog_store: Arc<RwLock<DialogStore>>,
     stream_store: Arc<RwLock<StreamStore>>,
-    basic_auth: Option<String>,
+    access: MetricsAccess,
     capture_meter: Option<crate::capture::channel::CaptureMeter>,
     tls: Option<Arc<rustls::ServerConfig>>,
     max_conn: usize,
 ) -> anyhow::Result<(SocketAddr, std::thread::JoinHandle<()>)> {
+    let MetricsAccess {
+        basic_auth,
+        allowed_hosts,
+    } = access;
     // Fail closed on a non-loopback bind without authentication, matching
     // the REST API and MCP HTTP transports (SN-02). An unauthenticated
     // metrics endpoint on a routable address publishes dialog/message/
@@ -183,6 +204,8 @@ pub fn start_metrics_server(
         );
     }
     tracing::info!("Prometheus metrics server listening on {actual_addr}");
+    // Built from the bound address, which is the one `--metrics` named.
+    let hosts = host_allowlist(actual_addr, &allowed_hosts);
 
     let handle = std::thread::Builder::new()
         .name("metrics-server".to_string())
@@ -219,6 +242,7 @@ pub fn start_metrics_server(
                 let dialog_store = Arc::clone(&dialog_store);
                 let stream_store = Arc::clone(&stream_store);
                 let basic_auth = basic_auth.clone();
+                let hosts = Arc::clone(&hosts);
                 let capture_meter = capture_meter.clone();
                 let tls = tls.clone();
                 let spawned = std::thread::Builder::new()
@@ -236,6 +260,7 @@ pub fn start_metrics_server(
                                 s,
                                 &dialog_store,
                                 &stream_store,
+                                &hosts,
                                 basic_auth.as_deref(),
                                 capture_meter.as_ref(),
                             )
@@ -297,6 +322,24 @@ pub fn start_metrics_server(
         .map_err(|e| anyhow::anyhow!("Failed to spawn metrics server thread: {e}"))?;
 
     Ok((actual_addr, handle))
+}
+
+/// The `Host` allowlist for `bind` plus the operator's additions, logged as
+/// it takes effect, as the MCP transport logs its own.
+fn host_allowlist(bind: SocketAddr, extra_allowed_hosts: &[String]) -> Arc<HostAllowlist> {
+    let hosts = Arc::new(HostAllowlist::new(bind, extra_allowed_hosts));
+    if hosts.is_disabled() {
+        tracing::warn!(
+            "metrics server host-header check disabled via --metrics-allowed-host '*' \
+             — pair this with a network-level source-IP allowlist."
+        );
+    } else {
+        tracing::info!(
+            "metrics server allowed Host headers: {:?}",
+            hosts.describe()
+        );
+    }
+    hosts
 }
 
 /// How long one metrics connection may wait on a read or a write, the TLS
@@ -362,9 +405,9 @@ fn write_simple(stream: &mut dyn Write, status_line: &str, body: &str) {
     let _ = stream.write_all(response.as_bytes());
 }
 
-/// Handle one metrics connection: parse the request line and headers, enforce
-/// Basic auth when configured, and serve `/metrics` (or 404). Owns `stream`
-/// for the connection's lifetime.
+/// Handle one metrics connection: parse the request line and headers, check
+/// the `Host`, enforce Basic auth when configured, and serve `/metrics` (or
+/// 404). Owns `stream` for the connection's lifetime.
 ///
 /// # Arguments
 ///
@@ -372,6 +415,7 @@ fn write_simple(stream: &mut dyn Write, status_line: &str, body: &str) {
 ///   read and write timeouts already set.
 /// * `dialog_store` / `stream_store` — Stores snapshotted by
 ///   `collect_metrics` on a `/metrics` hit.
+/// * `hosts` — The `Host` allowlist, checked before anything else.
 /// * `basic_auth` — Expected `user:pass`, or `None` for no auth.
 /// * `capture_meter` — Optional capture-queue meter.
 ///
@@ -385,12 +429,13 @@ fn write_simple(stream: &mut dyn Write, status_line: &str, body: &str) {
 /// # Side effects
 ///
 /// Reads the request from the connection, takes store read locks while collecting metrics, and
-/// writes a 200/401/404 response. All I/O is best-effort; malformed
+/// writes a 200/400/401/403/404 response. All I/O is best-effort; malformed
 /// requests simply end the connection.
 fn handle_metrics_connection(
     stream: &mut dyn ReadWrite,
     dialog_store: &Arc<RwLock<DialogStore>>,
     stream_store: &Arc<RwLock<StreamStore>>,
+    hosts: &HostAllowlist,
     basic_auth: Option<&str>,
     capture_meter: Option<&crate::capture::channel::CaptureMeter>,
 ) -> crate::early_answer::AfterAnswer {
@@ -401,6 +446,7 @@ fn handle_metrics_connection(
         &request,
         dialog_store,
         stream_store,
+        hosts,
         basic_auth,
         capture_meter,
     );
@@ -416,6 +462,12 @@ struct RequestHead {
     path: String,
     /// The `Authorization` value, when present.
     authorization: Option<String>,
+    /// The first `Host` value, when present.
+    host: Option<String>,
+    /// More than one `Host` header was sent, which
+    /// [RFC 9112 section 3.2](https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2)
+    /// answers with `400`.
+    repeated_host: bool,
     /// The `Content-Length`, when it is one number.
     content_length: Option<u64>,
     /// A `Transfer-Encoding` was sent: a body of unknown length follows.
@@ -466,7 +518,13 @@ fn read_request_head(stream: &mut dyn ReadWrite) -> RequestHead {
                     head.authorization = Some(value.to_string());
                 } else if let Some((name, value)) = trimmed.split_once(':') {
                     let name = name.trim();
-                    if name.eq_ignore_ascii_case("content-length") {
+                    if name.eq_ignore_ascii_case("host") {
+                        if head.host.is_some() {
+                            head.repeated_host = true;
+                        } else {
+                            head.host = Some(value.trim().to_string());
+                        }
+                    } else if name.eq_ignore_ascii_case("content-length") {
                         head.content_length = crate::early_answer::content_length(value.as_bytes());
                     } else if name.eq_ignore_ascii_case("transfer-encoding") {
                         head.transfer_encoding = true;
@@ -480,19 +538,42 @@ fn read_request_head(stream: &mut dyn ReadWrite) -> RequestHead {
     head
 }
 
-/// Write the answer to `request`: 401 without the credentials, the metrics
-/// on `/metrics`, else 404.
+/// Write the answer to `request`: 400 or 403 for a `Host` not on `hosts`,
+/// 401 without the credentials, the metrics on `/metrics`, else 404.
 fn answer_metrics_request(
     stream: &mut dyn ReadWrite,
     request: &RequestHead,
     dialog_store: &Arc<RwLock<DialogStore>>,
     stream_store: &Arc<RwLock<StreamStore>>,
+    hosts: &HostAllowlist,
     basic_auth: Option<&str>,
     capture_meter: Option<&crate::capture::channel::CaptureMeter>,
 ) {
     let path = &request.path;
     let auth_header = request.authorization.as_deref();
     if !request.line_read {
+        return;
+    }
+
+    // First: a request from a rebound name is refused before the credential
+    // check, so it learns nothing about the credential it lacks.
+    let verdict = if request.repeated_host {
+        Err(HostRejection::Malformed)
+    } else {
+        hosts.check(request.host.as_deref().map(str::as_bytes), None)
+    };
+    if let Err(rejection) = verdict {
+        tracing::warn!(
+            "metrics server refused a request by its Host header \
+             (possible DNS rebinding): {rejection:?}"
+        );
+        let status = if rejection.status() == 400 {
+            "400 Bad Request"
+        } else {
+            "403 Forbidden"
+        };
+        let body = format!("{}\n", rejection.message("--metrics-allowed-host"));
+        write_simple(stream, status, &body);
         return;
     }
 
@@ -1004,14 +1085,14 @@ mod tests {
             ephemeral(),
             populated_dialog_store()?,
             populated_stream_store(),
-            None,
+            MetricsAccess::default(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
         )
         .map_err(|e| format!("server should bind: {e:?}"))?;
 
-        let resp = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n")?;
+        let resp = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?;
         assert!(resp.starts_with("HTTP/1.1 200 OK"), "got: {resp:?}");
         assert!(
             resp.contains("version=0.0.4"),
@@ -1029,14 +1110,14 @@ mod tests {
             ephemeral(),
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            None,
+            MetricsAccess::default(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
         )
         .map_err(|e| format!("server should bind: {e:?}"))?;
 
-        let resp = http_request(addr, "GET /nope HTTP/1.1\r\nHost: x\r\n\r\n")?;
+        let resp = http_request(addr, "GET /nope HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?;
         assert!(resp.starts_with("HTTP/1.1 404 Not Found"), "got: {resp:?}");
         Ok(())
     }
@@ -1049,7 +1130,10 @@ mod tests {
             ephemeral(),
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            Some("user:pass".to_string()),
+            MetricsAccess {
+                basic_auth: Some("user:pass".to_string()),
+                allowed_hosts: Vec::new(),
+            },
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -1057,7 +1141,7 @@ mod tests {
         .map_err(|e| format!("server should bind: {e:?}"))?;
 
         // No credentials -> 401 with a challenge.
-        let resp = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n")?;
+        let resp = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?;
         assert!(
             resp.starts_with("HTTP/1.1 401 Unauthorized"),
             "got: {resp:?}"
@@ -1067,7 +1151,7 @@ mod tests {
         // Wrong credentials -> still 401.
         let resp = http_request(
             addr,
-            "GET /metrics HTTP/1.1\r\nHost: x\r\nAuthorization: Basic dXNlcjp3cm9uZw==\r\n\r\n",
+            "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic dXNlcjp3cm9uZw==\r\n\r\n",
         )?;
         assert!(
             resp.starts_with("HTTP/1.1 401 Unauthorized"),
@@ -1077,9 +1161,112 @@ mod tests {
         // Correct credentials (base64 "user:pass") -> 200.
         let resp = http_request(
             addr,
-            "GET /metrics HTTP/1.1\r\nHost: x\r\nAuthorization: Basic dXNlcjpwYXNz\r\n\r\n",
+            "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Basic dXNlcjpwYXNz\r\n\r\n",
         )?;
         assert!(resp.starts_with("HTTP/1.1 200 OK"), "got: {resp:?}");
+        Ok(())
+    }
+
+    /// A metrics server on loopback with `access`, for the `Host` tests.
+    fn host_test_server(access: MetricsAccess) -> Result<SocketAddr, TestError> {
+        let (addr, _handle) = start_metrics_server(
+            ephemeral(),
+            Arc::new(RwLock::new(DialogStore::new(10, false))),
+            Arc::new(RwLock::new(StreamStore::new(10))),
+            access,
+            None,
+            None,
+            DEFAULT_MAX_CONCURRENT_CONNECTIONS,
+        )
+        .map_err(|e| format!("server should bind: {e:?}"))?;
+        Ok(addr)
+    }
+
+    /// DNS rebinding: a page that points its own name at `127.0.0.1` sends
+    /// `Host: <its name>`. That name gets `403` naming the flag, even with
+    /// the right credential, so the page reads no counters; a request with
+    /// no `Host`, or two, gets `400`. A loopback name passes the check and
+    /// meets the credential check.
+    #[test]
+    fn a_host_not_on_the_allowlist_is_refused_before_the_credential() -> Result<(), TestError> {
+        let addr = host_test_server(MetricsAccess {
+            basic_auth: Some("user:pass".to_string()),
+            allowed_hosts: Vec::new(),
+        })?;
+        let port = addr.port();
+        let creds = "Authorization: Basic dXNlcjpwYXNz\r\n";
+
+        let resp = http_request(
+            addr,
+            &format!("GET /metrics HTTP/1.1\r\nHost: rebound.example:{port}\r\n{creds}\r\n"),
+        )?;
+        assert!(
+            resp.starts_with("HTTP/1.1 403 Forbidden"),
+            "a rebound name is refused: {resp:?}"
+        );
+        assert!(
+            resp.contains("--metrics-allowed-host rebound.example"),
+            "the refusal names the flag that admits the name: {resp:?}"
+        );
+        assert!(!resp.contains("sipnab_"), "no counters leak: {resp:?}");
+
+        let resp = http_request(addr, &format!("GET /metrics HTTP/1.0\r\n{creds}\r\n"))?;
+        assert!(
+            resp.starts_with("HTTP/1.1 400 Bad Request"),
+            "a request with no Host is refused: {resp:?}"
+        );
+
+        let resp = http_request(
+            addr,
+            &format!(
+                "GET /metrics HTTP/1.1\r\nHost: localhost\r\nHost: rebound.example\r\n{creds}\r\n"
+            ),
+        )?;
+        assert!(
+            resp.starts_with("HTTP/1.1 400 Bad Request"),
+            "two Host headers are refused: {resp:?}"
+        );
+
+        let resp = http_request(
+            addr,
+            &format!("GET /metrics HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"),
+        )?;
+        assert!(
+            resp.starts_with("HTTP/1.1 401 Unauthorized"),
+            "a loopback name reaches the credential check: {resp:?}"
+        );
+        Ok(())
+    }
+
+    /// A name on `--metrics-allowed-host` is served, and `*` serves every
+    /// name.
+    #[test]
+    fn an_allowed_host_entry_is_served_and_star_disables_the_check() -> Result<(), TestError> {
+        let addr = host_test_server(MetricsAccess {
+            basic_auth: None,
+            allowed_hosts: vec!["prometheus-target.example".to_string()],
+        })?;
+        let resp = http_request(
+            addr,
+            "GET /metrics HTTP/1.1\r\nHost: prometheus-target.example:9090\r\n\r\n",
+        )?;
+        assert!(
+            resp.starts_with("HTTP/1.1 200 OK"),
+            "a listed name is served: {resp:?}"
+        );
+
+        let addr = host_test_server(MetricsAccess {
+            basic_auth: None,
+            allowed_hosts: vec!["*".to_string()],
+        })?;
+        let resp = http_request(
+            addr,
+            "GET /metrics HTTP/1.1\r\nHost: anything.example\r\n\r\n",
+        )?;
+        assert!(
+            resp.starts_with("HTTP/1.1 200 OK"),
+            "`*` serves any name: {resp:?}"
+        );
         Ok(())
     }
 
@@ -1111,7 +1298,7 @@ mod tests {
             bind,
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            None,
+            MetricsAccess::default(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -1133,7 +1320,10 @@ mod tests {
             bind,
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            Some("user:pass".to_string()),
+            MetricsAccess {
+                basic_auth: Some("user:pass".to_string()),
+                allowed_hosts: Vec::new(),
+            },
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
@@ -1152,7 +1342,7 @@ mod tests {
             ephemeral(),
             Arc::new(RwLock::new(DialogStore::new(10, false))),
             Arc::new(RwLock::new(StreamStore::new(10))),
-            None,
+            MetricsAccess::default(),
             None,
             None,
             DEFAULT_MAX_CONCURRENT_CONNECTIONS,
