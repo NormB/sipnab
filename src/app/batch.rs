@@ -3740,6 +3740,7 @@ fn server_selection(
         mcp_tools: cli.mcp_tool_selection(config).unwrap_or_default(),
         mcp_output_schemas: cli.mcp_output_schemas(config),
         api_allowed_hosts: cli.api_allowed_hosts(config),
+        metrics_allowed_hosts: cli.metrics_allowed_hosts(config),
         api_console: cli.api_console(config),
         hep_listening: cli.hep_listen(config).is_some(),
         api_tls: cli.api_tls_files(config),
