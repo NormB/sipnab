@@ -59,7 +59,11 @@ Every command on this page ran on 2026-12-12 on Ubuntu 24.04.5 (aarch64):
 | sipnab | 0.5.285 (the container image) and a build of `main` |
 | vcon-server | 0.4.24, the aarch64 release binary |
 
-The log lines and answers quoted below are that run's.
+On 2026-12-13 every command ran again, in Debian 13 containers (aarch64),
+with sipnab 0.5.287 and the vcon-server 0.4.25 aarch64 release binary, and
+gave the same answers.
+
+The log lines and answers quoted below are the first run's.
 [`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
 runs the same commands against a vcon-server release binary that
 `SIPNAB_VCON_SERVER` names: delivery with `201`, the read-back byte for byte,
@@ -146,15 +150,18 @@ The delivery worked when `pending` and `failed` are `0` and `delivered` is the
 number of containers the export wrote.
 
 Then read one back by its uuid, with the same key file and CA. The `generic`
-kind takes a URL template holding `{uuid}`:
+kind takes a URL template holding `{uuid}`. The uuid is the container's
+`uuid` member. sipnab derives it from the call and from the host that wrote
+it, so yours differs from the one in the log below. `jq` reads it:
 
 ```sh
 # Run all of these, in order.
-sipnab --vcon-fetch 018bcfe5-6800-834d-872c-02716ccaa297 \
+UUID=$(jq -r .uuid spool/delivered/test-call-1_192.0.2.1-d3da5f38d2fde06a.vcon.json)
+sipnab --vcon-fetch "$UUID" \
   --vcon-fetch-url "$STORE/vcons/{uuid}" \
   --vcon-fetch-auth-file vcon-server.auth --vcon-fetch-ca ca.pem \
   --vcon-fetch-out fetched
-cmp fetched/018bcfe5-6800-834d-872c-02716ccaa297.vcon.json \
+cmp "fetched/$UUID.vcon.json" \
   spool/delivered/test-call-1_192.0.2.1-d3da5f38d2fde06a.vcon.json && echo same
 ```
 
@@ -170,12 +177,13 @@ same
 
 The forwarder is a long-running process of its own: drop
 `--vcon-forward-once`. In a container, beside the capture that writes the
-spool, the run above used this command, with an image of the same release
-built on that host:
+spool, run this command. It ran on 2026-12-13 with the published images
+`ghcr.io/normb/sipnab:0.5.285` and `0.5.287`, against vcon-server 0.4.25:
 
 ```sh
 docker run -d --name sipnab-forward --restart unless-stopped \
-  --network host --cap-drop ALL \
+  --network host --user root \
+  --cap-drop ALL --cap-add SETUID --cap-add SETGID \
   -v sipnab-spool:/var/spool/sipnab-vcon \
   -v sipnab-secrets:/etc/sipnab/secrets:ro \
   -v /etc/sipnab/ca.pem:/etc/sipnab/ca.pem:ro \
@@ -188,10 +196,17 @@ docker run -d --name sipnab-forward --restart unless-stopped \
 ```
 
 - `-F` keeps it in the foreground, so the container's log is its log.
+- `--user root` before the image starts it as root. The image's own user is
+  `sipnab`, which cannot read a key file that root owns with mode 0600: without
+  it, the forwarder stops at once with
+  `--vcon-forward-auth-file '/etc/sipnab/secrets/vcon-forward.auth': Permission denied (os error 13)`.
 - Started as root, it reads the key file and the CA as root, then runs as
   `--user sipnab`, which must own the spool.
   [Run the forwarder or the fetcher from root](vcon-store.md#run-the-forwarder-or-the-fetcher-from-root)
   says more.
+- `--cap-add SETUID --cap-add SETGID` let it change to that user. Under
+  `--cap-drop ALL` alone, it stops with
+  `failed to drop privileges: setgroups failed: Operation not permitted (os error 1)`.
 - `--network host` lets `localhost` reach a vcon-server that publishes `8443`
   on the host's loopback.
 

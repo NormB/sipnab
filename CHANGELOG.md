@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **The vcon-server guide's forwarder container starts with the published image.**
+  - Was: the `docker run` command stopped at once: the image runs as `sipnab`, which cannot read the root-owned key file.
+  - Was: started as root under `--cap-drop ALL`, it could not change user.
+  - Effect: the command adds `--user root`, `--cap-add SETUID` and `--cap-add SETGID`.
+  - Effect: the read-back takes the uuid from the delivered container, since each host derives a different one.
+  - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#run-it-as-a-service)
+
 ## [0.5.288] - 2026-12-13
 
 ### Security

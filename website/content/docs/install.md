@@ -842,7 +842,9 @@ cosign names what failed:
   `failed to verify signature: could not verify message: invalid signature when validating ASN.1 encoded signature`;
 - a signature from another workflow or repository:
   `failed to verify certificate identity: no matching CertificateIdentity found`,
-  followed by the identity it found. With `--bundle`, `gh` reads the provenance
+  followed by the identity it found.
+
+With `--bundle`, `gh` reads the provenance
 from the file instead of from GitHub's attestation API, so you can check a
 copy of the release kept anywhere:
 
