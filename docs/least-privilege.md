@@ -415,7 +415,7 @@ Without a list, `enforce` refuses to start, with exit `1`:
 ```
 
 `scripts/derive-seccomp-allowlist.sh <sipnab> <interface>`, run as root, runs
-sipnab in seventeen shapes under `--seccomp log`, streams the log the records go
+sipnab in eighteen shapes under `--seccomp log`, streams the log the records go
 to, and says whether the set of calls stopped growing.
 
 Where the records go depends on the host, and the script finds out the same way

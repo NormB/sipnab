@@ -324,7 +324,7 @@ shape() {
 	printf '%s\n' "$name" >> "$WORK/order"
 }
 
-# Run "$@" while a client polls URL once a second. A server shape with no
+# Run "$@" while a client polls URL twice a second. A server shape with no
 # client records only the calls that bind and wait: answering a request
 # (`sendto` among them) never happens, and a list derived that way kills the
 # process on its first scrape -- measured 2026-12-13, `--metrics` under such a
@@ -332,7 +332,9 @@ shape() {
 with_client() {
 	url=$1
 	shift
-	(sleep 3; while :; do curl -s -m 1 -o /dev/null "$url" || true; sleep 1; done) &
+	# From the start, not after a fixed wait: a server shape that ended
+	# before the first poll recorded nothing of answering one.
+	(while :; do curl -s -m 1 -o /dev/null "$url" || true; sleep 0.5; done) &
 	client=$!
 	"$@"
 	rc=$?
@@ -384,16 +386,19 @@ if [ -n "$IFACE" ]; then
 	shape live-count timeout 20 "$BIN" -N -d "$IFACE" --count 200 --seccomp log
 	shape live-report timeout 20 "$BIN" -N -d "$IFACE" --count 150 --report --seccomp log
 	shape live-sandbox timeout 20 "$BIN" -N -d "$IFACE" --count 150 --sandbox best-effort --seccomp log
+	# A live -O run: the disk-floor thread's fstatfs, among others, that no
+	# offline write makes.
+	shape live-output timeout 30 "$BIN" -N -d "$IFACE" --duration 15s -O "$OUT/live.pcap" --seccomp log
 	# The server surfaces, which is where the set actually grows. `live-api`
 	# added eighteen syscalls that eleven earlier shapes never made — socket,
 	# bind, listen, accept and the runtime they pull in. A list derived
 	# without them kills every run that turns a server on.
-	shape live-api with_client http://127.0.0.1:29061/health timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29061 --seccomp log
-	shape live-metrics with_client http://127.0.0.1:29062/metrics timeout 20 "$BIN" -N -d "$IFACE" --count 50 --metrics 127.0.0.1:29062 --seccomp log
-	shape live-hep timeout 20 "$BIN" -N -L 127.0.0.1:29060 --count 50 --seccomp log
-	shape live-mcp timeout 20 "$BIN" -N -d "$IFACE" --count 50 --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --seccomp log
-	shape live-all with_client http://127.0.0.1:29065/metrics timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
-	shape live-repeat timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29066 --seccomp log
+	shape live-api with_client http://127.0.0.1:29061/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29061 --seccomp log
+	shape live-metrics with_client http://127.0.0.1:29062/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --metrics 127.0.0.1:29062 --seccomp log
+	shape live-hep timeout 30 "$BIN" -N -L 127.0.0.1:29060 --duration 15s --seccomp log
+	shape live-mcp timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --seccomp log
+	shape live-all with_client http://127.0.0.1:29065/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
+	shape live-repeat with_client http://127.0.0.1:29066/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29066 --seccomp log
 fi
 
 COMBINED="$WORK/combined.log"
