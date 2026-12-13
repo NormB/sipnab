@@ -8,6 +8,14 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Security
+
+- **The `--metrics` endpoint reads at most 16 KiB of a request head.**
+  - Was: an unended header line grew in memory while the client kept sending, before the `Host` and credential checks: 2 GB in five seconds.
+  - Effect: a head longer than 16 KiB gets `431` and the connection closes.
+
 ## [0.5.288] - 2026-12-13
 
 ### Security
