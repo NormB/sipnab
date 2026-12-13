@@ -12,6 +12,12 @@ entry that carries them.
 
 ### Security
 
+- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
+  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
+  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
+  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
+  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
+  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
 - **Many client addresses no longer get past the MCP login lockout.**
   - Was: past `[limits] max_tracked_peers` failing addresses, sipnab dropped the oldest count, locked out or not, so cycling addresses guessed `--mcp-token` without limit.
   - Effect: a running count is never dropped. Addresses past the limit share one count, and one lockout.
