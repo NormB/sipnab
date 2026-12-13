@@ -331,13 +331,18 @@ fn analyze_unsigned(
 /// directory cannot lead the read outside it. A file that is not a
 /// container (a pcap, a README) is not a row.
 ///
+/// `dir` is canonical, and each file is opened through no symbolic link in
+/// any component of its path ([`crate::no_links`]): a link swapped in for
+/// the file, or for `dir`, after the listing fails the open instead of
+/// leading the read out of the directory.
+///
 /// # Errors
 ///
 /// `dir` cannot be listed.
 pub fn report_directory(
     dir: &std::path::Path,
 ) -> std::io::Result<crate::output::dialog_report::VconContainersReport> {
-    use crate::capture::vcon_input::{is_container_file, read_file_reporting};
+    use crate::capture::vcon_input::{is_container_in, read_file_reporting_no_links};
     let mut files: Vec<(String, std::path::PathBuf)> = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
@@ -347,7 +352,7 @@ pub fn report_directory(
             continue;
         }
         let path = entry.path();
-        if is_container_file(&path) {
+        if crate::no_links::open(&path, crate::no_links::Access::Read).is_ok_and(is_container_in) {
             files.push((entry.file_name().to_string_lossy().into_owned(), path));
         }
     }
@@ -357,7 +362,7 @@ pub fn report_directory(
     let mut skipped = Vec::new();
     let mut rebuilt_all = Vec::new();
     for (name, path) in &files {
-        match read_file_reporting(path) {
+        match read_file_reporting_no_links(path) {
             Ok(mut rebuilt) => {
                 rebuilt.provenance.source = name.clone();
                 read.push(rebuilt.provenance.clone());
