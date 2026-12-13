@@ -49,6 +49,10 @@ pub struct Selection {
     /// `[api] allowed_hosts`). Resolved by the caller with
     /// `cli.api_allowed_hosts(config)`, for the reason `mcp_row_cap` is.
     pub api_allowed_hosts: Vec<String>,
+    /// The metrics endpoint's `Host` allowlist additions
+    /// (`--metrics-allowed-host` / `[metrics] allowed_hosts`), resolved by
+    /// the caller with `cli.metrics_allowed_hosts(config)`.
+    pub metrics_allowed_hosts: Vec<String>,
     /// Whether the REST API serves the web console (`--api-console` /
     /// `[api] console`, default off). Resolved by the caller with
     /// `cli.api_console(config)`.
@@ -597,7 +601,10 @@ pub fn start_servers(
             bind_addr,
             Arc::clone(dialog_store),
             Arc::clone(stream_store),
-            auth,
+            crate::output::prometheus_server::MetricsAccess {
+                basic_auth: auth,
+                allowed_hosts: selection.metrics_allowed_hosts.clone(),
+            },
             // Cloned, not moved: the API and MCP doors below read the same
             // meter, and one capture has one queue.
             capture_meter.clone(),
@@ -1296,6 +1303,7 @@ mod tests {
             mcp_tools: crate::mcp_profile::ToolSelection::Full,
             mcp_output_schemas: false,
             api_allowed_hosts: Vec::new(),
+            metrics_allowed_hosts: Vec::new(),
             api_console: false,
             hep_listening: false,
             api_tls: (None, None),

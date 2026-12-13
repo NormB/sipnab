@@ -8,6 +8,25 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **A key, token or key-log file every user can read or write is refused.**
+  - Was: sipnab read `--tls-key`, `--keylog`, `--srtp-keys`, `--dtls-keylog`, `--redact-key-file`, the token, auth and signing-key files, and the config file whatever their mode.
+  - Effect: sipnab stops, naming the flag, the path and the mode; `root:sipnab 0640` still works. A world-writable TLS listener key is refused too.
+  - Effect: A config file every user can write stops the run with exit `1`; a group-writable one loads with a warning.
+  - Do: `chmod 600` the file (`chmod o-w` a config file). Create a key log first: `install -m 600 /dev/null "$SSLKEYLOGFILE"`.
+  - Docs: [Run sipnab as a service](docs/run-as-a-service.md#write-a-unit-of-your-own)
+
+### Security
+
+- **The `--metrics` endpoint refuses a `Host` it does not know, against DNS rebinding.**
+  - Was: The endpoint served any `Host`, so a web page could read a loopback metrics endpoint through your browser.
+  - Effect: It answers `localhost`, `127.0.0.1`, `::1` and the bound address; any IP on a wildcard bind. Others get `403`, before the credential check.
+  - Do: When Prometheus scrapes by name, add `--metrics-allowed-host <name>` or `[metrics] allowed_hosts`; `*` turns the check off.
+  - Docs: [Which `Host` names the metrics server answers](docs/prometheus-metrics.md#which-host-names-the-metrics-server-answers)
+
 ## [0.5.287] - 2026-12-13
 
 ### Added
@@ -21,12 +40,6 @@ entry that carries them.
 
 ### Changed
 
-- **A key, token or key-log file every user can read or write is refused.**
-  - Was: sipnab read `--tls-key`, `--keylog`, `--srtp-keys`, `--dtls-keylog`, `--redact-key-file`, the token, auth and signing-key files, and the config file whatever their mode.
-  - Effect: sipnab stops, naming the flag, the path and the mode; `root:sipnab 0640` still works. A world-writable TLS listener key is refused too.
-  - Effect: A config file every user can write stops the run with exit `1`; a group-writable one loads with a warning.
-  - Do: `chmod 600` the file (`chmod o-w` a config file). Create a key log first: `install -m 600 /dev/null "$SSLKEYLOGFILE"`.
-  - Docs: [Run sipnab as a service](docs/run-as-a-service.md#write-a-unit-of-your-own)
 - **`walkdir` moves to 3.1.0, its new major release.**
   - Effect: reading a directory of captures walks it with `walkdir` 3.1.0; which files it reads, and its symlink-loop protection, are unchanged.
   - Effect: osv.dev lists no advisory against 3.1.0.

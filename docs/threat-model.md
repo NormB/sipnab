@@ -143,7 +143,7 @@ metrics endpoint (`--metrics`) serves Prometheus counters.
 | Threat | Mitigation | Where |
 |---|---|---|
 | The API listens on a public address with no credentials. | A non-loopback bind with no API key or signing key refuses to start. The metrics server applies the same rule to its Basic-auth credential. | [`src/output/api.rs::enforce_bind_auth_policy`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), [`src/output/prometheus_server.rs::start_metrics_server`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus_server.rs) |
-| A web page uses DNS rebinding to reach a loopback API with no key through a browser: it points its own name at `127.0.0.1`, then reads `/v1/dialogs` or sends `POST /v1/persistence` as a same-origin request (CWE-352). | Before any route, the rate limiter or authentication runs, the `Host` header must name `localhost`, `127.0.0.1`, `::1`, the bound address (any IP address on a wildcard bind) or an `--api-allowed-host` / `[api] allowed_hosts` entry. Anything else gets `403`, and a request with no `Host` gets `400`. `*` turns the check off. The MCP transport applies the same rule. | [`src/host_allowlist.rs::HostAllowlist`](https://github.com/NormB/sipnab/blob/main/src/host_allowlist.rs), [`src/output/api.rs::with_host_allowlist`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
+| A web page uses DNS rebinding to reach a loopback API with no key through a browser: it points its own name at `127.0.0.1`, then reads `/v1/dialogs` or sends `POST /v1/persistence` as a same-origin request (CWE-352). | Before any route, the rate limiter or authentication runs, the `Host` header must name `localhost`, `127.0.0.1`, `::1`, the bound address (any IP address on a wildcard bind) or an `--api-allowed-host` / `[api] allowed_hosts` entry. Anything else gets `403`, and a request with no `Host` gets `400`. `*` turns the check off. The MCP transport applies the same rule, and so does the standalone metrics endpoint, with `--metrics-allowed-host` for its additions, before its credential check. | [`src/host_allowlist.rs::HostAllowlist`](https://github.com/NormB/sipnab/blob/main/src/host_allowlist.rs), [`src/output/api.rs::with_host_allowlist`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs), [`src/output/prometheus_server.rs::answer_metrics_request`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus_server.rs) |
 | An attacker forges or reuses a token. | Tokens carry an HMAC-SHA256 signature, an expiry, an audience (`api` or `mcp`) and an id that a revocation list can name. Verification compares signatures in constant time. A value that starts like a signed token and fails any check gets a refusal, never a second chance as a static key. [Authentication](auth.md) describes minting and rotation. | [`src/auth.rs::verify_signed`](https://github.com/NormB/sipnab/blob/main/src/auth.rs), [`src/auth.rs::verify_static`](https://github.com/NormB/sipnab/blob/main/src/auth.rs) |
 | A token for one surface opens the other. | The audience check is unconditional, so an API token fails on MCP and the reverse. | [`src/auth.rs::verify_signed`](https://github.com/NormB/sipnab/blob/main/src/auth.rs) |
 | An attacker guesses tokens at high speed. | The per-client rate limit runs *before* authentication, so a wrong guess costs the same budget as a right one. | [`src/output/api.rs::guard_scoped`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
@@ -398,17 +398,14 @@ Each item below is a threat the code does not fully answer today.
   - sipnab loads any module the operator names.
   - A plugin can emit misleading findings, even though it cannot touch the
     host.
-- **The metrics endpoint does not check `Host`.**
-  - The REST API and HTTP MCP refuse a `Host` that is not on their
-    allowlist. That stops DNS rebinding.
-  - The standalone `--metrics` server does not
-    ([`src/output/prometheus_server.rs::start_metrics_server`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus_server.rs)).
-    So a web page can read the counters of a loopback metrics endpoint with
-    no credentials, through a browser.
-  - It serves read-only counters and no capture content.
-  - A non-loopback bind already needs Basic auth.
-  - `--api-allowed-host '*'` and `--mcp-allowed-host '*'` put the REST API
-    and MCP back in the same position.
+- **`*` turns the `Host` check off.**
+  - `--api-allowed-host '*'`, `--mcp-allowed-host '*'` and
+    `--metrics-allowed-host '*'` disable the DNS rebinding defense of their
+    listener
+    ([`src/host_allowlist.rs::HostAllowlist`](https://github.com/NormB/sipnab/blob/main/src/host_allowlist.rs)).
+  - A web page can then reach a loopback listener with no credentials
+    through a browser. sipnab logs a warning at startup when a listener
+    runs with the check off.
 
 ## Keeping this page true
 

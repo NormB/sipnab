@@ -1857,7 +1857,7 @@ account, for example `root:sipnab` mode `640` with `--user sipnab`.
 | `401` | REST API, MCP | No bearer token, an expired or revoked one, one from the other surface's key, or one scoped too narrowly for the route. A `metrics` token gets `401` on `/v1/stats` |
 | `401` | MCP `/health` | No token: on MCP, `/health` needs one. The REST API's `/health` does not |
 | `401` | metrics | No HTTP Basic credential, on a routable bind |
-| `403` | REST API, MCP | The `Host` header names a host not on `--api-allowed-host` or `--mcp-allowed-host` |
+| `403` | REST API, MCP, metrics | The `Host` header names a host not on `--api-allowed-host`, `--mcp-allowed-host` or `--metrics-allowed-host` |
 | `404` | metrics `/health` | The standalone metrics server has no `/health`. Check `/metrics` instead |
 | `503` | REST API, MCP, metrics | The client is over its rate limit or the in-flight cap. The limiter runs before authentication, so `503` says nothing about the credential |
 
