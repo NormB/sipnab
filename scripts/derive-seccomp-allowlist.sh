@@ -368,20 +368,57 @@ shape offline-audio "$BIN" -N -I "$FIXTURE" --retain-audio --seccomp log
 shape offline-vcon "$BIN" -N -I "$FIXTURE" --export-vcon "$CALL_ID" --vcon-out "$OUT/out.vcon" --seccomp log
 # The MCP file tools open, write and create directories under
 # --mcp-file-root through openat2 and mkdirat, calls no other shape makes:
-# a list without them kills the first file-tool call. Driven over stdio.
-mcp_file_tools() {
-	printf '%s\n' \
-		'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"derive","version":"0"}}}' \
-		'{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-		'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open_capture","arguments":{"filename":"in.pcap"}}}' \
-		'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"export_capture","arguments":{"filename":"out-mcp.pcap"}}}' \
-		"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"build_evidence_package\",\"arguments\":{\"call_ids\":[\"$CALL_ID\"],\"filename\":\"evidence\"}}}"
-	# Answers come before the end of input closes the server.
-	sleep 8
+# a list without them kills the first file-tool call. Driven over stdio, one
+# request at a time: each waits for the answer to the one before, up to 120 s,
+# and the shape fails unless every tool answered with a result, so a slow
+# host cannot end the run before a tool made its calls.
+MCP_OUT="$WORK/mcp.out"
+# Send request $2, then wait for the answer with id $1 (none for a
+# notification).
+mcp_send() {
+	printf '%s\n' "$2"
+	[ -n "$1" ] || return 0
+	waited=0
+	until grep -q "\"id\":$1," "$MCP_OUT" 2>/dev/null; do
+		[ "$waited" -lt 120 ] || return 0
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+mcp_requests() {
+	mcp_send 1 '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"derive","version":"0"}}}'
+	mcp_send '' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+	mcp_send 2 '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open_capture","arguments":{"filename":"in.pcap"}}}'
+	mcp_send 3 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"export_capture","arguments":{"filename":"out-mcp.pcap"}}}'
+	mcp_send 4 "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"build_evidence_package\",\"arguments\":{\"call_ids\":[\"$CALL_ID\"],\"filename\":\"evidence\"}}}"
+}
+# The server, its answers kept for mcp_send and mcp_check. It ends when
+# mcp_requests closes its input.
+mcp_server() {
+	timeout 600 "$BIN" --mcp -N -I "$FIXTURE" --mcp-file-root "$OUT" --mcp-allow-open-capture --quiet --seccomp log > "$MCP_OUT"
+}
+# Every request answered with a result, none an error, and the evidence
+# package made: otherwise the file tools' calls are missing from the set.
+mcp_check() {
+	for id in 1 2 3 4; do
+		line=$(grep "\"id\":$id," "$MCP_OUT" || true)
+		if [ -z "$line" ] || ! printf '%s' "$line" | grep -q '"result"' ||
+			printf '%s' "$line" | grep -q '"isError":true'; then
+			printf 'offline-mcp-files: request %s got no successful answer, so the MCP file tools were not all exercised and a list derived now would kill them. The server answered:\n' "$id" >&2
+			cat "$MCP_OUT" >&2
+			exit 1
+		fi
+	done
+	if [ ! -d "$OUT/evidence" ]; then
+		printf 'offline-mcp-files: build_evidence_package made no %s.\n' "$OUT/evidence" >&2
+		exit 1
+	fi
 }
 cp "$FIXTURE" "$OUT/in.pcap"
 chmod 0644 "$OUT/in.pcap"
-mcp_file_tools | shape offline-mcp-files timeout 30 "$BIN" --mcp -N -I "$FIXTURE" --mcp-file-root "$OUT" --mcp-allow-open-capture --quiet --seccomp log
+: > "$MCP_OUT"
+mcp_requests | shape offline-mcp-files mcp_server
+mcp_check
 if [ -n "$IFACE" ]; then
 	shape live-count timeout 20 "$BIN" -N -d "$IFACE" --count 200 --seccomp log
 	shape live-report timeout 20 "$BIN" -N -d "$IFACE" --count 150 --report --seccomp log
