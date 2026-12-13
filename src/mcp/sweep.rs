@@ -264,7 +264,7 @@ impl SweepJob {
             self.stop_reason()
         };
         let examined = |n: usize| self.files_examined.store(n, Ordering::Relaxed);
-        crate::capture::sweep::sweep_files(
+        crate::capture::sweep::sweep_files_no_links(
             &crate::capture::sweep::SweepInput {
                 candidates: &plan.candidates,
                 filter: &plan.filter,

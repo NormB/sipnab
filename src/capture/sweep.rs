@@ -232,6 +232,27 @@ pub fn sweep_opened_files(
     control: &SweepControl<'_>,
     opened: Option<&[std::io::Result<std::fs::File>]>,
 ) -> SweepOutcome {
+    sweep_with(input, control, opened, false)
+}
+
+/// [`sweep_files`] over canonical candidate paths, each opened when its turn
+/// comes through no symbolic link in any component ([`crate::no_links`])
+/// and read through that descriptor. A candidate a link was swapped into
+/// after it was listed is reported unreadable rather than followed.
+#[must_use]
+pub fn sweep_files_no_links(input: &SweepInput<'_>, control: &SweepControl<'_>) -> SweepOutcome {
+    sweep_with(input, control, None, true)
+}
+
+/// The sweep loop: each candidate read through its entry in `opened`, or,
+/// with `no_links`, through a descriptor [`crate::no_links::open`] returns
+/// for it, or else by its path.
+fn sweep_with(
+    input: &SweepInput<'_>,
+    control: &SweepControl<'_>,
+    opened: Option<&[std::io::Result<std::fs::File>]>,
+    no_links: bool,
+) -> SweepOutcome {
     let mut matches = Vec::new();
     let mut unreadable = Vec::new();
     let mut examined = 0usize;
@@ -267,7 +288,11 @@ pub fn sweep_opened_files(
         // records a partial read against the LOADED capture's completeness,
         // and a scratch file this sweep stopped reading says nothing about
         // the capture an agent is working in.
-        let file = match opened.and_then(|files| files.get(index)) {
+        let fresh = no_links.then(|| crate::no_links::open(path, crate::no_links::Access::Read));
+        let held = fresh
+            .as_ref()
+            .or_else(|| opened.and_then(|files| files.get(index)));
+        let file = match held {
             Some(Err(e)) => {
                 unreadable.push(unreadable_file(&filename, &e.to_string()));
                 continue;

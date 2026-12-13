@@ -219,7 +219,7 @@ with pagination, cursors, backpressure and versioning, for data that is
 currently a pointer dereference.
 
 **Two paths *write* the stores from outside the capture loop.** `open_capture`
-spawns `mcp-pcap-load` ([`mcp/load.rs:163-234`](https://github.com/NormB/sipnab/blob/main/src/mcp/load.rs#L163-L234)<!-- "pub fn spawn(" -->) and the
+spawns `mcp-pcap-load` ([`mcp/load.rs:168-239`](https://github.com/NormB/sipnab/blob/main/src/mcp/load.rs#L168-L239)<!-- "pub fn spawn(" -->) and the
 TUI's file-open spawns `pcap-load`. Both are documented exceptions to
 [invariant "One writer per store, per run mode"](../internals/invariants.md). Across a process boundary they stop
 being exceptions and start being a replication problem.
