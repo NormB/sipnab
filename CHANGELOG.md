@@ -12,6 +12,10 @@ entry that carries them.
 
 ### Security
 
+- **A HEP listener warns when its `plain` secret crosses the network in clear text.**
+  - Was: a non-loopback listener in `--hep-auth-mode plain` without TLS started silently, though each packet carries the secret readably and replayably.
+  - Effect: it logs a startup warning naming `--hep-auth-mode hmac` and `--hep-listen-transport tls`, then starts as before.
+  - Docs: [HEP](docs/hep.md), [Threat model](docs/threat-model.md).
 - **An MCP file tool no longer follows a link swapped in after its path check.**
   - Was: a file tool checked a name inside `--mcp-file-root`, then opened it, so a link swapped in between could redirect the read or write.
   - Effect: each tool opens the checked path through no link and reads through that descriptor; Linux refuses a link inside the open itself.

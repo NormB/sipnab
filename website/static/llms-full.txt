@@ -59186,6 +59186,12 @@ the key. sipnab checks it in one of two modes:
 | `plain` (default) | The secret itself, in the HEP auth-key chunk (`0x000e`) | Kamailio `siptrace`, another sipnab. A sniffer on the path can read and replay it |
 | `hmac` | A per-packet HMAC-SHA256 token over the whole packet, with a timestamp and a nonce | Another sipnab only |
 
+A listener in `plain` mode on a non-loopback address, without
+`--hep-listen-transport tls`, logs a warning at startup that begins
+`HEP listener on ADDRESS is non-loopback and takes --hep-auth-mode plain
+without TLS`, then starts. To clear it, use `hmac` mode when the sender is
+sipnab, or `--hep-listen-transport tls`, or bind to loopback.
+
 ### Create the key
 
 ```bash
