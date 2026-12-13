@@ -220,7 +220,8 @@ Then change the drop-in's `--metrics` flag:
 
 ```text
 --metrics 0.0.0.0:9091 --metrics-auth-file /etc/sipnab/metrics.auth \
-  --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key
+  --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key \
+  --metrics-allowed-host capture01.example.net
 ```
 
 On the Prometheus machine, put the CA certificate and the password where the

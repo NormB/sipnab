@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use parking_lot::RwLock;
 use sipnab::capture::{Packet, PacketProcessor};
-use sipnab::output::prometheus_server::start_metrics_server;
+use sipnab::output::prometheus_server::{MetricsAccess, start_metrics_server};
 use sipnab::rtp::stream_store::StreamStore;
 use sipnab::sip::dialog_store::DialogStore;
 
@@ -123,14 +123,14 @@ fn standalone_scrape_publishes_wired_counters() -> Result<(), TestError> {
         EPHEMERAL,
         answered_call()?,
         Arc::new(RwLock::new(StreamStore::new(100))),
-        None,
+        MetricsAccess::default(),
         None,
         None,
         sipnab::output::prometheus_server::DEFAULT_MAX_CONCURRENT_CONNECTIONS,
     )
     .map_err(|e| format!("metrics server binds: {e}"))?;
 
-    let resp = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n")?;
+    let resp = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?;
     assert!(resp.starts_with("HTTP/1.1 200 OK"), "got: {resp:?}");
 
     let packets = resp
@@ -187,14 +187,14 @@ fn standalone_scrape_publishes_the_undecodable_series() -> Result<(), TestError>
         EPHEMERAL,
         answered_call()?,
         Arc::new(RwLock::new(StreamStore::new(100))),
-        None,
+        MetricsAccess::default(),
         None,
         None,
         sipnab::output::prometheus_server::DEFAULT_MAX_CONCURRENT_CONNECTIONS,
     )
     .map_err(|e| format!("metrics server binds: {e}"))?;
 
-    let resp = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: x\r\n\r\n")?;
+    let resp = http_request(addr, "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?;
     assert!(resp.starts_with("HTTP/1.1 200 OK"), "got: {resp:?}");
 
     let frames = resp

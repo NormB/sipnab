@@ -456,7 +456,7 @@ CI covers success and failure.
 
 **Priority / type / effort:** P2 / verified operational-doc mismatch / docs S, tracing L
 
-**Evidence:** [`contrib/observability/README.md:145-159`](https://github.com/NormB/sipnab/blob/main/contrib/observability/README.md#L145-L159)<!-- "### Runtime dependencies" --> says the full/audio binary
+**Evidence:** [`contrib/observability/README.md:149-163`](https://github.com/NormB/sipnab/blob/main/contrib/observability/README.md#L149-L163)<!-- "### Runtime dependencies" --> says the full/audio binary
 links libasound and refuses startup without it. The current install guide says
 audio is lazily loaded and the executable starts without ALSA
 ([`docs/install.md:465-471`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L465-L471)). The guide advertises Sipnab “metrics and traces”

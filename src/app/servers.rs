@@ -592,7 +592,10 @@ pub fn start_servers(
             bind_addr,
             Arc::clone(dialog_store),
             Arc::clone(stream_store),
-            auth,
+            crate::output::prometheus_server::MetricsAccess {
+                basic_auth: auth,
+                allowed_hosts: cli.listener_args.metrics_allowed_host.clone(),
+            },
             // Cloned, not moved: the API and MCP doors below read the same
             // meter, and one capture has one queue.
             capture_meter.clone(),

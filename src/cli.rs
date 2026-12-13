@@ -3353,6 +3353,20 @@ pub struct ListenerArgs {
     #[arg(help_heading = "Network listeners", long, value_name = "FILE")]
     pub metrics_auth_file: Option<std::path::PathBuf>,
 
+    /// Additional `Host` header values the metrics endpoint accepts
+    /// (repeatable), against DNS rebinding. Accepted by default:
+    /// `localhost`, `127.0.0.1`, `::1` and the bound address, on any port
+    /// (any IP address on a `0.0.0.0` / `::` bind). Add the name Prometheus
+    /// scrapes by; `name:port` pins the port. `*` disables the check (not
+    /// recommended).
+    #[arg(
+        help_heading = "Network listeners",
+        long,
+        value_name = "HOST",
+        requires = "metrics"
+    )]
+    pub metrics_allowed_host: Vec<String>,
+
     /// Report this run's heartbeat to a fleet center (`sipnab fleet serve`)
     /// at this URL: `https://HOST:PORT`, or `http://` to loopback only. Each
     /// heartbeat carries this run's inventory (`GET /v1/inventory`) and

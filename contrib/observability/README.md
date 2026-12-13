@@ -44,8 +44,12 @@ Then run sipnab locally with metrics exposed:
 printf 'prometheus:%s\n' "$(openssl rand -hex 16)" > /etc/sipnab/metrics-auth
 chmod 0600 /etc/sipnab/metrics-auth
 sipnab -N -L 0.0.0.0:9060 --hep-allow 192.0.2.0/24 --metrics 0.0.0.0:9100 \
-    --metrics-auth-file /etc/sipnab/metrics-auth
+    --metrics-auth-file /etc/sipnab/metrics-auth --metrics-allowed-host sipnab
 ```
+
+Prometheus scrapes the name `sipnab`, and the endpoint answers only the
+names it knows, against DNS rebinding.
+`--metrics-allowed-host sipnab` adds that name.
 
 A non-loopback `--metrics` bind without credentials is refused at startup.
 

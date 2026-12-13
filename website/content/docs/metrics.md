@@ -255,6 +255,23 @@ Both publish the same series with the same values, so a rule or dashboard
 built against one works against the other. Every series in the table above is
 on both.
 
+### Which `Host` names the metrics server answers
+
+The standalone metrics server refuses a request whose `Host` header names a
+host it does not know, as the REST API does. This stops DNS rebinding: a web
+page that points its own name at `127.0.0.1` cannot read a loopback endpoint
+through your browser.
+
+- It answers `localhost`, `127.0.0.1`, `::1` and the address `--metrics`
+  binds, on any port. On a `0.0.0.0` or `::` bind it answers any IP address.
+- Any other name gets `403`, before the credential check. A request with no
+  `Host` gets `400`.
+- When Prometheus scrapes by name, add that name with
+  `--metrics-allowed-host capture01.example.net` (repeatable). A
+  `name:port` entry accepts that port only.
+- `--metrics-allowed-host '*'` turns the check off. Pair that with a
+  firewall that admits only your scrapers.
+
 ## Prometheus scrape config
 
 ```yaml
@@ -281,7 +298,8 @@ server (`--metrics`) serves HTTPS instead of plain HTTP on its port:
 ```bash
 sudo sipnab -N -d eth0 --user sipnab --metrics 0.0.0.0:9090 \
   --metrics-auth-file /etc/sipnab/metrics.auth \
-  --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key
+  --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key \
+  --metrics-allowed-host capture01.example.net
 ```
 
 A root run reads the credential file, the certificate and the key after it

@@ -446,7 +446,7 @@ sipnab -N \
   --mcp --mcp-transport http --mcp-bind 0.0.0.0:8731 --mcp-signing-key-file mcp-signing.key \
     --mcp-tls-cert capture01.pem --mcp-tls-key capture01.key --mcp-allowed-host capture01.example.net \
   --metrics 0.0.0.0:9443 --metrics-auth-file metrics.auth \
-    --metrics-tls-cert capture01.pem --metrics-tls-key capture01.key
+    --metrics-tls-cert capture01.pem --metrics-tls-key capture01.key --metrics-allowed-host capture01.example.net
 ```
 
 Make the three credential files first:
