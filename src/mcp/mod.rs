@@ -56,6 +56,8 @@ pub mod errors;
 mod export_audio_stream_tests;
 pub mod live;
 pub mod load;
+#[cfg(feature = "mcp-http")]
+pub(crate) mod login_throttle;
 // No outer doc comment on a module whose file already carries a `//!` one. The
 // two are concatenated, and rustdoc then resolves the WHOLE block in the parent
 // scope: `metrics`'s own `[`MAX_TOOLS`]` stopped resolving the moment a summary
