@@ -8,6 +8,15 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Security
+
+- **`ecdsa` goes from 0.17.0 to 0.17.1 in `Cargo.lock` (RUSTSEC-2026-0675).**
+  - Was: `ecdsa` 0.17.0 reused the [RFC 6979](https://www.rfc-editor.org/rfc/rfc6979.html) nonce when it signed a caller's digest with a P-521 key, which disclosed the key.
+  - Effect: A scan of `Cargo.lock` no longer reports the advisory; `elliptic-curve`, which `ecdsa` requires, goes to 0.14.3.
+  - Limit: sipnab signs vCons with ES256 on P-256 and does not depend on `p521`, so released binaries did not reach the faulty code.
+
 ## [0.5.292] - 2026-12-14
 
 ### Added
