@@ -5413,7 +5413,18 @@ fn install_path_sandbox(cli: &Cli, config: &Config) -> crate::sandbox::LandlockS
     if mode == crate::sandbox::SandboxMode::Off {
         return crate::sandbox::LandlockStatus::Disabled;
     }
-    let paths = sandbox_paths(cli, config, &crate::capture::archive::run_extraction_dirs());
+    // `--seccomp enforce` reads its allowlist AFTER this ruleset installs (step
+    // 19), so the list must be one of the files the ruleset lets it read.
+    let allowlist = (seccomp_mode(cli) == crate::seccomp::SeccompMode::Enforce)
+        .then(|| std::env::var_os(crate::seccomp::ALLOWLIST_ENV))
+        .flatten()
+        .map(std::path::PathBuf::from);
+    let paths = sandbox_paths(
+        cli,
+        config,
+        &crate::capture::archive::run_extraction_dirs(),
+        allowlist.as_deref(),
+    );
     let status = crate::sandbox::install(&paths);
     let line = crate::sandbox::startup_line(&status);
     if status.is_enforced() {
@@ -5433,10 +5444,15 @@ fn install_path_sandbox(cli: &Cli, config: &Config) -> crate::sandbox::LandlockS
 /// `extracted` is where `-I` unpacked archive members. Passed in rather than
 /// read from the run's holder here, so the plan is a function of its
 /// arguments and a test of it cannot see another test's extraction.
+///
+/// `seccomp_allowlist` is the file `--seccomp enforce` reads after the
+/// ruleset is in force; `None` when the run does not enforce one. Passed in,
+/// not read from the environment here, for the same reason.
 fn sandbox_paths(
     cli: &Cli,
     config: &Config,
     extracted: &[std::path::PathBuf],
+    seccomp_allowlist: Option<&std::path::Path>,
 ) -> crate::sandbox::SandboxPaths {
     let mut paths = crate::sandbox::SandboxPaths::default();
 
@@ -5459,6 +5475,12 @@ fn sandbox_paths(
             paths.output_dirs.push(dir.to_path_buf());
         }
     }
+    // The MCP file tools open, write and create directories under
+    // `--mcp-file-root` after the ruleset is in force: read and write, and
+    // only when the root is named.
+    if let Some(root) = cli.mcp_args.mcp_file_root.as_ref() {
+        paths.output_dirs.push(std::path::PathBuf::from(root));
+    }
     #[cfg(feature = "tls")]
     if let Some(keylog) = cli.tls_args.keylog.as_ref() {
         paths.read_files.push(std::path::PathBuf::from(keylog));
@@ -5466,6 +5488,9 @@ fn sandbox_paths(
     #[cfg(feature = "tls")]
     if let Some(key) = cli.tls_args.tls_key.as_ref() {
         paths.read_files.push(std::path::PathBuf::from(key));
+    }
+    if let Some(list) = seccomp_allowlist {
+        paths.read_files.push(list.to_path_buf());
     }
     // The same directory the panic hook writes to, resolved the one way it
     // is resolved anywhere: a second reading of the config would be a second
@@ -14562,7 +14587,7 @@ mod startup_refusal_tests {
     fn the_sandbox_grants_each_input_and_the_output_directory_not_the_file() -> Result<(), TestError>
     {
         let cli = cli_from(&["-I", "a.pcap", "-I", "caps/", "-O", "/srv/out/run.pcap"]);
-        let paths = sandbox_paths(&cli, &Config::default(), &[]);
+        let paths = sandbox_paths(&cli, &Config::default(), &[], None);
         assert_eq!(
             paths.inputs,
             vec![
@@ -14589,6 +14614,7 @@ mod startup_refusal_tests {
             &cli_from(&["-I", "set.tgz"]),
             &Config::default(),
             std::slice::from_ref(&extracted),
+            None,
         );
         assert_eq!(paths.inputs, vec![std::path::PathBuf::from("set.tgz")]);
         assert_eq!(paths.output_dirs, vec![extracted]);
@@ -14597,8 +14623,42 @@ mod startup_refusal_tests {
 
     #[test]
     fn a_bare_output_filename_adds_no_output_directory() -> Result<(), TestError> {
-        let paths = sandbox_paths(&cli_from(&["-O", "run.pcap"]), &Config::default(), &[]);
+        let paths = sandbox_paths(
+            &cli_from(&["-O", "run.pcap"]),
+            &Config::default(),
+            &[],
+            None,
+        );
         assert!(paths.output_dirs.is_empty(), "got {:?}", paths.output_dirs);
+        Ok(())
+    }
+
+    /// `--mcp-file-root` is granted as a directory to read and write, since
+    /// the MCP file tools open, write and create directories in it; a run
+    /// without it grants nothing for MCP.
+    #[test]
+    fn the_sandbox_grants_the_mcp_file_root_only_when_named() -> Result<(), TestError> {
+        let root = std::path::PathBuf::from("/srv/sipnab-mcp");
+        let named = cli_from(&[
+            "-I",
+            "a.pcap",
+            "--mcp",
+            "--mcp-file-root",
+            "/srv/sipnab-mcp",
+        ]);
+        let paths = sandbox_paths(&named, &Config::default(), &[], None);
+        assert_eq!(
+            paths.output_dirs,
+            vec![root.clone()],
+            "the MCP file root must be writable under the sandbox"
+        );
+        let unnamed = cli_from(&["-I", "a.pcap", "--mcp"]);
+        let paths = sandbox_paths(&unnamed, &Config::default(), &[], None);
+        assert!(
+            !paths.output_dirs.contains(&root) && paths.output_dirs.is_empty(),
+            "nothing is granted for MCP without --mcp-file-root: {:?}",
+            paths.output_dirs
+        );
         Ok(())
     }
 
@@ -14608,7 +14668,7 @@ mod startup_refusal_tests {
     #[test]
     fn the_keylog_and_the_tls_key_are_granted_as_files_to_read() -> Result<(), TestError> {
         let cli = cli_from(&["--keylog", "keys.log", "--tls-key", "server.pem"]);
-        let paths = sandbox_paths(&cli, &Config::default(), &[]);
+        let paths = sandbox_paths(&cli, &Config::default(), &[], None);
         assert_eq!(
             paths.read_files,
             vec![
@@ -14619,13 +14679,29 @@ mod startup_refusal_tests {
         Ok(())
     }
 
+    /// The allowlist `--seccomp enforce` reads is read after the ruleset is in
+    /// force, so it is granted as a file to read; without it the two
+    /// controls could not run together.
+    #[test]
+    fn the_seccomp_allowlist_is_granted_as_a_file_to_read() -> Result<(), TestError> {
+        let cli = cli_from(&["-I", "a.pcap"]);
+        let list = std::path::Path::new("/etc/sipnab/seccomp.allow");
+        let paths = sandbox_paths(&cli, &Config::default(), &[], Some(list));
+        assert_eq!(
+            paths.read_files,
+            vec![list.to_path_buf()],
+            "the allowlist enforce reads after the ruleset must be readable under it"
+        );
+        Ok(())
+    }
+
     /// The crash directory granted is the one the panic hook writes to,
     /// resolved from the same `[crash]` section.
     #[test]
     fn the_crash_directory_granted_is_the_configured_report_directory() -> Result<(), TestError> {
         let mut config = Config::default();
         config.crash.report_dir = Some(std::path::PathBuf::from("/var/crash/sipnab"));
-        let paths = sandbox_paths(&cli_from(&[]), &config, &[]);
+        let paths = sandbox_paths(&cli_from(&[]), &config, &[], None);
         assert_eq!(
             paths.crash_dir,
             Some(std::path::PathBuf::from("/var/crash/sipnab"))
