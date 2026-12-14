@@ -5473,6 +5473,12 @@ fn sandbox_paths(
             paths.output_dirs.push(dir.to_path_buf());
         }
     }
+    // The MCP file tools open, write and create directories under
+    // `--mcp-file-root` after the ruleset is in force: read and write, and
+    // only when the root is named.
+    if let Some(root) = cli.mcp_args.mcp_file_root.as_ref() {
+        paths.output_dirs.push(std::path::PathBuf::from(root));
+    }
     #[cfg(feature = "tls")]
     if let Some(keylog) = cli.tls_args.keylog.as_ref() {
         paths.read_files.push(std::path::PathBuf::from(keylog));
@@ -14622,6 +14628,35 @@ mod startup_refusal_tests {
             None,
         );
         assert!(paths.output_dirs.is_empty(), "got {:?}", paths.output_dirs);
+        Ok(())
+    }
+
+    /// `--mcp-file-root` is granted as a directory to read and write, since
+    /// the MCP file tools open, write and create directories in it; a run
+    /// without it grants nothing for MCP.
+    #[test]
+    fn the_sandbox_grants_the_mcp_file_root_only_when_named() -> Result<(), TestError> {
+        let root = std::path::PathBuf::from("/srv/sipnab-mcp");
+        let named = cli_from(&[
+            "-I",
+            "a.pcap",
+            "--mcp",
+            "--mcp-file-root",
+            "/srv/sipnab-mcp",
+        ]);
+        let paths = sandbox_paths(&named, &Config::default(), &[], None);
+        assert_eq!(
+            paths.output_dirs,
+            vec![root.clone()],
+            "the MCP file root must be writable under the sandbox"
+        );
+        let unnamed = cli_from(&["-I", "a.pcap", "--mcp"]);
+        let paths = sandbox_paths(&unnamed, &Config::default(), &[], None);
+        assert!(
+            !paths.output_dirs.contains(&root) && paths.output_dirs.is_empty(),
+            "nothing is granted for MCP without --mcp-file-root: {:?}",
+            paths.output_dirs
+        );
         Ok(())
     }
 

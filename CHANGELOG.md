@@ -12,6 +12,10 @@ entry that carries them.
 
 ### Fixed
 
+- **The MCP file tools work under `--sandbox`.**
+  - Was: The path sandbox did not grant `--mcp-file-root`, so `open_capture`, `export_capture` and `build_evidence_package` failed with `Permission denied`.
+  - Effect: With `--mcp-file-root` set, the sandbox grants that directory for reading and writing; without it, nothing more.
+  - Docs: [Bound the files it can open](docs/least-privilege.md#bound-the-files-it-can-open-landlock)
 - **`--sandbox` and `--seccomp enforce` now run together.**
   - Was: The path sandbox installed first and did not grant the allowlist file, so `enforce` could not read it and refused to start.
   - Effect: The sandbox grants the file `SIPNAB_SECCOMP_ALLOWLIST` names, read-only.

@@ -346,7 +346,7 @@ pub struct SandboxPaths {
     /// Captures being read: `-I`, a directory, or a glob's matches.
     pub inputs: Vec<PathBuf>,
     /// Directories written to: `-O`'s parent, `--split` siblings, the vCon
-    /// export directory.
+    /// export directory, `--mcp-file-root`.
     pub output_dirs: Vec<PathBuf>,
     /// Files read for the life of the run: the TLS keylog, signing keys.
     pub read_files: Vec<PathBuf>,

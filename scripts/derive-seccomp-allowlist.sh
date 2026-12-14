@@ -75,31 +75,34 @@ QUIET_SHAPES_FOR_CONVERGENCE=2
 # classify's command substitution, because bash 3.2 (the /bin/bash on macOS)
 # refuses a `case` pattern's unmatched `)` inside `$(...)`: "syntax error near
 # unexpected token `;;'", which stopped the script from parsing at all there.
+#
+# One awk pass, each number once per shape: a run under live traffic leaves
+# tens of thousands of records, and a fork per record with a list appended to
+# per record took over an hour to classify 47,000 of them.
+#
+# The kernel log's `audit: type=1326` and the audit log's `type=SECCOMP` are
+# the same record. `syscall=` is the number; the audit log's enriched
+# `SYSCALL=` (the name) is capitalized, and awk matches case.
 shape_table() {
-	current=""
-	name=""
-	while IFS= read -r line; do
-		case "$line" in
-		"== SHAPE "*)
-			if [ -n "$name" ]; then
-				printf '%s\t%s\n' "$name" "$current"
-			fi
-			name=${line#== SHAPE }
-			current=""
-			;;
-		# The kernel log's `audit: type=1326` and the audit log's
-		# `type=SECCOMP` are the same record. `syscall=` is the number;
-		# the audit log's enriched `SYSCALL=` (the name) is capitalized,
-		# and sed matches case.
-		*type=1326* | *type=SECCOMP*)
-			nr=$(printf '%s' "$line" | sed -n 's/.*syscall=\([0-9]*\).*/\1/p')
-			[ -n "$nr" ] && current="$current $nr"
-			;;
-		esac
-	done
-	if [ -n "$name" ]; then
-		printf '%s\t%s\n' "$name" "$current"
-	fi
+	awk '
+	/^== SHAPE / {
+		if (name != "") print name "\t" current
+		name = substr($0, 10)
+		current = ""
+		split("", seen)
+		next
+	}
+	/type=1326|type=SECCOMP/ {
+		if (match($0, /syscall=[0-9]+/)) {
+			nr = substr($0, RSTART + 8, RLENGTH - 8)
+			if (!(nr in seen)) {
+				seen[nr] = 1
+				current = current " " nr
+			}
+		}
+	}
+	END { if (name != "") print name "\t" current }
+	'
 }
 
 # ── The judge, which is the testable half ───────────────────────────────────
