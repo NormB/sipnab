@@ -94,7 +94,7 @@ The empty `ExecStart=` clears the packaged command before the new one.
 
 Derive the list on this machine, against the installed binary, while SIP
 traffic flows on the interface. The script and the capture it replays are in
-the source tree of the release you installed, 0.5.289 or later; the commands
+the source tree of the release you installed, 0.5.289 or later. The commands
 fetch them for that version, since a list must come from the script of the
 binary it is for. `eth0` is your capture interface:
 
