@@ -300,7 +300,11 @@ pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
 /// As [`read`], or `InvalidData` when the bytes are not UTF-8 (the error
 /// [`std::fs::read_to_string`] gives).
 #[cfg_attr(
-    all(not(test), not(any(feature = "api", feature = "vcon"))),
+    all(
+        not(any(feature = "api", feature = "vcon")),
+        // The unit tests below call it; they compile under this cfg.
+        not(all(test, unix, not(target_arch = "wasm32"), feature = "native"))
+    ),
     expect(
         dead_code,
         reason = "its readers, the fleet member and the vCon key and fetch files, need `api` or `vcon`"
@@ -563,7 +567,7 @@ mod tests {
         let loaded = crate::tls_files::pem_private_key(&mount, "API TLS");
         assert!(
             loaded.is_ok(),
-            "a 0644 key uid {other} owns loads for uid {me}: {:?}",
+            "a 0644 key another user owns loads: {:?}",
             loaded.err()
         );
         Ok(())
@@ -1297,19 +1301,24 @@ mod tests {
         assert_eq!(
             read_private(&mount)?,
             b"s3cret",
-            "a file uid {other} owns at 0644 is read by uid {me}"
+            "a file another user owns at 0644 is read"
         );
-        for (owner, text) in [
+        for (owner, whose, text) in [
             (
                 other,
+                "another user",
                 "can be written by every user (mode 0646); chmod o-w it",
             ),
-            (me, "can be written by every user (mode 0646); chmod o-w it"),
+            (
+                me,
+                "this user",
+                "can be written by every user (mode 0646); chmod o-w it",
+            ),
         ] {
             let open = install_as_found(dir.path(), "open", b"s3cret", owner, 0o646);
             let err = read_private(&open)
                 .err()
-                .ok_or(format!("a 0646 file uid {owner} owns must be refused"))?;
+                .ok_or(format!("a 0646 file {whose} owns must be refused"))?;
             assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{err}");
             assert!(err.to_string().contains(text), "{err}");
         }
