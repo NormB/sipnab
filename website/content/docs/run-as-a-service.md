@@ -105,20 +105,22 @@ curl -s 127.0.0.1:9090/metrics | head -3
 sipnab_responses_total{code="1xx"} 0
 ```
 
-Confirm it runs as `sipnab` and holds only the two capabilities:
+Confirm it runs as `sipnab` and has given its capabilities up once the
+capture opened:
 
 ```bash
 # Run all of these, in order.
 ps -o user=,args= -C sipnab
-grep CapEff "/proc/$(pgrep -x sipnab)/status"
+grep -h CapEff /proc/"$(pgrep -x sipnab)"/task/*/status | sort -u
 ```
 
 ```text
 sipnab   /usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090
-CapEff:	0000000000003000
+CapEff:	0000000000000000
 ```
 
-`0x3000` is bit 12 (`CAP_NET_ADMIN`) and bit 13 (`CAP_NET_RAW`).
+The unit grants `CAP_NET_RAW` and `CAP_NET_ADMIN` to open the device. Each
+thread empties its capability sets once the capture is open.
 
 Prometheus also listens on port 9090 by default. On a host that runs both,
 move one of them, for example with `--metrics 127.0.0.1:9100` in a drop-in.

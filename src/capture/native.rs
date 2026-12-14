@@ -522,7 +522,10 @@ pub fn start_capture(
             let paths = paths.clone();
             thread::Builder::new()
                 .name("capture-file".to_string())
-                .spawn(move || file::capture_files(&paths, &config, tx, ready_tx))
+                .spawn(move || {
+                    crate::privilege::shed_thread_capabilities_or_warn("file reader");
+                    file::capture_files(&paths, &config, tx, ready_tx)
+                })
                 .context("Failed to spawn file reader thread")?
         }
         CaptureSource::Uprobe { targets, backend } => {
@@ -832,6 +835,9 @@ where
             spawned.handles,
         ));
     }
+    // Every member opened its own source, in its own thread; this one only
+    // forwards and reaps.
+    crate::privilege::shed_thread_capabilities_or_warn("capture coordinator");
     if let Some(ready) = ready_tx {
         let _ = ready.send(Ok(()));
     }

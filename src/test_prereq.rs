@@ -95,6 +95,7 @@ pub const KNOWN: &[&str] = &[
     "groff",
     "node",
     "python3",
+    "setcap",
     "setpriv",
     "strings",
     "tar",

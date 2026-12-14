@@ -20,6 +20,15 @@ entry that carries them.
   - Was: since 0.5.287 a tree past PATH_MAX gave one such warning per directory level.
   - Effect: one warning names the path and the cause, such as `File name too long (os error 36)`, and the walk does not enter that directory.
 
+### Security
+
+- **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
+  - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
+  - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
+  - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
+  - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
+  - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
+
 ## [0.5.288] - 2026-12-13
 
 ### Security
