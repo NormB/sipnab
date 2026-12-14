@@ -1637,6 +1637,21 @@ static SPECS: &[Spec] = &[
         &[],
     ),
     (
+        "exec-pass-env",
+        Kind::Text {
+            accept: &["PATH", "HOOK_TOKEN", "_x", "a1"],
+            reject: &[
+                ("", 2),
+                (" ", 2),
+                ("0", 2),
+                ("1A", 2),
+                ("A=B", 2),
+                ("abc def", 2),
+            ],
+        },
+        &[],
+    ),
+    (
         "metrics",
         Kind::Text {
             accept: &["0", "10", "127.0.0.1:9999", "127.0.0.1:0"],
@@ -4206,6 +4221,7 @@ fn fingerprint(cli: &sipnab::cli::Cli, config: &sipnab::config::Config) -> Strin
         format!("{:?}", cli.leg_correlation_window_ms(config)),
         format!("{:?}", cli.active_idle_window_secs(config)),
         format!("{:?}", cli.exec_queue_depth(config)),
+        format!("{:?}", cli.exec_pass_env(config)),
         format!("{:?}", cli.lint_max_per_rule(config)),
         format!("{:?}", cli.quality_bands(config)),
         format!("{:?}", cli.mcp_tool_selection(config)),

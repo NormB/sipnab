@@ -58,6 +58,7 @@
 --on-quality-exec	mention-only	COMMAND EXECUTION. Every EventExecEngine::new in the corpus passes None for the quality command
 --exec-rate-limit	parse-only	the value's effect is proven only via engine.set_exec_rate_limit(0) called in-test; neither wiring site is asserted
 --exec-queue-depth	behavior	the_exec_queue_depth_reaches_the_engine_the_plan_builds (tests/bootstrap_test.rs); (spawned, queue_full) moves 2,2 -> 4,0
+--exec-pass-env	behavior	exec_pass_env_reaches_the_hooks_the_plan_builds (tests/bootstrap_test.rs); a dialog hook sees CARGO_MANIFEST_DIR only when the flag or [security] exec_pass_env names it
 --metrics-auth	behavior	metrics_tls_keeps_basic_auth (tests/listener_tls_test.rs) passes --metrics-auth scrape:s3cret: no credential is 401, the right Basic credential is 200, over HTTPS; metrics_the_plaintext_credential_warning_fires_only_without_tls passes it on a 0.0.0.0 bind
 --api-key	behavior	auth_accepts_correct_bearer_and_rejects_everything_else (tests/api_test.rs): 200 vs 401 across five shapes
 --api-signing-key	behavior	seven tests in tests/api_token_test.rs: expiry, forgery, tampering, rotation, scope
