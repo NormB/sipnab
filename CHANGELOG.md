@@ -20,6 +20,12 @@ entry that carries them.
   - Was: since 0.5.287 a tree past PATH_MAX gave one such warning per directory level.
   - Effect: one warning names the path and the cause, such as `File name too long (os error 36)`, and the walk does not enter that directory.
 
+### Security
+
+- **The `--metrics` endpoint reads at most 16 KiB of a request head.**
+  - Was: an unended header line grew in memory while the client kept sending, before the `Host` and credential checks: 2 GB in five seconds.
+  - Effect: a head longer than 16 KiB gets `431` and the connection closes.
+
 ## [0.5.289] - 2026-12-13
 
 ### Security

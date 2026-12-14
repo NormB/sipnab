@@ -346,6 +346,13 @@ fn host_allowlist(bind: SocketAddr, extra_allowed_hosts: &[String]) -> Arc<HostA
 /// handshake included.
 const CONNECTION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// The most bytes of a request head, request line and header lines
+/// together, the endpoint reads. A scrape sends a few hundred. Without a
+/// bound, one connection that never ended a header line grew the line in
+/// memory for as long as it kept sending: 2 GB in under five seconds, before
+/// the `Host` and credential checks.
+const MAX_REQUEST_HEAD_BYTES: u64 = 16 * 1024;
+
 /// A connection the handler reads a request from and writes a response to:
 /// the TCP stream itself, or a TLS stream over it.
 trait ReadWrite: Read + Write {}
@@ -474,12 +481,19 @@ struct RequestHead {
     transfer_encoding: bool,
     /// `Expect: 100-continue` was sent.
     expects_continue: bool,
+    /// The head ran past [`MAX_REQUEST_HEAD_BYTES`] before its blank line;
+    /// the rest of it was never read.
+    too_large: bool,
 }
 
 impl RequestHead {
     /// What follows the answer to this request: its body is never read, so
-    /// any body it declared is left unread.
+    /// any body it declared is left unread, and neither is the rest of a
+    /// head that ran past the bound.
     fn after_answer(&self) -> crate::early_answer::AfterAnswer {
+        if self.too_large {
+            return crate::early_answer::AfterAnswer::CloseAndDrain;
+        }
         let body_left = self.transfer_encoding || self.content_length.is_some_and(|n| n > 0);
         crate::early_answer::after_answer(
             body_left,
@@ -491,10 +505,11 @@ impl RequestHead {
 }
 
 /// Read the request line and header lines from `stream`, up to the blank
-/// line. A read that fails ends the head where it stopped.
+/// line and at most [`MAX_REQUEST_HEAD_BYTES`]. A read that fails ends the
+/// head where it stopped.
 fn read_request_head(stream: &mut dyn ReadWrite) -> RequestHead {
     let mut head = RequestHead::default();
-    let mut reader = BufReader::new(&mut *stream);
+    let mut reader = BufReader::new(Read::take(&mut *stream, MAX_REQUEST_HEAD_BYTES));
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).is_err() {
         return head;
@@ -508,7 +523,10 @@ fn read_request_head(stream: &mut dyn ReadWrite) -> RequestHead {
     loop {
         let mut line = String::new();
         match reader.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
+            Ok(0) | Err(_) => {
+                head.too_large = reader.get_ref().limit() == 0;
+                break;
+            }
             Ok(_) => {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
@@ -552,6 +570,14 @@ fn answer_metrics_request(
     let path = &request.path;
     let auth_header = request.authorization.as_deref();
     if !request.line_read {
+        return;
+    }
+    if request.too_large {
+        write_simple(
+            stream,
+            "431 Request Header Fields Too Large",
+            "431 Request Header Fields Too Large\n",
+        );
         return;
     }
 
@@ -1180,6 +1206,41 @@ mod tests {
         )
         .map_err(|e| format!("server should bind: {e:?}"))?;
         Ok(addr)
+    }
+
+    /// A request head longer than `MAX_REQUEST_HEAD_BYTES` gets `431` and no
+    /// counters, whatever it carries, and a head of exactly the bound is
+    /// still served.
+    #[test]
+    fn a_request_head_past_the_bound_is_refused() -> Result<(), TestError> {
+        let addr = host_test_server(MetricsAccess {
+            basic_auth: None,
+            allowed_hosts: Vec::new(),
+        })?;
+        let bound = usize::try_from(MAX_REQUEST_HEAD_BYTES)?;
+        let head = |pad: usize| {
+            format!(
+                "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Pad: {}\r\n\r\n",
+                "a".repeat(pad)
+            )
+        };
+        let framing = head(0).len();
+
+        let resp = http_request(addr, &head(bound))?;
+        assert!(
+            resp.starts_with("HTTP/1.1 431 "),
+            "a head past the bound is refused: {:?}",
+            &resp[..resp.len().min(80)]
+        );
+        assert!(!resp.contains("sipnab_"), "no counters: {resp:?}");
+
+        let resp = http_request(addr, &head(bound - framing))?;
+        assert!(
+            resp.starts_with("HTTP/1.1 200 OK"),
+            "a head of exactly the bound is served: {:?}",
+            &resp[..resp.len().min(80)]
+        );
+        Ok(())
     }
 
     /// DNS rebinding: a page that points its own name at `127.0.0.1` sends
