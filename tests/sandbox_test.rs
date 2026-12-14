@@ -604,3 +604,60 @@ fn seccomp_enforce_without_an_allowlist_refuses_to_capture() -> Result<(), TestE
     assert!(ok, "--seccomp off must still capture:\n{log}");
     Ok(())
 }
+
+/// `--sandbox required` and `--seccomp enforce` run together: the path
+/// sandbox grants the allowlist the filter reads after it.
+///
+/// Through 0.5.287 the ruleset installed first and left the list out, so the
+/// filter's read came back `EACCES` and `enforce` refused every run that
+/// asked for both. The list here permits every system call number below 231
+/// and every higher one a run makes on x86_64 and aarch64, so the filter
+/// installs and kills nothing.
+#[test]
+fn the_path_sandbox_and_an_enforcing_filter_run_together() -> Result<(), TestError> {
+    if !landlock_or_skip() {
+        return Ok(());
+    }
+    if !test_prereq::present(
+        "seccomp",
+        test_prereq::Need::Optional("seccomp exists on Linux only; CI's Linux runners have it."),
+        sipnab::seccomp::audit_arch()
+            .map(|_| ())
+            .ok_or_else(|| "this build knows no AUDIT_ARCH token".to_owned()),
+    ) {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let list = dir.path().join("seccomp.allow");
+    // A classic-BPF filter holds at most 254 calls, so not every number fits:
+    // every call below 231, and the higher ones a run makes on x86_64 and
+    // aarch64 (openat, newfstatat, accept4, epoll, prlimit64, getrandom,
+    // statx, rseq, clone3, faccessat2 and their neighbors).
+    let high = [
+        231, 232, 233, 242, 257, 262, 270, 273, 278, 281, 288, 290, 291, 293, 302, 318, 332, 334,
+        435, 439,
+    ];
+    let numbers: Vec<String> = (0..231).chain(high).map(|n: u32| n.to_string()).collect();
+    let header = format!(
+        "{} {}\n",
+        sipnab::seccomp::FEATURES_HEADER,
+        sipnab::cli::compiled_features().join(",")
+    );
+    std::fs::write(&list, header + &numbers.join("\n"))?;
+    let out = Command::new(sipnab_bin())
+        .args(["-N", "-I"])
+        .arg(fixture_capture())
+        .args(["--sandbox", "required", "--seccomp", "enforce"])
+        .env("SIPNAB_SECCOMP_ALLOWLIST", &list)
+        .output()?;
+    let mut log = String::from_utf8_lossy(&out.stdout).into_owned();
+    log.push_str(&String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "both controls together must capture:\n{log}"
+    );
+    assert!(log.contains("path sandbox ENFORCED"), "{log}");
+    assert!(log.contains("Syscall filter ENFORCING"), "{log}");
+    assert!(log.contains("packets captured"), "{log}");
+    Ok(())
+}

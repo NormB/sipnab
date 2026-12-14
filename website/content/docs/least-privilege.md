@@ -364,7 +364,8 @@ Any file the run writes after this, `-O` included, is a path inside `DIR`.
 
 `--sandbox` uses Linux's Landlock to limit which paths the process can open
 once startup is over, to the ones the run names: its inputs, outputs, key
-files and configuration.
+files and configuration. The sandbox grants `--mcp-file-root` for reading and
+writing, so the MCP file tools work under it.
 
 - `--sandbox best-effort` confines the run where the kernel has Landlock, and
   warns and runs unconfined where it does not.
@@ -410,7 +411,11 @@ force.
 2. **`--seccomp enforce`** kills the process on a call outside an allowlist,
    which you derive on the host that runs the capture and name with
    `SIPNAB_SECCOMP_ALLOWLIST`: a file of syscall numbers, one per line, `#`
-   comments allowed.
+   comments allowed, with a `# sipnab-features: <features>` line naming the
+   features of the binary the script derived the list against. `enforce` refuses a
+   list without that line, and a binary carrying a feature the line does not
+   name. With `SIPNAB_DERIVE_OUT=<file>`, the script below writes the file in
+   that form once the set settles.
 
 Without a list, `enforce` refuses to start, with exit `1`:
 
@@ -419,7 +424,7 @@ Without a list, `enforce` refuses to start, with exit `1`:
 ```
 
 `scripts/derive-seccomp-allowlist.sh <sipnab> <interface>`, run as root, runs
-sipnab in sixteen shapes under `--seccomp log`, streams the log the records go
+sipnab in eighteen shapes under `--seccomp log`, streams the log the records go
 to, and says whether the set of calls stopped growing.
 
 Where the records go depends on the host, and the script finds out the same way

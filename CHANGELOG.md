@@ -20,6 +20,35 @@ entry that carries them.
   - Was: since 0.5.287 a tree past PATH_MAX gave one such warning per directory level.
   - Effect: one warning names the path and the cause, such as `File name too long (os error 36)`, and the walk does not enter that directory.
 
+- **The MCP file tools work under `--sandbox`.**
+  - Was: The path sandbox did not grant `--mcp-file-root`, so `open_capture`, `export_capture` and `build_evidence_package` failed with `Permission denied`.
+  - Effect: With `--mcp-file-root` set, the sandbox grants that directory for reading and writing; without it, nothing more.
+  - Docs: [Bound the files it can open](docs/least-privilege.md#bound-the-files-it-can-open-landlock)
+- **`--sandbox` and `--seccomp enforce` now run together.**
+  - Was: The path sandbox installed first and did not grant the allowlist file, so `enforce` could not read it and refused to start.
+  - Effect: The sandbox grants the file `SIPNAB_SECCOMP_ALLOWLIST` names, read-only.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **`--seccomp enforce` works on release binaries.**
+  - Was: Enforcement compared the binary's features with the built-in reference list's; no release build matched, so it refused every supplied list.
+  - Effect: It compares them with the `# sipnab-features:` line of the supplied list instead, and refuses a list without one.
+  - Effect: It still refuses a binary carrying a feature the list's line does not name.
+  - Do: Add that line to an existing list, or derive again with `SIPNAB_DERIVE_OUT=<file>`, which writes it.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **`derive-seccomp-allowlist.sh` exercises the servers it starts.**
+  - Was: The `--api` and `--metrics` shapes had no client, so a derived list lacked the calls that answer one; the first scrape killed the capture.
+  - Effect: Server shapes run 15 seconds, polled with `curl` from their start; ending on a packet count, they used to stop before the first poll.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **`derive-seccomp-allowlist.sh` prints its verdict when the set does not settle.**
+  - Was: A set that had not settled ended the script before it printed the verdict or "Not writing", and nothing explained the exit.
+  - Effect: The verdict is printed, and with `SIPNAB_DERIVE_OUT` the "Not writing" line that says why no list was written.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+- **`derive-seccomp-allowlist.sh` records writing captures, vCons and MCP files.**
+  - Was: The `-O` shapes wrote where the dropped user could not, `--split 1` is refused, and `--vcon-out` lacked `--export-vcon`; all three recorded nothing.
+  - Effect: They write where the dropped user can, with `--split filesize:1` and `--export-vcon`; a live `-O` shape records the disk-space check.
+  - Effect: A new shape calls the MCP file tools that open, write and create directories under `--mcp-file-root`; `SIPNAB_DERIVE_CALL_ID` names your fixture's Call-ID.
+  - Do: Derive the list again if you run with `-O`, `--split`, `--export-vcon` or `--mcp-file-root`.
+  - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+
 ## [0.5.290] - 2026-12-14
 
 ### Changed
