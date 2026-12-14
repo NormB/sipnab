@@ -356,8 +356,8 @@ Any file the run writes after this, `-O` included, is a path inside `DIR`.
 
 `--sandbox` uses Linux's Landlock to limit which paths the process can open
 once startup is over, to the ones the run names: its inputs, outputs, key
-files and configuration. `--mcp-file-root` is granted for reading and writing,
-so the MCP file tools work under it.
+files and configuration. The sandbox grants `--mcp-file-root` for reading and
+writing, so the MCP file tools work under it.
 
 - `--sandbox best-effort` confines the run where the kernel has Landlock, and
   warns and runs unconfined where it does not.
