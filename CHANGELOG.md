@@ -19,6 +19,8 @@ entry that carries them.
   - Effect: the read-back takes the uuid from the delivered container, since each host derives a different one.
   - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#run-it-as-a-service)
 
+## [0.5.289] - 2026-12-13
+
 ### Security
 
 - **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
@@ -27,6 +29,11 @@ entry that carries them.
   - Effect: a parser bug can no longer open a raw socket or change interfaces. A root run, which drops its user, behaves as before.
   - Limit: the bounding set stays as it is, since dropping from it needs `CAP_SETPCAP`.
   - Docs: [Threat model](docs/threat-model.md#residual-risks-and-known-gaps)
+- **Many client addresses no longer get past the MCP login lockout.**
+  - Was: past `[limits] max_tracked_peers` failing addresses, sipnab dropped the oldest count, locked out or not, so cycling addresses guessed `--mcp-token` without limit.
+  - Effect: a running count is never dropped. Addresses past the limit share one count, and one lockout.
+  - Limit: during that lockout a new client gets `429` even with a good token.
+  - Docs: [Threat model](docs/threat-model.md), [Authentication](docs/auth.md).
 
 ## [0.5.288] - 2026-12-13
 

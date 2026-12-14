@@ -50,7 +50,7 @@ workspace = true
 
 [package]
 name = "sipnab"
-version = "0.5.288"
+version = "0.5.289"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Norm Brandinger"]
