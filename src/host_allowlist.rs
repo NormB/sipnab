@@ -150,11 +150,11 @@ impl HostAllowlist {
             .filter_map(|h| parse_entry(h))
             .collect();
         let ip = bind.ip();
-        if !ip.is_unspecified() {
-            entries.push(Authority {
-                host: ip.to_string(),
-                port: None,
-            });
+        let host = ip.to_string();
+        // A loopback bind is already listed; listing it twice only doubled
+        // it in the startup log line.
+        if !ip.is_unspecified() && !entries.iter().any(|e| e.host == host) {
+            entries.push(Authority { host, port: None });
         }
         entries.extend(extra.iter().filter_map(|e| parse_entry(e)));
         Self {

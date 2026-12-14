@@ -18,6 +18,12 @@ entry that carries them.
   - Do: Pass any other variable a hook reads by name: `--exec-pass-env NAME` (repeatable, or a comma list) or `[security] exec_pass_env = ["NAME"]`.
   - Docs: [Event execution](docs/cli-reference.md#event-execution)
 
+### Security
+
+- **The `--metrics` endpoint reads at most 16 KiB of a request head.**
+  - Was: an unended header line grew in memory while the client kept sending, before the `Host` and credential checks: 2 GB in five seconds.
+  - Effect: a head longer than 16 KiB gets `431` and the connection closes.
+
 ## [0.5.289] - 2026-12-13
 
 ### Security
