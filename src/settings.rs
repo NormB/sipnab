@@ -245,6 +245,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("endpoint-user", Link::PerRun),
     ("evidence-out", Link::Input),
     (
+        "exec-pass-env",
+        Link::Key("security", "exec_pass_env", Merge::Union),
+    ),
+    (
         "exec-queue-depth",
         Link::Key("limits", "exec_queue_depth", Merge::Override),
     ),

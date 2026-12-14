@@ -2602,6 +2602,11 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     ("enable-tls13", CNSA2_HOWTO),
     ("enable-wolfclu", CNSA2_HOWTO),
     ("pqc", CNSA2_HOWTO),
+    // docker run's, in the confinement how-to's container commands.
+    ("name", CONFINE_HOWTO),
+    ("net", CONFINE_HOWTO),
+    ("cap-add", CONFINE_HOWTO),
+    ("rm", CONFINE_HOWTO),
     // vcon-server's `key create`, in the vcon-server guide's prerequisites.
     ("tenant", VCON_SERVER_STORE),
     ("scope", VCON_SERVER_STORE),
@@ -2613,7 +2618,11 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     ("restart", VCON_SERVER_STORE),
     ("network", VCON_SERVER_STORE),
     ("cap-drop", VCON_SERVER_STORE),
+    ("cap-add", VCON_SERVER_STORE),
 ];
+
+/// The confinement how-to and its site copy, where docker's flags appear.
+const CONFINE_HOWTO: &[&str] = &["docs/confine.md", "website/content/docs/confine.md"];
 
 /// The vcon-server guide and its site copy, where vcon-server's and docker's
 /// flags appear.

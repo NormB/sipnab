@@ -1203,6 +1203,9 @@ fn build_alert_engine(
     // so an operator polling `security_findings` on a busy registrar silently
     // lost the oldest detections at 1000 with no way to ask for more.
     engine.set_findings_capacity(cli.findings_history(config));
+    engine.set_hook_env(crate::security::hook_env::HookEnv::from_process(
+        &cli.exec_pass_env(config),
+    ));
     engine
 }
 
@@ -21988,6 +21991,72 @@ mod tests {
             10,
             "with nothing declared, ten findings must all be kept"
         );
+    }
+
+    /// `--exec-pass-env` and `[security] exec_pass_env` reach an
+    /// `--alert-exec` command, and a variable nobody named does not.
+    ///
+    /// Built through the same helper the run uses, so deleting its
+    /// `set_hook_env` call leaves the engine passing nothing and this fails.
+    /// `CARGO_MANIFEST_DIR` stands in for a secret: cargo and nextest set it on
+    /// every test process.
+    #[cfg(feature = "native")]
+    #[test]
+    fn exec_pass_env_reaches_an_alert_hook() -> Result<(), Box<dyn std::error::Error>> {
+        const PASSED: &str = "CARGO_MANIFEST_DIR";
+        std::env::var_os(PASSED).ok_or("the test runner sets CARGO_MANIFEST_DIR")?;
+
+        fn hook_sees(
+            args: &[&str],
+            config: &Config,
+        ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+            let dir = tempfile::tempdir()?;
+            let out = dir.path().join("env");
+            let mut engine = build_alert_engine(
+                &Cli::parse_from_args(args.iter().copied()),
+                config,
+                Vec::new(),
+                Some(format!("env > '{}'", out.display())),
+            );
+            let fired = engine.fire(
+                "scanner",
+                IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)),
+                "detection=behavioral",
+                chrono::Utc::now(),
+            );
+            assert!(fired, "the first scanner event must fire");
+            // Dropping the engine waits for the command to finish.
+            drop(engine);
+            Ok(std::fs::read_to_string(&out)?
+                .lines()
+                .filter_map(|l| l.split_once('=').map(|(k, _)| k.to_string()))
+                .collect())
+        }
+
+        let unasked = hook_sees(&["sipnab"], &Config::default())?;
+        assert!(
+            unasked.iter().any(|k| k == "SIPNAB_RULE"),
+            "the hook must still get the alert: {unasked:?}"
+        );
+        assert!(
+            !unasked.iter().any(|k| k == PASSED),
+            "a variable nobody named must not reach an alert hook: {unasked:?}"
+        );
+
+        let flagged = hook_sees(&["sipnab", "--exec-pass-env", PASSED], &Config::default())?;
+        assert!(
+            flagged.iter().any(|k| k == PASSED),
+            "--exec-pass-env must pass the variable to an alert hook: {flagged:?}"
+        );
+
+        let mut config = Config::default();
+        config.security.exec_pass_env = Some(vec![PASSED.to_string()]);
+        let keyed = hook_sees(&["sipnab"], &config)?;
+        assert!(
+            keyed.iter().any(|k| k == PASSED),
+            "[security] exec_pass_env must pass the variable to an alert hook: {keyed:?}"
+        );
+        Ok(())
     }
 }
 

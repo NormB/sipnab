@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 423 | 353 | 28 | 42 | 0 |
+| CLI flags | 424 | 353 | 28 | 43 | 0 |
 | HTTP routes | 53 | 53 | -- | 0 | 0 |
 | MCP tools | 80 | 80 | -- | 0 | 0 |
 
@@ -57,15 +57,15 @@ was driving all of them.
 
 ## What a person found that the detector could not
 
-The generator understates. Of the 42 flags it could only call
-`referenced`, a read of the tests found 81 with a real behavior test --
+The generator understates. Of the 43 flags it could only call
+`referenced`, a read of the tests found 82 with a real behavior test --
 evidence that arrives through a config-file equivalent sharing the flag's
 resolver, through a golden file, or through a library-level test, none of
 which a token search can see.
 
 | Audited verdict | Flags | What it means |
 |---|---|---|
-| `behavior` | 81 | a test asserts an observable effect; it fails if the flag stops working |
+| `behavior` | 82 | a test asserts an observable effect; it fails if the flag stops working |
 | `parse-only` | 13 | a test drives it through clap and asserts nothing downstream |
 | `mention-only` | 4 | the token appears; nothing exercises it |
 
@@ -286,6 +286,7 @@ behind them.
 | `--on-quality-exec` |  | `CMD` | Event execution | e2e | `tests/cores_refusal_test.rs` | **mention-only** | COMMAND EXECUTION. Every EventExecEngine::new in the corpus passes None for the quality command |
 | `--exec-rate-limit` |  | `N` | Event execution | e2e | `tests/cli_options_test.rs` | **parse-only** | the value's effect is proven only via engine.set_exec_rate_limit(0) called in-test; neither wiring site is asserted |
 | `--exec-queue-depth` |  | `N` | Event execution | referenced | `tests/bootstrap_test.rs` | **behavior** | the_exec_queue_depth_reaches_the_engine_the_plan_builds (tests/bootstrap_test.rs); (spawned, queue_full) moves 2,2 -> 4,0 |
+| `--exec-pass-env` |  | `NAME` | Event execution | referenced | `tests/bootstrap_test.rs` | **behavior** | exec_pass_env_reaches_the_hooks_the_plan_builds (tests/bootstrap_test.rs); a dialog hook sees CARGO_MANIFEST_DIR only when the flag or [security] exec_pass_env names it |
 | `--tls-profile` |  | `PROFILE` | Network listeners | e2e | `tests/tls_profile_test.rs` |  |  |
 | `--metrics` |  | `ADDR` | Network listeners | e2e | `tests/batch_run_paths_test.rs`, `tests/config_cli_flag_values_test.rs` +7 |  |  |
 | `--metrics-auth` |  |  | Network listeners | e2e | `tests/http_early_answer_test.rs`, `tests/listener_tls_test.rs` | **behavior** | metrics_tls_keeps_basic_auth (tests/listener_tls_test.rs) passes --metrics-auth scrape:s3cret: no credential is 401, the right Basic credential is 200, over HTTPS; metrics_the_plaintext_credential_warning_fires_only_without_tls passes it on a 0.0.0.0 bind |

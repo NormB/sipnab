@@ -168,9 +168,12 @@ packet as out of window, so the collector admits nothing.
   as `127.0.0.1:36160 -> 127.0.0.1:15061` and the reverse, each
   connection with its own ephemeral port.
 - Exec hooks: sipnab sets `PR_SET_NO_NEW_PRIVS` on every Linux run. Root runs
-  always did; unprivileged runs (`--setup-caps`) gained it later. sipnab does not
-  clear the environment before spawning a hook, because a hook that calls back
-  into the API needs the credential and a hook already runs as the invoking user.
+  always did; unprivileged runs (`--setup-caps`) gained it later. A hook
+  inherited sipnab's whole environment through 0.5.286, and a
+  credential set there for the API reached every hook with it. A hook now starts
+  with `PATH`, `HOME`, `LANG`, `LC_*` and `TZ` only
+  ([`src/security/hook_env.rs`](../../src/security/hook_env.rs)); a hook that
+  calls back into the API names its credential with `--exec-pass-env`.
 
 ### HEP transport numbers: the upstream sources
 

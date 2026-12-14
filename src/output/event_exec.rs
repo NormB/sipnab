@@ -17,6 +17,7 @@ use tracing::{info, warn};
 use crate::rtp::quality;
 use crate::rtp::stream::RtpStream;
 use crate::security::alerting::TumblingWindow;
+use crate::security::hook_env::HookEnv;
 use crate::sip::dialog::SipDialog;
 
 /// Shipped ceiling on pending child processes before events are dropped.
@@ -80,6 +81,8 @@ pub struct EventExecEngine {
     /// How long teardown waits for hook commands still running.
     /// [`HOOK_TEARDOWN_GRACE`] outside the unit tests.
     teardown_grace: Duration,
+    /// The variables a hook command starts with, before the event's own.
+    hook_env: HookEnv,
 }
 
 /// One hook invocation, fully serialized: the command template plus the
@@ -402,7 +405,16 @@ impl EventExecEngine {
             outcomes: ExecOutcomeCounts::default(),
             pending: Vec::new(),
             teardown_grace: HOOK_TEARDOWN_GRACE,
+            hook_env: HookEnv::from_process(&[]),
         }
+    }
+
+    /// Start every hook command with `hook_env` instead of the variables
+    /// [`Self::new`] kept (the shipped list, with nothing passed by name).
+    #[must_use]
+    pub fn with_hook_env(mut self, hook_env: HookEnv) -> Self {
+        self.hook_env = hook_env;
+        self
     }
 
     /// The teardown sweep: reaps hook commands until all have exited or
@@ -713,6 +725,7 @@ impl EventExecEngine {
 
         let mut command = Command::new("sh");
         command.arg("-c").arg(cmd.as_ref());
+        self.hook_env.apply(&mut command);
         for (key, value) in env_vars {
             command.env(key, value);
         }
@@ -976,6 +989,54 @@ mod tests {
             let _ = tracked.child.wait();
         }
         engine.children.clear();
+    }
+
+    #[test]
+    fn a_dialog_hook_sees_only_the_event_and_the_kept_variables() -> Result<(), TestError> {
+        use std::ffi::OsString;
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("env");
+        let mut engine = EventExecEngine::new(
+            Some(format!("env > '{}'", out.display())),
+            None,
+            0,
+            3.5,
+            100,
+        )
+        .with_hook_env(HookEnv::from_vars(
+            [
+                ("PATH", "/usr/bin:/bin"),
+                ("SIPNAB_API_KEY", "secret"),
+                ("HOOK_TOKEN", "t"),
+            ]
+            .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+            &["HOOK_TOKEN".to_string()],
+        ));
+        engine.fire_dialog_event(&make_dialog()?);
+        drop(engine);
+        let text = std::fs::read_to_string(&out)?;
+        let mut seen: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k))
+            // Variables the shell itself sets when they are missing.
+            .filter(|k| !matches!(*k, "PWD" | "SHLVL" | "_" | "OLDPWD"))
+            .collect();
+        seen.sort_unstable();
+        assert_eq!(
+            seen,
+            [
+                "HOOK_TOKEN",
+                "PATH",
+                "SIPNAB_CALL_ID",
+                "SIPNAB_FROM",
+                "SIPNAB_JSON",
+                "SIPNAB_METHOD",
+                "SIPNAB_STATE",
+                "SIPNAB_TO"
+            ],
+            "{text}"
+        );
+        Ok(())
     }
 
     #[test]

@@ -200,6 +200,7 @@ command when an event fires.
 | Threat | Mitigation | Where |
 |---|---|---|
 | A crafted SIP header injects shell syntax into the command. | sipnab passes event data in `SIPNAB_*` environment variables and never splices it into the command string. The legacy `%from` style placeholders become quoted `"${SIPNAB_FROM}"` references, not text substitution, so the shell neither splits the value into words nor expands `*` in it. | [`src/output/event_exec.rs::spawn_command`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs), [`src/security/exec_placeholders.rs::quote_placeholders`](https://github.com/NormB/sipnab/blob/main/src/security/exec_placeholders.rs), [`src/security/alerting.rs`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs) |
+| A hook reads a secret from sipnab's environment, such as `SIPNAB_API_KEY`. | Each hook starts with an empty environment plus `PATH`, `HOME`, `LANG`, `LC_*` and `TZ` from sipnab's, then the event's `SIPNAB_*` variables. `--exec-pass-env` or `[security] exec_pass_env` passes another variable by name. | [`src/security/hook_env.rs::HookEnv`](https://github.com/NormB/sipnab/blob/main/src/security/hook_env.rs), [`src/output/event_exec.rs::spawn_command`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs) |
 | A burst of events forks thousands of processes. | A per-second rate limit and a cap on live child processes (default 100, `[limits] exec_queue_depth`). sipnab drops and counts events past either cap. | [`src/output/event_exec.rs::DEFAULT_QUEUE_DEPTH`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs), [`src/output/event_exec.rs::check_rate_limit`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs) |
 
 ## WASM plugins
@@ -329,13 +330,12 @@ Each item below is a threat the code does not fully answer today.
     ([`src/capture/hep.rs::plain_secret_warning`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs)).
   - A source allowlist alone trusts UDP source addresses. An attacker can
     forge those.
-- **Exec hooks inherit the environment.**
-  - The child processes start with sipnab's full environment. That includes
-    any `SIPNAB_API_KEY` or similar secret set there
-    ([`src/output/event_exec.rs::spawn_command`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs)).
-  - Passing data through variables also only helps while the hook script
-    quotes them. A script that runs `eval $SIPNAB_FROM` reintroduces the
-    injection.
+- **Exec hooks trust the script to quote.**
+  - Passing data through variables only helps while the hook script quotes
+    them. A script that runs `eval $SIPNAB_FROM` reintroduces the injection.
+  - A variable named with `--exec-pass-env` reaches every hook command, so
+    a credential passed for one hook is readable by all of them
+    ([`src/security/hook_env.rs::HookEnv`](https://github.com/NormB/sipnab/blob/main/src/security/hook_env.rs)).
 - **Secret files follow several permission rules, and the config file's owner is not checked.**
   - sipnab refuses these when any other user can read or write them:
     - vCon signing and decryption keys
@@ -382,6 +382,11 @@ Each item below is a threat the code does not fully answer today.
     ([`src/sandbox.rs::SandboxMode`](https://github.com/NormB/sipnab/blob/main/src/sandbox.rs),
     [`src/seccomp.rs::SeccompMode`](https://github.com/NormB/sipnab/blob/main/src/seccomp.rs)).
   - No enforcing seccomp allowlist ships in the binary.
+  - [Turn on the file sandbox and the system-call filter](confine.md) turns
+    both on for the packaged unit and the container.
+  - Under the sandbox, features that write outside the paths a run names
+    fail: `--export-vcon-dir` and `[[vcon.rule]]` directories,
+    `--evidence-out`, and `--alert-exec` commands.
 - **A non-root run gives up its capabilities one thread at a time.**
   - After `--setup-caps`, or with a unit's `AmbientCapabilities=`, a non-root
     sipnab starts with `CAP_NET_RAW` and `CAP_NET_ADMIN`. It has no user to
