@@ -1277,12 +1277,13 @@ fn expand_dir(
     // walkdir rather than a hand-rolled read_dir recursion: it carries the
     // symlink-loop protection, which a directory of captures can genuinely
     // hit when someone symlinks `latest -> .`.
-    let walker = walkdir::WalkDir::new(dir)
+    let mut walker = walkdir::WalkDir::new(dir)
         .max_depth(if opts.recursive { usize::MAX } else { 1 })
-        .follow_links(false);
+        .follow_links(false)
+        .into_iter();
 
     let mut out = Vec::new();
-    for entry in walker {
+    while let Some(entry) = walker.next() {
         // An unreadable subdirectory yields an error here, not fewer files.
         // Discarding it produced a short set with nothing to explain it.
         let entry = match entry {
@@ -1290,7 +1291,13 @@ fn expand_dir(
             Err(e) => {
                 tally.unreachable += 1;
                 let at = e.path().unwrap_or(dir).display().to_string();
-                tracing::warn!("Skipping '{at}': cannot read directory entry ({e})");
+                // walkdir 3 displays only "<path>: i/o error for operation";
+                // the reason the reader can act on, such as "Permission
+                // denied", is the io::Error it wraps.
+                let why = e
+                    .io_error()
+                    .map_or_else(|| e.to_string(), ToString::to_string);
+                tracing::warn!("Skipping '{at}': cannot read directory entry ({why})");
                 continue;
             }
         };
@@ -1299,12 +1306,34 @@ fn expand_dir(
         // kept — it is the loop protection above — but it makes walkdir report
         // a symlink's OWN type, so `entry.file_type().is_file()` is false for a
         // symlinked capture and it vanished from the set. Capture directories
-        // commonly symlink to storage. `Path::is_file` follows, which is also
-        // what the glob branch has always used.
+        // commonly symlink to storage. `fs::metadata` follows, as
+        // `Path::is_file` does in the glob branch.
         let path = entry.path();
-        if !path.is_file() {
-            report_unusable_entry(&entry, opts, tally);
-            continue;
+        match std::fs::metadata(path) {
+            Ok(meta) if meta.is_file() => {}
+            // walkdir reaches an entry through its parent's descriptor; the
+            // capture is opened by its path. When that path cannot be used —
+            // longer than PATH_MAX, or in a directory that may be listed but
+            // not searched — the entry is unreachable, not "not a file", and
+            // a directory is not walked further: every entry under it has the
+            // same unusable path.
+            Err(e) if !entry.path_is_symlink() => {
+                tally.unreachable += 1;
+                tracing::warn!(
+                    "Skipping '{}': cannot reach it by its path ({e})",
+                    path.display()
+                );
+                if entry.file_type().is_dir() {
+                    walker.skip_current_dir();
+                }
+                continue;
+            }
+            // A directory, a fifo or a device node; or a link with no
+            // target, or in a loop of links: `report_unusable_entry` names it.
+            _ => {
+                report_unusable_entry(&entry, opts, tally);
+                continue;
+            }
         }
         if let Some(pat) = name_pat
             && !name_matches(pat, path)
@@ -3149,6 +3178,64 @@ mod tests {
             format!("a glob over per-host directories must resolve their captures: {e:?}")
         })?;
         assert_eq!(out.len(), 2, "both subdirectories must contribute: {out:?}");
+        Ok(())
+    }
+
+    /// An entry the walk lists but whose path cannot be used is unreachable,
+    /// not "not a file", and a directory of them is not walked further.
+    ///
+    /// walkdir 3 lists a directory's entries through its descriptor, so a
+    /// directory that may be read but not searched (mode 0644), or a path
+    /// longer than PATH_MAX, still yields names; the capture is opened by its
+    /// path, which fails. `Path::is_file` turned that failure into `false`,
+    /// and each such entry was named as a fifo, socket or device node.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_whose_path_cannot_be_used_is_counted_unreachable() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().map_err(|e| format!("tempdir: {e:?}"))?;
+        std::fs::copy(
+            samples().join("sip-rtp-g711.pcap"),
+            root.path().join("top.pcap"),
+        )
+        .map_err(|e| format!("copy: {e:?}"))?;
+        let listed = root.path().join("listed");
+        std::fs::create_dir_all(listed.join("inner")).map_err(|e| format!("mkdir: {e:?}"))?;
+        std::fs::copy(samples().join("sip-register.pcap"), listed.join("a.pcap"))
+            .map_err(|e| format!("copy: {e:?}"))?;
+        std::fs::copy(
+            samples().join("sip-register.pcap"),
+            listed.join("inner").join("b.pcap"),
+        )
+        .map_err(|e| format!("copy: {e:?}"))?;
+        std::fs::set_permissions(&listed, std::fs::Permissions::from_mode(0o644))
+            .map_err(|e| format!("chmod: {e:?}"))?;
+        // Root searches any directory, so the case does not arise for it.
+        let searchable_anyway = std::fs::metadata(listed.join("a.pcap")).is_ok();
+
+        let out = resolve_counting(
+            &[spec(root.path())],
+            &ResolveOptions {
+                recursive: true,
+                ..Default::default()
+            },
+        );
+        std::fs::set_permissions(&listed, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("chmod: {e:?}"))?;
+
+        let (out, tally) = out.map_err(|e| format!("resolve: {e:?}"))?;
+        if searchable_anyway {
+            // not a prerequisite: root searches any directory, so there is no unusable path to count
+            return Ok(());
+        }
+        assert_eq!(out.len(), 1, "only top.pcap is readable: {out:?}");
+        assert_eq!(
+            (tally.unreachable, tally.unusable),
+            (2, 0),
+            "listed/a.pcap and listed/inner are unreachable, nothing is \
+             'not a file', and listed/inner is not walked: {tally:?}"
+        );
         Ok(())
     }
 

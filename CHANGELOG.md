@@ -12,6 +12,14 @@ entry that carries them.
 
 ### Fixed
 
+- **A directory `-I` cannot read is named with the reason again.**
+  - Was: since 0.5.287 the warning read `cannot read directory entry (<dir>: i/o error for operation)`, without the cause.
+  - Effect: it names the cause, such as `Permission denied (os error 13)`, as it did before 0.5.287.
+- **A walked entry sipnab cannot open by its path is unreachable, not "not a file".**
+  - Was: in an unsearchable directory, or past PATH_MAX, each entry was named a fifo, socket or device node.
+  - Was: since 0.5.287 a tree past PATH_MAX gave one such warning per directory level.
+  - Effect: one warning names the path and the cause, such as `File name too long (os error 36)`, and the walk does not enter that directory.
+
 - **The MCP file tools work under `--sandbox`.**
   - Was: The path sandbox did not grant `--mcp-file-root`, so `open_capture`, `export_capture` and `build_evidence_package` failed with `Permission denied`.
   - Effect: With `--mcp-file-root` set, the sandbox grants that directory for reading and writing; without it, nothing more.
