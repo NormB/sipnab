@@ -311,9 +311,13 @@ Each item below is a threat the code does not fully answer today.
   - Clients behind one NAT or reverse proxy share one address. A client
     guessing tokens there locks out the others for up to 5 minutes
     ([`src/mcp/login_throttle.rs::LoginThrottle`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs)).
-  - An attacker with many addresses gets 10 free guesses from each. A short
-    static `--mcp-token` still falls faster than a signed token's 256-bit
-    signature.
+  - An attacker with many addresses gets 10 free guesses from each address
+    sipnab tracks. Past `[limits] max_tracked_peers` addresses failing at
+    once, every address sipnab does not track shares one count, so while
+    sipnab locks that count out a new client gets `429` even with a good
+    token.
+    A short static `--mcp-token` still falls faster than a signed token's
+    256-bit signature.
 - **Plain HEP authentication is weak.**
   - In the default `plain` mode, each packet carries the shared secret in
     clear text.

@@ -743,9 +743,9 @@ thread plus a progress-polling tool, which is the TUI's `pcap-load` design porte
 to MCP — the real cost of the feature, and it is not small.
 
 **The server's own idea of what it is holding is per-session and immutable.**
-`SipnabMcp` is cloned per HTTP session — [`transport.rs:634`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L634)<!-- "/// * `server` — the tool" -->
+`SipnabMcp` is cloned per HTTP session — [`transport.rs:650`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L650)<!-- "/// * `server` — the tool" -->
 documents *"the tool server; cloned per HTTP session"* and
-[`:794-795`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L794-L795)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
+[`:810-811`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L810-L811)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:652-677`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L652-L677)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
