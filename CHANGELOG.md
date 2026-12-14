@@ -20,6 +20,8 @@ entry that carries them.
   - Was: since 0.5.287 a tree past PATH_MAX gave one such warning per directory level.
   - Effect: one warning names the path and the cause, such as `File name too long (os error 36)`, and the walk does not enter that directory.
 
+## [0.5.289] - 2026-12-13
+
 ### Security
 
 - **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
