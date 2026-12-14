@@ -92,6 +92,9 @@ Each answers one "how do I" question and assumes you already know what you want.
 - **[Capture with the least privilege](least-privilege.md)**: capture rights
   without root, the privilege drop and a chroot, and the Landlock and seccomp
   confinement, with what this kernel supports.
+- **[Turn on the file sandbox and the system-call filter](confine.md)**:
+  Landlock and the seccomp filter in the packaged unit and the container, what
+  each blocks, how to see a denial and how to turn them off.
 - **[Collect and forward HEP](hep.md)**: receive HEP from OpenSIPS or
   Kamailio, require a shared secret, carry it over TCP or TLS, and forward what
   sipnab captures to Homer.

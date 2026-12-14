@@ -10,6 +10,14 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **A how-to that turns on the file sandbox and the system-call filter.**
+  - Effect: The systemd drop-in and the `docker run` options for `--sandbox required` and `--seccomp enforce`, with deriving the allowlist.
+  - Effect: What each control blocks, the log line of a denial, and how to turn them off.
+  - Limit: Under the sandbox, `--export-vcon-dir`, `--evidence-out` and `--alert-exec` cannot reach their files; leave it off for those runs.
+  - Docs: [Turn on the file sandbox and the system-call filter](docs/confine.md#turn-them-on-in-the-packaged-systemd-unit)
+
 ### Fixed
 
 - **The vcon-server guide's forwarder container starts with the published image.**
