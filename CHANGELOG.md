@@ -18,8 +18,22 @@ entry that carries them.
   - Limit: Under the sandbox, `--export-vcon-dir`, `--evidence-out` and `--alert-exec` cannot reach their files; leave it off for those runs.
   - Docs: [Turn on the file sandbox and the system-call filter](docs/confine.md#turn-them-on-in-the-packaged-systemd-unit)
 
+## [0.5.291] - 2026-12-14
+
 ### Fixed
 
+- **A directory `-I` cannot read is named with the reason again.**
+  - Was: since 0.5.287 the warning read `cannot read directory entry (<dir>: i/o error for operation)`, without the cause.
+  - Effect: it names the cause, such as `Permission denied (os error 13)`, as it did before 0.5.287.
+- **A walked entry sipnab cannot open by its path is unreachable, not "not a file".**
+  - Was: in an unsearchable directory, or past PATH_MAX, each entry was named a fifo, socket or device node.
+  - Was: since 0.5.287 a tree past PATH_MAX gave one such warning per directory level.
+  - Effect: one warning names the path and the cause, such as `File name too long (os error 36)`, and the walk does not enter that directory.
+
+- **The MCP file tools work under `--sandbox`.**
+  - Was: The path sandbox did not grant `--mcp-file-root`, so `open_capture`, `export_capture` and `build_evidence_package` failed with `Permission denied`.
+  - Effect: With `--mcp-file-root` set, the sandbox grants that directory for reading and writing; without it, nothing more.
+  - Docs: [Bound the files it can open](docs/least-privilege.md#bound-the-files-it-can-open-landlock)
 - **`--sandbox` and `--seccomp enforce` now run together.**
   - Was: The path sandbox installed first and did not grant the allowlist file, so `enforce` could not read it and refused to start.
   - Effect: The sandbox grants the file `SIPNAB_SECCOMP_ALLOWLIST` names, read-only.
@@ -44,6 +58,22 @@ entry that carries them.
   - Effect: A new shape calls the MCP file tools that open, write and create directories under `--mcp-file-root`; `SIPNAB_DERIVE_CALL_ID` names your fixture's Call-ID.
   - Do: Derive the list again if you run with `-O`, `--split`, `--export-vcon` or `--mcp-file-root`.
   - Docs: [Bound the system calls it makes](docs/least-privilege.md#bound-the-system-calls-it-makes-seccomp)
+
+## [0.5.290] - 2026-12-14
+
+### Changed
+
+- **Exec hooks no longer inherit sipnab's environment.**
+  - Was: `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands started with sipnab's whole environment, so a secret set there, such as `SIPNAB_API_KEY` or `SIPNAB_MCP_TOKEN`, reached every hook.
+  - Effect: A hook starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from sipnab's environment, then the event's `SIPNAB_*` variables.
+  - Do: Pass any other variable a hook reads by name: `--exec-pass-env NAME` (repeatable, or a comma list) or `[security] exec_pass_env = ["NAME"]`.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
+
+### Security
+
+- **The `--metrics` endpoint reads at most 16 KiB of a request head.**
+  - Was: an unended header line grew in memory while the client kept sending, before the `Host` and credential checks: 2 GB in five seconds.
+  - Effect: a head longer than 16 KiB gets `431` and the connection closes.
 
 ## [0.5.289] - 2026-12-13
 

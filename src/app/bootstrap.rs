@@ -21,6 +21,7 @@ use crate::output::stdout::{out, outln};
 use crate::output::{ColorMode, EventExecEngine, OutputOptions};
 use crate::privilege;
 use crate::rtpengine::control::ControlClient;
+use crate::security::hook_env::HookEnv;
 use crate::security::transmit_guard::TransmitPermit;
 use crate::sip::{dsl::FilterExpr, matcher::SipMatcher};
 
@@ -683,7 +684,8 @@ pub fn plan(cli: &Cli, config: &Config) -> Result<RunPlan, PlanError> {
         cli.exec_args.exec_rate_limit,
         cli.rtp_args.quality_threshold,
         cli.exec_queue_depth(config),
-    );
+    )
+    .with_hook_env(HookEnv::from_process(&cli.exec_pass_env(config)));
 
     let metrics_bind = parse_metrics_bind(cli)?;
 
@@ -5472,6 +5474,12 @@ fn sandbox_paths(
         if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
             paths.output_dirs.push(dir.to_path_buf());
         }
+    }
+    // The MCP file tools open, write and create directories under
+    // `--mcp-file-root` after the ruleset is in force: read and write, and
+    // only when the root is named.
+    if let Some(root) = cli.mcp_args.mcp_file_root.as_ref() {
+        paths.output_dirs.push(std::path::PathBuf::from(root));
     }
     #[cfg(feature = "tls")]
     if let Some(keylog) = cli.tls_args.keylog.as_ref() {
@@ -14622,6 +14630,35 @@ mod startup_refusal_tests {
             None,
         );
         assert!(paths.output_dirs.is_empty(), "got {:?}", paths.output_dirs);
+        Ok(())
+    }
+
+    /// `--mcp-file-root` is granted as a directory to read and write, since
+    /// the MCP file tools open, write and create directories in it; a run
+    /// without it grants nothing for MCP.
+    #[test]
+    fn the_sandbox_grants_the_mcp_file_root_only_when_named() -> Result<(), TestError> {
+        let root = std::path::PathBuf::from("/srv/sipnab-mcp");
+        let named = cli_from(&[
+            "-I",
+            "a.pcap",
+            "--mcp",
+            "--mcp-file-root",
+            "/srv/sipnab-mcp",
+        ]);
+        let paths = sandbox_paths(&named, &Config::default(), &[], None);
+        assert_eq!(
+            paths.output_dirs,
+            vec![root.clone()],
+            "the MCP file root must be writable under the sandbox"
+        );
+        let unnamed = cli_from(&["-I", "a.pcap", "--mcp"]);
+        let paths = sandbox_paths(&unnamed, &Config::default(), &[], None);
+        assert!(
+            !paths.output_dirs.contains(&root) && paths.output_dirs.is_empty(),
+            "nothing is granted for MCP without --mcp-file-root: {:?}",
+            paths.output_dirs
+        );
         Ok(())
     }
 

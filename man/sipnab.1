@@ -1,7 +1,7 @@
 .\" sipnab.1 -- man page for sipnab
 .\" Copyright 2024-2026 Norm Brandinger
 .\" License: MIT OR Apache-2.0
-.TH SIPNAB 1 "2026-10-13" "sipnab 0.5.289" "User Commands"
+.TH SIPNAB 1 "2026-10-13" "sipnab 0.5.291" "User Commands"
 .SH NAME
 sipnab \- SIP & RTP capture, analysis, and security tool
 .SH SYNOPSIS
@@ -692,6 +692,9 @@ Default: \fB10\fR.
 .TP
 \fB\-\-exec\-queue\-depth\fR \fIN\fR
 Hook commands allowed to be running at once before events are dropped.
+.TP
+\fB\-\-exec\-pass\-env\fR \fINAME\fR
+Pass this variable of sipnab's environment to the hook commands (repeatable, or a comma list).
 .SS Network listeners
 .TP
 \fB\-\-tls\-profile\fR \fIPROFILE\fR

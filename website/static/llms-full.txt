@@ -13954,7 +13954,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.288 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.290 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -13977,7 +13977,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.288` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.290` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -14166,7 +14166,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.5.288) | Plugin | `Recommends` |
+| Artifact (0.5.290) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -14206,11 +14206,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.5.288 for the
+it first, in the same shell, to the release you want, e.g. 0.5.290 for the
 latest:
 
 ```bash
-VERSION=0.5.288
+VERSION=0.5.290
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -14350,13 +14350,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.5.288, as in
+you want, e.g. 0.5.290, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.5.288
+   VERSION=0.5.290
    ```
 
 - Download the package:
@@ -14477,25 +14477,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.288-1.x86_64.rpm
+sudo dnf install ./sipnab-0.5.290-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.5.288-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.290-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.288-1.aarch64.rpm
+sudo dnf install ./sipnab-0.5.290-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.5.288-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.290-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -14981,14 +14981,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.288
+docker pull ghcr.io/normb/sipnab:0.5.290
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.5.288` | That release |
+| `0.5.290` | That release |
 | `0.5` | The newest release in the 0.5 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -15026,7 +15026,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.5.288 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.5.290 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -15039,11 +15039,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.5.288 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.5.290 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.5.288` that is
-`.github/workflows/docker.yml@refs/tags/v0.5.288`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.5.290` that is
+`.github/workflows/docker.yml@refs/tags/v0.5.290`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -15243,7 +15243,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.5.289 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.5.291 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -15467,7 +15467,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.288
+docker pull ghcr.io/normb/sipnab:0.5.290
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -24331,6 +24331,7 @@ It also refuses a boundary that is not a finite number of 0 or more, such as
 | `--on-quality-exec` | `<CMD>` | -- | 0.3.0 | Execute command when RTP quality drops below threshold. How-to: [Measure call quality](call-quality.md#run-a-command-when-quality-drops) |
 | `--exec-rate-limit` | `<N>` | `10` | 0.3.0 | Maximum exec invocations per second (rate limit). `0` means no limit |
 | `--exec-queue-depth` | `<N>` | `100` | 0.5.100 | Hook commands allowed to be running at once before sipnab drops `--on-dialog-exec` and `--on-quality-exec` events. The second ceiling above `--exec-rate-limit`, and the binding one for any hook that takes longer than a second: its slot is still occupied when the next second's budget arrives, so on a busy trunk this is what events actually meet. Config: `[limits] exec_queue_depth` |
+| `--exec-pass-env` | `<NAME>` | -- | 0.5.290 | Pass this variable of sipnab's environment to the `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands (repeatable, or a comma list). A hook otherwise starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from it, then the event's `SIPNAB_*` variables. A name sipnab's environment does not hold passes nothing. sipnab refuses a name that is not a letter or `_` followed by letters, digits and `_` (exit 2). Config: `[security] exec_pass_env` |
 
 **What a hook receives.** Every command gets the event as environment
 variables.
@@ -24343,18 +24344,21 @@ variables.
 - `--alert-exec` hooks set `SIPNAB_SRC` (the source address), `SIPNAB_RULE` and
   `SIPNAB_DETAIL`.
 
-**A hook inherits sipnab's whole environment, credentials included.**
+**A hook gets only the environment it needs.**
 
-- sipnab does not clear the environment before spawning.
-- So a hook sees `SIPNAB_API_SIGNING_KEY`, `SIPNAB_MCP_TOKEN` and
-  `SIPNAB_HEP_AUTH` if you set them there. [Authentication](auth.md)
-  recommends exactly that.
-- A hook that calls back into the API uses those credentials.
+- sipnab starts each command with an empty environment.
+- It then sets `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from its
+  own environment, and after them the event's `SIPNAB_*` variables.
+- So a hook does not see `SIPNAB_API_SIGNING_KEY`, `SIPNAB_MCP_TOKEN`,
+  `SIPNAB_HEP_AUTH` or any other variable of sipnab's environment.
+  [Authentication](auth.md) recommends setting those there.
+- `--exec-pass-env NAME`, or `[security] exec_pass_env`, passes a variable by
+  name. A hook that calls back into the API needs its credential passed so.
 
-It does mean a hook command is as trusted as the process.
+A hook command still runs as the process does.
 
 - Do not pass one a string built from capture data.
-- Do not run one you would not run by hand with your keys exported.
+- Do not run one you would not run by hand as sipnab's user.
 
 **Hooks cannot gain privileges.**
 
@@ -24379,6 +24383,8 @@ This applies to root runs and to unprivileged runs set up with
 
 - `sudo sipnab -d eth0 --on-dialog-exec 'logger sipnab $SIPNAB_CALL_ID' --exec-rate-limit 5 --exec-queue-depth 20` — a slow syslog hook on a busy trunk, where twenty concurrent children is the ceiling events actually meet rather than the five-a-second budget
 - `sipnab -N -I trunk.pcap --on-quality-exec 'curl -m 30 -X POST http://hook/quality' --exec-queue-depth 4` — a webhook that may take thirty seconds, held to four in flight so a stalled endpoint cannot fork the box flat
+- `sipnab -N -I trunk.pcap --on-dialog-exec 'curl -m 30 -H "Authorization: Bearer $HOOK_TOKEN" -d "$SIPNAB_JSON" https://hook/dialog' --exec-pass-env HOOK_TOKEN` — a webhook that needs the credential exported as `HOOK_TOKEN`: the hook gets that one variable and no other secret of sipnab's environment
+- `sudo sipnab -N -d eth0 --kill-scanner --alert exec --alert-exec '/usr/local/bin/ban.sh "$SIPNAB_SRC"' --exec-pass-env http_proxy,https_proxy` — an alert hook that reaches its firewall API through the host's proxy, which it does not get unless named
 
 
 ## Network listeners
@@ -26997,6 +27003,14 @@ The hours are UTC. The printed line starts with `invalid config value: `.
 
 - For example, `"8-18"`.
 - Or `"22-6"` for a window that crosses midnight.
+
+**Exit code:** 1.
+
+### `[security] exec_pass_env: {problem}`
+
+`[security] exec_pass_env` lists a name that is not an environment variable name. `{problem}` quotes the name and gives the rule: a letter or `_`, then letters, digits and `_`. The key names variables of sipnab's environment that the `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands receive, and a name such as `"A=B"`, `"LC_*"` or `""` names none. The printed line starts with `invalid config value: `.
+
+**What to do:** Write each variable's exact name, one string per variable, for example `exec_pass_env = ["HOOK_TOKEN"]`. `--exec-pass-env` refuses the same names.
 
 **Exit code:** 1.
 
@@ -38118,6 +38132,7 @@ Security detection defaults.
 | `fraud_detect` | boolean | `false` | Enable fraud detection heuristics. `--fraud-detect` turns it on. `--no-fraud-detect` forces it off |
 | `alert` | array of strings | `[]` | Alert channels (`"syslog"`, `"json"`, `"exec"`) and alert rules, as `--alert` takes them. A rule is `"<name>:<threshold>/<window>[:<cooldown>]"`: `name` is `scanner`, `digest`, `fraud` or `reg_flood`, and `window` and `cooldown` carry a unit, `s`, `m` or `h`, for example `"scanner:5/1m:30s"`. An unknown channel or rule name, or a window without a unit, stops the run with exit `1` naming the key. `--alert` overrides it; `--alert-json` also turns it on; `--syslog` also turns it on |
 | `alert_exec` | string | -- | Command to execute on alert. `--alert-exec` overrides it |
+| `exec_pass_env` | array of strings | `[]` | Variables of sipnab's environment passed by name to the `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands, for example `["HOOK_TOKEN"]`. A hook otherwise starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from it, then the event's `SIPNAB_*` variables. A name that is not a letter or `_` followed by letters, digits and `_` stops the run with exit `1` naming the key. `--exec-pass-env` adds to it |
 | `reg_flood_threshold` | integer | `50` | Challenged failures from one source inside one `reg_flood_window_secs` window before `--reg-flood` reports a flood: REGISTERs that carried credentials and drew a `401` or `407` on the same transaction. The default is a carrier-registrar figure: it never sees the ten-a-second brute force a small PBX gets. Counted in capture time, so a file replays as the traffic it recorded. `--reg-flood-threshold` overrides it. `0` fails validation and names the key |
 | `reg_flood_window_secs` | integer | `1` | How much capture time one registration-flood counting window spans, in seconds. `reg_flood_threshold` counts failures per window, so this decides how concentrated a credential-guessing run has to be: one refusal every two seconds never puts two inside the default one-second window. Range 1-3600. sipnab refuses `0`, which would reset the count on every packet, and anything past an hour, where the count is a daily tally rather than a rate, and names the key. `--reg-flood-window` overrides it |
 | `reg_flood_transaction_timeout_ms` | integer | `32000` | How long a credentialed REGISTER stays open to the `401`/`407` that answers it, in milliseconds. The default is [RFC 3261 Timer F](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.2.2), 64 times T1 at the [default T1 of 500 ms](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.1.1). sipnab never counts a challenge that arrives later as a failure. Set it to 64 times your network's T1, or to your registrar-side proxy's final-response timer when that is longer (see [Registration-flood timers](troubleshooting.md#registration-flood-timers)). Range 1000-600000. Below one second every challenge arrives after its transaction ends and the detector counts nothing, so sipnab refuses the value and names the key. `--reg-flood-transaction-timeout` overrides it |
@@ -39873,7 +39888,7 @@ that's the laptop itself):
    build came from:
 
    ```text
-   sipnab 0.5.289 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.5.291 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -40575,7 +40590,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.289"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.291"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -41261,7 +41276,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.5.289",
+  "version": "0.5.291",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls",
                "tui", "vcon", "wasm"],
@@ -42187,7 +42202,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.289"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.291"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -53923,7 +53938,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.289",
+  "version": "0.5.291",
   "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp", "mcp-http",
                "metrics", "native", "opus", "plugins", "tls", "tui", "vcon", "wasm"],
   "can_decrypt": true,           // tls
@@ -58788,7 +58803,8 @@ Any file the run writes after this, `-O` included, is a path inside `DIR`.
 
 `--sandbox` uses Linux's Landlock to limit which paths the process can open
 once startup is over, to the ones the run names: its inputs, outputs, key
-files and configuration.
+files and configuration. The sandbox grants `--mcp-file-root` for reading and
+writing, so the MCP file tools work under it.
 
 - `--sandbox best-effort` confines the run where the kernel has Landlock, and
   warns and runs unconfined where it does not.
@@ -85729,6 +85745,10 @@ interface, `-N`, and a run that serves the REST API or MCP.
 - sipnab runs `<CMD>` with `sh -c`. The event data arrives only in the
   environment. It never reaches the command line and never arrives on
   standard input, so a value from the wire cannot inject a shell command.
+- The command starts with an empty environment plus `PATH`, `HOME`, `LANG`,
+  the `LC_*` variables and `TZ` from sipnab's, then the event's variables.
+  A secret in sipnab's environment, such as `SIPNAB_API_KEY`, does not reach
+  it. `--exec-pass-env NAME` passes another variable by name.
 - At most `--exec-rate-limit` commands start each second (default `10`, `0`
   for no limit), and at most `--exec-queue-depth` run at once (default `100`).
   An event over either limit runs no command, and the end of the run counts
@@ -97393,6 +97413,8 @@ Each successful run gets a row here.
 | 0.5.286 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-12 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.287 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-13 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.288 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-13 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.289 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-14 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.290 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-14 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it
@@ -98341,9 +98363,12 @@ packet as out of window, so the collector admits nothing.
   as `127.0.0.1:36160 -> 127.0.0.1:15061` and the reverse, each
   connection with its own ephemeral port.
 - Exec hooks: sipnab sets `PR_SET_NO_NEW_PRIVS` on every Linux run. Root runs
-  always did; unprivileged runs (`--setup-caps`) gained it later. sipnab does not
-  clear the environment before spawning a hook, because a hook that calls back
-  into the API needs the credential and a hook already runs as the invoking user.
+  always did; unprivileged runs (`--setup-caps`) gained it later. A hook
+  inherited sipnab's whole environment through 0.5.286, and a
+  credential set there for the API reached every hook with it. A hook now starts
+  with `PATH`, `HOME`, `LANG`, `LC_*` and `TZ` only
+  ([`src/security/hook_env.rs`](../../src/security/hook_env.rs)); a hook that
+  calls back into the API names its credential with `--exec-pass-env`.
 
 ### HEP transport numbers: the upstream sources
 

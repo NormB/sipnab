@@ -73,6 +73,10 @@ interface, `-N`, and a run that serves the REST API or MCP.
 - sipnab runs `<CMD>` with `sh -c`. The event data arrives only in the
   environment. It never reaches the command line and never arrives on
   standard input, so a value from the wire cannot inject a shell command.
+- The command starts with an empty environment plus `PATH`, `HOME`, `LANG`,
+  the `LC_*` variables and `TZ` from sipnab's, then the event's variables.
+  A secret in sipnab's environment, such as `SIPNAB_API_KEY`, does not reach
+  it. `--exec-pass-env NAME` passes another variable by name.
 - At most `--exec-rate-limit` commands start each second (default `10`, `0`
   for no limit), and at most `--exec-queue-depth` run at once (default `100`).
   An event over either limit runs no command, and the end of the run counts

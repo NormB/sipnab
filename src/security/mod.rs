@@ -23,6 +23,7 @@ pub mod evidence;
 pub(crate) mod exec_placeholders;
 pub mod findings;
 pub mod fraud_detect;
+pub mod hook_env;
 pub mod kill_packet;
 // Every originating capability is native: HEP export and the live RTP fork.
 #[cfg(feature = "native")]
