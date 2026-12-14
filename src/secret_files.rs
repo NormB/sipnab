@@ -300,7 +300,7 @@ pub fn read(path: &Path) -> std::io::Result<Vec<u8>> {
 /// As [`read`], or `InvalidData` when the bytes are not UTF-8 (the error
 /// [`std::fs::read_to_string`] gives).
 #[cfg_attr(
-    not(any(feature = "api", feature = "vcon")),
+    all(not(test), not(any(feature = "api", feature = "vcon"))),
     expect(
         dead_code,
         reason = "its readers, the fleet member and the vCon key and fetch files, need `api` or `vcon`"
@@ -408,12 +408,7 @@ pub fn read_private_to_string(path: &Path) -> std::io::Result<String> {
 /// # Errors
 ///
 /// As [`std::fs::metadata`], or the error the advance read met.
-#[cfg(any(
-    feature = "hep",
-    feature = "api",
-    feature = "metrics",
-    feature = "vcon"
-))]
+#[cfg(any(feature = "api", feature = "vcon"))]
 pub fn mode(path: &Path) -> std::io::Result<u32> {
     if let Some(entry) = installed(path) {
         return match entry {
@@ -500,12 +495,7 @@ mod tests {
             "tok\n",
             "read_to_string answers from the store"
         );
-        #[cfg(any(
-            feature = "hep",
-            feature = "api",
-            feature = "metrics",
-            feature = "vcon"
-        ))]
+        #[cfg(any(feature = "api", feature = "vcon"))]
         assert_eq!(mode(&path)?, 0o600, "mode answers from the store");
         let on_disk = dir.path().join("on-disk");
         std::fs::write(&on_disk, b"disk")?;
@@ -614,7 +604,6 @@ mod tests {
     /// Install one entry as if the advance read had found it: `owner` and
     /// `mode` as given, which a test cannot otherwise arrange for a uid it
     /// does not run as.
-    #[cfg(feature = "vcon")]
     fn install_as_found(dir: &Path, name: &str, bytes: &[u8], owner: u32, mode: u32) -> PathBuf {
         let path = dir.join(name);
         let mut files = HashMap::new();
