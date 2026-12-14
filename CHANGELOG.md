@@ -12,6 +12,14 @@ entry that carries them.
 
 ### Security
 
+- **The `--metrics` endpoint reads at most 16 KiB of a request head.**
+  - Was: an unended header line grew in memory while the client kept sending, before the `Host` and credential checks: 2 GB in five seconds.
+  - Effect: a head longer than 16 KiB gets `431` and the connection closes.
+
+## [0.5.289] - 2026-12-13
+
+### Security
+
 - **A non-root capture gives up `CAP_NET_RAW` and `CAP_NET_ADMIN` once its device is open.**
   - Was: after `--setup-caps`, or with `AmbientCapabilities=`, a non-root run held both capabilities for its whole life, in every thread.
   - Effect: each capture thread empties its capability sets once its socket is open, and the main thread before the run confines itself.
@@ -23,9 +31,6 @@ entry that carries them.
   - Effect: a running count is never dropped. Addresses past the limit share one count, and one lockout.
   - Limit: during that lockout a new client gets `429` even with a good token.
   - Docs: [Threat model](docs/threat-model.md), [Authentication](docs/auth.md).
-- **The `--metrics` endpoint reads at most 16 KiB of a request head.**
-  - Was: an unended header line grew in memory while the client kept sending, before the `Host` and credential checks: 2 GB in five seconds.
-  - Effect: a head longer than 16 KiB gets `431` and the connection closes.
 
 ## [0.5.288] - 2026-12-13
 
