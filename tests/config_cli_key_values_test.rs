@@ -1553,6 +1553,21 @@ static KEY_SPECS: &[KeySpec] = &[
     ),
     (
         "security",
+        "exec_pass_env",
+        KeyKind::Literal {
+            accept: &["[]", "[\"PATH\"]", "[\"HOOK_TOKEN\", \"_x\"]"],
+            reject: &[
+                "\"PATH\"",
+                "[1]",
+                "[\"\"]",
+                "[\"1A\"]",
+                "[\"PATH\", \"A=B\"]",
+            ],
+            ctx: "",
+        },
+    ),
+    (
+        "security",
         "findings_history",
         KeyKind::Int {
             lo: 0,

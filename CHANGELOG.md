@@ -20,6 +20,16 @@ entry that carries them.
   - Was: since 0.5.287 a tree past PATH_MAX gave one such warning per directory level.
   - Effect: one warning names the path and the cause, such as `File name too long (os error 36)`, and the walk does not enter that directory.
 
+## [0.5.290] - 2026-12-14
+
+### Changed
+
+- **Exec hooks no longer inherit sipnab's environment.**
+  - Was: `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands started with sipnab's whole environment, so a secret set there, such as `SIPNAB_API_KEY` or `SIPNAB_MCP_TOKEN`, reached every hook.
+  - Effect: A hook starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from sipnab's environment, then the event's `SIPNAB_*` variables.
+  - Do: Pass any other variable a hook reads by name: `--exec-pass-env NAME` (repeatable, or a comma list) or `[security] exec_pass_env = ["NAME"]`.
+  - Docs: [Event execution](docs/cli-reference.md#event-execution)
+
 ### Security
 
 - **The `--metrics` endpoint reads at most 16 KiB of a request head.**
