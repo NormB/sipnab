@@ -310,9 +310,13 @@ Each item below is a threat the code does not fully answer today.
   - Clients behind one NAT or reverse proxy share one address. A client
     guessing tokens there locks out the others for up to 5 minutes
     ([`src/mcp/login_throttle.rs::LoginThrottle`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs)).
-  - An attacker with many addresses gets 10 free guesses from each. A short
-    static `--mcp-token` still falls faster than a signed token's 256-bit
-    signature.
+  - An attacker with many addresses gets 10 free guesses from each address
+    sipnab tracks. Past `[limits] max_tracked_peers` addresses failing at
+    once, every address sipnab does not track shares one count, so while
+    sipnab locks that count out a new client gets `429` even with a good
+    token.
+    A short static `--mcp-token` still falls faster than a signed token's
+    256-bit signature.
 - **Plain HEP authentication is weak.**
   - In the default `plain` mode, each packet carries the shared secret in
     clear text.
@@ -378,12 +382,20 @@ Each item below is a threat the code does not fully answer today.
     ([`src/sandbox.rs::SandboxMode`](https://github.com/NormB/sipnab/blob/main/src/sandbox.rs),
     [`src/seccomp.rs::SeccompMode`](https://github.com/NormB/sipnab/blob/main/src/seccomp.rs)).
   - No enforcing seccomp allowlist ships in the binary.
-- **Capabilities survive a non-root start.**
-  - After `--setup-caps`, a non-root sipnab holds `CAP_NET_RAW` and
-    `CAP_NET_ADMIN` from the file itself.
-  - The privilege drop does nothing for a process that did not start as root
-    ([`src/privilege.rs::drop_privileges`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
-  - Only the scanner-kill worker clears its capability set.
+- **A non-root run gives up its capabilities one thread at a time.**
+  - After `--setup-caps`, or with a unit's `AmbientCapabilities=`, a non-root
+    sipnab starts with `CAP_NET_RAW` and `CAP_NET_ADMIN`. It has no user to
+    drop, so it empties its capability sets instead
+    ([`src/privilege.rs::shed_thread_capabilities`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
+  - Linux keeps capability sets per thread. Each capture thread empties its
+    own once it holds its socket, and the main thread empties its own at the
+    point a root run drops its user. Every later thread starts with empty sets.
+  - The main thread holds them until then, a moment after the capture
+    starts. It parses no packet before that point.
+  - The bounding set stays as it is: dropping from it needs `CAP_SETPCAP`. With
+    the permitted set empty and `PR_SET_NO_NEW_PRIVS` set, `execve` cannot
+    regain a capability.
+  - A uprobe capture keeps its sets: it runs only as root.
   - On macOS the drop also needs an explicit `--user`.
 - **libpcap is C, and it runs briefly as root.**
   - It parses every live packet before sipnab's Rust code does. It does this

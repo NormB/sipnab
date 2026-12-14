@@ -530,7 +530,7 @@ claim: the pure builders `build_ipv4_udp` / `build_ipv6_udp`
 socket opened in the privileged window and handed to the worker
 (`RawKillSocket::open`, [`process_isolation.rs:152`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L152)<!-- "/// Open the raw IPv4 and IPv6 send sockets." -->),
 `--kill-spoof {auto|raw|ephemeral}` with a loud failure for `raw`
-([`bootstrap.rs:5335-5343`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5335-L5343)<!-- "Err(e) if cli.security_args.kill_spoof == crate::cli::KillSpoof::Raw => {" -->), and the property that
+([`bootstrap.rs:5343-5351`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L5343-L5351)<!-- "Err(e) if cli.security_args.kill_spoof == crate::cli::KillSpoof::Raw => {" -->), and the property that
 matters most — the forged source is never a parameter. It is always the sniffed
 packet's own destination ([`batch.rs:1775-1776`, `:1816-1817`](../../src/app/batch.rs)),
 so `-K` is a targeted transaction reply and not a general spoofer.
@@ -563,8 +563,8 @@ what made the hole invisible to the filters that were supposed to catch it.
 has a per-peer cap checked ahead of the global one
 ([`hep.rs:1206-1208`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/capture/hep.rs#L1206-L1208)) that fails closed when its
 tracking table fills; the kill worker has a global limiter (10/s,
-[`process_isolation.rs:1493`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1493)<!-- "const DEFAULT_RATE_LIMIT:" -->) and a
-per-destination one (3/min, [`process_isolation.rs:1156`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1156)<!-- "const MAX_PER_DST_PER_MINUTE:" -->)
+[`process_isolation.rs:1504`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1504)<!-- "const DEFAULT_RATE_LIMIT:" -->) and a
+per-destination one (3/min, [`process_isolation.rs:1167`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1167)<!-- "const MAX_PER_DST_PER_MINUTE:" -->)
 both applied *before* any send ([`:559`, `:565`](../../src/process_isolation.rs)).
 
 Every arming flag is off by default — `--kill-scanner`, `-K`, `--hep-allow-kill`,
@@ -583,11 +583,11 @@ verified:
 **Outcomes are computed and thrown away.** The kill worker produces a
 `KillResponse` for every request — `Sent`, `RateLimited`, `Rejected { reason }`,
 `Error { message }` ([`process_isolation.rs:433-448`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L433-L448)<!-- "pub enum KillResponse" -->)
-— and sends it on `resp_tx` ([`:1309`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1309)<!-- "if self.resp_tx.send(response).is_err() {" -->). Nothing
+— and sends it on `resp_tx` ([`:1320`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1320)<!-- "if self.resp_tx.send(response).is_err() {" -->). Nothing
 in production reads it. `try_recv_response`
-([`:908`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L908)<!-- "pub fn try_recv_response(&self)" -->) has exactly three call sites: two in
+([`:919`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L919)<!-- "pub fn try_recv_response(&self)" -->) has exactly three call sites: two in
 `process_isolation.rs` itself, both below the `#[cfg(test)] mod tests` boundary
-at [`:2163`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L2163)<!-- "#[cfg(test)] mod tests" -->, and one in
+at [`:2174`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L2174)<!-- "#[cfg(test)] mod tests" -->, and one in
 [`tests/security_test.rs:1740`](https://github.com/NormB/sipnab/blob/main/tests/security_test.rs#L1740)<!-- "while let Some(resp)" -->. Both dispatch
 sites discard the send result too — [`batch.rs:1772`, `:1813`](../../src/app/batch.rs)
 are `let _ = handle.send_kill(...)`.
@@ -743,9 +743,9 @@ thread plus a progress-polling tool, which is the TUI's `pcap-load` design porte
 to MCP — the real cost of the feature, and it is not small.
 
 **The server's own idea of what it is holding is per-session and immutable.**
-`SipnabMcp` is cloned per HTTP session — [`transport.rs:634`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L634)<!-- "/// * `server` — the tool" -->
+`SipnabMcp` is cloned per HTTP session — [`transport.rs:650`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L650)<!-- "/// * `server` — the tool" -->
 documents *"the tool server; cloned per HTTP session"* and
-[`:794-795`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L794-L795)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
+[`:810-811`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L810-L811)<!-- "StreamableHttpService::new(" --> does it. `capture: Option<CaptureContext>`
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:652-677`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L652-L677)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`

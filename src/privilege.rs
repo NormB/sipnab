@@ -361,6 +361,120 @@ pub fn raise_capture_capabilities() -> Result<Option<u64>> {
     Ok(None)
 }
 
+/// Whether [`shed_thread_capabilities`] empties this thread's sets: only in a
+/// process that is not root.
+///
+/// A root process loses its capabilities in the privilege drop: `setuid(2)`
+/// away from uid 0 clears them, and the C library repeats that call in every
+/// thread. A thread that shed its sets while still root could not follow that
+/// `setuid`, and the C library aborts the process when a thread refuses. Root
+/// kept on purpose (`--no-priv-drop`) keeps its capabilities on purpose too.
+#[must_use]
+pub fn sheds_capabilities(root: bool) -> bool {
+    !root
+}
+
+/// Empty the calling thread's effective, permitted, inheritable and ambient
+/// capability sets, and confirm it with `capget(2)`. A no-op in a root
+/// process (see [`sheds_capabilities`]) and on platforms other than Linux.
+///
+/// A non-root sipnab can hold `CAP_NET_RAW` and `CAP_NET_ADMIN` from the file
+/// capabilities `--setup-caps` installs, or from a unit's
+/// `AmbientCapabilities=`. They are needed to open a capture socket and
+/// nowhere after: each thread that opens one calls this once it holds the
+/// socket, and the main thread calls it before it confines the run.
+///
+/// Capability sets belong to a thread, so a thread started before the call
+/// keeps the sets it started with, and one started after inherits the empty
+/// ones. The bounding set stays as it is: dropping from it needs
+/// `CAP_SETPCAP`, which a non-root run does not hold. With the permitted set
+/// empty and `PR_SET_NO_NEW_PRIVS` set ([`block_privilege_escalation`]),
+/// nothing the bounding set still allows can come back, through `execve` or
+/// otherwise.
+///
+/// # Errors
+///
+/// `prctl(2)`, `capget(2)` or `capset(2)` fails, or a set is not empty
+/// afterwards.
+pub fn shed_thread_capabilities() -> Result<()> {
+    if !sheds_capabilities(is_root()) {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: PR_CAP_AMBIENT_CLEAR_ALL takes no pointers; lowering the
+        // ambient set needs no privilege.
+        let rc = unsafe {
+            libc::prctl(
+                libc::PR_CAP_AMBIENT,
+                libc::PR_CAP_AMBIENT_CLEAR_ALL,
+                0,
+                0,
+                0,
+            )
+        };
+        if rc != 0 {
+            bail!(
+                "clearing the ambient capability set failed: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        let mut header = CapHeader {
+            version: CAP_VERSION_3,
+            pid: 0,
+        };
+        let empty = [CapData::default(); 2];
+        // SAFETY: capset(2) reads one header and two version-3 data structs,
+        // laid out as the kernel declares them (repr(C), three u32), live on
+        // this frame for the call. Lowering every set needs no privilege.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_capset,
+                std::ptr::addr_of_mut!(header),
+                empty.as_ptr(),
+            )
+        };
+        if rc != 0 {
+            bail!(
+                "emptying the capability sets failed: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        let mut read = [CapData::default(); 2];
+        header.version = CAP_VERSION_3;
+        header.pid = 0;
+        // SAFETY: capget(2) writes exactly two version-3 data structs into
+        // `read`, laid out as above and live for the call.
+        let rc = unsafe {
+            libc::syscall(
+                libc::SYS_capget,
+                std::ptr::addr_of_mut!(header),
+                read.as_mut_ptr(),
+            )
+        };
+        if rc != 0 {
+            bail!("capget failed: {}", std::io::Error::last_os_error());
+        }
+        let held = read
+            .iter()
+            .any(|d| d.effective != 0 || d.permitted != 0 || d.inheritable != 0);
+        if held {
+            bail!("a capability set is not empty after emptying it");
+        }
+        tracing::debug!("capability sets emptied for this thread");
+    }
+    Ok(())
+}
+
+/// [`shed_thread_capabilities`] for a capture thread that holds its socket:
+/// a failure is logged, since the capture itself works, and the main thread
+/// still refuses the run when its own sets will not empty.
+pub fn shed_thread_capabilities_or_warn(thread: &str) {
+    if let Err(e) = shed_thread_capabilities() {
+        tracing::warn!("{thread}: could not give up its capabilities: {e}");
+    }
+}
+
 /// Build the `setcap` command (program + args) that grants `CAPTURE_CAPS` to
 /// `exe`. When `as_root` is false the call is wrapped in `sudo` so it can
 /// elevate (prompting for a password on the controlling terminal if needed).
