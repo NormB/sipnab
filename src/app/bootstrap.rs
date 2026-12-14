@@ -21,6 +21,7 @@ use crate::output::stdout::{out, outln};
 use crate::output::{ColorMode, EventExecEngine, OutputOptions};
 use crate::privilege;
 use crate::rtpengine::control::ControlClient;
+use crate::security::hook_env::HookEnv;
 use crate::security::transmit_guard::TransmitPermit;
 use crate::sip::{dsl::FilterExpr, matcher::SipMatcher};
 
@@ -683,7 +684,8 @@ pub fn plan(cli: &Cli, config: &Config) -> Result<RunPlan, PlanError> {
         cli.exec_args.exec_rate_limit,
         cli.rtp_args.quality_threshold,
         cli.exec_queue_depth(config),
-    );
+    )
+    .with_hook_env(HookEnv::from_process(&cli.exec_pass_env(config)));
 
     let metrics_bind = parse_metrics_bind(cli)?;
 

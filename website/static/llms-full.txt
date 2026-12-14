@@ -24331,6 +24331,7 @@ It also refuses a boundary that is not a finite number of 0 or more, such as
 | `--on-quality-exec` | `<CMD>` | -- | 0.3.0 | Execute command when RTP quality drops below threshold. How-to: [Measure call quality](call-quality.md#run-a-command-when-quality-drops) |
 | `--exec-rate-limit` | `<N>` | `10` | 0.3.0 | Maximum exec invocations per second (rate limit). `0` means no limit |
 | `--exec-queue-depth` | `<N>` | `100` | 0.5.100 | Hook commands allowed to be running at once before sipnab drops `--on-dialog-exec` and `--on-quality-exec` events. The second ceiling above `--exec-rate-limit`, and the binding one for any hook that takes longer than a second: its slot is still occupied when the next second's budget arrives, so on a busy trunk this is what events actually meet. Config: `[limits] exec_queue_depth` |
+| `--exec-pass-env` | `<NAME>` | -- | Unreleased | Pass this variable of sipnab's environment to the `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands (repeatable, or a comma list). A hook otherwise starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from it, then the event's `SIPNAB_*` variables. A name sipnab's environment does not hold passes nothing. sipnab refuses a name that is not a letter or `_` followed by letters, digits and `_` (exit 2). Config: `[security] exec_pass_env` |
 
 **What a hook receives.** Every command gets the event as environment
 variables.
@@ -24343,18 +24344,21 @@ variables.
 - `--alert-exec` hooks set `SIPNAB_SRC` (the source address), `SIPNAB_RULE` and
   `SIPNAB_DETAIL`.
 
-**A hook inherits sipnab's whole environment, credentials included.**
+**A hook gets only the environment it needs.**
 
-- sipnab does not clear the environment before spawning.
-- So a hook sees `SIPNAB_API_SIGNING_KEY`, `SIPNAB_MCP_TOKEN` and
-  `SIPNAB_HEP_AUTH` if you set them there. [Authentication](auth.md)
-  recommends exactly that.
-- A hook that calls back into the API uses those credentials.
+- sipnab starts each command with an empty environment.
+- It then sets `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from its
+  own environment, and after them the event's `SIPNAB_*` variables.
+- So a hook does not see `SIPNAB_API_SIGNING_KEY`, `SIPNAB_MCP_TOKEN`,
+  `SIPNAB_HEP_AUTH` or any other variable of sipnab's environment.
+  [Authentication](auth.md) recommends setting those there.
+- `--exec-pass-env NAME`, or `[security] exec_pass_env`, passes a variable by
+  name. A hook that calls back into the API needs its credential passed so.
 
-It does mean a hook command is as trusted as the process.
+A hook command still runs as the process does.
 
 - Do not pass one a string built from capture data.
-- Do not run one you would not run by hand with your keys exported.
+- Do not run one you would not run by hand as sipnab's user.
 
 **Hooks cannot gain privileges.**
 
@@ -24379,6 +24383,8 @@ This applies to root runs and to unprivileged runs set up with
 
 - `sudo sipnab -d eth0 --on-dialog-exec 'logger sipnab $SIPNAB_CALL_ID' --exec-rate-limit 5 --exec-queue-depth 20` — a slow syslog hook on a busy trunk, where twenty concurrent children is the ceiling events actually meet rather than the five-a-second budget
 - `sipnab -N -I trunk.pcap --on-quality-exec 'curl -m 30 -X POST http://hook/quality' --exec-queue-depth 4` — a webhook that may take thirty seconds, held to four in flight so a stalled endpoint cannot fork the box flat
+- `sipnab -N -I trunk.pcap --on-dialog-exec 'curl -m 30 -H "Authorization: Bearer $HOOK_TOKEN" -d "$SIPNAB_JSON" https://hook/dialog' --exec-pass-env HOOK_TOKEN` — a webhook that needs the credential exported as `HOOK_TOKEN`: the hook gets that one variable and no other secret of sipnab's environment
+- `sudo sipnab -N -d eth0 --kill-scanner --alert exec --alert-exec '/usr/local/bin/ban.sh "$SIPNAB_SRC"' --exec-pass-env http_proxy,https_proxy` — an alert hook that reaches its firewall API through the host's proxy, which it does not get unless named
 
 
 ## Network listeners
@@ -26997,6 +27003,14 @@ The hours are UTC. The printed line starts with `invalid config value: `.
 
 - For example, `"8-18"`.
 - Or `"22-6"` for a window that crosses midnight.
+
+**Exit code:** 1.
+
+### `[security] exec_pass_env: {problem}`
+
+`[security] exec_pass_env` lists a name that is not an environment variable name. `{problem}` quotes the name and gives the rule: a letter or `_`, then letters, digits and `_`. The key names variables of sipnab's environment that the `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands receive, and a name such as `"A=B"`, `"LC_*"` or `""` names none. The printed line starts with `invalid config value: `.
+
+**What to do:** Write each variable's exact name, one string per variable, for example `exec_pass_env = ["HOOK_TOKEN"]`. `--exec-pass-env` refuses the same names.
 
 **Exit code:** 1.
 
@@ -38118,6 +38132,7 @@ Security detection defaults.
 | `fraud_detect` | boolean | `false` | Enable fraud detection heuristics. `--fraud-detect` turns it on. `--no-fraud-detect` forces it off |
 | `alert` | array of strings | `[]` | Alert channels (`"syslog"`, `"json"`, `"exec"`) and alert rules, as `--alert` takes them. A rule is `"<name>:<threshold>/<window>[:<cooldown>]"`: `name` is `scanner`, `digest`, `fraud` or `reg_flood`, and `window` and `cooldown` carry a unit, `s`, `m` or `h`, for example `"scanner:5/1m:30s"`. An unknown channel or rule name, or a window without a unit, stops the run with exit `1` naming the key. `--alert` overrides it; `--alert-json` also turns it on; `--syslog` also turns it on |
 | `alert_exec` | string | -- | Command to execute on alert. `--alert-exec` overrides it |
+| `exec_pass_env` | array of strings | `[]` | Variables of sipnab's environment passed by name to the `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands, for example `["HOOK_TOKEN"]`. A hook otherwise starts with only `PATH`, `HOME`, `LANG`, the `LC_*` variables and `TZ` from it, then the event's `SIPNAB_*` variables. A name that is not a letter or `_` followed by letters, digits and `_` stops the run with exit `1` naming the key. `--exec-pass-env` adds to it |
 | `reg_flood_threshold` | integer | `50` | Challenged failures from one source inside one `reg_flood_window_secs` window before `--reg-flood` reports a flood: REGISTERs that carried credentials and drew a `401` or `407` on the same transaction. The default is a carrier-registrar figure: it never sees the ten-a-second brute force a small PBX gets. Counted in capture time, so a file replays as the traffic it recorded. `--reg-flood-threshold` overrides it. `0` fails validation and names the key |
 | `reg_flood_window_secs` | integer | `1` | How much capture time one registration-flood counting window spans, in seconds. `reg_flood_threshold` counts failures per window, so this decides how concentrated a credential-guessing run has to be: one refusal every two seconds never puts two inside the default one-second window. Range 1-3600. sipnab refuses `0`, which would reset the count on every packet, and anything past an hour, where the count is a daily tally rather than a rate, and names the key. `--reg-flood-window` overrides it |
 | `reg_flood_transaction_timeout_ms` | integer | `32000` | How long a credentialed REGISTER stays open to the `401`/`407` that answers it, in milliseconds. The default is [RFC 3261 Timer F](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.2.2), 64 times T1 at the [default T1 of 500 ms](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.1.1). sipnab never counts a challenge that arrives later as a failure. Set it to 64 times your network's T1, or to your registrar-side proxy's final-response timer when that is longer (see [Registration-flood timers](troubleshooting.md#registration-flood-timers)). Range 1000-600000. Below one second every challenge arrives after its transaction ends and the detector counts nothing, so sipnab refuses the value and names the key. `--reg-flood-transaction-timeout` overrides it |
@@ -85499,6 +85514,10 @@ interface, `-N`, and a run that serves the REST API or MCP.
 - sipnab runs `<CMD>` with `sh -c`. The event data arrives only in the
   environment. It never reaches the command line and never arrives on
   standard input, so a value from the wire cannot inject a shell command.
+- The command starts with an empty environment plus `PATH`, `HOME`, `LANG`,
+  the `LC_*` variables and `TZ` from sipnab's, then the event's variables.
+  A secret in sipnab's environment, such as `SIPNAB_API_KEY`, does not reach
+  it. `--exec-pass-env NAME` passes another variable by name.
 - At most `--exec-rate-limit` commands start each second (default `10`, `0`
   for no limit), and at most `--exec-queue-depth` run at once (default `100`).
   An event over either limit runs no command, and the end of the run counts
@@ -98111,9 +98130,12 @@ packet as out of window, so the collector admits nothing.
   as `127.0.0.1:36160 -> 127.0.0.1:15061` and the reverse, each
   connection with its own ephemeral port.
 - Exec hooks: sipnab sets `PR_SET_NO_NEW_PRIVS` on every Linux run. Root runs
-  always did; unprivileged runs (`--setup-caps`) gained it later. sipnab does not
-  clear the environment before spawning a hook, because a hook that calls back
-  into the API needs the credential and a hook already runs as the invoking user.
+  always did; unprivileged runs (`--setup-caps`) gained it later. A hook
+  inherited sipnab's whole environment through 0.5.286, and a
+  credential set there for the API reached every hook with it. A hook now starts
+  with `PATH`, `HOME`, `LANG`, `LC_*` and `TZ` only
+  ([`src/security/hook_env.rs`](../../src/security/hook_env.rs)); a hook that
+  calls back into the API names its credential with `--exec-pass-env`.
 
 ### HEP transport numbers: the upstream sources
 

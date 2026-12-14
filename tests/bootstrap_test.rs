@@ -753,6 +753,77 @@ fn the_exec_queue_depth_reaches_the_engine_the_plan_builds() -> Result<(), TestE
     Ok(())
 }
 
+/// A dialog hook of the plan's engine starts without sipnab's environment,
+/// and `--exec-pass-env` and `[security] exec_pass_env` each pass a variable
+/// by name. `CARGO_MANIFEST_DIR` stands in for a secret: cargo and nextest set
+/// it on every test process, and no hook keeps it unasked.
+#[test]
+fn exec_pass_env_reaches_the_hooks_the_plan_builds() -> Result<(), TestError> {
+    const PASSED: &str = "CARGO_MANIFEST_DIR";
+    std::env::var_os(PASSED).ok_or("the test runner sets CARGO_MANIFEST_DIR")?;
+
+    /// The names of the variables a dialog hook of a plan built from `args`
+    /// plus `config` saw.
+    fn hook_sees(args: &[&str], config: &Config) -> Result<Vec<String>, TestError> {
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("env");
+        let hook = format!("env > '{}'", out.display());
+        let mut full = vec!["-N", "-I", FIXTURE, "--on-dialog-exec", hook.as_str()];
+        full.extend_from_slice(args);
+        let mut plan = bootstrap::plan(&cli(&full), config).map_err(|e| format!("{e:?}"))?;
+        let raw: &[u8] = b"INVITE sip:bob@example.com SIP/2.0\r\n\
+             From: <sip:alice@example.com>;tag=t1\r\n\
+             To: <sip:bob@example.com>\r\n\
+             Call-ID: pass-env@example.com\r\n\
+             CSeq: 1 INVITE\r\n\
+             Content-Length: 0\r\n\r\n";
+        let localhost = std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+        let ts = chrono::DateTime::from_timestamp(1_700_000_000, 0).ok_or("timestamp")?;
+        let msg = sipnab::sip::parse_sip(
+            raw,
+            ts,
+            localhost,
+            localhost,
+            5060,
+            5060,
+            sipnab::capture::parse::TransportProto::Udp,
+        )?;
+        let dialog = sipnab::sip::dialog::SipDialog::new(&msg).ok_or("dialog")?;
+        plan.event_exec.fire_dialog_event(&dialog);
+        // Dropping the plan waits for the hook to finish.
+        drop(plan);
+        Ok(std::fs::read_to_string(&out)?
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k.to_string()))
+            .collect())
+    }
+
+    let unasked = hook_sees(&[], &Config::default())?;
+    assert!(
+        unasked.iter().any(|k| k == "SIPNAB_CALL_ID"),
+        "the hook must still get the event: {unasked:?}"
+    );
+    assert!(
+        !unasked.iter().any(|k| k == PASSED),
+        "a variable nobody named must not reach a hook: {unasked:?}"
+    );
+
+    let flagged = hook_sees(&["--exec-pass-env", PASSED], &Config::default())?;
+    assert!(
+        flagged.iter().any(|k| k == PASSED),
+        "--exec-pass-env must pass the variable: {flagged:?}"
+    );
+
+    let mut config = Config::default();
+    config.security.exec_pass_env = Some(vec![PASSED.to_string()]);
+    let keyed = hook_sees(&[], &config)?;
+    assert!(
+        keyed.iter().any(|k| k == PASSED),
+        "[security] exec_pass_env must pass the variable: {keyed:?}"
+    );
+    Ok(())
+}
+
 /// An engine map with no `--rtpengine-control` is refused before anything
 /// runs, with the exit code of where the rows came from: 2 for a flag, 1 for
 /// `[relay] engines`.
