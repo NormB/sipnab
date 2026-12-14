@@ -782,6 +782,17 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "and what the store's signature and consent fields do and do not mean.",
     ),
     (
+        "docs/confine.md",
+        "confine.md",
+        "Turn on the file sandbox and the system-call filter",
+        "Turn on the file sandbox and the system-call filter",
+        # A weight no other page uses: 98 was the next free one.
+        98,
+        "Turn on Landlock (--sandbox) and the seccomp filter (--seccomp enforce) "
+        "in the packaged systemd unit and the container image: what each "
+        "blocks, how to see a denial, and how to turn them off.",
+    ),
+    (
         "docs/vcon-server-store.md",
         "vcon-server-store.md",
         "Store sipnab's vCons in vcon-server",
