@@ -161,9 +161,9 @@ Source files adapted from another project's code and compiled into sipnab. Each 
 | document-features | 0.2.12 | MIT OR Apache-2.0 |
 | dunce | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | dyn-clone | 1.0.20 | MIT OR Apache-2.0 |
-| ecdsa | 0.17.0 | Apache-2.0 OR MIT |
+| ecdsa | 0.17.1 | Apache-2.0 OR MIT |
 | either | 1.15.0 | MIT OR Apache-2.0 |
-| elliptic-curve | 0.14.1 | Apache-2.0 OR MIT |
+| elliptic-curve | 0.14.3 | Apache-2.0 OR MIT |
 | env_filter | 2.0.0 | MIT OR Apache-2.0 |
 | env_logger | 0.11.13 | MIT OR Apache-2.0 |
 | equivalent | 1.0.2 | Apache-2.0 OR MIT |
