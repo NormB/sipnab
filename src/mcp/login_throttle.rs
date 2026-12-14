@@ -32,10 +32,17 @@
 //! # Memory
 //!
 //! The map holds at most `max_tracked_peers` addresses, the `[limits]
-//! max_tracked_peers` value the per-peer rate limits use. A new address that
-//! finds the map full first drops the addresses past [`FORGET_AFTER`], then
-//! the one whose last failure is oldest. Only failed logins add an address,
-//! so a client that always logs in correctly is never tracked.
+//! max_tracked_peers` value the per-peer rate limits use. Only failed logins
+//! add an address, so a client that always logs in correctly is never
+//! tracked. A new address that finds the map full first drops the addresses
+//! past [`FORGET_AFTER`]. When none has lapsed, the new address is counted in
+//! one shared overflow count instead, and so is every other address the map
+//! does not hold: while that count is locked out, so are they.
+//!
+//! The map never drops an address whose count still runs. Dropping the
+//! oldest one handed it a fresh set of free failures, so an attacker with one
+//! address more than the map holds could cycle through them and guess at full
+//! speed, locked out by nothing.
 //!
 //! The clock belongs to the caller, as in [`crate::rate_limit`]: every method
 //! takes `now`, so the tests step through a lockout without sleeping.
@@ -71,6 +78,9 @@ pub struct Lockout {
     /// The address as the throttle counts it: IPv4, or an IPv6 `/64`
     /// network address.
     pub peer: IpAddr,
+    /// The lockout fell on the shared overflow count, so it holds every
+    /// address the map does not, not only `peer`.
+    pub shared: bool,
     /// Failed logins from the address since its count last started over.
     pub failures: u32,
     /// How long the address is locked out.
@@ -102,10 +112,54 @@ impl Strikes {
 /// Shared by every connection of one HTTP MCP server, behind one mutex.
 #[derive(Debug)]
 pub struct LoginThrottle {
-    /// Strikes by address, as [`peer_key`] reduces it.
-    peers: parking_lot::Mutex<HashMap<IpAddr, Strikes>>,
-    /// The most addresses `peers` may hold; at least one.
+    /// The counts, behind one lock so the map and the overflow count change
+    /// together.
+    counts: parking_lot::Mutex<Counts>,
+    /// The most addresses the map may hold; at least one.
     max_tracked_peers: usize,
+}
+
+/// What [`LoginThrottle`] holds behind its lock.
+#[derive(Debug, Default)]
+struct Counts {
+    /// Strikes by address, as [`peer_key`] reduces it.
+    peers: HashMap<IpAddr, Strikes>,
+    /// The one count shared by every address `peers` has no room for.
+    overflow: Option<Strikes>,
+}
+
+impl Strikes {
+    /// A count with no failure yet, as of `now`.
+    fn new(now: Instant) -> Self {
+        Self {
+            failures: 0,
+            last_failure: now,
+            locked_until: None,
+        }
+    }
+
+    /// Count one failure at `now`: start over first if the count lapsed.
+    /// Returns the failures so far and the lockout this one starts, if any.
+    fn record(&mut self, now: Instant) -> (u32, Option<Duration>) {
+        if self.lapsed(now) {
+            self.failures = 0;
+            self.locked_until = None;
+        }
+        self.failures = self.failures.saturating_add(1);
+        self.last_failure = now;
+        let Some(over) = self.failures.checked_sub(FREE_FAILURES + 1) else {
+            return (self.failures, None);
+        };
+        let duration = lockout_after(over);
+        self.locked_until = Some(now + duration);
+        (self.failures, Some(duration))
+    }
+
+    /// How much longer this count is locked out at `now`, if it is.
+    fn locked_for(&self, now: Instant) -> Option<Duration> {
+        let until = self.locked_until?;
+        (until > now).then(|| until - now)
+    }
 }
 
 impl LoginThrottle {
@@ -114,18 +168,22 @@ impl LoginThrottle {
     #[must_use]
     pub fn new(max_tracked_peers: usize) -> Self {
         Self {
-            peers: parking_lot::Mutex::new(HashMap::new()),
+            counts: parking_lot::Mutex::new(Counts::default()),
             max_tracked_peers: max_tracked_peers.max(1),
         }
     }
 
     /// How much longer `ip` is locked out at `now`, or `None` when it may
-    /// try a credential.
+    /// try a credential. An address the map does not hold answers to the
+    /// shared overflow count.
     #[must_use]
     pub fn locked_for(&self, ip: IpAddr, now: Instant) -> Option<Duration> {
-        let peers = self.peers.lock();
-        let until = peers.get(&peer_key(ip))?.locked_until?;
-        (until > now).then(|| until - now)
+        let counts = self.counts.lock();
+        counts
+            .peers
+            .get(&peer_key(ip))
+            .or(counts.overflow.as_ref())?
+            .locked_for(now)
     }
 
     /// Count a failed login from `ip` at `now`.
@@ -135,41 +193,28 @@ impl LoginThrottle {
     ///
     /// # Side effects
     ///
-    /// Adds or updates the address's entry; when the map is full, drops a
-    /// lapsed entry or, failing that, the one whose last failure is oldest.
+    /// Adds or updates the address's entry. When the map is full it drops
+    /// the lapsed entries; when none has lapsed, the failure counts against
+    /// the shared overflow count instead.
     pub fn record_failure(&self, ip: IpAddr, now: Instant) -> Option<Lockout> {
         let key = peer_key(ip);
-        let mut peers = self.peers.lock();
+        let mut counts = self.counts.lock();
+        let Counts { peers, overflow } = &mut *counts;
         if !peers.contains_key(&key) && peers.len() >= self.max_tracked_peers {
             peers.retain(|_, s| !s.lapsed(now));
-            if peers.len() >= self.max_tracked_peers {
-                let oldest = peers
-                    .iter()
-                    .min_by_key(|(_, s)| s.last_failure)
-                    .map(|(k, _)| *k);
-                if let Some(oldest) = oldest {
-                    peers.remove(&oldest);
-                }
-            }
         }
-        let strikes = peers.entry(key).or_insert(Strikes {
-            failures: 0,
-            last_failure: now,
-            locked_until: None,
-        });
-        if strikes.lapsed(now) {
-            strikes.failures = 0;
-            strikes.locked_until = None;
-        }
-        strikes.failures = strikes.failures.saturating_add(1);
-        strikes.last_failure = now;
-        let over = strikes.failures.checked_sub(FREE_FAILURES + 1)?;
-        let duration = lockout_after(over);
-        strikes.locked_until = Some(now + duration);
+        let (strikes, shared) = if peers.contains_key(&key) || peers.len() < self.max_tracked_peers
+        {
+            (peers.entry(key).or_insert_with(|| Strikes::new(now)), false)
+        } else {
+            (overflow.get_or_insert_with(|| Strikes::new(now)), true)
+        };
+        let (failures, duration) = strikes.record(now);
         Some(Lockout {
             peer: key,
-            failures: strikes.failures,
-            duration,
+            shared,
+            failures,
+            duration: duration?,
         })
     }
 
@@ -177,9 +222,10 @@ impl LoginThrottle {
     ///
     /// # Side effects
     ///
-    /// Removes the address's entry, if it has one.
+    /// Removes the address's entry, if it has one. The shared overflow count
+    /// stays: one good login does not vouch for the other addresses in it.
     pub fn record_success(&self, ip: IpAddr) {
-        self.peers.lock().remove(&peer_key(ip));
+        self.counts.lock().peers.remove(&peer_key(ip));
     }
 
     /// How many addresses the throttle holds, for asserting the memory
@@ -187,7 +233,7 @@ impl LoginThrottle {
     #[cfg(test)]
     #[must_use]
     pub fn tracked_peers(&self) -> usize {
-        self.peers.lock().len()
+        self.counts.lock().peers.len()
     }
 }
 
@@ -337,31 +383,82 @@ mod tests {
         Ok(())
     }
 
-    /// A full map makes room by dropping the oldest entry, never by
-    /// refusing to count the new address.
+    /// A full map keeps every count that still runs: an address locked out
+    /// stays locked out however many new addresses fail after it, and the
+    /// new ones are counted in the shared overflow count.
     #[test]
-    fn a_full_map_drops_the_oldest_entry() {
+    fn a_full_map_never_drops_a_running_count() -> Result<(), TestError> {
         let t = LoginThrottle::new(2);
         let now = Instant::now();
-        t.record_failure(v4(1), now);
-        t.record_failure(v4(2), now + Duration::from_secs(1));
-        fail(&t, v4(3), now + Duration::from_secs(2), FREE_FAILURES + 1);
+        fail(&t, v4(1), now, FREE_FAILURES + 1);
+        t.record_failure(v4(2), now);
+        for last in 3..=20 {
+            t.record_failure(v4(last), now);
+        }
         assert_eq!(t.tracked_peers(), 2, "the map stays at its bound");
         assert!(
-            t.locked_for(v4(3), now + Duration::from_secs(2)).is_some(),
-            "the new address was counted"
+            t.locked_for(v4(1), now).is_some(),
+            "the locked-out address was not dropped to make room"
         );
-        // v4(1), the oldest, went; v4(2) kept its one failure, so nine more
-        // use up its free ones and the tenth locks it.
-        let at = now + Duration::from_secs(2);
         assert_eq!(
-            fail(&t, v4(2), at, FREE_FAILURES - 1),
+            fail(&t, v4(2), now, FREE_FAILURES - 1),
             None,
-            "v4(2) still has free failures"
+            "v4(2) kept its earlier failure: nine more use up its free ones"
         );
         assert!(
-            t.record_failure(v4(2), at).is_some(),
-            "v4(2) kept its earlier failure"
+            t.record_failure(v4(2), now).is_some(),
+            "and the tenth locks it"
+        );
+        let shared = t
+            .record_failure(v4(21), now)
+            .ok_or("18 overflow failures already passed the free ones")?;
+        assert!(shared.shared, "the lockout falls on the overflow count");
+        assert!(
+            t.locked_for(v4(99), now).is_some(),
+            "an address the map does not hold answers to the overflow count"
+        );
+        Ok(())
+    }
+
+    /// Cycling through one address more than the map holds gains nothing:
+    /// guesses past the free ones are refused, as they are from one address.
+    #[test]
+    fn cycling_addresses_past_the_bound_still_locks_out() {
+        let t = LoginThrottle::new(2);
+        let now = Instant::now();
+        let mut tested = 0;
+        for _ in 0..10 {
+            for last in 1..=3 {
+                for _ in 0..FREE_FAILURES {
+                    if t.locked_for(v4(last), now).is_none() {
+                        tested += 1;
+                        t.record_failure(v4(last), now);
+                    }
+                }
+            }
+        }
+        // Two tracked addresses and the overflow count each get the free
+        // failures and one more that starts the lockout; nothing else.
+        assert!(
+            tested <= 3 * (FREE_FAILURES + 1),
+            "{tested} guesses reached the credential check"
+        );
+    }
+
+    /// A lapsed entry still makes room: once an address has gone quiet for
+    /// `FORGET_AFTER`, a new address is tracked on its own again.
+    #[test]
+    fn a_lapsed_entry_makes_room_for_a_new_address() {
+        let t = LoginThrottle::new(1);
+        let now = Instant::now();
+        t.record_failure(v4(1), now);
+        let later = now + FORGET_AFTER;
+        fail(&t, v4(2), later, FREE_FAILURES + 1);
+        assert!(t.locked_for(v4(2), later).is_some(), "v4(2) is locked out");
+        assert_eq!(
+            t.locked_for(v4(3), later),
+            None,
+            "on its own entry, not the overflow count"
         );
     }
 }

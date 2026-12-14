@@ -158,6 +158,30 @@ mod tests {
         Ok(())
     }
 
+    /// A directory on the way swapped for a link is refused under
+    /// `NewNoLinks`, where `NewOnly`'s `O_NOFOLLOW` guards only the last
+    /// component and would create the file through the link.
+    #[cfg(all(target_os = "linux", feature = "native"))]
+    #[test]
+    fn new_no_links_refuses_a_directory_swapped_for_a_link() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside)?;
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root)?;
+        std::os::unix::fs::symlink(&outside, root.join("pkg"))?;
+        let path = root.join("pkg").join("out.pcap");
+        assert!(
+            write_new_no_links(&path, b"x").is_err(),
+            "a link on the way is refused"
+        );
+        assert!(
+            !outside.join("out.pcap").exists(),
+            "nothing is created through the link"
+        );
+        Ok(())
+    }
+
     /// The operator's own path keeps its behavior: an existing file is
     /// replaced.
     #[test]
