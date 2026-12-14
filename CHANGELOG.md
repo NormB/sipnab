@@ -18,6 +18,15 @@ entry that carries them.
   - Limit: Under the sandbox, `--export-vcon-dir`, `--evidence-out` and `--alert-exec` cannot reach their files; leave it off for those runs.
   - Docs: [Turn on the file sandbox and the system-call filter](docs/confine.md#turn-them-on-in-the-packaged-systemd-unit)
 
+### Fixed
+
+- **The vcon-server guide's forwarder container starts with the published image.**
+  - Was: the `docker run` command stopped at once: the image runs as `sipnab`, which cannot read the root-owned key file.
+  - Was: started as root under `--cap-drop ALL`, it could not change user.
+  - Effect: the command adds `--user root`, `--cap-add SETUID` and `--cap-add SETGID`.
+  - Effect: the read-back takes the uuid from the delivered container, since each host derives a different one.
+  - Docs: [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#run-it-as-a-service)
+
 ## [0.5.291] - 2026-12-14
 
 ### Fixed

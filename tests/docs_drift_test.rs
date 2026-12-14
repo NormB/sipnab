@@ -2618,6 +2618,7 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     ("restart", VCON_SERVER_STORE),
     ("network", VCON_SERVER_STORE),
     ("cap-drop", VCON_SERVER_STORE),
+    ("cap-add", VCON_SERVER_STORE),
 ];
 
 /// The confinement how-to and its site copy, where docker's flags appear.
