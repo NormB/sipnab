@@ -19,6 +19,13 @@ entry that carries them.
   - Do: `chmod o-rw` the file (`chmod o-w` a config file). Create a key log first: `install -m 600 /dev/null "$SSLKEYLOGFILE"`.
   - Docs: [Run sipnab as a service](docs/run-as-a-service.md#write-a-unit-of-your-own)
 
+### Security
+
+- **`ecdsa` goes from 0.17.0 to 0.17.1 in `Cargo.lock` (RUSTSEC-2026-0675).**
+  - Was: `ecdsa` 0.17.0 reused the [RFC 6979](https://www.rfc-editor.org/rfc/rfc6979.html) nonce when it signed a caller's digest with a P-521 key, which disclosed the key.
+  - Effect: A scan of `Cargo.lock` no longer reports the advisory; `elliptic-curve`, which `ecdsa` requires, goes to 0.14.3.
+  - Limit: sipnab signs vCons with ES256 on P-256 and does not depend on `p521`, so released binaries did not reach the faulty code.
+
 ## [0.5.292] - 2026-12-14
 
 ### Added
