@@ -737,6 +737,12 @@ fn an_unreadable_subdirectory_is_named_not_silently_skipped() -> Result<(), Test
         err.contains("locked") && err.contains("Skipping"),
         "the unreadable directory must be named:\n{err}"
     );
+    // The reason, not only the name: walkdir 3's own message for this is
+    // "i/o error for operation", which leaves the reader guessing.
+    assert!(
+        err.contains("Permission denied") && err.contains("os error 13"),
+        "the warning must say why the directory could not be read:\n{err}"
+    );
     Ok(())
 }
 

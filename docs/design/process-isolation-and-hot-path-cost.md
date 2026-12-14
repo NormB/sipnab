@@ -26,8 +26,8 @@ rather than `fork()`:
 
 | Site | What it spawns | Why a process is right |
 |---|---|---|
-| [`src/output/event_exec.rs:596`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L596)<!-- "/// Spawn every queued" --> | `sh -c` per `--on-*-exec` event | Operator-supplied code. Must not share our address space. |
-| [`src/security/alerting.rs:835`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L835)<!-- "let mut command = Command::new("sh");" --> | `sh -c` per `--alert-exec` alert | Same. |
+| [`src/output/event_exec.rs:608`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L608)<!-- "/// Spawn every queued" --> | `sh -c` per `--on-*-exec` event | Operator-supplied code. Must not share our address space. |
+| [`src/security/alerting.rs:841`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L841)<!-- "let mut command = Command::new("sh");" --> | `sh -c` per `--alert-exec` alert | Same. |
 | [`src/privilege.rs:530`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L530)<!-- "let status = std::process::Command::new(&program)" --> | `setcap` | One-shot install helper. |
 | [`src/tui/clipboard.rs:107`](https://github.com/NormB/sipnab/blob/main/src/tui/clipboard.rs#L107)<!-- "let Some(mut child)" --> | `xclip`/`pbcopy` | Holds an X11 selection; must outlive the copy. |
 
@@ -198,7 +198,7 @@ Elsewhere, contention is **asserted but never measured**. The oldest claim,
 [`implementation-plan-v6.md:368`](https://github.com/NormB/sipnab/blob/b63f122e76d4f7c4972edc5e074e529900754fca/docs/design/implementation-plan-v6.md#L368), says the store
 lock is *"read-heavy, write-rare, so RwLock contention is minimal"* — which is
 simply stale: the batch loop takes `dialog_store.write()` **once per packet**
-([`batch.rs:5081`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5081)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
+([`batch.rs:5084`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5084)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
 most frequent operation in the process, not a rare one. No benchmark in
 `benches/` acquires a lock; no metric reports contention. *We do not know what
 it costs, and neither does anyone else.*
@@ -211,7 +211,7 @@ Specific to this codebase, not in general.
 
 **The stores are the product, and four surfaces read them in-process.** The
 same `Arc<RwLock<DialogStore>>` / `Arc<RwLock<StreamStore>>` is held by the
-capture loop ([`batch.rs:4211-4216`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4211-L4216)<!-- "let dialog_store: Arc<RwLock<DialogStore>> =" -->), the REST handlers,
+capture loop ([`batch.rs:4214-4219`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4214-L4219)<!-- "let dialog_store: Arc<RwLock<DialogStore>> =" -->), the REST handlers,
 every MCP tool ([`mcp/server.rs`](../../src/mcp/server.rs)), the Prometheus
 exporter and the TUI. Forking the capture away from the servers turns every one
 of those reads into IPC. That is not a refactor; it is a new wire protocol,

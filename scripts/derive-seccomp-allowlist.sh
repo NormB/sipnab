@@ -75,31 +75,34 @@ QUIET_SHAPES_FOR_CONVERGENCE=2
 # classify's command substitution, because bash 3.2 (the /bin/bash on macOS)
 # refuses a `case` pattern's unmatched `)` inside `$(...)`: "syntax error near
 # unexpected token `;;'", which stopped the script from parsing at all there.
+#
+# One awk pass, each number once per shape: a run under live traffic leaves
+# tens of thousands of records, and a fork per record with a list appended to
+# per record took over an hour to classify 47,000 of them.
+#
+# The kernel log's `audit: type=1326` and the audit log's `type=SECCOMP` are
+# the same record. `syscall=` is the number; the audit log's enriched
+# `SYSCALL=` (the name) is capitalized, and awk matches case.
 shape_table() {
-	current=""
-	name=""
-	while IFS= read -r line; do
-		case "$line" in
-		"== SHAPE "*)
-			if [ -n "$name" ]; then
-				printf '%s\t%s\n' "$name" "$current"
-			fi
-			name=${line#== SHAPE }
-			current=""
-			;;
-		# The kernel log's `audit: type=1326` and the audit log's
-		# `type=SECCOMP` are the same record. `syscall=` is the number;
-		# the audit log's enriched `SYSCALL=` (the name) is capitalized,
-		# and sed matches case.
-		*type=1326* | *type=SECCOMP*)
-			nr=$(printf '%s' "$line" | sed -n 's/.*syscall=\([0-9]*\).*/\1/p')
-			[ -n "$nr" ] && current="$current $nr"
-			;;
-		esac
-	done
-	if [ -n "$name" ]; then
-		printf '%s\t%s\n' "$name" "$current"
-	fi
+	awk '
+	/^== SHAPE / {
+		if (name != "") print name "\t" current
+		name = substr($0, 10)
+		current = ""
+		split("", seen)
+		next
+	}
+	/type=1326|type=SECCOMP/ {
+		if (match($0, /syscall=[0-9]+/)) {
+			nr = substr($0, RSTART + 8, RLENGTH - 8)
+			if (!(nr in seen)) {
+				seen[nr] = 1
+				current = current " " nr
+			}
+		}
+	}
+	END { if (name != "") print name "\t" current }
+	'
 }
 
 # ── The judge, which is the testable half ───────────────────────────────────
@@ -324,33 +327,118 @@ shape() {
 	printf '%s\n' "$name" >> "$WORK/order"
 }
 
+# Run "$@" while a client polls URL twice a second. A server shape with no
+# client records only the calls that bind and wait: answering a request
+# (`sendto` among them) never happens, and a list derived that way kills the
+# process on its first scrape -- measured 2026-12-13, `--metrics` under such a
+# list died with status=31/SYS on the first `curl` of /metrics.
+with_client() {
+	url=$1
+	shift
+	# From the start, not after a fixed wait: a server shape that ended
+	# before the first poll recorded nothing of answering one.
+	(while :; do curl -s -m 1 -o /dev/null "$url" || true; sleep 0.5; done) &
+	client=$!
+	"$@"
+	rc=$?
+	kill "$client" 2>/dev/null || true
+	wait "$client" 2>/dev/null || true
+	return $rc
+}
+
 # The shapes. Every surface that opens a file, a socket or a device belongs
 # here, because an unexercised surface is a kill waiting for the operator who
 # turns it on: `live-count` added six syscalls that three offline shapes never
 # made, and a list derived one shape earlier would have killed every live
 # capture.
 FIXTURE=${SIPNAB_DERIVE_FIXTURE:-tests/pcap-samples/sip-rtp-g711.pcap}
+# A Call-ID in FIXTURE, for the vCon shape. Set it with your own fixture.
+CALL_ID=${SIPNAB_DERIVE_CALL_ID:-1-1966@10.0.2.20}
+# Where the writing shapes write. Run as root, sipnab drops to an
+# unprivileged user before it opens an output, and that user cannot enter
+# the 0700 work directory: every write failed and the shapes recorded
+# nothing of the write path. A sticky directory the dropped user can write,
+# under a work directory it can traverse but not list.
+chmod 0711 "$WORK"
+OUT="$WORK/out"
+mkdir -m 1777 "$OUT"
 shape offline-report "$BIN" -N -I "$FIXTURE" --report --seccomp log
 shape offline-json "$BIN" -N -I "$FIXTURE" --json --seccomp log
-shape offline-output "$BIN" -N -I "$FIXTURE" -O "$WORK/copy.pcap" --seccomp log
-shape offline-split "$BIN" -N -I "$FIXTURE" -O "$WORK/split.pcap" --split 1 --seccomp log
+shape offline-output "$BIN" -N -I "$FIXTURE" -O "$OUT/copy.pcap" --seccomp log
+shape offline-split "$BIN" -N -I "$FIXTURE" -O "$OUT/split.pcap" --split filesize:1 --seccomp log
 shape offline-hexdump "$BIN" -N -I "$FIXTURE" --hexdump --seccomp log
 shape offline-audio "$BIN" -N -I "$FIXTURE" --retain-audio --seccomp log
-shape offline-vcon "$BIN" -N -I "$FIXTURE" --vcon-out "$WORK/out.vcon" --seccomp log
+shape offline-vcon "$BIN" -N -I "$FIXTURE" --export-vcon "$CALL_ID" --vcon-out "$OUT/out.vcon" --seccomp log
+# The MCP file tools open, write and create directories under
+# --mcp-file-root through openat2 and mkdirat, calls no other shape makes:
+# a list without them kills the first file-tool call. Driven over stdio, one
+# request at a time: each waits for the answer to the one before, up to 120 s,
+# and the shape fails unless every tool answered with a result, so a slow
+# host cannot end the run before a tool made its calls.
+MCP_OUT="$WORK/mcp.out"
+# Send request $2, then wait for the answer with id $1 (none for a
+# notification).
+mcp_send() {
+	printf '%s\n' "$2"
+	[ -n "$1" ] || return 0
+	waited=0
+	until grep -q "\"id\":$1," "$MCP_OUT" 2>/dev/null; do
+		[ "$waited" -lt 120 ] || return 0
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+mcp_requests() {
+	mcp_send 1 '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"derive","version":"0"}}}'
+	mcp_send '' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+	mcp_send 2 '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open_capture","arguments":{"filename":"in.pcap"}}}'
+	mcp_send 3 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"export_capture","arguments":{"filename":"out-mcp.pcap"}}}'
+	mcp_send 4 "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"build_evidence_package\",\"arguments\":{\"call_ids\":[\"$CALL_ID\"],\"filename\":\"evidence\"}}}"
+}
+# The server, its answers kept for mcp_send and mcp_check. It ends when
+# mcp_requests closes its input.
+mcp_server() {
+	timeout 600 "$BIN" --mcp -N -I "$FIXTURE" --mcp-file-root "$OUT" --mcp-allow-open-capture --quiet --seccomp log > "$MCP_OUT"
+}
+# Every request answered with a result, none an error, and the evidence
+# package made: otherwise the file tools' calls are missing from the set.
+mcp_check() {
+	for id in 1 2 3 4; do
+		line=$(grep "\"id\":$id," "$MCP_OUT" || true)
+		if [ -z "$line" ] || ! printf '%s' "$line" | grep -q '"result"' ||
+			printf '%s' "$line" | grep -q '"isError":true'; then
+			printf 'offline-mcp-files: request %s got no successful answer, so the MCP file tools were not all exercised and a list derived now would kill them. The server answered:\n' "$id" >&2
+			cat "$MCP_OUT" >&2
+			exit 1
+		fi
+	done
+	if [ ! -d "$OUT/evidence" ]; then
+		printf 'offline-mcp-files: build_evidence_package made no %s.\n' "$OUT/evidence" >&2
+		exit 1
+	fi
+}
+cp "$FIXTURE" "$OUT/in.pcap"
+chmod 0644 "$OUT/in.pcap"
+: > "$MCP_OUT"
+mcp_requests | shape offline-mcp-files mcp_server
+mcp_check
 if [ -n "$IFACE" ]; then
 	shape live-count timeout 20 "$BIN" -N -d "$IFACE" --count 200 --seccomp log
 	shape live-report timeout 20 "$BIN" -N -d "$IFACE" --count 150 --report --seccomp log
 	shape live-sandbox timeout 20 "$BIN" -N -d "$IFACE" --count 150 --sandbox best-effort --seccomp log
+	# A live -O run: the disk-floor thread's fstatfs, among others, that no
+	# offline write makes.
+	shape live-output timeout 30 "$BIN" -N -d "$IFACE" --duration 15s -O "$OUT/live.pcap" --seccomp log
 	# The server surfaces, which is where the set actually grows. `live-api`
 	# added eighteen syscalls that eleven earlier shapes never made — socket,
 	# bind, listen, accept and the runtime they pull in. A list derived
 	# without them kills every run that turns a server on.
-	shape live-api timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29061 --seccomp log
-	shape live-metrics timeout 20 "$BIN" -N -d "$IFACE" --count 50 --metrics 127.0.0.1:29062 --seccomp log
-	shape live-hep timeout 20 "$BIN" -N -L 127.0.0.1:29060 --count 50 --seccomp log
-	shape live-mcp timeout 20 "$BIN" -N -d "$IFACE" --count 50 --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --seccomp log
-	shape live-all timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
-	shape live-repeat timeout 20 "$BIN" -N -d "$IFACE" --count 50 --api 127.0.0.1:29066 --seccomp log
+	shape live-api with_client http://127.0.0.1:29061/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29061 --seccomp log
+	shape live-metrics with_client http://127.0.0.1:29062/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --metrics 127.0.0.1:29062 --seccomp log
+	shape live-hep timeout 30 "$BIN" -N -L 127.0.0.1:29060 --duration 15s --seccomp log
+	shape live-mcp timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --mcp --mcp-transport http --mcp-bind 127.0.0.1:29063 --seccomp log
+	shape live-all with_client http://127.0.0.1:29065/metrics timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29064 --metrics 127.0.0.1:29065 --seccomp log
+	shape live-repeat with_client http://127.0.0.1:29066/health timeout 30 "$BIN" -N -d "$IFACE" --duration 15s --api 127.0.0.1:29066 --seccomp log
 fi
 
 COMBINED="$WORK/combined.log"
@@ -360,5 +448,29 @@ while IFS= read -r name; do
 	cat "$WORK/$name.log" >> "$COMBINED"
 done < "$WORK/order"
 
-classify < "$COMBINED"
-exit $?
+# `|| status=$?`, not `status=$?` on the next line: under `set -e` a verdict
+# other than SETTLED (exit 1 or 2) would end the script right here, before the
+# verdict is printed and before the "Not writing" line, and the EXIT trap
+# would delete the file holding it.
+status=0
+classify < "$COMBINED" > "$WORK/verdict" || status=$?
+cat "$WORK/verdict"
+# With SIPNAB_DERIVE_OUT set and the set SETTLED, write the list
+# `--seccomp enforce` reads: the union, one number per line, under a
+# `# sipnab-features:` line naming the features of the binary it came from.
+# Enforcement refuses a list without that line, and a binary carrying a
+# feature the line does not name.
+if [ -n "${SIPNAB_DERIVE_OUT:-}" ]; then
+	if [ "$status" -ne 0 ] || ! grep -q '^SETTLED' "$WORK/verdict"; then
+		printf 'Not writing %s: the set did not settle.\n' "$SIPNAB_DERIVE_OUT" >&2
+		exit 1
+	fi
+	features=$("$BIN" --version | sed -n 's/.*features: //p' | head -n 1)
+	{
+		printf '# derived %s by derive-seccomp-allowlist.sh against %s\n' "$(date -u +%Y-%m-%d)" "$BIN"
+		printf '# sipnab-features: %s\n' "$features"
+		awk '/union is/ {getline; print; exit}' "$WORK/verdict" | tr ' ' '\n' | grep -v '^$'
+	} > "$SIPNAB_DERIVE_OUT"
+	printf 'Wrote %s.\n' "$SIPNAB_DERIVE_OUT" >&2
+fi
+exit $status

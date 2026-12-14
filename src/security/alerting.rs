@@ -484,6 +484,10 @@ pub struct AlertEngine {
     /// Tracked child processes from exec commands (for reaping).
     #[cfg(feature = "native")]
     children: Vec<std::process::Child>,
+    /// The variables an `--alert-exec` command starts with, before the
+    /// alert's own `SIPNAB_*` variables.
+    #[cfg(feature = "native")]
+    hook_env: crate::security::hook_env::HookEnv,
     /// Global `--alert-exec` budget, in CAPTURE time.
     ///
     /// The cooldown above bounds repeats against *one* (source, rule) pair and
@@ -537,6 +541,8 @@ impl AlertEngine {
             json_output: false,
             #[cfg(feature = "native")]
             children: Vec::new(),
+            #[cfg(feature = "native")]
+            hook_env: crate::security::hook_env::HookEnv::from_process(&[]),
             #[cfg(feature = "native")]
             exec_rate: TumblingWindow::new(DEFAULT_EXEC_PER_SECOND, 1),
             #[cfg(feature = "native")]
@@ -836,6 +842,7 @@ impl AlertEngine {
         if let Some(cmd) = &self.exec_cmd {
             command.arg("-c").arg(cmd);
         }
+        self.hook_env.apply(&mut command);
         command.env("SIPNAB_SRC", src_ip.to_string());
         command.env("SIPNAB_RULE", alert_type);
         command.env("SIPNAB_DETAIL", detail);
@@ -919,6 +926,14 @@ impl AlertEngine {
     #[cfg(feature = "native")]
     pub fn set_exec_rate_limit(&mut self, per_second: u32) {
         self.exec_rate.set_limit(per_second);
+    }
+
+    /// Start every `--alert-exec` command with `hook_env` instead of the
+    /// variables [`Self::new`] kept (the shipped list, with nothing passed by
+    /// name).
+    #[cfg(feature = "native")]
+    pub fn set_hook_env(&mut self, hook_env: crate::security::hook_env::HookEnv) {
+        self.hook_env = hook_env;
     }
 
     /// `--alert-exec` invocations that did not run, by reason.
@@ -1764,6 +1779,50 @@ mod tests {
              refused; if this fails MAX_EXEC_PER_SOURCE_PER_MINUTE was raised, \
              and one misidentified peer now forks more of the operator's \
              command than the blast radius this bound exists to hold"
+        );
+        Ok(())
+    }
+
+    /// An `--alert-exec` command gets the alert's variables and the kept ones,
+    /// and nothing else of sipnab's environment.
+    #[cfg(feature = "native")]
+    #[test]
+    fn an_alert_hook_sees_only_the_alert_and_the_kept_variables() -> Result<(), TestError> {
+        use std::ffi::OsString;
+        let dir = tempfile::tempdir()?;
+        let out = dir.path().join("env");
+        let mut engine = AlertEngine::new(vec![], Some(format!("env > '{}'", out.display())));
+        engine.set_hook_env(crate::security::hook_env::HookEnv::from_vars(
+            [
+                ("PATH", "/usr/bin:/bin"),
+                ("SIPNAB_API_KEY", "secret"),
+                ("HOOK_TOKEN", "t"),
+            ]
+            .map(|(k, v)| (OsString::from(k), OsString::from(v))),
+            &["HOOK_TOKEN".to_string()],
+        ));
+        engine.run_alert_exec("scanner", test_ip(), "detail", at(0));
+        for child in &mut engine.children {
+            child.wait()?;
+        }
+        let text = std::fs::read_to_string(&out)?;
+        let mut seen: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.split_once('=').map(|(k, _)| k))
+            // Variables the shell itself sets when they are missing.
+            .filter(|k| !matches!(*k, "PWD" | "SHLVL" | "_" | "OLDPWD"))
+            .collect();
+        seen.sort_unstable();
+        assert_eq!(
+            seen,
+            [
+                "HOOK_TOKEN",
+                "PATH",
+                "SIPNAB_DETAIL",
+                "SIPNAB_RULE",
+                "SIPNAB_SRC"
+            ],
+            "{text}"
         );
         Ok(())
     }

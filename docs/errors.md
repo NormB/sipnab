@@ -1661,6 +1661,14 @@ The hours are UTC. The printed line starts with `invalid config value: `.
 
 **Exit code:** 1.
 
+### `[security] exec_pass_env: {problem}`
+
+`[security] exec_pass_env` lists a name that is not an environment variable name. `{problem}` quotes the name and gives the rule: a letter or `_`, then letters, digits and `_`. The key names variables of sipnab's environment that the `--on-dialog-exec`, `--on-quality-exec` and `--alert-exec` commands receive, and a name such as `"A=B"`, `"LC_*"` or `""` names none. The printed line starts with `invalid config value: `.
+
+**What to do:** Write each variable's exact name, one string per variable, for example `exec_pass_env = ["HOOK_TOKEN"]`. `--exec-pass-env` refuses the same names.
+
+**Exit code:** 1.
+
 ### `[security] fraud_destination {bad:?} is not a destination sipnab can match: give ISO 3166-1 alpha-2 codes the dial plan labels (NANP for +1 numbers), comma-separated`
 
 One entry in the comma-separated `[security] fraud_destination` list is not a destination label sipnab knows.
