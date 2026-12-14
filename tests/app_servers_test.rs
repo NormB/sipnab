@@ -7,6 +7,9 @@
 //! and the caller contains zero feature `cfg`.
 #![cfg(feature = "native")]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use std::sync::Arc;
 
 use parking_lot::RwLock;
@@ -700,7 +703,7 @@ fn api_verifier_config_resolution_matrix() -> Result<(), TestError> {
 fn mcp_verifier_token_precedence_and_trim() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let token_file = dir.path().join("token.txt");
-    std::fs::write(&token_file, "  file-secret \n")?;
+    secret_file::write(&token_file, "  file-secret \n")?;
 
     // File only → trimmed file secret.
     let mut cli = Cli::parse_from_args(["sipnab"]);

@@ -391,7 +391,7 @@ deployment, make a small CA and sign one certificate for the capture host:
   ```
 
 - Restrict the key. sipnab refuses a key every user can read (world-readable), with
-  `the API TLS private key is world-readable (mode 0644); chmod 600 it` and
+  `the API TLS private key: the file can be read by every user (mode 0644); chmod o-r it` and
   exit status 2:
 
   ```bash

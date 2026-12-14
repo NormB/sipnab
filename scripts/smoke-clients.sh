@@ -639,6 +639,7 @@ mint() {
 }
 mint "$WORK/agent.token" --token-scope read --token-id agent-ci --mcp-signing-key-file "$MCP_KEY" --mcp-token-ttl 900
 "$PYTHON" -c 'import base64, secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())' >"$WORK/other.key"
+chmod 600 "$WORK/other.key"
 mint "$WORK/wrong-key.token" --token-scope read --mcp-signing-key-file "$WORK/other.key"
 # The same key, minted for the REST API: a token names the surface it is for.
 mint "$WORK/api-audience.token" --api-signing-key-file "$MCP_KEY"

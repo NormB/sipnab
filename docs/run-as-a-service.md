@@ -265,6 +265,18 @@ Two rules decide whether such a unit can capture and read its files:
 
   A file systemd reads itself, such as an `EnvironmentFile=`, can stay
   `root:root` mode 0600.
+- **No secret file may be open to every user.** sipnab refuses a key, token
+  or key-log file every user can write, whoever owns it, and one of its own
+  every user can read, whichever flag names it. Group access is never
+  refused, so `root:sipnab 0640` works, and a file another user owns is
+  otherwise read whatever its mode:
+
+  ```text
+  --mcp-token-file '/etc/sipnab/mcp.token': the file can be read by every user (mode 0644); chmod o-r it
+  ```
+
+  It refuses a config file every user can write, and warns about one its group
+  can write.
 
 To confine the process further, sipnab has a Landlock file sandbox
 (`--sandbox`) and a seccomp filter (`--seccomp`). Their reference rows are in
@@ -741,11 +753,13 @@ The refusals a service meets most often:
 | `HEP listener refuses to start: --hep-listen "19060" is not an address. Give it as IP:PORT, for example 127.0.0.1:9060.` | 2 | Give the listener an address and a port, such as `127.0.0.1:19060` |
 | `HEP listener refuses to start: --hep-listen localhost:19060 names a host, and sipnab does not resolve a name to decide whether it is loopback.` | 2 | Use a literal address such as `127.0.0.1:19060`, or add `--hep-allow` or a secret |
 | `--api-tls-cert (or [api] tls_cert) c.pem was given without --api-tls-key (or [api] tls_key)` | 2 | Give both halves of the pair |
-| `k.pem: the API TLS private key is world-readable (mode 0644); chmod 600 it` | 2 | `chmod 600` the key, or `640` with the `sipnab` group |
+| `k.pem: the API TLS private key: the file can be read by every user (mode 0644); chmod o-r it` | 2 | `chmod o-r` the key: `640` with the `sipnab` group works |
 | `failed to bind API to 127.0.0.1:18081: Address already in use (os error 98)` | 2 | Another process holds the port. `ss -ltnp` names it |
 | `Permission denied on 'eth0'. This process runs with NoNewPrivs set` | 1 | Grant capture in the unit with `AmbientCapabilities=`, as in [Write a unit of your own](#write-a-unit-of-your-own) |
 | `Permission denied on 'eth0'. CAP_NET_RAW is not in this process's capability bounding set` | 1 | Add `CAP_NET_RAW CAP_NET_ADMIN` to the unit's `CapabilityBoundingSet=` |
 | `--mcp-token-file '/etc/sipnab/mcp.token': Permission denied (os error 13)` | 2 | Make the file readable by the unit's user |
+| `--mcp-token-file '/etc/sipnab/mcp.token': the file can be read by every user (mode 0644); chmod o-r it` | 2 | `chmod 640` the file with the `sipnab` group |
+| `invalid config value: /etc/sipnab/sipnab.toml: the config file is world-writable (mode 0666), so any user of this host could make sipnab run a command through alert_exec; chmod o-w it` | 1 | `chmod o-w` the config file |
 | `--mcp-audit-file /var/log/sipnab2/mcp-audit.jsonl: Read-only file system (os error 30)` | 2 | Add `LogsDirectory=sipnab` and write under `/var/log/sipnab` |
 | `invalid config value: [capture] snaplen must be > 0` | 1 | Correct the key the message names in `sipnab.toml` |
 

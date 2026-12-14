@@ -414,7 +414,11 @@ mod mcp {
         let mut args = base(&fixture());
         args.extend(pki.args(CERT, KEY).map(String::from));
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        assert_refused(&refs, &[&pki.key, "world-readable"], "listening on")?;
+        assert_refused(
+            &refs,
+            &[&pki.key, "can be read by every user"],
+            "listening on",
+        )?;
         Ok(())
     }
 
@@ -753,7 +757,7 @@ mod metrics {
         let mut args = base();
         args.extend(pki.args(CERT, KEY).map(String::from));
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        assert_refused(&refs, &[&pki.key, "world-readable"], LISTENING)?;
+        assert_refused(&refs, &[&pki.key, "can be read by every user"], LISTENING)?;
         Ok(())
     }
 

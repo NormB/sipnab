@@ -65,6 +65,10 @@ enum Mode {
         id: Option<FileId>,
         /// Bytes already handed to the framer from the current file.
         consumed: u64,
+        /// The file at `path` last refused as open to other users
+        /// (`secret_files::refuse_exposed`), so the refusal is logged once per file
+        /// rather than on every poll.
+        refused: Option<FileId>,
     },
     /// A FIFO or an inherited descriptor. Never stat'd: a pipe's length is
     /// always zero, which is what made a size comparison unable to see queued
@@ -102,6 +106,7 @@ impl KeylogSource {
                 handle: None,
                 id: None,
                 consumed: 0,
+                refused: None,
             },
             partial: String::new(),
         })
@@ -124,6 +129,8 @@ impl KeylogSource {
         use anyhow::Context as _;
         let file = std::fs::File::open(path)
             .with_context(|| format!("opening keylog {}", path.display()))?;
+        crate::secret_files::refuse_exposed(&file)
+            .with_context(|| format!("opening keylog {}", path.display()))?;
         let id = file.metadata().ok().map(|m| file_id(&m));
         Ok(Self {
             mode: Mode::File {
@@ -131,6 +138,7 @@ impl KeylogSource {
                 handle: Some(file),
                 id,
                 consumed: 0,
+                refused: None,
             },
             partial: String::new(),
         })
@@ -151,6 +159,7 @@ impl KeylogSource {
                 handle: None,
                 id,
                 consumed,
+                refused: None,
             },
             partial: String::new(),
         })
@@ -284,6 +293,7 @@ impl KeylogSource {
             handle,
             id,
             consumed,
+            refused,
         } = &mut self.mode
         else {
             return Ok(PollOutcome::default());
@@ -307,6 +317,18 @@ impl KeylogSource {
         if handle.is_none() || replaced {
             match std::fs::File::open(&*path) {
                 Ok(f) => {
+                    // The same rule as the open at startup: a key log other
+                    // users can read or write is not read, also when a
+                    // producer replaces the file later.
+                    if let Err(e) = crate::secret_files::refuse_exposed(&f) {
+                        let now = f.metadata().ok().map(|m| file_id(&m));
+                        if *refused != now {
+                            tracing::warn!("keylog {}: {e}; not reading it", path.display());
+                            *refused = now;
+                        }
+                        return Ok(PollOutcome::default());
+                    }
+                    *refused = None;
                     *id = f.metadata().ok().map(|m| file_id(&m));
                     *handle = Some(f);
                     if replaced {
@@ -511,7 +533,7 @@ mod tests {
     fn growing_file_yields_only_new_lines() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("kl");
-        std::fs::write(&path, line(1))?;
+        crate::test_utils::write_private(&path, line(1))?;
 
         let mut src = KeylogSource::open_file(&path)?;
         let first = src.poll()?;
@@ -534,7 +556,7 @@ mod tests {
     fn quiet_file_yields_nothing() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("kl");
-        std::fs::write(&path, line(1))?;
+        crate::test_utils::write_private(&path, line(1))?;
         let mut src = KeylogSource::open_file(&path)?;
         src.poll()?;
         assert!(src.poll()?.lines.is_empty(), "no new bytes, no lines");
@@ -545,13 +567,13 @@ mod tests {
     fn truncation_resets_and_reloads_the_keys() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("kl");
-        std::fs::write(&path, format!("{}{}", line(1), line(2)))?;
+        crate::test_utils::write_private(&path, format!("{}{}", line(1), line(2)))?;
 
         let mut src = KeylogSource::open_file(&path)?;
         assert_eq!(src.poll()?.lines.lines().count(), 2);
 
         // The producer rotates by truncating in place and writing one new key.
-        std::fs::write(&path, line(3))?;
+        crate::test_utils::write_private(&path, line(3))?;
 
         let out = src.poll()?;
         assert!(
@@ -570,7 +592,7 @@ mod tests {
     fn replacement_resets_and_reloads_the_keys() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("kl");
-        std::fs::write(&path, format!("{}{}", line(1), line(2)))?;
+        crate::test_utils::write_private(&path, format!("{}{}", line(1), line(2)))?;
 
         let mut src = KeylogSource::open_file(&path)?;
         assert_eq!(src.poll()?.lines.lines().count(), 2);
@@ -578,7 +600,7 @@ mod tests {
         // The producer rotates by rename-and-create: new inode, and longer than
         // the old file, so a size comparison alone reads it at a stale offset.
         std::fs::remove_file(&path)?;
-        std::fs::write(&path, format!("{}{}{}", line(3), line(4), line(5)))?;
+        crate::test_utils::write_private(&path, format!("{}{}{}", line(3), line(4), line(5)))?;
 
         let out = src.poll()?;
         assert!(
@@ -593,6 +615,60 @@ mod tests {
         Ok(())
     }
 
+    /// A producer that replaces the key log with a file every user can read
+    /// gets no line read from it, as `open_file_now` refuses such a file at
+    /// startup; a private replacement after it is read again.
+    #[test]
+    #[cfg(unix)]
+    fn a_replacement_other_users_can_read_is_not_read() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("kl");
+        crate::test_utils::write_private(&path, line(1))?;
+        let mut src = KeylogSource::open_file(&path)?;
+        assert_eq!(
+            src.poll()?.lines.lines().count(),
+            1,
+            "the private file is read"
+        );
+
+        std::fs::remove_file(&path)?;
+        std::fs::write(&path, format!("{}{}", line(2), line(3)))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        assert!(
+            src.poll()?.lines.is_empty(),
+            "a world-readable replacement is not read"
+        );
+        assert!(src.poll()?.lines.is_empty(), "nor on the next poll");
+
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        assert_eq!(
+            src.poll()?.lines.lines().count(),
+            2,
+            "once private, the replacement is read whole"
+        );
+        Ok(())
+    }
+
+    /// `open_file_now` refuses a key log every user can read, naming the mode.
+    #[test]
+    #[cfg(unix)]
+    fn a_key_log_other_users_can_read_is_refused_at_open() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("kl");
+        std::fs::write(&path, line(1))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o604))?;
+        let err = KeylogSource::open_file_now(&path)
+            .err()
+            .ok_or("a world-readable key log must be refused")?;
+        assert!(
+            format!("{err:#}").contains("can be read by every user (mode 0604)"),
+            "names the exposure and the mode: {err:#}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn a_line_split_across_polls_is_delivered_exactly_once() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
@@ -600,7 +676,7 @@ mod tests {
         let whole = line(1);
         let (head, tail) = whole.split_at(20);
 
-        std::fs::write(&path, head)?;
+        crate::test_utils::write_private(&path, head)?;
         let mut src = KeylogSource::open_file(&path)?;
         assert!(
             src.poll()?.lines.is_empty(),

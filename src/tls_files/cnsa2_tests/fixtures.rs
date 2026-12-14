@@ -362,7 +362,7 @@ fn f_a_world_readable_fixture_key_is_refused() -> Result<(), TestError> {
     let pki = fixture_pki("openssl", "server")?;
     std::fs::set_permissions(&pki.key, std::fs::Permissions::from_mode(0o644))?;
     let refusal = start_refusal(&pki);
-    assert!(refusal.contains("world-readable"), "{refusal}");
+    assert!(refusal.contains("can be read by every user"), "{refusal}");
     Ok(())
 }
 

@@ -34,6 +34,9 @@
 
 #![cfg(feature = "vcon")]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 #[path = "../src/test_scratch.rs"]
 mod test_scratch;
 
@@ -77,7 +80,7 @@ impl Export {
 
         // A FIXED key, so the run is reproducible and a failure can be read.
         let key = dir.join("key");
-        std::fs::write(&key, key_bytes).map_err(|e| format!("write key: {e}"))?;
+        secret_file::write(&key, key_bytes).map_err(|e| format!("write key: {e}"))?;
 
         let map = dir.join("map.tsv");
         let out = Command::new(bin())

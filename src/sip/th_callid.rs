@@ -128,19 +128,11 @@ pub fn load_secret_file(path: &Path) -> Result<ThCallidKey, String> {
             "{shown}: the topology-hiding Call-ID secret file is not a regular file"
         ));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = meta.permissions().mode();
-        if mode & 0o004 != 0 {
-            return Err(format!(
-                "{shown}: the topology-hiding Call-ID secret file is world-readable \
-                 (mode {:04o}); chmod 600 it",
-                mode & 0o7777
-            ));
-        }
-    }
     let file = std::fs::File::open(path).map_err(|e| format!("{shown}: {e}"))?;
+    // `privilege::secret_file_refusal`, the rule of every secret file, on
+    // the descriptor that is read.
+    crate::secret_files::refuse_exposed(&file)
+        .map_err(|e| format!("{shown}: the topology-hiding Call-ID secret file: {e}"))?;
     let mut buf = Zeroizing::new(Vec::with_capacity(MAX_SECRET_FILE_BYTES + 1));
     file.take(MAX_SECRET_FILE_BYTES as u64 + 1)
         .read_to_end(&mut buf)
@@ -758,7 +750,10 @@ mod tests {
             assert!(!err.contains("s3cret"), "{err:?} shows the secret");
             Ok(())
         };
-        refused(write("world", b"s3cret\n", 0o644)?, "world-readable")?;
+        refused(
+            write("world", b"s3cret\n", 0o644)?,
+            "can be read by every user",
+        )?;
         refused(write("empty", b"", 0o600)?, "empty")?;
         refused(write("nl", b"\n", 0o600)?, "empty")?;
         refused(write("nul", b"s3\0cret", 0o600)?, "NUL")?;

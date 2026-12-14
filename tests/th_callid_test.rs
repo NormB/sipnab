@@ -315,7 +315,11 @@ fn world_readable_secret_file_fails_the_run() -> Result<(), TestError> {
         run.stdout,
         run.stderr
     );
-    assert!(run.stderr.contains("world-readable"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("can be read by every user"),
+        "{}",
+        run.stderr
+    );
     assert!(
         run.stderr.contains("[sip] th_callid_secret_file"),
         "the refusal names the setting that points at the file: {}",

@@ -336,36 +336,47 @@ Each item below is a threat the code does not fully answer today.
   - A variable named with `--exec-pass-env` reaches every hook command, so
     a credential passed for one hook is readable by all of them
     ([`src/security/hook_env.rs::HookEnv`](https://github.com/NormB/sipnab/blob/main/src/security/hook_env.rs)).
-- **Some secret files, and the config file, get no permission check.**
-  - sipnab refuses these when every user can read them; group-readable stays
-    allowed, for a `root:sipnab 0640` service account:
-    - the private key of every TLS listener: REST API, HTTP MCP, metrics, HEP
-      and the fleet center
-      ([`src/tls_files.rs::pem_private_key`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)),
-    - `[sip] th_callid_secret_file`
-      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)).
-  - It refuses these when any other user can read or write them:
+- **Secret files follow several permission rules, and the config file's owner is not checked.**
+  - sipnab refuses these when any other user can read or write them:
     - vCon signing and decryption keys
       ([`src/output/vcon_jose.rs::read_private_key`](https://github.com/NormB/sipnab/blob/main/src/output/vcon_jose.rs)),
     - a fleet member's token file and spool key
       ([`src/app/fleet_member.rs::read_token`](https://github.com/NormB/sipnab/blob/main/src/app/fleet_member.rs)).
   - It refuses these when they belong to the user sipnab runs as and any
     other user can read or write them: the archive password file, the
-    credential files of the vCon forwarder, fetch and enrich, the forwarder's
-    SCITT signing key, the `token_file` of a `sipnab fleet` hosts entry, and
-    the fleet center's signing key, store key and store
+    credential files of the vCon forwarder, fetch and enrich, the
+    forwarder's SCITT signing key, the `token_file` of a `sipnab fleet` hosts
+    entry, and the fleet center's signing key, store key and store
     ([`src/privilege.rs::permission_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)).
+  - It refuses these when every user can write them, whoever owns them, or
+    when they belong to the user sipnab reads them as and every user can read
+    them. Group bits are never refused, since a run started as root reads the
+    packaged `root:sipnab 0640` as its own file, and a file another user owns
+    is otherwise read whatever its mode, as a Kubernetes secret mount
+    (`root 0644`) is
+    ([`src/privilege.rs::secret_file_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs)):
+    - the private key of every TLS listener: REST API, HTTP MCP, metrics, HEP
+      and the fleet center
+      ([`src/tls_files.rs::pem_private_key`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)),
+    - `[sip] th_callid_secret_file`
+      ([`src/sip/th_callid.rs::load_secret_file`](https://github.com/NormB/sipnab/blob/main/src/sip/th_callid.rs)),
+    - the REST API and MCP signing-key files, `--mcp-token-file`,
+      `--metrics-auth-file` and `--hep-auth-file`,
+    - `--tls-key`, `--keylog` (also a file a producer puts in its place
+      later), `--srtp-keys`, `--dtls-keylog` and `--redact-key-file`
+      ([`src/secret_files.rs::read_private`](https://github.com/NormB/sipnab/blob/main/src/secret_files.rs)).
   - It refuses a client CA file (`--api-tls-client-ca`,
     `--mcp-tls-client-ca`) that every user can write
     ([`src/tls_files.rs::client_verifier`](https://github.com/NormB/sipnab/blob/main/src/tls_files.rs)).
-  - It reads these without checking who else can read or write them:
-    - the REST API and MCP signing-key files
-      ([`src/app/servers.rs::read_signing_key_file`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs)),
-      `--mcp-token-file`, `--metrics-auth-file` and `--hep-auth-file`,
-    - `--tls-key`, `--keylog`, `--srtp-keys`, `--dtls-keylog` and
-      `--redact-key-file`,
-    - the config file.
-  - Whoever can write the config file can set `alert_exec`.
+  - sipnab does not judge a secret passed as a pipe or a device
+    (`<(pass show key)`, `/dev/stdin`): its mode says nothing about who reads
+    what passes through it.
+  - Whoever can write the config file can set `alert_exec`. sipnab refuses a
+    config file every user can write, and only warns about one its group can
+    write: on a host with a group per user (created under `umask 002`) that group is the
+    owner alone. It does not check the file's owner or the directory that
+    holds it
+    ([`src/config.rs::read_config_text`](https://github.com/NormB/sipnab/blob/main/src/config.rs)).
 - **The sandbox and system-call filter are off by default.**
   - Landlock and seccomp both default to `off`
     ([`src/sandbox.rs::SandboxMode`](https://github.com/NormB/sipnab/blob/main/src/sandbox.rs),

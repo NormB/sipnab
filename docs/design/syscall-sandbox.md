@@ -71,10 +71,10 @@ Every row below was read at the SHA in the header.
 
 | In place | Where | Stops | Does not stop |
 |---|---|---|---|
-| Privilege drop: `setgroups(0, NULL)` → `setgid` → `setuid`, then a `getuid`/`getgid` readback | [`src/privilege.rs:142-160`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L142-L160)<!-- "drop_group_credentials(gid)?;" -->, verified by `verify_dropped` ([`src/privilege.rs:1249`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1249)<!-- "fn verify_dropped(expected_uid:" -->) | Reaching other users' files, signaling their processes, opening a new privileged socket | Anything this process does as itself — its own memory, its own descriptors, `execve` |
-| `PR_SET_NO_NEW_PRIVS` | `set_no_new_privs` ([`src/privilege.rs:1187`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1187)<!-- "fn set_no_new_privs()" -->) behind `block_privilege_escalation` ([`src/privilege.rs:1122`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1122)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b | Regaining privilege through a setuid or setgid binary, on every run mode whether or not the process is root | `execve` itself, of anything already runnable |
-| Core dumps off: `prctl(PR_SET_DUMPABLE, 0)`, or `setrlimit(RLIMIT_CORE, 0)` on macOS | `disable_core_dumps` ([`src/privilege.rs:812`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L812)<!-- "pub fn disable_core_dumps()" -->), called from [`src/app/bootstrap.rs:4612-4618`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4612-L4618)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> | Key material landing in a core file after a crash | Any live read of that key material |
-| `chroot` + `chdir("/")`, opt-in via `--chroot` | `do_chroot` ([`src/privilege.rs:1219`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1219)<!-- "pub fn do_chroot(dir:" -->), called from [`src/app/bootstrap.rs:4118`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4118)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> | Naming a path outside the new root | Everything inside the new root, and every already-open descriptor |
+| Privilege drop: `setgroups(0, NULL)` → `setgid` → `setuid`, then a `getuid`/`getgid` readback | [`src/privilege.rs:142-160`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L142-L160)<!-- "drop_group_credentials(gid)?;" -->, verified by `verify_dropped` ([`src/privilege.rs:1285`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1285)<!-- "fn verify_dropped(expected_uid:" -->) | Reaching other users' files, signaling their processes, opening a new privileged socket | Anything this process does as itself — its own memory, its own descriptors, `execve` |
+| `PR_SET_NO_NEW_PRIVS` | `set_no_new_privs` ([`src/privilege.rs:1223`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1223)<!-- "fn set_no_new_privs()" -->) behind `block_privilege_escalation` ([`src/privilege.rs:1158`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1158)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b | Regaining privilege through a setuid or setgid binary, on every run mode whether or not the process is root | `execve` itself, of anything already runnable |
+| Core dumps off: `prctl(PR_SET_DUMPABLE, 0)`, or `setrlimit(RLIMIT_CORE, 0)` on macOS | `disable_core_dumps` ([`src/privilege.rs:848`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L848)<!-- "pub fn disable_core_dumps()" -->), called from [`src/app/bootstrap.rs:4612-4618`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4612-L4618)<!-- "fn apply_core_dump_policy(allow_coredump: bool)" --> | Key material landing in a core file after a crash | Any live read of that key material |
+| `chroot` + `chdir("/")`, opt-in via `--chroot` | `do_chroot` ([`src/privilege.rs:1255`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1255)<!-- "pub fn do_chroot(dir:" -->), called from [`src/app/bootstrap.rs:4118`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4118)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> | Naming a path outside the new root | Everything inside the new root, and every already-open descriptor |
 | WASM plugin host: no imports registered at all, plus fuel, memory and output caps | [`src/plugin/mod.rs:311`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L311)<!-- "let linker = wasmi::Linker::<StoreState>::new(&self.engine);" -->, caps at [`:75`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L75)<!-- "const FUEL_PER_DIALOG:" -->, [`:93`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L93)<!-- "const MAX_MEMORY_PAGES:" -->, [`:123`](https://github.com/NormB/sipnab/blob/main/src/plugin/mod.rs#L123)<!-- "const MAX_OUTPUT_BYTES:" --> | A third-party plugin doing anything but returning findings | Anything in the host process, libpcap included |
 
 The plugin row is the one most likely to be mistaken for this page's subject.
@@ -102,7 +102,7 @@ root at all — so on the recommended install the flag was never set, for the
 whole life of the run.
 
 It is now set from `block_privilege_escalation`
-([`src/privilege.rs:1122`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1122)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally at
+([`src/privilege.rs:1158`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1158)<!-- "pub fn block_privilege_escalation()" -->), called unconditionally at
 [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b, before any input is read and after `--setup-caps` (which
 runs `sudo setcap`, and sudo is a setuid binary the flag would break). The
 placement is the whole point: the control has no precondition, so it does not
@@ -462,7 +462,7 @@ Verified ordering today:
 
 | Step | Site |
 |---|---|
-| `PR_SET_NO_NEW_PRIVS`, every run mode | [`src/privilege.rs:1122`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1122)<!-- "pub fn block_privilege_escalation() -> Result<()> {" --> `block_privilege_escalation`, called from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b |
+| `PR_SET_NO_NEW_PRIVS`, every run mode | [`src/privilege.rs:1158`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1158)<!-- "pub fn block_privilege_escalation() -> Result<()> {" --> `block_privilege_escalation`, called from [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs) step 2b |
 | `do_chroot` (needs root) | [`src/app/bootstrap.rs:4118`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4118)<!-- "privilege::do_chroot(std::path::Path::new(chroot_dir))" --> |
 | `drop_privileges` → setgroups, setgid, setuid | [`src/app/bootstrap.rs:4138-4143`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4138-L4143)<!-- "// 16a. Drop privileges now that capture devices are open" -->, [`src/privilege.rs:142-146`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L142-L146)<!-- "drop_group_credentials(gid)?;" --> |
 | `init_syslog` | [`src/app/bootstrap.rs:4187-4190`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4187-L4190)<!-- "// 16b. Initialize syslog if --syslog is set" --> |
@@ -489,7 +489,7 @@ The TUI path needs the same install after
 
 **`PR_SET_NO_NEW_PRIVS` must be verified, not assumed.** `seccomp(2)` without
 `CAP_SYS_ADMIN` requires it. `set_no_new_privs`
-([`src/privilege.rs:1187`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1187)<!-- "fn set_no_new_privs()" -->) now reads the flag back with
+([`src/privilege.rs:1223`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1223)<!-- "fn set_no_new_privs()" -->) now reads the flag back with
 `PR_GET_NO_NEW_PRIVS` and returns the failure, and its caller in [`src/main.rs`](https://github.com/NormB/sipnab/blob/main/src/main.rs)
 warns and continues — so a filter installer cannot infer the flag from the
 absence of a message it never saw. The install path must still read the flag
@@ -497,7 +497,7 @@ itself and report "no filter, because no-new-privs is not set" rather than
 silently failing to install one: it runs later, in a different function, and a
 control asserted at a distance is a control assumed. This is the readback
 discipline `verify_dropped`
-([`src/privilege.rs:1249`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1249)<!-- "fn verify_dropped(expected_uid:" -->) already applies to the uid and gid.
+([`src/privilege.rs:1285`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1285)<!-- "fn verify_dropped(expected_uid:" -->) already applies to the uid and gid.
 
 *Corrected 2026-08-14.* This paragraph used to continue: *"on a `--setup-caps`
 install the flag is never attempted... on the recommended install path it reads
@@ -746,8 +746,8 @@ either.
   same containers that build them.
 - **Does the glibc NSS `dlopen` happen after the filter installs?**
   `drop_privileges` pre-loads NSS during `getpwnam_r`
-  ([`src/privilege.rs:931`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L931)<!-- "libc::getpwnam_r( c_user.as_ptr()," -->, and the `.init_array`
-  pre-load at [`:1377`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1377)<!-- "static PRELOAD_NSS:" --> exists because of a related
+  ([`src/privilege.rs:967`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L967)<!-- "libc::getpwnam_r( c_user.as_ptr()," -->, and the `.init_array`
+  pre-load at [`:1413`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1413)<!-- "static PRELOAD_NSS:" --> exists because of a related
   deadlock), so the *drop* is covered. Reverse DNS runs on a background thread
   ([`src/names.rs:270`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L270)<!-- "let _ = std::thread::Builder::new()" -->) and may `dlopen` a different module
   later. Unverified which modules, and whether the first `getnameinfo` after the

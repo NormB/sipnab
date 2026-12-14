@@ -14,6 +14,9 @@
 
 #![cfg(all(feature = "native", feature = "tls"))]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use std::path::{Path, PathBuf};
 
 #[path = "support/encrypted_captures.rs"]
@@ -140,7 +143,7 @@ fn export(
     let input = dir.path().join("in.pcap");
     pcap_build::write_pcap(&input, frames)?;
     let kl = dir.path().join("keys.log");
-    std::fs::write(&kl, tls_keylog())?;
+    secret_file::write(&kl, tls_keylog())?;
     let out: PathBuf = dir.path().join(out_name);
     let mut args: Vec<String> = ["--no-config", "-N", "-I"].map(String::from).to_vec();
     args.push(input.display().to_string());

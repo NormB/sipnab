@@ -4217,13 +4217,47 @@ pub fn parse_keycode(s: &str) -> Option<crossterm::event::KeyCode> {
 /// One reader for every load, so the text a run records is the text it
 /// parsed.
 ///
+/// The file decides what sipnab runs (`alert_exec`) and where it writes, so
+/// one every user of the host can write is refused, judged on the descriptor
+/// that is read. One its group can write is read with a warning: on a host
+/// that gives each user a group of their own (umask 002) that group is the
+/// owner alone.
+///
 /// # Errors
-/// `crate::Error::ConfigRead` when `path` cannot be read.
+/// `crate::Error::ConfigRead` when `path` cannot be read;
+/// `crate::Error::ConfigInvalid` when it is a regular file every user can
+/// write.
 fn read_config_text(path: &Path) -> Result<String, crate::Error> {
-    std::fs::read_to_string(path).map_err(|e| crate::Error::ConfigRead {
+    use std::io::Read as _;
+    let read_error = |e| crate::Error::ConfigRead {
         path: path.display().to_string(),
         source: e,
-    })
+    };
+    let mut file = std::fs::File::open(path).map_err(read_error)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = file.metadata().map_err(read_error)?;
+        let mode = meta.permissions().mode() & 0o7777;
+        if meta.is_file() && mode & 0o002 != 0 {
+            return Err(crate::Error::ConfigInvalid(format!(
+                "{}: the config file is world-writable (mode {mode:04o}), so any user of \
+                 this host could make sipnab run a command through alert_exec; chmod o-w it",
+                path.display()
+            )));
+        }
+        if meta.is_file() && mode & 0o020 != 0 {
+            tracing::warn!(
+                "{}: the config file is group-writable (mode {mode:04o}), so every member \
+                 of its group can make sipnab run a command through alert_exec; chmod g-w \
+                 it unless that group is its owner alone",
+                path.display()
+            );
+        }
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text).map_err(read_error)?;
+    Ok(text)
 }
 
 /// The path from which a config was loaded.
@@ -5112,6 +5146,42 @@ mod tests {
 
     use super::*;
     use std::io::Write;
+
+    // ── Who may write the config file ──────────────────────────────────
+
+    /// A config file every user can write is refused, naming the mode and the
+    /// cure; one only its owner, or its group, can write loads.
+    #[cfg(unix)]
+    #[test]
+    fn a_world_writable_config_file_is_refused() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sipnab.toml");
+        std::fs::write(&path, "[security]\nalert_exec = \"true\"\n")?;
+        for mode in [0o600, 0o644, 0o664] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+            let loaded = Config::load_file_with_env(&path, &real_env)
+                .map_err(|e| format!("mode {mode:o} must load: {e}"))?;
+            assert_eq!(
+                loaded.security.alert_exec.as_deref(),
+                Some("true"),
+                "mode {mode:o} loads the file's settings"
+            );
+        }
+        for mode in [0o666, 0o646, 0o602] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+            let err = Config::load_file_with_env(&path, &real_env)
+                .err()
+                .ok_or(format!("mode {mode:o} must be refused"))?
+                .to_string();
+            assert!(
+                err.contains(&format!("world-writable (mode {mode:04o})"))
+                    && err.contains("chmod o-w"),
+                "the refusal names the mode and the cure: {err}"
+            );
+        }
+        Ok(())
+    }
 
     // ── [vcon] uuid_domain ─────────────────────────────────────────────
 

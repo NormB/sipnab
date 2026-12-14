@@ -1167,7 +1167,7 @@ pub fn start_servers(
 fn read_signing_key_file(path: &str, flag: &str) -> Vec<u8> {
     // Through `secret_files`: a run that drops privileges read this file
     // before the drop, and a root-only key is not readable after it.
-    match crate::secret_files::read_to_string(std::path::Path::new(path)) {
+    match crate::secret_files::read_private_to_string(std::path::Path::new(path)) {
         Ok(s) => s.trim().as_bytes().to_vec(),
         Err(e) => {
             stderr_line!("{flag} '{path}': {e}");
@@ -1246,7 +1246,7 @@ pub fn resolve_mcp_verifier_config(cli: &Cli) -> crate::auth::VerifierConfig {
         }
     } else if let Some(path) = cli.mcp_args.mcp_token_file.as_ref() {
         // Read before the privilege drop; see `crate::secret_files`.
-        match crate::secret_files::read_to_string(std::path::Path::new(path)) {
+        match crate::secret_files::read_private_to_string(std::path::Path::new(path)) {
             Ok(s) => {
                 let s = s.trim();
                 if !s.is_empty() {

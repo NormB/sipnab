@@ -64,7 +64,7 @@ impl RsaKey {
     pub fn from_pem_file(path: &Path) -> Result<Self> {
         // Read before the privilege drop when this run drops; see
         // `crate::secret_files`.
-        let pem = crate::secret_files::read_to_string(path)
+        let pem = crate::secret_files::read_private_to_string(path)
             .with_context(|| format!("reading TLS private key from {}", path.display()))?;
         Self::from_pem(&pem)
     }

@@ -17,6 +17,9 @@
 
 #![cfg(all(feature = "vcon", unix))]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -2267,7 +2270,7 @@ fn a_redacted_spool_names_no_raw_identity_anywhere_the_name_travels() -> Result<
     let rig = Rig::new(&store.url("/v1/vcons"), "Authorization")?;
     // A fixed key, so both exports produce one name and a failure is readable.
     let key = rig.dir.path().join("redact.key");
-    std::fs::write(&key, [0x5a_u8; 32])?;
+    secret_file::write(&key, [0x5a_u8; 32])?;
 
     let (digest_out, export_err) = export_fixture(rig.spool(), Some(&key))?;
     let names = sipnab::app::vcon_forward::pending(rig.spool())?;

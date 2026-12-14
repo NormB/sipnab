@@ -16,6 +16,9 @@
 
 #![cfg(feature = "full")]
 
+#[path = "support/secret_file.rs"]
+mod secret_file;
+
 #[path = "support/pcap_build.rs"]
 mod pcap_build;
 
@@ -714,13 +717,81 @@ fn an_unreadable_srtp_key_file_refuses_the_run() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Each key file a run decrypts with is refused when every user of the host
+/// can read it, before a packet is read: exit 1, naming the flag, the
+/// exposure and the mode, and never the key. The same file at 0640 loads.
+#[cfg(unix)]
+#[test]
+fn a_key_file_every_user_can_read_refuses_the_run() -> Result<(), TestError> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let srtp = format!("ssrc=4660 key={}\n", "A".repeat(40));
+    let keylog = keylog_line('f');
+    let rsa = std::fs::read_to_string("tests/fixtures/tls_rsa/key.pem")?;
+    for (flag, body) in [
+        ("--srtp-keys", srtp.as_str()),
+        ("--dtls-keylog", keylog.as_str()),
+        ("--keylog", keylog.as_str()),
+        ("--tls-key", rsa.as_str()),
+    ] {
+        let path = dir.path().join(flag.trim_start_matches('-'));
+        std::fs::write(&path, body)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        let run = sipnab(&["-N", "-I", SIP_CALL, flag, s(&path)?])?;
+        assert_eq!(run.code, Some(1), "{flag}: {}", run.dump());
+        assert!(
+            run.stderr.contains(flag)
+                && run.stderr.contains("can be read by every user (mode 0644)"),
+            "{flag}: the refusal names the flag and the mode: {}",
+            run.dump()
+        );
+        assert!(
+            !run.stderr.contains(&"A".repeat(40)) && !run.stderr.contains("ffffffff"),
+            "{flag}: the refusal repeats no key: {}",
+            run.dump()
+        );
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640))?;
+        let run = sipnab(&["-N", "-I", SIP_CALL, flag, s(&path)?])?;
+        assert_eq!(run.code, Some(0), "{flag} at 0640 loads: {}", run.dump());
+    }
+    Ok(())
+}
+
+/// A config file every user can write is refused with exit 1 before the run
+/// starts; group-writable loads, with a warning that names the mode.
+#[cfg(unix)]
+#[test]
+fn a_config_file_every_user_can_write_refuses_the_run() -> Result<(), TestError> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let config = dir.path().join("sipnab.toml");
+    std::fs::write(&config, "[display]\npayload_limit = 99\n")?;
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o666))?;
+    let run = sipnab(&["-N", "-I", SIP_CALL, "--config", s(&config)?])?;
+    assert_eq!(run.code, Some(1), "{}", run.dump());
+    assert!(
+        run.stderr.contains("world-writable (mode 0666)") && run.stderr.contains("chmod o-w"),
+        "names the mode and the cure: {}",
+        run.dump()
+    );
+    std::fs::set_permissions(&config, std::fs::Permissions::from_mode(0o664))?;
+    let run = sipnab(&["-N", "-I", SIP_CALL, "--config", s(&config)?])?;
+    assert_eq!(run.code, Some(0), "{}", run.dump());
+    assert!(
+        run.stderr.contains("group-writable (mode 0664)"),
+        "a group-writable config loads with a warning: {}",
+        run.dump()
+    );
+    Ok(())
+}
+
 /// A readable `--srtp-keys` file is loaded and announced with its key count.
 #[test]
 fn a_readable_srtp_key_file_is_loaded_and_announced() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let keys = dir.path().join("media.keys");
     // 30 bytes of key||salt, base64: AES_CM_128_HMAC_SHA1_80's master length.
-    std::fs::write(&keys, format!("ssrc=4660 key={}\n", "A".repeat(40)))?;
+    secret_file::write(&keys, format!("ssrc=4660 key={}\n", "A".repeat(40)))?;
     let run = sipnab(&["-N", "-I", SIP_CALL, "--srtp-keys", s(&keys)?])?;
     assert_eq!(run.code, Some(0), "{}", run.dump());
     assert!(
@@ -742,7 +813,7 @@ fn a_readable_srtp_key_file_is_loaded_and_announced() -> Result<(), TestError> {
 fn srtp_keys_prints_warning() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let keys = dir.path().join("media.keys");
-    std::fs::write(&keys, format!("ssrc=4660 key={}\n", "A".repeat(40)))?;
+    secret_file::write(&keys, format!("ssrc=4660 key={}\n", "A".repeat(40)))?;
     let run = sipnab_env(
         &["-N", "-I", SIP_CALL, "--srtp-keys", s(&keys)?],
         &[("SIPNAB_LOG", "warn")],
@@ -804,7 +875,7 @@ fn the_documented_srtp_key_file_parses() -> Result<(), TestError> {
     );
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("srtp.keys");
-    std::fs::write(&path, &body)?;
+    secret_file::write(&path, &body)?;
     let keys = parse_srtp_key_file(&path)?;
     assert_eq!(
         keys.len(),
@@ -843,7 +914,7 @@ fn the_documented_srtp_key_file_loads_in_a_run() -> Result<(), TestError> {
     let count = key_lines(&body).len();
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("srtp.keys");
-    std::fs::write(&path, &body)?;
+    secret_file::write(&path, &body)?;
     let run = sipnab(&["-N", "-I", SIP_CALL, "--srtp-keys", s(&path)?])?;
     assert_eq!(run.code, Some(0), "{}", run.dump());
     let line = format!(
@@ -872,7 +943,7 @@ fn keylog_line(fill: char) -> String {
 fn a_dtls_keylog_is_loaded_and_announced() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
     let keylog = dir.path().join("dtls.keylog");
-    std::fs::write(&keylog, keylog_line('a') + &keylog_line('b'))?;
+    secret_file::write(&keylog, keylog_line('a') + &keylog_line('b'))?;
     let run = sipnab(&["-N", "-I", SIP_CALL, "--dtls-keylog", s(&keylog)?])?;
     assert_eq!(run.code, Some(0), "{}", run.dump());
     assert!(
@@ -920,7 +991,7 @@ fn embedded_secrets_are_added_to_a_keylog_already_loaded() -> Result<(), TestErr
     let dir = tempfile::tempdir()?;
     let pcap = dir.path().join("dsb.pcapng");
     let keylog = dir.path().join("session.keylog");
-    std::fs::write(&keylog, keylog_line('d'))?;
+    secret_file::write(&keylog, keylog_line('d'))?;
     let frame = udp_frame(
         [192, 0, 2, 10],
         [192, 0, 2, 20],

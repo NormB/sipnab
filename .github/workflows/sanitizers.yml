@@ -53,6 +53,7 @@ on:
       - 'tests/support/ports.rs'
       - 'tests/support/run.rs'
       - 'tests/support/schema.rs'
+      - 'tests/support/secret_file.rs'
       - 'tests/support/server.rs'
       - 'tests/support/socket_close.rs'
       - 'tests/support/teardown.rs'

@@ -8092,7 +8092,7 @@ fn redaction_policy(cli: &Cli) -> Result<Option<crate::output::redact::Redaction
     let key = match cli.output_args.redact_key_file.as_deref() {
         Some(path) => {
             // Read before the privilege drop; see `crate::secret_files`.
-            let secret = crate::secret_files::read(path)
+            let secret = crate::secret_files::read_private(path)
                 .map_err(|e| format!("cannot read --redact-key-file '{}': {e}", path.display()))?;
             RedactionKey::from_secret(&secret)
         }
@@ -22796,10 +22796,15 @@ mod run_state_builder_tests {
     #[cfg(feature = "tls")]
     #[test]
     fn tls_key_is_loaded_into_the_decryptor_or_refuses_the_run() -> Result<(), TestError> {
-        let key = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/tls_rsa/key.pem"
-        );
+        // A private copy: the checked-out fixture is 0644, which `--tls-key`
+        // refuses as world-readable.
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("key.pem");
+        crate::test_utils::write_private(
+            &path,
+            include_str!("../../tests/fixtures/tls_rsa/key.pem"),
+        )?;
+        let key = path.to_str().ok_or("temp path is not UTF-8")?;
         let d = build_tls_decryptor(&cli(&["--tls-key", key]), None)
             .map_err(|e| format!("a readable key loads: {e:?}"))?
             .ok_or("a key asks for a decryptor")?;
