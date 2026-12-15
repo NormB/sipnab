@@ -3257,7 +3257,7 @@ input:focus-visible,
   }
 }
 
-// Patreon / GitHub Sponsors / GitHub as icons, brand color on hover.
+// GitHub Sponsors / GitHub as icons, brand color on hover.
 //
 // Hover changes color only — deliberately no `transform: scale()`. A transform
 // contributes to the scrollable overflow area of its ancestors, and
@@ -3273,7 +3273,6 @@ input:focus-visible,
   &:hover { color: $text; }
 }
 
-.footer-icon-patreon:hover { color: #f96854; }
 .footer-icon-heart:hover { color: #db61a2; }
 
 // =============================================================================
