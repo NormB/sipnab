@@ -824,6 +824,98 @@ Audited, found sound (true-positive findings: none):
 - No disk-full test for the pcap/wav writers. Writes propagate `?`, so there is
   no panic, but no test covers the error path.
 
+## Miri
+
+[Miri](https://github.com/rust-lang/miri) interprets a compiled Rust program and stops at undefined behavior the program reaches.
+The borrow checker stops at an `unsafe` block. Miri is what looks inside one.
+
+- It stops at a read or write outside an allocation, a use after free, a reference made from a dangling or misaligned pointer, an invalid value, a data race and a leak.
+- It checks only what a test executes. A line no test reaches gets no verdict.
+- The `miri` job of `ci.yml` runs on each push and pull request, and `ci-success` needs it.
+  - [`ops/miri/unit-tests.txt`](https://github.com/NormB/sipnab/blob/main/ops/miri/unit-tests.txt) lists the unit tests it runs: one module filter or one `--skip=` a line, each skip with its reason.
+  - It also runs every test of the [`sipnab-bpf-types`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-bpf-types) crate.
+  - The job fails when a listed module ran no test, which a renamed module would otherwise hide.
+  - The job pins the nightly by date, `nightly-2026-10-24`. Miri changes with the compiler, so moving it is a commit.
+
+Run the list the same way:
+
+```bash
+# Run all of these, in order.
+rustup toolchain install nightly-2026-10-24 --component miri,rust-src
+mapfile -t args < <(grep -vE '^[[:space:]]*(#|$)' ops/miri/unit-tests.txt)
+MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-10-24 miri test --lib -- "${args[@]}"
+cargo +nightly-2026-10-24 miri test -p sipnab-bpf-types
+```
+
+A test in a listed module that stops on `unsupported operation` makes a call Miri has no model of.
+Add a `--skip=` line for it, with the call as the reason.
+A test that stops on `Undefined Behavior` has found a defect: fix the code.
+
+### What runs under Miri
+
+| Filter | The `unsafe` there | Tests run | Tests skipped |
+|---|---|---|---|
+| `sipnab-bpf-types` crate | Reads the record the eBPF program and sipnab share out of raw bytes. | 16, and 9 doctests | 0 |
+| `test_alloc::` | The counting allocator every unit test of the library allocates through, so every test in this table runs on it. | 1 | 0 |
+| `sandbox::` | The Landlock system calls, `uname` and `prctl`. | 53 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
+| `seccomp::` | The `prctl` and `seccomp` calls that install the system-call filter. | 46 | 1: `prctl(PR_GET_SECCOMP)` |
+| `crash::frames::` | Reads the loaded images' program headers and build-ID notes through raw pointers, and walks the stack. | 10 | 2: `dl_iterate_phdr`, `_Unwind_Backtrace` |
+| `crash::tests::` | `geteuid`, `isatty`, `poll` and `read` for the crash report. | 29 | 4: each installs the panic hook, whose report walks the stack |
+| `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 4 | 1: `pcap_open_offline` |
+| `app::run_provenance::` | `geteuid`, `sysconf`, `getpwuid_r` and the name read out of its buffer. | 4 | 3: `getpwuid_r` |
+| `privilege::` | The privilege drop: the user lookup, the ID and capability changes, `chroot`, `prctl` and `mlockall`. | 42 | 15: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset` |
+| `capture::uprobe::bpf_record::` | Views the perf record and the eBPF object as bytes through a raw pointer. | 19 | 0 |
+| `capture::uprobe::tests::` | The volatile write that wipes key material. | 23 | 0 |
+| `input_wait::` | `poll` on the input descriptor. | 8 | 0 |
+| `signals::` | The `sigaction` call that installs the handlers. | 12 | 0 |
+| `security::tfps::` | `kill` of an alert hook's process group. | 2 | 0 |
+| `output::stdout::` | `fcntl` on standard output, once from the `.init_array` entry that runs before `main`. | 31 | 0 |
+
+A skipped test still runs in the `test` job, without Miri.
+The table counts the default-feature build of 2026-12-15: the job runs 284 unit tests and skips 28. The job's summary gives the counts of each run.
+
+That run took 21 minutes at a desk, 14 of them before the first test.
+Miri interprets the test harness too, and the harness compares each of the library's 9,000 test names with every line of the list.
+So a line added to the list costs time even when its tests are quick.
+
+A test that runs can still stop short of its module's `unsafe`: Miri gives a verdict on the lines the test executed and on no others.
+
+### What Miri cannot run
+
+Most of sipnab's `unsafe` is a call into libc or libpcap, and Miri models only part of libc and runs no C.
+A test that reaches such a call stops there, with no verdict on anything.
+These modules have `unsafe` and stay out of the list, each for the first call that stops its tests:
+
+| Module | What stops its tests |
+|---|---|
+| `capture::file`, `capture::live`, `capture::libpcap`, `tui::controllers::file_open` | libpcap: `pcap_open_offline`, `pcap_create`, `pcap_lib_version`. |
+| `capture::writer` | `faccessat`, then `pcap_open_offline`. |
+| `capture::mapped`, `capture::uprobe::perf` | A file-backed `mmap`. `capture::uprobe::perf` also calls `perf_event_open`. |
+| `capture::atomic`, `names` | `fsync` of a directory. `capture::atomic` also calls `renameat2`. |
+| `capture::fanout` | `setsockopt` at the `SOL_PACKET` level. |
+| `no_links` | `openat2`. |
+| `clock` | `adjtimex`. |
+| `disk_floor` | `fstatvfs`. |
+| `privilege`, in part | The 15 skipped tests above: Miri has no `getpwnam_r`, `getgid`, `chroot`, `mlockall`, `capset`, `prctl(PR_SET_DUMPABLE)` or `posix_spawn`. |
+| `process_isolation` | `prctl(PR_CAP_AMBIENT)`, a `SOCK_DGRAM` socket and `posix_spawn`. |
+| `process_isolation::worker_process` | Nothing stops 16 of its 17 tests, and they take about 20 minutes. The job leaves them out for the time. |
+| `rtp::playback` | `dlopen` of the audio plugin, and `getgid`. |
+| `security::alerting` | A `SOCK_SEQPACKET` socket pair. |
+| `tui::terminal_input` | `openpty` and `sigaction`. |
+| `capture::keylog_source`, `capture::archive::tty`, `capture::archive::password`, `capture::hep` | Nothing: the `tls`, `archive` and `hep` features gate them, and the job builds the default features. |
+| `app::bootstrap`, `mcp::server`, `output::cli_print` | Not tried. Their `unsafe` is `getrlimit` and `setrlimit`, `geteuid` and `isatty`, and the three have 657 unit tests between them. |
+| `sipnab-audio` crate | Not tried. Its `unsafe` is the C interface the audio plugin exports over the sound library. |
+
+ThreadSanitizer and Valgrind cover part of that gap on the real binary: see [Build, CI and release](@/docs/internals/build-ci-release.md).
+
+### What a green run does not show
+
+- **Foreign code.** A defect inside libpcap, libc or a plugin is outside Miri.
+- **Code no listed test runs.** The integration tests under [`tests/`](https://github.com/NormB/sipnab/blob/main/tests) start the sipnab binary, which Miri cannot do.
+- **Other targets.** The run is of the aarch64 Linux build.
+- **Isolation.** The job turns Miri's isolation off, because the tests read the clock, the environment and scratch files.
+  So a test can read the host, and its result can depend on it.
+
 ## Kani proofs
 
 [Kani](https://model-checking.github.io/kani/) is a bounded model checker for Rust.
