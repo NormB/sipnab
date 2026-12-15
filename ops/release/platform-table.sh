@@ -38,7 +38,9 @@ describe() {
   *-aarch64-unknown-linux-gnu.tar.gz) echo "Linux · ARM 64-bit|glibc 2.36+, libpcap required" ;;
   *-x86_64-unknown-linux-musl.tar.gz) echo "Linux · Intel/AMD 64-bit|static — any distro, any glibc; no TUI audio" ;;
   *-aarch64-unknown-linux-musl.tar.gz) echo "Linux · ARM 64-bit|static — any distro, any glibc; no TUI audio" ;;
-  *-x86_64-apple-darwin.tar.gz) echo "macOS · Intel|" ;;
+  # No Intel macOS row: releases after 0.5.293 build no x86_64-apple-darwin
+  # archive (release.yml's matrix comment says why), so one found here is an
+  # unmapped artifact, and the footer tells an Intel Mac what to do instead.
   *-aarch64-apple-darwin.tar.gz) echo "macOS · Apple silicon|" ;;
   *) return 1 ;;
   esac
@@ -79,6 +81,9 @@ cat <<'FOOTER'
 
 `.deb` and `.rpm` packages are attached as well, and
 `curl -fsSL https://sipnab.com/install.sh | sh` picks the right one for you.
+
+There is no archive for Intel Macs: 0.5.293 is the last release with one. On an
+Intel Mac, build this release with `cargo install sipnab --locked`.
 
 <sub>The `unknown` in `x86_64-unknown-linux-gnu` is the <em>vendor</em> field of
 the Rust target triple — the canonical value for "no specific vendor", which is

@@ -87,14 +87,6 @@ exclude = [
   # lychee turns them into file:// URIs before exclusions apply, so a pattern
   # anchored with ^@/ never matches.
   '/@/',
-  # Patreon answers GitHub-hosted runners with 403 Forbidden while serving the
-  # page normally elsewhere: it blocks datacenter address ranges, and a browser
-  # user-agent does not change it. Verified in both directions -- 308 (a live
-  # redirect) from a residential connection, 403 from the Actions runner on the
-  # same URL in the same minute. Excluded rather than adding 403 to `accept`,
-  # which would blind the whole run to real authorization failures for the sake
-  # of one sponsor link. This is the failure mode that gets link checkers
-  # deleted, so it is written down instead of tuned away.
   # itu.int answers 500 Internal Server Error for its own Recommendation pages.
   # Measured 2026-08-31 from two networks: three URLs the docs cite --
   # T-REC-G.107, T-REC-G.114, T-REC-E.411 -- all 500, three attempts each, from
@@ -106,14 +98,13 @@ exclude = [
   # a deliberate line -- 502/503/504 mean an intermediary never reached the
   # origin, 500 means the origin answered and failed -- and admitting 500
   # globally would blind every host to a real server-side failure for the sake
-  # of one. This is the same shape as the patreon and linkedin entries below: a
-  # named host that misbehaves, excluded with its evidence.
+  # of one. This is the same shape as the linkedin entry below: a named host
+  # that misbehaves, excluded with its evidence.
   #
   # The cost is small and worth stating: these are ITU Recommendation numbers,
   # canonical and stable, so a link rotting is close to impossible. Revisit when
   # itu.int serves again -- the exclusion is for their outage, not forever.
   'itu\.int',
-  'patreon\.com',
   # LinkedIn answers non-browser user agents with HTTP 999 "Request Denied",
   # their long-standing anti-scraping response, and rejects HEAD with 405 even
   # from a browser UA. Verified three ways against the footer profile URL inside
@@ -154,9 +145,10 @@ exclude = [
   # 0.24s, 0.24s and 0.31s for 1,863,318 bytes, TTFB 0.08s, and HEAD answers 200
   # in 0.06s. Nothing here is slow.
   #
-  # The runner is refused, not delayed -- the same datacenter-range treatment as
-  # the Patreon entry above. Some client-shape filtering also exists: an earlier
-  # fetch from a different HTTP client on this same machine got HTTP 418, while
+  # The runner is refused, not delayed -- the host blocks datacenter address
+  # ranges and serves the page normally elsewhere. Some client-shape filtering
+  # also exists: an earlier fetch from a different HTTP client on this same
+  # machine got HTTP 418, while
   # curl gets 200 with both a default and a browser user-agent, so it is not a
   # simple user-agent block either.
   #

@@ -107,6 +107,30 @@ t "choose linux x86_64 no-glibc"  "sipnab-0.5.2-x86_64-unknown-linux-musl.tar.gz
 t "choose linux aarch64 glibc2.39" "sipnab-0.5.2-aarch64-unknown-linux-gnu.tar.gz" "$(choose_artifact linux aarch64 2.39 0.5.2 yes)"
 t "choose darwin aarch64"         "sipnab-0.5.2-aarch64-apple-darwin.tar.gz"       "$(choose_artifact darwin aarch64 "" 0.5.2)"
 t "choose darwin x86_64"          "sipnab-0.5.2-x86_64-apple-darwin.tar.gz"        "$(choose_artifact darwin x86_64 "" 0.5.2)"
+# Intel Macs: 0.5.293 is the last release with an archive. A later version is
+# refused with the way to build it, not answered with a name that is a 404.
+t "choose darwin x86_64 at the last Intel release" "sipnab-0.5.293-x86_64-apple-darwin.tar.gz" "$(choose_artifact darwin x86_64 "" 0.5.293)"
+choose_artifact darwin x86_64 "" 0.5.294 >/dev/null 2>&1; t_err "choose darwin x86_64 after the last Intel release rejected" $?
+choose_artifact darwin x86_64 "" 0.6.0 >/dev/null 2>&1; t_err "choose darwin x86_64 0.6.0 rejected" $?
+choose_artifact darwin x86_64 "" 1.0.0 >/dev/null 2>&1; t_err "choose darwin x86_64 1.0.0 rejected" $?
+choose_artifact darwin x86_64 "" 0.5.1000 >/dev/null 2>&1; t_err "choose darwin x86_64 0.5.1000 rejected (numbers, not text)" $?
+choose_artifact darwin x86_64 "" latest >/dev/null 2>&1; t_err "choose darwin x86_64 with a version that is not x.y.z rejected" $?
+intel_msg=$(choose_artifact darwin x86_64 "" 0.5.294 2>&1 >/dev/null)
+case "$intel_msg" in
+  *"Intel Macs"*"cargo install sipnab"*"SIPNAB_VERSION=0.5.293"*) t "the Intel Mac refusal names both ways on" "ok" "ok" ;;
+  *) t "the Intel Mac refusal names both ways on" "cargo install and SIPNAB_VERSION=0.5.293" "$intel_msg" ;;
+esac
+t "choose darwin aarch64 after the last Intel release" "sipnab-0.5.294-aarch64-apple-darwin.tar.gz" "$(choose_artifact darwin aarch64 "" 0.5.294)"
+t "choose linux x86_64 after the last Intel release" "sipnab-0.5.294-x86_64-unknown-linux-musl.tar.gz" "$(choose_artifact linux x86_64 "" 0.5.294 no)"
+t "version_at_most equal"        "yes" "$(version_at_most 0.5.293 0.5.293)"
+t "version_at_most lower patch"  "yes" "$(version_at_most 0.5.99 0.5.293)"
+t "version_at_most lower minor"  "yes" "$(version_at_most 0.4.999 0.5.293)"
+t "version_at_most higher patch" "no"  "$(version_at_most 0.5.294 0.5.293)"
+t "version_at_most higher major" "no"  "$(version_at_most 1.0.0 0.5.293)"
+t "version_at_most two fields"   "no"  "$(version_at_most 0.5 0.5.293)"
+t "version_at_most four fields"  "no"  "$(version_at_most 0.5.293.1 0.5.293)"
+t "version_at_most suffix"       "no"  "$(version_at_most 0.5.293-rc1 0.5.293)"
+t "version_at_most empty"        "no"  "$(version_at_most "" 0.5.293)"
 choose_artifact plan9 x86_64 "" 0.5.2 >/dev/null 2>&1; t_err "choose bad os rejected" $?
 
 # ── checksum verification ────────────────────────────────────────────

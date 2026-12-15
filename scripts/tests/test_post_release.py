@@ -824,7 +824,7 @@ def test_failure_a_failed_clone_is_reported(cfg):
 
 def test_failure_a_failed_render_is_reported(cfg):
     f = healthy(cfg)
-    f.on(has("update-formula.sh"), (1, "update-formula: no checksum for x86_64-apple-darwin\n"))
+    f.on(has("update-formula.sh"), (1, "update-formula: no checksum for aarch64-apple-darwin\n"))
     r = pr.check_tap(cfg, f)
     assert not r.ok and "no checksum" in r.detail
     assert not tap_calls(f, "commit", "-S")

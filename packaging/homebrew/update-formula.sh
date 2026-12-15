@@ -6,8 +6,17 @@
 # update-formula.sh <version> <SHA256SUMS.txt>
 #
 # Render the NormB/homebrew-tap Homebrew formula for a given sipnab release,
-# pulling the four prebuilt-target checksums out of the release's
+# pulling the three prebuilt-target checksums out of the release's
 # SHA256SUMS.txt. Prints the complete formula to stdout.
+#
+# Three targets, not four: releases after 0.5.293 carry no
+# x86_64-apple-darwin archive (release.yml's matrix comment says why), so the
+# macOS half of the formula is Apple Silicon only. `depends_on arch: :arm64`
+# makes `brew install` on an Intel Mac stop with "The arm64 architecture is
+# required for this software" before it downloads anything; the comment in
+# the formula and docs/install.md name the way to build there. A manifest
+# that still lists the Intel archive (0.5.293 and older) renders the same
+# formula: the line is not read.
 #
 # Used by scripts/post-release.py to bump the tap after every release,
 # so a release can never again ship while the tap still points at the previous
@@ -44,7 +53,6 @@ sha_for() {
 }
 
 mac_arm="$(sha_for aarch64-apple-darwin)"
-mac_x86="$(sha_for x86_64-apple-darwin)"
 lin_arm="$(sha_for aarch64-unknown-linux-gnu)"
 lin_x86="$(sha_for x86_64-unknown-linux-gnu)"
 
@@ -58,14 +66,12 @@ class Sipnab < Formula
   version "${VERSION}"
 
   on_macos do
-    on_arm do
-      url "${base}/sipnab-${VERSION}-aarch64-apple-darwin.tar.gz"
-      sha256 "${mac_arm}"
-    end
-    on_intel do
-      url "${base}/sipnab-${VERSION}-x86_64-apple-darwin.tar.gz"
-      sha256 "${mac_x86}"
-    end
+    # Apple Silicon only: sipnab publishes no Intel macOS archive after
+    # 0.5.293. On an Intel Mac, build it: cargo install sipnab --locked
+    # (https://sipnab.com/docs/install/).
+    depends_on arch: :arm64
+    url "${base}/sipnab-${VERSION}-aarch64-apple-darwin.tar.gz"
+    sha256 "${mac_arm}"
   end
 
   on_linux do

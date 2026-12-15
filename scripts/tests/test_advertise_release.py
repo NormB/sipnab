@@ -89,6 +89,46 @@ def test_a_release_missing_an_asset_its_predecessor_had_is_not_advertised():
     assert "sipnab_<v>_amd64.deb" in why
 
 
+INTEL_MAC = [
+    "sipnab-{v}-x86_64-apple-darwin.tar.gz",
+    "sipnab-{v}-x86_64-apple-darwin.tar.gz.sha256",
+    "sipnab-{v}-x86_64-apple-darwin.dSYM.zip",
+]
+
+
+def test_the_first_release_without_the_intel_mac_build_is_advertised():
+    # 0.5.293 is the last release with the x86_64-apple-darwin build.
+    rs = [rel("0.5.293", NAMES + INTEL_MAC), rel("0.5.294")]
+    assert ad.newest_to_advertise(rs, "0.5.294")[0] == "0.5.294"
+
+
+def test_a_later_release_is_judged_against_the_set_without_the_intel_mac_build():
+    fewer = [n for n in NAMES if not n.endswith(".deb")]
+    rs = [rel("0.5.293", NAMES + INTEL_MAC), rel("0.5.294"), rel("0.5.295", fewer)]
+    v, why = ad.newest_to_advertise(rs, "0.5.295")
+    assert v == "0.5.294" and "sipnab_<v>_amd64.deb" in why
+
+
+def test_a_release_before_the_retirement_still_needs_the_intel_mac_build():
+    rs = [rel("0.5.292", NAMES + INTEL_MAC), rel("0.5.293")]
+    v, why = ad.newest_to_advertise(rs, "0.5.293")
+    assert v == "0.5.292" and "x86_64-apple-darwin" in why
+
+
+def test_only_the_retired_names_may_go_with_the_intel_mac_build():
+    fewer = [n for n in NAMES if not n.endswith(".deb")]
+    rs = [rel("0.5.293", NAMES + INTEL_MAC), rel("0.5.294", fewer)]
+    v, why = ad.newest_to_advertise(rs, "0.5.294")
+    assert v == "0.5.293" and "sipnab_<v>_amd64.deb" in why and "apple-darwin" not in why
+
+
+def test_the_retired_names_are_the_three_assets_the_intel_mac_build_made():
+    assert sorted(ad.RETIRED) == sorted(n.format(v="<v>") for n in INTEL_MAC)
+    release = (REPO / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "target: x86_64-apple-darwin" not in release, "RETIRED says this build ended"
+    assert "target: aarch64-apple-darwin" in release
+
+
 def test_an_asset_still_uploading_does_not_count():
     r = rel("0.5.240")
     r["assets"][4]["state"] = "open"

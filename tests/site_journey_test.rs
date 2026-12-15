@@ -1434,8 +1434,9 @@ fn published_repo_slugs_agree() -> Result<(), TestError> {
     Ok(())
 }
 
-/// Every published macOS floor matches what the pinned toolchain actually
-/// targets, per architecture.
+/// The published macOS floor matches what the pinned toolchain actually
+/// targets. One floor since 0.5.294, for Apple Silicon: the Intel build,
+/// whose floor was 10.12, ended with 0.5.293.
 ///
 /// `/download` stated "macOS 12+" for both darwin tarballs. Nothing produced
 /// that number — no `MACOSX_DEPLOYMENT_TARGET` in `release.yml`, no constant, no
@@ -1465,10 +1466,13 @@ fn published_macos_floors_match_the_toolchain() -> Result<(), TestError> {
 
     let release = read(".github/workflows/release.yml")?;
 
-    for (key, target) in [
-        ("macos_floor_arm", "aarch64-apple-darwin"),
-        ("macos_floor_intel", "x86_64-apple-darwin"),
-    ] {
+    assert!(
+        !cfg.contains("\nmacos_floor_intel") && !release.contains("x86_64-apple-darwin)"),
+        "the Intel macOS build ended with 0.5.293: neither a published floor \
+         nor a release.yml pin may name it"
+    );
+    let (key, target) = ("macos_floor_arm", "aarch64-apple-darwin");
+    {
         let published = regex::Regex::new(&format!(r#"(?m)^{key} = "([^"]+)""#))?
             .captures(&cfg)
             .ok_or_else(|| format!("website/config.toml has no {key}"))?[1]
@@ -1546,22 +1550,17 @@ fn published_macos_floors_match_the_toolchain() -> Result<(), TestError> {
     assert!(
         found.is_empty(),
         "download.html hard-codes a macOS floor {found:?} — use \
-         config.extra.macos_floor_arm / macos_floor_intel so the gate above \
-         keeps it honest"
+         config.extra.macos_floor_arm so the gate above keeps it honest"
     );
 
     // The docs carry the artifact reference and cannot template, so their floors
     // ARE literals. Sweep them: every macOS version stated as a floor must be
-    // one of the two real ones. This is the same prose sweep the glibc gate
+    // the real one. This is the same prose sweep the glibc gate
     // does, and for the same reason — "macOS 12+" lived in exactly this kind of
     // sentence, and a floor in prose is as load-bearing as one in a variable.
     let arm = regex::Regex::new(r#"(?m)^macos_floor_arm = "([^"]+)""#)?
         .captures(&cfg)
         .ok_or("no macos_floor_arm")?[1]
-        .to_string();
-    let intel = regex::Regex::new(r#"(?m)^macos_floor_intel = "([^"]+)""#)?
-        .captures(&cfg)
-        .ok_or("no macos_floor_intel")?[1]
         .to_string();
 
     for path in [
@@ -1574,10 +1573,9 @@ fn published_macos_floors_match_the_toolchain() -> Result<(), TestError> {
             let stated = cap[1].to_string();
             let full = cap[0].trim_end_matches('+').trim_start_matches("macOS ");
             assert!(
-                full == arm || full == intel,
+                full == arm,
                 "{path} states a macOS floor of {stated} ({:?}), but the released \
-                 binaries floor at {intel} (Intel) and {arm} (Apple Silicon) — \
-                 the two differ and neither is {stated}",
+                 binary floors at {arm} (Apple Silicon)",
                 &cap[0]
             );
         }
@@ -3850,8 +3848,9 @@ fn installer_targets_match_release_matrix() -> Result<(), TestError> {
         .captures_iter(&read(".github/workflows/release.yml")?)
         .map(|c| c[1].to_string())
         .collect();
+    // Five targets: gnu and musl on two architectures, and Apple Silicon.
     assert!(
-        matrix.len() >= 6,
+        matrix.len() >= 5,
         "release matrix extraction found only {} targets — regex broken?",
         matrix.len()
     );
@@ -3914,7 +3913,7 @@ fn installer_targets_match_release_matrix() -> Result<(), TestError> {
     );
 
     // install.sh only ever detects these two arches (detect_arch).
-    let constructible: BTreeSet<String> = suffixes
+    let mut constructible: BTreeSet<String> = suffixes
         .iter()
         .flat_map(|s| {
             ["x86_64", "aarch64"]
@@ -3922,6 +3921,32 @@ fn installer_targets_match_release_matrix() -> Result<(), TestError> {
                 .map(move |a| format!("{a}-{s}"))
         })
         .collect();
+    // One name is composed for old releases only. The Intel macOS build
+    // ended, so the matrix has no x86_64-apple-darwin; install.sh still
+    // composes that name for a version up to SIPNAB_LAST_INTEL_MAC, whose
+    // release holds the archive, and refuses any later version before it
+    // composes one. The guard is what keeps a current install from a 404.
+    const INTEL_MAC: &str = "x86_64-apple-darwin";
+    const INTEL_MAC_GUARD: &str = r#"if [ "$_arch" = "x86_64" ] && [ "$(version_at_most "$_ver" "$SIPNAB_LAST_INTEL_MAC")" != "yes" ]; then"#;
+    assert!(
+        !matrix.contains(INTEL_MAC),
+        "the release builds {INTEL_MAC} again: remove this exception and \
+         install.sh's refusal with it"
+    );
+    let darwin_arm = installer
+        .split_once("    darwin)\n")
+        .and_then(|(_, rest)| rest.split_once("      ;;\n"))
+        .map(|(arm, _)| arm)
+        .ok_or("install.sh's choose_artifact has no darwin arm")?;
+    let guard_at = darwin_arm.find(INTEL_MAC_GUARD);
+    let echo_at = darwin_arm.find("echo \"sipnab-");
+    assert!(
+        matches!((guard_at, echo_at), (Some(g), Some(e)) if g < e)
+            && darwin_arm.contains("        return 1\n      fi\n"),
+        "install.sh must refuse an Intel Mac for a version after \
+         SIPNAB_LAST_INTEL_MAC before it composes a darwin archive name:\n{darwin_arm}"
+    );
+    constructible.remove(INTEL_MAC);
 
     let missing: Vec<&String> = constructible.difference(&matrix).collect();
     assert!(
@@ -4541,12 +4566,11 @@ fn every_page_template_keeps_the_site_footer() -> Result<(), TestError> {
 }
 
 // ---------------------------------------------------------------------------
-// Sponsor/GitHub placement journey: the Patreon sponsor button, the GitHub
-// Sponsors heart, and the GitHub link belong ONLY in the footer — the top nav
-// carries navigation and search, nothing else. In the footer they render as
-// icon links (svg + aria-label), not as "Support on Patreon"-style text, and
-// the whole footer is ONE non-wrapping row: no footer-top/footer-bottom
-// tiers, no "Built with Rust" credit.
+// Sponsor/GitHub placement journey: the GitHub Sponsors heart and the GitHub
+// link belong ONLY in the footer — the top nav carries navigation and search,
+// nothing else. In the footer they render as icon links (svg + aria-label),
+// not as text, and the whole footer is ONE non-wrapping row: no
+// footer-top/footer-bottom tiers, no "Built with Rust" credit.
 // ---------------------------------------------------------------------------
 
 /// Slice a named `{% block X %}...{% endblock %}` region out of base.html.
@@ -4562,15 +4586,11 @@ fn base_block(name: &str) -> Result<String, TestError> {
     Ok(base[start..start + end].to_string())
 }
 
-/// Patreon, GitHub Sponsors, and GitHub links appear only in the footer block, never in the top nav.
+/// GitHub Sponsors and GitHub links appear only in the footer block, never in the top nav.
 #[test]
 fn sponsor_heart_and_github_live_only_in_the_footer() -> Result<(), TestError> {
     let nav = base_block("nav")?;
-    for banned in [
-        "patreon_url",
-        "github_sponsors_url",
-        "config.extra.github_url",
-    ] {
+    for banned in ["github_sponsors_url", "config.extra.github_url"] {
         assert!(
             !nav.contains(banned),
             "top nav still links `{banned}` — sponsor/heart/GitHub links \
@@ -4579,11 +4599,7 @@ fn sponsor_heart_and_github_live_only_in_the_footer() -> Result<(), TestError> {
     }
 
     let footer = base_block("footer")?;
-    for required in [
-        "patreon_url",
-        "github_sponsors_url",
-        "config.extra.github_url",
-    ] {
+    for required in ["github_sponsors_url", "config.extra.github_url"] {
         assert!(
             footer.contains(required),
             "footer lost its `{required}` link — moving it out of the nav \
@@ -4618,16 +4634,19 @@ fn footer_is_one_non_wrapping_row_with_icon_sponsor_links() -> Result<(), TestEr
         "footer still carries the `Built with Rust` credit"
     );
 
-    // Patreon / GitHub Sponsors are icons, not text links.
-    for text in ["Support on Patreon", ">GitHub Sponsors<"] {
+    // GitHub Sponsors and GitHub are icons, not text links.
+    for text in [">GitHub Sponsors<", ">GitHub<"] {
         assert!(
             !footer.contains(text),
             "footer still renders `{text}` as a text link — use an icon"
         );
     }
     for (url, what) in [
-        ("patreon_url", "Patreon"),
         ("github_sponsors_url", "GitHub Sponsors"),
+        (
+            "config.extra.github_url }}\" class=\"footer-icon\"",
+            "GitHub",
+        ),
     ] {
         let at = footer
             .find(url)
@@ -4650,6 +4669,44 @@ fn footer_is_one_non_wrapping_row_with_icon_sponsor_links() -> Result<(), TestEr
         ".footer-row must declare `flex-wrap: nowrap` so the footer never \
          breaks into a second line; its own declarations are:\n{rule}"
     );
+    Ok(())
+}
+
+/// The project takes support through GitHub Sponsors alone: nothing the site,
+/// the README, the docs or the repository's Sponsor button is built from names
+/// Patreon, in any case.
+#[test]
+fn nothing_published_names_patreon() -> Result<(), TestError> {
+    let mut files = vec![
+        "README.md".to_string(),
+        "website/config.toml".to_string(),
+        ".github/FUNDING.yml".to_string(),
+    ];
+    for dir in [
+        "docs",
+        "website/templates",
+        "website/sass",
+        "website/content",
+    ] {
+        files.extend(files_under(dir)?);
+    }
+    assert!(
+        files.len() >= 100,
+        "read {} files; the walk no longer finds the site and the docs",
+        files.len()
+    );
+    let mut found = Vec::new();
+    for rel in files {
+        let Ok(text) = std::fs::read_to_string(repo().join(&rel)) else {
+            continue;
+        };
+        for (n, line) in text.lines().enumerate() {
+            if line.to_lowercase().contains("patreon") {
+                found.push(format!("{rel}:{}", n + 1));
+            }
+        }
+    }
+    assert!(found.is_empty(), "these lines name Patreon: {found:#?}");
     Ok(())
 }
 
@@ -6047,11 +6104,14 @@ fn macos_only_jobs(yaml: &str) -> Result<BTreeSet<String>, TestError> {
 /// request #601 for lack of capacity ("The job was not acquired by Runner of
 /// type hosted even after multiple attempts"), and each rerun cost about 28
 /// minutes. So the required `CI success` check does not need the macOS-only
-/// jobs, directly or through another job: a pull request neither waits for
-/// them nor fails when one is canceled. They still run on every pull request
-/// and every push to main, with no `if:` or `continue-on-error` of their own,
-/// so on main a macOS failure fails the CI run, and the pre-push hook's tag
-/// gate refuses to tag a commit whose CI run is not green. And each macOS job
+/// jobs, directly or through another job, and since 2026-12-14 no pull
+/// request runs them: GitHub gives an account five macOS jobs at a time, and
+/// every merge and release waited in that queue. They run on every push to
+/// main, on a nightly schedule and on a run by hand, with that one `if:` and
+/// no `continue-on-error`, so on main a macOS failure fails the CI run, and
+/// the pre-push hook's tag gate refuses a `v*` tag while the newest finished
+/// CI run on main is red (scripts/scheduled-runs.py). The nightly run starts
+/// the macOS jobs alone: every other job skips the schedule. And each macOS job
 /// runs the very steps of a Linux job, through a YAML alias, so it checks
 /// what the Linux job checks; test-macos runs the whole suite in shards, as
 /// the Linux `test` job does (`macos_suite_problems` is that rule).
@@ -6107,7 +6167,8 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
          macOS again and a capacity cancellation turns the required check red"
     );
 
-    // Run on every pull request and every push to main.
+    // CI runs on every pull request and every push to main; the macOS jobs
+    // run on the pushes, on the nightly schedule and on a run by hand.
     let on = yaml
         .split_once("\non:\n")
         .and_then(|(_, rest)| rest.split_once("\n\n"))
@@ -6122,22 +6183,48 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
         on.contains("\n  pull_request:\n"),
         "ci.yml must run on every pull request:\n{on}"
     );
+    assert!(
+        on.contains("\n  schedule:\n    - cron: '") && on.contains("\n  workflow_dispatch:"),
+        "ci.yml must run the macOS jobs nightly and by hand:\n{on}"
+    );
+    let job_ifs = |body: &str| -> Vec<String> {
+        body.lines()
+            .filter(|l| l.starts_with("    if:"))
+            .map(str::to_string)
+            .collect()
+    };
     for id in &macos {
         let body = &jobs[id];
-        for (field, why) in [
-            ("    if:", "would skip the macOS leg on some event"),
-            (
-                "    continue-on-error:",
-                "would keep a macOS failure from failing the CI run on main",
-            ),
-        ] {
-            assert!(
-                !body.lines().any(|l| l.starts_with(field)),
-                "{id} has a job-level `{}`, which {why}",
-                field.trim()
-            );
-        }
+        assert_eq!(
+            job_ifs(body),
+            vec![MACOS_SUITE_NO_PULL_REQUEST.to_string()],
+            "{id} must run on no pull request and on every other event of ci.yml"
+        );
+        assert!(
+            !body
+                .lines()
+                .any(|l| l.starts_with("    continue-on-error:")),
+            "{id} has a job-level `continue-on-error:`, which would keep a macOS \
+             failure from failing the CI run on main"
+        );
         assert_eq!(job_runners(body), vec!["macos-26".to_string()], "{id}");
+    }
+    // The nightly run is for the macOS jobs: every other job skips it, and
+    // CI success, with nothing to report, does too.
+    for (id, body) in &jobs {
+        if macos.contains(id) {
+            continue;
+        }
+        let want = if id == "ci-success" {
+            "    if: always() && github.event_name != 'schedule'"
+        } else {
+            "    if: github.event_name != 'schedule'"
+        };
+        assert_eq!(
+            job_ifs(body),
+            vec![want.to_string()],
+            "{id} must skip the nightly schedule and no other event"
+        );
     }
 
     // The same steps as a gated Linux job, and on macOS the suite runs in
@@ -6288,6 +6375,7 @@ macos_suite_cases! {
     macos_suite_ok_step_after_test: "      - name: Test the sipnab-bpf-types crate\n" => "      - name: Prune\n        run: true\n      - name: Test the sipnab-bpf-types crate\n", "";
     macos_suite_ok_job_order_test_macos_first: "" => &MACOS_SUITE_BASE.replace("\n  test-macos:", "\n  zz-moved:").replacen("jobs:\n", "jobs:\n  test-macos:\n    timeout-minutes: 45\n    strategy:\n      matrix:\n        os: [macos-26]\n        shard: [1, 2]\n    steps: *test-steps\n\n", 1).replace("  zz-moved:\n    timeout-minutes: 45\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [macos-26]\n        shard: [1, 2]\n    steps: *test-steps\n", ""), "";
     macos_suite_ok_timeout_one_minute: MACOS_TIMEOUT => "  test-macos:\n    timeout-minutes: 1\n", "";
+    macos_suite_ok_no_pull_request: MACOS_TIMEOUT => "  test-macos:\n    if: github.event_name != 'pull_request'\n    timeout-minutes: 45\n", "";
     macos_suite_ok_quoted_os: MACOS_OS => "        os: ['macos-26']\n        shard", "";
     macos_suite_ok_extra_matrix_key: MACOS_SHARDS => "        shard: [1, 2]\n        include:\n          - shard: 1\n    steps: *test-steps", "";
 }
@@ -6313,6 +6401,7 @@ macos_suite_cases! {
     macos_suite_fails_without_a_timeout: MACOS_TIMEOUT => "  test-macos:\n", "no timeout-minutes";
     macos_suite_fails_on_a_raised_cap: MACOS_TIMEOUT => "  test-macos:\n    timeout-minutes: 60\n", "45-minute cap";
     macos_suite_fails_on_a_job_condition: MACOS_TIMEOUT => "  test-macos:\n    if: github.event_name == 'push'\n    timeout-minutes: 45\n", "job-level `if:`";
+    macos_suite_fails_on_a_longer_job_condition: MACOS_TIMEOUT => "  test-macos:\n    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'\n    timeout-minutes: 45\n", "job-level `if:`";
     macos_suite_fails_on_continue_on_error: MACOS_TIMEOUT => "  test-macos:\n    continue-on-error: true\n    timeout-minutes: 45\n", "job-level `continue-on-error:`";
     macos_suite_fails_without_a_test_step: "      - name: Test\n" => "      - name: Run the suite\n", "no step named Test";
 }

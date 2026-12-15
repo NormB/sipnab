@@ -26,12 +26,41 @@ entry that carries them.
   - Effect: The notice is above the hero. Every page carries one line under the navigation bar, which links "Recording law".
   - Effect: The README and 25 docs pages that turn on keeping, decrypting or forwarding call audio open with the same callout.
   - Docs: [Laws on capturing and recording calls](docs/recording-law.md)
+- **CI checks macOS on `main` and nightly, not on each pull request.**
+  - Was: Every push to a pull request started four macOS jobs. GitHub runs five at a time, so merges and releases queued.
+  - Effect: `Check`, `Test` and `Symbol split` run on macOS on each push to `main`, nightly at 00:52 UTC, and on a manual `ci.yml` run.
+  - Effect: The pre-push hook refuses a `v*` tag while the newest finished CI run on `main` has failed. A macOS failure holds the release.
+  - Limit: A pull request shows no macOS check, so a change that breaks macOS only is found after it merges.
+  - Docs: [The macOS jobs](docs/internals/build-ci-release.md#the-macos-jobs)
+- **The Homebrew formula installs on Apple Silicon Macs only.**
+  - Effect: From the release after 0.5.293, `brew install NormB/tap/sipnab` on an Intel Mac stops with `The arm64 architecture is required for this software`.
+  - Do: On an Intel Mac, build with `cargo install sipnab --locked`.
+  - Docs: [Intel Macs](docs/install.md#intel-macs)
 
 ### Removed
 
+- **The Patreon links.**
+  - Was: The footer of every page of sipnab.com, the README, the backers page and the repository's Sponsor button each linked a Patreon page.
+  - Effect: None of them names Patreon. GitHub Sponsors is the one way to support the project.
 - **The source footer under every docs page of sipnab.com.**
   - Was: Each docs page ended with "Edit this page on GitHub" and a "Last changed" line that named a release or a date.
   - Effect: No page carries either line. A docs page ends with its previous and next links.
+- **Releases after 0.5.293 have no archive for Intel Macs.**
+  - Was: Each release built `sipnab-<version>-x86_64-apple-darwin.tar.gz`, its `.sha256` and its `.dSYM.zip` on arm64 runners, so no release ran that binary.
+  - Effect: A release has one macOS archive, `aarch64-apple-darwin`, for Apple Silicon, and 30 assets where it had 33.
+  - Effect: `install.sh` on an Intel Mac stops and names both ways on; the download page has no Intel Mac file.
+  - Do: On an Intel Mac, build with `cargo install sipnab --locked`, or stay on 0.5.293, whose archive remains on its release page.
+  - Docs: [Intel Macs](docs/install.md#intel-macs)
+
+### Fixed
+
+- **The man page lists every option of `sipnab g729 install` and `sipnab fleet inventory`.**
+  - Was: the COMMANDS section left out `--user` and `--no-priv-drop` of both, and `--tls-profile` of `sipnab fleet inventory`.
+  - Effect: `man sipnab` names them, as the `--help` of each command does.
+- **Six pages name the release that carries a flag or a fix.**
+  - Was: the CLI reference read `Unreleased` for `--tls-profile` of `sipnab fleet inventory` and `sipnab fleet serve`, released in 0.5.284.
+  - Was: five pages said "the release after" 0.5.232, 0.5.243, 0.5.245, 0.5.260 or 0.5.268, or "the next release".
+  - Effect: each names the release: 0.5.233, 0.5.244, 0.5.246, 0.5.261 or 0.5.269.
 
 ## [0.5.293] - 2026-12-15
 

@@ -25,6 +25,11 @@ indicators:
   - ":"
 exceptions:
   - TFPS
+  # Intel, the chip maker, and Apple's Mac: proper nouns. docs/install.md
+  # has a section for Intel Macs, which have no release archive after 0.5.293.
+  - Intel
+  - Mac
+  - Macs
   # --- Google's originals, kept so this is a superset ---
   - Azure
   - Boolean

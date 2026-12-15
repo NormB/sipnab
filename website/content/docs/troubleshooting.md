@@ -1955,7 +1955,7 @@ the moment sipnab reads a key from it. The process shows in state `R` and uses
 a full CPU, on macOS and on Linux. In CI on macOS, 1 launch in 60 did this
 after `tmux kill-session`.
 
-- **Fix:** upgrade to the release after 0.5.260. sipnab reads its terminal
+- **Fix:** upgrade to 0.5.261 or later. sipnab reads its terminal
   itself, and a read that finds the terminal gone stops the run, with exit
   status 129.
 - **On 0.5.235 to 0.5.260:** end the process with `SIGKILL`, as above.

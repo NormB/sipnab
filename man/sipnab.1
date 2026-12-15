@@ -1406,16 +1406,16 @@ Print version.
 .\" END GENERATED OPTIONS
 .SH COMMANDS
 .TP
-\fBsipnab g729 install\fR [\fB\-\-yes\fR] [\fB\-\-from\fR \fIPATH\fR] [\fB\-\-g729\-tables\fR \fIPATH\fR] [\fB\-f\fR \fIFILE\fR | \fB\-\-no\-config\fR]
-Download the ITU\-T G.729 software package, check its sha256, build the G.729 codebook table file from it and write the file. It asks before it installs; \fB\-\-yes\fR answers yes. \fB\-\-from\fR \fIPATH\fR installs from the package zip, a directory extracted from it, or the table file of another host, without opening a connection.
+\fBsipnab g729 install\fR [\fB\-\-yes\fR] [\fB\-\-from\fR \fIPATH\fR] [\fB\-\-user\fR \fIUSER\fR] [\fB\-\-no\-priv\-drop\fR] [\fB\-\-g729\-tables\fR \fIPATH\fR] [\fB\-f\fR \fIFILE\fR | \fB\-\-no\-config\fR]
+Download the ITU\-T G.729 software package, check its sha256, build the G.729 codebook table file from it and write the file. It asks before it installs; \fB\-\-yes\fR answers yes. \fB\-\-from\fR \fIPATH\fR installs from the package zip, a directory extracted from it, or the table file of another host, without opening a connection. Started as root, it downloads and unpacks the package as \fB\-\-user\fR, else \fB[privilege] user\fR, else nobody, and only installs the table file as root; \fB\-\-no\-priv\-drop\fR keeps root for all of it.
 .TP
 \fBsipnab g729 status\fR [\fB\-\-g729\-tables\fR \fIPATH\fR] [\fB\-f\fR \fIFILE\fR | \fB\-\-no\-config\fR]
 Print whether the table file holds the tables, the path it read and the hash of the values. Exit 0 when the file holds the tables, 1 when it does not.
 .PP
 For both commands, \fB\-\-g729\-tables\fR names the table file, as for a capture run; without it, \fB[g729] tables\fR, else \fBg729\-tables.bin\fR in the directory of the user config file. \fB\-f\fR and \fB\-\-no\-config\fR choose the config file as for a run. See docs/g729.md.
 .TP
-\fBsipnab fleet inventory\fR \fB\-\-hosts\fR \fIFILE\fR [\fB\-\-json\fR] [\fB\-\-timeout\fR \fISECS\fR]
-Ask every sipnab instance in a hosts file for its inventory and print one row for each instance and the findings across them. Exit 0 when every instance answered and there is no finding, 1 when an instance did not answer or there is a finding, 2 when the hosts file cannot be used.
+\fBsipnab fleet inventory\fR \fB\-\-hosts\fR \fIFILE\fR [\fB\-\-json\fR] [\fB\-\-timeout\fR \fISECS\fR] [\fB\-\-tls\-profile\fR \fIPROFILE\fR] [\fB\-\-user\fR \fIUSER\fR] [\fB\-\-no\-priv\-drop\fR]
+Ask every sipnab instance in a hosts file for its inventory and print one row for each instance and the findings across them. \fB\-\-tls\-profile\fR is \fBhybrid\fR (the default) or \fBcnsa2\fR, for the connections to the instances. Started as root, it reads the hosts file and the token files as root and asks the instances as \fB\-\-user\fR, else nobody; \fB\-\-no\-priv\-drop\fR keeps root. Exit 0 when every instance answered and there is no finding, 1 when an instance did not answer or there is a finding, 2 when the hosts file cannot be used.
 .TP
 \fBsipnab fleet keygen\fR \fB\-\-out\fR \fIFILE\fR
 Create the key a fleet center encrypts its store under, in a new file that this user alone can read, and print the key's id. Exit 2 when the file exists or cannot be written.

@@ -26,7 +26,8 @@ advertises the numerically newest GitHub release that
 
 A release that drops an asset is therefore not advertised until this rule
 changes with it: the site keeps the previous release rather than offer a
-download set nobody checked.
+download set nobody checked. RETIRED is where the rule changes: it lists each
+name dropped on purpose with the first version that need not carry it.
 
 `resolve` prints that version. `write` moves website/config.toml's
 `published_version` and `release_date` (the date of the version's CHANGELOG
@@ -59,6 +60,16 @@ _DATE = re.compile(r'(?m)^release_date = "([^"]*)"$')
 _CRATE = re.compile(r'(?m)^version = "([^"]*)"$')
 # The oldest release has no predecessor to compare with; these it must carry.
 BASELINE = ("SHA256SUMS.txt", "SHA256SUMS.txt.sigstore.json")
+# Asset names (the version written as <v>) that releases stopped carrying on
+# purpose, each with the first version that need not carry it. An older
+# release without the name is still incomplete.
+# - 0.5.294: the Intel macOS build ended (release.yml's matrix comment says
+#   why), and with it its archive, its checksum file and its symbol file.
+RETIRED = {
+    "sipnab-<v>-x86_64-apple-darwin.tar.gz": (0, 5, 294),
+    "sipnab-<v>-x86_64-apple-darwin.tar.gz.sha256": (0, 5, 294),
+    "sipnab-<v>-x86_64-apple-darwin.dSYM.zip": (0, 5, 294),
+}
 MARKERS = "scripts/download-markers.txt"
 INSTALL = "docs/install.md"
 CONFIG = "website/config.toml"
@@ -99,13 +110,13 @@ def newest_to_advertise(releases: list, crate_version: str) -> tuple[str, str]:
     candidates.sort(key=lambda c: c[0])
     complete: list[tuple[str, set[str]]] = []
     refused: dict[str, str] = {}
-    for _key, version, r in candidates:
+    for key, version, r in candidates:
         names = _names(r, version)
         if names is None:
             refused[version] = f"v{version} has an asset that is not fully uploaded"
             continue
         want = complete[-1][1] if complete else set(BASELINE)
-        missing = sorted(want - names)
+        missing = sorted(n for n in want - names if not (n in RETIRED and key >= RETIRED[n]))
         if missing:
             against = f"v{complete[-1][0]}" if complete else "the baseline"
             refused[version] = f"v{version} lacks {', '.join(missing)}, which {against} has"

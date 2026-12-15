@@ -18,6 +18,13 @@ script is the one rule for "is a scheduled workflow red":
   `gh api` reads through scripts/gh-retry.py. A manual run counts, so a fix
   is proven by `gh workflow run <file> --ref main` without waiting a week
   for the next scheduled run.
+- A scheduled workflow with a job that no pull request runs (a job whose
+  `if:` is `github.event_name != 'pull_request'`; ci.yml's three macOS jobs
+  since 2026-12-14) has its push runs on the branch read too: one more read,
+  of that workflow's newest 100 push runs. No pull request proved those
+  jobs, so the newest finished run on main speaks for them whatever started
+  it, and a release does not ship over a macOS failure on main while the
+  tagged commit's own run is still going.
 - For each workflow the newest FINISHED run decides: `success` is green;
   `failure`, `timed_out` and `startup_failure` are red. A run still going,
   `"cancelled"`, `skipped`, `neutral`, `stale` and `action_required` say
@@ -54,6 +61,8 @@ USAGE = (
 )
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EVENTS = ("schedule", "workflow_dispatch")
+# The job condition that keeps a job off every pull request.
+NO_PULL_REQUEST = "if: github.event_name != 'pull_request'"
 GREEN = frozenset({"success"})
 RED = frozenset({"failure", "timed_out", "startup_failure"})
 # The most seconds one gh read may take. gh sets no limit of its own.
@@ -143,22 +152,47 @@ def scheduled_workflows(directory):
         raise CannotCheck(f"cannot read the workflows in {directory}: {error}") from error
 
 
+def skips_pull_requests(text):
+    """Whether the workflow TEXT has a job that no pull request runs: a
+    job-level `if:` (four spaces in) that is NO_PULL_REQUEST and no more."""
+    return any(
+        raw.startswith("    ") and not raw.startswith("     ") and _uncommented(raw).strip() == NO_PULL_REQUEST
+        for raw in text.splitlines()
+    )
+
+
+def push_read_workflows(directory):
+    """The scheduled workflows in DIRECTORY whose push runs count too, as
+    `.github/workflows/<file>`, sorted. CannotCheck as scheduled_workflows."""
+    directory = pathlib.Path(directory)
+    try:
+        return [
+            path
+            for path in scheduled_workflows(directory)
+            if skips_pull_requests((directory / path.rsplit("/", 1)[-1]).read_text(encoding="utf-8"))
+        ]
+    except (OSError, UnicodeDecodeError) as error:
+        raise CannotCheck(f"cannot read the workflows in {directory}: {error}") from error
+
+
 def _order(run):
     return (str(run.get("created_at") or ""), int(run.get("id") or 0))
 
 
-def verdicts(workflows, runs, branch="main"):
+def verdicts(workflows, runs, branch="main", push=()):
     """One Verdict for each path in WORKFLOWS, from RUNS (GitHub's run
-    objects), reading only runs on BRANCH started by a schedule or by hand."""
+    objects), reading only runs on BRANCH started by a schedule or by hand,
+    and for a path in PUSH those started by a push as well."""
     out = []
     for path in workflows:
+        events = (*EVENTS, "push") if path in push else EVENTS
         own = sorted(
             (
                 r
                 for r in runs
                 if str(r.get("path") or "").split("@", 1)[0] == path
                 and r.get("head_branch") == branch
-                and r.get("event") in EVENTS
+                and r.get("event") in events
                 and r.get("status") == "completed"
                 and (r.get("conclusion") in GREEN or r.get("conclusion") in RED)
             ),
@@ -196,7 +230,7 @@ def report(found):
         elif v.state == "green":
             lines.append(f"green  {name}: {v.url}")
         else:
-            lines.append(f"--     {name}: no finished scheduled or manual run on the branch in the newest {PER_PAGE}")
+            lines.append(f"--     {name}: no finished run that counts on the branch in the newest {PER_PAGE}")
     return (1 if any(v.state == "red" for v in found) else 0), lines
 
 
@@ -209,16 +243,22 @@ def _runs_of(answer, where):
     raise CannotCheck(f"{where} holds no run list")
 
 
-def fetch(repo, branch, *, runner=subprocess.run, delays=None, sleep=None):
+def fetch(repo, branch, *, push=(), runner=subprocess.run, delays=None, sleep=None):
     """The scheduled and manual runs of REPO on BRANCH, newest PER_PAGE of
-    each, through gh-retry.py. DELAYS () makes each read once."""
+    each, and the newest PER_PAGE push runs of each workflow path in PUSH,
+    through gh-retry.py. DELAYS () makes each read once."""
 
     def bounded(argv, **kwargs):
         return runner(argv, timeout=READ_TIMEOUT_S, **kwargs)
 
+    query = f"branch={branch}&per_page={PER_PAGE}"
+    reads = [(event, f"repos/{repo}/actions/runs?{query}&event={event}") for event in EVENTS]
+    for path in push:
+        name = path.rsplit("/", 1)[-1]
+        reads.append((f"{name} push", f"repos/{repo}/actions/workflows/{name}/runs?{query}&event=push"))
     runs = []
-    for event in EVENTS:
-        args = ["api", f"repos/{repo}/actions/runs?branch={branch}&event={event}&per_page={PER_PAGE}"]
+    for event, address in reads:
+        args = ["api", address]
         try:
             extra = {} if sleep is None else {"sleep": sleep}
             text = GH.gh(args, read=True, delays=delays, runner=bounded, **extra)
@@ -263,6 +303,7 @@ def main(argv, runner=subprocess.run):
     directory = pathlib.Path(options["--workflows"] or ROOT / ".github" / "workflows")
     try:
         workflows = scheduled_workflows(directory)
+        push = push_read_workflows(directory)
         if options["--runs-file"] is not None:
             path = options["--runs-file"]
             try:
@@ -270,13 +311,15 @@ def main(argv, runner=subprocess.run):
             except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
                 raise CannotCheck(f"cannot read {path}: {error}") from error
         elif workflows:
-            runs = fetch(options["--repo"], options["--branch"], runner=runner, delays=() if flags["--no-retry"] else None)
+            runs = fetch(
+                options["--repo"], options["--branch"], push=push, runner=runner, delays=() if flags["--no-retry"] else None
+            )
         else:
             runs = []
     except CannotCheck as why:
         print(f"scheduled-runs: could not check: {why}", file=sys.stderr)
         return 3
-    status, lines = report(verdicts(workflows, runs, options["--branch"]))
+    status, lines = report(verdicts(workflows, runs, options["--branch"], push))
     for line in lines:
         print(line)
     return status

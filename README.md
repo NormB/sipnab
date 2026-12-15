@@ -48,7 +48,7 @@ these pages use.
 
 ## Install
 
-On Linux (x86_64 or aarch64) or macOS:
+On Linux (x86_64 or aarch64) or macOS on Apple Silicon:
 
 ```bash
 curl -fsSL https://sipnab.com/install.sh | sh
@@ -69,7 +69,8 @@ Other ways in:
 
 | You want | Do this |
 |---|---|
-| Homebrew on macOS | `brew install NormB/tap/sipnab` |
+| Homebrew on macOS (Apple Silicon) | `brew install NormB/tap/sipnab` |
+| An Intel Mac, which has no release archive from 0.5.294 | [Intel Macs](docs/install.md#intel-macs) |
 | A `.deb` or `.rpm`, including `-noaudio` builds for headless servers | [Install with your package manager](docs/install.md#install-with-your-package-manager) |
 | A static Linux binary with no libpcap dependency (musl) | [Release artifacts](docs/install.md#release-artifacts) |
 | To prove a download is genuine (checksums, build provenance, SBOM) | [Verify a download is genuine](docs/install.md#verify-a-download-is-genuine) |
@@ -625,7 +626,6 @@ Found a vulnerability? **Do not open a public issue.**
 
 ## Support the project
 
-[![Patreon](https://img.shields.io/badge/Patreon-support-f96854?logo=patreon&logoColor=white)](https://www.patreon.com/c/NormB975)
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/NormB)
 
 ## License
