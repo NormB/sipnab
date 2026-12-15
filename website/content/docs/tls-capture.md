@@ -303,6 +303,9 @@ This works **only** for TLS 1.2 handshakes that used RSA key exchange.
 
 ## Media as well as signaling
 
+Decrypted media is call audio. The law regulates capturing or recording it:
+see [Laws on capturing and recording calls](@/docs/recording-law.md).
+
 SRTP keys arrive two ways, and sipnab reads both:
 
 - **SDES** — keys travel in the SDP.

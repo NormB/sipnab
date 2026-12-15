@@ -49,6 +49,12 @@ const LANDINGS: &[Landing] = &[
     // Hero.
     ("@/docs/install.md", "Get started", &["install"]),
     ("@/analyze/_index.md", "Try a sample capture", &["pcap"]),
+    // The notice under the hero.
+    (
+        "@/docs/recording-law.md",
+        "Laws on capturing and recording calls",
+        &["law", "jurisdiction", "not legal advice", "official"],
+    ),
     // What it does: three summary tiles.
     (
         "@/docs/tui.md",

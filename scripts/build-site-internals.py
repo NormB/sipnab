@@ -328,6 +328,7 @@ DOCS_TO_SITE = {
     "vcon-store.md": "vcon-store.md",
     "vcon-server-store.md": "vcon-server-store.md",
     "confine.md": "confine.md",
+    "recording-law.md": "recording-law.md",
     "tfps.md": "tfps.md",
     "tfps-sipnab.md": "tfps-sipnab.md",
     "rtpengine-relay.md": "rtpengine-relay.md",

@@ -10,6 +10,14 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **A notice that capturing calls is regulated, and the laws by jurisdiction.**
+  - Effect: The home page tells whoever runs sipnab to determine that their capture is lawful before they start.
+  - Effect: A new page gives each covered jurisdiction's law, what its text requires, and the official source.
+  - Limit: It is not legal advice, and it lists what it does not cover.
+  - Docs: [Laws on capturing and recording calls](docs/recording-law.md), [Before you start](docs/vcon.md#before-you-start)
+
 ### Changed
 
 - **A secret file every user can write, or your own all can read, is refused.**

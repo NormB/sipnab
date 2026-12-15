@@ -84,6 +84,9 @@ Each answers one "how do I" question and assumes you already know what you want.
 
 **Capture what you need**
 
+- **[Laws on capturing and recording calls](recording-law.md)**: the law that
+  governs capturing or recording a call in each jurisdiction covered, what its
+  text requires, and the official source. Read it before you capture audio.
 - **[Tune capture on a busy server](tuning-capture.md)**: tell whether you
   are dropping packets, and what to change when you are.
 - **[Read SIP inside a tunnel or tag](encapsulations.md)**: whether sipnab

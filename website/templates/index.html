@@ -55,6 +55,16 @@
 
 </section>
 
+<!-- A notice to whoever runs sipnab, not a feature: capturing calls is
+     regulated. Plain HTML, no script. Its wording and its link are held by
+     tests/recording_law_notice_test.rs. -->
+<aside class="legal-note" role="note" aria-labelledby="legal-note-title">
+  <div class="legal-note-inner">
+    <h2 class="legal-note-title" id="legal-note-title">Check the law before you capture calls</h2>
+    <p class="legal-note-text">Capturing or recording telephone calls, or their audio, is regulated. In many places it needs the consent of one party or of every party, a notice to the people on the call, or a legal authorization, and some uses are crimes. Whoever runs sipnab is responsible for determining that their capture is lawful before they start. <a href="{{ get_url(path='@/docs/recording-law.md') }}">Laws on capturing and recording calls</a> lists the governing law and its official source for each jurisdiction it covers. It is not legal advice.</p>
+  </div>
+</aside>
+
 <!-- System map: what sipnab reads, works out and serves. Its own section,
      outside .hero, so the hero's gradient is sized by the hero copy alone and
      the tint behind the tagline's links stays as it was. -->

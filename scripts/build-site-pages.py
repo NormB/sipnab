@@ -1094,6 +1094,19 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "dashboard, alert rules and fail2ban files that ship in the repo but "
         "not in the packages.",
     ),
+    # The laws that govern capturing and recording a call (2026-12-14), which
+    # the home page's notice links. Weight 90: free on the SITE side.
+    (
+        "docs/recording-law.md",
+        "recording-law.md",
+        "Laws on capturing and recording calls",
+        "Laws on capturing and recording calls",
+        90,
+        "The laws that govern capturing or recording a telephone call, by "
+        "jurisdiction: the section, what its text requires, and the official "
+        "source. Not legal advice. Whoever runs sipnab determines that their "
+        "capture is lawful.",
+    ),
 ]
 
 BANNER = (

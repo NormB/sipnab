@@ -98,4 +98,16 @@ ignore-words-list = ratatui,unparseable,statics,ans,hel,nd,caf,requestor,Sourc,m
 # that the costs can be capped -- codespell's suggestion would have inverted the
 # sentence. It was reworded to "both can be capped" instead, which is what the
 # rule should push you toward.
+#
+# uri-ignore-words-list = words that are wrong as prose and right inside a URL.
+# codespell checks the words of a URL like any others, and these two are path
+# segments of official legislation sites that docs/recording-law.md links:
+#   inforce      legislation.nsw.gov.au, legislation.qld.gov.au and
+#                legislation.tas.gov.au publish the current text of an Act
+#                under `/view/html/inforce/current/`.
+#   dokument     riksdagen.se publishes the Swedish code under
+#                `/dokument-och-lagar/dokument/`.
+# Listed here and not in ignore-words-list, so either word in a sentence is
+# still a finding.
+uri-ignore-words-list = inforce,dokument
 check-hidden = true

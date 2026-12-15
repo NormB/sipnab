@@ -1720,6 +1720,8 @@ Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to 1-1966_10.0.2.20.wav 
   file carries the same note inside it.
 - sipnab does not keep audio unless asked. `--export-audio` asks, for this run,
   as `--retain-audio` does.
+- The law regulates recording call audio: see
+  [Laws on capturing and recording calls](@/docs/recording-law.md).
 
 Name the file with `--export-audio-out`:
 
