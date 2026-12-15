@@ -510,12 +510,18 @@ for commit in $tag_commits; do
 	# not all green, a merged pull request head proves it instead when: the
 	# commit is on origin/main; the head has the same tree (GitHub's
 	# git/commits API); every check main requires concluded `success` on the
-	# head; every workflow run on the head is green by the rule above, so the
-	# macOS leg that `CI success` leaves out still gates the release; and no
+	# head; every workflow run on the head is green by the rule above, so a
+	# job that `CI success` leaves out still gates the release; and no
 	# run on the commit itself has concluded failure, timed_out,
 	# action_required or startup_failure. Anything it cannot read -- gh
 	# offline, an API error, a pending, neutral, skipped or missing check --
 	# means the commit's own runs decide, as before.
+	#
+	# The head says nothing of macOS: since 2026-12-14 no pull request runs
+	# CI's macOS jobs. A macOS failure on the tagged commit is a red run on
+	# the commit itself, refused above; while that run is still going, the
+	# scheduled-workflows gate below refuses the tag when the newest finished
+	# CI run on main is red.
 	printf '  tag -> %s: checking CI ... ' "$short"
 	TAG_CI_RC=0
 	TAG_CI_OUT=$(python3 "$TAG_PROOF" --tag-ci "$commit" 2>&1) || TAG_CI_RC=$?
@@ -621,7 +627,11 @@ done
 # October 2026 one was red every week for three weeks before anyone looked.
 # scripts/scheduled-runs.py derives the scheduled workflows from
 # .github/workflows and reads the newest finished scheduled or manual run of
-# each on main. A v* tag is refused while one is red, or while GitHub cannot
+# each on main. For ci.yml, whose macOS jobs no pull request runs, it reads
+# the push runs on main as well, so the newest finished CI run on main
+# decides: a macOS failure there holds the next tag until a later push's
+# run, the nightly one or one by hand (gh workflow run ci.yml --ref main)
+# is green. A v* tag is refused while one is red, or while GitHub cannot
 # be read: nothing ships over a red scheduled check. Any other push only
 # prints the report: refusing it would block the push that fixes the red run,
 # and a push must work without the network. --no-retry keeps an offline push

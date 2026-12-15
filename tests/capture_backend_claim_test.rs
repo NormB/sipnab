@@ -212,8 +212,11 @@ fn nothing_in_the_macos_build_brings_its_own_libpcap() -> Result<(), TestError> 
         .and_then(|(_, rest)| rest.split_once("on_linux do"))
         .map(|(block, _)| block.to_string())
         .ok_or("the formula must carry an on_macos block before on_linux")?;
+    // `depends_on arch: :arm64` is not a dependency: it keeps the formula off
+    // Intel Macs, which have no archive after 0.5.293. A dependency names a
+    // formula, in quotes.
     assert!(
-        !macos.contains("depends_on"),
+        !macos.contains("depends_on \""),
         "the formula's on_macos block gained a dependency, and docs/install.md \
          says Homebrew on macOS runs against macOS's own libpcap:\n{macos}"
     );

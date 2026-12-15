@@ -17,12 +17,17 @@ commit it is:
 * the head has the same tree as the tagged commit;
 * every check main requires concluded `success` on the head (`decide`'s rule);
 * every workflow run on the head, the newest of each name and not scheduled,
-  completed with `success`, so the macOS leg, which `CI success` leaves out,
-  still gates the release;
+  completed with `success`, so a job that `CI success` leaves out still gates
+  the release;
 * no workflow run on the tagged commit itself has concluded red.
 
 Anything else falls back to the tagged commit's own runs: unreadable, pending,
 neutral, skipped, missing or failed means wait or refuse.
+
+Since 2026-12-14 no pull request runs CI's macOS jobs, so the head carries no
+macOS verdict. scripts/scheduled-runs.py reads ci.yml's push, nightly and
+manual runs on main, and the hook refuses a v* tag while the newest finished
+one is red; the last test here holds the two files together.
 """
 
 import json
@@ -195,8 +200,8 @@ def test_a_skipped_required_check_on_the_head_proves_nothing():
     assert tag_ci(checks=checks).state == "not_green"
 
 
-def test_a_failed_macos_leg_on_the_head_proves_nothing_though_ci_success_passed():
-    # CI success leaves check-macos out, but a failed job fails the CI run.
+def test_a_failed_ci_run_on_the_head_proves_nothing_though_ci_success_passed():
+    # A job CI success leaves out still fails the CI run when it fails.
     runs = [run(11, "CI", conclusion="failure", event="pull_request", sha=H)] + head_green()[1:]
     v = tag_ci(head_runs={H: runs})
     assert v.state == "not_green" and "completed/failure/CI" in v.line, v
@@ -391,8 +396,17 @@ def test_ci_success_needs_the_code_scanning_job_the_head_proof_relies_on():
     assert "code-scanning-clean" in needs, needs
 
 
-def test_the_macos_leg_runs_on_pull_requests_so_the_head_carries_its_verdict():
+def test_the_macos_jobs_the_head_does_not_run_are_judged_by_the_newest_ci_run_on_main():
+    # No pull request runs the macOS jobs, so a head proof says nothing of
+    # them. What gates a tag instead is scripts/scheduled-runs.py, which must
+    # therefore read ci.yml, its push runs included.
+    sr = load("scheduled-runs")
     text = _ci()
-    block = text[text.index("  check-macos:"):text.index("\n  test:")]
-    assert "\n    if:" not in block and "continue-on-error" not in block, block
-    assert "pull_request:" in text[: text.index("jobs:")]
+    for job in ("check-macos", "test-macos", "symbol-split-macos"):
+        block = text[text.index(f"\n  {job}:\n"):]
+        block = block[: block.index("\n    steps:")]
+        assert "\n    if: github.event_name != 'pull_request'\n" in block, block
+        assert "continue-on-error" not in block, block
+    workflows = REPO / ".github" / "workflows"
+    assert ".github/workflows/ci.yml" in sr.scheduled_workflows(workflows)
+    assert sr.push_read_workflows(workflows) == [".github/workflows/ci.yml"]

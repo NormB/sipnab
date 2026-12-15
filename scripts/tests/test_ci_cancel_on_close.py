@@ -74,12 +74,21 @@ def workflow_name(path):
     return m.group(1).strip()
 
 
-def expand(template, workflow, number, ref):
+# The end of CI's group: the event's name for a nightly run and a run by
+# hand, nothing for a push or a pull request.
+OWN_GROUP = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.event_name) || ''"
+
+
+def expand(template, workflow, number, ref, event="push"):
     """What GitHub makes of the group templates these workflows use.
 
     `github.event.pull_request.number || github.ref` is the number when the
     event has a pull request and the ref when it has none (a push).
+    OWN_GROUP is read whole.
     """
+    template = template.replace(
+        "${{ " + OWN_GROUP + " }}", f"-{event}" if event in ("schedule", "workflow_dispatch") else ""
+    )
     values = {
         "github.workflow": workflow,
         "github.event.pull_request.number": "" if number is None else str(number),
@@ -99,8 +108,8 @@ def expand(template, workflow, number, ref):
     return out
 
 
-def ci_group(number=None, ref="refs/heads/main"):
-    return expand(value(top(CI, "concurrency"), "group"), workflow_name(CI), number, ref)
+def ci_group(number=None, ref="refs/heads/main", event="push"):
+    return expand(value(top(CI, "concurrency"), "group"), workflow_name(CI), number, ref, event)
 
 
 def closed_group(number):
@@ -129,6 +138,14 @@ def test_the_closed_workflow_starts_only_on_a_closed_pull_request_to_main():
 
 def test_a_push_to_main_keeps_its_group():
     assert ci_group(None, "refs/heads/main") == "ci-CI-refs/heads/main"
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+def test_a_nightly_run_and_a_run_by_hand_stay_out_of_the_group_of_a_push_to_main(event):
+    # A group holds one waiting run: a nightly run in main's group would
+    # cancel the run of a push waiting there.
+    assert ci_group(None, "refs/heads/main", event) == f"ci-CI-refs/heads/main-{event}"
+    assert ci_group(None, "refs/heads/main", event) != ci_group(None, "refs/heads/main")
 
 
 def test_a_pull_requests_runs_still_cancel_each_other():
@@ -257,7 +274,7 @@ def test_the_evaluator_refuses_a_value_it_does_not_know():
 
 def test_the_group_names_the_number_before_the_ref():
     assert value(top(CI, "concurrency"), "group") == (
-        "ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
+        "ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ " + OWN_GROUP + " }}"
     )
 
 

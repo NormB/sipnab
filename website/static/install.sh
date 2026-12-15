@@ -24,6 +24,10 @@ SIPNAB_REPO="NormB/sipnab"
 # libpcap.so.1. Must equal DEBIAN_PCAP_SONAME in packaging/rpm/build-rpm.sh,
 # which tests/install-sh/run-tests.sh checks.
 SIPNAB_GNU_PCAP_SONAME="libpcap.so.0.8"
+# The last release with an archive for Intel Macs
+# (sipnab-<version>-x86_64-apple-darwin.tar.gz). Later releases build for
+# Apple Silicon only; .github/workflows/release.yml says why.
+SIPNAB_LAST_INTEL_MAC="0.5.293"
 
 set -u
 
@@ -85,14 +89,42 @@ glibc_at_least() {
   fi
 }
 
+# version_at_most <version> <limit> → "yes"/"no", x.y.z compared number by
+# number. Anything that is not three numbers is "no".
+version_at_most() {
+  _have=$1; _limit=$2
+  for _field in 1 2 3; do
+    _h=${_have%%.*}; _l=${_limit%%.*}
+    case "$_h" in ''|*[!0-9]*) echo no; return 0 ;; esac
+    case "$_l" in ''|*[!0-9]*) echo no; return 0 ;; esac
+    if [ "$_h" -lt "$_l" ]; then echo yes; return 0; fi
+    if [ "$_h" -gt "$_l" ]; then echo no; return 0; fi
+    if [ "$_field" -lt 3 ]; then
+      case "$_have" in *.*) _have=${_have#*.} ;; *) echo no; return 0 ;; esac
+      case "$_limit" in *.*) _limit=${_limit#*.} ;; *) echo no; return 0 ;; esac
+    else
+      case "$_have$_limit" in *.*) echo no; return 0 ;; esac
+    fi
+  done
+  echo yes
+}
+
 # choose_artifact <os> <arch> <glibc-version-or-empty> <version> <libpcap yes|no>
 # → tarball name. Linux gets the gnu build only when glibc is at the floor and
 # the libpcap it links is installed; otherwise the static musl build, which
-# needs neither.
+# needs neither. An Intel Mac gets an archive up to $SIPNAB_LAST_INTEL_MAC and
+# is told how to build any later release.
 choose_artifact() {
   _os=$1; _arch=$2; _glibc=$3; _ver=$4; _pcap=${5:-no}
   case "$_os" in
-    darwin) echo "sipnab-${_ver}-${_arch}-apple-darwin.tar.gz" ;;
+    darwin)
+      if [ "$_arch" = "x86_64" ] && [ "$(version_at_most "$_ver" "$SIPNAB_LAST_INTEL_MAC")" != "yes" ]; then
+        printf 'sipnab-install: error: sipnab %s has no prebuilt archive for Intel Macs; %s is the last release with one. Build %s from source with "cargo install sipnab --locked" (install Rust first from rustup), or install the last archive with SIPNAB_VERSION=%s. See the Intel Macs section of the install docs\n' \
+          "$_ver" "$SIPNAB_LAST_INTEL_MAC" "$_ver" "$SIPNAB_LAST_INTEL_MAC" >&2
+        return 1
+      fi
+      echo "sipnab-${_ver}-${_arch}-apple-darwin.tar.gz"
+      ;;
     linux)
       if [ -n "$_glibc" ] && [ "$(glibc_at_least "$_glibc" "$SIPNAB_GLIBC_FLOOR")" = "yes" ] \
          && [ "$_pcap" = "yes" ]; then

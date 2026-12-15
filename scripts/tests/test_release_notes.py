@@ -494,7 +494,7 @@ def test_the_bound_leaves_room_under_what_a_release_holds():
     assert rn.BOUND < rn.GITHUB_LIMIT
 
 
-# The six tarballs a release builds, as ops/release/test-platform-table.sh
+# The five tarballs a release builds, as ops/release/test-platform-table.sh
 # names them.
 TARBALLS = [
     f"sipnab-9.9.9-{target}.tar.gz"
@@ -503,14 +503,13 @@ TARBALLS = [
         "aarch64-unknown-linux-gnu",
         "x86_64-unknown-linux-musl",
         "aarch64-unknown-linux-musl",
-        "x86_64-apple-darwin",
         "aarch64-apple-darwin",
     )
 ]
 
 
 def download_table(tmp_path):
-    """What ops/release/platform-table.sh prints for a release's six
+    """What ops/release/platform-table.sh prints for a release's five
     tarballs."""
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()

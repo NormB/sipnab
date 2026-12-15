@@ -37,7 +37,9 @@ minute.
 
 ## Before you start
 
-- **A supported host.** Linux or macOS, on x86_64 or aarch64.
+- **A supported host.** Linux on x86_64 or aarch64, or macOS on Apple Silicon
+  (aarch64). From 0.5.294 there is no release archive for an Intel Mac:
+  see [Intel Macs](#intel-macs).
 - **`curl`, `tar` and a checksum tool** (`sha256sum` or `shasum`) for the
   one-line installer. It stops with an error when one is missing.
 - **libpcap, for the `-gnu` build only.** The installer does not install it.
@@ -59,7 +61,7 @@ minute.
 
 ## Install in one command
 
-One command on Linux (x86_64/aarch64) or macOS:
+One command on Linux (x86_64/aarch64) or macOS on Apple Silicon:
 
 ```bash
 curl -fsSL https://sipnab.com/install.sh | sh
@@ -108,6 +110,7 @@ When the installer stops, its last line names the reason:
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
+| `sipnab-install: error: sipnab 0.5.294 has no prebuilt archive for Intel Macs; 0.5.293 is the last release with one.` | An Intel Mac, and a release after 0.5.293 | See [Intel Macs](#intel-macs) |
 | `sipnab-install: /tmp/bin is not writable — using sudo`, then `sudo: not found` and `sipnab-install: error: install to /tmp/bin failed` | `SIPNAB_INSTALL_DIR` names a directory you cannot write, and there is no `sudo` | Create the directory as your user first, or run as root |
 
 Each of these exits with status 1 and installs nothing.
@@ -182,14 +185,57 @@ Substitute the release version for `<version>` throughout.
 | `sipnab-<version>-aarch64-unknown-linux-musl.tar.gz` | aarch64 / arm64 | any Linux, any glibc, Alpine | static — no live audio playback, WASM plugins, vCon export, Ogg Opus recordings, eBPF uprobe backend or [fleet history store](fleet.md#keep-call-history-at-the-center) |
 | `sipnab-<version>-x86_64-unknown-linux-gnu.tar.gz` | x86_64 / amd64 | glibc >= 2.36 + libpcap | full features; no audio plugin in 0.5.118 to 0.5.232 ([why](#the-audio-plugin-in-linux-packages)) |
 | `sipnab-<version>-aarch64-unknown-linux-gnu.tar.gz` | aarch64 / arm64 | glibc >= 2.36 + libpcap | full features; no audio plugin in 0.5.118 to 0.5.232 ([why](#the-audio-plugin-in-linux-packages)) |
-| `sipnab-<version>-x86_64-apple-darwin.tar.gz` | Intel | macOS 10.12+ | Intel Macs |
-| `sipnab-<version>-aarch64-apple-darwin.tar.gz` | Apple Silicon | macOS 11.0+ | M-series Macs |
+| `sipnab-<version>-aarch64-apple-darwin.tar.gz` | Apple Silicon | macOS 11.0+ | M-series Macs. No archive for Intel Macs from 0.5.294: see [Intel Macs](#intel-macs) |
 | `sipnab-<version>-<target>.debug` | per target | — | Linux symbol file for the binary of the same name, for reading a [crash report](troubleshooting.md#send-us-a-crash-report) or a core dump. One per tarball, plus `-noaudio` ones for the `-noaudio` packages |
-| `sipnab-<version>-<target>.dSYM.zip` | per target | — | macOS symbol bundle, the same for the two macOS tarballs |
+| `sipnab-<version>-<target>.dSYM.zip` | per target | — | macOS symbol bundle, the same for the macOS tarball |
 | `SHA256SUMS.txt` | — | — | checksums for every package, tarball, symbol file, and SBOM |
 | `sipnab-<version>.cdx.json` | — | — | CycloneDX SBOM — full dependency tree |
 | `sipnab-audio-<version>.cdx.json` | — | — | CycloneDX SBOM — audio feature subtree |
 | `v<version>.tar.gz`, `v<version>.zip` | — | anywhere Rust 1.99+ builds | tagged source tree |
+
+### Intel Macs
+
+0.5.293 is the last release with an archive for Intel Macs,
+`sipnab-0.5.293-x86_64-apple-darwin.tar.gz`. From 0.5.294 a release holds one
+macOS archive, for Apple Silicon, and no `x86_64-apple-darwin` archive,
+`.sha256` file or `.dSYM.zip`.
+
+The project stopped building it because GitHub's macOS runners are scarce. An
+account runs five macOS jobs at a time, and each release waited in that queue
+for two builds. The Intel build was also the one release binary that the
+release could not run before it shipped: the macOS runners are arm64.
+
+On an Intel Mac, from 0.5.294:
+
+- **Build the release with cargo.** Install Rust from <https://rustup.rs> and
+  the Xcode Command Line Tools, which hold the libpcap headers
+  ([macOS](#macos)), then run:
+
+  ```bash
+  cargo install sipnab --features full --locked
+  ```
+
+  [Install with cargo](#install-with-cargo) and
+  [Build it from source](#build-it-from-source) describe the result.
+- **Or stay on 0.5.293.** Its archive stays on its
+  [release page](https://github.com/NormB/sipnab/releases/tag/v0.5.293), and
+  the installer still fetches it when you pin that version:
+
+  ```bash
+  curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION="0.5.293" sh
+  ```
+
+  That release gets no fixes.
+
+The installer and Homebrew both stop on an Intel Mac instead of fetching a
+file that does not exist:
+
+- The installer prints `sipnab-install: error: sipnab <version> has no
+  prebuilt archive for Intel Macs`, with both ways on.
+- `brew install NormB/tap/sipnab` prints `The arm64 architecture is required
+  for this software.` Nobody ran that command on an Intel Mac for this page:
+  the text is the one Homebrew gives a formula that declares
+  `depends_on arch: :arm64`, as the formula does from 0.5.294.
 
 ### Which capture backends an artifact can reach
 
@@ -655,6 +701,9 @@ brew install NormB/tap/sipnab
 Nobody ran this command for this page: no Mac was available to test it. The tap exists, as `NormB/homebrew-tap` with
 `Formula/sipnab.rb`. Live capture on macOS needs root: see
 [macOS](#macos).
+
+From 0.5.294 the formula installs on Apple Silicon only. On an Intel Mac,
+see [Intel Macs](#intel-macs).
 
 ## Build it from source
 
@@ -1299,8 +1348,10 @@ TUI and pcap file analysis work fully.
 - Live capture requires root or BPF device access.
 - Install libpcap headers via Xcode Command Line Tools (included by default) or Homebrew.
 
-Check the oldest macOS version a build supports. The release builds use the
-Rust compiler's default for each target. For an Intel build:
+Check the oldest macOS version a build supports. The release build, for Apple
+Silicon, uses the Rust compiler's default for its target, and so does a build
+from source. For an Intel build, which from 0.5.294 you make yourself
+([Intel Macs](#intel-macs)):
 
 ```bash
 rustc --print deployment-target --target x86_64-apple-darwin

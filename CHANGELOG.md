@@ -26,12 +26,28 @@ entry that carries them.
   - Effect: The notice is above the hero. Every page carries one line under the navigation bar, which links "Recording law".
   - Effect: The README and 25 docs pages that turn on keeping, decrypting or forwarding call audio open with the same callout.
   - Docs: [Laws on capturing and recording calls](docs/recording-law.md)
+- **CI checks macOS on `main` and nightly, not on each pull request.**
+  - Was: Every push to a pull request started four macOS jobs. GitHub runs five at a time, so merges and releases queued.
+  - Effect: `Check`, `Test` and `Symbol split` run on macOS on each push to `main`, nightly at 00:52 UTC, and on a manual `ci.yml` run.
+  - Effect: The pre-push hook refuses a `v*` tag while the newest finished CI run on `main` has failed. A macOS failure holds the release.
+  - Limit: A pull request shows no macOS check, so a change that breaks macOS only is found after it merges.
+  - Docs: [The macOS jobs](docs/internals/build-ci-release.md#the-macos-jobs)
+- **The Homebrew formula installs on Apple Silicon Macs only.**
+  - Effect: From the release after 0.5.293, `brew install NormB/tap/sipnab` on an Intel Mac stops with `The arm64 architecture is required for this software`.
+  - Do: On an Intel Mac, build with `cargo install sipnab --locked`.
+  - Docs: [Intel Macs](docs/install.md#intel-macs)
 
 ### Removed
 
 - **The source footer under every docs page of sipnab.com.**
   - Was: Each docs page ended with "Edit this page on GitHub" and a "Last changed" line that named a release or a date.
   - Effect: No page carries either line. A docs page ends with its previous and next links.
+- **Releases after 0.5.293 have no archive for Intel Macs.**
+  - Was: Each release built `sipnab-<version>-x86_64-apple-darwin.tar.gz`, its `.sha256` and its `.dSYM.zip` on arm64 runners, so no release ran that binary.
+  - Effect: A release has one macOS archive, `aarch64-apple-darwin`, for Apple Silicon, and 30 assets where it had 33.
+  - Effect: `install.sh` on an Intel Mac stops and names both ways on; the download page has no Intel Mac file.
+  - Do: On an Intel Mac, build with `cargo install sipnab --locked`, or stay on 0.5.293, whose archive remains on its release page.
+  - Docs: [Intel Macs](docs/install.md#intel-macs)
 
 ### Fixed
 

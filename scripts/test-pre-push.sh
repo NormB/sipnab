@@ -1327,7 +1327,7 @@ else
 	ok "a PR head on another tree proves nothing and the pending merge commit blocks"
 fi
 
-# THE HEAD'S CI RUN FAILED (the macOS leg, which CI success leaves out).
+# THE HEAD'S CI RUN FAILED (a job that CI success leaves out).
 make_gh_world "$OWN_PENDING" "[$(head_run 11 CI completed '"failure"'),$(head_run 12 Quality completed '"success"')]" 6644a32b9
 if PATH="$STUB_BIN:$PATH" run_hook "" "$REFLINE"; then
 	bad "tag gate ALLOWED a head whose CI run failed although its required checks passed"

@@ -131,7 +131,7 @@ fn release_matrix() -> Result<Vec<(String, String)>, TestError> {
         }
     }
     assert!(
-        out.len() >= 8,
+        out.len() >= 7,
         "release matrix extraction found {} entries — the regex or the matrix \
          shape changed, and every assertion below would be checking nothing",
         out.len()
@@ -323,8 +323,8 @@ fn no_musl_or_macos_artifact_pays_for_the_bpf_backend() -> Result<(), TestError>
         checked += 1;
     }
     assert!(
-        checked >= 4,
-        "expected at least the two musl and two macOS entries, examined {checked}"
+        checked >= 3,
+        "expected at least the two musl entries and the macOS one, examined {checked}"
     );
     Ok(())
 }
@@ -844,7 +844,6 @@ fn the_homebrew_generator_meets_a_real_sums_file_in_ci() -> Result<(), TestError
 3aff883c628f9e4205a5e8ce114da485f6059658f98f431b781802279367322d  sipnab-9.9.9-aarch64-apple-darwin.tar.gz
 b2c6195d628599ad947401346bf826c987271ee3f3b7253e52ed06223e9774dd  sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz
 2e9d6587f02e3413966175c7a47d59dbeaf098a0acd109c5a9b02559ec64602d  sipnab-9.9.9-aarch64-unknown-linux-musl.tar.gz
-aea6ea76045bd1f5f72ca95e70d6316b594a25d3d348a5b0f430a15505861c09  sipnab-9.9.9-x86_64-apple-darwin.tar.gz
 bda7a1463b6a85f5ad40cd74aa6be51b7dc7a8d9321d22fedc288b0da4512aa7  sipnab-9.9.9-x86_64-unknown-linux-gnu.tar.gz
 b4b0b321622cf35c8eda402f9f54c27a0ccd70889ec5c8149478224cf6bdf670  sipnab-9.9.9-x86_64-unknown-linux-musl.tar.gz
 9e9b22af848487637d9805d4b961f5e6491dd7960161ffc971fc08f2d96c21ec  sipnab_9.9.9_amd64-noaudio.deb
@@ -894,7 +893,28 @@ ee5cc4e74838d322291a815c511c790723a4bfd37ac548cbed78640e4b2bb2a6  sipnab-audio-9
         String::from_utf8_lossy(&out.stdout)
     );
 
-    // Mutation: the four tarballs alone. This is what a stub or a truncated
+    // A manifest of 0.5.293 or older also lists the Intel macOS tarball, which
+    // the formula no longer reads. CI runs the checker against the latest
+    // published release, so it must pass on that shape too, with the Intel
+    // digest kept out of the formula.
+    let with_intel = dir.path().join("with-intel.txt");
+    std::fs::write(
+        &with_intel,
+        format!(
+            "{full}aea6ea76045bd1f5f72ca95e70d6316b594a25d3d348a5b0f430a15505861c09  \
+             sipnab-9.9.9-x86_64-apple-darwin.tar.gz\n"
+        ),
+    )?;
+    let out = run(&with_intel)?;
+    assert!(
+        out.status.success(),
+        "the real-input checker rejected a manifest that still lists the Intel \
+         macOS tarball, as every release up to 0.5.293 does\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Mutation: the three tarballs alone. This is what a stub or a truncated
     // download looks like, and accepting it is how "the fetch succeeded"
     // becomes indistinguishable from "the fetch returned nothing real".
     let stub = dir.path().join("stub.txt");
@@ -908,14 +928,14 @@ ee5cc4e74838d322291a815c511c790723a4bfd37ac548cbed78640e4b2bb2a6  sipnab-audio-9
     let out = run(&stub)?;
     assert!(
         !out.status.success(),
-        "a four-line stub passed as a real release manifest, so a truncated or \
+        "a three-line stub passed as a real release manifest, so a truncated or \
          empty download would read as a successful check\nstdout:\n{}",
         String::from_utf8_lossy(&out.stdout)
     );
 
     // Mutation: a whole ARTIFACT KIND absent, with the line count still high
     // enough that only the kind check can catch it. Removing the four `.rpm`
-    // rows leaves twelve entries — the exact shape of a release where the rpm
+    // rows leaves eleven entries — the exact shape of a release where the rpm
     // build failed. Without this case the kind check could be deleted and the
     // three cases above would all still fail for other reasons, which is how a
     // check ends up unwatched inside a watched script.
@@ -1128,7 +1148,7 @@ fn every_published_binary_reads_password_protected_archives() -> Result<(), Test
         checked += 1;
     }
     assert!(
-        checked >= 8,
+        checked >= 7,
         "expected every release matrix entry, examined {checked}"
     );
     Ok(())
@@ -1826,8 +1846,9 @@ fn ci_compiles_every_reduced_feature_set_the_release_publishes() -> Result<(), T
 /// The expected answer is derived from the feature set the step computes,
 /// expanded through `Cargo.toml`, so a later addition to the list (another
 /// `,bpf`) cannot silently change it. The fixed count pins the shape: the two
-/// gnu default builds and the two macOS builds ship the plugin, the two gnu
-/// `noaudio` builds and the two static musl builds do not.
+/// gnu default builds and the macOS build ship the plugin, the two gnu
+/// `noaudio` builds and the two static musl builds do not. (Up to 0.5.293
+/// there was a second macOS build, for Intel Macs.)
 #[test]
 fn every_build_that_compiles_audio_ships_the_audio_plugin() -> Result<(), TestError> {
     let table = feature_table()?;
@@ -1873,7 +1894,6 @@ fn every_build_that_compiles_audio_ships_the_audio_plugin() -> Result<(), TestEr
         [
             "aarch64-apple-darwin",
             "aarch64-unknown-linux-gnu",
-            "x86_64-apple-darwin",
             "x86_64-unknown-linux-gnu",
         ],
         "the builds that ship the audio plugin"
