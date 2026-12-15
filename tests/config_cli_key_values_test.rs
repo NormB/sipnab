@@ -220,6 +220,7 @@ static KEY_SPECS: &[KeySpec] = &[
     ),
     ("capture", "hep_parse", KeyKind::Bool),
     ("capture", "no_rtp", KeyKind::Bool),
+    ("capture", "recording_law_acknowledged", KeyKind::Bool),
     (
         "capture",
         "node_name",

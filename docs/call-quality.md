@@ -1,5 +1,11 @@
 # Measure call quality
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab scores every RTP stream it captures: a MOS, the E-model R-factor
 behind it, jitter and packet loss. It keeps the score for each few seconds
 of the call as well, so you can see when quality changed, and it keeps what

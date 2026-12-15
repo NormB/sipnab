@@ -1,5 +1,11 @@
 # REST API & metrics
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab includes an optional REST API and Prometheus metrics endpoint. The `api` feature flag enables them.
 
 - The API runs as a thread inside the sipnab process.

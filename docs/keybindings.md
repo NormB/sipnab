@@ -1,5 +1,11 @@
 # Keybindings
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 Complete keyboard shortcut reference for sipnab's interactive TUI.
 
 You can remap keys marked **(configurable)** in the `[keybindings]` config section. See [config-reference.md](config-reference.md#keybindings) for details. All other keys are hardcoded.

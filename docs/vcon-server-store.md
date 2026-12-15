@@ -1,5 +1,11 @@
 # Store sipnab's vCons in vcon-server
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 [vcon-server](https://vcon-server.com) stores
 [vCons](glossary.md#vcon), encrypted at rest, and serves them back over HTTPS.
 This page sends the containers sipnab writes to it with `sipnab

@@ -1535,6 +1535,9 @@ Set to any value to read capture files without memory\-mapping them, for a files
 .B SIPNAB_AUDIO_PLUGIN
 Path to an audio playback plugin, tried after every trusted location. Honored only for an unprivileged process and a file no other user can rewrite, and announced when used.
 .TP
+.B SIPNAB_RECORDING_LAW_ACKNOWLEDGED
+Set to \fB1\fR or \fBtrue\fR to acknowledge the notice that capturing or recording calls is regulated, so that no run prints it (see LEGAL). It does not make a capture or a recording lawful.
+.TP
 .B SIPNAB_PERF_STATS
 Set to any value to print per\-run work counters to stderr at the end of a headless run.
 .\" END GENERATED ENVIRONMENT
@@ -1584,6 +1587,52 @@ Stopped by \fBSIGHUP\fR, or the terminal of a terminal interface run went away. 
 .B 130
 Interrupted \(em Ctrl\-C typed at the archive password prompt (an encrypted \fB.zip\fR or \fB.7z\fR input read on a terminal). sipnab reads nothing more and exits. A stop signal at the prompt is a stop like any other: \fB0\fR, or \fB129\fR after \fBSIGHUP\fR.
 .\" END GENERATED EXIT STATUS
+.SH LEGAL
+Capturing or recording calls is regulated. In many places it needs the
+consent of one party or of every party, a notice to the people on the call,
+or a legal authorization, and some uses are crimes. You are responsible for
+determining that yours is lawful before you start. The page
+.I https://sipnab.com/docs/recording\-law/
+lists the governing law and its official source for each jurisdiction it
+covers. It is not legal advice.
+.PP
+A run that keeps, writes, decrypts or forwards call audio or call content
+prints a notice of this on standard error, never on standard output, once
+for each user. Such a run is one with
+.BR \-\-export\-audio ,
+.BR \-\-retain\-audio ,
+a vCon rule that carries, serves or sends audio,
+.BR \-\-tls\-key ,
+.BR \-\-keylog ,
+.BR \-\-keylog\-fd ,
+.BR \-\-dtls\-keylog ,
+.BR \-\-srtp\-keys ,
+.BR \-\-uprobe\-tls ,
+.BR \-\-mcp\-allow\-tls\-capture ,
+.BR \-\-output
+or the terminal UI while RTP is analyzed,
+.BR \-\-vcon\-forward ,
+.B \-\-vcon\-fetch
+or
+.BR \-\-vcon\-audio\-fetch .
+A run that handles signaling alone prints nothing.
+.PP
+After printing the notice, sipnab creates
+.I $XDG_STATE_HOME/sipnab/recording\-law\-notice\-shown
+(by default
+.IR ~/.local/state/sipnab/recording\-law\-notice\-shown ),
+and prints it no more while that file exists.
+.PP
+To acknowledge the notice without that file, set
+.B SIPNAB_RECORDING_LAW_ACKNOWLEDGED
+to
+.B 1
+in the environment, or set
+.B recording_law_acknowledged = true
+under
+.B [capture]
+in the configuration file. An acknowledgment stops the notice and nothing
+else. It does not make a capture or a recording lawful.
 .SH LICENSE
 MIT OR Apache-2.0. Copyright 2024-2026 Norm Brandinger.
 .SH SEE ALSO

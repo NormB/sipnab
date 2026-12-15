@@ -1,5 +1,11 @@
 # Run sipnab as a service
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 Use this page to keep sipnab running under systemd on a Linux server: a capture
 that survives a reboot and an SSH disconnect, or a listener that other tools
 reach over the network.
@@ -718,6 +724,40 @@ Troubleshoot:
   read only before it starts, not every 5 seconds.
 - **The warning appears and nothing stops.** That is the 1 GiB default
   warning. It stops nothing; pass `--min-free-disk SIZE` to stop.
+
+## Acknowledge the recording-law notice in a unit
+
+A run that keeps, writes, decrypts or forwards call audio prints
+[the recording-law notice](cli-reference.md#the-recording-law-notice) on
+stderr. A unit whose command has `-O`, `--retain-audio`, a decryption flag or
+a vCon rule that carries audio is such a run. The packaged unit's own command
+is not one.
+
+sipnab prints the notice once for each user and records that under the user's
+home directory. A service account often has none, so the journal gets the
+notice on every start. Read
+[Laws on capturing and recording calls](recording-law.md), determine that the
+capture is lawful, and then acknowledge the notice in a drop-in:
+
+```bash
+# Run all of these, in order.
+sudo mkdir -p /etc/systemd/system/sipnab.service.d
+sudo tee /etc/systemd/system/sipnab.service.d/recording-law.conf >/dev/null <<'EOF'
+[Service]
+Environment=SIPNAB_RECORDING_LAW_ACKNOWLEDGED=1
+EOF
+sudo systemctl daemon-reload
+sudo systemctl restart sipnab
+```
+
+`recording_law_acknowledged = true` under `[capture]` in
+`/etc/sipnab/sipnab.toml` does the same, for every run that reads that file.
+
+The acknowledgment stops the notice and nothing else. It records no consent,
+and it does not make a capture or a recording lawful.
+
+To check it, read the journal after the restart:
+`journalctl -u sipnab -b | grep 'Check the law'` prints nothing.
 
 ## When the service does not start
 

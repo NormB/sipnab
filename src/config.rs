@@ -159,6 +159,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "buffer",
             "buffer_budget_mb",
             "no_rtp",
+            "recording_law_acknowledged",
             "promisc",
             "hep_parse",
             "bpf_filter",
@@ -1830,6 +1831,11 @@ pub struct CaptureConfig {
     pub buffer_budget_mb: Option<u32>,
     /// Disable RTP capture by default.
     pub no_rtp: Option<bool>,
+    /// `true` acknowledges the notice that capturing or recording calls is
+    /// regulated (`app::recording_law`), so no run prints it. It does not
+    /// make a capture or a recording lawful. The environment variable
+    /// `SIPNAB_RECORDING_LAW_ACKNOWLEDGED` does the same for one run.
+    pub recording_law_acknowledged: Option<bool>,
     /// Put the interface into promiscuous mode (default true). `--no-promisc`
     /// overrides this to false.
     pub promisc: Option<bool>,

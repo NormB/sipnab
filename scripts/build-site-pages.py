@@ -1269,11 +1269,58 @@ def copy_images(root: Path, static_dir: Path) -> None:
         dest.write_bytes((root / path).read_bytes())
 
 
+# The callout a docs page carries, directly under its title, when it tells a
+# reader to keep, write, decrypt or forward call audio or call content. In
+# docs/ it is this GitHub alert, word for word, so GitHub, the wiki and
+# llms-full.txt show it. On the site it is one shortcode,
+# website/templates/shortcodes/recording_law_callout.html, so every page draws
+# the same words from one template. tests/recording_law_notice_test.rs lists
+# the pages that must carry it and holds this text, the shortcode's and the
+# pages' together.
+LAW_CALLOUT = """\
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+"""
+LAW_CALLOUT_SHORTCODE = "{{ recording_law_callout() }}\n"
+# What marks a callout, whatever became of the rest of its words: its heading
+# in bold. The run-time notice, which docs/cli-reference.md quotes, opens with
+# the same words and is not one.
+LAW_CALLOUT_MARK = "**Check the law before you capture calls.**"
+
+
+def split_law_callout(src: str, body: str) -> tuple[bool, str]:
+    """Take the callout off the top of `body`: (whether it was there, the rest).
+
+    A page either opens with `LAW_CALLOUT` exactly or does not carry its
+    heading at all. Anything else is a callout somebody reworded or moved, and
+    a reworded warning is how the pages would come to say different things, so
+    the generator stops and names the page.
+    """
+    rest = body.lstrip("\n")
+    if rest.startswith(LAW_CALLOUT):
+        rest = rest[len(LAW_CALLOUT):]
+        if LAW_CALLOUT_MARK in rest:
+            raise SystemExit(f"{src} carries the recording-law callout twice")
+        return True, rest.lstrip("\n")
+    if LAW_CALLOUT_MARK in body:
+        raise SystemExit(
+            f"{src} carries a recording-law callout that is not LAW_CALLOUT, word "
+            "for word, directly under the title (scripts/build-site-pages.py)"
+        )
+    return False, body
+
+
 def render(src: str, text: str, want_h1: str, title: str, weight: int,
            description: str) -> str:
     h1, body = _INT.strip_leading_h1(text)
     if h1 != want_h1:
         raise SystemExit(f"{src} H1 is {h1!r}, expected {want_h1!r}")
+    # The callout comes off before anything reads the body, so its link is not
+    # rewritten and the lead check below reads the page's own first paragraph.
+    has_callout, body = split_law_callout(src, body)
     # Links resolve from the source page's own directory: `docs/` for most
     # pages, the repo root for CONTRIBUTING.md, `contrib/` for its README.
     src_dir = posixpath.dirname(src)
@@ -1304,6 +1351,8 @@ def render(src: str, text: str, want_h1: str, title: str, weight: int,
     head = _INT.frontmatter(
         title, weight, description, has_diagrams, _INT.lead_repeats(description, body), src
     )
+    if has_callout:
+        body = LAW_CALLOUT_SHORTCODE + "\n" + body
     return head + BANNER.format(src=src) + body
 
 

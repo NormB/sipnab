@@ -101,6 +101,9 @@ pub struct CallQueryArgs {
     /// or a call with nothing to decode, exits with status 1. Prints the
     /// export summary; with `--json`, one JSON object on the last line of
     /// stdout. Makes the run headless, as `--call-report` does.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(help_heading = "Queries", long, value_name = "CALL-ID")]
     pub export_audio: Option<String>,
 

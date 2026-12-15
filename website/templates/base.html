@@ -203,6 +203,14 @@
         <a href="{{ get_url(path='@/download.md') }}" {% if current_path is defined and current_path == "/download/" %}class="active"{% endif %}>Download</a>
         <a href="{{ get_url(path='@/analyze/_index.md') }}" {% if current_path is defined and current_path is starting_with("/analyze") %}class="active"{% endif %}>Analyze</a>
         <a href="{{ get_url(path='@/notes/_index.md') }}" {% if current_path is defined and current_path is starting_with("/notes") %}class="active"{% endif %}>Notes</a>
+        {#- The page of laws, in the bar itself and not only in the Docs
+            menu: capturing calls is regulated, and the link is one click from
+            every page. Its address and its active state come from the page it
+            links, as the Docs menu's entries do.
+            every_page_takes_the_strip_from_the_base_template in
+            tests/recording_law_notice_test.rs holds it. -#}
+        {% set law = get_page(path="docs/recording-law.md") %}
+        <a href="{{ law.permalink }}" {% if current_path is defined and current_path == law.path %}class="active" aria-current="page"{% endif %}>Recording law</a>
         <div class="nav-drop" id="nav-drop">
           <button class="nav-drop-btn{% if current_path is defined and (current_path is starting_with("/docs") or current_path == "/api-reference/") %} active{% endif %}" id="nav-drop-btn" aria-haspopup="true" aria-expanded="false">Docs <span class="nav-caret" aria-hidden="true">&#9662;</span></button>
           {#- Built from `[[extra.docs_nav]]` in config.toml, the list the docs
@@ -263,6 +271,16 @@
       this keeps the content correct while it is on.
       every_page_body_is_inside_the_email_obfuscation_opt_out pins it. -#}
   <main id="main">
+    {#- One line on every page, first in the page content and so directly
+        under the navigation bar: capturing or recording calls is regulated.
+        It is in this template, outside every block, so no page can leave it
+        out. Plain HTML, no script, no dismiss button. "Important" is text, so
+        the warning is not carried by color alone.
+        every_template_takes_the_strip_from_the_base_template in
+        tests/recording_law_notice_test.rs holds its place and wording. -#}
+    <aside class="law-strip" role="note" aria-label="Recording law notice">
+      <p class="law-strip-text"><strong class="law-strip-label">Important:</strong> Capturing or recording calls is regulated. You are responsible for determining that yours is lawful: <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording law by jurisdiction</a>.</p>
+    </aside>
     <!--email_off-->
     {% block content %}{% endblock content %}
     <!--/email_off-->

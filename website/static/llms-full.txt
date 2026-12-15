@@ -1283,6 +1283,12 @@ scripts/smoke-clients.sh target/debug/sipnab
 
 # Recipes for common tasks
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 Recipe-style walkthroughs for the things people actually want to do. Each recipe:
 
 - states the problem,
@@ -7187,6 +7193,12 @@ A sample Grafana dashboard JSON ships in the repo at [`contrib/grafana/sipnab-da
 <!-- source: docs/rest-api.md -->
 
 # REST API & metrics
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 sipnab includes an optional REST API and Prometheus metrics endpoint. The `api` feature flag enables them.
 
@@ -13879,6 +13891,12 @@ the fence above to the binary and reads the same two fields. On Ubuntu 24.04
 
 # Installing sipnab
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab is a single binary.
 
 - The static Linux musl build needs nothing else.
@@ -16428,6 +16446,12 @@ know which mode a relay runs in.
 
 # Troubleshooting
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 > **Under pressure?** Each scenario below has four parts:
 >
 > - Problem
@@ -18589,6 +18613,12 @@ Then see [Tuning capture on a busy server](tuning-capture.md).
 
 # Measure call quality
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab scores every RTP stream it captures: a MOS, the E-model R-factor
 behind it, jitter and packet loss. It keeps the score for each few seconds
 of the call as well, so you can see when quality changed, and it keeps what
@@ -19083,6 +19113,12 @@ only, gives that answer.
 <!-- source: docs/tui-walkthrough.md -->
 
 # Walk through the terminal UI
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 Your first analysis in the interactive TUI, step by step — open a capture, read
 the ladder, measure a delay, and inspect RTP.
@@ -20064,6 +20100,12 @@ the view you are in, and [Keybindings](keybindings.md) lists every view's.
 <!-- source: docs/keybindings.md -->
 
 # Keybindings
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 Complete keyboard shortcut reference for sipnab's interactive TUI.
 
@@ -21864,6 +21906,12 @@ key table and every other config section.
 
 # CLI reference
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 > **Quick start:** `sipnab -I capture.pcap` to analyze a file, or `sudo sipnab` for live capture on the default interface. Add `-N` for non-interactive output.
 
 Complete flag reference for sipnab. This page groups flags by function.
@@ -22032,6 +22080,10 @@ tshark -r 'capture.pcap' -Y 'sip.from.user == "1001"' -V
 ### Export call audio as WAV
 
 Audio export is a TUI workflow. See [Keybindings](keybindings.md#rtp-streams).
+
+The law regulates capturing or recording calls: see
+[Laws on capturing and recording calls](recording-law.md). A run that uses
+the terminal UI on a capture that holds audio prints [the recording-law notice](#the-recording-law-notice).
 
 ### Pipe through jq for custom analysis
 
@@ -23577,7 +23629,9 @@ Exported 8.5s of mu-law audio (425 frames, PCMU/8000Hz) to 1-1966_10.0.2.20.wav 
 - sipnab does not keep audio unless asked. `--export-audio` asks, for this run,
   as `--retain-audio` does.
 - The law regulates recording call audio: see
-  [Laws on capturing and recording calls](recording-law.md).
+  [Laws on capturing and recording calls](recording-law.md). A run with
+  `--export-audio` prints
+  [the recording-law notice](#the-recording-law-notice).
 
 Name the file with `--export-audio-out`:
 
@@ -23611,6 +23665,10 @@ The MCP tool `export_audio` writes the same file into its file root.
 `--export-audio-src`, `--export-audio-dst` and `--export-audio-session` pick
 among streams that share the SSRC. The how-to is
 [Listen to one stream of a call](call-quality.md#listen-to-one-stream-of-a-call).
+
+The law regulates capturing or recording calls: see
+[Laws on capturing and recording calls](recording-law.md). A run that uses
+`--export-audio` prints [the recording-law notice](#the-recording-law-notice).
 
 **Examples**
 
@@ -24056,6 +24114,13 @@ clients' as `192.0.2.21`.
 
 
 ## RTP
+
+sipnab measures every RTP stream and keeps no call audio unless a run asks
+for it: `--retain-audio`, `--export-audio`, a vCon rule that carries audio, or
+the terminal UI, which holds the audio of the calls it shows.
+The law regulates capturing or recording calls: see
+[Laws on capturing and recording calls](recording-law.md). A run that uses
+one of them prints [the recording-law notice](#the-recording-law-notice).
 
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
@@ -24791,6 +24856,13 @@ Run sipnab as a Model Context Protocol server so an AI agent can drive it.
 
 ## TLS / decryption
 
+Decrypted signaling carries the SDES keys of its calls, so decrypting the
+signaling can decrypt the audio with it.
+The law regulates capturing or recording calls: see
+[Laws on capturing and recording calls](recording-law.md). A run that uses
+`--tls-key`, `--keylog`, `--keylog-fd`, `--dtls-keylog`, `--srtp-keys` or
+`--uprobe-tls` prints [the recording-law notice](#the-recording-law-notice).
+
 | Flag | Value | Default | Since | Description |
 |------|-------|---------|-------|-------------|
 | `-k`, `--tls-key` | `<FILE>` | -- | 0.3.0 | RSA private key (PEM) for TLS 1.2 RSA-key-exchange decryption. Non-PFS RSA only; ECDHE/DHE handshakes need `--keylog`. Feature: `tls` |
@@ -24957,6 +25029,10 @@ The platforms also differ.
 `--vcon-forward` runs sipnab as the process that delivers an
 `--export-vcon-dir` spool to a vCon store.
 
+The law regulates capturing or recording calls: see
+[Laws on capturing and recording calls](recording-law.md). A run that uses
+`--vcon-forward` prints [the recording-law notice](#the-recording-law-notice).
+
 - It captures nothing.
 - sipnab refuses it beside any capture source, listener or export flag.
 - The other flags in this section need it, except `--vcon-spool-status`. That
@@ -25028,6 +25104,10 @@ The platforms also differ.
 
 `--vcon-fetch` runs sipnab as the process that reads stored vCons back from a
 store by uuid and writes each to a file.
+
+The law regulates capturing or recording calls: see
+[Laws on capturing and recording calls](recording-law.md). A run that uses
+`--vcon-fetch` prints [the recording-law notice](#the-recording-law-notice).
 
 - It captures nothing.
 - sipnab refuses it beside any capture source, listener or export flag, and
@@ -25102,6 +25182,10 @@ describes. It reads one file and writes one, and captures nothing.
 `--vcon-audio-fetch` reads back the audio a `[[vcon.rule]]` with
 `audio = "url"` wrote beside its container. It reads one container, fetches
 each recording the container names by `url`, and captures nothing.
+
+The law regulates capturing or recording calls: see
+[Laws on capturing and recording calls](recording-law.md). A run that uses
+`--vcon-audio-fetch` prints [the recording-law notice](#the-recording-law-notice).
 
 - It reads the container in any form `-I` reads: unsigned, signed, encrypted or gzip. `--vcon-key`, `--vcon-signer-ca` and `--vcon-signer-sha256`, or their `[vcon_input]` keys, open it.
 - sipnab refuses it beside any capture source, listener or export flag, and beside the forwarder, the fetcher, `--vcon-spool-status` and `--vcon-resign`.
@@ -25237,6 +25321,60 @@ Both commands take these options:
 - `sipnab --completions bash > sipnab.bash` — print a bash completion script into a file suitable for /etc/bash_completion.d
 - `sipnab --completions zsh > _sipnab` — print a zsh completion script into a file suitable for the zsh fpath
 
+
+## The recording-law notice
+
+The law regulates capturing or recording calls, and you are responsible for
+determining that yours is lawful before you start:
+[Laws on capturing and recording calls](recording-law.md) lists the governing
+law by jurisdiction. It is not legal advice.
+
+sipnab says so when it runs. A run prints the notice below when it keeps,
+writes, decrypts or forwards call audio or call content:
+
+| The run | Flag or setting |
+|---|---|
+| Writes call audio to a file | `--export-audio` |
+| Keeps call audio | `--retain-audio`; a `[[vcon.rule]]` with `audio = "inline"`, `audio = "url"`, `live_audio = true` or `live_rtp`; a `[[vcon.enrich]]` service that takes audio |
+| Decrypts calls | `--tls-key`, `--keylog`, `--keylog-fd`, `--dtls-keylog`, `--srtp-keys`, `--uprobe-tls` |
+| Lets an MCP client read decrypted calls | `--mcp-allow-tls-capture` |
+| Writes the packets it captures, call audio included, to a file | `-O`, unless RTP is off (`--no-rtp`) |
+| Opens the terminal UI, which keeps the audio of the calls it shows | no `-N`, unless RTP is off (`--no-rtp`) |
+| Delivers recorded calls to a store, or fetches them | `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch` |
+
+A run that reads signaling and measures RTP without any of these prints no
+notice: `sipnab -N -I capture.pcap --report` is one.
+
+```text
+sipnab: Check the law before you capture calls.
+  This run keeps call audio (--retain-audio).
+  Capturing or recording calls is regulated. You are responsible for determining
+  that yours is lawful before you start: https://sipnab.com/docs/recording-law/
+  That page is not legal advice. sipnab prints this notice once for each user.
+  To acknowledge it, set SIPNAB_RECORDING_LAW_ACKNOWLEDGED=1 in the environment
+  or recording_law_acknowledged = true under [capture] in the config file.
+  An acknowledgment stops the notice. It does not make a capture or a recording
+  lawful.
+```
+
+- **It goes to stderr.** Standard output, and so every JSON, NDJSON, CSV and
+  report output, never carries it.
+- **sipnab prints it once for each user.** After printing it, sipnab creates
+  the file `recording-law-notice-shown` in `$XDG_STATE_HOME/sipnab/`, or in
+  `~/.local/state/sipnab/` when `XDG_STATE_HOME` is unset, empty or relative.
+  While that file exists, no run prints the notice. Delete the file to see the
+  notice again. A user with no home directory and no `XDG_STATE_HOME`, such as
+  a service account, sees the notice on every such run until it is
+  acknowledged.
+- **Under the terminal UI** sipnab prints the notice before the UI opens, so
+  it is on the terminal when the UI closes.
+- **To acknowledge it** without the file, set the environment variable
+  `SIPNAB_RECORDING_LAW_ACKNOWLEDGED` to `1` or `true`, or set
+  [`recording_law_acknowledged = true`](config-reference.md#capture) under
+  `[capture]` in the config file. Use one of them for a service, a container
+  or a pipeline.
+- **An acknowledgment stops the notice and nothing else.** It records no
+  consent, and it does not make a capture or a recording lawful.
 
 ## Validation rules
 
@@ -37695,6 +37833,12 @@ exit 0
 
 # Config reference
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab reads configuration from a TOML file. A CLI flag ([cli-reference.md](cli-reference.md)) overrides the config file value it matches, with three kinds of exception, each stated in its key's row:
 
 - `--names` adds files to `[names] hosts_file`. Where both name one address, the `hosts_file` entry wins.
@@ -37862,6 +38006,7 @@ Packet capture defaults.
 | `buffer` | integer | `64` | Kernel capture buffer size in MiB (per device). sipnab refuses `0`, which asks the kernel for no ring, as `--buffer` does. `--buffer` overrides it |
 | `buffer_budget_mb` | integer | `64` | Sets the size of the in-flight capture→processing queue. sipnab converts the budget to a packet count at an assumed 2048 bytes per packet, so `64` holds 32768 packets, and keeps the count between 10000 and 5000000: `0` and any value up to `19` give the 10000-packet floor. The limit counts packets, not bytes. A queued packet can be as large as `--snaplen`, so with full 65535-byte packets the 64 MiB default can hold about 2 GiB. `--buffer-budget` overrides it |
 | `no_rtp` | boolean | `false` | Disable RTP capture by default. `--no-rtp` turns it on. `--rtp` forces it off |
+| `recording_law_acknowledged` | boolean | `false` | `true` acknowledges [the recording-law notice](cli-reference.md#the-recording-law-notice), so no run prints it. The environment variable `SIPNAB_RECORDING_LAW_ACKNOWLEDGED=1` does the same. It stops the notice and nothing else: it does not make a capture or a recording lawful. See [Laws on capturing and recording calls](recording-law.md). No flag sets it |
 | `promisc` | boolean | `true` | Put a named interface into promiscuous mode (the `any` device is never promiscuous). `--no-promisc` overrides this to `false` |
 | `hep_parse` | boolean | `false` | Unwrap HEP-encapsulated SIP found in the capture, as `-E` / `--hep-parse` does: each message takes the addresses and the time the HEP packet carries, or the time sipnab captured the wrapper when the HEP packet carries none. For a proxy that mirrors HEP to a loopback port that sipnab sniffs (`device = "lo"`), so that several readers can see the same copies. Keep a receiver bound to that port: with no process bound to it, some senders lose messages, as the section below this table describes. `--no-hep-parse` turns it off for one run. Feature: `hep` |
 | `drop_methods` | array of strings | `[]` | SIP methods whose dialogs sipnab drops at ingest. sipnab decides once per dialog, on its starting request: a refused dialog opens no dialog, takes no number, and its messages count only as "Dropped by method"; an accepted dialog keeps every message, whatever its method. Case-insensitive. sipnab accepts the standard SIP methods and the extension method `KDMQ` (Kamailio DMQ replication), and refuses another name. `--drop-method` adds to it |
@@ -39297,6 +39442,12 @@ column_selector = "F10"
 <!-- source: docs/uprobe-walkthrough.md -->
 
 # Reading SIP over TLS without keys — step by step
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 A step-by-step walkthrough of sipnab's uprobe and eBPF capture. It covers:
 
@@ -52362,6 +52513,12 @@ before writing it into the `failregex`.
 
 # MCP tool reference: media bundle
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 The `media` bundle answers where a call's media endpoints came from, why a
 stream has no dialog, and what lies under a quality score, and it exports a
 call's audio.
@@ -54156,6 +54313,12 @@ actually stops, so a declined confirmation leaves no file behind. See
 
 # MCP tool reference: vcon bundle
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 The `vcon` bundle exports, validates and analyzes vCon conversation
 containers, reports a directory of them, reads one from the operator's vCon store, counts the vCon export
 spool, and reports the SIPREC recording metadata a call carried.
@@ -55712,6 +55875,12 @@ A build without the `vcon` Cargo feature does not register this tool.
 <!-- source: docs/mcp-tools-tls.md -->
 
 # MCP tool reference: tls bundle
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 The `tls` bundle reads SIP inside TLS without keys through kernel uprobes, and
 lists which TLS libraries this host runs.
@@ -59861,6 +60030,12 @@ reads them.
 
 # The vCon capture stack
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 OpenSIPS routes the call, rtpengine carries the media, sipnab watches both
 without taking part, and a conserver keeps what comes out. This page is how to
 build that, operate it, prove it works, and recognize the failure modes that
@@ -60903,6 +61078,12 @@ Harness lives in `harness/`. Run `make help` for the full target list.
 <!-- source: docs/vcon.md -->
 
 # Export one observed call as a vCon
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 Something downstream wants the call rather than the packets.
 
@@ -65580,6 +65761,12 @@ For a container that a store refused, see
 
 # G.729 decoding
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab decodes G.729 audio (Annex A, with Annex B comfort noise) into the
 same outputs as G.711, G.722 and Opus:
 
@@ -70225,6 +70412,12 @@ reports, such as the HEP export summary.
 
 # Run sipnab as a service
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 Use this page to keep sipnab running under systemd on a Linux server: a capture
 that survives a reboot and an SSH disconnect, or a listener that other tools
 reach over the network.
@@ -70944,6 +71137,40 @@ Troubleshoot:
 - **The warning appears and nothing stops.** That is the 1 GiB default
   warning. It stops nothing; pass `--min-free-disk SIZE` to stop.
 
+## Acknowledge the recording-law notice in a unit
+
+A run that keeps, writes, decrypts or forwards call audio prints
+[the recording-law notice](cli-reference.md#the-recording-law-notice) on
+stderr. A unit whose command has `-O`, `--retain-audio`, a decryption flag or
+a vCon rule that carries audio is such a run. The packaged unit's own command
+is not one.
+
+sipnab prints the notice once for each user and records that under the user's
+home directory. A service account often has none, so the journal gets the
+notice on every start. Read
+[Laws on capturing and recording calls](recording-law.md), determine that the
+capture is lawful, and then acknowledge the notice in a drop-in:
+
+```bash
+# Run all of these, in order.
+sudo mkdir -p /etc/systemd/system/sipnab.service.d
+sudo tee /etc/systemd/system/sipnab.service.d/recording-law.conf >/dev/null <<'EOF'
+[Service]
+Environment=SIPNAB_RECORDING_LAW_ACKNOWLEDGED=1
+EOF
+sudo systemctl daemon-reload
+sudo systemctl restart sipnab
+```
+
+`recording_law_acknowledged = true` under `[capture]` in
+`/etc/sipnab/sipnab.toml` does the same, for every run that reads that file.
+
+The acknowledgment stops the notice and nothing else. It records no consent,
+and it does not make a capture or a recording lawful.
+
+To check it, read the journal after the restart:
+`journalctl -u sipnab -b | grep 'Check the law'` prints nothing.
+
 ## When the service does not start
 
 `systemctl status sipnab` names the exit status, and the journal names the
@@ -71033,6 +71260,12 @@ nothing](troubleshooting.md#a-hep-collector-that-receives-nothing).
 <!-- source: docs/vcon-server.md -->
 
 # Add a vCon server to an OpenSIPS voice stack
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 A [vCon](glossary.md#vcon) is a JSON container that holds one conversation:
 
@@ -72044,6 +72277,12 @@ This guide covers that split only.
 
 # Send sipnab's vCons to a vCon server
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab can write a [vCon](glossary.md#vcon) for every call it sees.
 
 - Unlike the recording in
@@ -72648,6 +72887,12 @@ On the vCon server, port 8000 is now reachable from the network.
 
 # Send sipnab's vCons to vcon.store
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 vcon.store is a hosted store for
 [vCons](glossary.md#vcon). This page sends the containers sipnab writes to it.
 It uses `sipnab --vcon-forward`, the forwarder that
@@ -73033,6 +73278,12 @@ More:
 
 # Turn on the file sandbox and the system-call filter
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab has two confinement controls, both off by default:
 
 - `--sandbox` uses Linux's Landlock to limit which files the process can open
@@ -73258,6 +73509,12 @@ variable. Neither control leaves anything behind.
 <!-- source: docs/vcon-server-store.md -->
 
 # Store sipnab's vCons in vcon-server
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 [vcon-server](https://vcon-server.com) stores
 [vCons](glossary.md#vcon), encrypted at rest, and serves them back over HTTPS.
@@ -83012,6 +83269,12 @@ cd /usr/local/src/voice && rm -rf asterisk-22.11.0 asterisk-22.11.0.tar.gz
 
 # Run sipnab beside Asterisk
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab reads the SIP and the audio that pass through Asterisk off the wire.
 So it needs nothing from Asterisk: no module, no configuration change.
 
@@ -83917,6 +84180,12 @@ rm -rf /usr/local/src/voice/sofia-sip /usr/local/src/voice/spandsp /usr/local/sr
 <!-- source: docs/freeswitch-sipnab.md -->
 
 # Run sipnab beside FreeSWITCH
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 sipnab reads the SIP and the audio that pass through FreeSWITCH off the wire.
 So it needs nothing from FreeSWITCH: no module, no configuration change.
@@ -86054,6 +86323,12 @@ them.
 <!-- source: docs/tls-capture.md -->
 
 # Capture SIP over TLS
+
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
 
 You have SIP on port 5061. sipnab shows you nothing useful. You want to see
 the signaling. This page picks the method for you.
@@ -88591,6 +88866,11 @@ any call.
 
 **What it gives you to work with:**
 
+- **A notice when it runs.** A run that keeps, writes, decrypts or forwards
+  call audio or call content prints a notice on stderr, once for each user,
+  that names this page
+  ([The recording-law notice](cli-reference.md#the-recording-law-notice)).
+  Acknowledging the notice stops it. It does not make a capture lawful.
 - **sipnab keeps audio only on request.** A run without the terminal UI keeps no
   call audio unless `--retain-audio`, `--export-audio` or a vCon rule asks for
   it. The terminal UI holds the audio of the calls it shows in memory

@@ -437,6 +437,11 @@ any call.
 
 **What it gives you to work with:**
 
+- **A notice when it runs.** A run that keeps, writes, decrypts or forwards
+  call audio or call content prints a notice on stderr, once for each user,
+  that names this page
+  ([The recording-law notice](@/docs/cli.md#the-recording-law-notice)).
+  Acknowledging the notice stops it. It does not make a capture lawful.
 - **sipnab keeps audio only on request.** A run without the terminal UI keeps no
   call audio unless `--retain-audio`, `--export-audio` or a vCon rule asks for
   it. The terminal UI holds the audio of the calls it shows in memory

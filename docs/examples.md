@@ -1,5 +1,11 @@
 # Recipes for common tasks
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 Recipe-style walkthroughs for the things people actually want to do. Each recipe:
 
 - states the problem,

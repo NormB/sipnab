@@ -8,6 +8,25 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **A run that keeps, writes, decrypts or forwards call audio prints a recording-law notice.**
+  - Effect: sipnab prints it on stderr, once for each user, and names the page of laws. A run that handles signaling alone prints nothing.
+  - Effect: `-h`, `--help` and the man page end with a LEGAL section, and the help of each such flag points there.
+  - Do: In a service or a pipeline, set `SIPNAB_RECORDING_LAW_ACKNOWLEDGED=1` or `[capture] recording_law_acknowledged = true`.
+  - Limit: An acknowledgment stops the notice. It does not make a capture lawful.
+  - Docs: [Acknowledge the recording-law notice in a unit](docs/run-as-a-service.md#acknowledge-the-recording-law-notice-in-a-unit), [The recording-law notice](docs/cli-reference.md#the-recording-law-notice)
+
+### Changed
+
+- **The recording-law notice opens the home page, and every page carries one line of it.**
+  - Was: One note under the home page's hero, and three one-line pointers in the docs.
+  - Effect: The notice is above the hero. Every page carries one line under the navigation bar, which links "Recording law".
+  - Effect: The README and 25 docs pages that turn on keeping, decrypting or forwarding call audio open with the same callout.
+  - Docs: [Laws on capturing and recording calls](docs/recording-law.md)
+
 ## [0.5.293] - 2026-12-15
 
 ### Added

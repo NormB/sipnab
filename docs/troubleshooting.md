@@ -1,5 +1,11 @@
 # Troubleshooting
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 > **Under pressure?** Each scenario below has four parts:
 >
 > - Problem

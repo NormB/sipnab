@@ -1,5 +1,11 @@
 # MCP tool reference: tls bundle
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 The `tls` bundle reads SIP inside TLS without keys through kernel uprobes, and
 lists which TLS libraries this host runs.
 
