@@ -12,6 +12,12 @@ entry that carries them.
 
 ### Changed
 
+- **Breaking: the vCon readers refuse a signature that names another vCon's `uuid`.**
+  - Was: The readers verified a signature and never compared its header `uuid` with the `uuid` of the vCon it signs.
+  - Effect: Every reader refuses such a container and names both values: `-I`, the TUI, the MCP tools, the REST routes, `--vcon-fetch`, `--vcon-audio-fetch` and `--vcon-resign`.
+  - Effect: A signature with no `uuid` still reads, and so does every container sipnab signed.
+  - Do: Correct the header `uuid` of such a container, which the signature does not cover, or sign the vCon again.
+  - Docs: [The uuid a signature names](docs/vcon.md#the-uuid-a-signature-names)
 - **The vCon readers take `sessions` and `events` as marks of an unsigned vCon.**
   - Was: sipnab skipped a JSON file as `not_a_vcon` when it held only `sessions` or `events`, with none of `vcon`, `uuid`, `created_at`, `parties`, `dialog`, `analysis` and `attachments`.
   - Effect: `-I` and the TUI read such a file as a container. It holds no SIP, so they skip it as `no_sip_signaling`.

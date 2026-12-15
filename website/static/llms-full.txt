@@ -30560,7 +30560,7 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 - `--vcon-resign-key: {e}`, when the new signer's key or certificate does not read, the key is not RSA or EC P-256, other users can read the key, or the certificate is not the key's. A certificate file that does not exist reads `--vcon-resign: --vcon-resign-key: cannot read 'nocert.pem': No such file or directory (os error 2)`. Exit code 2.
 - a `[vcon_input]` or `--vcon-signer-ca` CA file that does not read. Exit code 2.
-- `'{file}': {e}`, when sipnab refuses the input: it is not JSON, it is not the signed form, a signature does not verify, the signer checks refuse its outermost signer, or that signer's certificate is not valid now. An unsigned input reads ``--vcon-resign: 'notsigned.json': the vCon is not signed: draft-ietf-vcon-vcon-core-04 section 5.2.3 re-signs a signed vCon (the signed form, `payload` and `signatures`)``. Exit code 1.
+- `'{file}': {e}`, when sipnab refuses the input: it is not JSON, it is not the signed form, a signature does not verify, a signature's header names another `uuid` than the vCon it signs, the signer checks refuse its outermost signer, or that signer's certificate is not valid now. An unsigned input reads ``--vcon-resign: 'notsigned.json': the vCon is not signed: draft-ietf-vcon-vcon-core-04 section 5.2.3 re-signs a signed vCon (the signed form, `payload` and `signatures`)``. Exit code 1.
 - `cannot read '{file}': {e}`, or the input is over the 64 MiB limit for one container. An input that does not exist reads `--vcon-resign: cannot read 'in.json': No such file or directory (os error 2)`. Exit code 1.
 - `'OUT' exists; sipnab never replaces it: name a new file`, or sipnab cannot create or write the output. Exit code 1.
 
@@ -30590,7 +30590,7 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 - `--vcon-key: {e}`, or the setting that names another `[vcon_input]` or `--vcon-signer-ca` file that does not read, followed by the reason; or `--vcon-audio-fetch-ca: {e}` or `--vcon-audio-fetch-extra-ca: {e}` for a CA file that does not load. A CA file that does not exist reads `--vcon-audio-fetch: --vcon-audio-fetch-ca: noca.pem: No such file or directory (os error 2)`. Exit code 2.
 - `--vcon-audio-fetch-out '{dir}': {e}`, an output directory sipnab cannot create, or `--vcon-audio-fetch-out '{dir}': not a directory`. A path under a regular file reads `--vcon-audio-fetch: --vcon-audio-fetch-out 'afile/sub': Not a directory (os error 20)`. Exit code 2.
-- `'{file}': {e}`, when the container does not open: it is not a vCon, a signature does not verify, the key does not decrypt it, or the signer checks refuse its signer. A text file reads `--vcon-audio-fetch: 'notes.txt': not a vCon container: not JSON (expected value at line 1 column 1)`. Exit code 1.
+- `'{file}': {e}`, when the container does not open: it is not a vCon, a signature does not verify, a signature's header names another `uuid` than the vCon it signs, the key does not decrypt it, or the signer checks refuse its signer. A text file reads `--vcon-audio-fetch: 'notes.txt': not a vCon container: not JSON (expected value at line 1 column 1)`. Exit code 1.
 - `'FILE': the vCon has no uuid to name a file by`, or `'FILE': no recording in the vCon names a url`. Exit code 1.
 - `dialog {index}: {reason}`, naming the recording's index in `dialog`, when sipnab refused that recording. The entries below list the reasons. A recording whose `mediatype` is `text/plain` reads `--vcon-audio-fetch: dialog 0: mediatype "text/plain" is not audio sipnab writes (audio/x-wav, audio/ogg)`. Exit code 1.
   - `names no mediatype, so sipnab cannot tell what audio it is`, or `mediatype {mediatype:?} is not audio sipnab writes (audio/x-wav, audio/ogg)`.
@@ -63887,6 +63887,9 @@ needs no key. The fetcher verifies it as `-I`, `analyze_vcon` and
 
 - it verifies the signature of every signed layer against the first
   certificate in that layer's `x5c`;
+- it refuses a layer whose signature header names a `uuid` other than the
+  uuid of the vCon inside
+  ([The uuid a signature names](#the-uuid-a-signature-names));
 - it checks the outermost signer against `--vcon-fetch-signer-ca` and
   `--vcon-fetch-signer-sha256` when the operator sets them;
 - it checks that the vCon inside holds the uuid asked for, and checks that
@@ -65435,6 +65438,8 @@ Every reader opens each one with the same step: `-I`, `analyze_vcon`,
 - The signed form ([section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2)):
   - sipnab verifies the signature against the first certificate in `x5c`.
   - It refuses a container whose signature does not verify.
+  - It refuses a container whose signature names another `uuid` than the vCon
+    it signs ([The uuid a signature names](#the-uuid-a-signature-names)).
   - It needs no key.
 - The encrypted form ([section 5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.3)):
   - sipnab decrypts it with the private key `--vcon-key` names, or
@@ -65528,6 +65533,38 @@ The MCP and REST readers:
   answers `422`.
 - They read with the server's `--vcon-key`, `--vcon-signer-ca` and
   `--vcon-signer-sha256`.
+
+#### The uuid a signature names
+
+A signature's `header` may carry the `uuid` of the vCon in the payload, so
+that a store can file the container without verifying it. The signature does
+not cover that header.
+[draft-ietf-vcon-vcon-core-04 section 5.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.2)
+says a reader should compare the two once the signature verifies, and
+section 6.2.2 of draft-ietf-vcon-vcon-core-05 says the same. sipnab compares
+them:
+
+- Each signature's `uuid`, when it has one, must be the `uuid` of the vCon in
+  the payload. The case of the hex digits does not count.
+- For a vCon signed again for an archive
+  ([Re-sign for a long-term archive](#re-sign-for-a-long-term-archive)),
+  each layer's `uuid` must be that of the innermost vCon.
+- A signature with no `uuid` passes. The draft recommends the parameter and
+  does not require it.
+- A `uuid` over a vCon that has none is a mismatch.
+
+A mismatch refuses the container, and the reason names both values:
+
+```text
+a signature's header names uuid "019a0000-0000-8000-8000-000000000002" and the vCon in the payload has uuid "019a0000-0000-8000-8000-000000000001"
+```
+
+Every reader applies the check: `-I`, the TUI, `analyze_vcon`,
+`validate_vcon`, `POST /v1/vcon/analyze`, `POST /v1/vcon/validate`,
+`--vcon-fetch`, `fetch_vcon`, `--vcon-audio-fetch` and `--vcon-resign`.
+Every container sipnab signs passes: it writes the uuid of the vCon it signs.
+vcon-server makes the same check when it stores a signed vCon, and answers
+`422` with the problem type `uuid-mismatch`.
 
 ### A container listing an extension sipnab does not support is not read
 

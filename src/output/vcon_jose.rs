@@ -31,7 +31,9 @@
 //!   changed `x5c` either fails verification, because the signature is
 //!   checked with the key of the certificate it names, or names the key that
 //!   made a new signature; which signer that is, the reader learns from the
-//!   fingerprint the fetcher logs and checks with [`SignerTrust`].
+//!   fingerprint the fetcher logs and checks with [`SignerTrust`]. `uuid`
+//!   in that header is not covered either: [`verify`] refuses one that is
+//!   not the uuid of the vCon in the payload (core-05 section 6.2.2).
 //! - The encrypted layer carries `cty`, `enc` and `uuid` in the shared
 //!   `unprotected` object (section 5.3.1) and `alg` in each recipient's
 //!   `header` (section 5.3.2). Nothing is left to protect, so the
@@ -746,6 +748,8 @@ fn check_uuid(outer: Option<&serde_json::Value>, signed: &[u8]) -> Result<(), St
 /// The unsigned container inside a signed one, once every signature verifies
 /// as `RS256` against the first certificate of its `x5c`. A gzip payload is
 /// inflated, up to the `--vcon-fetch-max-size` default ([`verify_capped`]).
+/// A signature whose header names a `uuid` other than that of the vCon in
+/// the payload is refused (`check_named_uuid`).
 pub fn verify(jws: &[u8]) -> Result<Vec<u8>, String> {
     let cap = usize::try_from(crate::config::FETCH_MAX_SIZE.default).unwrap_or(usize::MAX);
     verify_capped(jws, cap)
@@ -809,6 +813,30 @@ fn verify_with_signer(
     max_unsigned: usize,
     x5u: Option<&X5uFetch>,
 ) -> Result<(Vec<u8>, Vec<Vec<u8>>), String> {
+    let layer = verify_layer(jws, max_unsigned, x5u)?;
+    check_named_uuid(&layer.named, &layer.unsigned, max_unsigned)?;
+    Ok((layer.unsigned, layer.chain))
+}
+
+/// One signed layer, taken off.
+struct VerifiedLayer {
+    /// The payload, inflated when it was gzip.
+    unsigned: Vec<u8>,
+    /// The DER chain the first signature verified against, leaf first.
+    chain: Vec<Vec<u8>>,
+    /// Each `uuid` a Signature Object of the layer names.
+    named: Vec<String>,
+}
+
+/// The layer `jws` is, once every signature of it verifies. The caller holds
+/// the uuids it names to the vCon inside (`check_named_uuid`):
+/// [`Opener::unwrap_at`] once it has verified every layer down to that vCon,
+/// so that a layer that does not verify is refused as that.
+fn verify_layer(
+    jws: &[u8],
+    max_unsigned: usize,
+    x5u: Option<&X5uFetch>,
+) -> Result<VerifiedLayer, String> {
     let value: serde_json::Value =
         serde_json::from_slice(jws).map_err(|e| format!("not JSON: {e}"))?;
     if form_of(&value) != Form::Signed {
@@ -822,6 +850,7 @@ fn verify_with_signer(
         .filter(|s| !s.is_empty())
         .ok_or("`signatures` is not a non-empty array")?;
     let mut signer: Option<Vec<Vec<u8>>> = None;
+    let mut named: Vec<String> = Vec::new();
     for signature in signatures {
         let protected_b64 = signature
             .get("protected")
@@ -897,6 +926,7 @@ fn verify_with_signer(
                 &b64u_field(signature, "signature")?,
             )
             .map_err(|_| "a signature does not verify against its certificate".to_owned())?;
+        named.extend(one_header(&headers, "uuid")?);
         signer.get_or_insert(chain);
     }
     let payload = URL_SAFE_NO_PAD
@@ -909,7 +939,84 @@ fn verify_with_signer(
     } else {
         payload
     };
-    Ok((unsigned, signer.unwrap_or_default()))
+    Ok(VerifiedLayer {
+        unsigned,
+        chain: signer.unwrap_or_default(),
+        named,
+    })
+}
+
+/// Each `uuid` the Signature Objects of a verified JWS name is the `uuid` of
+/// the vCon in the payload: core-04
+/// [section 5.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.2)
+/// says the parameter "SHOULD be verified against the UUID in the signed
+/// vCon", and section 6.2.2 of draft-ietf-vcon-vcon-core-05 has the same
+/// words. The header is outside
+/// the signature, and the forwarder and the fetcher file a container by it,
+/// so one that names another vCon is refused, with both values named.
+///
+/// The comparison ignores the case of the hex digits
+/// ([RFC 9562 section 4](https://www.rfc-editor.org/rfc/rfc9562.html#section-4)),
+/// as the fetcher's check of the uuid asked for does.
+fn check_named_uuid(named: &[String], unsigned: &[u8], max_unsigned: usize) -> Result<(), String> {
+    if named.is_empty() {
+        return Ok(());
+    }
+    let inner = payload_uuid(unsigned, max_unsigned)?;
+    match named
+        .iter()
+        .find(|n| !inner.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(n)))
+    {
+        None => Ok(()),
+        Some(named) => Err(format!(
+            "a signature's header names uuid {named:?} and the vCon in the payload {}",
+            inner.map_or_else(|| "has no uuid".to_owned(), |i| format!("has uuid {i:?}"))
+        )),
+    }
+}
+
+/// The `uuid` of the vCon a JWS payload holds. For a re-signed vCon
+/// (core-05 section 6.2.3) the payload is a signed vCon, and the uuid is
+/// that of the innermost one: the payloads are decoded down to it, each
+/// gzip one inflated up to `max_unsigned` bytes. Nothing is verified here:
+/// [`verify`] takes off one layer and reads the uuid through the others,
+/// while [`Opener::unwrap_at`] verifies every layer before it compares.
+///
+/// Only `uuid`, `payload` and `signatures` are read, so no other member of
+/// the vCon is held.
+fn payload_uuid(unsigned: &[u8], max_unsigned: usize) -> Result<Option<String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Named<'a> {
+        uuid: Option<serde_json::Value>,
+        #[serde(borrow)]
+        payload: Option<std::borrow::Cow<'a, str>>,
+        signatures: Option<serde::de::IgnoredAny>,
+    }
+    let mut owned: Vec<u8>;
+    let mut current = unsigned;
+    for _ in 0..=MAX_SIGNED_LAYERS {
+        let vcon: Named<'_> = serde_json::from_slice(current)
+            .map_err(|e| format!("the payload is not a vCon whose uuid can be read: {e}"))?;
+        let (Some(payload), Some(_)) = (vcon.payload, vcon.signatures) else {
+            return Ok(vcon
+                .uuid
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned));
+        };
+        let decoded = URL_SAFE_NO_PAD
+            .decode(payload.as_bytes())
+            .map_err(|e| format!("`payload` is not base64url: {e}"))?;
+        owned = if decoded.starts_with(&GZIP_MAGIC) {
+            gunzip_capped(decoded.as_slice(), max_unsigned)?
+        } else {
+            decoded
+        };
+        current = &owned;
+    }
+    Err(format!(
+        "the container nests more than {MAX_SIGNED_LAYERS} signed layers"
+    ))
 }
 
 /// A JOSE header that travels base64url-encoded; an absent one is empty.
@@ -2005,6 +2112,7 @@ impl Opener {
         // the outermost signer is the one the trust checks, and the inner
         // ones are "assumed to have valid integrity".
         let mut depth = 0usize;
+        let mut named: Vec<String> = Vec::new();
         while form(&current) == Form::Signed {
             depth += 1;
             if depth > MAX_SIGNED_LAYERS {
@@ -2012,8 +2120,12 @@ impl Opener {
                     "the container nests more than {MAX_SIGNED_LAYERS} signed layers"
                 ));
             }
-            let (unsigned, chain) =
-                verify_with_signer(&current, max_unsigned, self.x5u.as_deref())?;
+            let VerifiedLayer {
+                unsigned,
+                chain,
+                named: layer_named,
+            } = verify_layer(&current, max_unsigned, self.x5u.as_deref())?;
+            named.extend(layer_named);
             if depth == 1 {
                 self.trust.check(&chain, now)?;
             }
@@ -2021,6 +2133,9 @@ impl Opener {
             layers.push(Layer::Signed(colon_hex(&sha2::Sha256::digest(&signer))));
             current = unsigned;
         }
+        // Every layer verified, so the vCon is the one the signers signed:
+        // each uuid a layer named must be its uuid.
+        check_named_uuid(&named, &current, max_unsigned)?;
         Ok(Unwrapped {
             unsigned: current,
             layers,
@@ -2912,6 +3027,114 @@ mod tests {
             .err()
             .ok_or("too deep a nesting was accepted")?;
         assert!(err.contains("nests more than"), "{err}");
+        Ok(())
+    }
+
+    /// The uuid of another vCon, for a header that names the wrong one.
+    const OTHER_UUID: &str = "019a0000-0000-8000-8000-000000000002";
+
+    /// core-05 section 6.2.2: a signature that verifies and whose header
+    /// names another uuid than the vCon in its payload is refused, by every
+    /// reader's one step, and the refusal names both. The gzip payload is
+    /// read the same way.
+    #[test]
+    fn a_header_uuid_that_is_not_the_payload_vcons_is_refused() -> TestResult {
+        for lying in [
+            sign(&unsigned(), OTHER_UUID, &signer()?)?,
+            sign_compressed(&unsigned(), OTHER_UUID, &signer()?, Compression::Gzip)?,
+        ] {
+            for err in [
+                verify(&lying).err(),
+                Opener::without_key()
+                    .unwrap_at(&lying, usize::MAX, IN_2030)
+                    .err(),
+            ] {
+                let err = err.ok_or("a header naming another vCon was accepted")?;
+                assert!(err.contains(OTHER_UUID) && err.contains(UUID), "{err}");
+            }
+        }
+        // The sealed form holds the same JWS: the outer uuid agrees with the
+        // header, and the header with nothing.
+        let (opener, _dir) = keyed_opener()?;
+        let sealed = seal(&unsigned(), OTHER_UUID, &signer()?, &recipient()?)?;
+        let err = opener
+            .unwrap_at(&sealed, usize::MAX, IN_2030)
+            .err()
+            .ok_or("a sealed header naming another vCon was accepted")?;
+        assert!(err.contains(OTHER_UUID) && err.contains(UUID), "{err}");
+        Ok(())
+    }
+
+    /// A header that names a uuid over a payload with none is refused; the
+    /// hex digits of a uuid compare in either case; and a signature with no
+    /// `uuid` in its headers, which core-05 only recommends, still reads.
+    #[test]
+    fn the_header_uuid_check_reads_case_absence_and_a_payload_without_one() -> TestResult {
+        let nameless = br#"{"vcon":"0.4.0","parties":[]}"#;
+        let err = verify(&sign(nameless, UUID, &signer()?)?)
+            .err()
+            .ok_or("a uuid over a vCon with none was accepted")?;
+        assert!(err.contains(UUID) && err.contains("has no uuid"), "{err}");
+
+        let upper = UUID.to_uppercase();
+        assert_eq!(
+            verify(&sign(&unsigned(), &upper, &signer()?)?)?,
+            unsigned(),
+            "the case of the hex digits does not count"
+        );
+
+        let mut bare: serde_json::Value =
+            serde_json::from_slice(&sign(&unsigned(), UUID, &signer()?)?)?;
+        bare["signatures"][0]["header"]
+            .as_object_mut()
+            .ok_or("header")?
+            .remove("uuid");
+        assert_eq!(
+            verify(bare.to_string().as_bytes())?,
+            unsigned(),
+            "a signature that names no uuid"
+        );
+        assert_eq!(
+            verify(&old_signed(&signer()?)?)?,
+            unsigned(),
+            "the layout sipnab 0.5.217 wrote"
+        );
+        Ok(())
+    }
+
+    /// A re-signed vCon: the outer header names the innermost vCon, not the
+    /// signed vCon that is its payload. One that names another is refused at
+    /// the outer layer, and so is a true outer header over a lying inner one.
+    #[test]
+    fn the_header_uuid_of_a_resigned_vcon_is_the_innermost_vcons() -> TestResult {
+        let opener = Opener::without_key();
+        let inner = sign(&unsigned(), UUID, &signer()?)?;
+        let archive = sign(&inner, UUID, &signer()?)?;
+        assert_eq!(
+            opener.unwrap_at(&archive, usize::MAX, IN_2030)?.unsigned,
+            unsigned(),
+            "each layer names the innermost vCon"
+        );
+        let packed = sign_compressed(&inner, UUID, &signer()?, Compression::Gzip)?;
+        assert_eq!(
+            opener.unwrap_at(&packed, usize::MAX, IN_2030)?.unsigned,
+            unsigned(),
+            "a gzip payload that holds a signed vCon"
+        );
+        for lying in [
+            sign(&inner, OTHER_UUID, &signer()?)?,
+            sign(
+                &sign(&unsigned(), OTHER_UUID, &signer()?)?,
+                UUID,
+                &signer()?,
+            )?,
+        ] {
+            let err = opener
+                .unwrap_at(&lying, usize::MAX, IN_2030)
+                .err()
+                .ok_or("a re-signed vCon naming another uuid was accepted")?;
+            assert!(err.contains(OTHER_UUID) && err.contains(UUID), "{err}");
+        }
         Ok(())
     }
 
