@@ -92,9 +92,9 @@ notes schema as output only.
 ## Before you start
 
 - **A clone of the repository with its tags.** A clone made before the newer
-  release needs `git fetch --tags`. The script is in the repository from the
-  first release after 0.5.268; run it from a clone of `main` or of a later
-  release, and name any two release tags.
+  release needs `git fetch --tags`. The script is in the repository from
+  0.5.269; run it from a clone of `main` or of that release or a later one,
+  and name any two release tags.
 - **Python 3.** The script uses the standard library only.
 - **No change on any other system.** The script reads files of the clone and
   connects to no server, so a running sipnab, its API and the SIP servers
