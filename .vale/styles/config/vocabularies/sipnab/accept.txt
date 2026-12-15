@@ -795,3 +795,5 @@ FFmpeg
 Ogg
 libopus
 cmake
+ePrivacy
+voiceprints?

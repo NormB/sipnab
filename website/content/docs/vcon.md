@@ -84,6 +84,9 @@ So sipnab emits **observer** vCons.
 
 ## Before you start
 
+- **A capture you have determined is lawful.** The law regulates capturing or
+  recording calls: see
+  [Laws on capturing and recording calls](@/docs/recording-law.md).
 - **A sipnab binary that carries the `vcon` feature.**
   - The release packages carry it.
   - The `-noaudio` packages carry it from 0.5.253.

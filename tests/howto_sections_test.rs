@@ -143,6 +143,7 @@ const PAGES: &[(&str, Kind)] = &[
     ("prometheus-metrics", Reference),
     ("prometheus-sipnab", Task),
     ("real-world-captures", Explanation),
+    ("recording-law", Reference),
     ("relay-engines", Task),
     ("relay-statistics", Task),
     ("rest-api", Task),

@@ -264,6 +264,34 @@ exclude_path = [
   "docs/research",
   "target",
   "website/public/mermaid.min.js",
+  # The page of laws on recording calls, and its built copy. It links about a
+  # hundred official legislation and regulator sites in forty countries, and
+  # the page exists to send a reader to them, so the links stay. They cannot
+  # be held by this run.
+  #
+  # Measured 2026-12-14. From a residential connection with lychee 0.24.2,
+  # seventeen of those hosts refused it: 403 from a bot challenge
+  # (leginfo.legislature.ca.gov, laws-lois.justice.gc.ca, legifrance.gouv.fr,
+  # legislation.nsw.gov.au, sso.agc.gov.sg, fcc.gov), 202 with an empty body
+  # (eur-lex.europa.eu, legislation.gov.uk, legislation.govt.nz), an incomplete
+  # certificate chain (cga.ct.gov, ilga.gov, egazette.gov.in, kvkk.gov.tr), a
+  # reset connection (justice.gov.za, planalto.gov.br, njt.hu) and 999
+  # (legislation.act.gov.au). With those excluded by host, three Quality runs
+  # on the GitHub runner in a row each failed on hosts that had answered 200
+  # before: run 49402029503 on nysenate.gov, oaic.gov.au and
+  # peraturan.bpk.go.id (403), mca.legmt.gov and boe.es (timed out) and
+  # law.moj.gov.tw (unreachable); run 49411057731 on gesetze-im-internet.de
+  # (timed out), which the first run had passed; run 49415976656 on
+  # mevzuat.gov.tr (timed out), which the first two had passed. A host list
+  # does not converge on that.
+  #
+  # The cost: a statute URL that moves is not caught here. What holds the page
+  # instead: tests/recording_law_notice_test.rs requires an https source in
+  # every row and a review date on the page, the page says how each source was
+  # read, and its links to other pages of this site are held by Zola's own
+  # link check and by link_integrity_test.
+  "docs/recording-law.md",
+  "website/public/docs/recording-law",
 ]
 
 # Mail addresses in the security policy and config docs are illustrative or

@@ -206,6 +206,17 @@ exceptions:
   - Windsurf
   - Wireshark
 
+  # --- Countries and regions, which head the sections of the page of laws on
+  # recording calls. Single names pass as a heading's first word; these are the
+  # ones with a second capital, or that follow "and". ---
+  - European Union
+  - Middle East
+  - New Zealand
+  - South Africa
+  - Switzerland
+  - United Kingdom
+  - United States
+
   # --- Words Vale's sentence matcher rejects even when they are already correct.
   # `Post-dial` and `Post-mortem` fail as the first word of a heading while
   # `Deep-dive` and `One-way` in the same position pass, so this is not about

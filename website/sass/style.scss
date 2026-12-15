@@ -1091,6 +1091,38 @@ input:focus-visible,
   }
 }
 
+// The notice under the hero: capturing calls is regulated. Body text is $text
+// on $surface, and the link is underlined as well as colored, so it is not
+// told apart by color alone (WCAG 1.4.1, axe link-in-text-block).
+.legal-note {
+  padding: 0 1.5rem 3rem;
+}
+
+.legal-note-inner {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 1.1rem 1.4rem;
+  border: 1px solid $border-light;
+  border-left: 3px solid $warn;
+  border-radius: 6px;
+  background: $surface;
+}
+
+.legal-note-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  color: $text;
+}
+
+.legal-note-text {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.65;
+  color: $text;
+
+  a { text-decoration: underline; }
+}
+
 .sysmap-section {
   padding: 0 1.5rem;
 }
