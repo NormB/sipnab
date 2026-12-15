@@ -12,6 +12,12 @@ entry that carries them.
 
 ### Changed
 
+- **The vcon-server how-to says what a `422` means and what to do about it.**
+  - Was: The page covered `409`, `401` and `403`, and said nothing about a container that vcon-server refuses for breaking a rule.
+  - Effect: The page shows the log line, and the problem document in the `.error.json` record.
+  - Effect: A table gives the action for each problem type vcon-server answers with `422`.
+  - Limit: A newer vcon-server checks more rules, so a container one release stored can get `422` from the next.
+  - Docs: [When something does not work](docs/vcon-server-store.md#when-something-does-not-work)
 - **Breaking: the vCon readers refuse a signature that names another vCon's `uuid`.**
   - Was: The readers verified a signature and never compared its header `uuid` with the `uuid` of the vCon it signs.
   - Effect: Every reader refuses such a container and names both values: `-I`, the TUI, the MCP tools, the REST routes, `--vcon-fetch`, `--vcon-audio-fetch` and `--vcon-resign`.

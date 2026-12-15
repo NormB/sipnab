@@ -326,6 +326,54 @@ fn a_changed_container_under_a_held_uuid_is_refused_with_409() -> Result<(), Tes
     Ok(())
 }
 
+/// The store answers `422` to a container that breaks a rule it checks, here
+/// one with no `uuid`. The forwarder files it under `failed` and exits 1,
+/// and the record beside it holds the problem type, as the guide says.
+#[test]
+fn a_container_without_a_uuid_is_refused_with_422() -> Result<(), TestError> {
+    let Some(bin) = real_server()? else {
+        return Ok(());
+    };
+    let server = Server::start(&bin)?;
+    let work = tempfile::tempdir()?;
+    let spool = work.path().join("spool");
+    let name = export(&spool)?;
+    let mut broken: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(spool.join(&name))?)?;
+    broken
+        .as_object_mut()
+        .ok_or("the container is not an object")?
+        .remove("uuid");
+    std::fs::write(spool.join(&name), serde_json::to_vec(&broken)?)?;
+
+    let (err, code) = forward(&server, &spool)?;
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains(&format!(
+            "answered 422; moved to '{}' beside {name}.error.json",
+            spool.join("failed").display()
+        )),
+        "{err}"
+    );
+    assert!(spool.join("failed").join(&name).exists(), "{err}");
+    let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+        spool.join("failed").join(format!("{name}.error.json")),
+    )?)?;
+    assert_eq!(record["status"], 422, "{record}");
+    let body: serde_json::Value =
+        serde_json::from_str(record["body"].as_str().ok_or("the record has no body")?)?;
+    assert_eq!(
+        body["type"], "https://vcon-server.com/problems/missing-uuid",
+        "{body}"
+    );
+
+    // Nothing is left to send, so a second pass sends nothing and exits 0.
+    let (err, code) = forward(&server, &spool)?;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!err.contains("answered"), "{err}");
+    Ok(())
+}
+
 /// A wrong key is a stop: exit 3, the container stays in the spool.
 #[test]
 fn a_wrong_key_stops_with_exit_3_and_keeps_the_container() -> Result<(), TestError> {

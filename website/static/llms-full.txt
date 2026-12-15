@@ -73672,11 +73672,13 @@ On 2026-12-13 every command ran again, in Debian 13 containers (aarch64),
 with sipnab 0.5.287 and the vcon-server 0.4.25 aarch64 release binary, and
 gave the same answers.
 
-The log lines and answers quoted below are the first run's.
+The log lines and answers quoted below are the first run's. The `422` entry
+is the exception: its log line and problem type are from a run of the test
+below on 2026-12-15, against vcon-server 0.4.24.
 [`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
 runs the same commands against a vcon-server release binary that
 `SIPNAB_VCON_SERVER` names: delivery with `201`, the read-back byte for byte,
-the `409` and the `401`. CI has no vcon-server, so that test runs only where
+the `409`, the `422` and the `401`. CI has no vcon-server, so that test runs only where
 you set the variable.
 
 ## Put the key in a file
@@ -73837,6 +73839,42 @@ forwarder's flags are the same there.
     `If-Match` with the stored version. The forwarder's
     `--vcon-forward-replace-url` sends no `If-Match`, so vcon-server answers
     it `428`. Leave that flag out against vcon-server.
+- **A container lands in `spool/failed` with status `422`.**
+  - vcon-server read the container and found that it breaks a rule the server
+    checks. The log line reads:
+
+    ```text
+    WARN sipnab::app::vcon_forward: refused c.vcon.json: POST https://localhost:8443/vcons answered 422; moved to 'spool/failed' beside c.vcon.json.error.json
+    ```
+
+  - The run exits `1`. The forwarder does not send that container again,
+    because the same bytes get the same answer.
+  - `spool/failed/c.vcon.json.error.json` holds the answer. Its `body` is
+    vcon-server's problem document, and the last part of `type` names the
+    rule. For a container with no `uuid`, the `body` reads:
+
+    ```json
+    {"status":422,"title":"The vCon has no uuid","type":"https://vcon-server.com/problems/missing-uuid"}
+    ```
+
+  - `sipnab --vcon-spool-status spool` prints that record for each container
+    in `spool/failed`.
+  - What to do depends on the `type`:
+
+    | The `type` ends with | What it means | What to do |
+    |---|---|---|
+    | `missing-uuid`, `bad-uuid` or `missing-created-at` | The vCon lacks `uuid` or `created_at`, or its `uuid` is not in the text form of a UUID | sipnab writes both members. Find the program that wrote or changed the file, and correct it |
+    | `not-json`, `duplicate-member`, `no-form`, `too-deep` or `not-a-vcon` | The file is not a vCon the server can read | Keep every file that is not a complete container out of `spool` |
+    | `uuid-mismatch` | A signature's header names another `uuid` than the vCon it signs | sipnab refuses the same container ([The uuid a signature names](vcon.md#the-uuid-a-signature-names)). Sign the vCon again |
+    | `bad-payload`, `bad-signature`, `bad-jws`, `bad-jwe`, `missing-algorithm`, `alg-none`, `repeated-header-parameter`, `missing-chain` or `bad-chain` | A signed or encrypted container breaks a rule for its members, its headers or its signer | Read the `title`. Correct the program that signed or encrypted the container |
+    | `bad-critical` or `unsupported-extension` | `critical` is not a list of names, or it names an extension the server does not support | sipnab writes no `critical`. Find the program that added it |
+    | `analysis-unsourced` or `voice-unspecified` | The tenant's settings require a member the container lacks | Ask the server's operator which setting applies |
+
+  - A newer vcon-server checks more rules than an older one. So a container
+    that one release stored can get `422` from the next. Act on the `type` in
+    the record, not on this table, when the two differ.
+  - After you correct the cause, export the call again, or move the corrected
+    file from `spool/failed` into `spool`. Then run the forwarder again.
 - **The forwarder exits `3` and logs `answered 401`.**
   - The key is wrong, revoked or expired, or the file does not hold the
     `Authorization: Bearer` line. Every container stays in `spool`.
