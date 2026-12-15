@@ -11,6 +11,10 @@ scheduled or manual run of each on main, and names each red one with its run
 and the date it went red. The pre-push hook refuses a v* tag push on that
 answer and prints it as a warning on any other push.
 
+Since 2026-12-14 no pull request runs ci.yml's macOS jobs (GitHub's macOS
+runners held up every merge). For a scheduled workflow with such a job the
+push runs on main are read too, so a macOS failure on main holds the next tag.
+
 GitHub is never asked here: every run list comes from a fake `runner` or a
 file, which is the injected source the script takes (`--runs-file`).
 """
@@ -36,6 +40,24 @@ on:
 jobs:
   a:
     runs-on: ubuntu-24.04
+"""
+
+# A scheduled workflow with a job no pull request runs, as ci.yml is.
+PUSH_READ = """name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '52 0 * * *'
+  workflow_dispatch:
+jobs:
+  linux:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+  mac:
+    if: github.event_name != 'pull_request'
+    runs-on: macos-26
 """
 
 NOT_SCHEDULED = """name: CI
@@ -181,7 +203,86 @@ def test_success_the_repository_list_matches_its_workflow_files():
     )
     assert derived == by_line, f"derived {derived} against {by_line}"
     assert ".github/workflows/quality.yml" in derived, "quality.yml runs weekly"
-    assert ".github/workflows/ci.yml" not in derived, "ci.yml has no schedule"
+    assert ".github/workflows/ci.yml" in derived, "ci.yml runs its macOS jobs nightly"
+
+
+CI = ".github/workflows/ci.yml"
+
+
+def test_success_only_ci_has_its_push_runs_read():
+    assert sr.push_read_workflows(WORKFLOWS) == [CI], "the one workflow with jobs no pull request runs"
+
+
+def test_success_a_job_condition_that_skips_pull_requests_is_found():
+    assert sr.skips_pull_requests(PUSH_READ)
+    assert not sr.skips_pull_requests(SCHEDULED)
+
+
+def test_failure_a_red_push_run_holds_a_push_read_workflow():
+    runs = [
+        run(CI, "success", "2026-12-14T00:52:00Z"),
+        run(CI, "failure", "2026-12-14T09:00:00Z", event="push"),
+    ]
+    (v,) = sr.verdicts([CI], runs, push=[CI])
+    assert v.state == "red", f"a macOS failure on a push to main holds the next tag: {v}"
+
+
+def test_success_a_later_green_run_clears_a_red_push_run():
+    for event in ("push", "schedule", "workflow_dispatch"):
+        runs = [
+            run(CI, "failure", "2026-12-14T09:00:00Z", event="push"),
+            run(CI, "success", "2026-12-14T10:00:00Z", event=event),
+        ]
+        (v,) = sr.verdicts([CI], runs, push=[CI])
+        assert v.state == "green", f"{event}: the newest finished run decides: {v}"
+
+
+def test_edge_a_push_run_still_going_leaves_the_red_one_before_it_deciding():
+    # The release case: the tagged commit's own run has not finished, and
+    # the run of the commit before it failed.
+    runs = [
+        run(CI, "failure", "2026-12-14T09:00:00Z", event="push"),
+        run(CI, None, "2026-12-14T10:00:00Z", event="push", status="in_progress"),
+    ]
+    (v,) = sr.verdicts([CI], runs, push=[CI])
+    assert v.state == "red", v
+
+
+def test_edge_a_pull_request_run_never_counts():
+    runs = [
+        run(CI, "success", "2026-12-14T09:00:00Z", event="push"),
+        run(CI, "failure", "2026-12-14T10:00:00Z", event="pull_request"),
+    ]
+    (v,) = sr.verdicts([CI], runs, push=[CI])
+    assert v.state == "green", v
+
+
+def test_success_fetch_reads_the_push_runs_of_a_push_read_workflow():
+    r = Runner(answer(page()), answer(page()), answer(page(run(CI, "failure", "2026-12-14T09:00:00Z", event="push"))))
+    runs = sr.fetch(REPO, "main", push=[CI], runner=r, delays=())
+    assert len(r.calls) == 3, f"one more read: {r.calls}"
+    last = " ".join(r.calls[-1])
+    assert "actions/workflows/ci.yml/runs?" in last and "event=push" in last and "branch=main" in last, last
+    assert len(runs) == 1, runs
+
+
+def test_failure_main_refuses_over_a_red_push_run_of_a_push_read_workflow(tmp_path, capsys):
+    d = tree(tmp_path, {"ci.yml": PUSH_READ})
+    f = tmp_path / "runs.json"
+    f.write_text(json.dumps([run(CI, "failure", "2026-12-14T09:00:00Z", event="push", name="CI")]), encoding="utf-8")
+    rc = sr.main(["--repo", REPO, "--workflows", str(d), "--runs-file", str(f)])
+    out = capsys.readouterr().out
+    assert rc == 1 and "RED    ci.yml" in out, out
+
+
+def test_edge_a_step_condition_is_not_a_job_condition():
+    text = PUSH_READ.replace("    if: github.event_name != 'pull_request'\n", "    steps:\n      - if: github.event_name != 'pull_request'\n        run: true\n")
+    assert not sr.skips_pull_requests(text)
+
+
+def test_edge_a_longer_condition_is_not_the_rule():
+    text = PUSH_READ.replace("!= 'pull_request'", "!= 'pull_request' && github.ref == 'refs/heads/main'")
+    assert not sr.skips_pull_requests(text), "only the exact condition is read"
 
 
 def test_success_a_runs_file_may_hold_the_api_object(tmp_path, capsys):

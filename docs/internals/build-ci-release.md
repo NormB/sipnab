@@ -83,7 +83,7 @@ That is exactly why CI has a feature matrix.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | push, PR | The merge gate. See below. |
+| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | The merge gate. See below. The macOS jobs run on no pull request: on a push to `main`, nightly, where they are the only jobs, and on a manual run. See [The macOS jobs](#the-macos-jobs). |
 | `cert-expiry.yml` | daily at 07:10 UTC, and on changes to itself | Reads the EDGE and the ORIGIN certificates for sipnab.com and fails with three weeks to spare. Both, because the public name resolves to the CDN: on 2026-09-11 the edge certificate was healthy with 85 days left while the origin had expired and every visitor got a 526. It also refuses a CNAME that disagrees with `base_url`, which is what had been dropping the certificate on every deploy. Its step that checks the live page names `published_version` runs on the schedule and a manual run only, never on a push: the push that moves `published_version` comes before the deploy that makes the page name it |
 | `quality.yml` | push to main, PR, weekly cron (Wednesdays 04:23 UTC) + manual | Line coverage (`cargo-llvm-cov`), clippy SARIF upload, and the prose gates below on push and PR. Branch coverage (nightly) runs on the schedule, where it is the only job, and on a manual run, alongside the rest. Not required by `ci-success`. |
 | `codeql.yml` | push to main, PR, weekly cron (Tuesdays 02:34 UTC) | GitHub's static analysis. |
@@ -420,6 +420,9 @@ Which workflows and which runs:
   A new scheduled workflow needs no list to edit.
 - It reads the newest 100 scheduled and the newest 100 manual runs on `main`, two `gh api` reads through [`scripts/gh-retry.py`](../../scripts/gh-retry.py).
   A run on another branch, manual or not, does not count.
+- A scheduled workflow with a job that no pull request runs also has its push runs on `main` read, the newest 100, in one more read.
+  The script finds such a workflow by a job-level `if: github.event_name != 'pull_request'`.
+  `ci.yml` is the one such workflow, for [its macOS jobs](#the-macos-jobs): no pull request proved them, so the newest finished CI run on `main` speaks for them, whatever started it.
 - The newest finished run of each workflow decides.
   `success` passes; `failure`, `timed_out` and `startup_failure` fail.
   The script skips a run still going, and the conclusions `"cancelled"`, `skipped` and `action_required`.
@@ -484,27 +487,49 @@ Troubleshooting:
   and the job failed 147 s before CodeQL uploaded the analysis, with no alert open.
 - [`test_code_scanning_wait.py`](../../scripts/tests/test_code_scanning_wait.py) holds the rule.
 
-`ci-success` leaves out the macOS jobs, `check-macos`, `test-macos` and `symbol-split-macos`, on purpose.
+#### The macOS jobs
 
-- On 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull request #601
-  (41510139494 and 41514782896) with "The job was not acquired by Runner of type hosted even after
-  multiple attempts".
-  The rerun of the second took 27 minutes (20:22:04 to 20:49:15 UTC).
-- So on a pull request, `CI success` neither waits for macOS nor fails when GitHub cancels the macOS leg.
-- The macOS jobs still run on every pull request, which shows their results, and on every push to `main`.
-- On `main`, a failed macOS job fails the CI workflow run of that commit.
-  A failed job fails its run whether or not another job needs it.
-  The pre-push hook's tag gate refuses to tag a commit whose CI run is not green,
-  so a macOS break on `main` blocks the release.
-- The rule lives in one place, `ci-success`'s `needs:` list.
-  `the_macos_leg_blocks_main_and_no_pull_request` in
-  [`site_journey_test`](../../tests/site_journey_test.rs) holds it:
+`ci-success` leaves out the macOS jobs, `check-macos`, `test-macos` and `symbol-split-macos`, on purpose.
+Since 2026-12-14 no pull request runs them either.
+
+- GitHub runs five macOS jobs at a time for an account, and its macOS runners are short of capacity.
+  - On 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull request #601
+    (41510139494 and 41514782896) with "The job was not acquired by Runner of type hosted even after
+    multiple attempts".
+    The rerun of the second took 27 minutes (20:22:04 to 20:49:15 UTC).
+  - GitHub canceled the macOS half of the symbol split for capacity on pull request #631 (run 41725010284).
+  - `CI success` did not wait for the macOS jobs, but until 2026-12-14 each push to each pull request still started four of them.
+    They filled the queue that pushes to `main` and release builds wait in.
+- Each macOS job has the condition `if: github.event_name != 'pull_request'`. The jobs run on three events:
+  - every push to `main`;
+  - a nightly schedule, at 00:52 UTC. That run starts the macOS jobs alone: every other job has
+    `if: github.event_name != 'schedule'`, and `CI success` skips the schedule too;
+  - a manual run, `gh workflow run ci.yml --ref main`, which starts every job.
+    With `--ref <branch>` it tries a branch on macOS before it merges.
+    There the job `Code scanning has no open alerts` fails after its 10-minute wait when CodeQL has no analysis of the branch.
+- A pull request therefore shows no macOS check.
+  A change that breaks macOS only shows on `main`, after the merge.
+  The Linux `check` job still lints and documents the macOS arm of every `target_os` split
+  ([`scripts/check-non-linux.sh`](../../scripts/check-non-linux.sh)), which catches what does not compile.
+- A nightly run and a manual run each take a concurrency group of their own, the group of a push to `main` with the event's name at its end.
+  A group holds one waiting run, so a nightly run in the group of `main` would cancel the run of a push waiting there.
+- A macOS failure on `main` blocks the next release in two ways:
+  - A failed job fails its run whether or not another job needs it, so the CI run of that commit fails.
+    The pre-push hook's tag gate refuses to tag a commit whose CI run failed.
+  - [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses a `v*` tag while the newest finished CI run on `main` has failed:
+    a push's, the nightly one or a manual one. See [Scheduled workflows](#scheduled-workflows).
+    This covers a tag on a later commit whose own run is still going, which the merged pull request's head would otherwise prove
+    without a word about macOS.
+  - To clear it, fix the cause on `main` through a pull request, or run `gh workflow run ci.yml --ref main`, and wait for a green run.
+- `rerun-not-acquired.yml` reads every CI run that ends without success, whatever started it, so a macOS job no runner took
+  is re-run on a push to `main`, on the nightly run and on a manual run alike. See [A job no runner took](#a-job-no-runner-took).
+- `the_macos_leg_blocks_main_and_no_pull_request` in
+  [`site_journey_test`](../../tests/site_journey_test.rs) holds the layout:
   - No job `CI success` needs, directly or through another job, runs on macOS only.
   - No job runs on macOS beside another OS: `needs` takes a matrix job whole, so such a job would either block pull requests on macOS or leave its other leg out of the required check.
-  - The macOS jobs have no job-level `if:` or `continue-on-error`, and `ci.yml` runs on every push to `main` and every pull request.
+  - Each macOS job has that one job-level `if:` and no `continue-on-error`. Every other job skips the schedule and no other event.
+  - `ci.yml` runs on every push to `main`, every pull request, a schedule and a manual run.
   - `check-macos` runs `check`'s steps through the YAML alias `*check-steps`, `test-macos` runs `test`'s through `*test-steps`, and `symbol-split-macos` runs `symbol-split`'s through `*symbol-split-steps`, so the legs cannot drift.
-- The macOS half of the symbol split is `symbol-split-macos`, by the same rule.
-  GitHub canceled it for capacity on pull request #631 (run 41725010284).
 
 The rest of this section describes five of them.
 Their contents are worth spelling out.
@@ -1946,9 +1971,9 @@ in the release commit itself.
 **Tag a commit whose CI is green.** A tag is not a request to build.
 It publishes immediately and irreversibly, whatever that commit contains:
 
-- fourteen installable artifacts (six `.tar.gz`, four `.deb`, four `.rpm`)
+- thirteen installable artifacts (five `.tar.gz`, four `.deb`, four `.rpm`)
 - a `.sha256` beside each tarball
-- eight symbol files (one per build, see [Symbol files](#symbol-files))
+- seven symbol files (one per build, see [Symbol files](#symbol-files))
 - a combined `SHA256SUMS.txt`
 - `SHA256SUMS.txt.sigstore.json`, a Sigstore signature over it
 - two SBOMs
@@ -1956,7 +1981,9 @@ It publishes immediately and irreversibly, whatever that commit contains:
 - a GHCR image
 - a Homebrew formula
 
-That is thirty-three release assets in all.
+That is thirty release assets in all, from 0.5.294.
+Up to 0.5.293 there were thirty-three: the release also built for Intel Macs (`x86_64-apple-darwin`),
+which added a tarball, its `.sha256` and a symbol file. See [The Intel macOS build ended](#the-intel-macos-build-ended).
 **Release timeline.** 0.5.238 took 4 h 44 min from start (12:08Z) to the site
 advertising it (16:52Z). The second column holds those measurements. The third
 holds 0.5.240's, in UTC on 2026-11-09, up to the phase-two commit. The rows
@@ -2122,7 +2149,7 @@ None of this touches tags.
 
 - Branch protection targets `refs/heads/main`.
 - A release is a pushed `refs/tags/v*`.
-- The `pre-push` gate below is still what stands between a red commit and thirty-one published artifacts.
+- The `pre-push` gate below is still what stands between a red commit and thirty published assets.
 
 A hook enforces this rather than merely advising it.
 
@@ -2132,7 +2159,9 @@ A hook enforces this rather than merely advising it.
   proves the same tree: the commit is on `main`, GitHub reports the same tree for both, every
   required check concluded `success` on the head, every workflow run on the head succeeded,
   and no run on the merge commit itself concluded red.
-  - The head's runs include the macOS leg, so a macOS break still blocks the release.
+  - The head's runs say nothing of macOS: no pull request runs [the macOS jobs](#the-macos-jobs).
+    A macOS failure on the commit itself fails its CI run, which refuses the tag.
+    While that run is still going, [`scripts/scheduled-runs.py`](../../scripts/scheduled-runs.py) refuses the tag when the newest finished CI run on `main` has failed.
   - Two skipped runs do not count, on the head or on the commit itself: the `pull_request` run
     of [`pr-closed.yml`](../../.github/workflows/pr-closed.yml), which skips its only job on a
     merge, and the `workflow_run` run of `rerun-not-acquired.yml`, which skips its only job
@@ -2199,6 +2228,8 @@ RELEASE-FAST C removes that pull request.
   So a push to `main` after a release cannot put the site back on the previous one.
 - A failed read of GitHub's releases fails the deploy rather than guessing.
 - A release that drops an asset is not advertised until the rule changes with it.
+  `RETIRED` in the script is where it changes: each asset name dropped on purpose, with the first version that need not carry it.
+  It holds the three assets of the Intel macOS build, from 0.5.294.
 - To withdraw a release from the site, mark it as a prerelease
   (`gh release edit v<version> --prerelease`) and run `pages.yml` again.
 - The markers are [`scripts/download-markers.txt`](../../scripts/download-markers.txt).
@@ -2419,21 +2450,22 @@ Troubleshooting:
 - Every bump made with `git push` before 0.5.241 carries no signature (HOMEBREW-TAP-UNSIGNED).
   This change leaves the history of the tap as it is.
 
-A release is a pushed `v*` tag. `release.yml` then runs a matrix of eight builds:
+A release is a pushed `v*` tag. `release.yml` then runs a matrix of seven builds:
 
 - `x86_64` and `aarch64` for `linux-gnu`
   - each also in a `noaudio` packages-only variant, shipping a `.deb` and an `.rpm` but no tarball
   - the static musl tarballs already cover the no-audio tarball case
 - `x86_64` and `aarch64` `linux-musl`
-- both macOS architectures
+- `aarch64` macOS (Apple Silicon)
 
-Eight builds, six tarballs — the number of builds is not the number of artifacts.
+Seven builds, five tarballs — the number of builds is not the number of artifacts.
 
 - Counting matrix rows answers the first and says nothing about the second.
 - That is how a hand-restated count comes to be wrong on the day someone types it,
   rather than drifting there later.
 - `release_artifact_counts_match_the_build_matrix` derives every count on this
   page from the matrix itself.
+- Up to 0.5.293 the matrix had an eighth build, for Intel Macs: see [The Intel macOS build ended](#the-intel-macos-build-ended).
 
 The gnu targets build inside a `rust:1-bookworm` container, so their glibc floor is 2.36.
 The aarch64 gnu target cross-compiles inside that
@@ -2481,21 +2513,20 @@ suffix Scorecard does not count.
 There is no dry run. The tag-push `release` job is the only one with an OIDC
 identity that can sign, so the first end-to-end run is the next real release.
 
-The macOS builds carry the same kind of floor, arrived at the other way round.
+The macOS build carries the same kind of floor, arrived at the other way round.
 
-- `release.yml` pins `MACOSX_DEPLOYMENT_TARGET` per build:
-  - 11.0 for `aarch64-apple-darwin`
-  - 10.12 for `x86_64-apple-darwin`
+- `release.yml` pins `MACOSX_DEPLOYMENT_TARGET` for the build: 11.0 for `aarch64-apple-darwin`.
+  Up to 0.5.293 it also pinned 10.12 for the `x86_64-apple-darwin` build.
 - `published_macos_floors_match_the_toolchain` holds [`website/config.toml`](../../website/config.toml) to what
   the workflow pins.
-- Both values are what the pinned rustc defaults to.
-  So the pins describe the binaries rather than change them.
+- The value is what the pinned rustc defaults to.
+  So the pin describes the binary rather than changes it.
 
-Leave the variable unset and each tarball still floors wherever rustc lands.
+Leave the variable unset and the tarball still floors wherever rustc lands.
 
 - That is a real constraint no file in the repository names.
-- That is how `/download` came to say "macOS 12+" for both.
-- It was wrong for each, and it concealed that they differ.
+- That is how `/download` came to say "macOS 12+" for both tarballs of that time.
+- It was wrong for each, and it concealed that they differed.
 
 That gate also refuses a floor pinned *below* the compiler's own default.
 
@@ -2608,6 +2639,23 @@ The homepage's test count is not a marker.
   - Platform-gated tests mean the macOS leg runs a handful fewer.
   - So one advertised number cannot be true of both.
   - The figure describes the Linux run.
+
+#### The Intel macOS build ended
+
+0.5.293 is the last release with an `x86_64-apple-darwin` build. From 0.5.294 the matrix has one macOS build, `aarch64-apple-darwin`.
+
+- Why: GitHub runs five macOS jobs at a time for an account and its macOS runners are short of capacity, so each release waited in that queue for two builds.
+  On 2026-11-12 a release waited 43 minutes for a person to re-run one build job no macOS runner took.
+  The Intel build ran on an arm64 image with no Rosetta, so it was also the one release binary the smoke-test step could not execute.
+- What went with it: the tarball, its `.sha256`, its `.dSYM.zip`, its line in `SHA256SUMS.txt` and its provenance subject. A release has thirty assets, not thirty-three.
+- [`scripts/advertise-release.py`](../../scripts/advertise-release.py) lists the three asset names in `RETIRED` with 0.5.294, the first version that need not carry them.
+  Without that entry the site would not advertise 0.5.294, because the rule refuses a release that drops an asset its predecessor had.
+- The Homebrew formula ([`packaging/homebrew/update-formula.sh`](../../packaging/homebrew/update-formula.sh)) declares `depends_on arch: :arm64` for macOS, so `brew install` stops on an Intel Mac before it downloads anything.
+- [`website/static/install.sh`](../../website/static/install.sh) refuses an Intel Mac for a version after 0.5.293 and names both ways on: `cargo install sipnab --locked`, or `SIPNAB_VERSION=0.5.293`.
+- [`ops/release/platform-table.sh`](../../ops/release/platform-table.sh) has no Intel macOS row, fails on an Intel macOS tarball, and says in the release body that Intel Macs build from source.
+- [Intel Macs](../install.md#intel-macs) in the install page is what a reader on an Intel Mac follows.
+- To bring the build back, add the matrix entry, its `floor=` line in the "Pin macOS deployment target" step and its case in the smoke test,
+  remove the three names from `RETIRED`, and restore the formula's `on_intel` block, the installer's case and the platform table's row.
 
 ### The release train
 
@@ -2876,7 +2924,7 @@ The release therefore publishes them with the binary, one symbol file per build:
 
 - `sipnab-<version>-<target><suffix>.debug` for each Linux build
   - `-noaudio` builds included, since their binaries ship in the `-noaudio` packages
-- `sipnab-<version>-<target>.dSYM.zip` for each macOS build
+- `sipnab-<version>-<target>.dSYM.zip` for the macOS build
 
 The split happens in the step `Split the debug symbols from the shipped binary`.
 It runs [`scripts/split-debuginfo.sh`](../../scripts/split-debuginfo.sh) straight after
@@ -2958,12 +3006,14 @@ The release runs only on a tag.
 The macOS half of the split runs on no other job there.
 So a break in it would first show on a tag that is already public.
 
-The `symbol-split` job in `ci.yml` closes that gap on every push.
+The `symbol-split` job in `ci.yml` closes that gap for Linux on every push and every pull request.
+`symbol-split-macos` closes it for macOS on every push to `main`, nightly and on a manual run, not on a pull request
+([The macOS jobs](#the-macos-jobs)).
 
-- It builds the release profile with the same `--rustflags` flags on
+- They build the release profile with the same `--rustflags` flags on
   `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`.
-- It runs the split.
-- It checks the result with the platform's own tools:
+- They run the split.
+- They check the result with the platform's own tools:
   - On Linux: the `.debug` build ID equals the binary's, and the binary has no `.symtab`
     and has a `.gnu_debuglink`.
   - On macOS: the `.dSYM.zip` exists, and the bundle's UUID from `dwarfdump --uuid` is the binary's.

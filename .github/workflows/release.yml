@@ -133,9 +133,13 @@ jobs:
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04
             cross: true
-          - target: x86_64-apple-darwin
-            os: macos-26
-            cross: false
+          # The one macOS build. Up to 0.5.293 there was a second,
+          # x86_64-apple-darwin, built on the same arm64 image and never run
+          # there (no Rosetta on the runner). GitHub gives an account five
+          # macOS jobs at a time, its macOS runners are short of capacity, and
+          # a release waited on two of them; the Intel build was dropped on
+          # 2026-12-14. An Intel Mac builds from source: `cargo install
+          # sipnab` (docs/install.md).
           - target: aarch64-apple-darwin
             os: macos-26
             cross: false
@@ -243,17 +247,18 @@ jobs:
       # Nothing set MACOSX_DEPLOYMENT_TARGET, so the floor of each darwin tarball
       # was whatever the pinned rustc happened to default to for that target --
       # a real value that no file in this repo named. /download stated "macOS
-      # 12+" for both, which was wrong for both and hid that the two differ.
+      # 12+" for both tarballs of that time (Apple Silicon and Intel), which
+      # was wrong for both and hid that the two differed.
       #
-      # These are deliberately the current rustc defaults, so declaring them
+      # This is deliberately the current rustc default, so declaring it
       # changes no binary. The point is that a toolchain bump can no longer move
       # the published floor silently: it is set here, `published_macos_floors`
-      # asserts website/config.toml matches these two lines, and the same gate
-      # asserts neither is below what the compiler would produce -- a floor lower
+      # asserts website/config.toml matches this line, and the same gate
+      # asserts it is not below what the compiler would produce -- a floor lower
       # than the compiler's is a claim the binary cannot honor.
       #
-      # To change real support, change these and let the gate walk the published
-      # numbers to match.
+      # To change real support, change it and let the gate walk the published
+      # number to match.
       - name: Pin macOS deployment target
         if: contains(matrix.target, 'apple-darwin')
         shell: bash
@@ -266,7 +271,6 @@ jobs:
           set -euo pipefail
           case "$TARGET" in
             aarch64-apple-darwin) floor="11.0" ;;
-            x86_64-apple-darwin)  floor="10.12" ;;
             *) echo "unhandled darwin target $TARGET" >&2; exit 1 ;;
           esac
           echo "MACOSX_DEPLOYMENT_TARGET=$floor" >> "$GITHUB_ENV"
@@ -574,9 +578,10 @@ jobs:
       # them, because ci.yml only tests the runner's own arch and libc. Those
       # gates check things *about* a binary; none of them check that it works.
       #
-      # aarch64 Linux runs under qemu-user. macOS x86_64 on an arm64 runner is
-      # the one case that cannot run here, and it says so loudly rather than
-      # passing quietly — a skip nobody sees is how this hole stayed open.
+      # aarch64 Linux runs under qemu-user. A target that cannot run on its
+      # runner says so loudly rather than passing quietly — a skip nobody sees
+      # is how this hole stayed open. (macOS x86_64 on an arm64 runner was the
+      # one case that could never run here; that build ended with 0.5.293.)
       - name: Smoke test the built binary
         shell: bash
         run: |
@@ -615,10 +620,6 @@ jobs:
               ;;
             aarch64-apple-darwin)
               [ "$runner_arch" = "arm64" ] && run="" || run="SKIP:arch"
-              ;;
-            x86_64-apple-darwin)
-              # macos-26 is arm64; Rosetta is not guaranteed on runners.
-              if [ "$runner_arch" = "x86_64" ]; then run=""; else run="SKIP:rosetta"; fi
               ;;
           esac
 
