@@ -1496,6 +1496,87 @@ jobs:
       - name: Check fuzz targets
         run: cd fuzz && cargo check
 
+  # Miri interprets the compiled program and stops at undefined behavior the
+  # tests reach: a read outside an allocation, a use after free, a reference
+  # made from a dangling or misaligned pointer, a data race, an invalid value.
+  # The borrow checker stops at `unsafe`; this is what looks inside it.
+  #
+  # Miri has no model of most of libc and none of libpcap, and most of
+  # sipnab's `unsafe` is a call into one of them. So the job runs the unit
+  # tests of the modules whose `unsafe` Miri can execute, named in
+  # ops/miri/unit-tests.txt, and docs/internals/testing.md ("Miri") lists the
+  # modules it cannot run and the call that stops each.
+  #
+  # The nightly is pinned to a date, like every other tool here: Miri changes
+  # with the compiler, and a floating nightly would fail this job for a
+  # change nobody made. Moving it is a commit.
+  miri:
+    if: github.event_name != 'schedule'
+    # Bounds how long this job can hold the main-branch concurrency
+    # group, which never supersedes.
+    timeout-minutes: 45
+    name: Miri (unit tests of the unsafe modules)
+    runs-on: ubuntu-24.04-arm
+    env:
+      MIRI_TOOLCHAIN: 'nightly-2026-10-24'
+      # Not the workflow's -Dwarnings: the nightly has lints the stable pin
+      # does not, and Check holds the warnings on the stable pin.
+      RUSTFLAGS: ''
+      # The tests read the clock, the environment and scratch files. Miri
+      # refuses all three unless its isolation is off.
+      MIRIFLAGS: -Zmiri-disable-isolation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      # rust-src: Miri builds its own standard library from source.
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: ${{ env.MIRI_TOOLCHAIN }}
+          components: miri,rust-src
+      - name: Install libpcap
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+      - name: Build the standard library for Miri
+        run: cargo miri setup
+      # The record the eBPF program and sipnab share: every test of the
+      # crate, its doctests included.
+      - name: Run sipnab-bpf-types under Miri
+        run: cargo miri test -p sipnab-bpf-types
+      # One libtest argument a line in the list: a module filter, or a
+      # `--skip=` with the reason above it.
+      - name: Run the listed unit tests under Miri
+        run: |
+          set -euo pipefail
+          mapfile -t args < <(grep -vE '^[[:space:]]*(#|$)' ops/miri/unit-tests.txt)
+          cargo miri test --lib -- "${args[@]}" 2>&1 | tee miri.log
+      # A filter that matches no test passes with nothing run, so a renamed
+      # module would leave the job green over nothing.
+      - name: Every listed module ran a test
+        run: |
+          set -euo pipefail
+          missing=0
+          while IFS= read -r filter; do
+            ran=$(grep -cF "test $filter" miri.log || true)
+            echo "$filter $ran test line(s)"
+            if [ "$ran" -eq 0 ]; then
+              echo "::error::ops/miri/unit-tests.txt lists $filter and no test under it ran"
+              missing=1
+            fi
+          done < <(grep -vE '^[[:space:]]*(#|--|$)' ops/miri/unit-tests.txt)
+          {
+            echo "### Miri"
+            echo
+            echo '```text'
+            grep -E '^test result: ' miri.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$missing"
+
   # Single aggregate gate for branch protection: green only if every other
   # job succeeded. Require just this check so the protection rule survives
   # matrix changes without re-listing per-job contexts.
@@ -1537,7 +1618,7 @@ jobs:
 
   ci-success:
     # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 0.0 min, but it waits on 16 needs.
+    # group, which never supersedes. Observed: 0.0 min, but it waits on 17 needs.
     timeout-minutes: 10
     name: CI success
     # Not on the nightly schedule: that run starts the macOS jobs only, and
@@ -1558,7 +1639,7 @@ jobs:
     # holds it.
     needs: [check, test, test-results, hook-shellcheck, install-sh, deb-package, rpm-packaging,
             homebrew-formula, tsan-verdict, bench-scripts, features,
-            crate-package, audit, fuzz-check,
+            crate-package, audit, fuzz-check, miri,
             code-scanning-clean, symbol-split, pre-push-scenarios]
     runs-on: ubuntu-24.04
     steps:

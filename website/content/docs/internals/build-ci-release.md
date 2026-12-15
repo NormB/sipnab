@@ -466,10 +466,10 @@ Troubleshooting:
 
 ### What actually gates a merge
 
-`ci-success` requires every other job in `ci.yml` but the macOS leg of Check — sixteen of them: **`check`,
+`ci-success` requires every other job in `ci.yml` but the macOS leg of Check — seventeen of them: **`check`,
 `test`, `test-results`, `install-sh`, `deb-package`, `rpm-packaging`,
 `homebrew-formula`, `tsan-verdict`, `bench-scripts`, `features`,
-`crate-package`, `audit`, `fuzz-check`, `code-scanning-clean`,
+`crate-package`, `audit`, `fuzz-check`, `miri`, `code-scanning-clean`,
 `symbol-split`, `pre-push-scenarios`**.
 
 `ci_success_gates_every_job` in
@@ -605,6 +605,10 @@ Their contents are worth spelling out.
 - **`test-macos`**: the same suite on macOS, through `test`'s steps (`*test-steps`), in shards by the same rule.
 - **`audit`**: `cargo-audit` and `cargo-deny`.
 - **`fuzz-check`**: the `fuzz/` workspace compiles.
+- **`miri`**: Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](@/docs/internals/testing.md#miri).
+  - [`ops/miri/unit-tests.txt`](https://github.com/NormB/sipnab/blob/main/ops/miri/unit-tests.txt) names the tests, and the job also runs every test of the `sipnab-bpf-types` crate.
+  - `MIRI_TOOLCHAIN` pins the nightly by date. Miri ships with the compiler, so that one value pins both.
+  - The job fails when a listed module ran no test.
 
 #### The suite in shards
 

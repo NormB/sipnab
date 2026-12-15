@@ -1367,7 +1367,11 @@ fn check_dropped_ids(
 ///
 /// Test builds only. A library has no business doing work at load time, and
 /// production resolves users during privilege drop, before any thread exists.
-#[cfg(all(test, target_os = "linux"))]
+///
+/// Not under Miri: it runs `.init_array` entries, has no `getpwnam_r`, and
+/// would stop every unit test of the crate here before the first one ran.
+/// Miri loads no NSS module, so it has no such deadlock to avoid.
+#[cfg(all(test, target_os = "linux", not(miri)))]
 mod nss_preload {
     /// Walks the whole nsswitch chain for a name nothing can resolve.
     ///

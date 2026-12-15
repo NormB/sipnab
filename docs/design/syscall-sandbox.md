@@ -747,7 +747,7 @@ either.
 - **Does the glibc NSS `dlopen` happen after the filter installs?**
   `drop_privileges` pre-loads NSS during `getpwnam_r`
   ([`src/privilege.rs:967`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L967)<!-- "libc::getpwnam_r( c_user.as_ptr()," -->, and the `.init_array`
-  pre-load at [`:1413`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1413)<!-- "static PRELOAD_NSS:" --> exists because of a related
+  pre-load at [`:1417`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L1417)<!-- "static PRELOAD_NSS:" --> exists because of a related
   deadlock), so the *drop* is covered. Reverse DNS runs on a background thread
   ([`src/names.rs:270`](https://github.com/NormB/sipnab/blob/main/src/names.rs#L270)<!-- "let _ = std::thread::Builder::new()" -->) and may `dlopen` a different module
   later. Unverified which modules, and whether the first `getnameinfo` after the

@@ -59,6 +59,22 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/internals/build-ci-release.md",
         ],
     ),
+    // "Miri" names `rustup toolchain install --component` and libtest's
+    // `--skip=`.
+    (
+        "component",
+        &[
+            "docs/internals/testing.md",
+            "website/content/docs/internals/testing.md",
+        ],
+    ),
+    (
+        "skip",
+        &[
+            "docs/internals/testing.md",
+            "website/content/docs/internals/testing.md",
+        ],
+    ),
     // The commit-message rule (class I) names `git interpret-trailers --parse`
     // and `--no-divider`.
     (
