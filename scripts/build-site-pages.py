@@ -1349,7 +1349,7 @@ def render(src: str, text: str, want_h1: str, title: str, weight: int,
     # the lead_in_body mark (see `_INT.lead_repeats`) cannot differ between
     # an operator page and a developer page.
     head = _INT.frontmatter(
-        title, weight, description, has_diagrams, _INT.lead_repeats(description, body), src
+        title, weight, description, has_diagrams, _INT.lead_repeats(description, body)
     )
     if has_callout:
         body = LAW_CALLOUT_SHORTCODE + "\n" + body

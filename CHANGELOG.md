@@ -27,6 +27,12 @@ entry that carries them.
   - Effect: The README and 25 docs pages that turn on keeping, decrypting or forwarding call audio open with the same callout.
   - Docs: [Laws on capturing and recording calls](docs/recording-law.md)
 
+### Removed
+
+- **The source footer under every docs page of sipnab.com.**
+  - Was: Each docs page ended with "Edit this page on GitHub" and a "Last changed" line that named a release or a date.
+  - Effect: No page carries either line. A docs page ends with its previous and next links.
+
 ## [0.5.293] - 2026-12-15
 
 ### Added

@@ -6519,7 +6519,7 @@ fn packaging_scripts_reference_existing_paths() -> Result<(), TestError> {
             //
             // `sipnab.js` is NOT here and must keep existing: it is text, the
             // export guard reads it, and its absence is a real failure.
-            const GENERATED: [&str; 10] = [
+            const GENERATED: [&str; 9] = [
                 "website/public",
                 "build/",
                 "target/",
@@ -6536,9 +6536,6 @@ fn packaging_scripts_reference_existing_paths() -> Result<(), TestError> {
                 // pages.yml writes the GitHub star count here at deploy
                 // (scripts/github-stars.py); it is never committed.
                 "website/data/github.toml",
-                // pages.yml writes the docs pages' change history here at
-                // deploy (scripts/doc-history.py); it is never committed.
-                "website/data/doc-history.toml",
                 // pages.yml writes the deploy stamp here before the build
                 // (scripts/pages-live.py stamp); it is never committed.
                 "website/static/deploy-stamp.txt",
@@ -12535,24 +12532,6 @@ fn pages_writes_the_star_count_before_it_builds_the_site() -> Result<(), TestErr
     Ok(())
 }
 
-// ---- The docs pages' "Last changed" line ----
-
-/// The history the docs footer states comes from the file the deploy
-/// generates, `website/data/doc-history.toml`, and nothing commits it.
-///
-/// A committed date could only describe the commit before the one that wrote
-/// it, so the file is derived from git at deploy time by
-/// `scripts/doc-history.py`. A local `zola build` has no such file, and the
-/// footer then shows the edit link alone.
-#[test]
-fn doc_history_comes_from_the_generated_data_file() -> Result<(), TestError> {
-    let rel = "website/data/doc-history.toml";
-    let (tracked, ignored) = tracked_and_ignored(rel)?;
-    assert!(!tracked, "{rel} is tracked; it is generated at deploy time");
-    assert!(ignored, "{rel} is not in .gitignore");
-    Ok(())
-}
-
 /// Whether git tracks `rel` (`ls-files --error-unmatch`), and whether
 /// `.gitignore` ignores it (`check-ignore --no-index`), in the repository
 /// under test.
@@ -12566,129 +12545,117 @@ fn tracked_and_ignored(rel: &str) -> Result<(bool, bool), TestError> {
     Ok((tracked.status.success(), ignored.success()))
 }
 
-/// The deploy checks out the full history with its tags, writes the docs
-/// history, and only then builds the site. A shallow checkout has neither the
-/// commits nor the tags the script reads, and every page would read as
-/// changed in the one commit the checkout holds.
-#[test]
-fn pages_writes_the_doc_history_before_it_builds_the_site() -> Result<(), TestError> {
-    let wf = ".github/workflows/pages.yml";
-    let yaml = read(wf)?;
-    let checkout = line_of(&yaml, "- uses: actions/checkout@", wf)?;
-    let depth = line_of(&yaml, "fetch-depth: 0", wf)?;
-    let derive = line_of(&yaml, "python3 scripts/doc-history.py", wf)?;
-    let build = line_of(&yaml, "run: zola build", wf)?;
-    assert!(
-        checkout < depth && depth < derive && derive < build,
-        "{wf} must check out the full history (line {}), write the docs history \
-         (line {}) and build (line {}), in that order",
-        depth + 1,
-        derive + 1,
-        build + 1
-    );
-    let step = workflow_step_body(wf, "Write the docs pages' change history")?;
-    assert!(
-        step.contains("--write website/data/doc-history.toml"),
-        "the step does not write the file page.html reads:\n{step}"
-    );
-    assert!(
-        yaml.contains("- 'scripts/doc-history.py'"),
-        "{wf}'s paths filter does not list scripts/doc-history.py, so a change \
-         to the script would not rebuild the site"
-    );
-    Ok(())
-}
+// ---- No page ends with a line about its source or its last change ----
 
-/// The file "Edit this page on GitHub" names, by the rule in
-/// `website/templates/page.html`: the page's `[extra] source` when it has one
-/// (a generated mirror), else the page's own file under `website/content/`.
-fn footer_source(page_rel: &str, page_text: &str) -> String {
-    let front = page_text
-        .strip_prefix("+++\n")
-        .and_then(|rest| rest.split_once("\n+++").map(|(front, _)| front))
-        .unwrap_or("");
-    let mut in_extra = false;
-    for line in front.lines() {
-        let line = line.trim();
-        if line.starts_with('[') {
-            in_extra = line == "[extra]";
-            continue;
-        }
-        if in_extra && let Some(value) = line.strip_prefix("source = ") {
-            return value.trim_matches('"').to_owned();
-        }
-    }
-    page_rel.to_owned()
-}
+/// The wording of the footer every docs page once ended with: a link to the
+/// page's source file, and the release or the date of its last change.
+const SOURCE_FOOTER_WORDS: [&str; 3] = ["Edit this page", "Last changed", "not yet in a release"];
 
-/// The `[url, source]` footer pins of `e2e/tests/smoke.spec.js`.
-fn smoke_footer_pins(spec: &str) -> Vec<(String, String)> {
-    spec.lines()
-        .filter_map(|line| {
-            let inner = line.trim().strip_prefix("['/docs/")?.strip_suffix("'],")?;
-            let (url, source) = inner.split_once("', '")?;
-            Some((format!("/docs/{url}"), source.to_owned()))
-        })
+/// The class names that footer was styled and tested by.
+const SOURCE_FOOTER_CLASSES: [&str; 2] = ["doc-source", "doc-history"];
+
+/// What of the source footer `text` holds: its wording, in any case, and its
+/// class names.
+fn source_footer_traces(text: &str) -> Vec<&'static str> {
+    let lower = text.to_lowercase();
+    SOURCE_FOOTER_WORDS
+        .into_iter()
+        .filter(|words| lower.contains(&words.to_lowercase()))
+        .chain(
+            SOURCE_FOOTER_CLASSES
+                .into_iter()
+                .filter(|class| text.contains(class)),
+        )
         .collect()
 }
 
-#[test]
-fn footer_source_reads_the_generated_pages_source() {
-    let page = "+++\ntitle = \"T\"\n\n[extra]\nsource = \"docs/x.md\"\n+++\nbody\n";
-    assert_eq!(
-        footer_source("website/content/docs/x.md", page),
-        "docs/x.md",
-        "a generated mirror's footer names its docs/ source"
-    );
+/// Every file under `rel`, at any depth, as a path from the repository root.
+fn files_under(rel: &str) -> Result<Vec<String>, TestError> {
+    let mut out = Vec::new();
+    let mut stack = vec![repo().join(rel)];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(inside) = path.strip_prefix(repo()) {
+                out.push(inside.to_string_lossy().into_owned());
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
 }
 
+/// No page of the site says where its source file is or when it last changed.
+///
+/// Every docs page ended with "Edit this page on GitHub" and "Last changed in
+/// vX.Y.Z (date)." or "Last changed on date, after vX.Y.Z; not yet in a
+/// release.", written by `page.html` from the page's front matter and from a
+/// file the deploy derived from git. The footer is gone from every page. A
+/// page is built from the templates, the stylesheet and the content, so none
+/// of the three may hold its wording or its classes, and no page's front
+/// matter may name a source file for a template to link.
 #[test]
-fn footer_source_names_a_hand_written_page_itself() {
-    let page = "+++\ntitle = \"T\"\n+++\nsource = \"docs/x.md\" in the body\n";
-    assert_eq!(
-        footer_source("website/content/docs/x.md", page),
-        "website/content/docs/x.md",
-        "a page with no [extra] source names its own file; body text is not front matter"
-    );
-}
-
-#[test]
-fn footer_source_ignores_a_source_key_outside_extra() {
-    let page = "+++\nsource = \"docs/y.md\"\n[taxonomies]\nsource = \"docs/z.md\"\n+++\n";
-    assert_eq!(
-        footer_source("website/content/docs/x.md", page),
-        "website/content/docs/x.md",
-        "only [extra] source is read by the template"
-    );
-}
-
-/// The e2e footer pins run only in CI (this host has no Playwright browser),
-/// so a page that changes from hand-written to generated left a stale pin
-/// that only CI saw. This reads each pin against the page's front matter, by
-/// the template's rule, so the suite fails first.
-#[test]
-fn the_e2e_footer_pins_match_each_pages_front_matter() -> Result<(), TestError> {
-    let pins = smoke_footer_pins(&read("e2e/tests/smoke.spec.js")?);
-    assert!(
-        pins.len() >= 4,
-        "found {} footer pin(s) in smoke.spec.js; the parse no longer matches its table",
-        pins.len()
-    );
-    for (url, pinned) in &pins {
-        let rel = format!("website/content{}.md", url.trim_end_matches('/'));
-        let want = footer_source(&rel, &read(&rel)?);
-        assert_eq!(
-            pinned, &want,
-            "smoke.spec.js pins {url} to {pinned}, but {rel}'s footer names {want}"
-        );
+fn no_page_is_built_with_a_source_footer() -> Result<(), TestError> {
+    let mut found = Vec::new();
+    let mut read_files = 0usize;
+    for dir in ["website/templates", "website/sass", "website/content"] {
+        for rel in files_under(dir)? {
+            let Ok(text) = std::fs::read_to_string(repo().join(&rel)) else {
+                continue;
+            };
+            read_files += 1;
+            for trace in source_footer_traces(&text) {
+                found.push(format!("{rel}: {trace:?}"));
+            }
+            let front = text
+                .strip_prefix("+++\n")
+                .and_then(|rest| rest.split_once("\n+++"))
+                .map_or("", |(front, _)| front);
+            if front.lines().any(|line| line.starts_with("source = ")) {
+                found.push(format!("{rel}: a `source` key in its front matter"));
+            }
+        }
     }
     assert!(
-        pins.iter().any(|(_, s)| s.starts_with("docs/")),
-        "no pin covers a generated page"
+        read_files >= 100,
+        "read {read_files} template, stylesheet and content files; the walk no longer finds the site"
     );
     assert!(
-        pins.iter().any(|(_, s)| s.starts_with("website/content/")),
-        "no pin covers a hand-written page"
+        found.is_empty(),
+        "the site would build a page with a line about its source or its last change:\n  {}",
+        found.join("\n  ")
     );
     Ok(())
+}
+
+/// The check above finds each wording of the footer, in the case a template
+/// could give it, and each class, and reads ordinary prose as clean.
+#[test]
+fn the_source_footer_check_finds_each_wording_and_class() {
+    assert_eq!(
+        source_footer_traces("<a href=\"x\">Edit this page on GitHub</a>"),
+        ["Edit this page"],
+        "the edit link"
+    );
+    assert_eq!(
+        source_footer_traces(
+            "<span>LAST CHANGED on 2026-10-11, after v0.5.211; not yet in a release.</span>"
+        ),
+        ["Last changed", "not yet in a release"],
+        "the history line, in capitals"
+    );
+    assert_eq!(
+        source_footer_traces(
+            "<footer class=\"doc-source\"><span class=\"doc-history\"></span></footer>"
+        ),
+        ["doc-source", "doc-history"],
+        "the two classes"
+    );
+    assert_eq!(
+        source_footer_traces("This page changed last week. Edit the page's source under docs/."),
+        Vec::<&str>::new(),
+        "prose that only shares words with the footer"
+    );
 }
