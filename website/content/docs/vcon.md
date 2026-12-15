@@ -988,7 +988,7 @@ Stop both by the process IDs the commands recorded: `kill -INT "$SIPNAB_PID"` an
 - The rule's `dir` stays empty while audio arrives, and
   `GET /v1/persistence` answers `{"authorized":false,"enabled":false}`: the
   run is sipnab 0.5.232 or earlier, which has the defect noted above. Upgrade
-  to the release after 0.5.232, or start sipnab with the workaround.
+  to 0.5.233 or later, or start sipnab with the workaround.
 
 ### Send a call's audio as RTP
 
@@ -1909,13 +1909,13 @@ stop, such as what leaves the host over the network.
   `"authorized": false`, and no request makes it write.
 - In sipnab 0.5.232 and earlier the control stops vCon containers only:
   `-O`, `--export-audio` and the MCP file tools go on writing, and a run whose
-  only writer is `-O` reports `"authorized": false`. The release after
-  0.5.232 stops them all.
+  only writer is `-O` reports `"authorized": false`. From 0.5.233 the
+  control stops them all.
 - In sipnab 0.5.232 and earlier, a run that writes through `[[vcon.rule]]`
   and serves `--api` reports `"authorized": false` from the start, and its
   rules write no container.
-  [#630](https://github.com/NormB/sipnab/pull/630) fixes it in the next
-  release. On 0.5.232 and earlier, use `--export-vcon-when` on a run that
+  [#630](https://github.com/NormB/sipnab/pull/630) fixes it in 0.5.233.
+  On 0.5.232 and earlier, use `--export-vcon-when` on a run that
   serves the API.
 
 **Steps.** This run takes its calls from a HEP listener, so it keeps
