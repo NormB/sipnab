@@ -642,20 +642,45 @@ pub fn permission_refusal(owner: u32, me: u32, mode: u32, regular: bool) -> Opti
 /// Returns the refusal's text, naming the mode, or `None` to proceed.
 #[must_use]
 pub fn secret_file_refusal(owner: u32, me: u32, mode: u32, regular: bool) -> Option<String> {
+    Some(match secret_file_fault(owner, me, mode, regular)? {
+        SecretFileFault::WorldWritable => format!(
+            "can be written by every user (mode {:04o}); chmod o-w it",
+            mode & 0o7777
+        ),
+        SecretFileFault::WorldReadable => format!(
+            "can be read by every user (mode {:04o}); chmod o-r it",
+            mode & 0o7777
+        ),
+    })
+}
+
+/// Why [`secret_file_refusal`] refuses a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SecretFileFault {
+    /// Every user can write the file.
+    WorldWritable,
+    /// The file is the reader's own, and every user can read it.
+    WorldReadable,
+}
+
+/// The decision of [`secret_file_refusal`], apart from its text.
+///
+/// The decision is separate so that the Kani proofs at the foot of this file
+/// can call it: Kani cannot bound the loops inside `format!`.
+const fn secret_file_fault(
+    owner: u32,
+    me: u32,
+    mode: u32,
+    regular: bool,
+) -> Option<SecretFileFault> {
     if !regular {
         return None;
     }
     if mode & 0o002 != 0 {
-        return Some(format!(
-            "can be written by every user (mode {:04o}); chmod o-w it",
-            mode & 0o7777
-        ));
+        return Some(SecretFileFault::WorldWritable);
     }
     if owner == me && mode & 0o004 != 0 {
-        return Some(format!(
-            "can be read by every user (mode {:04o}); chmod o-r it",
-            mode & 0o7777
-        ));
+        return Some(SecretFileFault::WorldReadable);
     }
     None
 }
@@ -1340,6 +1365,88 @@ fn check_dropped_ids(
         );
     }
     Ok(())
+}
+
+/// Kani proofs: the secret-file rule for every owner, every reader and every
+/// mode word. Run with `cargo kani --lib --features mcp-http`; see
+/// docs/internals/testing.md.
+#[cfg(kani)]
+mod proofs {
+    use super::{SecretFileFault, secret_file_fault};
+
+    /// A regular file every user can write is refused as world-writable,
+    /// whoever owns it, whoever reads it and whatever its other mode bits.
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn a_world_writable_secret_file_is_always_refused() {
+        let (owner, me, mode): (u32, u32, u32) = (kani::any(), kani::any(), kani::any());
+        kani::assume(mode & 0o002 != 0);
+        assert_eq!(
+            secret_file_fault(owner, me, mode, true),
+            Some(SecretFileFault::WorldWritable),
+            "a world-writable regular file was not refused as world-writable"
+        );
+    }
+
+    /// The reader's own regular file that every user can read is refused,
+    /// whatever its other mode bits.
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn the_readers_own_world_readable_secret_file_is_refused() {
+        let (me, mode): (u32, u32) = (kani::any(), kani::any());
+        kani::assume(mode & 0o004 != 0);
+        assert!(
+            secret_file_fault(me, me, mode, true).is_some(),
+            "the reader's own world-readable file was read"
+        );
+    }
+
+    /// Only the "other" read and write bits can refuse a file: with both
+    /// clear, no owner, group, execute, set-ID or file-type bit does, and with
+    /// either set, none of those bits changes the answer.
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn no_bit_but_other_read_and_other_write_decides() {
+        let (owner, me, mode): (u32, u32, u32) = (kani::any(), kani::any(), kani::any());
+        let verdict = secret_file_fault(owner, me, mode, true);
+        if mode & 0o006 == 0 {
+            assert_eq!(
+                verdict, None,
+                "a file with neither other bit set was refused"
+            );
+        }
+        assert_eq!(
+            verdict,
+            secret_file_fault(owner, me, mode & 0o006, true),
+            "a bit other than other-read and other-write changed the verdict"
+        );
+    }
+
+    /// Another user's regular file is refused exactly when every user can
+    /// write it: a `root 0644` secret mount is read.
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn another_users_secret_file_is_refused_only_when_world_writable() {
+        let (owner, me, mode): (u32, u32, u32) = (kani::any(), kani::any(), kani::any());
+        kani::assume(owner != me);
+        assert_eq!(
+            secret_file_fault(owner, me, mode, true).is_some(),
+            mode & 0o002 != 0,
+            "another user's file was refused while not world-writable, or read while it was"
+        );
+    }
+
+    /// A pipe, a FIFO or a device is never refused.
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn a_secret_that_is_not_a_regular_file_is_never_refused() {
+        let (owner, me, mode): (u32, u32, u32) = (kani::any(), kani::any(), kani::any());
+        assert_eq!(
+            secret_file_fault(owner, me, mode, false),
+            None,
+            "a secret that is not a regular file was refused"
+        );
+    }
 }
 
 /// Load every configured NSS backend before the test harness spawns a thread.

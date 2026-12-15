@@ -1455,6 +1455,105 @@ jobs:
       - name: Check fuzz targets
         run: cd fuzz && cargo check
 
+  # Kani, a bounded model checker for Rust, proves every `#[kani::proof]`
+  # harness under src/: for each one, that no input within its stated bound
+  # panics, reads out of bounds, overflows or breaks the harness's
+  # assertions. docs/internals/testing.md ("Kani proofs") lists each proof,
+  # its bound and what it does not cover.
+  #
+  # Three pins, each exact. Kani 0.68.0 is the `kani-verifier` crate at that
+  # version, built with `--locked`; its release bundle (the compiler, CBMC
+  # and Kani's own standard library) is one archive checked against
+  # KANI_SHA256; and the bundle is built against exactly one nightly, the one
+  # its `rust-toolchain-version` file names, which is KANI_TOOLCHAIN. Kani
+  # refuses to set up with any other. To move Kani, change the three values
+  # together: the hash is the asset's `digest` in `gh api
+  # repos/model-checking/kani/releases/tags/kani-<version>`.
+  kani:
+    # Bounds how long this job can hold the main-branch concurrency
+    # group, which never supersedes.
+    timeout-minutes: 30
+    name: Kani proofs
+    # ubuntu-24.04-arm: the proofs are of the aarch64 build, the one the
+    # Linux leg of Check and the suite also build.
+    runs-on: ubuntu-24.04-arm
+    env:
+      KANI_VERSION: '0.68.0'
+      KANI_TOOLCHAIN: 'nightly-2026-08-21'
+      KANI_SHA256: '0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c'
+      # Not the workflow's -Dwarnings: Kani compiles with its own nightly,
+      # and a lint that nightly has and the stable pin does not would fail a
+      # proof for a reason that is not the proof. Check and the feature
+      # matrix hold the warnings on the stable pin.
+      RUSTFLAGS: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      # The nightly the bundle was built against, through the retrying
+      # installer, so Kani's own setup downloads no toolchain.
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: ${{ env.KANI_TOOLCHAIN }}
+      - name: Install libpcap
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+      - name: Fetch the Kani bundle (pinned, cached)
+        id: bundle
+        uses: ./.github/actions/pinned-download
+        with:
+          name: kani
+          version: ${{ env.KANI_VERSION }}
+          sha256: ${{ env.KANI_SHA256 }}
+          url: https://github.com/model-checking/kani/releases/download/kani-${{ env.KANI_VERSION }}/kani-${{ env.KANI_VERSION }}-aarch64-unknown-linux-gnu.tar.gz
+          file: kani.tar.gz
+      # `cargo kani setup` with both `--use-local-*` options unpacks the
+      # verified archive and links the installed toolchain; it downloads
+      # nothing. Without them it fetches the bundle itself, unchecked.
+      - name: Install Kani
+        env:
+          KANI_BUNDLE: ${{ steps.bundle.outputs.path }}
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup --use-local-bundle "$KANI_BUNDLE" --use-local-toolchain "$(rustc --print sysroot)"
+          cargo kani --version
+      # `mcp-http` on top of the default features: the login throttle is
+      # compiled only with it. `--lib`: every harness is in the library, and
+      # without it Kani compiles the crate a second time for the binary. A
+      # harness added outside the library fails the count below.
+      - name: Prove every harness
+        run: |
+          set -o pipefail
+          cargo kani --lib --features mcp-http 2>&1 | tee kani.log
+      # `cargo kani` succeeds when it finds no harness at all. The count it
+      # proved must be the count of `#[kani::proof]` attributes in the tree,
+      # so a harness that stops being compiled fails here instead of passing
+      # unproved.
+      - name: Every harness in the tree was proved
+        run: |
+          set -euo pipefail
+          want=$(grep -rhoE '^\s*#\[kani::proof\]' src | wc -l || true)
+          got=$(sed -n 's/^Complete - \([0-9][0-9]*\) successfully verified harnesses, 0 failures, \([0-9][0-9]*\) total\.$/\1 \2/p' kani.log)
+          echo "harnesses in src/: $want; proved and total: ${got:-none reported}"
+          if [ "$want" -eq 0 ] || [ "$got" != "$want $want" ]; then
+            echo "::error::Kani proved '${got:-nothing}' of the $want harnesses under src/"
+            exit 1
+          fi
+          {
+            echo "### Kani proofs"
+            echo
+            echo "$want of $want harnesses proved, with Kani $KANI_VERSION."
+            echo
+            echo '```text'
+            grep -E '^(Checking harness |VERIFICATION:- |Verification Time: )' kani.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Single aggregate gate for branch protection: green only if every other
   # job succeeded. Require just this check so the protection rule survives
   # matrix changes without re-listing per-job contexts.
@@ -1495,7 +1594,7 @@ jobs:
 
   ci-success:
     # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 0.0 min, but it waits on 16 needs.
+    # group, which never supersedes. Observed: 0.0 min, but it waits on 17 needs.
     timeout-minutes: 10
     name: CI success
     if: always()
@@ -1515,7 +1614,7 @@ jobs:
     # holds it.
     needs: [check, test, test-results, hook-shellcheck, install-sh, deb-package, rpm-packaging,
             homebrew-formula, tsan-verdict, bench-scripts, features,
-            crate-package, audit, fuzz-check,
+            crate-package, audit, fuzz-check, kani,
             code-scanning-clean, symbol-split, pre-push-scenarios]
     runs-on: ubuntu-24.04
     steps:
