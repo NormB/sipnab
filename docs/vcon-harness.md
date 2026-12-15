@@ -1,5 +1,11 @@
 # The vCon capture stack
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 OpenSIPS routes the call, rtpengine carries the media, sipnab watches both
 without taking part, and a conserver keeps what comes out. This page is how to
 build that, operate it, prove it works, and recognize the failure modes that

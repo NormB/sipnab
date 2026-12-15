@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: MIT OR Apache-2.0 #}
+{# SPDX-FileCopyrightText: The sipnab contributors #}
+{#- The callout at the top of every docs page that tells a reader to keep,
+    write, decrypt or forward call audio or call content. One template, so
+    the wording cannot differ between pages: scripts/build-site-pages.py
+    puts a call to it where the source page in docs/ carries the same words
+    as a GitHub alert (LAW_CALLOUT there). tests/recording_law_notice_test.rs
+    holds the two wordings together and lists the pages. -#}
+<aside class="law-callout" role="note" aria-label="Check the law before you capture calls">
+<p><strong class="law-callout-label">Important:</strong> <strong>Check the law before you capture calls.</strong> The law regulates capturing or recording calls. You are responsible for determining that yours is lawful before you start: <a href="{{ get_url(path='@/docs/recording-law.md') }}">Recording law by jurisdiction</a>. It is not legal advice.</p>
+</aside>

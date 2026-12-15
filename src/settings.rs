@@ -1025,6 +1025,7 @@ pub const FILE_ONLY: &[(&str, &str, FileOnly)] = &[
     ("action_limits", "max_ban_secs", FileOnly::Tuning),
     ("tfps", "db", FileOnly::Tuning),
     ("g729", "auto_install", FileOnly::Tuning),
+    ("capture", "recording_law_acknowledged", FileOnly::Tuning),
     ("fleet", "heartbeat_secs", FileOnly::Tuning),
     ("fleet", "spool_max_files", FileOnly::Tuning),
     ("fleet", "call_push", FileOnly::Tuning),

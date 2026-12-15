@@ -1,5 +1,11 @@
 # Export one observed call as a vCon
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 Something downstream wants the call rather than the packets.
 
 - Examples are a conversation archive, a compliance store, or an agent that reasons over calls.

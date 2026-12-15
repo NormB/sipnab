@@ -23,6 +23,21 @@
 {% set gh = load_data(path="data/github.toml", required=false) %}
 {% set has_stars = gh and gh.stars is number %}
 {% set has_test_count = suite and suite.automated_tests is number %}
+<!-- A notice to whoever runs sipnab, not a feature: capturing calls is
+     regulated. It is the first thing in the page, above the hero, so that it
+     is on the first screen at 1280x720 and at 390x844. Plain HTML, no script
+     and no dismiss button; the "Important" label is text, so the warning is
+     not carried by color alone. Its place, wording and link are held by
+     tests/recording_law_notice_test.rs, and its place on the first screen by
+     e2e/tests/recording-law.spec.js. -->
+<aside class="legal-note" role="note" aria-labelledby="legal-note-title">
+  <div class="legal-note-inner">
+    <p class="legal-note-label"><span class="legal-note-icon" aria-hidden="true">!</span>Important</p>
+    <h2 class="legal-note-title" id="legal-note-title">Check the law before you capture calls</h2>
+    <p class="legal-note-text">Capturing or recording telephone calls, or their audio, is regulated: in many places it needs the consent of one party or of every party, a notice to the people on the call, or a legal authorization, and some uses are crimes. You are responsible for determining that your capture is lawful before you start. See <a href="{{ get_url(path='@/docs/recording-law.md') }}">Laws on capturing and recording calls</a>, listed by jurisdiction. It is not legal advice.</p>
+  </div>
+</aside>
+
 <!-- Hero -->
 <section class="hero">
   <div class="hero-bg" aria-hidden="true"></div>
@@ -54,16 +69,6 @@
   </div>
 
 </section>
-
-<!-- A notice to whoever runs sipnab, not a feature: capturing calls is
-     regulated. Plain HTML, no script. Its wording and its link are held by
-     tests/recording_law_notice_test.rs. -->
-<aside class="legal-note" role="note" aria-labelledby="legal-note-title">
-  <div class="legal-note-inner">
-    <h2 class="legal-note-title" id="legal-note-title">Check the law before you capture calls</h2>
-    <p class="legal-note-text">Capturing or recording telephone calls, or their audio, is regulated. In many places it needs the consent of one party or of every party, a notice to the people on the call, or a legal authorization, and some uses are crimes. Whoever runs sipnab is responsible for determining that their capture is lawful before they start. <a href="{{ get_url(path='@/docs/recording-law.md') }}">Laws on capturing and recording calls</a> lists the governing law and its official source for each jurisdiction it covers. It is not legal advice.</p>
-  </div>
-</aside>
 
 <!-- System map: what sipnab reads, works out and serves. Its own section,
      outside .hero, so the hero's gradient is sized by the hero copy alone and

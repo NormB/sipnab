@@ -9,6 +9,20 @@
 // below asserts something the page must CONTAIN to be useful.
 
 const { test, expect } = require('@playwright/test');
+const fs = require('fs');
+const path = require('path');
+
+// The site as the build wrote it, for the test that reads every page.
+const PUBLIC_DIR = path.join(__dirname, '..', '..', 'website', 'public');
+
+/** Every .html file under `dir`, at any depth. */
+function htmlFiles(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return htmlFiles(full);
+    return entry.name.endsWith('.html') ? [full] : [];
+  });
+}
 
 test.describe('homepage', () => {
   test('states what sipnab is and offers a download', async ({ page }) => {
@@ -123,27 +137,26 @@ test.describe('documentation', () => {
     expect(text.length).toBeGreaterThan(500);
   });
 
-  // The footer under every docs page. The link goes to the file a reader
-  // would change: the source under docs/ for a generated page, the page's own
-  // file for a hand-written one. The history line exists only when the
-  // deploy wrote website/data/doc-history.toml (scripts/doc-history.py); a
-  // build without it shows the link alone, so the line is checked when present.
-  const HISTORY = /^Last changed (in v\d+\.\d+\.\d+ \(\d{4}-\d{2}-\d{2}\)|on \d{4}-\d{2}-\d{2}, after v\d+\.\d+\.\d+; not yet in a release)\.$/;
-  for (const [url, source] of [
-    ['/docs/filter-dsl/', 'docs/filter-dsl.md'],
-    ['/docs/cli/', 'docs/cli-reference.md'],
-    ['/docs/internals/threading/', 'docs/internals/threading.md'],
-    ['/docs/benchmarks/', 'docs/benchmarks.md'],
-    ['/docs/api-clients/', 'website/content/docs/api-clients.md'],
-  ]) {
-    test(`${url} links to ${source} on GitHub`, async ({ page }) => {
+  // No page says where its source file is or when it last changed. Every
+  // docs page once ended with "Edit this page on GitHub" and a "Last changed"
+  // line; the footer is gone from all of them. Read from the build itself, so
+  // a page no test visits is held to it too.
+  test('no built page ends with a source footer', () => {
+    test.skip(!fs.existsSync(PUBLIC_DIR), 'no local build to read (SIPNAB_E2E_BASE_URL names a remote site)');
+    const pages = htmlFiles(PUBLIC_DIR);
+    expect(pages.length).toBeGreaterThan(100);
+    const SOURCE_FOOTER = /Edit this page|Last changed|not yet in a release|doc-source|doc-history/i;
+    const carrying = pages.filter((file) => SOURCE_FOOTER.test(fs.readFileSync(file, 'utf8')));
+    expect(carrying.map((file) => path.relative(PUBLIC_DIR, file))).toEqual([]);
+  });
+
+  for (const url of ['/docs/filter-dsl/', '/docs/internals/threading/', '/docs/api-clients/']) {
+    test(`${url} ends with the previous and next links, and no source footer`, async ({ page }) => {
       const res = await page.goto(url);
       expect(res.status()).toBe(200);
-      const footer = page.locator('footer.doc-source');
-      await expect(footer.getByRole('link', { name: 'Edit this page on GitHub' }))
-        .toHaveAttribute('href', `https://github.com/NormB/sipnab/blob/main/${source}`);
-      const history = footer.locator('.doc-history');
-      if (await history.count()) await expect(history).toHaveText(HISTORY);
+      await expect(page.locator('footer.doc-source')).toHaveCount(0);
+      await expect(page.getByText(/Edit this page|Last changed|not yet in a release/)).toHaveCount(0);
+      await expect(page.getByRole('navigation', { name: 'Documentation pages' })).toBeVisible();
     });
   }
 });

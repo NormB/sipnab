@@ -9,6 +9,12 @@
 **Read a SIP call and see why it failed.** SIP is the signaling protocol that
 sets up and tears down voice calls.
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](docs/recording-law.md).
+> It is not legal advice.
+
 - sipnab reads that signaling from one of these sources:
   - a live network interface,
   - a pcap (packet capture) file,

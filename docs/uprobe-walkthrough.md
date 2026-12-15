@@ -1,5 +1,11 @@
 # Reading SIP over TLS without keys — step by step
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 A step-by-step walkthrough of sipnab's uprobe and eBPF capture. It covers:
 
 - what it is;

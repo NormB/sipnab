@@ -28,3 +28,15 @@ rustflags = ["-C", "target-feature=+bulk-memory,+mutable-globals", "--cfg", "get
 # If a future flag pushes a group over again, split that group -- do not put the
 # override back. A green suite under an 8 MiB override says nothing about the
 # frame.
+
+# A run that keeps, writes, decrypts or forwards call audio prints the
+# recording-law notice once for each user and records that under the user's
+# state directory (src/app/recording_law.rs). The tests run such commands
+# thousands of times, many with a home directory made for the one run, and pin
+# what those commands print. This acknowledges the notice for every process
+# cargo starts (`cargo test`, nextest, `cargo run`), so no test prints it or
+# writes under the home directory of whoever runs the suite. It reaches no
+# installed binary. tests/recording_law_runtime_notice_test.rs removes it to
+# test the notice itself.
+[env]
+SIPNAB_RECORDING_LAW_ACKNOWLEDGED = "1"

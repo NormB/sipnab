@@ -11,9 +11,9 @@ CHANGELOG.md.
 
 The rules:
 
-- A release is a tag of the form vX.Y.Z, the same rule scripts/doc-history.py
-  applies. Pre-release tags (v0.1.0-alpha, v0.2.0-beta) and any other tag are
-  not releases. Releases are ordered by version number, not by tag date.
+- A release is a tag of the form vX.Y.Z. Pre-release tags (v0.1.0-alpha,
+  v0.2.0-beta) and any other tag are not releases. Releases are ordered by
+  version number, not by tag date.
 - The command line is src/cli.rs and every file directly in src/cli/ (the
   clap groups flattened into `Cli`, such as the one-shot query groups). A
   file nested deeper is not read, and neither is a file that derives

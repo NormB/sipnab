@@ -1,5 +1,11 @@
 # Send sipnab's vCons to vcon.store
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 vcon.store is a hosted store for
 [vCons](glossary.md#vcon). This page sends the containers sipnab writes to it.
 It uses `sipnab --vcon-forward`, the forwarder that

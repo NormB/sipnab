@@ -1,5 +1,11 @@
 # MCP tool reference: vcon bundle
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 The `vcon` bundle exports, validates and analyzes vCon conversation
 containers, reports a directory of them, reads one from the operator's vCon store, counts the vCon export
 spool, and reports the SIPREC recording metadata a call carried.

@@ -1,5 +1,11 @@
 # MCP tool reference: media bundle
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 The `media` bundle answers where a call's media endpoints came from, why a
 stream has no dialog, and what lies under a quality score, and it exports a
 call's audio.

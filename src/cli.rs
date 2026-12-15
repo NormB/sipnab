@@ -485,20 +485,51 @@ pub const ENVIRONMENT: &[(&str, &str)] = &[
          announced when used",
     ),
     (
+        "SIPNAB_RECORDING_LAW_ACKNOWLEDGED",
+        "Set to `1` or `true` to acknowledge the notice that capturing or recording \
+         calls is regulated, so that no run prints it (see LEGAL). It does not make a \
+         capture or a recording lawful",
+    ),
+    (
         "SIPNAB_PERF_STATS",
         "Set to any value to print per-run work counters to stderr at the end of a \
          headless run",
     ),
 ];
 
+/// What `-h` and `--help` say about the law, after everything else.
+///
+/// The man page's LEGAL section and `app::recording_law`'s run-time notice
+/// say the same; `tests/recording_law_runtime_notice_test.rs` holds the three
+/// together.
+pub const LEGAL: &str = "LEGAL:\n  \
+    Capturing or recording calls is regulated. You are responsible for\n  \
+    determining that yours is lawful before you start:\n  \
+    https://sipnab.com/docs/recording-law/\n  \
+    That page is not legal advice.";
+
+/// What `-h` prints after the options: the examples, then [`LEGAL`].
+fn after_help() -> String {
+    format!("{EXAMPLES}\n\n{LEGAL}")
+}
+
 /// What `--help` prints after the options: the examples, then
-/// [`ENVIRONMENT`].
+/// [`ENVIRONMENT`], then [`LEGAL`] with what a run prints and how to
+/// acknowledge it.
 fn after_long_help() -> String {
     let rows: Vec<String> = ENVIRONMENT
         .iter()
         .map(|(name, what)| format!("  {name}\n          {what}."))
         .collect();
-    format!("{EXAMPLES}\n\nENVIRONMENT:\n{}", rows.join("\n"))
+    format!(
+        "{EXAMPLES}\n\nENVIRONMENT:\n{}\n\n{LEGAL}\n  \
+         A run that keeps, writes, decrypts or forwards call audio or call content\n  \
+         prints a notice of this on stderr, once for each user. To acknowledge it,\n  \
+         set SIPNAB_RECORDING_LAW_ACKNOWLEDGED=1, or recording_law_acknowledged = true\n  \
+         under [capture] in the config file. An acknowledgment stops the notice. It\n  \
+         does not make a capture or a recording lawful.",
+        rows.join("\n")
+    )
 }
 
 /// SIP & RTP capture, analysis, and security tool.
@@ -515,7 +546,7 @@ fn after_long_help() -> String {
     long_about = "sipnab — SIP & RTP capture, analysis, and security tool.\n\n\
         Live capture, call-flow TUI and text search, with security analysis, RTP quality \
         monitoring, and machine-readable output.",
-    after_help = EXAMPLES,
+    after_help = after_help(),
     after_long_help = after_long_help()
 )]
 pub struct Cli {
@@ -927,6 +958,9 @@ pub struct CaptureArgs {
     pub vcon_x5u_ca: Option<std::path::PathBuf>,
 
     /// Write captured packets to a pcap file.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(
         help_heading = "Capture",
         short = 'O',
@@ -4473,6 +4507,9 @@ pub struct McpArgs {
     /// It does not need `--mcp`: `--call-report` and `--json-dialogs` read the
     /// retained audio for the amplitude measurement, so a pcap analysis gets
     /// that finding without starting a server.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(help_heading = "MCP (Model Context Protocol)", long = "retain-audio")]
     pub retain_audio: bool,
 
@@ -4538,6 +4575,9 @@ pub struct McpArgs {
     /// the server to still be root, and creates kernel state that outlives a
     /// crash. `list_tls_libraries` stays available without it, so an agent can
     /// always report what a capture WOULD see.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-allow-tls-capture"
@@ -4933,6 +4973,9 @@ impl clap::ValueEnum for crate::config::TlsProfile {
 pub struct TlsArgs {
     /// TLS private key (PEM) for TLS 1.2 RSA-key-exchange decryption. Only
     /// non-PFS RSA handshakes; ECDHE/DHE (forward secrecy) need --keylog.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(
         help_heading = "TLS / Decryption",
         short = 'k',
@@ -4942,6 +4985,9 @@ pub struct TlsArgs {
     pub tls_key: Option<String>,
 
     /// TLS key log file (NSS SSLKEYLOGFILE format).
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(help_heading = "TLS / Decryption", long, value_name = "FILE")]
     pub keylog: Option<String>,
 
@@ -4953,6 +4999,9 @@ pub struct TlsArgs {
     /// startup and inherited by every child, so a child can never acquire the
     /// `CAP_BPF` an eBPF extractor needs. Start it from a supervisor and pass
     /// the read end here.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(help_heading = "TLS / Decryption", long, value_name = "N")]
     pub keylog_fd: Option<i32>,
 
@@ -4984,11 +5033,17 @@ pub struct TlsArgs {
 
     /// DTLS key log (NSS SSLKEYLOGFILE): extracts SRTP keys from DTLS-SRTP
     /// handshakes via the RFC 5764 exporter (AES-CM profiles).
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(help_heading = "TLS / Decryption", long, value_name = "FILE")]
     pub dtls_keylog: Option<String>,
 
     /// SRTP master-keys file for media decryption (AES-CM, RFC 3711). Also
     /// honors SDES `a=crypto` keys learned from SDP.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(help_heading = "TLS / Decryption", long, value_name = "FILE")]
     pub srtp_keys: Option<String>,
 
@@ -5018,6 +5073,9 @@ pub struct TlsArgs {
     /// libraries yourself with --uprobe-library.
     ///
     /// Needs root (or CAP_SYS_ADMIN + CAP_PERFMON) and a mounted tracefs.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(help_heading = "TLS / Decryption", long = "uprobe-tls")]
     pub uprobe_tls: bool,
 
@@ -5339,6 +5397,9 @@ pub struct VconForwardArgs {
     /// move it out of the spool once the store answers. Captures nothing.
     /// Needs a URL and a credential, from a flag or from `[vcon_forward]` in
     /// the config file. Needs the `vcon` feature.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(
         help_heading = "vCon forwarder",
         long = "vcon-forward",
@@ -5736,6 +5797,9 @@ pub struct VconAudioFetchArgs {
     /// `<uuid>-dialog<N>.wav` or `.ogg` in --vcon-audio-fetch-out. Exit 0
     /// every recording written, 1 any refused, 2 bad settings. Needs the
     /// `vcon` feature.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(
         help_heading = "vCon fetcher",
         long = "vcon-audio-fetch",
@@ -5821,6 +5885,9 @@ pub struct VconFetchArgs {
     /// standard input, one per line. Captures nothing. Needs a URL and a
     /// credential, from a flag or from `[vcon_fetch]` in the config file.
     /// Needs the `vcon` feature.
+    ///
+    /// The law regulates capturing or recording calls: see LEGAL at the end
+    /// of this help.
     #[arg(
         help_heading = "vCon fetcher",
         long = "vcon-fetch",

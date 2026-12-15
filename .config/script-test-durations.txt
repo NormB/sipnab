@@ -31,7 +31,6 @@
 0.117	tests/test_codeql_full_analysis.py
 0.064	tests/test_contract_diff.py
 0.036	tests/test_coverage_matrix.py
-0.357	tests/test_doc_history.py
 0.055	tests/test_doc_registries_agree.py
 1.406	tests/test_download_no_windows_offer.py
 0.358	tests/test_feature_matrix_groups.py

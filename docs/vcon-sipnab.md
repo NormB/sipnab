@@ -1,5 +1,11 @@
 # Send sipnab's vCons to a vCon server
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab can write a [vCon](glossary.md#vcon) for every call it sees.
 
 - Unlike the recording in

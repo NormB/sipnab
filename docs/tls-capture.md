@@ -1,5 +1,11 @@
 # Capture SIP over TLS
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 You have SIP on port 5061. sipnab shows you nothing useful. You want to see
 the signaling. This page picks the method for you.
 

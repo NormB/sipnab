@@ -33,6 +33,7 @@ pub mod https_client;
 #[cfg(all(unix, any(feature = "api", feature = "mcp")))]
 pub mod journal_cli;
 pub mod queries;
+pub mod recording_law;
 pub mod relay_engines;
 pub mod relay_poller;
 pub mod relay_reconciler;

@@ -188,6 +188,11 @@ fn main() {
     }
 
     say_when_headless_only_by_the_build(&cli);
+    sipnab::app::recording_law::say_before_a_capture(
+        &cli,
+        &loaded.config,
+        opens_the_tui(&plan.mode),
+    );
 
     // 7e. The free-disk floor of the run's outputs (`--min-free-disk`):
     //     checked once now, before the capture opens, chroots or drops its
@@ -224,6 +229,19 @@ fn main() {
     // when SIGHUP stopped it (OPS-5). A batch run's stores are kept until the
     // exit rather than freed just before it (see `batch::RunStores`).
     batch::RunStores::release_run_and_exit(stores, 0);
+}
+
+/// Whether this run opens the terminal UI.
+fn opens_the_tui(mode: &RunMode) -> bool {
+    #[cfg(feature = "tui")]
+    {
+        matches!(mode, RunMode::Tui)
+    }
+    #[cfg(not(feature = "tui"))]
+    {
+        let _ = mode;
+        false
+    }
 }
 
 /// Step 7e of [`main`]: the first free-disk check, before the launch. Below a
@@ -380,6 +398,13 @@ fn run_validation_steps(cli: &Cli) -> Result<sipnab::config::LoadedConfig, boots
     //     its own. It applies the config read in step 3a, for
     //     [vcon_forward], and opens no capture: it reads no packet, and clap refused every capture flag
     //     beside it.
+    // The vCon commands below run and exit here, before the capture run's
+    // notice. A configuration that could not be read says nothing yet: the
+    // command it stops prints the error.
+    if let Ok(loaded) = &read {
+        sipnab::app::recording_law::say_before_a_vcon_command(cli, &loaded.config);
+    }
+
     if let Some(code) = bootstrap::run_vcon_forward(cli, &read) {
         sipnab::capture::archive::release_run_and_exit(code);
     }

@@ -1,5 +1,11 @@
 # Run sipnab beside Asterisk
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 sipnab reads the SIP and the audio that pass through Asterisk off the wire.
 So it needs nothing from Asterisk: no module, no configuration change.
 

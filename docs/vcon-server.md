@@ -1,5 +1,11 @@
 # Add a vCon server to an OpenSIPS voice stack
 
+> [!IMPORTANT]
+> **Check the law before you capture calls.** The law regulates capturing or
+> recording calls. You are responsible for determining that yours is lawful
+> before you start: [Recording law by jurisdiction](recording-law.md).
+> It is not legal advice.
+
 A [vCon](glossary.md#vcon) is a JSON container that holds one conversation:
 
 - who took part,
