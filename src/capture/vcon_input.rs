@@ -274,6 +274,8 @@ pub const CONTAINER_MEMBERS: &[&str] = &[
     "dialog",
     "analysis",
     "attachments",
+    "sessions",
+    "events",
 ];
 
 /// The extensions a container declares, in either form it arrives in.
@@ -1656,6 +1658,16 @@ mod tests {
             form_of_bytes(br#"{"vcon":"0.4.0"}"#),
             ContainerForm::Unsigned
         );
+        assert_eq!(
+            form_of_bytes(br#"{"sessions":[]}"#),
+            ContainerForm::Unsigned,
+            "`sessions` marks the unsigned form"
+        );
+        assert_eq!(
+            form_of_bytes(br#"{"events":[]}"#),
+            ContainerForm::Unsigned,
+            "`events` marks the unsigned form"
+        );
         assert_eq!(form_of_bytes(br#"{"vcon": "#), ContainerForm::Unknown);
     }
 
@@ -1931,6 +1943,25 @@ mod tests {
                 rebuild(&json!([1]), "t"),
                 Err(ContainerError::NotObject)
             ));
+        }
+
+        /// core-05 section 6.4: `sessions` and `events` each mark a vCon, so
+        /// a document holding only one of them is a container with no SIP to
+        /// read, not something that is not a vCon.
+        #[test]
+        fn a_core_05_sessions_or_events_array_alone_makes_a_container() {
+            for marker in ["sessions", "events"] {
+                let only = json!({ marker: [] });
+                assert!(
+                    matches!(rebuild(&only, "t"), Err(ContainerError::NoSignaling(_))),
+                    "{marker}"
+                );
+                assert_eq!(
+                    crate::output::vcon_jose::form_of(&only),
+                    crate::output::vcon_jose::Form::Unsigned,
+                    "{marker}"
+                );
+            }
         }
 
         /// `extensions` is read in either form a container comes in.

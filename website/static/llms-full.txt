@@ -65422,6 +65422,12 @@ A vCon arrives in one of three JSON forms, and a producer may compress any of th
 Every reader opens each one with the same step: `-I`, `analyze_vcon`,
 `validate_vcon`, `POST /v1/vcon/analyze` and `POST /v1/vcon/validate`.
 
+- The unsigned form:
+  - sipnab knows it by any one of `parties`, `dialog`, `analysis`, `attachments`, `sessions` or
+    `events` at the top level.
+  - `sessions` and `events` are the two markers that section 6.4 of
+    draft-ietf-vcon-vcon-core-05 adds to the four of core-04. sipnab writes
+    neither.
 - The gzip format ([section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-6.2)):
   - sipnab knows it by the gzip magic bytes `1f 8b`, under any file name.
   - It inflates it, up to 64 MiB, and reads the form inside.
@@ -65582,8 +65588,8 @@ for that container. The MCP tool and the REST route list it in
   - sipnab reads a file whose first character other
     than whitespace is `{` as a container, whatever its name.
   - Some JSON objects have none of the members a vCon has (`vcon`, `uuid`, `created_at`, `parties`,
-    `dialog`, `analysis`, `attachments`). Such an object is not one. sipnab skips it with
-    that reason.
+    `dialog`, `analysis`, `attachments`, `sessions`, `events`). Such an object is not one. sipnab
+    skips it with that reason.
   - `extensions` counts in either form, the core-04 array or the
     vcon.store object.
 - **sipnab skips unreadable SIP, not a schema finding.**

@@ -103,10 +103,12 @@ const P256_OID: &[u8] = &[0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 
 
 /// Which of the three forms a container is in, by the members
 /// [core-04 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4)
-/// says identify each.
+/// says identify each, and the two more unsigned markers that
+/// draft-ietf-vcon-vcon-core-05 section 6.4 adds, so one rule reads both
+/// revisions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
-    /// `parties`, `dialog`, `analysis` or `attachments` at the top level.
+    /// One of [`UNSIGNED_MARKERS`] at the top level.
     Unsigned,
     /// `payload` and `signatures`.
     Signed,
@@ -115,6 +117,17 @@ pub enum Form {
     /// None of those.
     Unknown,
 }
+
+/// The top-level members that each mark the unsigned form: `sessions` and
+/// `events` are the ones core-05 adds to the four of core-04.
+pub const UNSIGNED_MARKERS: &[&str] = &[
+    "parties",
+    "dialog",
+    "analysis",
+    "attachments",
+    "sessions",
+    "events",
+];
 
 /// The form `value` is in.
 pub fn form_of(value: &serde_json::Value) -> Form {
@@ -129,10 +142,7 @@ pub fn form_of_members(has: impl Fn(&str) -> bool) -> Form {
         Form::Encrypted
     } else if has("payload") && has("signatures") {
         Form::Signed
-    } else if ["parties", "dialog", "analysis", "attachments"]
-        .iter()
-        .any(|k| has(k))
-    {
+    } else if UNSIGNED_MARKERS.iter().any(|k| has(k)) {
         Form::Unsigned
     } else {
         Form::Unknown
@@ -2525,6 +2535,47 @@ mod tests {
             assert_eq!(names, want);
         }
         Ok(())
+    }
+
+    /// core-05 section 6.4: each of the six unsigned markers alone makes the
+    /// unsigned form, `sessions` and `events` among them, and the two
+    /// members of the signed or the encrypted form still decide first.
+    #[test]
+    fn each_unsigned_marker_of_core_05_makes_the_unsigned_form() {
+        for marker in [
+            "parties",
+            "dialog",
+            "analysis",
+            "attachments",
+            "sessions",
+            "events",
+        ] {
+            assert_eq!(
+                form_of(&serde_json::json!({ marker: [] })),
+                Form::Unsigned,
+                "{marker}"
+            );
+            assert_eq!(
+                form_of(&serde_json::json!({ marker: [], "payload": "x", "signatures": [] })),
+                Form::Signed,
+                "{marker}"
+            );
+            assert_eq!(
+                form_of(&serde_json::json!({ marker: [], "ciphertext": "x", "recipients": [] })),
+                Form::Encrypted,
+                "{marker}"
+            );
+        }
+        assert_eq!(
+            form_of(&serde_json::json!({ "uuid": UUID })),
+            Form::Unknown,
+            "`uuid` marks no form"
+        );
+        assert_eq!(
+            form_of(&serde_json::json!({ "payload": "x" })),
+            Form::Unknown,
+            "`payload` without `signatures` is not the signed form"
+        );
     }
 
     /// Without a key an encrypted container is refused with [`NO_KEY`]; a

@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The vCon readers take `sessions` and `events` as marks of an unsigned vCon.**
+  - Was: sipnab skipped a JSON file as `not_a_vcon` when it held only `sessions` or `events`, with none of `vcon`, `uuid`, `created_at`, `parties`, `dialog`, `analysis` and `attachments`.
+  - Effect: `-I` and the TUI read such a file as a container. It holds no SIP, so they skip it as `no_sip_signaling`.
+  - Effect: A container sipnab writes reads as before. sipnab writes neither array.
+  - Effect: The readers now follow section 6.4 of draft-ietf-vcon-vcon-core-05, which adds the two arrays to the members that identify the unsigned form.
+  - Docs: [A signed, encrypted or compressed container](docs/vcon.md#a-signed-encrypted-or-compressed-container)
+
 ## [0.5.294] - 2026-12-15
 
 ### Added
