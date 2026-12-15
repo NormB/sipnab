@@ -1124,9 +1124,8 @@ The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/
 | `edge` | The newest commit on `main`, which can be ahead of every release |
 | `sha-<commit>` | The image the push of that commit to `main` built |
 
-Until the release after 0.5.245, `latest` followed `main`, as `edge` does
-now. The first release built by the changed workflow moves `latest` to a
-release.
+Up to 0.5.245, `latest` followed `main`, as `edge` does now. Since 0.5.246
+each release moves `latest` to itself.
 
 Each tag has one writer. A release is two pushes of one commit, the merge to
 `main` and then the `v*` tag, and each push builds an image of its own. The

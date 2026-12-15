@@ -33,6 +33,16 @@ entry that carries them.
   - Was: Each docs page ended with "Edit this page on GitHub" and a "Last changed" line that named a release or a date.
   - Effect: No page carries either line. A docs page ends with its previous and next links.
 
+### Fixed
+
+- **The man page lists every option of `sipnab g729 install` and `sipnab fleet inventory`.**
+  - Was: the COMMANDS section left out `--user` and `--no-priv-drop` of both, and `--tls-profile` of `sipnab fleet inventory`.
+  - Effect: `man sipnab` names them, as the `--help` of each command does.
+- **Six pages name the release that carries a flag or a fix.**
+  - Was: the CLI reference read `Unreleased` for `--tls-profile` of `sipnab fleet inventory` and `sipnab fleet serve`, released in 0.5.284.
+  - Was: five pages said "the release after" 0.5.232, 0.5.243, 0.5.245, 0.5.260 or 0.5.268, or "the next release".
+  - Effect: each names the release: 0.5.233, 0.5.244, 0.5.246, 0.5.261 or 0.5.269.
+
 ## [0.5.293] - 2026-12-15
 
 ### Added

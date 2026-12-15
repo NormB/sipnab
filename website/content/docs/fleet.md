@@ -501,7 +501,7 @@ used.
   INFO sipnab::output::api: REST API listening on 127.0.0.1:8444
   ```
 
-  A center after 0.5.243 also logs the key it encrypts the store under,
+  A center of 0.5.244 or later also logs the key it encrypts the store under,
   before the store line. This line is from a run on 2026-11-10:
 
   ```text
@@ -942,7 +942,7 @@ development build after 0.5.243 and the files in one working directory.
 
 **Before you start.**
 
-- **A sipnab after 0.5.243 on the center.** Members need no change, and no
+- **sipnab 0.5.244 or later on the center.** Members need no change, and no
   other system does: OpenSIPS, Kamailio, Homer and any HEP collector keep
   their configuration.
 - **A place to back up one small file**, apart from the center's disk. Whoever
