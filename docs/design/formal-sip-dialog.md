@@ -456,6 +456,10 @@ compared byte for byte with the saved copy.
   capacity and eviction, idle compaction.
 - The bounds above. A defect that needs two retransmissions, or a loss and a
   re-INVITE together, is not reached.
+- The Rust code's own arithmetic. The model is of the protocol, and the
+  conformance test compares labels. That a parser never reads past a packet,
+  or that a count never overflows, is what the Kani proofs check:
+  [Kani proofs](../internals/testing.md#kani-proofs).
 
 ## 7. How to run it
 

@@ -59,6 +59,14 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/internals/build-ci-release.md",
         ],
     ),
+    // "Kani proofs" names `cargo kani --harness <path>`.
+    (
+        "harness",
+        &[
+            "docs/internals/testing.md",
+            "website/content/docs/internals/testing.md",
+        ],
+    ),
     // The commit-message rule (class I) names `git interpret-trailers --parse`
     // and `--no-divider`.
     (

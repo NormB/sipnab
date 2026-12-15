@@ -29,6 +29,13 @@ fn main() {
     // matching.
     println!("cargo::rustc-check-cfg=cfg(sipnab_tsan)");
 
+    // `kani` is set by the Kani model checker (`cargo kani`), and by nothing
+    // else: the proof harnesses sit behind `#[cfg(kani)]`, so no ordinary
+    // build, test run, lint or coverage run compiles them. Declared for the
+    // same reason as `sipnab_tsan`. See "Kani proofs" in
+    // docs/internals/testing.md.
+    println!("cargo::rustc-check-cfg=cfg(kani)");
+
     // The eBPF capture backend's kernel half. Behind the feature so that a
     // stock `cargo build` never reaches it: it needs a nightly toolchain and
     // `bpf-linker`, and this crate pins stable 1.97.1.

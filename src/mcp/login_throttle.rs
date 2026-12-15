@@ -147,10 +147,9 @@ impl Strikes {
         }
         self.failures = self.failures.saturating_add(1);
         self.last_failure = now;
-        let Some(over) = self.failures.checked_sub(FREE_FAILURES + 1) else {
+        let Some(duration) = lockout_for(self.failures) else {
             return (self.failures, None);
         };
-        let duration = lockout_after(over);
         self.locked_until = Some(now + duration);
         (self.failures, Some(duration))
     }
@@ -237,6 +236,12 @@ impl LoginThrottle {
     }
 }
 
+/// The lockout failed login number `failures` starts: none for the first
+/// [`FREE_FAILURES`], then [`lockout_after`].
+fn lockout_for(failures: u32) -> Option<Duration> {
+    failures.checked_sub(FREE_FAILURES + 1).map(lockout_after)
+}
+
 /// The lockout for the failure `over` places past the first locked one:
 /// [`FIRST_LOCKOUT`] doubled `over` times, at most [`MAX_LOCKOUT`].
 fn lockout_after(over: u32) -> Duration {
@@ -251,6 +256,121 @@ fn peer_key(ip: IpAddr) -> IpAddr {
     match ip.to_canonical() {
         IpAddr::V4(v4) => IpAddr::V4(v4),
         IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & !u128::from(u64::MAX))),
+    }
+}
+
+/// Kani proofs: the lockout arithmetic for every failure count, and the
+/// address reduction for every address. Run with `cargo kani --lib
+/// --features mcp-http`; see docs/internals/testing.md.
+#[cfg(kani)]
+mod proofs {
+    use std::net::Ipv4Addr;
+
+    use super::{
+        Duration, FIRST_LOCKOUT, FREE_FAILURES, IpAddr, Ipv6Addr, MAX_LOCKOUT, lockout_after,
+        lockout_for, peer_key,
+    };
+
+    /// For every failure count a `u32` holds: the first [`FREE_FAILURES`]
+    /// start no lockout, every later one does, and the lockout is
+    /// [`FIRST_LOCKOUT`] doubled once per failure past the first locked one,
+    /// never under [`FIRST_LOCKOUT`] and never over [`MAX_LOCKOUT`]. Nothing
+    /// overflows or panics, at `u32::MAX` failures as well.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn lockout_is_free_then_doubles_to_the_cap() {
+        let failures: u32 = kani::any();
+        let Some(lockout) = lockout_for(failures) else {
+            assert!(
+                failures <= FREE_FAILURES,
+                "a count past the free failures started no lockout"
+            );
+            return;
+        };
+        assert!(failures > FREE_FAILURES, "a free failure started a lockout");
+        assert!(
+            lockout >= FIRST_LOCKOUT,
+            "a lockout is shorter than the first one"
+        );
+        assert!(lockout <= MAX_LOCKOUT, "a lockout passes the cap");
+        let over = failures - FREE_FAILURES - 1;
+        // 2^8 s = 256 s is the last doubling under MAX_LOCKOUT's 300 s.
+        if over <= 8 {
+            assert!(
+                lockout == Duration::from_secs(1 << over),
+                "the lockout is not the first one doubled once per later failure"
+            );
+        } else {
+            assert!(
+                lockout == MAX_LOCKOUT,
+                "a lockout past the last doubling is not the cap"
+            );
+        }
+    }
+
+    /// One more failure never shortens the lockout: for every pair of
+    /// doubling counts, the later one's lockout is at least the earlier
+    /// one's.
+    #[kani::proof]
+    #[kani::unwind(7)]
+    fn lockout_never_shrinks() {
+        let earlier: u32 = kani::any();
+        let later: u32 = kani::any();
+        kani::assume(earlier <= later);
+        assert!(
+            lockout_after(earlier) <= lockout_after(later),
+            "one more failure shortened the lockout"
+        );
+    }
+
+    /// For every pair of IPv6 addresses that are not IPv4-mapped: they share
+    /// one count exactly when they share a `/64`, and the key is that `/64`'s
+    /// network address.
+    #[kani::proof]
+    #[kani::unwind(17)]
+    fn ipv6_addresses_share_a_count_exactly_within_a_64() {
+        let a = Ipv6Addr::from_bits(kani::any());
+        let b = Ipv6Addr::from_bits(kani::any());
+        kani::assume(a.to_ipv4_mapped().is_none() && b.to_ipv4_mapped().is_none());
+        let same_64 = a.to_bits() >> 64 == b.to_bits() >> 64;
+        let (key_a, key_b) = (peer_key(IpAddr::V6(a)), peer_key(IpAddr::V6(b)));
+        assert!(
+            (key_a == key_b) == same_64,
+            "two addresses share a count without sharing a /64, or the reverse"
+        );
+        assert!(
+            key_a == IpAddr::V6(Ipv6Addr::from_bits(a.to_bits() >> 64 << 64)),
+            "the key is not the network address of the /64"
+        );
+    }
+
+    /// For every IPv4 address: it and its IPv4-mapped IPv6 form are counted
+    /// as the same IPv4 address, so a client cannot double its free failures
+    /// by reaching a dual-stack listener both ways.
+    #[kani::proof]
+    #[kani::unwind(17)]
+    fn an_ipv4_mapped_address_counts_as_its_ipv4_address() {
+        let v4 = Ipv4Addr::from_bits(kani::any());
+        let key = peer_key(IpAddr::V4(v4));
+        assert!(key == IpAddr::V4(v4), "an IPv4 address is not its own key");
+        assert!(
+            peer_key(IpAddr::V6(v4.to_ipv6_mapped())) == key,
+            "the IPv4-mapped form has a count of its own"
+        );
+    }
+
+    /// Reducing an address twice gives what reducing it once gives, for
+    /// every address: a key read back out of the map finds its own entry.
+    #[kani::proof]
+    #[kani::unwind(17)]
+    fn the_key_of_a_key_is_itself() {
+        let ip = if kani::any() {
+            IpAddr::V4(Ipv4Addr::from_bits(kani::any()))
+        } else {
+            IpAddr::V6(Ipv6Addr::from_bits(kani::any()))
+        };
+        let key = peer_key(ip);
+        assert!(peer_key(key) == key, "reducing a key changed it");
     }
 }
 
