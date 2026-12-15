@@ -1470,6 +1470,7 @@ jobs:
   # together: the hash is the asset's `digest` in `gh api
   # repos/model-checking/kani/releases/tags/kani-<version>`.
   kani:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes.
     timeout-minutes: 30
@@ -1526,9 +1527,15 @@ jobs:
       # compiled only with it. `--lib`: every harness is in the library, and
       # without it Kani compiles the crate a second time for the binary. A
       # harness added outside the library fails the count below.
+      #
+      # RUSTFLAGS is unset here, not empty: Kani appends its own flags to
+      # the variable and hands the compiler each piece, so the job's empty
+      # value becomes an empty argument, which rustc reads as a second
+      # input file ("multiple input filenames provided").
       - name: Prove every harness
         run: |
           set -o pipefail
+          unset RUSTFLAGS
           cargo kani --lib --features mcp-http 2>&1 | tee kani.log
       # `cargo kani` succeeds when it finds no harness at all. The count it
       # proved must be the count of `#[kani::proof]` attributes in the tree,
