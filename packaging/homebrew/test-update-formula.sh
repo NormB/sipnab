@@ -30,7 +30,9 @@ bad()  { printf '  FAIL %s\n' "$1"; fail=$((fail+1)); }
 #   sha256sum *.tar.gz *.deb *.rpm *.cdx.json > SHA256SUMS.txt
 # which on 0.5.117 produced sixteen entries: six tarballs (gnu, musl, darwin),
 # four .deb and four .rpm (each in plain and `-noaudio` flavors), and two
-# CycloneDX SBOMs — in glob order, which is NOT the order the generator reads
+# CycloneDX SBOMs. Releases after 0.5.293 produce fifteen: the Intel macOS
+# tarball is gone, and this fixture went with it. The entries are in glob
+# order, which is NOT the order the generator reads
 # them in. A fixture narrower than that cannot exercise the classes that
 # actually break a release: a new artifact name, a platform that did not build,
 # a change in asset count or ordering.
@@ -47,7 +49,6 @@ good_sums() {
 d1c0d9fcce3dcb79599e96efa317c7b2433128088bddeddb1065fead35bea7c0  sipnab-0.4.3-aarch64-apple-darwin.tar.gz
 858136ae7e3faca63d9521156e2f0897e389efbf81efc8bdcafe4511f215a5bb  sipnab-0.4.3-aarch64-unknown-linux-gnu.tar.gz
 1111111111111111111111111111111111111111111111111111111111111111  sipnab-0.4.3-aarch64-unknown-linux-musl.tar.gz
-17a1bda119ebf54ca5af286ae4c55becd0430648664afd2f5fede3eb439e6bbd  sipnab-0.4.3-x86_64-apple-darwin.tar.gz
 f94435e79a5aaae1cb24050cc9ac7f94041588c845b425f2ca73750a8b89e3c0  sipnab-0.4.3-x86_64-unknown-linux-gnu.tar.gz
 2222222222222222222222222222222222222222222222222222222222222222  sipnab-0.4.3-x86_64-unknown-linux-musl.tar.gz
 deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef  sipnab-0.4.2-x86_64-apple-darwin.tar.gz
@@ -82,7 +83,23 @@ out="$("$GEN" 0.4.3 "$sums" 2>"$tmp/err")"; rc=$?
 
 grep -q 'version "0.4.3"' <<<"$out" && ok "emits version 0.4.3" || bad "emits version 0.4.3"
 grep -q 'd1c0d9fcce3dcb79599e96efa317c7b2433128088bddeddb1065fead35bea7c0' <<<"$out" && ok "macOS arm64 sha" || bad "macOS arm64 sha"
-grep -q '17a1bda119ebf54ca5af286ae4c55becd0430648664afd2f5fede3eb439e6bbd' <<<"$out" && ok "macOS x86_64 sha" || bad "macOS x86_64 sha"
+# No Intel macOS archive after 0.5.293: the macOS half is Apple Silicon only
+# and says so, and `brew install` on an Intel Mac stops at the requirement.
+grep -q 'x86_64-apple-darwin' <<<"$out" && bad "no Intel macOS url" || ok "no Intel macOS url"
+mac_block=$(awk '/on_macos do/ { on = 1 } /on_linux do/ { on = 0 } on' <<<"$out")
+grep -q '^    depends_on arch: :arm64$' <<<"$mac_block" && ok "macOS requires arm64" || bad "macOS requires arm64"
+grep -q 'cargo install sipnab' <<<"$mac_block" && ok "the macOS block names the Intel way" || bad "the macOS block names the Intel way"
+grep -q 'depends_on arch' <<<"${out#*on_linux do}" && bad "Linux keeps both architectures" || ok "Linux keeps both architectures"
+
+# A manifest of 0.5.293 or older still lists the Intel macOS archive. The
+# formula is the same, and that archive's digest stays out of it.
+with_intel="$tmp/with-intel.txt"
+{ cat "$sums"; echo '17a1bda119ebf54ca5af286ae4c55becd0430648664afd2f5fede3eb439e6bbd  sipnab-0.4.3-x86_64-apple-darwin.tar.gz'; } > "$with_intel"
+if [ "$("$GEN" 0.4.3 "$with_intel" 2>/dev/null)" = "$out" ]; then
+  ok "a manifest that lists the Intel macOS archive renders the same formula"
+else
+  bad "a manifest that lists the Intel macOS archive renders the same formula"
+fi
 grep -q '858136ae7e3faca63d9521156e2f0897e389efbf81efc8bdcafe4511f215a5bb' <<<"$out" && ok "linux arm64 sha"  || bad "linux arm64 sha"
 grep -q 'f94435e79a5aaae1cb24050cc9ac7f94041588c845b425f2ca73750a8b89e3c0' <<<"$out" && ok "linux x86_64 sha" || bad "linux x86_64 sha"
 grep -q 'releases/download/v0.4.3/sipnab-0.4.3-aarch64-apple-darwin.tar.gz' <<<"$out" && ok "macOS arm64 url" || bad "macOS arm64 url"
@@ -100,8 +117,8 @@ pairs=$(awk '
   /sha256 "/  { if (match($0, /[0-9a-f]{64}/))            { print u, substr($0, RSTART, RLENGTH); u = "" } }
 ' <<<"$out")
 pair_count=$(printf '%s\n' "$pairs" | grep -c . || true)
-[ "$pair_count" -eq 4 ] && ok "formula emits 4 url/sha pairs" \
-  || bad "formula emits 4 url/sha pairs (got $pair_count)"
+[ "$pair_count" -eq 3 ] && ok "formula emits 3 url/sha pairs" \
+  || bad "formula emits 3 url/sha pairs (got $pair_count)"
 
 mismatched=0
 while read -r fname sha; do
@@ -162,14 +179,13 @@ upper="$tmp/upper.txt"; sed 's/f94435e79a5aaae1cb24050cc9ac7f94041588c845b425f2c
 literal="$tmp/literal.txt"
 cat > "$literal" <<'EOF'
 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  sipnab-0x4y3-aarch64-apple-darwin.tar.gz
-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  sipnab-0x4y3-x86_64-apple-darwin.tar.gz
 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  sipnab-0x4y3-aarch64-unknown-linux-gnu.tar.gz
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  sipnab-0x4y3-x86_64-unknown-linux-gnu.tar.gz
 EOF
 lit_out="$("$GEN" 0.4.3 "$literal" 2>/dev/null)"; lit_rc=$?
 if [ $lit_rc -ne 0 ]; then
   ok "version is matched literally, not as a regex (0.4.3 does not match 0x4y3)"
-elif grep -qE 'aaaaaaaa|bbbbbbbb|cccccccc|dddddddd' <<<"$lit_out"; then
+elif grep -qE 'aaaaaaaa|cccccccc|dddddddd' <<<"$lit_out"; then
   bad "version matched 0x4y3 as a regex and bound a bogus checksum to the real url"
 else
   ok "version is matched literally, not as a regex (0.4.3 does not match 0x4y3)"

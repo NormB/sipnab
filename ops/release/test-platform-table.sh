@@ -25,14 +25,14 @@ fail() {
   FAILED=$((FAILED + 1))
 }
 
-# The six tarballs a real release publishes, by name only — the script reads
-# filenames, never contents.
+# The five tarballs a real release publishes, by name only — the script reads
+# filenames, never contents. There were six up to 0.5.293, the last release
+# with an Intel macOS tarball.
 REAL=(
   sipnab-9.9.9-x86_64-unknown-linux-gnu.tar.gz
   sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz
   sipnab-9.9.9-x86_64-unknown-linux-musl.tar.gz
   sipnab-9.9.9-aarch64-unknown-linux-musl.tar.gz
-  sipnab-9.9.9-x86_64-apple-darwin.tar.gz
   sipnab-9.9.9-aarch64-apple-darwin.tar.gz
 )
 
@@ -68,7 +68,26 @@ else
   fail "the table decodes gnu/musl/arch and explains the vendor field" "out=$OUT"
 fi
 
-# 3. Rows are DERIVED. Half a release must produce half a table, never the six
+# 2b. An Intel Mac is told what to do: the table has no row for it.
+if [[ "$OUT" == *"no archive for Intel Macs"* ]] && [[ "$OUT" == *"cargo install sipnab"* ]] &&
+  [[ "$OUT" != *"x86_64-apple-darwin"* ]]; then
+  pass "the table says there is no Intel Mac archive and how to build instead"
+else
+  fail "the table says there is no Intel Mac archive and how to build instead" "out=$OUT"
+fi
+
+# 2c. The Intel macOS tarball is no longer a release artifact: one in the
+#     directory is an unmapped target, not a row.
+setup
+touch "$WORK/a/sipnab-9.9.9-x86_64-apple-darwin.tar.gz"
+run_table "$WORK/a"
+if [ "$RC" -ne 0 ] && [[ "$OUT" == *"x86_64-apple-darwin"* ]]; then
+  pass "an Intel macOS tarball fails loudly: the release no longer builds one"
+else
+  fail "an Intel macOS tarball fails loudly: the release no longer builds one" "rc=$RC out=$OUT"
+fi
+
+# 3. Rows are DERIVED. Half a release must produce half a table, never the five
 #    rows a hand-written table would always print.
 rm -rf "$WORK/a"
 mkdir -p "$WORK/a"
@@ -110,7 +129,7 @@ fi
 setup
 touch "$WORK/a/sipnab_9.9.9_amd64.deb" "$WORK/a/sipnab-9.9.9-1.x86_64.rpm" \
   "$WORK/a/SHA256SUMS.txt" "$WORK/a/sipnab-9.9.9.cdx.json" \
-  "$WORK/a/sipnab-9.9.9-x86_64-apple-darwin.tar.gz.sha256"
+  "$WORK/a/sipnab-9.9.9-aarch64-apple-darwin.tar.gz.sha256"
 run_table "$WORK/a"
 rows=$(printf '%s\n' "$OUT" | grep -c '^| .* | `sipnab-')
 if [ "$RC" -eq 0 ] && [ "$rows" -eq "${#REAL[@]}" ]; then

@@ -182,7 +182,7 @@ fn matrix() -> Result<Vec<(String, String)>, TestError> {
         }
     }
     assert!(
-        out.len() >= 8,
+        out.len() >= 7,
         "matrix scan found only {} entries",
         out.len()
     );
@@ -346,8 +346,11 @@ fn every_build_publishes_a_distinctly_named_symbol_file() -> Result<(), TestErro
         linux, 6,
         "six Linux builds: gnu, gnu-noaudio and musl on two architectures"
     );
-    assert_eq!(mac, 2, "two macOS builds");
-    assert_eq!(names.len(), 8, "symbol file names collide: {names:?}");
+    assert_eq!(
+        mac, 1,
+        "one macOS build, for Apple Silicon; the Intel one ended with 0.5.293"
+    );
+    assert_eq!(names.len(), 7, "symbol file names collide: {names:?}");
     assert!(
         script.contains("dist/sipnab-${version}-${TARGET}${SUFFIX}"),
         "the split must write dist/sipnab-<version>-<target><suffix>, the \

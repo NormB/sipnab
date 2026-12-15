@@ -71,8 +71,10 @@ printf 'checking %s against version %s\n' "$SUMS" "$VERSION"
 #   sha256sum *.tar.gz *.deb *.rpm *.cdx.json > SHA256SUMS.txt
 # so all four kinds are present in every genuine one.
 lines=$(grep -c . "$SUMS" || true)
-[ "$lines" -ge 12 ] \
-  && ok "manifest has $lines entries (>= 12)" \
+# A whole release has fifteen entries (sixteen up to 0.5.293, which still had
+# the Intel macOS tarball). Eleven is that less one whole kind of four.
+[ "$lines" -ge 11 ] \
+  && ok "manifest has $lines entries (>= 11)" \
   || bad "manifest has only $lines entries — not a whole release"
 
 for kind in '\.tar\.gz$' '\.deb$' '\.rpm$' '\.cdx\.json$'; do
@@ -109,18 +111,19 @@ grep -q "version \"${VERSION}\"" <<<"$out" \
   && ok "formula declares version ${VERSION}" \
   || bad "formula declares version ${VERSION}"
 
-# Four url/sha pairs, each digest bound to ITS OWN url. Presence of a digest
-# somewhere in the document is not a binding: all four could be rotated across
-# architectures and every whole-file grep would still pass, with `brew install`
-# aborting on a sha256 mismatch for three of the four platforms.
+# Three url/sha pairs (macOS arm64, Linux arm64 and x86_64; no Intel macOS
+# archive after 0.5.293), each digest bound to ITS OWN url. Presence of a digest
+# somewhere in the document is not a binding: all three could be rotated across
+# platforms and every whole-file grep would still pass, with `brew install`
+# aborting on a sha256 mismatch on each of them.
 pairs=$(awk '
   /url "/    { if (match($0, /sipnab-[^"]*\.tar\.gz/)) u = substr($0, RSTART, RLENGTH) }
   /sha256 "/ { if (match($0, /[0-9a-f]{64}/))          { print u, substr($0, RSTART, RLENGTH); u = "" } }
 ' <<<"$out")
 pair_count=$(printf '%s\n' "$pairs" | grep -c . || true)
-[ "$pair_count" -eq 4 ] \
-  && ok "formula emits 4 url/sha pairs" \
-  || bad "formula emits 4 url/sha pairs (got $pair_count)"
+[ "$pair_count" -eq 3 ] \
+  && ok "formula emits 3 url/sha pairs" \
+  || bad "formula emits 3 url/sha pairs (got $pair_count)"
 
 mismatched=0
 while read -r fname sha; do
@@ -138,13 +141,13 @@ done <<<"$pairs"
   && ok "every url carries the digest the real manifest gives it" \
   || bad "every url carries the digest the real manifest gives it ($mismatched wrong)"
 
-# The tap ships gnu + darwin only. A real manifest also carries musl tarballs,
-# .deb, .rpm and two SBOMs; none of their digests may reach the formula.
+# The tap ships gnu + arm64 darwin only. A real manifest also carries musl
+# tarballs, .deb, .rpm and two SBOMs, and up to 0.5.293 the Intel darwin
+# tarball; none of their digests may reach the formula.
 leaked=0
 while read -r sha name; do
   case "$name" in
     sipnab-"${VERSION}"-aarch64-apple-darwin.tar.gz|\
-    sipnab-"${VERSION}"-x86_64-apple-darwin.tar.gz|\
     sipnab-"${VERSION}"-aarch64-unknown-linux-gnu.tar.gz|\
     sipnab-"${VERSION}"-x86_64-unknown-linux-gnu.tar.gz) continue ;;
   esac

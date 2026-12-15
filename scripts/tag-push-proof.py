@@ -340,8 +340,12 @@ def tag_ci(
     merged pull request head proves it when the commit is on main, the head
     has the same tree, every required check concluded `success` on the head,
     every workflow run on the head is green by the same rule as the commit's
-    own runs (so the macOS leg, which `CI success` leaves out, still gates),
-    and no run on the commit itself has concluded red."""
+    own runs (so a job that `CI success` leaves out still gates), and no run
+    on the commit itself has concluded red. No pull request runs CI's macOS
+    jobs, so the head says nothing of them: a macOS failure is a red run on
+    the commit itself, and scripts/scheduled-runs.py, which the pre-push
+    hook runs for every v* tag, refuses while the newest finished CI run on
+    main is red."""
     own_state, own_lines = runs_verdict(own, commit)
     if own_state == "green":
         return TagCi("green", f"all {len(own_lines)} workflow runs on {_short(commit)} succeeded")

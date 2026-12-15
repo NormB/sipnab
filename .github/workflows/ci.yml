@@ -5,6 +5,19 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The nightly run and the run by hand are for the macOS jobs (check-macos,
+  # test-macos, symbol-split-macos), which no pull request runs: see the
+  # comment on `check-macos`. The nightly run starts those three jobs and no
+  # other: every other job has `if: github.event_name != 'schedule'`. A run
+  # by hand (`gh workflow run ci.yml --ref main`) starts every job, the
+  # macOS ones too, so it is how a fix is proven on main without waiting for
+  # the night. It is also how a branch is tried on macOS before it merges
+  # (`--ref <branch>`); there `Code scanning has no open alerts` fails after
+  # its 10-minute wait when CodeQL has no analysis of that ref, and the
+  # macOS jobs' results stand all the same.
+  schedule:
+    - cron: '52 0 * * *'
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
@@ -30,13 +43,17 @@ permissions:
 # request's runs are grouped by its number, `ci-CI-<number>`, so that
 # .github/workflows/pr-closed.yml, started when the pull request closes, can
 # enter the same group and cancel a run still in progress. A push has no pull
-# request, so its group is still its ref.
+# request, so its group is still its ref. A nightly run and a run by hand
+# have that ref too, so each takes a group of its own (the event's name
+# follows the ref): a group holds one waiting run, and a nightly run that
+# joined main's would cancel a push's run waiting there.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.event_name) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed on GitHub's runners: 20.2 and
     # 22.1 min ubuntu-24.04-arm, 20.8 and 24.3 min macos (2026-10-09); 23.4
@@ -375,8 +392,8 @@ jobs:
       - name: Non-Linux cfg arms (clippy and rustdoc)
         # The macOS arm of every `#[cfg(target_os = ...)]` split, linted and
         # documented on Linux: scripts/check-non-linux.sh checks a copy of the
-        # tree with the target_os values swapped. The macOS legs run on main
-        # only (see `check-macos`), and the Docs step above is Linux-only, so
+        # tree with the target_os values swapped. The macOS legs run on no
+        # pull request (see `check-macos`), and the Docs step above is Linux-only, so
         # until 2026-12-02 the pre-push hook was the only place a pull request
         # met this check; the hook left its tree gates to CI that day and the
         # check moved here. Its exit status 2 is NOT CHECKED, which is a
@@ -463,20 +480,28 @@ jobs:
   # alias. The macOS suite is the job `test-macos`, which follows the same
   # rule as this one.
   #
-  # `CI success`, the one required status check, does not need this job, so
-  # a pull request neither waits for macOS nor turns red when GitHub cancels
-  # the macOS leg for capacity. On 2026-11-02 GitHub canceled Check
-  # (macos-latest) on both runs of pull request #601 (41510139494 and
-  # 41514782896) with "The job was not acquired by Runner of type hosted
-  # even after multiple attempts", and the rerun of the second took 27
-  # minutes (20:22:04 to 20:49:15 UTC). The job still runs on
-  # every pull request, so its result is shown there, and on every push
-  # to main. A failed job fails the workflow run whether or not `CI success`
-  # needs it, so a macOS failure on main is a red CI run on that commit, and
-  # the pre-push hook's tag gate refuses to tag a commit whose CI run is not
-  # green. the_macos_leg_blocks_main_and_no_pull_request in
-  # tests/site_journey_test.rs holds both halves.
+  # No pull request runs this job (`if:` below), and `CI success`, the one
+  # required status check, does not need it. GitHub gives an account five
+  # macOS jobs at a time, and its macOS runners are short of capacity: on
+  # 2026-11-02 GitHub canceled Check (macos-latest) on both runs of pull
+  # request #601 (41510139494 and 41514782896) with "The job was not
+  # acquired by Runner of type hosted even after multiple attempts", and the
+  # rerun of the second took 27 minutes (20:22:04 to 20:49:15 UTC). Until
+  # 2026-12-14 the macOS jobs ran on every pull request all the same, four
+  # jobs for each push to each pull request, and every merge and release
+  # waited in that queue.
+  #
+  # The job runs on every push to main, on the nightly schedule and on a run
+  # by hand. A failed job fails the workflow run whether or not `CI success`
+  # needs it, so a macOS failure on main is a red CI run, and two rules of
+  # the pre-push hook's tag gate refuse a v* tag over it: the tagged
+  # commit's own CI run must not be red, and scripts/scheduled-runs.py
+  # refuses while the newest finished CI run on main (a push's, the
+  # nightly one or one by hand) is red, which also covers a tag whose own
+  # run has not finished. the_macos_leg_blocks_main_and_no_pull_request in
+  # tests/site_journey_test.rs holds the layout.
   check-macos:
+    if: github.event_name != 'pull_request'
     # Slowest run measured on GitHub's runners: 45.5 min (canceled at the
     # cap, run 43880888975, 2026-11-16), 38.2 of it the suite, which has
     # since moved to `test-macos`; the rest of the job took about 6.7 to
@@ -504,6 +529,7 @@ jobs:
   # repository's real targets too, and the `test-results` job refuses a set
   # of Linux outputs that is not every shard with every target exactly once.
   test:
+    if: github.event_name != 'schedule'
     # Slowest run measured on GitHub's runners: 27.7 min
     timeout-minutes: 45
     name: Test (${{ matrix.os }}, shard ${{ matrix.shard }})
@@ -653,14 +679,14 @@ jobs:
   # alias, in shards by the same rule, so each shard compiles only its own
   # targets. It ran whole in `check-macos` until that job reached its
   # 45-minute cap on main's run 43880888975 (2026-11-16), the suite step
-  # taking 38.2 minutes of it. Like `check-macos`, `CI success` does not need
-  # it: a pull request neither waits for macOS nor fails when GitHub cancels
-  # a macOS job for capacity, and on main a failed shard fails the CI run,
-  # which the tag gate refuses. The shards' outputs are not uploaded (that
+  # taking 38.2 minutes of it. Like `check-macos`, no pull request runs it
+  # and `CI success` does not need it, and on main a failed shard fails the
+  # CI run, which the tag gate refuses. The shards' outputs are not uploaded (that
   # step is Linux-only): the published test count describes the Linux suite.
   # the_macos_leg_blocks_main_and_no_pull_request in
   # tests/site_journey_test.rs and tests/support/macos_suite.rs hold it.
   test-macos:
+    if: github.event_name != 'pull_request'
     # The whole suite took 22.3 to 38.2 min in one job on the four main runs
     # before the split. In two shards with the Linux unit weight, shard 1
     # took 17.8 to 23.8 min and shard 2 13.8 to 15.9 on six main runs
@@ -678,6 +704,7 @@ jobs:
 
   # The Linux shards' outputs, put back together and checked as one run.
   test-results:
+    if: github.event_name != 'schedule'
     timeout-minutes: 15
     name: Test results (ubuntu-24.04)
     needs: [test]
@@ -794,6 +821,7 @@ jobs:
   # A minimal feature set keeps it cheap: the flags and the link are what
   # decide whether the symbols survive, not which features are compiled.
   symbol-split:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency group.
     # A cold release build with LTO: not yet observed in CI, bounded like the
     # check job.
@@ -801,8 +829,9 @@ jobs:
     name: Symbol split (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     # The macOS half is the job `symbol-split-macos` below, which runs these
-    # same steps (the YAML alias `*symbol-split-steps`) and which `CI
-    # success` does not need, for the reason check-macos gives.
+    # same steps (the YAML alias `*symbol-split-steps`), which no pull
+    # request runs and which `CI success` does not need, for the reason
+    # check-macos gives.
     strategy:
       fail-fast: false
       matrix:
@@ -934,13 +963,13 @@ jobs:
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # The macOS half of the symbol split: the same steps as `symbol-split`,
-  # through the YAML alias. Like check-macos, `CI success` does not need it,
-  # so a pull request neither waits for it nor fails when GitHub cancels it
-  # for capacity, as GitHub did on pull request #631 (run 41725010284,
-  # 2026-11-03). It still runs on every pull request and every push to main,
-  # and on main a failure fails the CI run, which the pre-push hook's tag
-  # gate refuses to tag.
+  # through the YAML alias. Like check-macos, no pull request runs it and
+  # `CI success` does not need it: GitHub canceled it for capacity on pull
+  # request #631 (run 41725010284, 2026-11-03). It runs on every push to
+  # main, on the nightly schedule and on a run by hand, and on main a
+  # failure fails the CI run, which the pre-push hook's tag gate refuses.
   symbol-split-macos:
+    if: github.event_name != 'pull_request'
     timeout-minutes: 40
     name: Symbol split (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
@@ -953,6 +982,7 @@ jobs:
     steps: *symbol-split-steps
 
   install-sh:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 0.1 min.
     timeout-minutes: 15
@@ -977,6 +1007,7 @@ jobs:
   # payload for the full and noaudio variants (release.yml builds both).
   # Pure dpkg-deb over dummy binaries — no Rust toolchain needed.
   deb-package:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 0.1 min.
     timeout-minutes: 15
@@ -1002,6 +1033,7 @@ jobs:
   # from a user (issue #244). Same shape as the deb job: rpmbuild over stub
   # ELFs, no Rust toolchain, no root.
   rpm-packaging:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes.
     # 0.1 to 0.2 min on GitHub's runners; 0.5 min (29 s) on the x86_64
@@ -1057,6 +1089,7 @@ jobs:
   # or ordering — surfaces here instead of on a tag that is already publishing.
   # That is the shape that shipped 0.5.113's .rpm broken.
   homebrew-formula:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 0.1 min.
     timeout-minutes: 15
@@ -1097,6 +1130,7 @@ jobs:
   # push, instead of only on the weekly run it gates.
   # Pure bash over fixture logs — no Rust toolchain needed.
   tsan-verdict:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 0.1 min.
     timeout-minutes: 15
@@ -1141,6 +1175,7 @@ jobs:
   # point. Silencing that correctly is its own change, not a rider on this one.
   # Pure bash — no Rust toolchain needed.
   pre-push-scenarios:
+    if: github.event_name != 'schedule'
     # The pre-push hook's own BDD suite, which nothing ran. From 2026-09-10 to
     # 2026-09-25 its throwaway fixture lacked the fuzz/ and bpf/ packages the
     # hook formats by name, so every scenario died at the fmt step: the
@@ -1178,6 +1213,7 @@ jobs:
         run: sh scripts/test-pre-commit.sh
 
   bench-scripts:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 0.1 min.
     timeout-minutes: 15
@@ -1199,6 +1235,7 @@ jobs:
         run: bash bench/live-capture.sh --self-test
 
   hook-shellcheck:
+    if: github.event_name != 'schedule'
     # PRE-PUSH-958-PERCENT-B: .githooks/pre-push printed a literal `%b` and
     # never reset its color after the phase-one release note, a defect
     # shellcheck reports as SC2182 (error). Nothing ran shellcheck over the
@@ -1228,6 +1265,7 @@ jobs:
   # runs clippy, which checks everything `cargo check` does; the full test
   # suite still runs under `check`.
   features:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 13.4 min, the headless recipe
     # leg alone (its full test suite took 10.1 of them), on ubuntu-24.04-arm
@@ -1339,6 +1377,7 @@ jobs:
   # dependencies are resolved against the freshly packaged sipnab-bpf-types
   # and sipnab-g729 rather than crates.io, which may not have them yet.
   crate-package:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. A cold default-feature build.
     timeout-minutes: 40
@@ -1364,6 +1403,7 @@ jobs:
         run: cargo package --locked -p sipnab-bpf-types -p sipnab-g729 -p sipnab
 
   audit:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 0.6 min.
     timeout-minutes: 15
@@ -1431,6 +1471,7 @@ jobs:
         run: python3 scripts/check-lockfile-drift.py
 
   fuzz-check:
+    if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes. Observed: 3.8 min.
     timeout-minutes: 20
@@ -1459,6 +1500,7 @@ jobs:
   # job succeeded. Require just this check so the protection rule survives
   # matrix changes without re-listing per-job contexts.
   code-scanning-clean:
+    if: github.event_name != 'schedule'
     name: Code scanning has no open alerts
     # Longer than --max-wait-secs below by 10 minutes, so the script ends the
     # wait and prints its reason; a job GitHub cancels at its timeout prints
@@ -1498,7 +1540,9 @@ jobs:
     # group, which never supersedes. Observed: 0.0 min, but it waits on 16 needs.
     timeout-minutes: 10
     name: CI success
-    if: always()
+    # Not on the nightly schedule: that run starts the macOS jobs only, and
+    # every job this one needs is skipped there.
+    if: always() && github.event_name != 'schedule'
     # Every other job in this file but the macOS-only ones, enforced by
     # ci_success_gates_every_job in site_journey_test.rs. This list read
     # [check, features, audit, fuzz-check] while the comment above claimed
@@ -1507,8 +1551,7 @@ jobs:
     #
     # The macOS-only jobs (check-macos, test-macos, symbol-split-macos) are
     # left out on purpose, and this list
-    # is the one place that rule lives: a pull request neither waits for
-    # macOS nor fails when GitHub cancels a macOS job for capacity, and on
+    # is the one place that rule lives: no pull request runs them, and on
     # main a macOS failure still fails the CI run, which the tag gate
     # refuses. See the comment on check-macos;
     # the_macos_leg_blocks_main_and_no_pull_request in site_journey_test.rs

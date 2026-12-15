@@ -186,10 +186,11 @@ test.describe('the CPU is named only by a browser that knows it', () => {
     const arm = page.locator('.dl-tile[data-arch="arm"]');
     const x86 = page.locator('.dl-tile[data-arch="x86"]');
     // Apple Silicon, arm64 .deb, aarch64 .rpm, musl and glibc tarballs -- and
-    // their x86 twins. Fewer means a tile lost its data-arch and will never be
-    // marked for anyone.
+    // their x86 twins, but for the Mac's: no release after 0.5.293 has an
+    // Intel macOS archive. Fewer means a tile lost its data-arch and will
+    // never be marked for anyone.
     await expect(arm).toHaveCount(5);
-    await expect(x86).toHaveCount(5);
+    await expect(x86).toHaveCount(4);
     await expect(page.locator('.dl-tile--cpu')).toHaveCount(5);
     for (const tile of await arm.all()) await expect(tile).toHaveClass(/\bdl-tile--cpu\b/);
     await expect(page.locator('#dl-detect')).not.toContainText(/Intel|AMD|x86/);

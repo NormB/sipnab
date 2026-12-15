@@ -372,7 +372,7 @@ Terms used on this page:
   - The musl tarballs for x86_64 and aarch64 run on any Linux distribution and glibc version.
   - They leave out audio playback, WASM plugins, vCon export and the eBPF uprobe backend.
   - [Install sipnab](/docs/install/)
-- **macOS.** Tarballs for Intel and Apple Silicon. [Install sipnab](/docs/install/)
+- **macOS.** A tarball for Apple Silicon. An Intel Mac builds from source. [Install sipnab](/docs/install/)
 - **Size ceiling enforced at release.** The release workflow fails if the stripped static musl binary is larger than its published size ceiling. The install page states that ceiling. [Install sipnab](/docs/install/)
 - **Verifiable downloads.** Every release artifact:
   - is checksummed,

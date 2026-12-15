@@ -1404,12 +1404,14 @@ fn release_artifact_counts_match_the_build_matrix() -> Result<(), TestError> {
         "nineteen",
         "twenty",
     ];
-    // "twenty-three" and friends, so the doc can keep house style past twenty.
+    // "twenty-three" and friends, so the doc can keep house style past twenty,
+    // and a round "thirty": the asset total reached it when the Intel macOS
+    // build ended, and the gate could not read the word.
     let parse_word = |w: &str| -> Option<usize> {
         if let Some(n) = WORDS.iter().position(|x| *x == w) {
             return Some(n);
         }
-        let (tens, units) = w.split_once('-')?;
+        let (tens, units) = w.split_once('-').unwrap_or((w, "zero"));
         let tens = match tens {
             "twenty" => 20,
             "thirty" => 30,
