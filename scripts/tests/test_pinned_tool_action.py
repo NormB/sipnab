@@ -40,8 +40,9 @@ NEW_TOOL_URLS = {
     ("node", "ARM64"): "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.xz",
 }
 
-#: The tools pinned before trivy, go and node, all GitHub release assets.
-OLDER_TOOLS = ["cargo-audit", "cargo-deny", "cargo-llvm-cov", "clippy-sarif", "sarif-fmt", "cargo-cyclonedx", "cosign"]
+#: The tools pinned before trivy, go and node, and cargo-mutants after them:
+#: all GitHub release assets.
+OLDER_TOOLS = ["cargo-audit", "cargo-deny", "cargo-llvm-cov", "clippy-sarif", "sarif-fmt", "cargo-cyclonedx", "cargo-mutants", "cosign"]
 
 
 def _step(name: str) -> str:
@@ -230,7 +231,7 @@ def test_a_tool_the_action_does_not_pin_fails_loudly(tmp_path, tool):
     assert "url" not in out, out
 
 
-@pytest.mark.parametrize("tool", ["cargo-audit", "cargo-deny", "clippy-sarif", "sarif-fmt", "cargo-cyclonedx", "cosign"])
+@pytest.mark.parametrize("tool", ["cargo-audit", "cargo-deny", "clippy-sarif", "sarif-fmt", "cargo-cyclonedx", "cargo-mutants", "cosign"])
 def test_an_older_tool_without_an_arm64_pin_still_fails_loudly(tmp_path, tool):
     rc, _, log = _pick(tmp_path, tool, "ARM64")
     assert rc == 1 and "_SHA256_LINUX_ARM64" in log, log

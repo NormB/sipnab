@@ -101,6 +101,14 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/internals/build-ci-release.md",
         ],
     ),
+    // "Mutation testing" names `cargo mutants --list`.
+    (
+        "list",
+        &[
+            "docs/internals/testing.md",
+            "website/content/docs/internals/testing.md",
+        ],
+    ),
     // "Every platform's crates before the suite" names cargo's `--offline`
     // and `--target`.
     (

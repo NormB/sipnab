@@ -1,0 +1,30 @@
+# What `cargo mutants` mutates and which tests judge a mutant. cargo-mutants
+# reads this file on its own, so a run at a desk and the weekly run of
+# .github/workflows/mutants.yml have one scope. "Mutation testing" in
+# docs/internals/testing.md says how to read the result.
+
+# The security modules: privilege drop, the secret-file rules, the system-call
+# filter and its derived allowlist, the file sandbox's paths, and the
+# credential checks with their throttles.
+examine_globs = [
+    "src/privilege.rs",
+    "src/secret_files.rs",
+    "src/seccomp.rs",
+    "src/sandbox.rs",
+    "src/auth.rs",
+    "src/rate_limit.rs",
+    "src/host_allowlist.rs",
+    "src/mcp/login_throttle.rs",
+]
+
+# Every feature that gates code in those files, on top of the default ones.
+# A mutant in code no feature compiles would be reported as missed without
+# ever having been built: src/mcp/login_throttle.rs needs `mcp-http`, and
+# src/secret_files.rs has items behind `tls`, `hep` and `vcon`.
+features = ["mcp-http", "tls", "hep", "vcon"]
+
+# The library's unit tests judge a mutant: every one of them, not only the
+# mutated module's. The integration tests under tests/ are not run. Most of
+# those for these modules need root or a kernel feature and skip without it,
+# and each is another binary to link for every mutant.
+additional_cargo_args = ["--lib"]

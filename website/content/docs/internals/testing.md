@@ -1024,6 +1024,83 @@ The [TLA+ model of SIP dialog tracking](https://github.com/NormB/sipnab/blob/mai
 - [`tests/formal_sip_dialog_conformance_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/formal_sip_dialog_conformance_test.rs) replays every behavior of the model through the real dialog tracker and compares the labels.
 - So the model checks the design, the conformance test ties the code to the model, and the Kani proofs check the code's own arithmetic.
 
+## Mutation testing
+
+A test suite can pass while a line of code has no test that would notice a defect on it.
+[cargo-mutants](https://mutants.rs/) finds such lines.
+It changes the code one small way at a time, and each change is a *mutant*: a `<` becomes `<=`, or a function body becomes `true`.
+It then runs the tests against each mutant.
+
+- The tests *catch* a mutant when one of them fails on it.
+- They *miss* a mutant when every test still passes on it.
+  A defect of that shape could sit on that line with the suite green.
+- A mutant that does not compile says nothing. cargo-mutants lists it in `unviable.txt`.
+
+[`.github/workflows/mutants.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/mutants.yml) runs it weekly, on Saturdays at 01:43 UTC, and by hand.
+It never runs for a pull request: there are about 550 mutants, and each one rebuilds the library's test binary.
+
+### What it covers
+
+[`.cargo/mutants.toml`](https://github.com/NormB/sipnab/blob/main/.cargo/mutants.toml) is the scope, and cargo-mutants reads it without a flag.
+
+| Module | What it holds |
+|---|---|
+| [`src/privilege.rs`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs) | The drop from root, the capabilities and the file-permission rules for secrets |
+| [`src/secret_files.rs`](https://github.com/NormB/sipnab/blob/main/src/secret_files.rs) | Reading every key, token and credential file before the drop |
+| [`src/seccomp.rs`](https://github.com/NormB/sipnab/blob/main/src/seccomp.rs) | The system-call filter and the allowlist a host derives for it |
+| [`src/sandbox.rs`](https://github.com/NormB/sipnab/blob/main/src/sandbox.rs) | The paths the Landlock file sandbox allows |
+| [`src/auth.rs`](https://github.com/NormB/sipnab/blob/main/src/auth.rs) | The bearer tokens of the REST API and the HTTP MCP transport |
+| [`src/rate_limit.rs`](https://github.com/NormB/sipnab/blob/main/src/rate_limit.rs) | The per-peer and global rate limits |
+| [`src/host_allowlist.rs`](https://github.com/NormB/sipnab/blob/main/src/host_allowlist.rs) | The `Host` header allowlist of every HTTP server |
+| [`src/mcp/login_throttle.rs`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs) | The lockout after failed logins |
+
+- The build has the default features plus `mcp-http`, `tls`, `hep` and `vcon`, which between them compile every item in those files.
+- The library's unit tests judge each mutant: all of them, not only the mutated module's.
+
+### What it does not cover
+
+- **The integration tests.**
+  The run does not build the binaries under [`tests/`](https://github.com/NormB/sipnab/blob/main/tests).
+  So the list holds a mutant that only an integration test catches.
+  Most of those tests for these modules need root or a kernel feature, and skip on a hosted runner.
+- **Code outside the eight files.**
+- **Code for another platform.**
+  The run is on Linux. A mutant in an item behind `cfg(target_os = "macos")` builds into nothing there, and reads as missed.
+- **Equivalent mutants.**
+  Some changes cannot alter what the program does, and no test can catch them.
+  Read a missed mutant before writing a test for it.
+
+### How to read a run
+
+- Each of the 24 shard jobs writes its counts and its missed mutants to the run summary.
+- The `Mutants report` job joins them into one list, in the summary and in the `mutants-report` artifact.
+  - `missed.txt` and `timeout.txt` are the lists. `caught.txt` and `unviable.txt` are the rest.
+  - Each shard's `mutants-shard-N` artifact holds cargo-mutants' own output, with the build and test log of every mutant.
+- The run has no floor yet: a missed mutant does not fail it.
+  - It fails when the unit tests fail on the unchanged tree, or when cargo-mutants itself fails.
+    Then it measured nothing.
+  - The pre-push hook refuses a tag push while the newest run on `main` has failed. See [Build, CI and release](@/docs/internals/build-ci-release.md).
+- A push that changes the workflow or the scope runs shard 0 alone.
+  That shows the workflow still works before a scheduled run depends on it.
+
+Run it at a desk the same way, with the cargo-mutants version [`pinned-tool`](https://github.com/NormB/sipnab/blob/main/.github/actions/pinned-tool/action.yml) pins:
+
+```bash
+cargo install --locked cargo-mutants --version 27.1.0
+```
+
+What a run would test:
+
+```bash
+cargo mutants --list
+```
+
+One file's mutants:
+
+```bash
+cargo mutants -f src/mcp/login_throttle.rs
+```
+
 ## Test matrix: dialog times (`updated_at` and `latest_message_at`)
 
 A dialog keeps two times of its newest activity. `updated_at` is the

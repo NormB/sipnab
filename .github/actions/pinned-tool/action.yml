@@ -2,8 +2,8 @@
 name: Pinned tool
 description: >-
   Put one pinned, prebuilt tool on PATH: cargo-audit, cargo-deny,
-  cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx, cosign, trivy,
-  go or node. The archive comes through ./.github/actions/pinned-download, so
+  cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx, cargo-mutants,
+  cosign, trivy, go or node. The archive comes through ./.github/actions/pinned-download, so
   its sha256 is checked on every run, hit or miss, and an outage is retried
   for up to five minutes.
 
@@ -60,6 +60,11 @@ description: >-
 # matched. `tree` kinds unpack the whole archive and put its bin/ on PATH,
 # because Go and Node.js need their library trees beside the binary.
 #
+# cargo-mutants 27.1.0, for .github/workflows/mutants.yml. Its release has one
+# Linux archive, for x86_64; the hash matches that asset's `digest` in `gh api
+# repos/sourcefrog/cargo-mutants/releases/tags/v27.1.0` and the bytes
+# downloaded on 2026-12-14.
+#
 # Bumping a pin: change the VERSION and every SHA256 of the tool together,
 # taking each hash from the release's checksum file or `gh api
 # repos/<owner>/<repo>/releases/tags/<tag>` (the asset's `digest`).
@@ -90,6 +95,8 @@ runs:
         SARIF_FMT_SHA256_LINUX_X64: '39464516e1e3684f3af250985de755a6287c5a79e6c17d6a9d54675ad853ffe2'
         CARGO_CYCLONEDX_VERSION: '0.5.9'
         CARGO_CYCLONEDX_SHA256_LINUX_X64: '9bd3e599314f50810c9d98b8b68a617ff9d3cc20873968d90b29d121f6b226ff'
+        CARGO_MUTANTS_VERSION: '27.1.0'
+        CARGO_MUTANTS_SHA256_LINUX_X64: 'dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e'
         COSIGN_VERSION: '3.0.6'
         COSIGN_SHA256_LINUX_X64: 'c956e5dfcac53d52bcf058360d579472f0c1d2d9b69f55209e256fe7783f4c74'
         TRIVY_VERSION: '0.70.0'
@@ -140,6 +147,10 @@ runs:
             v=$CARGO_CYCLONEDX_VERSION; file="cargo-cyclonedx-$arch-unknown-linux-musl.tar.xz"
             repo=CycloneDX/cyclonedx-rust-cargo; tag="cargo-cyclonedx-$v"
             kind=txz; member="cargo-cyclonedx-$arch-unknown-linux-musl/cargo-cyclonedx" ;;
+          cargo-mutants)
+            v=$CARGO_MUTANTS_VERSION; file="cargo-mutants-$arch-unknown-linux-gnu.tar.gz"
+            repo=sourcefrog/cargo-mutants; tag="v$v"
+            kind=tgz; member="cargo-mutants" ;;
           cosign)
             v=$COSIGN_VERSION; file="cosign-linux-$deb"
             repo=sigstore/cosign; tag="v$v"

@@ -1227,6 +1227,8 @@ const PINNED_TOOLS: &[(&str, &str)] = &[
     ("clippy-sarif", "clippy-sarif"),
     ("sarif-fmt", "sarif-fmt"),
     ("cargo-cyclonedx", "cargo cyclonedx"),
+    // .github/workflows/mutants.yml, the weekly mutation run.
+    ("cargo-mutants", "cargo mutants"),
     ("cosign", "cosign "),
     // CI-TRIVY-BINARY-LOOKUP-NETWORK. trivy-action runs `trivy` from PATH,
     // so the action's own name is how a job runs it.
