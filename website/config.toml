@@ -425,7 +425,6 @@ github_repo = "NormB/sipnab"
 ghcr_image = "ghcr.io/normb/sipnab"
 author = "Norm Brandinger"
 linkedin_url = "https://www.linkedin.com/in/nbrandinger"
-patreon_url = "https://www.patreon.com/c/NormB975"
 github_sponsors_url = "https://github.com/sponsors/NormB"
 
 # The docs navigation: ONE list, rendered twice. base.html builds the header

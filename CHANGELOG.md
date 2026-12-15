@@ -39,6 +39,9 @@ entry that carries them.
 
 ### Removed
 
+- **The Patreon links.**
+  - Was: The footer of every page of sipnab.com, the README, the backers page and the repository's Sponsor button each linked a Patreon page.
+  - Effect: None of them names Patreon. GitHub Sponsors is the one way to support the project.
 - **The source footer under every docs page of sipnab.com.**
   - Was: Each docs page ended with "Edit this page on GitHub" and a "Last changed" line that named a release or a date.
   - Effect: No page carries either line. A docs page ends with its previous and next links.
