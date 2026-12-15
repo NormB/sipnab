@@ -461,7 +461,7 @@ Troubleshooting:
 `ci-success` requires every other job in `ci.yml` but the macOS leg of Check — seventeen of them: **`check`,
 `test`, `test-results`, `install-sh`, `deb-package`, `rpm-packaging`,
 `homebrew-formula`, `tsan-verdict`, `bench-scripts`, `features`,
-`crate-package`, `audit`, `fuzz-check`, `miri`, `code-scanning-clean`,
+`crate-package`, `audit`, `fuzz-check`, `kani`, `code-scanning-clean`,
 `symbol-split`, `pre-push-scenarios`**.
 
 `ci_success_gates_every_job` in
@@ -597,10 +597,14 @@ Their contents are worth spelling out.
 - **`test-macos`**: the same suite on macOS, through `test`'s steps (`*test-steps`), in shards by the same rule.
 - **`audit`**: `cargo-audit` and `cargo-deny`.
 - **`fuzz-check`**: the `fuzz/` workspace compiles.
-- **`miri`**: Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](testing.md#miri).
-  - [`ops/miri/unit-tests.txt`](../../ops/miri/unit-tests.txt) names the tests, and the job also runs every test of the `sipnab-bpf-types` crate.
-  - `MIRI_TOOLCHAIN` pins the nightly by date. Miri ships with the compiler, so that one value pins both.
-  - The job fails when a listed module ran no test.
+- **`kani`**: Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](testing.md#kani-proofs).
+  - It runs on `ubuntu-24.04-arm`, so the proofs are of the aarch64 build.
+  - Three values in the job pin the tool, and they move together:
+    - `KANI_VERSION` is the `kani-verifier` crate, installed with `--locked`.
+    - `KANI_SHA256` is the release bundle's hash, which [`pinned-download`](../../.github/actions/pinned-download/action.yml) checks on every run.
+    - `KANI_TOOLCHAIN` is the one nightly that bundle works with.
+  - `cargo kani setup` takes the checked bundle and the installed toolchain, so it downloads nothing itself.
+  - The job fails when the count of proved harnesses is not the count of `#[kani::proof]` attributes under `src/`.
 
 #### The suite in shards
 

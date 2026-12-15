@@ -437,7 +437,6 @@ parser
 Parser
 parser_bench
 passthrough
-Patreon
 PBX
 PBXes
 pcap
@@ -797,4 +796,4 @@ libopus
 cmake
 ePrivacy
 voiceprints?
-Miri
+Kani

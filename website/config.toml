@@ -34,7 +34,7 @@ theme = "ayu-dark"
 # download links came from here. They did once — `download.html` was moved to
 # `published_version` and the claim was never revisited, which is also how the
 # same sentence ended up in site_journey_test.rs and pages.yml.
-version = "0.5.293"
+version = "0.5.294"
 # The last version that actually EXISTS as a published GitHub release, which is
 # what every download link must point at.
 #
@@ -49,7 +49,7 @@ version = "0.5.293"
 # Bumped after a release finishes publishing, not while cutting it.
 # `site_advertises_only_a_released_version` requires a matching `v<x.y.z>` tag,
 # so advertising something unreleased fails the suite rather than the visitor.
-published_version = "0.5.292"
+published_version = "0.5.293"
 # Release date of `published_version` above -- NOT of `version`, further up.
 # `download.html` renders this beside `published_version` in a single sentence,
 # so the date belongs to the release a reader can actually download.
@@ -58,7 +58,7 @@ published_version = "0.5.292"
 # untagged version is the conflation the published_version split exists to
 # prevent. `site_release_date_matches_changelog` reads `published_version` and
 # enforces this.
-release_date = "2026-12-14"
+release_date = "2026-12-15"
 # Minimum glibc of the released -gnu binaries and .debs. This is NOT a free
 # choice: it is whatever the "Enforce glibc floor" step in release.yml admits,
 # and it must equal SIPNAB_GLIBC_FLOOR in static/install.sh, which decides
@@ -245,6 +245,7 @@ macos_floor_arm = "11.0"
 #   0.5.290  27,778,592 bytes   (+16,384, leaving 532,960 bytes of headroom under 27 MB)
 #   0.5.291  27,786,848 bytes   (+8,256, leaving 524,704 bytes of headroom under 27 MB)
 #   0.5.292  27,786,848 bytes   (unchanged, leaving 524,704 bytes of headroom under 27 MB)
+#   0.5.293  27,790,944 bytes   (+4,096, leaving 520,608 bytes of headroom under 27 MB)
 #
 # So 0.5.159 shipped one ordinary release away from tipping and nothing said
 # so. The 118,784 bytes are `find_in_captures` -- a 66th MCP tool with derived
@@ -425,7 +426,6 @@ github_repo = "NormB/sipnab"
 ghcr_image = "ghcr.io/normb/sipnab"
 author = "Norm Brandinger"
 linkedin_url = "https://www.linkedin.com/in/nbrandinger"
-patreon_url = "https://www.patreon.com/c/NormB975"
 github_sponsors_url = "https://github.com/sponsors/NormB"
 
 # The docs navigation: ONE list, rendered twice. base.html builds the header

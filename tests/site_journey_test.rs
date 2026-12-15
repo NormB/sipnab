@@ -4566,12 +4566,11 @@ fn every_page_template_keeps_the_site_footer() -> Result<(), TestError> {
 }
 
 // ---------------------------------------------------------------------------
-// Sponsor/GitHub placement journey: the Patreon sponsor button, the GitHub
-// Sponsors heart, and the GitHub link belong ONLY in the footer — the top nav
-// carries navigation and search, nothing else. In the footer they render as
-// icon links (svg + aria-label), not as "Support on Patreon"-style text, and
-// the whole footer is ONE non-wrapping row: no footer-top/footer-bottom
-// tiers, no "Built with Rust" credit.
+// Sponsor/GitHub placement journey: the GitHub Sponsors heart and the GitHub
+// link belong ONLY in the footer — the top nav carries navigation and search,
+// nothing else. In the footer they render as icon links (svg + aria-label),
+// not as text, and the whole footer is ONE non-wrapping row: no
+// footer-top/footer-bottom tiers, no "Built with Rust" credit.
 // ---------------------------------------------------------------------------
 
 /// Slice a named `{% block X %}...{% endblock %}` region out of base.html.
@@ -4587,15 +4586,11 @@ fn base_block(name: &str) -> Result<String, TestError> {
     Ok(base[start..start + end].to_string())
 }
 
-/// Patreon, GitHub Sponsors, and GitHub links appear only in the footer block, never in the top nav.
+/// GitHub Sponsors and GitHub links appear only in the footer block, never in the top nav.
 #[test]
 fn sponsor_heart_and_github_live_only_in_the_footer() -> Result<(), TestError> {
     let nav = base_block("nav")?;
-    for banned in [
-        "patreon_url",
-        "github_sponsors_url",
-        "config.extra.github_url",
-    ] {
+    for banned in ["github_sponsors_url", "config.extra.github_url"] {
         assert!(
             !nav.contains(banned),
             "top nav still links `{banned}` — sponsor/heart/GitHub links \
@@ -4604,11 +4599,7 @@ fn sponsor_heart_and_github_live_only_in_the_footer() -> Result<(), TestError> {
     }
 
     let footer = base_block("footer")?;
-    for required in [
-        "patreon_url",
-        "github_sponsors_url",
-        "config.extra.github_url",
-    ] {
+    for required in ["github_sponsors_url", "config.extra.github_url"] {
         assert!(
             footer.contains(required),
             "footer lost its `{required}` link — moving it out of the nav \
@@ -4643,16 +4634,19 @@ fn footer_is_one_non_wrapping_row_with_icon_sponsor_links() -> Result<(), TestEr
         "footer still carries the `Built with Rust` credit"
     );
 
-    // Patreon / GitHub Sponsors are icons, not text links.
-    for text in ["Support on Patreon", ">GitHub Sponsors<"] {
+    // GitHub Sponsors and GitHub are icons, not text links.
+    for text in [">GitHub Sponsors<", ">GitHub<"] {
         assert!(
             !footer.contains(text),
             "footer still renders `{text}` as a text link — use an icon"
         );
     }
     for (url, what) in [
-        ("patreon_url", "Patreon"),
         ("github_sponsors_url", "GitHub Sponsors"),
+        (
+            "config.extra.github_url }}\" class=\"footer-icon\"",
+            "GitHub",
+        ),
     ] {
         let at = footer
             .find(url)
@@ -4675,6 +4669,44 @@ fn footer_is_one_non_wrapping_row_with_icon_sponsor_links() -> Result<(), TestEr
         ".footer-row must declare `flex-wrap: nowrap` so the footer never \
          breaks into a second line; its own declarations are:\n{rule}"
     );
+    Ok(())
+}
+
+/// The project takes support through GitHub Sponsors alone: nothing the site,
+/// the README, the docs or the repository's Sponsor button is built from names
+/// Patreon, in any case.
+#[test]
+fn nothing_published_names_patreon() -> Result<(), TestError> {
+    let mut files = vec![
+        "README.md".to_string(),
+        "website/config.toml".to_string(),
+        ".github/FUNDING.yml".to_string(),
+    ];
+    for dir in [
+        "docs",
+        "website/templates",
+        "website/sass",
+        "website/content",
+    ] {
+        files.extend(files_under(dir)?);
+    }
+    assert!(
+        files.len() >= 100,
+        "read {} files; the walk no longer finds the site and the docs",
+        files.len()
+    );
+    let mut found = Vec::new();
+    for rel in files {
+        let Ok(text) = std::fs::read_to_string(repo().join(&rel)) else {
+            continue;
+        };
+        for (n, line) in text.lines().enumerate() {
+            if line.to_lowercase().contains("patreon") {
+                found.push(format!("{rel}:{}", n + 1));
+            }
+        }
+    }
+    assert!(found.is_empty(), "these lines name Patreon: {found:#?}");
     Ok(())
 }
 

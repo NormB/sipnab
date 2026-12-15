@@ -430,3 +430,143 @@ mod tests {
         Ok(())
     }
 }
+
+/// Kani proofs: the header walk for every packet up to [`proofs::MAX_PACKET`]
+/// bytes. Run with `cargo kani --lib`; see docs/internals/testing.md.
+#[cfg(kani)]
+mod proofs {
+    use super::{ParseError, RTP_FIXED_HEADER_LEN, RtpHeader, parse_rtp_header};
+
+    /// The longest packet the proofs cover.
+    const MAX_PACKET: usize = 9_000;
+
+    /// Every packet of 0 to [`MAX_PACKET`] bytes, every byte free.
+    fn any_packet(bytes: &[u8; MAX_PACKET]) -> &[u8] {
+        let len: usize = kani::any();
+        kani::assume(len <= MAX_PACKET);
+        &bytes[..len]
+    }
+
+    /// `parse_rtp_header` never panics, never reads past the packet and never
+    /// overflows; an accepted header's payload starts inside the packet, at
+    /// the offset [RFC 3550 section 5.1](https://www.rfc-editor.org/rfc/rfc3550.html#section-5.1) and 5.3.1 give; a refusal names a
+    /// length the packet does not have.
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn parse_rtp_header_stays_inside_the_packet() {
+        let bytes: [u8; MAX_PACKET] = kani::any();
+        let packet = any_packet(&bytes);
+        match parse_rtp_header(packet) {
+            Ok(header) => {
+                assert!(header.version == 2, "an accepted header is not version 2");
+                assert!(
+                    header.csrc_count <= 15,
+                    "the CSRC count passes its four bits"
+                );
+                assert!(
+                    header.payload_type <= 127,
+                    "the payload type passes its seven bits"
+                );
+                assert!(
+                    header.payload_offset <= packet.len(),
+                    "an accepted payload starts past the packet"
+                );
+                let csrc = RTP_FIXED_HEADER_LEN + usize::from(header.csrc_count) * 4;
+                if header.extension {
+                    let words =
+                        usize::from(u16::from_be_bytes([packet[csrc + 2], packet[csrc + 3]]));
+                    assert!(
+                        header.payload_offset == csrc + 4 + words * 4,
+                        "the payload does not start after the header extension"
+                    );
+                } else {
+                    assert!(
+                        header.payload_offset == csrc,
+                        "the payload does not start after the CSRC list"
+                    );
+                }
+            }
+            Err(ParseError::TooShort { need, got, .. }) => {
+                assert!(
+                    got == packet.len(),
+                    "a length refusal misstates the packet's length"
+                );
+                assert!(need > got, "a length refusal names a length the packet has");
+            }
+            Err(ParseError::BadRtpVersion { version }) => {
+                assert!(
+                    packet.len() >= RTP_FIXED_HEADER_LEN,
+                    "the version was judged on a packet shorter than the fixed header"
+                );
+                assert!(version != 2, "version 2 was refused as a bad version");
+                assert!(
+                    version == packet[0] >> 6,
+                    "the refusal names a version the packet does not carry"
+                );
+            }
+            Err(_) => unreachable!("parse_rtp_header returns no other error"),
+        }
+    }
+
+    /// `RtpHeader::payload` never panics and never wraps, for a header that
+    /// was not parsed from this packet as well: any offset, any padding
+    /// flag, any padding count. What it returns lies inside the packet,
+    /// after the offset, and is the whole rest when the padding flag is
+    /// clear.
+    #[kani::proof]
+    #[kani::unwind(1)]
+    fn payload_stays_inside_the_packet() {
+        let bytes: [u8; MAX_PACKET] = kani::any();
+        let packet = any_packet(&bytes);
+        let header = RtpHeader {
+            version: kani::any(),
+            padding: kani::any(),
+            extension: kani::any(),
+            csrc_count: kani::any(),
+            marker: kani::any(),
+            payload_type: kani::any(),
+            sequence: kani::any(),
+            timestamp: kani::any(),
+            ssrc: kani::any(),
+            payload_offset: kani::any(),
+        };
+        let payload = header.payload(packet);
+        if header.payload_offset > packet.len() {
+            assert!(
+                payload.is_empty(),
+                "an offset past the packet gave a payload"
+            );
+            return;
+        }
+        let rest = packet.len() - header.payload_offset;
+        assert!(
+            payload.len() <= rest,
+            "the payload is longer than the rest of the packet"
+        );
+        if !header.padding {
+            assert!(
+                payload.len() == rest,
+                "without padding the payload is not the whole rest"
+            );
+        } else if rest > 0 {
+            let pad = usize::from(packet[packet.len() - 1]);
+            if pad == 0 || pad > rest {
+                assert!(
+                    payload.is_empty(),
+                    "an impossible padding count gave a payload"
+                );
+            } else {
+                assert!(
+                    payload.len() == rest - pad,
+                    "the payload is not the rest less its padding"
+                );
+            }
+        }
+        if !payload.is_empty() {
+            assert!(
+                core::ptr::eq(payload.as_ptr(), &raw const packet[header.payload_offset]),
+                "the payload does not start at the header's offset"
+            );
+        }
+    }
+}

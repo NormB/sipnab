@@ -59,17 +59,9 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/internals/build-ci-release.md",
         ],
     ),
-    // "Miri" names `rustup toolchain install --component` and libtest's
-    // `--skip=`.
+    // "Kani proofs" names `cargo kani --harness <path>`.
     (
-        "component",
-        &[
-            "docs/internals/testing.md",
-            "website/content/docs/internals/testing.md",
-        ],
-    ),
-    (
-        "skip",
+        "harness",
         &[
             "docs/internals/testing.md",
             "website/content/docs/internals/testing.md",

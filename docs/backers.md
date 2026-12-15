@@ -3,7 +3,6 @@
 sipnab is free and open source. If it saves you time debugging SIP/RTP, please
 consider supporting development:
 
-- **Patreon** — https://www.patreon.com/c/NormB975
 - **GitHub Sponsors** — https://github.com/sponsors/NormB
 
 Thank you to everyone who supports the project. ❤️

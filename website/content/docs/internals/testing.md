@@ -824,97 +824,113 @@ Audited, found sound (true-positive findings: none):
 - No disk-full test for the pcap/wav writers. Writes propagate `?`, so there is
   no panic, but no test covers the error path.
 
-## Miri
+## Kani proofs
 
-[Miri](https://github.com/rust-lang/miri) interprets a compiled Rust program and stops at undefined behavior the program reaches.
-The borrow checker stops at an `unsafe` block. Miri is what looks inside one.
+[Kani](https://model-checking.github.io/kani/) is a bounded model checker for Rust.
+A proof harness is a function marked `#[kani::proof]` that calls real code with inputs it leaves unknown.
+Kani then checks every value those inputs can take within the harness's bound, not a sample of them.
 
-- It stops at a read or write outside an allocation, a use after free, a reference made from a dangling or misaligned pointer, an invalid value, a data race and a leak.
-- It checks only what a test executes. A line no test reaches gets no verdict.
-- The `miri` job of `ci.yml` runs on each push and pull request, and `ci-success` needs it.
-  - [`ops/miri/unit-tests.txt`](https://github.com/NormB/sipnab/blob/main/ops/miri/unit-tests.txt) lists the unit tests it runs: one module filter or one `--skip=` a line, each skip with its reason.
-  - It also runs every test of the [`sipnab-bpf-types`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-bpf-types) crate.
-  - The job fails when a listed module ran no test, which a renamed module would otherwise hide.
-  - The job pins the nightly by date, `nightly-2026-10-24`. Miri changes with the compiler, so moving it is a commit.
+- A proof fails on a panic, an index or slice out of bounds, an arithmetic overflow or a failed `assert!`.
+- The harnesses sit in a `proofs` module behind `#[cfg(kani)]`, beside the code they prove.
+  - Only `cargo kani` sets that flag, so no build, test run, lint or coverage run compiles them.
+  - `build.rs` declares the flag, which keeps `unexpected_cfgs` quiet.
+- The `kani` job of `ci.yml` proves every harness on each push and pull request, and `ci-success` needs it.
+  - The job fails when the count Kani proved is not the count of `#[kani::proof]` attributes under `src/`.
+    `cargo kani` alone succeeds when it finds no harness.
+  - It proves the library (`--lib`), so a harness belongs in a module of the library.
+  - The job pins Kani 0.68.0, its release bundle and its nightly. See [Build, CI and release](@/docs/internals/build-ci-release.md#what-actually-gates-a-merge).
 
-Run the list the same way:
+Run them with a Kani of the same version:
 
 ```bash
 # Run all of these, in order.
-rustup toolchain install nightly-2026-10-24 --component miri,rust-src
-mapfile -t args < <(grep -vE '^[[:space:]]*(#|$)' ops/miri/unit-tests.txt)
-MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-10-24 miri test --lib -- "${args[@]}"
-cargo +nightly-2026-10-24 miri test -p sipnab-bpf-types
+cargo install --locked kani-verifier --version 0.68.0
+cargo kani setup
+cargo kani --lib --features mcp-http
 ```
 
-A test in a listed module that stops on `unsupported operation` makes a call Miri has no model of.
-Add a `--skip=` line for it, with the call as the reason.
-A test that stops on `Undefined Behavior` has found a defect: fix the code.
+One module's proofs alone:
 
-### What runs under Miri
+```bash
+cargo kani --lib --features mcp-http --harness rtp::parser::proofs
+```
 
-| Filter | The `unsafe` there | Tests run | Tests skipped |
-|---|---|---|---|
-| `sipnab-bpf-types` crate | Reads the record the eBPF program and sipnab share out of raw bytes. | 16, and 9 doctests | 0 |
-| `test_alloc::` | The counting allocator every unit test of the library allocates through, so every test in this table runs on it. | 1 | 0 |
-| `sandbox::` | The Landlock system calls, `uname` and `prctl`. | 53 | 2: `mkfifo`, and one that compares Miri's `uname` release with the kernel's |
-| `seccomp::` | The `prctl` and `seccomp` calls that install the system-call filter. | 46 | 1: `prctl(PR_GET_SECCOMP)` |
-| `crash::frames::` | Reads the loaded images' program headers and build-ID notes through raw pointers, and walks the stack. | 10 | 2: `dl_iterate_phdr`, `_Unwind_Backtrace` |
-| `crash::tests::` | `geteuid`, `isatty`, `poll` and `read` for the crash report. | 29 | 4: each installs the panic hook, whose report walks the stack |
-| `capture::next_ex::` | Reads the header and the packet through the two pointers libpcap's `pcap_next_ex` fills. The tests pass pointers they build. | 4 | 1: `pcap_open_offline` |
-| `app::run_provenance::` | `geteuid`, `sysconf`, `getpwuid_r` and the name read out of its buffer. | 4 | 3: `getpwuid_r` |
-| `privilege::` | The privilege drop: the user lookup, the ID and capability changes, `chroot`, `prctl` and `mlockall`. | 42 | 15: `getpwnam_r` (4), a child process started with `posix_spawn` (5), `getgid` (2), `prctl(PR_SET_DUMPABLE)`, `chroot`, `mlockall`, `capset` |
-| `capture::uprobe::bpf_record::` | Views the perf record and the eBPF object as bytes through a raw pointer. | 19 | 0 |
-| `capture::uprobe::tests::` | The volatile write that wipes key material. | 23 | 0 |
-| `input_wait::` | `poll` on the input descriptor. | 8 | 0 |
-| `signals::` | The `sigaction` call that installs the handlers. | 12 | 0 |
-| `security::tfps::` | `kill` of an alert hook's process group. | 2 | 0 |
-| `output::stdout::` | `fcntl` on standard output, once from the `.init_array` entry that runs before `main`. | 31 | 0 |
+### What the proofs cover
 
-A skipped test still runs in the `test` job, without Miri.
-The table counts the default-feature build of 2026-12-15: the job runs 284 unit tests and skips 28. The job's summary gives the counts of each run.
+Each row holds for every input within its bound.
+`#[kani::unwind(N)]` on a harness is its loop bound, and Kani fails the proof when a loop needs more.
 
-That run took 21 minutes at a desk, 14 of them before the first test.
-Miri interprets the test harness too, and the harness compares each of the library's 9,000 test names with every line of the list.
-So a line added to the list costs time even when its tests are quick.
+| Harness | Property | Bound |
+|---|---|---|
+| `rtp::parser::proofs::parse_rtp_header_stays_inside_the_packet` | [`parse_rtp_header`](https://github.com/NormB/sipnab/blob/main/src/rtp/parser.rs) does not panic, read past the packet or overflow. An accepted header has version 2 and a payload offset inside the packet, equal to 12 plus four bytes per CSRC plus the extension the packet declares. A `TooShort` error names a length greater than the packet's. | Every packet of 0 to 9,000 bytes, every byte unknown. No loop: unwind 1. |
+| `rtp::parser::proofs::payload_stays_inside_the_packet` | `RtpHeader::payload` does not panic or wrap. The payload lies inside the packet at the header's offset. With the padding flag clear it is the whole rest. With it set, the payload ends before the padding the last byte counts, and a count of zero or more than the rest gives an empty payload. | Every packet of 0 to 9,000 bytes, with every header: any offset, flags and count, not only a header parsed from that packet. Unwind 1. |
+| `privilege::proofs::a_world_writable_secret_file_is_always_refused` | `secret_file_fault`, the decision inside [`secret_file_refusal`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs), refuses a regular key, token or key-log file that every user can write, and gives that reason. | Every owner, every reader and every mode: three unknown `u32` values. No loop: unwind 1. |
+| `privilege::proofs::the_readers_own_world_readable_secret_file_is_refused` | It refuses the reader's own regular file that every user can read. | Every reader and every mode. Unwind 1. |
+| `privilege::proofs::no_bit_but_other_read_and_other_write_decides` | With `o+r` and `o+w` both clear, the rule refuses no file. So group bits alone never refuse, and no owner, execute, set-ID or file-type bit does. With either set, none of those bits changes the answer. | Every owner, reader and mode. Unwind 1. |
+| `privilege::proofs::another_users_secret_file_is_refused_only_when_world_writable` | The rule refuses another user's regular file when every user can write it, and only then. | Every owner, every other reader and every mode. Unwind 1. |
+| `privilege::proofs::a_secret_that_is_not_a_regular_file_is_never_refused` | A pipe, a FIFO or a device is never refused. | Every owner, reader and mode. Unwind 1. |
+| `mcp::login_throttle::proofs::lockout_is_free_then_doubles_to_the_cap` | `lockout_for` starts no lockout for the first `FREE_FAILURES` failed logins and one for every later failure. The lockout is `FIRST_LOCKOUT` doubled once per further failure, and never more than `MAX_LOCKOUT`. Nothing overflows. | Every failure count a `u32` holds. Unwind 7, for the loop in `u32::checked_pow`. |
+| `mcp::login_throttle::proofs::lockout_never_shrinks` | One more failure never shortens the lockout. | Every pair of `u32` counts. Unwind 7. |
+| `mcp::login_throttle::proofs::ipv6_addresses_share_a_count_exactly_within_a_64` | Two IPv6 addresses share one failure count when they share a `/64`, and only then. The key is that network's address. | Every pair of IPv6 addresses that are not IPv4-mapped. Unwind 17, for the 16-byte comparison. |
+| `mcp::login_throttle::proofs::an_ipv4_mapped_address_counts_as_its_ipv4_address` | An IPv4 address and its IPv4-mapped IPv6 form share one count. | Every IPv4 address. Unwind 17. |
+| `mcp::login_throttle::proofs::the_key_of_a_key_is_itself` | Reducing an address twice gives what reducing it once gives. | Every IPv4 and IPv6 address. Unwind 17. |
 
-A test that runs can still stop short of its module's `unsafe`: Miri gives a verdict on the lines the test executed and on no others.
+### What the proofs do not cover
 
-### What Miri cannot run
+- **Packets longer than 9,000 bytes.**
+  An RTP extension can declare up to 262,140 bytes, so the largest header is 262,216 bytes.
+  The proofs stop at a jumbo frame because solver time grows faster than the length: 65,535 bytes took 18 minutes for one harness.
+  The fuzz targets and the unit tests cover the longer packets.
+- **The other parsers.**
+  SIP, SDP, HEP, RTCP, STUN and the capture file readers have no proof.
+  They loop over their input and allocate, which Kani bounds only for short inputs.
+  [Parser panic surface](#parser-panic-surface) lists what fuzzes them.
+- **The secret-file rule's text and its callers.**
+  The proofs are of `secret_file_fault`, the decision inside `secret_file_refusal`.
+  `secret_file_refusal` adds the message with `format!`, whose loops Kani cannot bound, and maps each reason to its text.
+  The callers read the owner and the mode with `fstat`, a system call Kani has no model of.
+  The unit tests in [`src/privilege.rs`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs) and [`src/secret_files.rs`](https://github.com/NormB/sipnab/blob/main/src/secret_files.rs) check the text and the files.
+- **The login throttle's clock and map.**
+  `Strikes::record` adds the lockout to an `Instant`, and `LoginThrottle` holds a `HashMap` behind a mutex.
+  Kani cannot create an `Instant` without the operating system's clock, and the map's hashing is beyond its bounds.
+  The proofs cover the arithmetic those call: `lockout_for`, `lockout_after` and `peer_key`.
+  The unit tests in [`src/mcp/login_throttle.rs`](https://github.com/NormB/sipnab/blob/main/src/mcp/login_throttle.rs) step the rest with a supplied clock.
+- **The 16-bit and 32-bit targets.**
+  The proofs run for the aarch64 build, where `usize` is 64 bits.
+- **The compiler and the solver.**
+  A proof is of the program Kani compiles with its own nightly, checked by CBMC.
+  A defect in either can hide a failure.
 
-Most of sipnab's `unsafe` is a call into libc or libpcap, and Miri models only part of libc and runs no C.
-A test that reaches such a call stops there, with no verdict on anything.
-These modules have `unsafe` and stay out of the list, each for the first call that stops its tests:
+### A proof must be able to fail
 
-| Module | What stops its tests |
+A harness that cannot fail proves nothing, so each one failed against a planted defect before its commit.
+Do the same for a new harness: break the property in the code, see the proof fail, and restore the code.
+
+| Planted defect | The proof that failed |
 |---|---|
-| `capture::file`, `capture::live`, `capture::libpcap`, `tui::controllers::file_open` | libpcap: `pcap_open_offline`, `pcap_create`, `pcap_lib_version`. |
-| `capture::writer` | `faccessat`, then `pcap_open_offline`. |
-| `capture::mapped`, `capture::uprobe::perf` | A file-backed `mmap`. `capture::uprobe::perf` also calls `perf_event_open`. |
-| `capture::atomic`, `names` | `fsync` of a directory. `capture::atomic` also calls `renameat2`. |
-| `capture::fanout` | `setsockopt` at the `SOL_PACKET` level. |
-| `no_links` | `openat2`. |
-| `clock` | `adjtimex`. |
-| `disk_floor` | `fstatvfs`. |
-| `privilege`, in part | The 15 skipped tests above: Miri has no `getpwnam_r`, `getgid`, `chroot`, `mlockall`, `capset`, `prctl(PR_SET_DUMPABLE)` or `posix_spawn`. |
-| `process_isolation` | `prctl(PR_CAP_AMBIENT)`, a `SOCK_DGRAM` socket and `posix_spawn`. |
-| `process_isolation::worker_process` | Nothing stops 16 of its 17 tests, and they take about 20 minutes. The job leaves them out for the time. |
-| `rtp::playback` | `dlopen` of the audio plugin, and `getgid`. |
-| `security::alerting` | A `SOCK_SEQPACKET` socket pair. |
-| `tui::terminal_input` | `openpty` and `sigaction`. |
-| `capture::keylog_source`, `capture::archive::tty`, `capture::archive::password`, `capture::hep` | Nothing: the `tls`, `archive` and `hep` features gate them, and the job builds the default features. |
-| `app::bootstrap`, `mcp::server`, `output::cli_print` | Not tried. Their `unsafe` is `getrlimit` and `setrlimit`, `geteuid` and `isatty`, and the three have 657 unit tests between them. |
-| `sipnab-audio` crate | Not tried. Its `unsafe` is the C interface the audio plugin exports over the sound library. |
+| `parse_rtp_header` checks for 3 bytes of extension header, not 4 | `parse_rtp_header_stays_inside_the_packet`: index out of bounds |
+| `RtpHeader::payload` accepts a padding count one past the rest | `payload_stays_inside_the_packet`: subtraction overflow |
+| `secret_file_fault` without its `o+w` check | `a_world_writable_secret_file_is_always_refused` and `another_users_secret_file_is_refused_only_when_world_writable` |
+| `secret_file_fault` refuses when the reader owns the file or every user can read it, where the rule needs both | `no_bit_but_other_read_and_other_write_decides` and `another_users_secret_file_is_refused_only_when_world_writable` |
+| `secret_file_fault` counts group read as world read (`0o044`) | `no_bit_but_other_read_and_other_write_decides` |
+| `secret_file_fault` accepts a world-readable file when its group can read it too | `the_readers_own_world_readable_secret_file_is_refused` and `no_bit_but_other_read_and_other_write_decides` |
+| `secret_file_fault` without its regular-file check | `a_secret_that_is_not_a_regular_file_is_never_refused` |
+| `lockout_after` without its `min(MAX_LOCKOUT)` | `lockout_is_free_then_doubles_to_the_cap` |
+| `lockout_after` multiplies by 0, not `u32::MAX`, when the power overflows | `lockout_never_shrinks` and `lockout_is_free_then_doubles_to_the_cap` |
+| `lockout_for` subtracts `FREE_FAILURES + 2` | `lockout_is_free_then_doubles_to_the_cap` |
+| `peer_key` masks to a `/96` | `ipv6_addresses_share_a_count_exactly_within_a_64` |
+| `peer_key` without `to_canonical` | `an_ipv4_mapped_address_counts_as_its_ipv4_address` |
+| `peer_key` shifts the address left by 64 bits | `the_key_of_a_key_is_itself` and `ipv6_addresses_share_a_count_exactly_within_a_64` |
 
-ThreadSanitizer and Valgrind cover part of that gap on the real binary: see [Build, CI and release](@/docs/internals/build-ci-release.md).
+## The TLA+ model of SIP dialog tracking
 
-### What a green run does not show
+Kani proves properties of the Rust code for every input within a bound.
+It says nothing about whether a protocol's design is right.
+The [TLA+ model of SIP dialog tracking](https://github.com/NormB/sipnab/blob/main/docs/design/formal-sip-dialog.md) is the other half, and still a pilot.
 
-- **Foreign code.** A defect inside libpcap, libc or a plugin is outside Miri.
-- **Code no listed test runs.** The integration tests under [`tests/`](https://github.com/NormB/sipnab/blob/main/tests) start the sipnab binary, which Miri cannot do.
-- **Other targets.** The run is of the aarch64 Linux build.
-- **Isolation.** The job turns Miri's isolation off, because the tests read the clock, the environment and scratch files.
-  So a test can read the host, and its result can depend on it.
+- It models one INVITE dialog from the text of RFC 3261, and TLC checks five properties of the model.
+- [`tests/formal_sip_dialog_conformance_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/formal_sip_dialog_conformance_test.rs) replays every behavior of the model through the real dialog tracker and compares the labels.
+- So the model checks the design, the conformance test ties the code to the model, and the Kani proofs check the code's own arithmetic.
 
 ## Test matrix: dialog times (`updated_at` and `latest_message_at`)
 
