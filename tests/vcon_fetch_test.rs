@@ -774,14 +774,23 @@ fn an_encrypted_container_holding_another_vcon_writes_nothing() -> Result<(), Te
     let key = std::fs::read_to_string(format!("{JOSE}/fake_grp.key"))?;
     let cert = std::fs::read_to_string(format!("{JOSE}/fake_grp.crt"))?;
     let other = "018bcfe5-6800-8a6b-a667-78f1c52138ff";
-    // The signature names the uuid asked for, so the outer checks agree;
+    // The signature names no uuid, which the header is free to do, and the
+    // encrypted form names the uuid asked for, so the outer checks agree;
     // only the vCon inside holds another.
-    let signed = sign(
+    let mut signed: serde_json::Value = serde_json::from_slice(&sign(
         container(other).as_bytes(),
-        UUID,
+        other,
         &Signer::from_pem(&key, &cert)?,
+    )?)?;
+    signed["signatures"][0]["header"]
+        .as_object_mut()
+        .ok_or("no header")?
+        .remove("uuid");
+    let sealed = encrypt(
+        signed.to_string().as_bytes(),
+        UUID,
+        &Recipient::from_cert_pem(&cert)?,
     )?;
-    let sealed = encrypt(&signed, UUID, &Recipient::from_cert_pem(&cert)?)?;
     let answer = String::from_utf8(sealed)?;
     let store = FakeStore::start(move |_| Reply::Json(200, answer.clone()))?;
     let rig = Rig::new(&store.url(""), StoreKind::Conserver)?.decrypting("fake_grp.key")?;
@@ -790,6 +799,37 @@ fn an_encrypted_container_holding_another_vcon_writes_nothing() -> Result<(), Te
         other => return Err(format!("{other:?}").into()),
     }
     assert!(!rig.out(UUID).exists());
+    Ok(())
+}
+
+/// A container whose signature names the uuid asked for over a vCon with
+/// another uuid is not written, signed or encrypted: the signature layer
+/// refuses it (core-05 section 6.2.2), and the reason names both uuids.
+#[test]
+fn a_signature_naming_another_uuid_than_its_vcon_writes_nothing() -> Result<(), TestError> {
+    use sipnab::output::vcon_jose::{Recipient, Signer, encrypt, sign};
+    let key = std::fs::read_to_string(format!("{JOSE}/fake_grp.key"))?;
+    let cert = std::fs::read_to_string(format!("{JOSE}/fake_grp.crt"))?;
+    let other = "018bcfe5-6800-8a6b-a667-78f1c52138ff";
+    let signed = sign(
+        container(other).as_bytes(),
+        UUID,
+        &Signer::from_pem(&key, &cert)?,
+    )?;
+    let sealed = encrypt(&signed, UUID, &Recipient::from_cert_pem(&cert)?)?;
+    for stored in [signed, sealed] {
+        let answer = String::from_utf8(stored)?;
+        let store = FakeStore::start(move |_| Reply::Json(200, answer.clone()))?;
+        let rig = Rig::new(&store.url(""), StoreKind::Conserver)?.decrypting("fake_grp.key")?;
+        match rig.fetch(UUID)? {
+            Fetched::Failed(why) => assert!(
+                why.contains("header names uuid") && why.contains(UUID) && why.contains(other),
+                "{why}"
+            ),
+            other => return Err(format!("{other:?}").into()),
+        }
+        assert!(!rig.out(UUID).exists(), "a refused container was written");
+    }
     Ok(())
 }
 
