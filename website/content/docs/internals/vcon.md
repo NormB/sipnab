@@ -669,7 +669,10 @@ sipnab 0.5.217 and 0.5.218 wrote `alg` and `enc` in a JWE `protected` member,
 and `x5c` in the signature's protected header. Core-04 section 5.2 places
 `x5c` in the unprotected `header`, and later releases write it there, with no
 JWE `protected` member. The readers and the fetcher still open the older
-layout.
+layout: those containers name `0.4.0`, and `check_layout` applies the header
+rules of core-05 sections 6.2.1, 6.2.2 and 6.3 only to a vCon that names
+`0.5.0`. `alg` and `enc` in a JWE `protected` member alone is a layout
+core-05 allows too.
 
 ### Conformance against the draft's own example
 

@@ -1387,8 +1387,10 @@ The file holds the JWE: `unprotected`, `recipients`, `iv`, `ciphertext` and
 - Each recipient's `header` carries `alg: "RSA-OAEP"`.
 - With nothing left for a protected header to hold, the JWE has no `protected` member.
 - sipnab's readers and the fetcher also open a container that carries `alg`
-  and `enc` in a JWE `protected` member and `x5c` in the signature's
-  protected header.
+  and `enc` in a JWE `protected` member.
+- They open one with `x5c` in the signature's protected header alone when
+  the vCon inside names `0.4.0`
+  ([The headers of a signed or encrypted `0.5.0` container](#the-headers-of-a-signed-or-encrypted-0-5-0-container)).
 - sipnab names each file `<uuid>.vcon.json` rather than after the Call-ID.
   - A Call-ID can carry host names and addresses, and the file name is not encrypted.
 
@@ -4702,6 +4704,46 @@ Every reader applies the check: `-I`, the TUI, `analyze_vcon`,
 Every container sipnab signs passes: it writes the uuid of the vCon it signs.
 vcon-server makes the same check when it stores a signed vCon, and answers
 `422` with the problem type `uuid-mismatch`.
+
+#### The headers of a signed or encrypted `0.5.0` container
+
+draft-ietf-vcon-vcon-core-05 says where a signed and an encrypted vCon carry
+their headers. sipnab holds a container to those rules when the vCon inside
+every layer names `"vcon": "0.5.0"`. It refuses such a container that has any
+of these:
+
+| What the container has | Section |
+|---|---|
+| A signature with no `header` object | [6.2.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.1) |
+| A signature with a `protected` member for a protected header that holds no parameter | [6.2.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.1) |
+| A signature with one parameter in both its headers, whatever the two values | [6.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.2) |
+| A signature whose `header` has no `x5c` and no `x5u` | [6.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.2) |
+| An encrypted form with no `unprotected` object | [6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3) |
+| An encrypted form with a `protected` member for a protected header that holds no parameter | [6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3) |
+| An encrypted form with one parameter in more than one of the protected header, `unprotected` and a recipient's `header` | [6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3) |
+
+The reason names what sipnab found and the section:
+
+```text
+header `alg` is in the protected header and in `header`, which draft-ietf-vcon-vcon-core-05 section 6.2.2 refuses in a vCon that names 0.5.0
+```
+
+- sipnab reads each of those in a container that names `0.4.0`, another
+  version or none, as it did before.
+  - Appendix A.1 of the draft lets a reader accept what writers of `0.4.0` wrote.
+  - sipnab 0.5.217 and 0.5.218 wrote `x5c` in the signature's protected
+    header alone. Those containers name `0.4.0` and still open.
+- sipnab refuses a parameter in two headers with two values in every version.
+- The version is inside the signature and inside the encryption. So sipnab
+  verifies and decrypts first, and then applies these rules.
+- Every container sipnab writes passes, in both values of `[vcon] syntax`.
+- Every reader applies the check: `-I`, the TUI, `analyze_vcon`,
+  `validate_vcon`, `POST /v1/vcon/analyze`, `POST /v1/vcon/validate`,
+  `--vcon-fetch`, `fetch_vcon`, `--vcon-audio-fetch` and `--vcon-resign`.
+
+vcon-server 0.5.0 makes these checks when it stores a container, without a
+key. It cannot read the version of an encrypted vCon, so it holds every
+encrypted one to section 6.3.
 
 ### A container listing an extension sipnab does not support is not read
 

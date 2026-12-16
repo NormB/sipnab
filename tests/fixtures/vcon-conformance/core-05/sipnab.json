@@ -3,132 +3,44 @@
   "surface": "The validate report: --vcon-validate, POST /v1/vcon/validate and the MCP validate_vcon tool.",
   "not_copied": [
     {
-      "id": "signed",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-gzip-payload",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-again",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-alg-protected",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-alg-in-header",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-no-protected",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-x5u",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-two-signatures",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-vcon-with-sessions",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
       "id": "encrypted",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-protected-alg-enc",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-recipient-without-header",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-uuid-without-hyphens",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-uuid-upper-case",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-and-encrypted",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-payload-not-a-vcon",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-header-uuid-mismatch",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-vcon-missing-created-at",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-without-uuid",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-uuid-not-a-uuid",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-vcon-dialog-without-session",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-alg-none",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-without-alg",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-alg-in-both-headers",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-without-chain",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-x5u-not-https",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-signature-without-header",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-signature-without-signature",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
-    },
-    {
-      "id": "signed-empty-protected-present",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-without-enc",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-without-alg",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     },
     {
       "id": "encrypted-enc-in-two-places",
-      "why": "A signed or an encrypted vCon. The vector tests a JOSE layout, which sipnab's readers judge and the validate report does not."
+      "why": "An encrypted vCon. sipnab reads one only with the recipient's private key and judges its layout once it has decrypted it; the suite's vectors are judged without a key. sipnab's own tests in src/output/vcon_jose.rs hold the layouts of section 6.3."
     }
   ],
   "differs": [
@@ -179,6 +91,14 @@
     {
       "id": "redacted-string-ref-twice",
       "why": "The ref values of redacted_strings are not compared with one another for uniqueness."
+    },
+    {
+      "id": "signed-x5u",
+      "why": "A signature names its chain by x5u and carries no x5c. vcon-server checks the layout and verifies no signature; sipnab verifies each one, and fetches an x5u chain only when --vcon-x5u-ca allows it, so it does not open this vCon."
+    },
+    {
+      "id": "signed-two-signatures",
+      "why": "A signature names its chain by x5u and carries no x5c. vcon-server checks the layout and verifies no signature; sipnab verifies each one, and fetches an x5u chain only when --vcon-x5u-ca allows it, so it does not open this vCon."
     }
   ]
 }
