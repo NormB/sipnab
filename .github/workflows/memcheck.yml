@@ -14,6 +14,9 @@ on:
     - cron: '23 7 * * 3'
   workflow_dispatch:
   push:
+    # `branches` keeps a tag push out: GitHub does not evaluate `paths` for
+    # one, so without it every release tag started this workflow.
+    branches: [main]
     paths:
       - '.github/workflows/memcheck.yml'
       - 'ops/memcheck/**'
