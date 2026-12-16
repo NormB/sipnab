@@ -2758,6 +2758,9 @@ needs no key. The fetcher verifies it as `-I`, `analyze_vcon` and
 
 - it verifies the signature of every signed layer against the first
   certificate in that layer's `x5c`;
+- it refuses a layer whose signature header names a `uuid` other than the
+  uuid of the vCon inside
+  ([The uuid a signature names](#the-uuid-a-signature-names));
 - it checks the outermost signer against `--vcon-fetch-signer-ca` and
   `--vcon-fetch-signer-sha256` when the operator sets them;
 - it checks that the vCon inside holds the uuid asked for, and checks that
@@ -4293,6 +4296,12 @@ A vCon arrives in one of three JSON forms, and a producer may compress any of th
 Every reader opens each one with the same step: `-I`, `analyze_vcon`,
 `validate_vcon`, `POST /v1/vcon/analyze` and `POST /v1/vcon/validate`.
 
+- The unsigned form:
+  - sipnab knows it by any one of `parties`, `dialog`, `analysis`, `attachments`, `sessions` or
+    `events` at the top level.
+  - `sessions` and `events` are the two markers that section 6.4 of
+    draft-ietf-vcon-vcon-core-05 adds to the four of core-04. sipnab writes
+    neither.
 - The gzip format ([section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-6.2)):
   - sipnab knows it by the gzip magic bytes `1f 8b`, under any file name.
   - It inflates it, up to 64 MiB, and reads the form inside.
@@ -4300,6 +4309,8 @@ Every reader opens each one with the same step: `-I`, `analyze_vcon`,
 - The signed form ([section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2)):
   - sipnab verifies the signature against the first certificate in `x5c`.
   - It refuses a container whose signature does not verify.
+  - It refuses a container whose signature names another `uuid` than the vCon
+    it signs ([The uuid a signature names](#the-uuid-a-signature-names)).
   - It needs no key.
 - The encrypted form ([section 5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.3)):
   - sipnab decrypts it with the private key `--vcon-key` names, or
@@ -4394,6 +4405,38 @@ The MCP and REST readers:
 - They read with the server's `--vcon-key`, `--vcon-signer-ca` and
   `--vcon-signer-sha256`.
 
+#### The uuid a signature names
+
+A signature's `header` may carry the `uuid` of the vCon in the payload, so
+that a store can file the container without verifying it. The signature does
+not cover that header.
+[draft-ietf-vcon-vcon-core-04 section 5.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.2)
+says a reader should compare the two once the signature verifies, and
+section 6.2.2 of draft-ietf-vcon-vcon-core-05 says the same. sipnab compares
+them:
+
+- Each signature's `uuid`, when it has one, must be the `uuid` of the vCon in
+  the payload. The case of the hex digits does not count.
+- For a vCon signed again for an archive
+  ([Re-sign for a long-term archive](#re-sign-for-a-long-term-archive)),
+  each layer's `uuid` must be that of the innermost vCon.
+- A signature with no `uuid` passes. The draft recommends the parameter and
+  does not require it.
+- A `uuid` over a vCon that has none is a mismatch.
+
+A mismatch refuses the container, and the reason names both values:
+
+```text
+a signature's header names uuid "019a0000-0000-8000-8000-000000000002" and the vCon in the payload has uuid "019a0000-0000-8000-8000-000000000001"
+```
+
+Every reader applies the check: `-I`, the TUI, `analyze_vcon`,
+`validate_vcon`, `POST /v1/vcon/analyze`, `POST /v1/vcon/validate`,
+`--vcon-fetch`, `fetch_vcon`, `--vcon-audio-fetch` and `--vcon-resign`.
+Every container sipnab signs passes: it writes the uuid of the vCon it signs.
+vcon-server makes the same check when it stores a signed vCon, and answers
+`422` with the problem type `uuid-mismatch`.
+
 ### A container listing an extension sipnab does not support is not read
 
 A container's `critical` parameter lists the extensions a reader must support
@@ -4453,8 +4496,8 @@ for that container. The MCP tool and the REST route list it in
   - sipnab reads a file whose first character other
     than whitespace is `{` as a container, whatever its name.
   - Some JSON objects have none of the members a vCon has (`vcon`, `uuid`, `created_at`, `parties`,
-    `dialog`, `analysis`, `attachments`). Such an object is not one. sipnab skips it with
-    that reason.
+    `dialog`, `analysis`, `attachments`, `sessions`, `events`). Such an object is not one. sipnab
+    skips it with that reason.
   - `extensions` counts in either form, the core-04 array or the
     vcon.store object.
 - **sipnab skips unreadable SIP, not a schema finding.**

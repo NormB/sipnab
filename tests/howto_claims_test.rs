@@ -54,6 +54,8 @@ const VCON: &str = include_str!("../docs/vcon.md");
 const VCON_STORE: &str = include_str!("../docs/vcon-store.md");
 const VCON_SIPNAB: &str = include_str!("../docs/vcon-sipnab.md");
 const VCON_SERVER: &str = include_str!("../docs/vcon-server.md");
+#[cfg(all(unix, feature = "vcon"))]
+const VCON_SERVER_STORE: &str = include_str!("../docs/vcon-server-store.md");
 const VCON_HARNESS: &str = include_str!("../docs/vcon-harness.md");
 const RTPENGINE: &str = include_str!("../docs/rtpengine.md");
 const RTPENGINE_RELAY: &str = include_str!("../docs/rtpengine-relay.md");
@@ -4347,6 +4349,94 @@ fn a_409_from_the_store_is_the_refusal_the_page_describes() -> Result<(), TestEr
         Some(409),
         "the check lists the answer of the store: {answer}"
     );
+    Ok(())
+}
+
+/// The problem document vcon-server answers a vCon with no `uuid` with, as
+/// `Problem::document` of its `api.rs` builds it: `type`, `title` and
+/// `status`, written with the names in order.
+#[cfg(all(unix, feature = "vcon"))]
+const VCON_SERVER_MISSING_UUID: &str = r#"{"status":422,"title":"The vCon has no uuid","type":"https://vcon-server.com/problems/missing-uuid"}"#;
+
+/// A `422` from vcon-server is a refusal the forwarder does not retry: the
+/// vcon-server page's log line is the one the binary prints, the record
+/// beside the container holds the problem document the page quotes, the run
+/// exits 1, and a second run sends nothing.
+///
+/// The store is a stand-in over plain HTTP, so the page's `--vcon-forward-ca`
+/// is left out; `tests/vcon_server_peer_test.rs` asks a real vcon-server.
+#[cfg(all(unix, feature = "vcon"))]
+#[test]
+fn a_422_from_vcon_server_is_the_refusal_the_page_describes() -> Result<(), TestError> {
+    let trouble = section(VCON_SERVER_STORE, TROUBLESHOOT)?;
+    for stated in [
+        "lands in `spool/failed` with status `422`",
+        "The run exits `1`",
+        "does not send that container again",
+        "`spool/failed/c.vcon.json.error.json` holds the answer",
+        VCON_SERVER_MISSING_UUID,
+        "`sipnab --vcon-spool-status spool` prints that record",
+    ] {
+        page_says(trouble, stated, "vcon-server-store");
+    }
+    let quoted = trouble
+        .lines()
+        .find(|line| line.contains("answered 422"))
+        .and_then(|line| line.split_once("vcon_forward: "))
+        .map(|(_, said)| said.trim())
+        .ok_or("the page quotes no log line for a 422")?;
+
+    let store = StandInStore::start(|_| (422, VCON_SERVER_MISSING_UUID.to_string()))?;
+    let dir = spool_with_one_call()?;
+    private_file(
+        dir.path(),
+        "vcon-server.auth",
+        &format!("Authorization: Bearer {}", store_token()),
+    )?;
+    let url = format!("{}/vcons", store.url());
+    let forward = || {
+        sipnab_in(
+            dir.path(),
+            &[
+                "--vcon-forward",
+                "spool",
+                "--vcon-forward-url",
+                &url,
+                "--vcon-forward-auth-file",
+                "vcon-server.auth",
+                "--vcon-forward-content-type",
+                "application/vcon",
+                "--vcon-forward-once",
+            ],
+        )
+    };
+    let run = forward()?;
+    exited(&run, 1);
+    let name = std::fs::read_dir(dir.path().join("spool/failed"))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .find(|name| name.ends_with(".vcon.json"))
+        .ok_or("no container is in spool/failed")?;
+    // The page's line, with its example file and address replaced by this
+    // run's.
+    printed(
+        &stderr(&run),
+        &quoted
+            .replace("c.vcon.json", &name)
+            .replace("https://localhost:8443/vcons", &url),
+    );
+
+    let ((pending, delivered, failed), answer) = spool_counts(dir.path())?;
+    assert_eq!((pending, delivered, failed), (0, 0, 1), "one refusal");
+    let record = answer
+        .pointer("/failures/0/record")
+        .ok_or("the check lists no record")?;
+    assert_eq!(record["status"], 422, "{record}");
+    assert_eq!(record["body"], VCON_SERVER_MISSING_UUID, "{record}");
+
+    let again = forward()?;
+    exited(&again, 0);
+    assert_eq!(store.heads()?.len(), 1, "a 422 is not sent again");
     Ok(())
 }
 
