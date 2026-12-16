@@ -17,9 +17,9 @@ name: Mutation testing
 # been read.
 #
 # Never per pull request: about 550 mutants, each a rebuild of the library's
-# test binary and a run of its unit tests. Weekly, by hand, and on a push
-# that changes this file or the scope, where it runs ONE shard to show the
-# workflow still works before a scheduled run depends on it.
+# test binary and a run of its unit tests. Weekly, by hand, and on a push to
+# main that changes this file or the scope, where it runs ONE shard to show
+# the workflow still works before a scheduled run depends on it.
 on:
   schedule:
     # Saturdays 01:43 UTC. No other workflow here has a Saturday cron but the
@@ -29,6 +29,10 @@ on:
     - cron: '43 1 * * 6'
   workflow_dispatch:
   push:
+    # `branches` keeps a tag push out. GitHub does not evaluate `paths` for a
+    # tag push, so without it every release tag started this workflow: the
+    # v0.5.295 tag did.
+    branches: [main]
     paths:
       - '.github/workflows/mutants.yml'
       - '.cargo/mutants.toml'

@@ -554,15 +554,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// meets it, never a value the producer meant:
 ///
 /// * `attachment-mediatype` -- an inline Attachment Object without
-///   `mediatype` ([core-04 section 4.4.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.4.5)).
+///   `mediatype` ([core-05 section 4.6.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.6.6)).
 /// * `attachment-start` -- an Attachment Object without `start`
-///   ([core-04 section 4.4.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.4.2)); the container's
+///   ([core-05 section 4.6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.6.2)); the container's
 ///   `created_at` is used.
 /// * `dialog-content-hash` -- a Dialog Object with `url` and no
-///   `content_hash` ([core-04 section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.4)); a placeholder
+///   `content_hash` ([core-05 section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.4)); a placeholder
 ///   token, since the content is not fetched.
 /// * `dialog-encoding` -- a Dialog Object with a non-empty `body` and no
-///   `encoding` ([core-04 section 2.3.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2)).
+///   `encoding` ([core-05 section 2.3.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2)).
 ///
 /// A repaired container that is still invalid carries something else, and
 /// that is what the corpus test exists to surface.

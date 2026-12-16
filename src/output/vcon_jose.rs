@@ -3,11 +3,11 @@
 
 //! The signed and encrypted forms of a vCon.
 //!
-//! [draft-ietf-vcon-vcon-core-04 section 5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.3)
+//! [draft-ietf-vcon-vcon-core-05 section 6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3)
 //! says a vCon "MUST be signed first using JWS ... then encrypted using JWE".
 //! So an encrypted container is two layers:
 //!
-//! - the signed form ([section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2)):
+//! - the signed form ([section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2)):
 //!   a General JWS JSON Serialization ([RFC 7515 section 7.2.1](https://www.rfc-editor.org/rfc/rfc7515.html#section-7.2.1))
 //!   whose payload is the unsigned container, signed `RS256` (an RSA key)
 //!   or `ES256` (an EC P-256 key) with the signer's certificate chain in
@@ -19,7 +19,7 @@
 //!   `ECDH-ES+A256KW` for an EC P-256 key, and the content encrypted
 //!   `A256CBC-HS512`, the content encryption the draft names.
 //!
-//! Header placement, as core-04 sections 5.2, 5.2.2, 5.3.1 and 5.3.2 and its
+//! Header placement, as core-05 sections 6.2, 5.2.2, 5.3.1 and 5.3.2 and its
 //! Appendix C CDDL place them. RFC 7515 and RFC 7516 require the protected
 //! and unprotected header names to be disjoint.
 //!
@@ -59,11 +59,11 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use rsa::pkcs8::DecodePublicKey as _;
 use rsa::traits::PublicKeyParts as _;
 
-/// JWE key encryption, the value core-04 section 5.3.3 names.
+/// JWE key encryption, the value core-05 section 6.3.3 names.
 pub const JWE_ALG: &str = "RSA-OAEP";
-/// JWE content encryption, the value core-04 section 5.3.1 names.
+/// JWE content encryption, the value core-05 section 6.3.1 names.
 pub const JWE_ENC: &str = "A256CBC-HS512";
-/// JWS signature algorithm, the value core-04 section 5.2.2 names.
+/// JWS signature algorithm, the value core-05 section 6.2.2 names.
 pub const JWS_ALG: &str = "RS256";
 /// JWS signature algorithm of an EC P-256 signer: ECDSA with SHA-256
 /// ([RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)).
@@ -76,12 +76,12 @@ pub const JWE_ALG_ECDH: &str = "ECDH-ES+A256KW";
 /// JWE direct key agreement with ECDH-ES: read, never written.
 pub const JWE_ALG_ECDH_DIRECT: &str = "ECDH-ES";
 /// The `cty` of the encrypted form when the vCon inside is not compressed:
-/// the first value [core-04 section 5.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.3.1)
+/// the first value [core-05 section 6.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3.1)
 /// names. The draft's Appendix A.7 example writes `application/vcon+json`,
 /// which section 5.3.1 does not list; [`decrypt`] reads any `cty`.
 pub const CONTENT_TYPE: &str = "application/vcon";
 /// The `cty` of the encrypted form when the vCon inside is gzip compressed:
-/// the second value core-04 section 5.3.1 names.
+/// the second value core-05 section 6.3.1 names.
 pub const CONTENT_TYPE_GZIP: &str = "application/vcon+gzip";
 /// The first two bytes of every gzip member, ID1 and ID2
 /// ([RFC 1952 section 2.3.1](https://www.rfc-editor.org/rfc/rfc1952.html#section-2.3.1)).
@@ -104,7 +104,7 @@ const EC_PUBLIC_KEY_OID: &[u8] = &[0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x0
 const P256_OID: &[u8] = &[0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07];
 
 /// Which of the three forms a container is in, by the members
-/// [core-04 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4)
+/// [core-05 section 6.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.4)
 /// says identify each, and the two more unsigned markers that
 /// draft-ietf-vcon-vcon-core-05 section 6.4 adds, so one rule reads both
 /// revisions.
@@ -151,11 +151,11 @@ pub fn form_of_members(has: impl Fn(&str) -> bool) -> Form {
     }
 }
 
-/// Whether the vCon inside a signed container is compressed: core-04
-/// [section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2)
+/// Whether the vCon inside a signed container is compressed: core-05
+/// [section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2)
 /// lets the JWS payload hold the unsigned vCon or its gzip
 /// ([RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html)), and
-/// [section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-6.2)
+/// [section 7.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-7.2)
 /// defines the gzip format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Compression {
@@ -283,7 +283,7 @@ impl Signer {
     ///
     /// # Errors
     ///
-    /// A URL that is not `https://`: core-04 section 5.2.2 says x5u "MUST
+    /// A URL that is not `https://`: core-05 section 6.2.2 says x5u "MUST
     /// contain an \[HTTPS\] URL".
     pub fn with_cert_url(mut self, url: &str) -> Result<Self, String> {
         check_x5u(url)?;
@@ -543,7 +543,7 @@ pub fn encrypt_to_all(
         Compression::None => CONTENT_TYPE,
         Compression::Gzip => CONTENT_TYPE_GZIP,
     };
-    // core-04 sections 5.3.1 and 5.3.2: `cty`, `enc` and `uuid` shared and
+    // core-05 sections 6.3.1 and 5.3.2: `cty`, `enc` and `uuid` shared and
     // unprotected, `alg` in the recipient's header. Nothing is protected, so
     // the `protected` member is absent (RFC 7516 section 7.2.1).
     let headers = JweHeaders {
@@ -636,7 +636,7 @@ fn encrypt_under(
 }
 
 /// Sign `unsigned`, then encrypt the signed form to `recipient`: the
-/// encrypted form core-04 section 5.3 defines.
+/// encrypted form core-05 section 6.3 defines.
 pub fn seal(
     unsigned: &[u8],
     uuid: &str,
@@ -646,7 +646,7 @@ pub fn seal(
     encrypt(&sign(unsigned, uuid, signer)?, uuid, recipient)
 }
 
-/// The plaintext of an encrypted container, which core-04 makes the signed
+/// The plaintext of an encrypted container, which core-05 makes the signed
 /// form, decrypted with the PEM RSA private key `key_pem`. Every recipient is
 /// tried. When the container's unprotected `uuid` and the signed form's
 /// `uuid` are both present they must agree.
@@ -676,7 +676,7 @@ pub fn decrypt(jwe: &[u8], key_pem: &str) -> Result<Vec<u8>, String> {
         Some(extra) => format!("{protected_b64}.{extra}"),
         None => protected_b64.to_owned(),
     };
-    // sipnab compresses inside the signed form, as core-04 section 5.2
+    // sipnab compresses inside the signed form, as core-05 section 6.2
     // says, and never writes a JWE `zip` (RFC 7516 section 4.1.3).
     if protected.get("zip").is_some()
         || value["unprotected"].get("zip").is_some()
@@ -684,7 +684,7 @@ pub fn decrypt(jwe: &[u8], key_pem: &str) -> Result<Vec<u8>, String> {
     {
         return Err(
             "the container has a JWE `zip` header; sipnab reads a vCon compressed inside \
-             the signed form (draft-ietf-vcon-vcon-core-04 section 5.2), not with `zip`"
+             the signed form (draft-ietf-vcon-vcon-core-05 section 6.2), not with `zip`"
                 .into(),
         );
     }
@@ -772,7 +772,7 @@ pub type X5uFetch = dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync;
 pub const X5U_NOT_FETCHED: &str = "the signature names its certificate by `x5u` (a URL) and \
      carries no `x5c`: give --vcon-x5u-ca <FILE|system> to fetch it over https";
 
-/// Refuse an `x5u` that is not an `https://` URL: core-04 section 5.2.2 says
+/// Refuse an `x5u` that is not an `https://` URL: core-05 section 6.2.2 says
 /// x5u "MUST contain an \[HTTPS\] URL".
 fn check_x5u(url: &str) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
@@ -780,8 +780,8 @@ fn check_x5u(url: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "x5u {url:?} is not an https URL, which draft-ietf-vcon-vcon-core-04 section \
-             5.2.2 requires"
+            "x5u {url:?} is not an https URL, which draft-ietf-vcon-vcon-core-05 section \
+             6.2.2 requires"
         ))
     }
 }
@@ -884,7 +884,7 @@ fn verify_layer(
                         .map_err(|e| format!("`x5c` is not base64: {e}"))
                 })
                 .collect::<Result<Vec<Vec<u8>>, String>>()?,
-            // core-04 section 5.2.2: x5c or x5u. The x5u chain is fetched
+            // core-05 section 6.2.2: x5c or x5u. The x5u chain is fetched
             // only when the reader allows it, and only over HTTPS.
             None => {
                 let url = one_header(&headers, "x5u")?
@@ -932,7 +932,7 @@ fn verify_layer(
     let payload = URL_SAFE_NO_PAD
         .decode(payload_b64)
         .map_err(|e| format!("`payload` is not base64url: {e}"))?;
-    // core-04 section 5.2: the payload is the unsigned vCon or its gzip.
+    // core-05 section 6.2: the payload is the unsigned vCon or its gzip.
     // JSON never starts with the gzip magic, so the two bytes decide.
     let unsigned = if payload.starts_with(&GZIP_MAGIC) {
         gunzip_capped(payload.as_slice(), max_unsigned)?
@@ -947,8 +947,8 @@ fn verify_layer(
 }
 
 /// Each `uuid` the Signature Objects of a verified JWS name is the `uuid` of
-/// the vCon in the payload: core-04
-/// [section 5.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.2)
+/// the vCon in the payload: core-05
+/// [section 6.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.2)
 /// says the parameter "SHOULD be verified against the UUID in the signed
 /// vCon", and section 6.2.2 of draft-ietf-vcon-vcon-core-05 has the same
 /// words. The header is outside
@@ -1517,7 +1517,7 @@ pub struct Sealing {
     pub signer: Signer,
     /// The certificates the signed form is encrypted to, each a recipient
     /// of the one JWE; none writes the signed form alone
-    /// ([core-04 section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2)).
+    /// ([core-05 section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2)).
     pub recipients: Vec<Recipient>,
     /// Whether the vCon is gzip compressed inside the signed form.
     pub compression: Compression,
@@ -1882,12 +1882,12 @@ impl Opener {
     }
 }
 
-/// The most signed layers a reader walks (core-04 section 5.2.3): one per
+/// The most signed layers a reader walks (core-05 section 6.2.3): one per
 /// re-signing, so a century of archive at one a decade, with room to spare.
 pub const MAX_SIGNED_LAYERS: usize = 16;
 
 /// Re-sign the signed vCon `signed` for a long-term archive, as
-/// [core-04 section 5.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.3)
+/// [core-05 section 6.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.3)
 /// describes: "Before the expiration of the JWS1 signing certificate, the
 /// content of JWS1 (the vCon) is verified and then JWS1 is signed as the
 /// payload to construct JWS2."
@@ -1915,7 +1915,7 @@ pub fn resign_at(
         serde_json::from_slice(signed).map_err(|e| format!("not JSON: {e}"))?;
     if form_of(&value) != Form::Signed {
         return Err(
-            "the vCon is not signed: draft-ietf-vcon-vcon-core-04 section 5.2.3 re-signs a \
+            "the vCon is not signed: draft-ietf-vcon-vcon-core-05 section 6.2.3 re-signs a \
              signed vCon (the signed form, `payload` and `signatures`)"
                 .into(),
         );
@@ -1996,7 +1996,7 @@ fn x509_time(tag: u8, text: &[u8]) -> Result<u64, String> {
 }
 
 /// Why an encrypted container was not opened: no decryption key was given.
-pub const NO_KEY: &str = "the container is encrypted (draft-ietf-vcon-vcon-core-04 section 5.3), \
+pub const NO_KEY: &str = "the container is encrypted (draft-ietf-vcon-vcon-core-05 section 6.3), \
      and no decryption key was given: give --vcon-key, or [vcon_input] key in the config file";
 
 /// Why a container was refused when a signer check is configured and the
@@ -2008,7 +2008,7 @@ pub const NOT_SIGNED: &str = "the container is not signed, so it has no signer f
 /// unsigned vCon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Layer {
-    /// The gzip format ([core-04 section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-6.2)),
+    /// The gzip format ([core-05 section 7.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-7.2)),
     /// inflated.
     Gzip,
     /// The encrypted form, decrypted.
@@ -2042,7 +2042,7 @@ pub struct Unwrapped {
 
 impl Opener {
     /// The unsigned vCon inside `bytes`, whatever form they are in, as
-    /// [core-04 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4)
+    /// [core-05 section 6.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.4)
     /// tells the forms apart:
     ///
     /// - bytes that start with the gzip magic ([RFC 1952 section 2.3.1](https://www.rfc-editor.org/rfc/rfc1952.html#section-2.3.1)) are
@@ -2099,7 +2099,7 @@ impl Opener {
             if form(&current) != Form::Signed {
                 return Err(
                     "the encrypted container does not hold the signed form, which \
-                     draft-ietf-vcon-vcon-core-04 section 5.3 requires"
+                     draft-ietf-vcon-vcon-core-05 section 6.3 requires"
                         .into(),
                 );
             }
@@ -2107,7 +2107,7 @@ impl Opener {
         if form(&current) != Form::Signed && self.trust.is_active() {
             return Err(NOT_SIGNED.into());
         }
-        // core-04 section 5.2.3: a signed vCon re-signed for an archive is
+        // core-05 section 6.2.3: a signed vCon re-signed for an archive is
         // the payload of the next JWS. Every layer's signature is verified;
         // the outermost signer is the one the trust checks, and the inner
         // ones are "assumed to have valid integrity".
@@ -2230,7 +2230,7 @@ mod tests {
         Ok(())
     }
 
-    /// core-04 section 5.2: with gzip the JWS payload is the gzip (RFC 1952)
+    /// core-05 section 6.2: with gzip the JWS payload is the gzip (RFC 1952)
     /// of the unsigned vCon, and the signature covers it; it verifies back
     /// to the unsigned vCon.
     #[test]
@@ -2250,7 +2250,7 @@ mod tests {
         Ok(())
     }
 
-    /// core-04 section 5.3.1: the `cty` is `application/vcon`, or
+    /// core-05 section 6.3.1: the `cty` is `application/vcon`, or
     /// `application/vcon+gzip` when the vCon inside is compressed. No JWE
     /// `zip` is written. A gzip container opens to the unsigned vCon.
     #[test]
@@ -2620,7 +2620,7 @@ mod tests {
         Ok((Opener::load(&path)?, dir))
     }
 
-    /// core-04 section 5.4: every form, and the gzip format of each, unwraps
+    /// core-05 section 6.4: every form, and the gzip format of each, unwraps
     /// to the unsigned vCon, naming each layer taken off.
     #[test]
     fn unwrap_reads_every_form_and_its_gzip_format() -> TestResult {
@@ -2734,7 +2734,7 @@ mod tests {
         Ok(())
     }
 
-    /// core-04 section 5.3: an encrypted container must hold the signed
+    /// core-05 section 6.3: an encrypted container must hold the signed
     /// form; one that holds the unsigned vCon directly is refused.
     #[test]
     fn unwrap_refuses_an_encrypted_container_that_is_not_signed_inside() -> TestResult {
@@ -3139,7 +3139,7 @@ mod tests {
     }
 
     /// The trust checks the outermost signer of an archive, not the inner
-    /// ones core-04 section 5.2.3 assumes: an inner signer the CA did not
+    /// ones core-05 section 6.2.3 assumes: an inner signer the CA did not
     /// issue still reads under an outer one it did.
     #[test]
     fn the_trust_checks_the_outermost_signer_only() -> TestResult {
@@ -3238,7 +3238,7 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// core-04 section 5.2 and its Appendix C CDDL: each signature carries
+    /// core-05 section 6.2 and its Appendix C CDDL: each signature carries
     /// `header`, `protected` and `signature`; `x5c` (an array of strings)
     /// and `uuid` travel in the unprotected `header`; `alg` is protected.
     /// [RFC 7515 section 7.2.1](https://www.rfc-editor.org/rfc/rfc7515.html#section-7.2.1): the protected and unprotected names are
@@ -3270,7 +3270,7 @@ mod tests {
         Ok(())
     }
 
-    /// core-04 section 5.3, 5.3.1 and 5.3.2 and the Appendix C CDDL: `cty`,
+    /// core-05 section 6.3, 5.3.1 and 5.3.2 and the Appendix C CDDL: `cty`,
     /// `enc` and `uuid` in the shared `unprotected` object, `alg` in each
     /// recipient's `header`. Nothing is left to protect, so RFC 7516
     /// section 7.2.1 has the `protected` member absent. RFC 7516 section

@@ -155,7 +155,7 @@ Getting the result out of sipnab and into the next tool, the next team, or a bug
 
 One observed dialog as a **vCon** conversation container
 ([`draft-ietf-vcon-vcon-core`](https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/),
-syntax `0.4.0`), the interchange format for a conversation record.
+syntax `0.5.0`), the interchange format for a conversation record.
 `--export-vcon` writes the same container from the CLI.
 
 This tool writes no file and needs no `--mcp-file-root`. It returns the
@@ -212,7 +212,7 @@ inline-media budget (5 MiB by default) larger than one that does not. With
 `media: "omit"` the exporter considers no audio, and each container says so in
 its own completeness carrier with `media: "not-considered"` and a caveat that
 names the omission as a fact about the export, not about the call. The
-containers stay valid against the core-04 schema.
+containers stay valid against the core-05 schema.
 
 **Read one container as a resource.** `resources/read` on
 `sipnab://vcon/{call_id}` returns the container this tool builds for that
@@ -253,8 +253,8 @@ the DECODED bytes, which `sha512sum` on the exported `.wav` reproduces. The
 `duration` on that object is the FILE's, never the call's. sipnab keeps whole
 calls by default. When frames are missing from the start of the file (an
 explicit `[limits] max_audio_frames` cap dropped them, or the
-`[limits] max_audio_bytes` budget released them), a `recording-set` wraps it,
-carrying the call's media window beside the file's duration.
+`[limits] max_audio_bytes` budget released them), the Session Object carries
+the call's start and duration beside the file's.
 
 `capture_completeness.media` says which of five things happened to the audio:
 
@@ -816,34 +816,38 @@ on a server started with `--node-name capture-01` and without
         0,
         1
       ],
-      "party_history": [
-        {
-          "event": "join",
-          "party": 0,
-          "time": "2016-11-26T14:52:59.670743+00:00"
-        },
-        {
-          "event": "join",
-          "party": 1,
-          "time": "2016-11-26T14:52:59.670743+00:00"
-        },
-        {
-          "event": "drop",
-          "party": 1,
-          "time": "2016-11-26T14:53:08.170086+00:00"
-        },
-        {
-          "event": "drop",
-          "party": 0,
-          "time": "2016-11-26T14:53:08.170676+00:00"
-        }
-      ],
       "sip_call_id": "1-1966@10.0.2.20",
       "sip_cseq": 1,
       "sip_from_tag": "1",
       "sip_to_tag": "QvN92t713vSZK",
       "start": "2016-11-26T14:52:59.666393+00:00",
       "type": "recording"
+    }
+  ],
+  "events": [
+    {
+      "party": 0,
+      "sessions": 0,
+      "time": "2016-11-26T14:52:59.670743+00:00",
+      "type": "join"
+    },
+    {
+      "party": 1,
+      "sessions": 0,
+      "time": "2016-11-26T14:52:59.670743+00:00",
+      "type": "join"
+    },
+    {
+      "party": 1,
+      "sessions": 0,
+      "time": "2016-11-26T14:53:08.170086+00:00",
+      "type": "drop"
+    },
+    {
+      "party": 0,
+      "sessions": 0,
+      "time": "2016-11-26T14:53:08.170676+00:00",
+      "type": "drop"
     }
   ],
   "extensions": [
@@ -872,9 +876,22 @@ on a server started with `--node-name capture-01` and without
       "validation": "none"
     }
   ],
+  "sessions": [
+    {
+      "dialog": [
+        0
+      ],
+      "duration": 8.503,
+      "parties": [
+        0,
+        1
+      ],
+      "start": "2016-11-26T14:52:59.666393+00:00"
+    }
+  ],
   "subject": "SIP call 1-1966@10.0.2.20",
   "uuid": "0158a120-0392-8951-a37f-022a14a898b2",
-  "vcon": "0.4.0"
+  "vcon": "0.5.0"
 }
 ```
 
@@ -913,9 +930,10 @@ it is absent from `tools/list`.
 Checks a vCon container by the rules of the version its `vcon` member names.
 
 - sipnab checks `0.4.0` against the working group's
-  [draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), vendored unchanged
+  draft-ietf-vcon-vcon-core-04 schema, vendored unchanged
   ([`tests/schemas/vcon.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon.schema.json)).
-- sipnab checks `0.5.0` against the draft-ietf-vcon-vcon-core-05 schema, vendored unchanged
+- sipnab checks `0.5.0`, which is what it writes, against the
+  [draft-ietf-vcon-vcon-core-05 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#appendix-C), vendored unchanged
   ([`tests/schemas/vcon-0.5.0.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon-0.5.0.schema.json)),
   and against rules of that draft a schema cannot state.
 - A container with no `vcon` is valid when it keeps the rules of either.
@@ -957,18 +975,19 @@ With `call_id` it also
 carries `capture_identity`, naming the capture sipnab exported the container
 from. With `container` it does not, because that container did not come from
 this capture. An empty Dialog Object
-`{}` is an ordinary error:
-[section 4.3 of core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3)
-requires a placeholder that names its type.
+`{}` is an ordinary error in a `0.4.0` container, whose draft requires a
+placeholder that names its type.
+[Section 4.5 of core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5)
+allows it in a `0.5.0` one.
 
 ```jsonc
 // validate_vcon { "call_id": "1-1966@10.0.2.20" }
 {
   "schema_version": 3,
   "verdict": "valid",
-  "syntax": "0.4.0",
-  "draft": "draft-ietf-vcon-vcon-core-04",
-  "schema_path": "tests/schemas/vcon.schema.json",
+  "syntax": "0.5.0",
+  "draft": "draft-ietf-vcon-vcon-core-05",
+  "schema_path": "tests/schemas/vcon-0.5.0.schema.json",
   "schema_id": "https://ietf.org/vcon/schemas/unsigned-vcon.json",
   "errors": [],
   "notes": [],
@@ -980,8 +999,10 @@ requires a placeholder that names its type.
 }
 ```
 
-A rule core-04 added: `parties` MUST NOT be present on a `transfer` Dialog
-Object ([section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4)):
+This container names no version and has no member that only `0.5.0`
+defines, so sipnab reports the findings of `0.4.0`. Section 4.3.4 of
+draft-ietf-vcon-vcon-core-04 says `parties` MUST NOT be present on a
+`transfer` Dialog Object:
 
 ```jsonc
 // validate_vcon { "container": { "uuid": "018f3a2b-4c5d-8e6f-9012-3456789abcde", "created_at": "2026-09-01T12:00:00Z", "dialog": [ { "type": "transfer", "parties": [0, 1] } ] } }
@@ -1011,13 +1032,13 @@ argument, both arguments, an unknown `call_id`, or a `container` that is not a
 JSON object. It also fails with `invalid_params` (`reason: invalid_value`,
 `param: container`) for a container whose `critical` lists an extension sipnab
 does not support, naming each one:
-[section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4) says a reader "MUST NOT attempt to process or operate on the
+[section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4) says a reader "MUST NOT attempt to process or operate on the
 vCon, except to reject it or report unsupported content". sipnab supports
 `sip-signaling` and `CC`. With `"critical": ["foo"]` the message reads:
 
 ```text
 sipnab must not validate this vCon container: its critical parameter lists
-foo, which sipnab does not support, and draft-ietf-vcon-vcon-core-04 section
+foo, which sipnab does not support, and draft-ietf-vcon-vcon-core-05 section
 4.1.4 forbids processing a vCon that lists an unsupported critical extension.
 sipnab supports sip-signaling and CC
 ```
@@ -1059,7 +1080,7 @@ line, give it to `-I` instead: see
 | `verdict` | What it means |
 |---|---|
 | `analyzed` | sipnab rebuilt at least one SIP message, and the answer holds the analysis |
-| `unreadable` | The container does not open (an encrypted container and no `--vcon-key`, a signature that does not verify, a signer the checks refuse), stores no SIP message sipnab can rebuild, is not a vCon at all, or lists in `critical` an extension sipnab does not support (sipnab supports only `sip-signaling` and `CC`; [section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4)). `reason` says which, and the answer holds no analysis. For an unsupported critical extension it holds no schema findings either |
+| `unreadable` | The container does not open (an encrypted container and no `--vcon-key`, a signature that does not verify, a signer the checks refuse), stores no SIP message sipnab can rebuild, is not a vCon at all, or lists in `critical` an extension sipnab does not support (sipnab supports only `sip-signaling` and `CC`; [section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4)). `reason` says which, and the answer holds no analysis. For an unsupported critical extension it holds no schema findings either |
 
 **A schema finding does not stop the analysis.** `schema_findings` lists every
 place the container disagrees with the vendored draft-ietf-vcon-vcon-core-04
@@ -1424,7 +1445,7 @@ second page of three rows:
       "duration_secs": 0,
       "file": "d-sealed.vcon.json",
       "form": "encrypted",
-      "skip_detail": "cannot open the vCon container: the container is encrypted (draft-ietf-vcon-vcon-core-04 section 5.3), and no decryption key was given: give --vcon-key, or [vcon_input] key in the config file",
+      "skip_detail": "cannot open the vCon container: the container is encrypted (draft-ietf-vcon-vcon-core-05 section 6.3), and no decryption key was given: give --vcon-key, or [vcon_input] key in the config file",
       "skip_reason": "no_key",
       "status": "skipped",
       "uuid": null,

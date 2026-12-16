@@ -576,6 +576,15 @@ static KEY_SPECS: &[KeySpec] = &[
     ),
     (
         "vcon",
+        "syntax",
+        KeyKind::Literal {
+            accept: &["\"0.5.0\"", "\"0.4.0\""],
+            reject: &["\"\"", "\"0.3.0\"", "\"0.6.0\"", "\"0.5\"", "5"],
+            ctx: "",
+        },
+    ),
+    (
+        "vcon",
         "uuid_domain",
         KeyKind::Literal {
             accept: &["\"pbx.example.com\"", "\"PBX.Example.COM.\""],

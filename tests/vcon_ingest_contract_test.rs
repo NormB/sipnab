@@ -46,6 +46,9 @@ use sipnab::output::vcon::{ExportContext, VCON_SYNTAX_VERSION, export_dialog};
 use sipnab::sip::dialog_store::DialogStore;
 use support::TestError;
 
+#[path = "support/vcon_core05.rs"]
+mod vcon_core05;
+
 /// Path to a checked-in capture fixture.
 fn fixture(name: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(format!(
@@ -63,12 +66,23 @@ fn fixture(name: &str) -> std::path::PathBuf {
 /// not `Clone` (it owns every retained message), so a borrow is the only way
 /// out of the store that does not copy a ladder.
 fn capture_of(capture: &str) -> Result<(DialogStore, String), TestError> {
+    let store = store_of(fixture(capture));
+    let call_id = store
+        .iter()
+        .next()
+        .map(|d| d.call_id.clone())
+        .ok_or("the fixture carries at least one dialog")?;
+    Ok((store, call_id))
+}
+
+/// Every dialog sipnab's own ingest tracks in the capture at `path`.
+fn store_of(path: std::path::PathBuf) -> DialogStore {
     use sipnab::capture::parse::parse_packet;
     use sipnab::pipeline::{self, PacketAction, PipelineOptions};
     use sipnab::rtp::heuristic::RtpHeuristic;
 
     let (tx, rx) = sipnab::capture::channel::packet_channel(1 << 16);
-    let files = vec![fixture(capture)];
+    let files = vec![path];
     let reader = std::thread::spawn(move || {
         let cfg = sipnab::capture::CaptureConfig::default();
         let _ = sipnab::capture::file::capture_files(&files, &cfg, tx, None);
@@ -89,13 +103,7 @@ fn capture_of(capture: &str) -> Result<(DialogStore, String), TestError> {
         }
     }
     let _ = reader.join();
-
-    let call_id = store
-        .iter()
-        .next()
-        .map(|d| d.call_id.clone())
-        .ok_or("the fixture carries at least one dialog")?;
-    Ok((store, call_id))
+    store
 }
 
 /// The largest encoded container the probed store accepted into EVERY backend.
@@ -105,6 +113,96 @@ fn capture_of(capture: &str) -> Result<(DialogStore, String), TestError> {
 /// assertion is a number nobody can trace back to the measurement that produced
 /// it.
 const STORE_CEILING_BYTES: usize = 10_485_760;
+
+/// Every call in every checked-in capture exports a container that is valid
+/// 0.5.0, in full and withheld.
+///
+/// Three judges, because each sees what the others cannot: sipnab's own
+/// report (`vcon_schema::validate`, which picks the rules by the version the
+/// container names and must pick core-05), the working group's core-05 schema
+/// under the reference engine, and the rules of
+/// `tests/support/vcon_core05.rs` that a peer such as vcon-server enforces
+/// and neither of the first two states (every index resolves, each Dialog
+/// Object is in one Session Object, each event has the members its table
+/// requires, nothing core-05 removed is written).
+///
+/// The hand-built dialogs of the unit tests cover each branch; this covers
+/// what real traffic does to them: forked legs, re-INVITEs, REFERs, MESSAGE
+/// bodies and captures that begin mid-call.
+#[test]
+fn every_fixture_call_exports_a_valid_core_05_container() -> Result<(), TestError> {
+    use sipnab::output::vcon::export_withheld_dialog;
+    use sipnab::output::vcon_schema::{SchemaVerdict, validate};
+
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
+    let facts = CaptureFacts::default();
+    let mut captures = Vec::new();
+    for dir in ["tests/fixtures", "tests/pcap-samples"] {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            let is_capture = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e, "pcap" | "pcapng" | "cap"));
+            if is_capture {
+                captures.push(path);
+            }
+        }
+    }
+    captures.sort();
+
+    let (mut containers, mut with_events) = (0usize, 0usize);
+    for path in captures {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let store = store_of(path);
+        for dialog in store.iter() {
+            let context = ExportContext {
+                capture_id: &name,
+                facts: &facts,
+                max_inline_media_bytes: None,
+                analysis: None,
+                media: &[],
+                related_legs: &[],
+            };
+            for (shape, vcon) in [
+                ("full", export_dialog(dialog, &context)),
+                (
+                    "withheld",
+                    export_withheld_dialog(dialog, &context, "X-No-Record"),
+                ),
+            ] {
+                let label = format!("{name} {} ({shape})", dialog.call_id);
+                let json: serde_json::Value = serde_json::from_str(&vcon.to_json()?)?;
+                let report = validate(&json);
+                assert_eq!(report.syntax, "0.5.0", "{label}");
+                assert_eq!(
+                    (report.verdict, &report.errors, &report.notes),
+                    (SchemaVerdict::Valid, &Vec::new(), &Vec::new()),
+                    "{label}, by sipnab's report"
+                );
+                support::schema::assert_valid(&validator, &json, &label);
+                assert_eq!(
+                    vcon_core05::broken_rules(&json),
+                    Vec::<String>::new(),
+                    "{label}:\n{json:#}"
+                );
+                containers += 1;
+                with_events += usize::from(json.get("events").is_some());
+            }
+        }
+    }
+    assert!(
+        containers >= 40 && with_events >= 5,
+        "the sweep read {containers} container(s), {with_events} with events: \
+         too few to mean anything"
+    );
+    Ok(())
+}
 
 /// A container built from a real capture carries both required fields.
 ///
@@ -279,7 +377,7 @@ fn a_signaling_only_container_is_far_beneath_the_store_ceiling() -> Result<(), T
 
 /// Every body has the shape its `encoding` defines.
 ///
-/// [Section 2.3.2 of `draft-ietf-vcon-vcon-core-04`](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2):
+/// [Section 2.3.2 of `draft-ietf-vcon-vcon-core-05`](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2):
 /// "\"json\": The value of the body parameter is a JSON value (object, array,
 /// number, string, or one of the literals true, false, or null)", while
 /// "base64url" and "none" describe a string value. The CDDL in Appendix C:
@@ -361,17 +459,18 @@ fn every_body_has_the_shape_its_encoding_defines() -> Result<(), TestError> {
 /// Every container sipnab emits validates against the WORKING GROUP's schema.
 ///
 /// The 100%-conformance gate, and it is a gate rather than a claim because the
-/// schema is machine-checkable. `tests/schemas/vcon.schema.json` is
+/// schema is machine-checkable. The vendored file is
 /// `https://ietf.org/vcon/schemas/unsigned-vcon.json`, committed so this runs
 /// with no network and cannot silently start passing because a fetch failed.
+/// sipnab writes `"vcon": "0.5.0"`, so the file is the core-05 one,
+/// `tests/schemas/vcon-0.5.0.schema.json`.
 ///
 /// It earns its place. Running it the first time found SIX violations in a
 /// container that every hand-written test in this repository already passed:
 /// both attachments were missing the required `start` and `dialog`, and the
 /// Dialog Object was missing the required `type` and `start`. None of it was
 /// reachable by reading the prose, because the prose of draft-ietf-vcon-vcon-core-03
-/// blessed an empty Dialog Object that its schema rejected. core-04 removed
-/// that sentence, and the schema here is core-04's.
+/// blessed an empty Dialog Object that its schema rejected.
 ///
 /// Where prose and schema disagree, this repository satisfies BOTH where it can
 /// and the SCHEMA where it cannot: a consumer validating a container is the
@@ -396,13 +495,13 @@ fn a_container_validates_against_the_working_group_schema() -> Result<(), TestEr
         serde_json::from_str(&vcon.to_json().map_err(|e| format!("serializes: {e}"))?)
             .map_err(|e| format!("valid JSON: {e}"))?;
 
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     support::schema::assert_valid(&validator, &json, "signaling-only vCon");
     Ok(())
 }
 
 /// A `recording` object without content is the bare placeholder of
-/// draft-ietf-vcon-vcon-core-04 section 4.3, and describes no media.
+/// draft-ietf-vcon-vcon-core-05 section 4.5, and describes no media.
 ///
 /// Section 4.3 gives a call known to have occurred, with nothing captured from
 /// it, a placeholder typed `recording`; section 4.3.8 waives `mediatype` when
@@ -420,7 +519,7 @@ fn a_container_validates_against_the_working_group_schema() -> Result<(), TestEr
 ///
 /// A conserver link that selects `type == "recording"` and then reads
 /// `dialog["url"]` with a bracket raises on this object. That is the
-/// consumer's defect against core-04, which permits the shape; `docs/vcon.md`
+/// consumer's defect against core-05, which permits the shape; `docs/vcon.md`
 /// records the measured links.
 #[test]
 fn a_recording_without_content_is_a_bare_placeholder() -> Result<(), TestError> {
@@ -925,17 +1024,17 @@ fn a_container_meets_or_knowingly_diverges_from_the_second_consumer() -> Result<
 
     // Their Dialog requires `type`. Under draft-ietf-vcon-vcon-core-03 a
     // signaling-only object named none, and this was a second divergence.
-    // core-04 section 4.3 types that object as the `recording` placeholder,
+    // core-05 section 4.5 types that object as the `recording` placeholder,
     // so the requirement is met and must stay met.
     assert!(
         !errors.iter().any(|e| e.contains("type")),
-        "every core-04 Dialog Object names its type, so vcon.store's `type` \
+        "every core-05 Dialog Object names its type, so vcon.store's `type` \
          requirement must hold: {errors:#?}"
     );
 
     // Their Dialog requires `parties` on the DIALOG OBJECT. This was a
     // divergence until the signaling object named its `From` and `To`
-    // parties, which core-04 section 4.3.4 makes a SHOULD on a `recording`.
+    // parties, which core-05 section 4.5.4 makes a SHOULD on a `recording`.
     assert!(
         !errors.iter().any(|e| e.contains("parties")),
         "the signaling object names its parties, so vcon.store's `parties` \

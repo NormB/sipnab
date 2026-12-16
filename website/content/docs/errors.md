@@ -2051,6 +2051,30 @@ The `[vcon]` section's `compress` key names a compression sipnab does not write.
 
 **Exit code:** 1.
 
+### `[vcon] syntax: {value:?} is not one of "{}" (draft-ietf-vcon-vcon-core-05, the default) and "{}" (draft-ietf-vcon-vcon-core-04, deprecated)`
+
+The `[vcon]` section's `syntax` key names a vCon syntax sipnab does not write.
+
+- `{value:?}` is the value in the file.
+- The two `{}` are the accepted values: `0.5.0` and `0.4.0`.
+- The printed line starts with `invalid config value: `.
+
+**What to do:** Remove the key to write `0.5.0`. Set it to `"0.4.0"` only for a store that refuses `0.5.0`. See [Write the previous syntax for a store that needs it](@/docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it).
+
+**Exit code:** 1.
+
+### `[vcon] syntax = "0.4.0": every vCon this process writes follows draft-ietf-vcon-vcon-core-04, as sipnab 0.5.295 wrote it. The setting is deprecated and will be removed: move the store to one that accepts 0.5.0, then delete the key.`
+
+A warning, logged once at startup: the configuration file sets `[vcon] syntax = "0.4.0"`.
+
+- Every container this process writes names `"vcon": "0.4.0"`, through every door.
+- sipnab keeps running. The containers are the ones sipnab 0.5.295 wrote.
+- A later release removes the setting, and then refuses the key's value.
+
+**What to do:** Keep the key only while your store refuses `0.5.0`. See [Write the previous syntax for a store that needs it](@/docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) for what each store answered.
+
+**Exit code:** None. This is a warning, and the run continues.
+
 ### `[vcon] uuid_domain: {value:?} {why}`
 
 The `[vcon]` section's `uuid_domain` key is not a fully qualified host name.
@@ -2251,7 +2275,7 @@ The [`[[vcon.rule]]`](@/docs/vcon.md#write-calls-by-rule) named `{name}` has `au
 
 **Exit code:** 1.
 
-### `[[vcon.rule]] '{name}' has audio_url_base '{base}': a vCon names external media over https (draft-ietf-vcon-vcon-core-04 section 2.4.1)`
+### `[[vcon.rule]] '{name}' has audio_url_base '{base}': a vCon names external media over https (draft-ietf-vcon-vcon-core-05 section 2.4.1)`
 
 The `audio_url_base` of the [`[[vcon.rule]]`](@/docs/vcon.md#write-calls-by-rule) named `{name}` is not `https://`. `{base}` is the value. A vCon names external media over HTTPS.
 
@@ -5028,11 +5052,11 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 - `--vcon-resign-key: {e}`, when the new signer's key or certificate does not read, the key is not RSA or EC P-256, other users can read the key, or the certificate is not the key's. A certificate file that does not exist reads `--vcon-resign: --vcon-resign-key: cannot read 'nocert.pem': No such file or directory (os error 2)`. Exit code 2.
 - a `[vcon_input]` or `--vcon-signer-ca` CA file that does not read. Exit code 2.
-- `'{file}': {e}`, when sipnab refuses the input: it is not JSON, it is not the signed form, a signature does not verify, a signature's header names another `uuid` than the vCon it signs, the signer checks refuse its outermost signer, or that signer's certificate is not valid now. An unsigned input reads ``--vcon-resign: 'notsigned.json': the vCon is not signed: draft-ietf-vcon-vcon-core-04 section 5.2.3 re-signs a signed vCon (the signed form, `payload` and `signatures`)``. Exit code 1.
+- `'{file}': {e}`, when sipnab refuses the input: it is not JSON, it is not the signed form, a signature does not verify, a signature's header names another `uuid` than the vCon it signs, the signer checks refuse its outermost signer, or that signer's certificate is not valid now. An unsigned input reads ``--vcon-resign: 'notsigned.json': the vCon is not signed: draft-ietf-vcon-vcon-core-05 section 6.2.3 re-signs a signed vCon (the signed form, `payload` and `signatures`)``. Exit code 1.
 - `cannot read '{file}': {e}`, or the input is over the 64 MiB limit for one container. An input that does not exist reads `--vcon-resign: cannot read 'in.json': No such file or directory (os error 2)`. Exit code 1.
 - `'OUT' exists; sipnab never replaces it: name a new file`, or sipnab cannot create or write the output. Exit code 1.
 
-**What to do:** Act on the reason. An input whose signing certificate has expired cannot be re-signed: [section 5.2.3 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.3) re-signs before it expires.
+**What to do:** Act on the reason. An input whose signing certificate has expired cannot be re-signed: [section 6.2.3 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.3) re-signs before it expires.
 
 **Exit code:** 1 or 2, as listed.
 
@@ -5080,7 +5104,7 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 ### `has content_hash {expected:?}, and sipnab checks sha512 only`
 
-The recording's `content_hash` names a hash algorithm other than SHA-512. sipnab checks every file it fetches before it reads it, and checks SHA-512 only, the algorithm draft-ietf-vcon-vcon-core-04 section 2.2 names. sipnab writes nothing for the recording. The message follows `--vcon-audio-fetch: dialog N: URL: `.
+The recording's `content_hash` names a hash algorithm other than SHA-512. sipnab checks every file it fetches before it reads it, and checks SHA-512 only, the algorithm draft-ietf-vcon-vcon-core-05 section 2.2 names. sipnab writes nothing for the recording. The message follows `--vcon-audio-fetch: dialog N: URL: `.
 
 **What to do:** Check the file with a tool that supports the algorithm the vCon names.
 
@@ -5110,7 +5134,7 @@ With `--vcon-audio-fetch-local`, sipnab reads the file named by the last segment
 
 **Exit code:** 1.
 
-### `url {url:?} is not https://, and draft-ietf-vcon-vcon-core-04 section 2.4.1 says "HTTPS MUST be used for retrieval"; nothing was fetched`
+### `url {url:?} is not https://, and draft-ietf-vcon-vcon-core-05 section 2.4.1 says "HTTPS MUST be used for retrieval"; nothing was fetched`
 
 The recording's `url` is not an `https://` URL. sipnab does not connect. A `[[vcon.rule]]` with `audio = "url"` refuses an `audio_url_base` that is not `https://`, so sipnab writes no such URL itself.
 
@@ -5164,7 +5188,7 @@ sipnab writes nothing for the recording.
 - sipnab could not read the file: the operating system's reason, such as `No such file or directory (os error 2)`.
 - `the body must be a JSON vCon container`: the file is not JSON.
 - `a vCon container is a JSON object; pass the container itself, not a string or array holding it`: the file is JSON but not an object.
-- `sipnab must not validate this vCon container: {why}`: the container lists a `critical` extension sipnab does not support, which draft-ietf-vcon-vcon-core-04 section 4.1.4 forbids operating on.
+- `sipnab must not validate this vCon container: {why}`: the container lists a `critical` extension sipnab does not support, which draft-ietf-vcon-vcon-core-05 section 4.1.4 forbids operating on.
 - A signed, encrypted or gzip container that does not open, with the reason.
 
 An invalid container is not this message: it prints its findings and exits 3.
@@ -5320,9 +5344,9 @@ The `detail` an [`[[vcon.enrich]]`](@/docs/vcon.md#enrich-a-call-before-it-is-wr
 
 **Exit code:** None. sipnab writes the call without the service's analysis.
 
-### `analysis {i} has encoding '{encoding}'; core-04 allows none, json and base64url`
+### `analysis {i} has encoding '{encoding}'; core-05 allows none, json and base64url`
 
-The `detail` of a `malformed` outcome: entry `{i}` of an [`[[vcon.enrich]]`](@/docs/vcon.md#enrich-a-call-before-it-is-written) service's `analysis` has an `encoding` core-04 does not define. `{encoding}` is the value. sipnab keeps none of that answer.
+The `detail` of a `malformed` outcome: entry `{i}` of an [`[[vcon.enrich]]`](@/docs/vcon.md#enrich-a-call-before-it-is-written) service's `analysis` has an `encoding` core-05 does not define. `{encoding}` is the value. sipnab keeps none of that answer.
 
 **What to do:** Answer with `encoding` `none`, `json` or `base64url`.
 

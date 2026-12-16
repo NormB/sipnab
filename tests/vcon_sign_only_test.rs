@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: The sipnab contributors
 
 //! `[[vcon.rule]]` with `sign_only = true`, on the shipped binary: the rule
-//! writes the signed form of draft-ietf-vcon-vcon-core-04 section 5.2, a JWS
+//! writes the signed form of draft-ietf-vcon-vcon-core-05 section 6.2, a JWS
 //! with no encryption. Signing alone stays opt-in: `sign_key` without
 //! `encrypt_to` or `sign_only` is still refused.
 #![cfg(all(feature = "native", feature = "vcon"))]
@@ -187,8 +187,8 @@ fn a_signed_container_s_caveat_does_not_say_it_is_unsigned() -> Result<(), TestE
     Ok(())
 }
 
-/// `compress = "gzip"` on a signing rule signs the gzip of the vCon (core-04
-/// section 5.2).
+/// `compress = "gzip"` on a signing rule signs the gzip of the vCon (core-05
+/// section 6.2).
 #[test]
 fn a_sign_only_rule_compresses_when_told() -> Result<(), TestError> {
     use base64::Engine as _;

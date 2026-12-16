@@ -7,16 +7,16 @@
 A store that refuses a container tells whoever posted it, not whoever built
 it, so check before you send. By default this reads the working group's
 schema file exactly as its publisher committed it,
-tests/schemas/publisher/vcon_json_schema.json (ietf-wg-vcon/
-draft-ietf-vcon-vcon-core at 99589dd0, the draft-ietf-vcon-vcon-core-04 tag,
-2026-09-07). sipnab's own copy, tests/schemas/vcon.schema.json, has the same
-bytes. Pass --schema to check against another file.
+tests/schemas/vcon-0.5.0.schema.json (ietf-wg-vcon/
+draft-ietf-vcon-vcon-core at 61edfa1d, the draft-ietf-vcon-vcon-core-05 tag).
+Pass --schema to check against another file.
 
-That file is the schema of a container that names "vcon": "0.4.0", which is
-what sipnab writes. For one that names "0.5.0", pass
---schema tests/schemas/vcon-0.5.0.schema.json, the working group's file at
-its draft-ietf-vcon-vcon-core-05 tag. This program does not pick the schema
-from the container: it checks every file against the one schema it is given.
+That file is the schema of a container that names "vcon": "0.5.0", which is
+what sipnab writes. For one that names "0.4.0", which sipnab wrote before,
+pass --schema tests/schemas/publisher/vcon_json_schema.json, the working
+group's file at its draft-ietf-vcon-vcon-core-04 tag (99589dd0, 2026-09-07).
+This program does not pick the schema from the container: it checks every
+file against the one schema it is given.
 
 The engine is jsonschema, not sipnab. sipnab's own `validate_vcon` answers
 with a validator sipnab wrote; this answers with one it did not.
@@ -42,7 +42,7 @@ import uuid
 from jsonschema import Draft7Validator, FormatChecker
 
 HERE = pathlib.Path(__file__).resolve().parent
-DEFAULT_SCHEMA = HERE.parent.parent / "tests" / "schemas" / "publisher" / "vcon_json_schema.json"
+DEFAULT_SCHEMA = HERE.parent.parent / "tests" / "schemas" / "vcon-0.5.0.schema.json"
 
 # RFC 3339 section 5.6: a full date, "T", a time with an optional fraction,
 # and a zone. JSON Schema's `date-time` is exactly this production.

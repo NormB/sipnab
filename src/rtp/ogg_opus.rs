@@ -4,7 +4,7 @@
 //! Ogg Opus: a call's decoded audio as an `audio/ogg` file.
 //!
 //! The format a `[[vcon.rule]]` with `audio_format = "opus"` writes in place
-//! of the WAV. [draft-ietf-vcon-vcon-core-04 section 4.3.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.8)
+//! of the WAV. [draft-ietf-vcon-vcon-core-05 section 4.5.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.5)
 //! lists `audio/ogg` among the media types a Dialog Object SHOULD use.
 //!
 //! - The codec is Opus ([RFC 6716](https://www.rfc-editor.org/rfc/rfc6716.html)),

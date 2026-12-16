@@ -385,7 +385,7 @@ fn a_schema_invalid_container_with_readable_sip_is_read_with_its_findings() -> R
             .as_str()
             .ok_or("note")?;
         assert!(
-            note.contains("fails the draft-ietf-vcon-vcon-core-04 schema")
+            note.contains("fails the draft-ietf-vcon-vcon-core-05 schema")
                 && note.contains("/extensions"),
             "{p}: the analysis must carry the schema finding: {note}"
         );
@@ -429,13 +429,13 @@ fn a_redacted_container_keeps_its_pseudonyms() -> Result<(), TestError> {
     Ok(())
 }
 
-/// The publisher's own conforming example (core-04 Appendix A.4) is a valid
+/// The publisher's own conforming example (core-05 Appendix B.4) is a valid
 /// container with a recording and no SIP. There is nothing to analyze, so
 /// naming it with `-I` fails the run and says why.
 /// `-I` refuses a container whose `critical` lists an extension sipnab does
 /// not support, naming it, and reads the rest of a set.
 ///
-/// [Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4):
+/// [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4):
 /// "An implementation that does not recognize or support the extensions listed
 /// in the critical parameter MUST NOT attempt to process or operate on the
 /// vCon, except to reject it or report unsupported content."

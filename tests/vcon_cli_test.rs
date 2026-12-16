@@ -107,7 +107,7 @@ mod exporting {
         let v = export_to_stdout(CALL_A)?;
 
         assert_eq!(
-            v["vcon"], "0.4.0",
+            v["vcon"], "0.5.0",
             "the container must state the vCon syntax version it was written \
              against; a consumer parses against that string"
         );
@@ -219,7 +219,7 @@ mod exporting {
             .map_err(|e| format!("--export-vcon wrote no file at {}: {e}", path.display()))?;
         let v: serde_json::Value = serde_json::from_str(&written)?;
         assert_eq!(v["dialog"][0]["sip_call_id"], CALL_A);
-        assert_eq!(v["vcon"], "0.4.0");
+        assert_eq!(v["vcon"], "0.5.0");
 
         assert!(
             out.stdout.is_empty(),
@@ -500,8 +500,8 @@ fn body_of(node: &serde_json::Value) -> Result<serde_json::Value, TestError> {
 /// `--redact` with `--retain-audio`: sipnab deletes the audio rather than
 /// pseudonymizing it, and then the Dialog Object must be typed by what it
 /// carries, which is nothing. `docs/vcon.md`'s typing rule: no content and no
-/// observed failure is the `recording` placeholder of draft-ietf-vcon-vcon-core-04
-/// section 4.3, which carries no content field at all. So no Dialog Object
+/// observed failure is the `recording` placeholder of draft-ietf-vcon-vcon-core-05
+/// section 4.5, which carries no content field at all. So no Dialog Object
 /// without a body may describe media, no `recording-set` may appear, its
 /// caveat may not claim media is inline, and its Dialog Objects are the ones a redacted export that never
 /// kept audio writes for the same call. Checked through both writers: the
@@ -646,8 +646,8 @@ const CHALLENGED_CALL: &str = "ZDYzOWVlNjEwM2NjZTBjNzliNmM1ZTNiOGZjNWFhN2E.";
 /// is the evidence the exporter requires. The export used to carry the audio
 /// with no `parties`, because the dialog kept the `401`'s To tag as the
 /// callee's and so never matched the callee's `200 OK` to the callee.
-/// vcon.store refuses such a Dialog Object, and draft-ietf-vcon-vcon-core-04
-/// section 4.3.4 says `parties` SHOULD be present on a `recording`.
+/// vcon.store refuses such a Dialog Object, and draft-ietf-vcon-vcon-core-05
+/// section 4.5.4 says `parties` SHOULD be present on a `recording`.
 #[cfg(feature = "vcon")]
 #[test]
 fn a_challenged_call_attributes_its_audio_to_both_parties() -> Result<(), TestError> {

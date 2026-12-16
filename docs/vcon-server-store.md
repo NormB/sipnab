@@ -78,6 +78,52 @@ runs the same commands against a vcon-server release binary that
 the `409`, the `422` and the `401`. CI has no vcon-server, so that test runs only where
 you set the variable.
 
+On 2026-12-16 that test ran against two vcon-server release binaries
+(aarch64), with a build of sipnab's `main` after 0.5.295:
+
+| vcon-server | Containers written as `0.5.0` | Containers written as `0.4.0` |
+|---|---|---|
+| 0.5.0 | Every one stored, `201` | Every one stored, `201` |
+| 0.4.27 | Every one stored, `201` | Every one stored, `201` |
+
+"Every one" is every call of every capture in sipnab's repository, and the
+forms the next section lists.
+
+## Which draft the containers follow
+
+sipnab writes `"vcon": "0.5.0"`, the syntax of draft-ietf-vcon-vcon-core-05.
+Releases up to 0.5.295 wrote `"0.4.0"`, and
+[`[vcon] syntax = "0.4.0"`](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it)
+still writes it. It is a deprecated setting, and no vcon-server release needs
+it: leave it out for this store.
+
+- vcon-server 0.4.27 and earlier store a container of either version without
+  checking the rules of its draft.
+- vcon-server from 0.5.0 checks each container against every rule of the
+  draft its `vcon` member names, and answers `422` with the `rule`, the
+  `draft` and a `pointer` when the container breaks one. It accepts both
+  versions.
+- On 2026-12-16 the vcon-server 0.5.0 release stored every container sipnab
+  wrote from the captures in its repository, in each syntax: answered and
+  failed calls, transfers, text messages, key presses, a call's legs in one
+  container, `--redact`, the identity-only container of a deny header, and
+  inline audio.
+- The same release answered `422`, rule `4.1.10-session-must`, to a `0.5.0`
+  container with its `sessions` removed.
+- The 0.4.27 release stored the same containers, in each syntax, the same day.
+
+## Signed and encrypted containers
+
+- vcon-server stores an encrypted container without reading the vCon inside.
+- It checks the vCon inside a signed container by the same rules as an
+  unsigned one.
+- With `signatures.require = true` in its configuration, it refuses a signed
+  container that no trusted key signed. Its operator adds the public key of
+  your `sign_cert` to `signatures.trusted_keys`, as a JWK.
+  - An RSA `sign_key` signs `RS256`, which vcon-server verifies from 0.4.27.
+- The runs of 2026-12-16 stored one container a `sign_only` rule wrote and one
+  an `encrypt_to` rule wrote, in each syntax, with `signatures.require` off.
+
 ## Put the key in a file
 
 vcon-server takes the key as `Authorization: Bearer <token>`. The `generic`

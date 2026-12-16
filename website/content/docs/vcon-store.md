@@ -98,12 +98,23 @@ Export the calls from a capture file with their audio.
 - This container is not redacted. It carries the audio and the identifiers as
   captured.
 
+- The hosted service accepts vCon `0.4.0` and refuses `0.5.0`, which sipnab
+  writes by default. On 2026-12-16 it answered `400`,
+  `vcon must be "0.4.0" when present`, to a `0.5.0` container.
+  - So the first command below writes a configuration file that sets
+    [`[vcon] syntax = "0.4.0"`](@/docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it).
+  - It is a deprecated setting. Delete it once the service accepts `0.5.0`.
+
 ```sh
-sipnab -N --no-cli-print -I calls.pcap --retain-audio \
+# Run all of these, in order.
+printf '[vcon]\nsyntax = "0.4.0"\n' > vcon-store.toml
+chmod 600 vcon-store.toml
+sipnab -N --no-cli-print --config vcon-store.toml -I calls.pcap --retain-audio \
   --export-vcon-when "state == 'Completed'" --export-vcon-dir spool
 ```
 
-sipnab prints one line for the directory:
+sipnab logs one warning about the deprecated `0.4.0` syntax, and prints one
+line for the directory:
 
 ```text
 Wrote 1 vCon container(s) to 'spool'.
@@ -376,9 +387,31 @@ More:
   - The store already holds that uuid (`--vcon-fetch` reads it back).
   - Follow [Replace a container the store already holds](#replace-a-container-the-store-already-holds).
 - **Every container lands in `spool/failed` with status `400` and
+  `vcon must be "0.4.0" when present`.**
+  - sipnab wrote those containers as `"vcon": "0.5.0"`, the version of
+    draft-ietf-vcon-vcon-core-05. The hosted service accepts `"0.4.0"`, or
+    no `vcon` member.
+  - The hosted service gave this answer on 2026-12-16 to a container sipnab
+    wrote. It stored the same container, with `sessions`, `events` and the
+    `extensions` array, once it had no `vcon` member.
+  - Set `[vcon] syntax = "0.4.0"`, as
+    [Write the containers](#write-the-containers) does, and write the
+    containers again from the capture. The forwarder does not change a
+    container. That covers signed and encrypted containers too.
+  - The setting cannot write again a call whose capture you no longer have.
+    For such an unsigned container, remove the member and send the file
+    again:
+
+    ```sh
+    for f in spool/failed/*.vcon.json; do jq 'del(.vcon)' "$f" > "spool/$(basename "$f")" && rm "$f" "$f.error.json"; done
+    ```
+
+  - You cannot change a signed or encrypted container this way.
+- **Every container lands in `spool/failed` with status `400` and
   `extensions: Expected object, received array`.**
   - The store refuses `extensions` as the array of strings both vCon drafts
-    define.
+    define. The hosted service gave this answer on 2026-10-07, and accepted
+    the array on 2026-12-16.
   - sipnab writes the array and the forwarder does not change it, so such a
     store does not accept sipnab's containers.
 - **A container stays in `spool`, and the log says `answered 500; will

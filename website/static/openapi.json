@@ -12777,7 +12777,7 @@
                 }
               }
             },
-            "description": "The container's `critical` lists an extension sipnab does not support, which draft-ietf-vcon-vcon-core-04 section 4.1.4 forbids operating on, or a signed, encrypted or gzip format container does not open. The detail says which."
+            "description": "The container's `critical` lists an extension sipnab does not support, which draft-ietf-vcon-vcon-core-05 section 4.1.4 forbids operating on, or a signed, encrypted or gzip format container does not open. The detail says which."
           },
           "503": {
             "content": {

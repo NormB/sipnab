@@ -1,0 +1,32 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c101",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "name": "Alice"
+    }
+  ],
+  "sessions": [
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0
+      ],
+      "dialog": [
+        0
+      ]
+    }
+  ],
+  "dialog": [
+    {
+      "type": "incomplete",
+      "disposition": "no-answer",
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ]
+    }
+  ]
+}

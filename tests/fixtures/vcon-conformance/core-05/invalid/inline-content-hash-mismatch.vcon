@@ -1,0 +1,38 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c119",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "tel": "+15555550100",
+      "name": "Alice"
+    },
+    {
+      "mailto": "bob@example.com",
+      "name": "Bob"
+    }
+  ],
+  "sessions": [
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ],
+      "dialog": [
+        0
+      ]
+    }
+  ],
+  "dialog": [
+    {
+      "type": "text",
+      "start": "2026-10-23T12:00:01Z",
+      "parties": 0,
+      "mediatype": "text/plain",
+      "body": "hello",
+      "encoding": "none",
+      "content_hash": "sha512-3iwDIM3_NycQSd-oy4Nf_VQgAhYlOh37rXWhrlG9MLtJnhTjf-mTui6le4Y_xWME3pQHPYgMnBjrCkac3iEdAg"
+    }
+  ]
+}

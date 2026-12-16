@@ -304,14 +304,15 @@ else
 	echo "ok   python leg_correlate refuses one node counted twice"
 fi
 
-# vCon export, validated against the working group's schema file as its
-# publisher committed it (tests/schemas/publisher/vcon_json_schema.json) by
+# vCon export, validated against the working group's schema file for 0.5.0
+# as its publisher committed it (tests/schemas/vcon-0.5.0.schema.json) by
 # an engine sipnab did not write. A failed call exports an `incomplete`
 # Dialog Object and must pass. A completed call with no media exports the
-# `recording` placeholder of draft-ietf-vcon-vcon-core-04 section 4.3 and must
-# pass too, against the publisher's file and against sipnab's copy, which has
-# the same bytes. A container whose created_at is not a date-time must be
-# refused, which jsonschema alone would not do.
+# `recording` placeholder of draft-ietf-vcon-vcon-core-05 section 4.5 and must
+# pass too, by the file named and by the default. The schema of 0.4.0
+# (tests/schemas/publisher/vcon_json_schema.json) must refuse it at /vcon:
+# sipnab writes 0.5.0. A container whose created_at is not a date-time must
+# be refused, which jsonschema alone would not do.
 "$BIN" -N --quiet --no-cli-print -I tests/pcap-samples/sip-problem-call.pcap \
 	--export-vcon "$CALL_ID" --vcon-out "$WORK/failed.vcon" >/dev/null 2>"$WORK/vcon.log" ||
 	fail "sipnab did not export $CALL_ID: $(head -c 400 "$WORK/vcon.log")"
@@ -320,13 +321,16 @@ fi
 	fail "sipnab did not export 1-4062@198.51.100.21: $(head -c 400 "$WORK/vcon.log")"
 "$PYTHON" -c 'import json, sys; c = json.load(open(sys.argv[1])); c["created_at"] = "yesterday"; json.dump(c, open(sys.argv[2], "w"))' \
 	"$WORK/failed.vcon" "$WORK/undated.vcon"
-PUBLISHED_ID="checked against https://ietf.org/vcon/schemas/unsigned-vcon.json (tests/schemas/publisher/vcon_json_schema.json)"
+PUBLISHED_ID="checked against https://ietf.org/vcon/schemas/unsigned-vcon.json (tests/schemas/vcon-0.5.0.schema.json)"
 expect "python vcon_validate (a failed call)" "$PUBLISHED_ID" "valid    $WORK/failed.vcon" \
-	-- "$PYTHON" clients/python/vcon_validate.py --schema tests/schemas/publisher/vcon_json_schema.json "$WORK/failed.vcon"
+	-- "$PYTHON" clients/python/vcon_validate.py --schema tests/schemas/vcon-0.5.0.schema.json "$WORK/failed.vcon"
 expect "python vcon_validate (a placeholder, publisher's file)" "valid    $WORK/completed.vcon" \
+	-- "$PYTHON" clients/python/vcon_validate.py --schema tests/schemas/vcon-0.5.0.schema.json "$WORK/completed.vcon"
+expect "python vcon_validate (a placeholder, the default schema)" "valid    $WORK/completed.vcon" \
+	-- "$PYTHON" clients/python/vcon_validate.py "$WORK/completed.vcon"
+expect_exit "python vcon_validate (the schema of 0.4.0 refuses a 0.5.0 container)" 1 \
+	"invalid  $WORK/completed.vcon" "  /vcon: '0.4.0' was expected" \
 	-- "$PYTHON" clients/python/vcon_validate.py --schema tests/schemas/publisher/vcon_json_schema.json "$WORK/completed.vcon"
-expect "python vcon_validate (a placeholder, sipnab's copy)" "valid    $WORK/completed.vcon" \
-	-- "$PYTHON" clients/python/vcon_validate.py --schema tests/schemas/vcon.schema.json "$WORK/completed.vcon"
 expect_exit "python vcon_validate (created_at not a date-time)" 1 \
 	"invalid  $WORK/undated.vcon" "  /created_at: 'yesterday' is not a 'date-time'" \
 	-- "$PYTHON" clients/python/vcon_validate.py "$WORK/undated.vcon"

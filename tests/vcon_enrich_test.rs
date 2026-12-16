@@ -250,7 +250,7 @@ fn an_answer_is_appended_and_the_container_says_where_the_audio_went() -> Result
         serde_json::json!(["audio", "signaling"])
     );
     assert_eq!(services[0]["target"], url.as_str());
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     support::schema::assert_valid(&validator, &v, "an enriched container");
     Ok(())
 }
@@ -308,6 +308,51 @@ fn signaling_only_sends_no_audio() -> Result<(), TestError> {
     assert!(request.get("audio").is_none(), "{request}");
     let v = container(&dir)?;
     assert_eq!(outcomes(&v)?[0]["sent"], serde_json::json!(["signaling"]));
+    Ok(())
+}
+
+/// Under the deprecated `[vcon] syntax = "0.4.0"` the request is the one
+/// sipnab 0.5.295 sent: `sipnab-enrichment-request/1` with a `0.4.0`
+/// container, whose `party_history` a service written for it still finds.
+/// The default sends `/2` with a `0.5.0` container.
+#[test]
+fn the_request_schema_follows_the_vcon_syntax() -> Result<(), TestError> {
+    for (section, schema, version) in [
+        ("", "sipnab-enrichment-request/2", "0.5.0"),
+        (
+            "[vcon]\nsyntax = \"0.4.0\"\n\n",
+            "sipnab-enrichment-request/1",
+            "0.4.0",
+        ),
+    ] {
+        let home = tempfile::tempdir()?;
+        let dir = home.path().join("out");
+        let (url, requests) = stub(Answer::Transcript)?;
+        let enrich = service("stt", &url, "send = [\"signaling\"]");
+        let out = run(
+            home.path(),
+            &format!("{section}{}", config(&dir, &enrich)),
+            &[],
+        )?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let request = requests.try_recv()?;
+        assert_eq!(request["schema"], schema, "{request}");
+        assert_eq!(request["vcon"]["vcon"], version, "{request}");
+        assert_eq!(
+            request["vcon"].get("sessions").is_some(),
+            version == "0.5.0",
+            "{request}"
+        );
+        assert_eq!(
+            container(&dir)?["vcon"],
+            version,
+            "the container written is in the syntax the request carried"
+        );
+    }
     Ok(())
 }
 
@@ -577,7 +622,7 @@ fn a_wtf_transcription_is_appended_and_declared() -> Result<(), TestError> {
     );
     assert!(v.get("critical").is_none());
     assert_eq!(outcomes(&v)?[0]["outcome"], "ok");
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     support::schema::assert_valid(&validator, &v, "a container with a WTF transcription");
     Ok(())
 }
@@ -712,7 +757,7 @@ fn an_enrichment_carries_its_provenance() -> Result<(), TestError> {
     }
     assert!(inputs(record, "analysis").is_empty(), "stt saw no analysis");
     // The leg's audio, bound by the hash of the WAV sent, which is the
-    // content_hash core-04 gives the leg's inline recording.
+    // content_hash core-05 gives the leg's inline recording.
     let wav = request["audio"][0]["body"].as_str().ok_or("audio body")?;
     let wav = {
         use base64::Engine as _;
@@ -748,7 +793,7 @@ fn an_enrichment_carries_its_provenance() -> Result<(), TestError> {
     // The enrichment attachment stays: it records outcomes that have no
     // Analysis Object to carry a provenance record.
     assert_eq!(outcomes(&v)?.len(), 2);
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     support::schema::assert_valid(&validator, &v, "a container with provenance");
     Ok(())
 }
@@ -886,7 +931,7 @@ fn an_opted_in_service_supplies_a_lawful_basis() -> Result<(), TestError> {
     let services = outcomes(&v)?;
     assert_eq!(services[0]["outcome"], "ok", "{services:?}");
     assert_eq!(services[0]["attachments"], serde_json::json!([index]));
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     support::schema::assert_valid(&validator, &v, "a container with a lawful basis");
     Ok(())
 }

@@ -3,7 +3,7 @@
 These files are vcon-server's conformance vectors for
 draft-ietf-vcon-vcon-core-05, copied byte for byte from `conformance/core-05`
 of [vcon-server](https://github.com/NormB/vcon-server) at commit
-`89d54ea6dc27392ea68351ae51dfcbc00822593e` (2026-12-15).
+`96a43a44da7185ce8e7004ab0e2c61da2ed18143`, the 0.5.0 release (2026-12-16).
 
 - License: `MIT OR Apache-2.0`, copyright The vcon-server contributors.
   [`LICENSE-vcon-server`](LICENSE-vcon-server) is that repository's
@@ -12,7 +12,7 @@ of [vcon-server](https://github.com/NormB/vcon-server) at commit
 - [`manifest.json`](manifest.json) is the whole manifest: for each vector the
   section of the draft, the requirement in the draft's words, and whether a
   reader accepts or refuses the file.
-- `valid/` and `invalid/` hold the 106 vectors that are not a signed or an
+- `valid/` and `invalid/` hold the 119 vectors that are not a signed or an
   encrypted vCon. The 32 vectors in those two forms are not copied: they test
   the JOSE layouts, which sipnab's readers judge and its validate report does
   not.

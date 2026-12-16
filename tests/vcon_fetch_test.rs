@@ -1137,7 +1137,7 @@ fn the_binary_decrypts_with_the_decrypt_key_flag() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A gzip container (core-04 section 5.2) whose vCon inflates past
+/// A gzip container (core-05 section 6.2) whose vCon inflates past
 /// `--vcon-fetch-max-size` writes nothing, though the answer itself is far
 /// under it: the limit bounds the vCon inside as well as the answer. With a
 /// limit that holds the vCon it decrypts, and the file is the vCon inflated.
@@ -1291,7 +1291,7 @@ fn a_signer_check_writes_no_unsigned_container() -> Result<(), TestError> {
 }
 
 /// `container(uuid)` signed with the fixture key under `chain`, not
-/// encrypted: the signed form of core-04 section 5.2.
+/// encrypted: the signed form of core-05 section 6.2.
 fn signed_with(chain: &str, uuid: &str) -> Result<String, TestError> {
     use sipnab::output::vcon_jose::{Signer, sign};
     let key = std::fs::read_to_string(format!("{JOSE}/fake_grp.key"))?;

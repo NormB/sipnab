@@ -14,14 +14,14 @@
 //!    (`crate::app::vcon_fetch::get_body`), or, with
 //!    `--vcon-audio-fetch-local`, the file of that name beside the container;
 //! 2. checks the `content_hash`
-//!    ([draft-ietf-vcon-vcon-core-04 section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2))
+//!    ([draft-ietf-vcon-vcon-core-05 section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2))
 //!    against those bytes, before anything else reads them;
 //! 3. decrypts a JWE with the readers' key (`--vcon-key`), through the same
 //!    JOSE code as the container;
 //! 4. writes the audio to `<uuid>-dialog<N>.<wav|ogg>`, mode 0600, never
 //!    replacing a file.
 //!
-//! [Section 2.4.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.4.1):
+//! [Section 2.4.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.4.1):
 //! "HTTPS MUST be used for retrieval to protect the privacy of the contents
 //! of the file", so a URL that is not `https://` is refused, not fetched.
 
@@ -96,7 +96,7 @@ pub fn extension_for(mediatype: &str) -> Option<&'static str> {
 }
 
 /// Check `body` against `content_hash`, the `sha512-` token of
-/// [section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2).
+/// [section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2).
 ///
 /// # Errors
 ///
@@ -366,7 +366,7 @@ fn fetch_one(
             .map_err(|e| format!("url {e}"))?;
             if !endpoint.tls {
                 return Err(format!(
-                    "url {url:?} is not https://, and draft-ietf-vcon-vcon-core-04 section \
+                    "url {url:?} is not https://, and draft-ietf-vcon-vcon-core-05 section \
                      2.4.1 says \"HTTPS MUST be used for retrieval\"; nothing was fetched"
                 ));
             }

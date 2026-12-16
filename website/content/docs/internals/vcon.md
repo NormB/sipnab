@@ -190,10 +190,10 @@ They did not come from what looked natural in Rust.
 
 **`body` takes the shape its `encoding` defines.**
 
-- [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2)
+- [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2)
   defines `"json"` as "The value of the body parameter is a JSON value (object,
   array, number, string, or one of the literals true, false, or null)".
-- The CDDL in [Appendix C](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-C)
+- The CDDL in [Appendix D](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#appendix-D)
   states that `body` is any JSON value when `encoding` is `"json"`, and a string otherwise.
 - `Attachment::body` and `Analysis::body` are `serde_json::Value`.
   - Every `json` body sipnab writes is the object itself.
@@ -221,23 +221,23 @@ They did not come from what looked natural in Rust.
 - From 0.5.128 sipnab emitted such an object with no `type`.
   - Its vendored schema removed `type` from `required` as a documented deviation.
 
-[Section 4.3 of core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3) replaced that sentence.
+[Section 4.5 of core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5) replaced that sentence.
 
 - It covers a dialog known to have occurred, with little or nothing captured from it.
 - The object for it is a placeholder "which contains only the type parameter".
   - Its type is `recording` if the call reached setup.
   - Its type is `incomplete` if it did not.
-- `start` became a SHOULD ([section 4.3.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.2)).
+- `start` became a SHOULD ([section 4.5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.2)).
 
 So sipnab dropped the deviation.
 
-- Both vendored schema files are the publisher's core-04 file, byte for byte.
+- Each vendored schema file is the publisher's, byte for byte.
 - Every Dialog Object sipnab writes names its type.
 
 **The `type` follows what sipnab observed.**
 
 - `incomplete`, from
-  [section 4.3.1.5 of core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.5), names a call that "failed to
+  [section 4.5.1.3 of core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.3), names a call that "failed to
   be setup".
 - That is a claim about the CONVERSATION.
 - sipnab emitted it for every signaling-only export until 0.5.128.
@@ -250,7 +250,7 @@ be a failure.
 
 - Every other signaling-only object is the `recording` placeholder.
 - `dialog_object()` decides the type and the disposition in one expression.
-- The reason: [section 4.3.11 of core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.11) couples
+- The reason: [section 4.5.8 of core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.8) couples
   them.
   - An incomplete object MUST name a disposition.
   - A disposition is only nameable when sipnab saw a failure.
@@ -302,7 +302,10 @@ A `recording` placeholder carries no `body` and no `url`.
     fails the test until that list says so.
 - [`tests/fixtures/vcon-core-05-examples`](https://github.com/NormB/sipnab/blob/main/tests/fixtures/vcon-core-05-examples)
   holds the six examples of Appendix B of the draft, which must stay valid.
-- sipnab still writes `0.4.0`. The writer does not use `Syntax`.
+- sipnab writes `0.5.0`. The writer does not use `Syntax`: `VCON_SYNTAX_VERSION`
+  is the one version it writes, and
+  `every_export_branch_is_a_valid_core_05_container` runs the report, the
+  publisher's schema and the index rules over each kind of container it builds.
 - So a re-vendor is a recorded change rather than an edit.
 
 `a_container_validates_against_the_working_group_schema` in
@@ -321,10 +324,11 @@ validates a real export against it.
   describes it as two.
 - When audio decodes, `export_dialog_at()` fills the existing object's fields in place:
   `start`, `duration`, `parties`, `mediatype`, `encoding`, `content_hash` and `body`.
-- The one exception is a wrapped ring buffer.
-  - There the retained audio genuinely is a subset of a longer call.
-  - The object becomes a `recording-set` and the audio hangs beneath it.
-  - That is what that type is for.
+- A recording that lost frames from its start fills the same object.
+  - There the retained audio is a subset of a longer call.
+  - The object's `start` and `duration` are the file's, and the leg's Session
+    Object carries the call's.
+  - core-04 had a `recording-set` type for this, and core-05 removed it.
 
 ## Adding a field without breaking the divergence gate
 
@@ -409,7 +413,7 @@ The version and variant bits follow [RFC 9562](https://www.rfc-editor.org/rfc/rf
   - It spent 62 of the 74 available bits on a value identical for every dialog on the box.
 - Two dialogs opening in the same millisecond on one node had 12 bits between them.
   - So roughly one pair in 4096 collided.
-- [section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2) makes the uuid globally unique.
+- [section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2) makes the uuid globally unique.
   - The reason: a store KEYS on it.
 
 A collision raises nothing.
@@ -534,6 +538,41 @@ Three tests keep the distinction visible:
   - It passes on the strength of the projection rather than of the filter.
   - It is what refuses the digest response the day that changes.
 
+## The deprecated `0.4.0` syntax
+
+`[vcon] syntax = "0.4.0"` writes the containers sipnab 0.5.295 wrote, for a
+store that refuses `0.5.0`. Its design keeps the removal small.
+
+- **One switch.** `bootstrap` reads the validated key once and calls
+  `output::vcon::set_writer_syntax`, a process-wide value like the uuid
+  domain. The two builders, `export_dialog_and_completeness` and
+  `export_withheld_dialog_at`, read it and stamp `Vcon::vcon`. Everything
+  after that follows the container's own `vcon` member.
+- **One module.** [`src/output/vcon/syntax_0_4_0.rs`](https://github.com/NormB/sipnab/blob/main/src/output/vcon/syntax_0_4_0.rs)
+  holds what differs: the object model of one leg (`object_model`), the
+  `party_history` type, its redaction and index moves, and the merge of key
+  events. Its module comment says what else names it.
+- **Shared types.** `Dialog` keeps the ten members only `0.4.0` writes, each
+  documented "0.4.0 only" and absent from a `0.5.0` container. `Vcon`
+  serializes through `Written`, where `redacted_from` and `amended_from`
+  take their `0.4.0` names and a `0.4.0` container has no `sessions`.
+- **The gate.** [`tests/vcon_syntax_0_4_0_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_syntax_0_4_0_test.rs)
+  runs the binary over every committed capture, plain, with `--redact`, with
+  a deny header and with audio, and over the rule-written forms: a transfer,
+  a `recording-set`, audio by URL, a call's legs, key events, signed,
+  encrypted and compressed. It compares a digest of the output with the
+  digest the released 0.5.295 binary produced,
+  [`tests/fixtures/vcon-syntax-0.4.0/golden.json`](https://github.com/NormB/sipnab/blob/main/tests/fixtures/vcon-syntax-0.4.0/golden.json).
+  With `SIPNAB_0_5_295` naming that binary, it compares the two outputs line
+  by line.
+- **Not covered by that gate**: `amended` on a later instance of a sealed
+  call, and the enrichment request's `schema`. A unit test in
+  [`src/output/vcon.rs`](https://github.com/NormB/sipnab/blob/main/src/output/vcon.rs) holds the first, and
+  [`tests/vcon_enrich_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_enrich_test.rs) the second.
+- **To remove it**: delete the module and the `0.4.0 only` members, the key
+  from `VconConfig`, `settings.rs` and the bootstrap, `REQUEST_SCHEMA_0_4_0`,
+  the test and its fixture, and the documentation of the key.
+
 ## Reading a container back
 
 The reader is a separate module,
@@ -635,7 +674,7 @@ layout.
 ### Conformance against the draft's own example
 
 The JOSE tests check sipnab against the encrypted example of
-draft-ietf-vcon-vcon-core-04 Appendix A.7: sipnab decrypts that example and
+draft-ietf-vcon-vcon-core-05 Appendix B.7: sipnab decrypts that example and
 verifies its signature, and signs the same bytes with the same key to the
 same signature.
 
@@ -666,6 +705,18 @@ The per-kind values come from these observations and sources.
   2026-10-11. Its read path and
   `_meta` envelope come from its OpenAPI document and a `GET` that returned
   the container's members and `_meta`.
+- On 2026-12-16 a container that names `"vcon": "0.5.0"`, exported from
+  [`tests/fixtures/sip_call.pcap`](https://github.com/NormB/sipnab/blob/main/tests/fixtures/sip_call.pcap), went to both stores:
+  - vcon.store answered `400`, `vcon must be "0.4.0" when present`. It
+    answered `201` to the same container without the `vcon` member, with
+    `sessions`, `events` and the `extensions` array in it.
+  - A self-hosted conserver (vcon library 0.9.2) answered `201`, and
+    `GET /vcon/{uuid}` returned `sessions` and `events` as sent.
+  - The vcon-server 0.5.0 and 0.4.27 release binaries each answered `201` to
+    every container [`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
+    writes, in the `0.5.0` syntax and in the `0.4.0` syntax of
+    `[vcon] syntax`. 0.5.0 checks a container by the rules of the version it
+    names, and 0.4.27 checks neither version's rules.
 - A self-hosted conserver, 2026-10-07, sent a synthetic container from the
   test fixtures:
   - `204` for a new container; `GET /vcon/{uuid}` then returned it with an

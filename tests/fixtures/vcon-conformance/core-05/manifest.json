@@ -217,6 +217,18 @@
       "level_inferred": true
     },
     {
+      "id": "unsigned-inline-content-hash",
+      "file": "valid/unsigned-inline-content-hash.vcon",
+      "section": "2.4.2",
+      "level": "MAY",
+      "requirement": "The integrity of externally referenced files are protected using a hash of the external content. The algorithm and hash value are contained in the content_hash parameter.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true,
+      "note": "A content_hash beside inline content, with no url: the SHA-512 hash of the bytes of the body. The draft defines the parameter for a file at a url and does not forbid it here."
+    },
+    {
       "id": "unsigned-dialog-incomplete",
       "file": "valid/unsigned-dialog-incomplete.vcon",
       "section": "4.5.8",
@@ -345,6 +357,27 @@
       "section": "4.1.16",
       "level": "MUST",
       "requirement": "If there is no match, then it means the substring was not actually redacted, and the literal substring value is actually whatever matched.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-redacted-ref-inside-string",
+      "file": "valid/unsigned-redacted-ref-inside-string.vcon",
+      "section": "4.1.16",
+      "level": "MUST",
+      "requirement": "Any string which has a substring containing sensitive information can be replaced by \"__REDACTED_REF_#\".",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "A reference is read anywhere in a string value, as the draft's prose has it: the $ of its regular expression is taken for the end of the digits. Digits with a leading zero, or more than five, name no entry and are literal text."
+    },
+    {
+      "id": "unsigned-redacted-string-other-type",
+      "file": "valid/unsigned-redacted-string-other-type.vcon",
+      "section": "4.8.2",
+      "level": "MAY",
+      "requirement": "Other values can be used, in which case an implementation not familiar with the value treats it as UNSPECIFIED. Absence of this field is also the same as UNSPECIFIED.",
       "media_type": "application/vcon",
       "expect": "accept",
       "form": "unsigned"
@@ -668,6 +701,7 @@
       "requirement": "A vCon is told to be unsigned, signed or encrypted by the members it has; a body with a uuid and the members of no form is in none.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "no-form",
       "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
     },
     {
@@ -786,7 +820,9 @@
       "level": "MUST",
       "requirement": "Date - A string that MUST have the form of an [RFC3339] date string.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-date",
+      "rule": "4.1.5-date"
     },
     {
       "id": "updated-at-not-a-date",
@@ -795,7 +831,9 @@
       "level": "MUST",
       "requirement": "Date - A string that MUST have the form of an [RFC3339] date string.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-date",
+      "rule": "4.1.6-date"
     },
     {
       "id": "version-not-0-5-0",
@@ -805,6 +843,8 @@
       "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-version",
+      "rule": "4.1.1-value",
       "note": "The version is one that no draft defines: vcon-server reads a vCon that says 0.4.0 by the rules of core-04."
     },
     {
@@ -815,6 +855,8 @@
       "requirement": "Each extension name listed in the critical parameter MUST also be listed in the extensions parameter.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-extensions",
+      "rule": "4.1.3-critical-subset",
       "note": "The extension is the one the manifest's supported_critical names, so this rule alone is broken."
     },
     {
@@ -825,6 +867,8 @@
       "requirement": "redacted_from: \"Redacted_from\" (optional, mutually exclusive with amended_from parameter).",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-prior-version",
+      "rule": "4.1.8-exclusive",
       "level_inferred": true
     },
     {
@@ -834,7 +878,9 @@
       "level": "MUST",
       "requirement": "Redacted_from Object: content_hash MUST be included if url is provided.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-prior-version",
+      "rule": "4.1.8-from-hash"
     },
     {
       "id": "amended-from-url-without-content-hash",
@@ -843,7 +889,9 @@
       "level": "MUST",
       "requirement": "Amended_from Object: content_hash MUST be provided if url is provided.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-prior-version",
+      "rule": "4.1.9-from-hash"
     },
     {
       "id": "party-did-not-a-did",
@@ -852,7 +900,9 @@
       "level": "MUST",
       "requirement": "The value of the did parameter MUST be a valid DID URI.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-party",
+      "rule": "4.4.6-did"
     },
     {
       "id": "dialog-without-session",
@@ -861,7 +911,9 @@
       "level": "MUST",
       "requirement": "At least one Session Object MUST exist if the Events array or the Dialog array contain objects.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "missing-session",
+      "rule": "4.1.10-session-must"
     },
     {
       "id": "events-without-session",
@@ -870,7 +922,9 @@
       "level": "MUST",
       "requirement": "At least one Session Object MUST exist if the Events array or the Dialog array contain objects.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "missing-session",
+      "rule": "4.1.10-session-must"
     },
     {
       "id": "session-reference-without-session",
@@ -879,7 +933,9 @@
       "level": "MUST",
       "requirement": "Session_Reference Object, session: the session parameter MUST be provided.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-session",
+      "rule": "4.2.8-session"
     },
     {
       "id": "signed-vcon-dialog-without-session",
@@ -889,6 +945,8 @@
       "requirement": "At least one Session Object MUST exist if the Events array or the Dialog array contain objects.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "missing-session",
+      "rule": "4.1.10-session-must",
       "note": "The rule holds in the vCon a signed vCon holds too."
     },
     {
@@ -898,7 +956,9 @@
       "level": "MUST",
       "requirement": "The time parameter MUST be provided.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.2-time"
     },
     {
       "id": "event-without-type",
@@ -907,7 +967,9 @@
       "level": "MUST",
       "requirement": "The string token for the event MUST be one of the tokens defined in the following subsections or in a vCon extension (type: \"String\", with no optional mark).",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.1-type"
     },
     {
       "id": "event-join-without-party",
@@ -916,7 +978,9 @@
       "level": "MUST",
       "requirement": "The party parameter MUST be present in all of the Event Object types defined in this document, except \"channel-contributors\" type Event Objects, in which it MUST NOT be present.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.4-party"
     },
     {
       "id": "event-join-without-sessions",
@@ -925,7 +989,9 @@
       "level": "MUST",
       "requirement": "The sessions parameter MUST be present in all of the Event Object types defined in this document, except \"channel-contributors\" type Event Objects, in which it MUST NOT be present.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.3-present"
     },
     {
       "id": "event-join-with-button",
@@ -934,7 +1000,9 @@
       "level": "MUST NOT",
       "requirement": "The button parameter MUST be present in \"keydown\" and \"keyup\" type Event Objects and MUST NOT be present in other Event Object types.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.8-button"
     },
     {
       "id": "event-keydown-without-button",
@@ -943,7 +1011,9 @@
       "level": "MUST",
       "requirement": "The button parameter MUST be present in \"keydown\" and \"keyup\" type Event Objects and MUST NOT be present in other Event Object types.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.8-button"
     },
     {
       "id": "event-join-with-channel",
@@ -952,7 +1022,9 @@
       "level": "MUST NOT",
       "requirement": "The channel parameter MUST be present in \"channel-contributors\" type Event Objects and MUST NOT be present in the other Event Object types defined in this document.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.6-present"
     },
     {
       "id": "event-join-with-contributors",
@@ -961,7 +1033,9 @@
       "level": "MUST NOT",
       "requirement": "The contributors parameter MUST NOT be present in the other Event Object types defined in this document.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.7-contributors"
     },
     {
       "id": "event-transfer-sessions-array",
@@ -970,7 +1044,9 @@
       "level": "MUST",
       "requirement": "For the transfer event types, the value of the sessions parameter MUST be a single index.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.3-single"
     },
     {
       "id": "event-transfer-without-transferee",
@@ -979,7 +1055,9 @@
       "level": "MUST",
       "requirement": "The transferee parameter MUST be present in the transfer event types and MUST NOT be present in other Event Object types.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.9-transferee"
     },
     {
       "id": "event-transfer-without-transfer-target",
@@ -988,7 +1066,9 @@
       "level": "MUST",
       "requirement": "The transfer_target parameter MUST be present in \"consultation-start\", \"blind-transfer\" and \"consultative-transfer\" type Event Objects.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.10-target"
     },
     {
       "id": "event-consultation-start-without-consultation",
@@ -997,7 +1077,9 @@
       "level": "MUST",
       "requirement": "The consultation parameter MUST be present in \"consultation-start\" and \"consultative-transfer\" type Event Objects; it MUST NOT be present in \"blind-transfer\" type Event Objects or in Event Object types other than the transfer event types.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.11-consultation"
     },
     {
       "id": "event-blind-transfer-with-consultation",
@@ -1006,7 +1088,9 @@
       "level": "MUST NOT",
       "requirement": "The consultation parameter MUST be present in \"consultation-start\" and \"consultative-transfer\" type Event Objects; it MUST NOT be present in \"blind-transfer\" type Event Objects or in Event Object types other than the transfer event types.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.11-consultation"
     },
     {
       "id": "event-blind-transfer-without-target-session",
@@ -1016,6 +1100,8 @@
       "requirement": "Event Object Parameter Applicability by Type, Table 3: target_session MUST be present in blind-transfer and consultative-transfer events, and MUST NOT be present in consultation-start and transfer-abandoned events.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.12-target-session",
       "note": "Section 4.3.12 ends in the middle of its sentence, so the rule is read from Table 3 and from the parameter's own line: required for blind-transfer and consultative-transfer events."
     },
     {
@@ -1026,6 +1112,8 @@
       "requirement": "Event Object Parameter Applicability by Type, Table 3: target_session MUST be present in blind-transfer and consultative-transfer events, and MUST NOT be present in consultation-start and transfer-abandoned events.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.12-target-session",
       "note": "Section 4.3.12 ends in the middle of its sentence, so the rule is read from Table 3 and from the parameter's own line: required for blind-transfer and consultative-transfer events."
     },
     {
@@ -1035,7 +1123,9 @@
       "level": "MUST NOT",
       "requirement": "The party parameter MUST be present in all of the Event Object types defined in this document, except \"channel-contributors\" type Event Objects, in which it MUST NOT be present.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.4-party"
     },
     {
       "id": "event-channel-contributors-with-sessions",
@@ -1044,7 +1134,9 @@
       "level": "MUST NOT",
       "requirement": "The sessions parameter MUST be present in all of the Event Object types defined in this document, except \"channel-contributors\" type Event Objects, in which it MUST NOT be present.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.3-present"
     },
     {
       "id": "event-channel-contributors-without-dialog",
@@ -1053,7 +1145,9 @@
       "level": "MUST",
       "requirement": "The dialog parameter MUST be present in \"channel-contributors\" type Event Objects; the Dialog Object referenced MUST be of type \"recording\".",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.5-dialog"
     },
     {
       "id": "event-channel-contributors-on-text-dialog",
@@ -1062,7 +1156,9 @@
       "level": "MUST",
       "requirement": "The dialog parameter MUST be present in \"channel-contributors\" type Event Objects; the Dialog Object referenced MUST be of type \"recording\".",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.5-recording"
     },
     {
       "id": "event-channel-contributors-without-channel",
@@ -1071,7 +1167,9 @@
       "level": "MUST",
       "requirement": "The channel parameter MUST be present in \"channel-contributors\" type Event Objects.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.6-present"
     },
     {
       "id": "event-channel-contributors-channel-out-of-range",
@@ -1081,6 +1179,8 @@
       "requirement": "The value MUST be less than the number of channels in the recording.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.6-range",
       "note": "The recording has two channels, so its channels are 0 and 1."
     },
     {
@@ -1091,6 +1191,8 @@
       "requirement": "For a single channel recording, the value MUST be 0.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-event",
+      "rule": "4.3.6-range",
       "note": "The recording's parties value is one index, the form of a single channel recording."
     },
     {
@@ -1100,7 +1202,9 @@
       "level": "MUST",
       "requirement": "The type parameter MUST be present in all Dialog Objects, unless the Dialog Object is completely empty.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.1-empty"
     },
     {
       "id": "dialog-incomplete-without-disposition",
@@ -1109,7 +1213,9 @@
       "level": "MUST",
       "requirement": "If the dialog type is \"incomplete\", it MUST have a disposition parameter.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.8-must"
     },
     {
       "id": "dialog-incomplete-with-mediatype",
@@ -1118,7 +1224,9 @@
       "level": "MUST NOT",
       "requirement": "The mediatype parameter MUST NOT be present in \"incomplete\" type Dialog Objects as they do not have Dialog Content.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.1-table5-x"
     },
     {
       "id": "dialog-incomplete-with-filename",
@@ -1127,7 +1235,9 @@
       "level": "MUST NOT",
       "requirement": "The filename parameter MUST NOT be present in \"incomplete\" type Dialog Objects as they do not have Dialog Content.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.1-table5-x"
     },
     {
       "id": "dialog-incomplete-with-message-id",
@@ -1136,7 +1246,9 @@
       "level": "MUST NOT",
       "requirement": "The message_id parameter MUST NOT be present in \"incomplete\" type Dialog Objects.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.1-table5-x"
     },
     {
       "id": "dialog-incomplete-with-body",
@@ -1145,7 +1257,9 @@
       "level": "MUST NOT",
       "requirement": "These parameters MUST NOT be present for the \"incomplete\" dialog type.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.1-table5-x"
     },
     {
       "id": "dialog-inline-without-encoding",
@@ -1154,7 +1268,9 @@
       "level": "MUST",
       "requirement": "If the body parameter is provided and is not an empty string, the encoding parameter MUST be provided.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-content",
+      "rule": "2.3.2-encoding"
     },
     {
       "id": "dialog-inline-without-mediatype",
@@ -1163,7 +1279,9 @@
       "level": "MUST",
       "requirement": "The mediatype parameter MUST be provided for inline dialog files.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.5-inline"
     },
     {
       "id": "dialog-url-without-content-hash",
@@ -1172,7 +1290,9 @@
       "level": "MUST",
       "requirement": "Objects that refer to a file which is externally stored from the vCon MUST have the parameters: url, content_hash.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-content",
+      "rule": "2.4-content-hash"
     },
     {
       "id": "dialog-url-not-https",
@@ -1181,7 +1301,22 @@
       "level": "MUST",
       "requirement": "The url value contains the [HTTPS] URL where the externally referenced file is stored. HTTPS MUST be used for retrieval.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-content",
+      "rule": "2.4.1-https"
+    },
+    {
+      "id": "inline-content-hash-mismatch",
+      "file": "invalid/inline-content-hash-mismatch.vcon",
+      "section": "2.4.2",
+      "level": "MUST",
+      "requirement": "The integrity of externally referenced files are protected using a hash of the external content. The algorithm and hash value are contained in the content_hash parameter.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-content",
+      "rule": "2.4.2-inline",
+      "level_inferred": true,
+      "note": "The draft defines content_hash for a file at a url. Beside inline content and no url, this suite takes the stricter reading: the hash is of the body, and one that is not is refused. A reader cannot fetch a url to compare, and no vector asks it to."
     },
     {
       "id": "content-hash-uppercase-algorithm",
@@ -1190,7 +1325,9 @@
       "level": "MUST",
       "requirement": "Hash algorithm identifiers MUST use only lowercase letters, and they MUST NOT contain hyphen characters. The character following the algorithm string MUST be a hyphen character.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-content",
+      "rule": "2.2-content-hash"
     },
     {
       "id": "content-hash-without-hyphen",
@@ -1199,7 +1336,9 @@
       "level": "MUST",
       "requirement": "Hash algorithm identifiers MUST use only lowercase letters, and they MUST NOT contain hyphen characters. The character following the algorithm string MUST be a hyphen character.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-content",
+      "rule": "2.2-content-hash"
     },
     {
       "id": "mediatype-not-type-subtype",
@@ -1208,7 +1347,9 @@
       "level": "MUST",
       "requirement": "Mediatype - A \"String\" value that MUST be of the following form: type \"/\" subtype.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-mediatype",
+      "rule": "2.2-mediatype"
     },
     {
       "id": "attachment-without-party",
@@ -1217,7 +1358,9 @@
       "level": "MUST",
       "requirement": "To provide provenance for the attachment, the party index MUST be specified.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-attachment",
+      "rule": "4.6.3-party"
     },
     {
       "id": "attachment-without-dialog-or-session",
@@ -1226,7 +1369,9 @@
       "level": "MUST",
       "requirement": "At least one of the dialog or session parameters MUST be present.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-attachment",
+      "rule": "4.6.4-either"
     },
     {
       "id": "attachment-inline-without-mediatype",
@@ -1235,7 +1380,9 @@
       "level": "MUST",
       "requirement": "The mediatype parameter MUST be provided for inline attachment files.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-attachment",
+      "rule": "4.6.6-inline"
     },
     {
       "id": "analysis-references-itself",
@@ -1244,7 +1391,45 @@
       "level": "MUST NOT",
       "requirement": "An Analysis Object MUST NOT reference itself in the analysis parameter.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-analysis",
+      "rule": "4.7.5-no-self"
+    },
+    {
+      "id": "dialog-not-an-array",
+      "file": "invalid/dialog-not-an-array.vcon",
+      "section": "4.1.13",
+      "level": "MUST",
+      "requirement": "The dialog parameter is an array of Dialog Objects: dialog: \"Dialog[]\".",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-member-type",
+      "rule": "4.1.13-type",
+      "level_inferred": true
+    },
+    {
+      "id": "dialog-party-out-of-range",
+      "file": "invalid/dialog-party-out-of-range.vcon",
+      "section": "4.5.4",
+      "level": "MUST",
+      "requirement": "The parties value holds the index, or the indices, of the Party Objects in the parties array; an index that names no Party Object refers to nothing.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-index",
+      "rule": "4.5.4-range",
+      "level_inferred": true
+    },
+    {
+      "id": "dialog-type-transfer",
+      "file": "invalid/dialog-type-transfer.vcon",
+      "section": "4.5.1",
+      "level": "MUST",
+      "requirement": "The string MUST have the value of either \"recording\", \"text\" or \"incomplete\", or a value defined in a vCon extension.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "not-in-version",
+      "rule": "4.5-removed-transfer",
+      "note": "Core-05 removed the transfer dialog of core-04 for the transfer events of section 4.3. A vCon that says 0.5.0 and has one is refused, the stricter reading; the same vCon that says 0.4.0 is taken."
     },
     {
       "id": "redacted-string-ref-zero",
@@ -1254,6 +1439,8 @@
       "requirement": "ref: \"UnsignedInt\" (required). This is always between 1 and 99999.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-redacted-string",
+      "rule": "4.8.1-ref",
       "level_inferred": true
     },
     {
@@ -1264,6 +1451,8 @@
       "requirement": "ref: \"UnsignedInt\" (required). This is always between 1 and 99999.",
       "media_type": "application/vcon",
       "expect": "refuse",
+      "problem": "bad-redacted-string",
+      "rule": "4.8.1-ref",
       "level_inferred": true
     },
     {
@@ -1273,7 +1462,80 @@
       "level": "MUST",
       "requirement": "ref: \"UnsignedInt\" (required). This is always between 1 and 99999.",
       "media_type": "application/vcon",
-      "expect": "refuse"
+      "expect": "refuse",
+      "problem": "bad-redacted-string",
+      "rule": "4.8.1-ref"
+    },
+    {
+      "id": "redacted-strings-not-an-array",
+      "file": "invalid/redacted-strings-not-an-array.vcon",
+      "section": "4.1.16",
+      "level": "MUST",
+      "requirement": "redacted_strings: \"Redacted_string[]\" (optional).",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-redacted-string",
+      "rule": "4.1.16-type",
+      "level_inferred": true
+    },
+    {
+      "id": "redacted-string-ref-not-a-number",
+      "file": "invalid/redacted-string-ref-not-a-number.vcon",
+      "section": "4.8.1",
+      "level": "MUST",
+      "requirement": "ref: \"UnsignedInt\" (required). This is always between 1 and 99999.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-redacted-string",
+      "rule": "4.8.1-ref"
+    },
+    {
+      "id": "redacted-string-ref-twice",
+      "file": "invalid/redacted-string-ref-twice.vcon",
+      "section": "4.1.16",
+      "level": "MUST",
+      "requirement": "The value of # is a positive integer which uniquely identifies the substring that was replaced. A single vCon MUST NOT have more than 99999 such substrings redacted.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-redacted-string",
+      "rule": "4.8.1-unique",
+      "note": "The draft does not say in so many words that two entries may not share a ref. A ref that names two entries identifies neither, so the vCon is refused, the stricter reading.",
+      "level_inferred": true
+    },
+    {
+      "id": "redacted-string-type-not-a-string",
+      "file": "invalid/redacted-string-type-not-a-string.vcon",
+      "section": "4.8.2",
+      "level": "MUST",
+      "requirement": "type: \"String\" (optional).",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-redacted-string",
+      "rule": "4.8-types",
+      "level_inferred": true
+    },
+    {
+      "id": "redacted-segment-without-end",
+      "file": "invalid/redacted-segment-without-end.vcon",
+      "section": "4.5.12",
+      "level": "MUST",
+      "requirement": "Redacted_segments Object: end: \"Date\" (required).",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-dialog",
+      "rule": "4.5.12-members"
+    },
+    {
+      "id": "redacted-segment-party-out-of-range",
+      "file": "invalid/redacted-segment-party-out-of-range.vcon",
+      "section": "4.5.12",
+      "level": "MUST",
+      "requirement": "Redacted_segments Object: parties: \"UnsignedInt[]\" (optional). An array of indices into the parties Object array.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-index",
+      "rule": "4.5.12-range",
+      "level_inferred": true
     },
     {
       "id": "signed-alg-none",

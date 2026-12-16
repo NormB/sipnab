@@ -33,7 +33,7 @@
 //!   analyzed in stores of its own: what the MCP `analyze_vcon` tool and
 //!   `POST /v1/vcon/analyze` answer (feature-gated: `vcon`)
 //! - `vcon_jose` — the signed and encrypted forms of a container: JWS then
-//!   JWE, as draft-ietf-vcon-vcon-core-04 section 5.3 requires
+//!   JWE, as draft-ietf-vcon-vcon-core-05 section 6.3 requires
 //!   (feature-gated: `vcon`)
 //! - `vcon_siprec` — a SIPREC recording session's RFC 7865 metadata as the
 //!   recorded call's parties and a stream map (feature-gated: `vcon`)

@@ -1,0 +1,1206 @@
+{
+  "audio-url/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 4,
+    "sha256": "af5fd5998cf621ddd0c5add40d2f1a0f47b5c217260d4718c27141282b0b9866"
+  },
+  "audio/tests/fixtures/ice_checks.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/opensips-proxy-signaling.pcap": {
+    "files": 1,
+    "sha256": "cf7ad9b8dd5fefa26ec1f0286e7782adcaad1a0a81232e6fb245375a15663f28"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/classic-ethernet.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/classic-linux-sll.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/classic-rotated-first.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/classic-rotated-second.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-decryption-secrets.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-interfaces-interleaved.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-name-resolution.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-named-interface.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-packet-comments.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-provenance.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-rotated-first.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-rotated-second.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-unnamed-interface.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/pcap-writer-golden/pcapng-without-frames.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/refer/refer-transfer.pcap": {
+    "files": 2,
+    "sha256": "595c4ef4808739eb71ce46804d41b6c62fcf8e295f158eacf069fae8a5e4fbb1"
+  },
+  "audio/tests/fixtures/rtcp-xr-call.pcap": {
+    "files": 1,
+    "sha256": "2b8fbbe1ffacc295f48782467fc90a66d1f7cd6f3505faa553f816b33144d5ec"
+  },
+  "audio/tests/fixtures/rtpengine-media-only.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/rtpengine-ng-hep.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/rtpengine-opensips-media-only.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/rtpengine-opensips-ng.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/session-id/opensips-4.0-th-session-id.pcap": {
+    "files": 6,
+    "sha256": "278eb693d127fe2e440f7b1a3d55f8ebfe40686e741d40442f06ef82baeef6c3"
+  },
+  "audio/tests/fixtures/sip-answered-never-acked.pcap": {
+    "files": 1,
+    "sha256": "5771ef08e7759d9a9c29f37cfbd7dca22e7bb8ecee88c040c15f2ddfecb7dd7f"
+  },
+  "audio/tests/fixtures/sip-scanner-and-register-flood.pcap": {
+    "files": 8,
+    "sha256": "bc1fa24909f93c46caf086a4c2914bd542cf0fc78db87f31225be6ad5e971b33"
+  },
+  "audio/tests/fixtures/sip_call.pcap": {
+    "files": 1,
+    "sha256": "c16665ced08f0004fb0af8541d37aea9e179cce72115c6bed88a4812a72dea12"
+  },
+  "audio/tests/fixtures/stun_nat_probe.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/stun_sdp_mismatch.pcap": {
+    "files": 1,
+    "sha256": "2f291038033e51c69596777b36d7c3848bbc98b77b02520d8b1f6b31997d58e3"
+  },
+  "audio/tests/fixtures/th-callid/opensips-3.6-secret.pcap": {
+    "files": 6,
+    "sha256": "d06bcb4413876222a64a3b7f41d28b700b23e60c5c2cb7e1ea650ab7ed060a83"
+  },
+  "audio/tests/fixtures/th-callid/opensips-4.0-default.pcap": {
+    "files": 6,
+    "sha256": "9d5f3803a88eb34f4e064217268e187ee1b8124e94c9afbc8a575486d73c4c44"
+  },
+  "audio/tests/fixtures/th-callid/opensips-4.0-secret-loop.pcap": {
+    "files": 6,
+    "sha256": "351abf3f2d4f95cea14b828309b86ea9eb1ab487195c0eb9cfe07940aab74d3f"
+  },
+  "audio/tests/fixtures/th-callid/opensips-4.0-secret.pcap": {
+    "files": 6,
+    "sha256": "5e7c67613d665b58f743c3eae9445a6aef0b9afa233c4e5527e7c6eb65e9c10b"
+  },
+  "audio/tests/fixtures/th-callid/opensips-4.0-xcid.pcap": {
+    "files": 6,
+    "sha256": "3781eff9a6e50fd19f479e930d77d36d2a322930cade6ff5bf53575f7ad2e390"
+  },
+  "audio/tests/fixtures/th-mapping/opensips-4.0-events.pcap": {
+    "files": 6,
+    "sha256": "ed5337fc2bd4d2e3eedf62ec19167dd7170d8dbe0846528456ef4886021db0d6"
+  },
+  "audio/tests/fixtures/turn_relay.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/udp_5060.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/xcid/asterisk-22-xcid.pcap": {
+    "files": 6,
+    "sha256": "dabe02e56d0e0504e88a637328157d601836fc72595824ed3f587b008a7abc74"
+  },
+  "audio/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap": {
+    "files": 5,
+    "sha256": "95fbdf6c912e700e60c0812f79862794d439ee6427b36308733bc6fa7dec8857"
+  },
+  "audio/tests/pcap-samples/DTMFsipinfo.pcap": {
+    "files": 1,
+    "sha256": "20bc5aca2bfd185531f66102d361c6372d203446c698c3a35dcf880c3da1b3b3"
+  },
+  "audio/tests/pcap-samples/SIP_DTMF2.cap": {
+    "files": 5,
+    "sha256": "cfa84db2cb8a6e1a7ebf1730a812f988fc47397b90d734386345dc689aaaf1e3"
+  },
+  "audio/tests/pcap-samples/b2bua-asterisk.pcapng": {
+    "files": 12,
+    "sha256": "76972940dbebd87cd2a108883b58e011ea3ad25ffe6f86270ed96b52268feab8"
+  },
+  "audio/tests/pcap-samples/c07-sip-r2.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/pcap-samples/codec-negotiation.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/pcap-samples/h263-over-rtp.pcap": {
+    "files": 1,
+    "sha256": "5939811237febcea69b4dc5fac9be5eab003555aa3a8af773f9f8d54a33f30da"
+  },
+  "audio/tests/pcap-samples/http-example.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/pcap-samples/invite-opus-bye.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/pcap-samples/linux-sll-pppoe.pcap": {
+    "files": 1,
+    "sha256": "048b3e1da9cf63f5615ad7ae9135d3e1d5ab5554617bb031f691be2cc42c2541"
+  },
+  "audio/tests/pcap-samples/linux-sll2-pppoe.pcap": {
+    "files": 1,
+    "sha256": "79d2560df04200c23dfa2b108d1d073afc279e21f71fe1686ed25d40f16c6c81"
+  },
+  "audio/tests/pcap-samples/loopback-dlt-loop.pcap": {
+    "files": 1,
+    "sha256": "da0624e6364ac99c6791e9fadecb6efc17183a3d67fccf594fc0476332411897"
+  },
+  "audio/tests/pcap-samples/metasploit-sip-invite-spoof.pcap": {
+    "files": 1,
+    "sha256": "6e4a852df83cb9c6e5583d012e7e1b2cc012400ebd9754b5e0502b59de2cd0f0"
+  },
+  "audio/tests/pcap-samples/opensips-direct-media-proxy-view.pcap": {
+    "files": 1,
+    "sha256": "df7038113282b41746c9441a4169c7b89845e623e16b27de5f537499048da9b2"
+  },
+  "audio/tests/pcap-samples/options-keepalive-reused-cseq.pcap": {
+    "files": 1,
+    "sha256": "e99f1abcfec8fdb586e0c0ae4b913b9f01a424f227476399c97be66a1bb6bc79"
+  },
+  "audio/tests/pcap-samples/register-invite-reinvite-bye.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/pcap-samples/rtp-protocol.pcap": {
+    "files": 1,
+    "sha256": "a264b47f85cda749c8ee695eae46bb26008df4f73cea3bdf1751c8ddd65e7dec"
+  },
+  "audio/tests/pcap-samples/rtsp-interleaved-tcp.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/pcap-samples/rtsp-packets.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/pcap-samples/sip-488-codec-reject.pcapng": {
+    "files": 4,
+    "sha256": "6ecf53c9491fba69a4708ecea98608d36428ad78f359cab57def98106278a69d"
+  },
+  "audio/tests/pcap-samples/sip-auth-failure.pcapng": {
+    "files": 2,
+    "sha256": "3269809564a7d8fc7f7c8f138b41db8bf2d380b324c64f1bea010794ee432bd5"
+  },
+  "audio/tests/pcap-samples/sip-lint-findings.pcap": {
+    "files": 3,
+    "sha256": "037b605b693c92657e6c52af52ff8645f48ff44e4904fc1f92303fde5df830c1"
+  },
+  "audio/tests/pcap-samples/sip-over-tcp.pcap": {
+    "files": 1,
+    "sha256": "b2eb98a3668b044f6244680d6a41d121cdd93aefc64a886b6bc537d655029d39"
+  },
+  "audio/tests/pcap-samples/sip-problem-call.pcap": {
+    "files": 5,
+    "sha256": "8b6ebb8e3cb0b5332e2e51eb4a227eae00feebca2b0b58749b061a93a9b786fb"
+  },
+  "audio/tests/pcap-samples/sip-proxy.pcap": {
+    "files": 1,
+    "sha256": "82e5269c6095ba0af036168a33c47d304b157fe751d1d0858ba694e37e5adc19"
+  },
+  "audio/tests/pcap-samples/sip-register.pcap": {
+    "files": 1,
+    "sha256": "6156559b589aae63d6e451e754680a20377ea175687538ee25032555837080ca"
+  },
+  "audio/tests/pcap-samples/sip-routing-error.pcapng": {
+    "files": 18,
+    "sha256": "ba7d5aaee1426d87d8d02b2b6057d58afdfb579df9f52651b76467d38044414c"
+  },
+  "audio/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 2,
+    "sha256": "89215e37676a53112cd1a68b1298f1af9a0a78d8a9ff1e6659eb93e9a7c33ddc"
+  },
+  "audio/tests/pcap-samples/sip-rtp-g722.pcap": {
+    "files": 1,
+    "sha256": "8774bc4f8ee77cffceec1c944d7353a5c73c03b161c60d6aaf0ddf89d82852cb"
+  },
+  "audio/tests/pcap-samples/sip-rtp-g729a.pcap": {
+    "files": 1,
+    "sha256": "6bf0cde3ab4da55a92a521d9936f82adf88365406d832cb7fa7903deee1075cf"
+  },
+  "audio/tests/pcap-samples/sip-rtp-opus-hybrid.pcap": {
+    "files": 1,
+    "sha256": "16148aabde80ce5cf4facba08b6753b5146e5d640394f3c2d78cdc36aef7c6d4"
+  },
+  "audio/tests/pcap-samples/sip-sdp-example.pcap": {
+    "files": 1,
+    "sha256": "ad665aaba2f30b3d6a99f5767ae5306d26a46649e133dedd73a46e21422d3660"
+  },
+  "audio/tests/pcap-samples/sipp-branch-scenario.pcapng": {
+    "files": 1334,
+    "sha256": "9e402fa7deb6961ad9d93e5838641853f2f50adca089108680a51028d482285f"
+  },
+  "audio/tests/pcap-samples/siprec-opensips-invite.pcap": {
+    "files": 1,
+    "sha256": "2f8da75a1b58ccad05de4454637c248cb77c94f1b2a1dead009aef294ba5ac1a"
+  },
+  "audio/tests/pcap-samples/speech_8k_ulaw.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/pcap-samples/voicecmd_combined.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "call-legs/tests/fixtures/xcid/asterisk-22-xcid.pcap": {
+    "files": 3,
+    "sha256": "bc82b7b2550d99f195ba16958c17ba7aaa929d2275bb594ba4678a2fd56b9d93"
+  },
+  "encrypted-gzip/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 2,
+    "sha256": "2c33acb5cf01f8d3834126952b7ecf4dff091e372770d7a5617b63b0dda252f2"
+  },
+  "encrypted/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 2,
+    "sha256": "02599975b64edf263bbf9c2ca4d088e618e86b2b90a60ff9f1fb2b331b8c4002"
+  },
+  "key-events-info/tests/pcap-samples/DTMFsipinfo.pcap": {
+    "files": 1,
+    "sha256": "436767f92a4ee1844e73b5647aeae6888e6ec77b9ad289e438af7e6dd3adbd83"
+  },
+  "key-events-rtp/tests/pcap-samples/SIP_DTMF2.cap": {
+    "files": 5,
+    "sha256": "17d9c9360a6c8d059cd6a86c7d7dc88562726d384e5b06a4f2c37cf4f8dcbfaa"
+  },
+  "plain/tests/fixtures/ice_checks.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/opensips-proxy-signaling.pcap": {
+    "files": 1,
+    "sha256": "cf7ad9b8dd5fefa26ec1f0286e7782adcaad1a0a81232e6fb245375a15663f28"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/classic-ethernet.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/classic-linux-sll.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/classic-rotated-first.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/classic-rotated-second.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-decryption-secrets.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-interfaces-interleaved.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-name-resolution.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-named-interface.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-packet-comments.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-provenance.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-rotated-first.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-rotated-second.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-unnamed-interface.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/pcap-writer-golden/pcapng-without-frames.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/refer/refer-transfer.pcap": {
+    "files": 2,
+    "sha256": "595c4ef4808739eb71ce46804d41b6c62fcf8e295f158eacf069fae8a5e4fbb1"
+  },
+  "plain/tests/fixtures/rtcp-xr-call.pcap": {
+    "files": 1,
+    "sha256": "50c0cef807a44efcf70477e424167a620a8421603e92fdb84349890a6becddee"
+  },
+  "plain/tests/fixtures/rtpengine-media-only.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/rtpengine-ng-hep.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/rtpengine-opensips-media-only.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/rtpengine-opensips-ng.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/session-id/opensips-4.0-th-session-id.pcap": {
+    "files": 6,
+    "sha256": "278eb693d127fe2e440f7b1a3d55f8ebfe40686e741d40442f06ef82baeef6c3"
+  },
+  "plain/tests/fixtures/sip-answered-never-acked.pcap": {
+    "files": 1,
+    "sha256": "5771ef08e7759d9a9c29f37cfbd7dca22e7bb8ecee88c040c15f2ddfecb7dd7f"
+  },
+  "plain/tests/fixtures/sip-scanner-and-register-flood.pcap": {
+    "files": 8,
+    "sha256": "bc1fa24909f93c46caf086a4c2914bd542cf0fc78db87f31225be6ad5e971b33"
+  },
+  "plain/tests/fixtures/sip_call.pcap": {
+    "files": 1,
+    "sha256": "c16665ced08f0004fb0af8541d37aea9e179cce72115c6bed88a4812a72dea12"
+  },
+  "plain/tests/fixtures/stun_nat_probe.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/stun_sdp_mismatch.pcap": {
+    "files": 1,
+    "sha256": "646edb9172c1bb8e65238c269bbfd9303755c8dd2569a485b1d27b8336d69163"
+  },
+  "plain/tests/fixtures/th-callid/opensips-3.6-secret.pcap": {
+    "files": 6,
+    "sha256": "d06bcb4413876222a64a3b7f41d28b700b23e60c5c2cb7e1ea650ab7ed060a83"
+  },
+  "plain/tests/fixtures/th-callid/opensips-4.0-default.pcap": {
+    "files": 6,
+    "sha256": "9d5f3803a88eb34f4e064217268e187ee1b8124e94c9afbc8a575486d73c4c44"
+  },
+  "plain/tests/fixtures/th-callid/opensips-4.0-secret-loop.pcap": {
+    "files": 6,
+    "sha256": "351abf3f2d4f95cea14b828309b86ea9eb1ab487195c0eb9cfe07940aab74d3f"
+  },
+  "plain/tests/fixtures/th-callid/opensips-4.0-secret.pcap": {
+    "files": 6,
+    "sha256": "5e7c67613d665b58f743c3eae9445a6aef0b9afa233c4e5527e7c6eb65e9c10b"
+  },
+  "plain/tests/fixtures/th-callid/opensips-4.0-xcid.pcap": {
+    "files": 6,
+    "sha256": "3781eff9a6e50fd19f479e930d77d36d2a322930cade6ff5bf53575f7ad2e390"
+  },
+  "plain/tests/fixtures/th-mapping/opensips-4.0-events.pcap": {
+    "files": 6,
+    "sha256": "ed5337fc2bd4d2e3eedf62ec19167dd7170d8dbe0846528456ef4886021db0d6"
+  },
+  "plain/tests/fixtures/turn_relay.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/udp_5060.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/xcid/asterisk-22-xcid.pcap": {
+    "files": 6,
+    "sha256": "dabe02e56d0e0504e88a637328157d601836fc72595824ed3f587b008a7abc74"
+  },
+  "plain/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap": {
+    "files": 5,
+    "sha256": "42b3c89a9492803a648a1d230406e7eaa3bd0ff4485964bf52a6bb041f8ab316"
+  },
+  "plain/tests/pcap-samples/DTMFsipinfo.pcap": {
+    "files": 1,
+    "sha256": "20bc5aca2bfd185531f66102d361c6372d203446c698c3a35dcf880c3da1b3b3"
+  },
+  "plain/tests/pcap-samples/SIP_DTMF2.cap": {
+    "files": 5,
+    "sha256": "07de0ad73258665529a1f86919c3ead7b6a6a13926f7f7a9dfbeb96790d4ce96"
+  },
+  "plain/tests/pcap-samples/b2bua-asterisk.pcapng": {
+    "files": 12,
+    "sha256": "09868966926e730e924d9f924d0ac76e711eca6b737a3b287e4d0e7cf0a20cb4"
+  },
+  "plain/tests/pcap-samples/c07-sip-r2.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/pcap-samples/codec-negotiation.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/pcap-samples/h263-over-rtp.pcap": {
+    "files": 1,
+    "sha256": "5939811237febcea69b4dc5fac9be5eab003555aa3a8af773f9f8d54a33f30da"
+  },
+  "plain/tests/pcap-samples/http-example.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/pcap-samples/invite-opus-bye.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/pcap-samples/linux-sll-pppoe.pcap": {
+    "files": 1,
+    "sha256": "cdf8ee9d7563e894f0b1909a2afc2c4d5f68033a6fed09e6dd4d1eb06978c7bb"
+  },
+  "plain/tests/pcap-samples/linux-sll2-pppoe.pcap": {
+    "files": 1,
+    "sha256": "6ef79e44588a3208a0873158cd37f4ab2807754e837b069288c90fe87c98a7e7"
+  },
+  "plain/tests/pcap-samples/loopback-dlt-loop.pcap": {
+    "files": 1,
+    "sha256": "d7d369e581245253b7952a8157b6f3a8e0df0a35f9f3bcc6b6e6b4de042d37d2"
+  },
+  "plain/tests/pcap-samples/metasploit-sip-invite-spoof.pcap": {
+    "files": 1,
+    "sha256": "6e4a852df83cb9c6e5583d012e7e1b2cc012400ebd9754b5e0502b59de2cd0f0"
+  },
+  "plain/tests/pcap-samples/opensips-direct-media-proxy-view.pcap": {
+    "files": 1,
+    "sha256": "df7038113282b41746c9441a4169c7b89845e623e16b27de5f537499048da9b2"
+  },
+  "plain/tests/pcap-samples/options-keepalive-reused-cseq.pcap": {
+    "files": 1,
+    "sha256": "e99f1abcfec8fdb586e0c0ae4b913b9f01a424f227476399c97be66a1bb6bc79"
+  },
+  "plain/tests/pcap-samples/register-invite-reinvite-bye.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/pcap-samples/rtp-protocol.pcap": {
+    "files": 1,
+    "sha256": "760d9b3daab6e1f1d07e76ec6ce3b2d71aa2785872f0d4e977fb79bbcad956f4"
+  },
+  "plain/tests/pcap-samples/rtsp-interleaved-tcp.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/pcap-samples/rtsp-packets.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/pcap-samples/sip-488-codec-reject.pcapng": {
+    "files": 4,
+    "sha256": "6ecf53c9491fba69a4708ecea98608d36428ad78f359cab57def98106278a69d"
+  },
+  "plain/tests/pcap-samples/sip-auth-failure.pcapng": {
+    "files": 2,
+    "sha256": "3269809564a7d8fc7f7c8f138b41db8bf2d380b324c64f1bea010794ee432bd5"
+  },
+  "plain/tests/pcap-samples/sip-lint-findings.pcap": {
+    "files": 3,
+    "sha256": "037b605b693c92657e6c52af52ff8645f48ff44e4904fc1f92303fde5df830c1"
+  },
+  "plain/tests/pcap-samples/sip-over-tcp.pcap": {
+    "files": 1,
+    "sha256": "0a2fdec2757d3a7673f388268ef57f5d03b71b157e86bdecdb32a07e381c70a3"
+  },
+  "plain/tests/pcap-samples/sip-problem-call.pcap": {
+    "files": 5,
+    "sha256": "8b6ebb8e3cb0b5332e2e51eb4a227eae00feebca2b0b58749b061a93a9b786fb"
+  },
+  "plain/tests/pcap-samples/sip-proxy.pcap": {
+    "files": 1,
+    "sha256": "82e5269c6095ba0af036168a33c47d304b157fe751d1d0858ba694e37e5adc19"
+  },
+  "plain/tests/pcap-samples/sip-register.pcap": {
+    "files": 1,
+    "sha256": "6156559b589aae63d6e451e754680a20377ea175687538ee25032555837080ca"
+  },
+  "plain/tests/pcap-samples/sip-routing-error.pcapng": {
+    "files": 18,
+    "sha256": "ba7d5aaee1426d87d8d02b2b6057d58afdfb579df9f52651b76467d38044414c"
+  },
+  "plain/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 2,
+    "sha256": "c5db48039225faa77d744940bc731791f18d5681104f0d5dd9e845661d198601"
+  },
+  "plain/tests/pcap-samples/sip-rtp-g722.pcap": {
+    "files": 1,
+    "sha256": "c2de22d09ddb536a8c24095b8c8cf100687b39ee40c3fd9465300ffd96e9005b"
+  },
+  "plain/tests/pcap-samples/sip-rtp-g729a.pcap": {
+    "files": 1,
+    "sha256": "6bf0cde3ab4da55a92a521d9936f82adf88365406d832cb7fa7903deee1075cf"
+  },
+  "plain/tests/pcap-samples/sip-rtp-opus-hybrid.pcap": {
+    "files": 1,
+    "sha256": "078a6b777e3fd5e8c63c982601a37bb88453f750c3679041c8eaa479edfb5e53"
+  },
+  "plain/tests/pcap-samples/sip-sdp-example.pcap": {
+    "files": 1,
+    "sha256": "ad665aaba2f30b3d6a99f5767ae5306d26a46649e133dedd73a46e21422d3660"
+  },
+  "plain/tests/pcap-samples/sipp-branch-scenario.pcapng": {
+    "files": 1334,
+    "sha256": "9e402fa7deb6961ad9d93e5838641853f2f50adca089108680a51028d482285f"
+  },
+  "plain/tests/pcap-samples/siprec-opensips-invite.pcap": {
+    "files": 1,
+    "sha256": "2f8da75a1b58ccad05de4454637c248cb77c94f1b2a1dead009aef294ba5ac1a"
+  },
+  "plain/tests/pcap-samples/speech_8k_ulaw.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/pcap-samples/voicecmd_combined.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "recording-set/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 2,
+    "sha256": "83339d4b5731d64465769d5c19cc1f92e088b91313ff20bedd5712698bd05c09"
+  },
+  "redact/tests/fixtures/ice_checks.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/opensips-proxy-signaling.pcap": {
+    "files": 1,
+    "sha256": "6fb5da8778953d27ed7344a90bec9100fb43cabc172bdc93fbd48ce1da4c17eb"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/classic-ethernet.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/classic-linux-sll.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/classic-rotated-first.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/classic-rotated-second.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-decryption-secrets.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-interfaces-interleaved.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-name-resolution.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-named-interface.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-packet-comments.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-provenance.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-rotated-first.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-rotated-second.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-unnamed-interface.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/pcap-writer-golden/pcapng-without-frames.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/refer/refer-transfer.pcap": {
+    "files": 2,
+    "sha256": "dab0f7da9b1aee0be04801fce9efa07d41d4dd907019ad12f3cdb1956ba1a326"
+  },
+  "redact/tests/fixtures/rtcp-xr-call.pcap": {
+    "files": 1,
+    "sha256": "8833695e474056ed65337c8269b85485617d6d87ef4819f09463a6b4073d2583"
+  },
+  "redact/tests/fixtures/rtpengine-media-only.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/rtpengine-ng-hep.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/rtpengine-opensips-media-only.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/rtpengine-opensips-ng.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/session-id/opensips-4.0-th-session-id.pcap": {
+    "files": 6,
+    "sha256": "fcf78487a2da404a970834030ef63515370c9fec65a8f16fa7345615fee2c8ea"
+  },
+  "redact/tests/fixtures/sip-answered-never-acked.pcap": {
+    "files": 1,
+    "sha256": "d3572b0e643a61dd58ffe9902fb543a69a276c7e66a020226b23abc18838fef0"
+  },
+  "redact/tests/fixtures/sip-scanner-and-register-flood.pcap": {
+    "files": 8,
+    "sha256": "be2119ed66a156afadba81d5f67f36f372d75eb8fd59d50e00d71fa6bc3dcf4d"
+  },
+  "redact/tests/fixtures/sip_call.pcap": {
+    "files": 1,
+    "sha256": "b03ee55b619d0344245360aae0f9ea17416cbac6088c6ad52c615a036dbd550c"
+  },
+  "redact/tests/fixtures/stun_nat_probe.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/stun_sdp_mismatch.pcap": {
+    "files": 1,
+    "sha256": "5bed81f454978be88c453b239c0d33c1b28bc705dbb48c754c7b0cdc44e52795"
+  },
+  "redact/tests/fixtures/th-callid/opensips-3.6-secret.pcap": {
+    "files": 6,
+    "sha256": "3028e79a9f3a9925e42ac0c3d56414a48e02c6901fdd73e12b77bbcf53d3c2bd"
+  },
+  "redact/tests/fixtures/th-callid/opensips-4.0-default.pcap": {
+    "files": 6,
+    "sha256": "77c11e6802f1febb1c90faa6dc1f897238e20b1fa5ac9c73168395bec632cec2"
+  },
+  "redact/tests/fixtures/th-callid/opensips-4.0-secret-loop.pcap": {
+    "files": 6,
+    "sha256": "508458b04bfa78f6a7632ccc7a03ca987fa8a177079b0960e24e1fd4abee9a73"
+  },
+  "redact/tests/fixtures/th-callid/opensips-4.0-secret.pcap": {
+    "files": 6,
+    "sha256": "fe8e6be868916a4ceaa5cea368cb26935440f69a018dba01697523690e79a471"
+  },
+  "redact/tests/fixtures/th-callid/opensips-4.0-xcid.pcap": {
+    "files": 6,
+    "sha256": "1c7017b972ae29ef27dd84ce32485bfb482dffb83b9d7b83d2eee0c8b2df6d84"
+  },
+  "redact/tests/fixtures/th-mapping/opensips-4.0-events.pcap": {
+    "files": 6,
+    "sha256": "e6e705a3c4ef3f6bf9fab205190c01efd7913b9a283615eaf16ce191bddb41b8"
+  },
+  "redact/tests/fixtures/turn_relay.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/udp_5060.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/xcid/asterisk-22-xcid.pcap": {
+    "files": 6,
+    "sha256": "5f2d7e7a082d5cde1889d5eacf15e508534cad0f8d107222d9f7eb620811034e"
+  },
+  "redact/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap": {
+    "files": 5,
+    "sha256": "7e844992c4289646679e9959565cfb4148fb20d6f54c5f1463f9c7990f18b324"
+  },
+  "redact/tests/pcap-samples/DTMFsipinfo.pcap": {
+    "files": 1,
+    "sha256": "35edcb74214a4dea5d8361af9f7c0d8187dc35e06b1ca24e5410611534a397bb"
+  },
+  "redact/tests/pcap-samples/SIP_DTMF2.cap": {
+    "files": 5,
+    "sha256": "979c67068186b9da2310f320af5fd2f84b5158de5f9c2dcac68a230bc1771f34"
+  },
+  "redact/tests/pcap-samples/b2bua-asterisk.pcapng": {
+    "files": 12,
+    "sha256": "84a8712675066ab3456535bf30c4ac611314a3e0c92ae03b487cbfcb31cf269a"
+  },
+  "redact/tests/pcap-samples/c07-sip-r2.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/pcap-samples/codec-negotiation.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/pcap-samples/h263-over-rtp.pcap": {
+    "files": 1,
+    "sha256": "3ceb3c83c4a6bdaa1182bbb46cc855b69b6a8afd54abe7eefcdf4e68e644652b"
+  },
+  "redact/tests/pcap-samples/http-example.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/pcap-samples/invite-opus-bye.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/pcap-samples/linux-sll-pppoe.pcap": {
+    "files": 1,
+    "sha256": "ee17fbca5749bce23604427a546d10ddd0cb24daf55d629375430e28da81be3c"
+  },
+  "redact/tests/pcap-samples/linux-sll2-pppoe.pcap": {
+    "files": 1,
+    "sha256": "64c239b1013680802fe6bbfd3ddfc3b0c7ccc1c63e68d93c372207f038af1777"
+  },
+  "redact/tests/pcap-samples/loopback-dlt-loop.pcap": {
+    "files": 1,
+    "sha256": "8d3003b4c6ca091df7979ad5c579261136a906aa7b616a348d39af905b4766c8"
+  },
+  "redact/tests/pcap-samples/metasploit-sip-invite-spoof.pcap": {
+    "files": 1,
+    "sha256": "5ed4bed0c96c2b6bd4975dcfab843caffb9a8dd693f19058a013f3fc689787e0"
+  },
+  "redact/tests/pcap-samples/opensips-direct-media-proxy-view.pcap": {
+    "files": 1,
+    "sha256": "5206f7eeb20125913cae207bf8f4673b4828a94f530f3fc0f58a08595da23749"
+  },
+  "redact/tests/pcap-samples/options-keepalive-reused-cseq.pcap": {
+    "files": 1,
+    "sha256": "b738cfc38b3db1d9080b0057727a1f41392ba262e2af9ba58513165c40dcfeb7"
+  },
+  "redact/tests/pcap-samples/register-invite-reinvite-bye.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/pcap-samples/rtp-protocol.pcap": {
+    "files": 1,
+    "sha256": "de05c091021fd0c52406af0d48468f92f0df5a59d89f30f4e6c4a24e56be6c36"
+  },
+  "redact/tests/pcap-samples/rtsp-interleaved-tcp.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/pcap-samples/rtsp-packets.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/pcap-samples/sip-488-codec-reject.pcapng": {
+    "files": 4,
+    "sha256": "c1bad32bc3abf6f7d361e3e78cd8998739c339c9f443d196bcc6729bd79df773"
+  },
+  "redact/tests/pcap-samples/sip-auth-failure.pcapng": {
+    "files": 2,
+    "sha256": "e4f494f4a53a52c72a74301d5a793c0016ad058aebe73cfc86d95db8757d7ae2"
+  },
+  "redact/tests/pcap-samples/sip-lint-findings.pcap": {
+    "files": 3,
+    "sha256": "23d411310473759215ba36c6d6936594e01fb5d08bf72c2a5f46cb5fe55293e5"
+  },
+  "redact/tests/pcap-samples/sip-over-tcp.pcap": {
+    "files": 1,
+    "sha256": "1c9ff3aa4b15746501d743cf4ab639989696292c41bc0161860f3971e18a4804"
+  },
+  "redact/tests/pcap-samples/sip-problem-call.pcap": {
+    "files": 5,
+    "sha256": "06e12e435d7df024a5bbfa9792ab9a1fe7900586ffe903719ffbace80a139f09"
+  },
+  "redact/tests/pcap-samples/sip-proxy.pcap": {
+    "files": 1,
+    "sha256": "8dc5cb03dd696da614936224d9c6b78b1cd413ea08bb416ebe2b163faadf3f51"
+  },
+  "redact/tests/pcap-samples/sip-register.pcap": {
+    "files": 1,
+    "sha256": "73a7f9f14653519e3f5cfe697b4010c203efac4db4452be4c85ccf1fc4c10082"
+  },
+  "redact/tests/pcap-samples/sip-routing-error.pcapng": {
+    "files": 18,
+    "sha256": "96f9dbaa78d6ed417c92d5a7a5867e0bcd7e13fdb98513d962e28f659578ad65"
+  },
+  "redact/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 2,
+    "sha256": "f5a11fefbea294d450ce3c0b270aa184a8e31ab3d320952306186b19ebf18109"
+  },
+  "redact/tests/pcap-samples/sip-rtp-g722.pcap": {
+    "files": 1,
+    "sha256": "5bfeafeff8de6dd1dc1129148276eac27c4c1de0273ca8c15d9ebf9b19b56548"
+  },
+  "redact/tests/pcap-samples/sip-rtp-g729a.pcap": {
+    "files": 1,
+    "sha256": "8374dc6e2e3c118017443232da67c6b49dbd475e9d82b3eee2de59a3b85346ff"
+  },
+  "redact/tests/pcap-samples/sip-rtp-opus-hybrid.pcap": {
+    "files": 1,
+    "sha256": "1855ac730e9a3fc16af46e85a7af427874ad470b1a56508fb9b5678a451c538d"
+  },
+  "redact/tests/pcap-samples/sip-sdp-example.pcap": {
+    "files": 1,
+    "sha256": "68a8661fd2fb34bdcfc3e390065f9e432679d7a7912e2ad8e46873e42e16763c"
+  },
+  "redact/tests/pcap-samples/sipp-branch-scenario.pcapng": {
+    "files": 1334,
+    "sha256": "12f68349117c06043078836db1f2cffcc386e16a34007bfd5003a664a0fc32c0"
+  },
+  "redact/tests/pcap-samples/siprec-opensips-invite.pcap": {
+    "files": 1,
+    "sha256": "ec0abb118c6b08a31767eb1dd58ca673bcf0dc6f35ca22ce22a2cbe5053f0eb5"
+  },
+  "redact/tests/pcap-samples/speech_8k_ulaw.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/pcap-samples/voicecmd_combined.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "signed/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 2,
+    "sha256": "244dc61a2cbe7ae5f9568ece57a490ad2915943bc2e610d971776979c9f2436c"
+  },
+  "transfer/tests/fixtures/refer/refer-transfer.pcap": {
+    "files": 2,
+    "sha256": "5912558459b94394ad8d79bfd3499fb2413df52bb804e85ce47bc605b6da5452"
+  },
+  "withheld/tests/fixtures/ice_checks.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/opensips-proxy-signaling.pcap": {
+    "files": 1,
+    "sha256": "cf7ad9b8dd5fefa26ec1f0286e7782adcaad1a0a81232e6fb245375a15663f28"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/classic-ethernet.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/classic-linux-sll.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/classic-rotated-first.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/classic-rotated-second.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-decryption-secrets.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-interfaces-interleaved.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-name-resolution.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-named-interface.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-packet-comments.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-provenance.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-rotated-first.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-rotated-second.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-unnamed-interface.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/pcap-writer-golden/pcapng-without-frames.pcapng": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/refer/refer-transfer.pcap": {
+    "files": 2,
+    "sha256": "595c4ef4808739eb71ce46804d41b6c62fcf8e295f158eacf069fae8a5e4fbb1"
+  },
+  "withheld/tests/fixtures/rtcp-xr-call.pcap": {
+    "files": 1,
+    "sha256": "50c0cef807a44efcf70477e424167a620a8421603e92fdb84349890a6becddee"
+  },
+  "withheld/tests/fixtures/rtpengine-media-only.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/rtpengine-ng-hep.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/rtpengine-opensips-media-only.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/rtpengine-opensips-ng.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/session-id/opensips-4.0-th-session-id.pcap": {
+    "files": 6,
+    "sha256": "278eb693d127fe2e440f7b1a3d55f8ebfe40686e741d40442f06ef82baeef6c3"
+  },
+  "withheld/tests/fixtures/sip-answered-never-acked.pcap": {
+    "files": 1,
+    "sha256": "e4f63f00a00641624d8de352de1c47004197300fa31802801b7c97ea143d1061"
+  },
+  "withheld/tests/fixtures/sip-scanner-and-register-flood.pcap": {
+    "files": 8,
+    "sha256": "bd7970fcc13d631eca234dbd36028994db213e6b23318740077bd1065af7c25a"
+  },
+  "withheld/tests/fixtures/sip_call.pcap": {
+    "files": 1,
+    "sha256": "a901c196b3268c5ccad5ee53e6ed3a7080f7571d01e12b3bfbdce00079d773c5"
+  },
+  "withheld/tests/fixtures/stun_nat_probe.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/stun_sdp_mismatch.pcap": {
+    "files": 1,
+    "sha256": "0e72c154930df22fb842591c16c8204d97b0e582f80bdd5552c40bf8fe29c85d"
+  },
+  "withheld/tests/fixtures/th-callid/opensips-3.6-secret.pcap": {
+    "files": 6,
+    "sha256": "d06bcb4413876222a64a3b7f41d28b700b23e60c5c2cb7e1ea650ab7ed060a83"
+  },
+  "withheld/tests/fixtures/th-callid/opensips-4.0-default.pcap": {
+    "files": 6,
+    "sha256": "9d5f3803a88eb34f4e064217268e187ee1b8124e94c9afbc8a575486d73c4c44"
+  },
+  "withheld/tests/fixtures/th-callid/opensips-4.0-secret-loop.pcap": {
+    "files": 6,
+    "sha256": "351abf3f2d4f95cea14b828309b86ea9eb1ab487195c0eb9cfe07940aab74d3f"
+  },
+  "withheld/tests/fixtures/th-callid/opensips-4.0-secret.pcap": {
+    "files": 6,
+    "sha256": "5e7c67613d665b58f743c3eae9445a6aef0b9afa233c4e5527e7c6eb65e9c10b"
+  },
+  "withheld/tests/fixtures/th-callid/opensips-4.0-xcid.pcap": {
+    "files": 6,
+    "sha256": "3781eff9a6e50fd19f479e930d77d36d2a322930cade6ff5bf53575f7ad2e390"
+  },
+  "withheld/tests/fixtures/th-mapping/opensips-4.0-events.pcap": {
+    "files": 6,
+    "sha256": "ed5337fc2bd4d2e3eedf62ec19167dd7170d8dbe0846528456ef4886021db0d6"
+  },
+  "withheld/tests/fixtures/turn_relay.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/udp_5060.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/xcid/asterisk-22-xcid.pcap": {
+    "files": 6,
+    "sha256": "d2257dcc79b480d6d7858a574dd21c39842b557367deb1759994162f418db4b6"
+  },
+  "withheld/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap": {
+    "files": 5,
+    "sha256": "10e5dad033023b3091cb64856ea9b547fe1af7aedc94b51d5627c5ef5ec84a9b"
+  },
+  "withheld/tests/pcap-samples/DTMFsipinfo.pcap": {
+    "files": 1,
+    "sha256": "d9dd84d90aea3d3ad957737b33968bfd80663d171dab6b563bd79f6e96532e29"
+  },
+  "withheld/tests/pcap-samples/SIP_DTMF2.cap": {
+    "files": 5,
+    "sha256": "e445ca815e690ef550273c600d65f3b66a442ad54f35ef2e6b5b4e37ee79e53b"
+  },
+  "withheld/tests/pcap-samples/b2bua-asterisk.pcapng": {
+    "files": 12,
+    "sha256": "ec4ef4af2de8266d64594ee63f250fea5666746d0814c9bcc757e77ff3200352"
+  },
+  "withheld/tests/pcap-samples/c07-sip-r2.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/pcap-samples/codec-negotiation.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/pcap-samples/h263-over-rtp.pcap": {
+    "files": 1,
+    "sha256": "894bcf3085474ddf735f44169faeaeb9b676d844495f0cf00498917c6c7de6d2"
+  },
+  "withheld/tests/pcap-samples/http-example.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/pcap-samples/invite-opus-bye.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/pcap-samples/linux-sll-pppoe.pcap": {
+    "files": 1,
+    "sha256": "c1b1dc8fd0f027f0e377edfafe761e9b4fb841dfdcf72fadd6443d59db83594d"
+  },
+  "withheld/tests/pcap-samples/linux-sll2-pppoe.pcap": {
+    "files": 1,
+    "sha256": "857e1c631b30fa366639a2f3b1b5fa8f2eca5946dc5df0cd97f6a7475ae84f2a"
+  },
+  "withheld/tests/pcap-samples/loopback-dlt-loop.pcap": {
+    "files": 1,
+    "sha256": "f35767eab1cf53745a5e26aa1cb750a7ec79cecda2a4989944090df5d1ae6904"
+  },
+  "withheld/tests/pcap-samples/metasploit-sip-invite-spoof.pcap": {
+    "files": 1,
+    "sha256": "6567d9460c21bd2f21b54e82e1760588b8d765bafe395855f53443a24c7462a4"
+  },
+  "withheld/tests/pcap-samples/opensips-direct-media-proxy-view.pcap": {
+    "files": 1,
+    "sha256": "df7038113282b41746c9441a4169c7b89845e623e16b27de5f537499048da9b2"
+  },
+  "withheld/tests/pcap-samples/options-keepalive-reused-cseq.pcap": {
+    "files": 1,
+    "sha256": "e99f1abcfec8fdb586e0c0ae4b913b9f01a424f227476399c97be66a1bb6bc79"
+  },
+  "withheld/tests/pcap-samples/register-invite-reinvite-bye.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/pcap-samples/rtp-protocol.pcap": {
+    "files": 1,
+    "sha256": "6a3784c5513a0ae06a6b17daddafdccc92499bb23392d0a05b84b69788d9fbd7"
+  },
+  "withheld/tests/pcap-samples/rtsp-interleaved-tcp.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/pcap-samples/rtsp-packets.cap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/pcap-samples/sip-488-codec-reject.pcapng": {
+    "files": 4,
+    "sha256": "489a43b5dd68e4970d26d70e90b710d4fe5a34529652ef0a0937f8cab5dc0fb0"
+  },
+  "withheld/tests/pcap-samples/sip-auth-failure.pcapng": {
+    "files": 2,
+    "sha256": "1700deadafd53a615b564284dfe2aec49e26eb3f9e7c6e795e08452843621ea0"
+  },
+  "withheld/tests/pcap-samples/sip-lint-findings.pcap": {
+    "files": 3,
+    "sha256": "037b605b693c92657e6c52af52ff8645f48ff44e4904fc1f92303fde5df830c1"
+  },
+  "withheld/tests/pcap-samples/sip-over-tcp.pcap": {
+    "files": 1,
+    "sha256": "04f3cf498f9fbcd6c06762d295d000db021e47ea51a6ebfb0ce61f2799afba58"
+  },
+  "withheld/tests/pcap-samples/sip-problem-call.pcap": {
+    "files": 5,
+    "sha256": "8b6ebb8e3cb0b5332e2e51eb4a227eae00feebca2b0b58749b061a93a9b786fb"
+  },
+  "withheld/tests/pcap-samples/sip-proxy.pcap": {
+    "files": 1,
+    "sha256": "fa9d36d1eeda4ce29063c38bc852619d414ece99ba08ef946a1aa7fa34bda1f1"
+  },
+  "withheld/tests/pcap-samples/sip-register.pcap": {
+    "files": 1,
+    "sha256": "9f4c7983bff228cf2b404dce345605ee0b67a011e108f92f81ae5f80d35b79cf"
+  },
+  "withheld/tests/pcap-samples/sip-routing-error.pcapng": {
+    "files": 18,
+    "sha256": "a7aee1d253ab323db73f3d034bda20f7615dcc6629e3843bcb01aa9d161ecefd"
+  },
+  "withheld/tests/pcap-samples/sip-rtp-g711.pcap": {
+    "files": 2,
+    "sha256": "0c5418746769c746455227c77e83a96df9aae20bf8df147146553f20b5d8ed89"
+  },
+  "withheld/tests/pcap-samples/sip-rtp-g722.pcap": {
+    "files": 1,
+    "sha256": "19cb3f2c77eb018a2b3d1ddac620aad6d1da55e8219a2548b6cd54e96e058fd9"
+  },
+  "withheld/tests/pcap-samples/sip-rtp-g729a.pcap": {
+    "files": 1,
+    "sha256": "865506084b81f550c4c990a9bf836a7feae09b7efdfc08475d0fc7fd70916e62"
+  },
+  "withheld/tests/pcap-samples/sip-rtp-opus-hybrid.pcap": {
+    "files": 1,
+    "sha256": "26c65e2ab1ced8bf1052791b98cb564710749319afa72ef6a75b5d520ed33538"
+  },
+  "withheld/tests/pcap-samples/sip-sdp-example.pcap": {
+    "files": 1,
+    "sha256": "0c816c4402abf27b2d360a650debc135dfd44c9731ea721b0de86c27ae3d3b4a"
+  },
+  "withheld/tests/pcap-samples/sipp-branch-scenario.pcapng": {
+    "files": 1334,
+    "sha256": "3f84bb680e62dd5b286f27d9838b607f039f613d3a6a4e1d9d3c9dbb5d315322"
+  },
+  "withheld/tests/pcap-samples/siprec-opensips-invite.pcap": {
+    "files": 1,
+    "sha256": "5a64765679dd6411e6d5ab3cb3ae5f219dd72f4719c558e386b12b3051879728"
+  },
+  "withheld/tests/pcap-samples/speech_8k_ulaw.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/pcap-samples/voicecmd_combined.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

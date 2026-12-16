@@ -264,16 +264,16 @@ What the five datasets get, at their pins:
 | `fake-vcons` | 601 | 0 | Attachment Object without `mediatype`: 601. Attachment Object without `start`: 601. Dialog Object with a `body` and no `encoding`: 264 |
 | `tadhack-2025` | 43 | 0 | Attachment Object without `mediatype`: 43. Attachment Object without `start`: 43 |
 
-Each finding is a rule that draft-ietf-vcon-vcon-core-04 states in its prose
+Each finding is a rule that draft-ietf-vcon-vcon-core-05 states in its prose
 and in its schema:
 
-- [section 4.4.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.4.5)
+- [section 4.6.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.6.6)
   for an inline attachment's `mediatype`.
-- [section 4.4.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.4.2)
+- [section 4.6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.6.2)
   for `start`.
-- [section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.4)
+- [section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.4)
   for `content_hash` beside `url`.
-- [section 2.3.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2)
+- [section 2.3.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2)
   for `encoding`.
 
 The reference engine reports the same findings at the same paths.

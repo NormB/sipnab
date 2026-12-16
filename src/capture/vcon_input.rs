@@ -109,7 +109,7 @@ pub const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 ///
 /// Reads at most 64 bytes. A file that starts with the gzip magic is a gzip
 /// format vCon
-/// ([draft-ietf-vcon-vcon-core-04 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4))
+/// ([draft-ietf-vcon-vcon-core-05 section 6.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.4))
 /// when the first 64 bytes it inflates to pass [`sniffs_as_container`];
 /// a gzip-compressed capture inflates to its capture magic and stays a
 /// capture. A file that cannot be opened is not one: the capture path then
@@ -189,7 +189,7 @@ pub struct VconProvenance {
 }
 
 /// The form a container file arrived in, by its outermost layer
-/// ([draft-ietf-vcon-vcon-core-04 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4)):
+/// ([draft-ietf-vcon-vcon-core-05 section 6.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.4)):
 /// the gzip format wraps any of the other three, so a gzip file is `gzip`
 /// whatever is inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -286,7 +286,7 @@ pub const CONTAINER_MEMBERS: &[&str] = &[
 
 /// The extensions a container declares, in either form it arrives in.
 ///
-/// core-04 makes `extensions` an array of names. vcon.store hands a container
+/// core-05 makes `extensions` an array of names. vcon.store hands a container
 /// back with an object instead, `{"sip-signaling": true, "CC": true}`, and
 /// sipnab's `--vcon-forward-compat vcon-store` sends that form, so both are
 /// read: an array contributes its strings in order, an object the names whose
@@ -312,7 +312,7 @@ pub fn declared_extensions(container: &serde_json::Value) -> Vec<String> {
 /// support, in the order listed. Empty when it lists none, or only ones in
 /// [`crate::output::vcon::DECLARED_EXTENSIONS`].
 ///
-/// [Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4):
+/// [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4):
 /// "An implementation that does not recognize or support the extensions
 /// listed in the critical parameter MUST NOT attempt to process or operate on
 /// the vCon, except to reject it or report unsupported content." Every reader
@@ -320,7 +320,7 @@ pub fn declared_extensions(container: &serde_json::Value) -> Vec<String> {
 /// `POST /v1/vcon/validate`) refuses through [`critical_refusal`], so the
 /// rule is this one function.
 ///
-/// `critical` is an array of names in core-04. A single string is read as one
+/// `critical` is an array of names in core-05. A single string is read as one
 /// name, and an object (the form vcon.store gives `extensions`) contributes
 /// the names whose value is `true`. An array entry that is not a string is
 /// reported as its JSON text, since no supported name matches it.
@@ -356,9 +356,14 @@ pub fn critical_refusal(container: &serde_json::Value) -> Option<String> {
     if unsupported.is_empty() {
         return None;
     }
+    // The draft of the version the container names. Section 4.1.4 is the
+    // same section, with the same rule, in both.
+    let draft = crate::output::vcon_schema::Syntax::named(&container["vcon"])
+        .unwrap_or(crate::output::vcon_schema::Syntax::V0_5_0)
+        .draft();
     Some(format!(
         "its critical parameter lists {}, which sipnab does not support, and \
-         draft-ietf-vcon-vcon-core-04 section 4.1.4 forbids processing a vCon that \
+         {draft} section 4.1.4 forbids processing a vCon that \
          lists an unsupported critical extension. sipnab supports {}",
         unsupported.join(", "),
         crate::output::vcon::DECLARED_EXTENSIONS.join(" and ")
@@ -662,7 +667,7 @@ mod reader {
     /// schema-checked once whichever way it goes.
     ///
     /// The schema check does not run on a container whose `critical` lists
-    /// an unsupported extension (core-04 section 4.1.4), so that row has no
+    /// an unsupported extension (core-05 section 4.1.4), so that row has no
     /// finding count; nor on a file that did not open to a JSON object.
     ///
     /// # Errors
@@ -1229,7 +1234,7 @@ mod reader {
     fn attachment_body_json(attachment: &Value) -> Result<Value, String> {
         let body = &attachment["body"];
         match attachment["encoding"].as_str() {
-            // core-04: any JSON type for `json`. sipnab writes a string
+            // core-05: any JSON type for `json`. sipnab writes a string
             // holding the JSON text; another producer may inline the object.
             Some("json") | Some("none") | None => match body {
                 Value::String(text) => serde_json::from_str(text).map_err(|e| e.to_string()),
@@ -1815,7 +1820,7 @@ mod tests {
         /// A container whose `critical` lists an extension sipnab does not
         /// support is refused, naming each such extension and no other.
         ///
-        /// [Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4):
+        /// [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4):
         /// "An implementation that does not recognize or support the
         /// extensions listed in the critical parameter MUST NOT attempt to
         /// process or operate on the vCon, except to reject it or report
@@ -1839,7 +1844,7 @@ mod tests {
             Ok(())
         }
 
-        /// `critical` is read in each form it can arrive in: the core-04
+        /// `critical` is read in each form it can arrive in: the core-05
         /// array, a single string, and the object form vcon.store gives
         /// `extensions`; an entry that is not a string is reported as its
         /// JSON text.

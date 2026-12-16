@@ -349,13 +349,18 @@ fn a_reached_budget_releases_audio_and_says_partial() -> Result<(), TestError> {
         "the older stream keeps its last {} frames, in order",
         3000 - released
     );
+    let (call, file) = (
+        vcon["sessions"][0]["duration"]
+            .as_f64()
+            .ok_or("the session of a wrapped ring has a duration")?,
+        vcon["dialog"][0]["duration"]
+            .as_f64()
+            .ok_or("the recording has a duration")?,
+    );
     assert!(
-        vcon["dialog"]
-            .as_array()
-            .ok_or("dialog is an array")?
-            .iter()
-            .any(|d| d["type"] == "recording-set"),
-        "a file missing the start of the call is wrapped in a recording-set"
+        call > file,
+        "a file missing the start of the call is shorter than the session \
+         that holds it: session {call} s, file {file} s"
     );
     Ok(())
 }

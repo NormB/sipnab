@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: The sipnab contributors
 
 //! Every vCon reader takes every form a container arrives in: the unsigned
-//! form, the signed form (draft-ietf-vcon-vcon-core-04 section 5.2), the
+//! form, the signed form (draft-ietf-vcon-vcon-core-05 section 6.2), the
 //! encrypted form (section 5.3), and the gzip format of any of them
 //! (sections 5.4 and 6.2). `-I`, the MCP `analyze_vcon` and `validate_vcon`
 //! tools, and `POST /v1/vcon/analyze` and `/v1/vcon/validate` share one
@@ -234,7 +234,7 @@ fn the_config_key_opens_an_encrypted_container() -> Result<(), TestError> {
     Ok(())
 }
 
-/// A gzip format vCon (core-04 section 6.2) is read by its gzip magic
+/// A gzip format vCon (core-05 section 7.2) is read by its gzip magic
 /// (section 5.4), under any name, not handed to libpcap as a compressed
 /// capture.
 #[test]

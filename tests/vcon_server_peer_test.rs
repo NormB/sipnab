@@ -18,7 +18,14 @@
 //!
 //! Unset, each test says how to run it and is counted as skipped: CI has no
 //! vcon-server, and a test that needs one is opt-in rather than faked.
-//! Run on 2026-12-12 against vcon-server 0.4.24 (aarch64), every test passed.
+//! Run on 2026-12-12 against vcon-server 0.4.24 (aarch64), every test then
+//! in this file passed. Run on 2026-12-16 against the vcon-server 0.5.0
+//! release binary (aarch64), which checks a container by the rules of the
+//! vCon version it names, every test passed: the store took every container
+//! in both syntaxes sipnab writes, `0.5.0` and the deprecated `0.4.0` of
+//! `[vcon] syntax`. Run the same day against the 0.4.27 release binary, which
+//! checks no version's rules, every test passed but the one that expects a
+//! `422`, which is skipped for a store older than 0.5.0.
 
 #![cfg(all(feature = "vcon", unix))]
 
@@ -29,6 +36,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+#[path = "support/pcap_build.rs"]
+mod pcap_build;
 #[path = "../src/test_prereq.rs"]
 mod test_prereq;
 #[path = "support/tls_pki.rs"]
@@ -371,6 +380,414 @@ fn a_container_without_a_uuid_is_refused_with_422() -> Result<(), TestError> {
     let (err, code) = forward(&server, &spool)?;
     assert_eq!(code, Some(0), "{err}");
     assert!(!err.contains("answered"), "{err}");
+    Ok(())
+}
+
+/// Every capture file committed under `tests/fixtures` and
+/// `tests/pcap-samples`.
+fn captures() -> Result<Vec<PathBuf>, TestError> {
+    let mut found = Vec::new();
+    for dir in ["tests/fixtures", "tests/pcap-samples"] {
+        for entry in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join(dir))? {
+            let path = entry?.path();
+            let is_capture = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e, "pcap" | "pcapng" | "cap"));
+            if is_capture {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+/// The two syntaxes sipnab writes: the default, and the deprecated one of
+/// `[vcon] syntax = "0.4.0"`.
+const SYNTAXES: [&str; 2] = ["0.5.0", "0.4.0"];
+
+/// The `[vcon]` section that writes `syntax`.
+fn section(syntax: &str) -> String {
+    format!("[vcon]\nsyntax = \"{syntax}\"\n\n")
+}
+
+/// Whether the store checks a container by the rules of the version it
+/// names, which vcon-server does from 0.5.0.
+fn validates_by_version(bin: &Path) -> Result<bool, TestError> {
+    let out = Command::new(bin).arg("--version").output()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut numbers = text
+        .split_whitespace()
+        .last()
+        .unwrap_or("")
+        .split('.')
+        .map(|n| n.parse::<u32>().unwrap_or(0));
+    let version = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
+    Ok(version >= (0, 5))
+}
+
+/// Export every call of `capture` into `spool` in `syntax`, with `extra`
+/// flags. A capture that holds no call writes nothing.
+fn export_calls(
+    capture: &Path,
+    spool: &Path,
+    extra: &[&str],
+    syntax: &str,
+) -> Result<(), TestError> {
+    let home = tempfile::tempdir()?;
+    let config = home.path().join("sipnab.toml");
+    std::fs::write(&config, section(syntax))?;
+    let config = config.display().to_string();
+    let capture = capture.display().to_string();
+    let spool = spool.display().to_string();
+    let mut args = vec!["-N", "-q", "--config", &config, "-I", &capture];
+    args.extend(extra);
+    args.extend([
+        "--export-vcon-when",
+        "call_id =~ '.'",
+        "--export-vcon-dir",
+        &spool,
+    ]);
+    sipnab(&args)?;
+    Ok(())
+}
+
+/// Run sipnab over `capture` with the configuration `config`, which holds
+/// the `[[vcon.rule]]` that writes.
+fn run_rules(home: &Path, capture: &Path, config: &str) -> Result<(), TestError> {
+    let path = home.join("rules.toml");
+    std::fs::write(&path, config)?;
+    let out = Command::new(env!("CARGO_BIN_EXE_sipnab"))
+        .args(["-N", "--no-cli-print", "-I"])
+        .arg(capture)
+        .arg("--config")
+        .arg(&path)
+        .env("HOME", home)
+        .output()?;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+}
+
+/// Forward `spool` once and count what the store took.
+///
+/// Fails on any container the store refused, naming the file and the store's
+/// answer. A `409` is not a refusal of the container: two captures that hold
+/// the same packets of one call give it one uuid, and the store holds it
+/// already.
+fn stored(server: &Server, spool: &Path) -> Result<usize, TestError> {
+    let (err, _) = forward(server, spool)?;
+    let mut refused = Vec::new();
+    let failed = spool.join("failed");
+    if failed.is_dir() {
+        for entry in std::fs::read_dir(&failed)? {
+            let path = entry?.path();
+            if !path.to_string_lossy().ends_with(".error.json") {
+                continue;
+            }
+            let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+            if record["status"] != 409 {
+                refused.push(format!(
+                    "{}: {} {}",
+                    record["file"], record["status"], record["body"]
+                ));
+            }
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "the store refused {} container(s):\n{}\n{err}",
+        refused.len(),
+        refused.join("\n")
+    );
+    let left = sipnab::app::vcon_forward::pending(spool)?;
+    assert!(left.is_empty(), "not sent: {left:?}\n{err}");
+    let delivered = spool.join("delivered");
+    Ok(if delivered.is_dir() {
+        std::fs::read_dir(delivered)?.count()
+    } else {
+        0
+    })
+}
+
+/// The store takes every container sipnab writes from every committed
+/// capture, in each syntax: answered calls, failed ones, forked legs,
+/// transfers, text messages and captures that begin mid-call. It holds a
+/// container to every rule it checks of the draft its `vcon` member names,
+/// so one refusal here is a rule sipnab's writer breaks.
+#[test]
+fn every_call_of_every_committed_capture_is_stored() -> Result<(), TestError> {
+    let Some(bin) = real_server()? else {
+        return Ok(());
+    };
+    for syntax in SYNTAXES {
+        let server = Server::start(&bin)?;
+        let work = tempfile::tempdir()?;
+        let spool = work.path().join("spool");
+        for capture in captures()? {
+            export_calls(&capture, &spool, &[], syntax)?;
+        }
+        let names = sipnab::app::vcon_forward::pending(&spool)?;
+        let written = names.len();
+        assert!(
+            written >= 40,
+            "{syntax}: only {written} container(s) to send"
+        );
+        for name in &names {
+            let container: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
+            assert_eq!(container["vcon"], syntax, "{name}");
+        }
+
+        let taken = stored(&server, &spool)?;
+        assert!(
+            taken >= 40,
+            "{syntax}: {taken} of {written} stored: the rest share a uuid with one of them"
+        );
+    }
+    Ok(())
+}
+
+/// The store takes what `--redact`, a deny header and `--retain-audio` make
+/// of a call: pseudonyms with `redacted_from`, the identity-only container,
+/// and a recording inline. Each kind goes to a store of its own, because a
+/// call has one uuid however it is written.
+#[test]
+fn redacted_withheld_and_audio_containers_are_stored() -> Result<(), TestError> {
+    let Some(bin) = real_server()? else {
+        return Ok(());
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let calls = [
+        root.join("tests/fixtures/sip_call.pcap"),
+        root.join("tests/fixtures/refer/refer-transfer.pcap"),
+        root.join("tests/pcap-samples/sip-rtp-g711.pcap"),
+        root.join("tests/pcap-samples/sip-problem-call.pcap"),
+    ];
+    // Each kind, with where a 0.5.0 container shows it and where a 0.4.0
+    // one does.
+    let kinds: [(&str, &[&str], [&str; 2]); 3] = [
+        (
+            "redacted",
+            &["--redact"],
+            ["/redacted_from/type", "/redacted/type"],
+        ),
+        (
+            "withheld",
+            &[
+                "--content-deny-header",
+                "User-Agent",
+                "--content-deny-tombstone",
+            ],
+            ["/redacted_from/type", "/redacted/type"],
+        ),
+        (
+            "audio",
+            &["--retain-audio"],
+            ["/dialog/0/body", "/dialog/0/body"],
+        ),
+    ];
+    for (kind, flags, marks) in kinds {
+        for (syntax, mark) in SYNTAXES.into_iter().zip(marks) {
+            let server = Server::start(&bin)?;
+            let work = tempfile::tempdir()?;
+            let spool = work.path().join("spool");
+            for capture in &calls {
+                export_calls(capture, &spool, flags, syntax)?;
+            }
+            let names = sipnab::app::vcon_forward::pending(&spool)?;
+            let mut marked = 0usize;
+            for name in &names {
+                let container: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
+                assert_eq!(container["vcon"], syntax, "{name}");
+                marked += usize::from(container.pointer(mark).is_some());
+            }
+            assert!(marked > 0, "no {kind} {syntax} container among {names:?}");
+            assert_eq!(stored(&server, &spool)?, names.len(), "{kind} {syntax}");
+        }
+    }
+    Ok(())
+}
+
+/// The store takes what a `[[vcon.rule]]` writes: a call's legs in one
+/// container with a Session Object each, key presses as events, the signed
+/// form and the encrypted form. It validates the vCon inside a signed
+/// container and stores an encrypted one without reading it.
+#[test]
+fn rule_written_containers_are_stored() -> Result<(), TestError> {
+    let Some(bin) = real_server()? else {
+        return Ok(());
+    };
+    for syntax in SYNTAXES {
+        rule_written_containers_are_stored_in(&bin, syntax)?;
+    }
+    Ok(())
+}
+
+/// [`rule_written_containers_are_stored`] for one syntax.
+fn rule_written_containers_are_stored_in(bin: &Path, syntax: &str) -> Result<(), TestError> {
+    let server = Server::start(bin)?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let home = tempfile::tempdir()?;
+    let spool = home.path().join("spool");
+    let rule = |name: &str, when: &str, extra: &str| {
+        format!(
+            "[[vcon.rule]]\nname = \"{name}\"\nwhen = \"{when}\"\ndir = \"{}\"\n{extra}\n",
+            spool.display()
+        )
+    };
+    let vcon = section(syntax);
+
+    // Two legs of one call, in one container.
+    let legs = home.path().join("legs.pcap");
+    pcap_build::write_two_linked_legs(&legs)?;
+    run_rules(
+        home.path(),
+        &legs,
+        &format!(
+            "{vcon}[sip]\nxcid_headers = [\"X-Call-ID\"]\n\n{}",
+            rule("calls", "call_id =~ '.'", "grouping = \"call\"")
+        ),
+    )?;
+    // Key presses from INFO.
+    run_rules(
+        home.path(),
+        &root.join("tests/pcap-samples/DTMFsipinfo.pcap"),
+        &format!(
+            "{vcon}{}",
+            rule(
+                "keys",
+                "call_id =~ '.'",
+                "audio = \"omit\"\ndtmf_events = true",
+            )
+        ),
+    )?;
+    // One call signed, the other signed and encrypted.
+    let fixtures = root.join("tests/fixtures/vcon-jose");
+    let key = home.path().join("fake_grp.key");
+    std::fs::copy(fixtures.join("fake_grp.key"), &key)?;
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600))?;
+    let chain = home.path().join("chain.pem");
+    let mut pem = String::new();
+    for name in ["fake_grp.crt", "fake_div.crt", "fake_ca_root.crt"] {
+        pem.push_str(&std::fs::read_to_string(fixtures.join(name))?);
+    }
+    std::fs::write(&chain, pem)?;
+    let signing = format!(
+        "sign_key = \"{}\"\nsign_cert = \"{}\"",
+        key.display(),
+        chain.display()
+    );
+    run_rules(
+        home.path(),
+        &root.join("tests/pcap-samples/sip-rtp-g711.pcap"),
+        &format!(
+            "{vcon}{}{}",
+            rule(
+                "signed",
+                "call_id == '1-1966@10.0.2.20'",
+                &format!("audio = \"inline\"\nsign_only = true\n{signing}")
+            ),
+            rule(
+                "sealed",
+                "call_id == '1-1968@10.0.2.20'",
+                &format!(
+                    "audio = \"inline\"\nencrypt_to = \"{}\"\n{signing}",
+                    fixtures.join("fake_grp.crt").display()
+                )
+            ),
+        ),
+    )?;
+
+    let names = sipnab::app::vcon_forward::pending(&spool)?;
+    let (mut legs_in_one, mut keys, mut signed, mut sealed) = (0, 0, 0, 0);
+    for name in &names {
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
+        // Two legs: a Session Object each under 0.5.0, and under both
+        // syntaxes the attachment that says what tied them.
+        let sessions = v["sessions"].as_array().map_or(0, Vec::len);
+        let tied = v["attachments"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|a| a["purpose"] == "sipnab-call-legs"));
+        legs_in_one += usize::from(tied && sessions == if syntax == "0.5.0" { 2 } else { 0 });
+        // A key press: an Event Object, or a `party_history` entry.
+        let pressed = |list: &serde_json::Value, member: &str| {
+            list.as_array()
+                .is_some_and(|e| e.iter().any(|e| e[member] == "keydown"))
+        };
+        keys += usize::from(if syntax == "0.5.0" {
+            pressed(&v["events"], "type")
+        } else {
+            pressed(&v["dialog"][0]["party_history"], "event")
+        });
+        signed += usize::from(v.get("signatures").is_some());
+        sealed += usize::from(v.get("ciphertext").is_some());
+    }
+    assert_eq!(
+        (legs_in_one > 0, keys > 0, signed, sealed),
+        (true, true, 1, 1),
+        "{syntax}: {names:?}"
+    );
+    assert_eq!(stored(&server, &spool)?, names.len(), "{syntax}: {names:?}");
+    Ok(())
+}
+
+/// The store answers `422` to a container that names `0.5.0` and breaks a
+/// rule of that version: a Dialog Object with no Session Object. The
+/// forwarder files it under `failed`, and the record names the rule.
+#[test]
+fn a_0_5_0_container_without_a_session_is_refused_with_422() -> Result<(), TestError> {
+    let Some(bin) = real_server()? else {
+        return Ok(());
+    };
+    if !validates_by_version(&bin)? {
+        test_prereq::check(
+            "vcon-server",
+            test_prereq::Need::Optional(
+                "vcon-server before 0.5.0 checks no version's rules, so it has no 422 to give.",
+            ),
+            Err::<(), String>(format!("{ENV_VAR} names an older vcon-server")),
+        )?;
+        return Ok(());
+    }
+    let server = Server::start(&bin)?;
+    let work = tempfile::tempdir()?;
+    let spool = work.path().join("spool");
+    let name = export(&spool)?;
+    let mut broken: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(spool.join(&name))?)?;
+    assert_eq!(broken["vcon"], "0.5.0", "{broken}");
+    let members = broken
+        .as_object_mut()
+        .ok_or("the container is not an object")?;
+    members.remove("sessions");
+    members.remove("events");
+    std::fs::write(spool.join(&name), serde_json::to_vec(&broken)?)?;
+
+    let (err, code) = forward(&server, &spool)?;
+    assert_eq!(code, Some(1), "{err}");
+    assert!(spool.join("failed").join(&name).exists(), "{err}");
+    let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+        spool.join("failed").join(format!("{name}.error.json")),
+    )?)?;
+    assert_eq!(record["status"], 422, "{record}");
+    let body: serde_json::Value =
+        serde_json::from_str(record["body"].as_str().ok_or("the record has no body")?)?;
+    assert_eq!(
+        (&body["rule"], &body["draft"], &body["pointer"]),
+        (
+            &serde_json::json!("4.1.10-session-must"),
+            &serde_json::json!("draft-ietf-vcon-vcon-core-05"),
+            &serde_json::json!("/sessions")
+        ),
+        "the answer names the rule, its draft and where: {body}"
+    );
     Ok(())
 }
 
