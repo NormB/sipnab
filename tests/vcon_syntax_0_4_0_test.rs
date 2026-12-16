@@ -317,6 +317,7 @@ fn written(
     case: &Case,
     section: &str,
     home: &Path,
+    stage: &Path,
 ) -> Result<BTreeMap<String, String>, TestError> {
     let out = tempfile::tempdir()?;
     let fill = |text: &str| {
@@ -334,9 +335,9 @@ fn written(
     // `[vcon]` first: a rule's own table would otherwise claim the key.
     std::fs::write(&config, format!("{section}\n{}", fill(case.config)))?;
     let ran = Command::new(bin)
-        .current_dir(STAGE)
+        .current_dir(stage)
         .args(["-N", "-q", "--no-cli-print", "--node-name", "golden", "-I"])
-        .arg(&case.capture)
+        .arg(staged_name(&case.capture))
         .arg("--config")
         .arg(&config)
         .args(case.args.iter().map(|a| fill(a)))
@@ -364,26 +365,33 @@ fn written(
     Ok(files)
 }
 
-/// The directory both binaries run in, the same on every host.
+/// The name a capture is read by: its path from the repository root with
+/// every separator and dot written `_`.
 ///
 /// sipnab seeds a container's uuid with the absolute path of its capture
-/// (`capture_identity_key` in `src/output/vcon.rs`), which it forms from the
-/// working directory without reading the filesystem. Run in the checkout,
-/// every container would carry a uuid that depends on where the checkout
-/// is, and the committed digests would hold on one host only. So the cases
-/// run here, where `tests` is a link to the checkout's `tests`.
-const STAGE: &str = "/tmp/sipnab-vcon-syntax-0.4.0";
+/// (`capture_identity_key` in `src/output/vcon.rs`), so a capture read by
+/// its path would give every container a uuid that depends on where the
+/// checkout is, and the committed digests would hold on one host only. A
+/// name with no separator and no capture extension is not made absolute:
+/// the name alone is the seed, the same in any directory.
+fn staged_name(capture: &str) -> String {
+    capture.replace(['/', '.'], "_")
+}
 
-/// Make [`STAGE`], with `tests` linked to this checkout's. The link is
-/// replaced in one step, so a run from another checkout at the same time
-/// reads whole captures: the committed ones of one checkout or the other.
-fn stage() -> Result<(), TestError> {
-    std::fs::create_dir_all(STAGE)?;
-    let fresh = Path::new(STAGE).join(format!(".tests.{}", std::process::id()));
-    let _ = std::fs::remove_file(&fresh);
-    std::os::unix::fs::symlink(root().join("tests"), &fresh)?;
-    std::fs::rename(&fresh, Path::new(STAGE).join("tests"))?;
-    Ok(())
+/// A directory of this run's own, holding each capture as a link under its
+/// [`staged_name`]. Both binaries run in it. Nothing in it is shared with
+/// another run, so two checkouts on one host do not meet.
+fn stage(captures: &[String]) -> Result<tempfile::TempDir, TestError> {
+    let stage = tempfile::tempdir()?;
+    for capture in captures {
+        // Two captures with one name fail here: the second link exists.
+        std::os::unix::fs::symlink(
+            root().join(capture),
+            stage.path().join(staged_name(capture)),
+        )
+        .map_err(|e| format!("{capture}: {e}"))?;
+    }
+    Ok(stage)
 }
 
 /// One digest over every file of a case: names and texts, in name order.
@@ -431,7 +439,7 @@ fn first_difference(ours: &str, theirs: &str) -> String {
 /// the container sipnab 0.5.295 wrote.
 #[test]
 fn the_0_4_0_syntax_writes_what_0_5_295_wrote() -> Result<(), TestError> {
-    stage()?;
+    let stage = stage(&captures()?)?;
     let home = home()?;
     let ours_bin = Path::new(env!("CARGO_BIN_EXE_sipnab"));
     let release = std::env::var_os(RELEASE_ENV).map(PathBuf::from);
@@ -457,6 +465,7 @@ fn the_0_4_0_syntax_writes_what_0_5_295_wrote() -> Result<(), TestError> {
             case,
             SYNTAX_0_4_0,
             home.path(),
+            stage.path(),
         )?;
         containers += ours.len();
         if let Some(marker) = case.marker
@@ -466,7 +475,7 @@ fn the_0_4_0_syntax_writes_what_0_5_295_wrote() -> Result<(), TestError> {
         }
         let ours_digest = digest(&ours);
         if let Some(release) = &release {
-            let theirs = written(release, RELEASE, case, "", home.path())?;
+            let theirs = written(release, RELEASE, case, "", home.path(), stage.path())?;
             for (name, text) in &theirs {
                 match ours.get(name) {
                     None => failures.push(format!("{}: {name} is not written", case.name)),
