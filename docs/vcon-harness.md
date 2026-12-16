@@ -256,7 +256,7 @@ sipnab -N -d eth0 --api 127.0.0.1:8080 \
 >
 > Without `--retain-audio` the container carries a Dialog Object typed `recording` with no `body` and zero bytes.
 >
-> - That is the placeholder of draft-ietf-vcon-vcon-core-04 section 4.3.
+> - That is the placeholder of draft-ietf-vcon-vcon-core-05 section 4.5.
 > - It is a run that kept no audio, not a call that was silent.
 > - The completeness caveat is the only thing that says which.
 > - Read it before concluding anything about the media.
@@ -274,7 +274,7 @@ sequenceDiagram
   participant CS as conserver
   participant PG as Postgres
   OP->>SN: GET /v1/dialogs/{call-id}/vcon
-  SN-->>OP: vCon 0.4.0 + audio (base64url)
+  SN-->>OP: vCon 0.5.0 + audio (base64url)
   OP->>CS: POST /vcon?ingress_lists=sipnab
   CS->>CS: chain sipnab_observer tags the role
   CS->>PG: write vcons_observed
@@ -905,7 +905,7 @@ call's audio flowed one way. `<host>` stands for the capturing host's name:
 
 ```json
 {
-  "vcon": "0.4.0",
+  "vcon": "0.5.0",
   "uuid": "0158a120-0392-864f-994e-dce45c3575ca",
   "parties": [
     {

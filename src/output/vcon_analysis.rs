@@ -205,7 +205,7 @@ fn analyze_unsigned(
     limit: usize,
 ) -> Result<VconAnalysis, NotAContainer> {
     use crate::capture::vcon_input::{ContainerError, rebuild};
-    // core-04 section 4.1.4: not even the schema check runs on a container
+    // core-05 section 4.1.4: not even the schema check runs on a container
     // sipnab cannot interpret.
     if let Some(why) = crate::capture::vcon_input::critical_refusal(container) {
         return Ok(VconAnalysis {
@@ -522,7 +522,7 @@ mod tests {
     /// A container listing a critical extension sipnab does not support is
     /// not analyzed, and the answer names the extension.
     ///
-    /// [Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4):
+    /// [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4):
     /// "An implementation that does not recognize or support the extensions
     /// listed in the critical parameter MUST NOT attempt to process or operate
     /// on the vCon, except to reject it or report unsupported content."

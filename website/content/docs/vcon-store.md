@@ -376,9 +376,27 @@ More:
   - The store already holds that uuid (`--vcon-fetch` reads it back).
   - Follow [Replace a container the store already holds](#replace-a-container-the-store-already-holds).
 - **Every container lands in `spool/failed` with status `400` and
+  `vcon must be "0.4.0" when present`.**
+  - sipnab writes `"vcon": "0.5.0"`, the version of
+    draft-ietf-vcon-vcon-core-05, and the hosted service accepts `"0.4.0"`
+    or no `vcon` member.
+  - The hosted service gave this answer on 2026-12-16 to a container sipnab
+    wrote. It stored the same container, with `sessions`, `events` and the
+    `extensions` array, once the `vcon` member was removed.
+  - The forwarder does not change a container. For an unsigned container,
+    remove the member before the forwarder reads the spool:
+
+    ```sh
+    for f in spool/failed/*.vcon.json; do jq 'del(.vcon)' "$f" > "spool/$(basename "$f")" && rm "$f" "$f.error.json"; done
+    ```
+
+  - A signed or encrypted container cannot be changed this way. A release of
+    sipnab before this one writes `"0.4.0"`.
+- **Every container lands in `spool/failed` with status `400` and
   `extensions: Expected object, received array`.**
   - The store refuses `extensions` as the array of strings both vCon drafts
-    define.
+    define. The hosted service gave this answer on 2026-10-07, and accepted
+    the array on 2026-12-16.
   - sipnab writes the array and the forwarder does not change it, so such a
     store does not accept sipnab's containers.
 - **A container stays in `spool`, and the log says `answered 500; will

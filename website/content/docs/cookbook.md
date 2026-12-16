@@ -4337,8 +4337,8 @@ sipnab -N --mcp -I capture.pcap --quiet
 {
   "schema_version": 3,
   "verdict": "valid",
-  "syntax": "0.4.0",
-  "schema_path": "tests/schemas/vcon.schema.json",
+  "syntax": "0.5.0",
+  "schema_path": "tests/schemas/vcon-0.5.0.schema.json",
   "errors": [],
   "notes": []
 }
@@ -4364,11 +4364,12 @@ For example, one a store already rejected:
 
 - **There are two verdicts, `valid` and `invalid`.**
   - This container names no version and has no member that only `0.5.0` defines, so `syntax` is `0.4.0`.
-  - The schema for `0.4.0` is the working group's [draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), unchanged.
-  - The `transfer` object above breaks a rule core-04 added.
-  - The rule: `parties` MUST NOT be present on a transfer ([section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4)).
-- An empty Dialog Object `{}` is an error under core-04.
-  - For an attended transfer's unseen consultation leg, sipnab writes the placeholder core-04 defines, `{"type": "recording"}` ([section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3)).
+  - The schema for `0.4.0` is the working group's draft-ietf-vcon-vcon-core-04 schema, unchanged.
+  - The `transfer` object above breaks a rule of that draft.
+  - The rule: `parties` MUST NOT be present on a transfer (its section 4.3.4).
+- A container sipnab writes names `0.5.0`, which has no `transfer` Dialog Object.
+  - sipnab writes a transfer as an Event Object ([section 4.3.1.3 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.1.3)).
+  - Each call of the transfer that the capture did not hold is an empty Session Object, `{}`.
 - A container that disagrees with the schema is an **answer**, not a tool error.
   - The call fails only when the request is wrong:
     - neither argument,
@@ -5421,11 +5422,12 @@ Narrow to one destination by matching the target, for example
 `--filter "header.Refer-To =~ 'carol'"`. Count the outcomes with
 `--count-by state` and the same filter.
 
-An exported vCon records the transfer as a `transfer` dialog object, with the
-party who asked for it, the party it moved and the target. For
+An exported vCon records a transfer the far end accepted as an event, with
+the party who asked for it, the party it moved and the target. For
 `refer-done-1@example.com`, `--export-vcon` writes
-`{"transferor":0,"transferee":1,"transfer_target":2}` in it. See
-[Export a call as a vCon](@/docs/vcon.md).
+`{"type":"blind-transfer","sessions":0,"party":0,"transferee":1,"transfer_target":2,"target_session":1}`
+and the event's `time` in `events`. See
+[A transfer the capture shows accepted](@/docs/vcon.md#a-transfer-the-capture-shows-accepted).
 
 **Pitfalls:**
 

@@ -22,9 +22,10 @@
 //!    failure the whole feature is built against: absence reading as "this call
 //!    had no media", which is a claim about the CALL.
 //! 3. **The two clocks stay apart.** A `recording` carries the FILE's duration.
-//!    Only when a payload ring wrapped does a `recording-set` appear carrying
-//!    the CALL's — §4.3.3 is the format's one way to say the file is a fragment
-//!    — and asserting the two DIFFER is the half that discriminates.
+//!    The leg's Session Object carries the CALL's, and when a payload ring
+//!    wrapped it reaches the last media packet: core-05 section 4.2.2 is how
+//!    the format says the file is a fragment, and asserting the two DIFFER is
+//!    the half that discriminates.
 #![cfg(feature = "vcon")]
 
 use std::collections::VecDeque;
@@ -35,8 +36,8 @@ use sipnab::analysis::CaptureFacts;
 use sipnab::net::TransportProto;
 use sipnab::output::vcon::{
     EncodedRecording, ExportContext, ExportedDialog, MAX_INLINE_MEDIA_BYTES, MediaOutcome,
-    ObservedAudio, Omission, RECORDING_MEDIATYPE, RECORDING_SET_TYPE, RECORDING_TYPE,
-    ReferencedRecording, Vcon, export_dialog_and_completeness, export_dialog_with_audio,
+    ObservedAudio, Omission, RECORDING_MEDIATYPE, RECORDING_TYPE, ReferencedRecording, Vcon,
+    export_dialog_and_completeness, export_dialog_with_audio,
 };
 use sipnab::rtp::audio_export::{DialogAudio, decode_dialog_audio};
 use sipnab::rtp::parser::RtpHeader;
@@ -655,16 +656,17 @@ fn a_dialog_with_no_exportable_audio_carries_no_recording_and_explains_itself()
 
 // ── The two clocks ───────────────────────────────────────────────────
 
-/// A wrapped ring produces a `recording-set` whose duration is NOT the file's.
+/// A wrapped ring leaves the call's clock on the Session Object, and it is
+/// NOT the file's.
 ///
-/// §4.3.3 is the only place vCon can say "this file is a fragment of that
-/// call": the set carries the call's clock while the recording beneath it
-/// carries the file's. Asserting they DIFFER is the discriminating half —
-/// equal values prove nothing, and an emitter that copied the file's duration
-/// into both would pass a mere presence check while saying the ring never
-/// wrapped.
+/// core-04 said "this file is a fragment of that call" with a `recording-set`
+/// wrapper, which core-05 removed. core-05 section 4.2.2 says it with the
+/// Session Object: its period is the call's, the recording's is the file's.
+/// Asserting they DIFFER is the discriminating half — equal values prove
+/// nothing, and an emitter that copied the file's duration into both would
+/// pass a mere presence check while saying the ring never wrapped.
 #[test]
-fn a_wrapped_ring_wraps_the_recording_in_a_set_carrying_the_calls_clock() -> Result<(), TestError> {
+fn a_wrapped_ring_leaves_the_calls_clock_on_the_session() -> Result<(), TestError> {
     let store = dialog_store(
         "wrapped@example.com",
         sock(10, 0, 0, 1, 20000),
@@ -684,17 +686,27 @@ fn a_wrapped_ring_wraps_the_recording_in_a_set_carrying_the_calls_clock() -> Res
     let (vcon, audio) = export(&store, "wrapped@example.com", &[&wrapped])?;
     let json = json_of(&vcon)?;
 
-    let set = dialog_of(&json, RECORDING_SET_TYPE)?
-        .ok_or("a wrapped ring must produce a recording-set")?;
+    let set = &json["sessions"][0];
     let recording = dialog_of(&json, RECORDING_TYPE)?.ok_or("a recording object")?;
+    assert_eq!(
+        &json["dialog"][0], recording,
+        "the recording is Dialog Object 0, where every attachment points: {json}"
+    );
+    assert_eq!(
+        set["dialog"],
+        serde_json::json!([0]),
+        "the session holds the one Dialog Object"
+    );
 
-    let set_duration = set["duration"].as_f64().ok_or("set duration is a number")?;
+    let set_duration = set["duration"]
+        .as_f64()
+        .ok_or("a wrapped ring's session reaches the last media packet")?;
     let file_duration = recording["duration"]
         .as_f64()
         .ok_or("recording duration is a number")?;
     assert!(
         (set_duration - 300.0).abs() < 0.5,
-        "the set must carry the CALL's five-minute media window, got \
+        "the session must carry the CALL's five-minute window, got \
          {set_duration}"
     );
     assert!(
@@ -707,18 +719,6 @@ fn a_wrapped_ring_wraps_the_recording_in_a_set_carrying_the_calls_clock() -> Res
          call: set={set_duration} file={file_duration}"
     );
 
-    // The set points at the recording, and the index must resolve.
-    let member = set["recordings"][0]
-        .as_u64()
-        .ok_or("the set names its member by index")?;
-    let objects = json["dialog"].as_array().ok_or("dialog is an array")?;
-    assert_eq!(
-        objects.get(usize::try_from(member)?).map(|d| &d["type"]),
-        Some(&serde_json::json!(RECORDING_TYPE)),
-        "the set's member index points at something that is not the recording: \
-         {json}"
-    );
-
     // The starts differ too: the file begins after the ring dropped its way
     // through five minutes of call.
     assert_ne!(
@@ -728,14 +728,14 @@ fn a_wrapped_ring_wraps_the_recording_in_a_set_carrying_the_calls_clock() -> Res
     Ok(())
 }
 
-/// A ring that never wrapped produces NO `recording-set`.
+/// A ring that never wrapped states no end for the session that the
+/// signaling did not show.
 ///
-/// The failure case for the test above, and the reason the wrapper is
-/// conditional. An unnecessary wrapper on every container trains a reader to
-/// skip the one that carries information, which costs exactly the case §4b
-/// added it for.
+/// The failure case for the test above. This call has no BYE in the capture,
+/// so its Session Object has no `duration`; a duration copied from the media
+/// on every container would state an end of the call nobody observed.
 #[test]
-fn an_intact_ring_adds_no_recording_set() -> Result<(), TestError> {
+fn an_intact_ring_states_no_session_end() -> Result<(), TestError> {
     let store = dialog_store(
         "intact@example.com",
         sock(10, 0, 0, 1, 20000),
@@ -758,9 +758,9 @@ fn an_intact_ring_adds_no_recording_set() -> Result<(), TestError> {
         "the audio must still be carried: {json}"
     );
     assert!(
-        dialog_of(&json, RECORDING_SET_TYPE)?.is_none(),
-        "nothing was dropped, so there is no call/file discrepancy to wrap: \
-         {json}"
+        json["sessions"][0].get("duration").is_none(),
+        "nothing was dropped and no BYE was seen, so the session has no end \
+         to state: {json}"
     );
     assert_eq!(
         json["dialog"].as_array().map(Vec::len),
@@ -874,7 +874,7 @@ fn media_from_an_unadvertised_socket_names_no_party_at_all() -> Result<(), TestE
 
 /// A `json`-encoded body, parsed.
 ///
-/// Section 2.3.2 of draft-ietf-vcon-vcon-core-04 makes an `encoding: "json"`
+/// Section 2.3.2 of draft-ietf-vcon-vcon-core-05 makes an `encoding: "json"`
 /// body the JSON value itself, and every body sipnab writes is an object, so a
 /// string here is refused.
 fn body_of(node: &serde_json::Value) -> Result<serde_json::Value, TestError> {
@@ -895,12 +895,14 @@ fn body_of(node: &serde_json::Value) -> Result<serde_json::Value, TestError> {
 // cannot enforce.
 
 mod support;
+#[path = "support/vcon_core05.rs"]
+mod vcon_core05;
 
 /// One media container, built the way the tests above build theirs.
 ///
 /// `wrapped` chooses the ring case: an intact ring retains everything sipnab
 /// saw, a wrapped one retains only the tail of a five-minute window, which is
-/// what produces the `recording-set`.
+/// what puts the last media packet into the Session Object's `duration`.
 fn media_container(wrapped: bool) -> Result<serde_json::Value, TestError> {
     let call_id = if wrapped {
         "wrapped@example.com"
@@ -926,35 +928,48 @@ fn media_container(wrapped: bool) -> Result<serde_json::Value, TestError> {
     json_of(&vcon)
 }
 
-/// Every media container validates against the working group's own schema.
+/// Every media container is valid 0.5.0: by the working group's core-05
+/// schema, by sipnab's own report, and by the rules of
+/// `tests/support/vcon_core05.rs`.
 #[test]
 fn a_media_container_validates_against_the_working_group_schema() -> Result<(), TestError> {
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     for (label, wrapped) in [("intact ring", false), ("wrapped ring", true)] {
         let json = media_container(wrapped)?;
         if let Err(e) = validator.validate(&json) {
             return Err(format!("the {label} container does not validate: {e}\n{json:#}").into());
         }
+        let report = sipnab::output::vcon_schema::validate(&json);
+        assert_eq!(
+            (report.syntax, report.verdict.as_str(), &report.errors),
+            ("0.5.0", "valid", &Vec::new()),
+            "the {label} container, by sipnab's report"
+        );
+        assert_eq!(
+            vcon_core05::broken_rules(&json),
+            Vec::<String>::new(),
+            "the {label} container:\n{json:#}"
+        );
     }
     Ok(())
 }
 
-/// §4.3.6: "The recordings parameter MUST be present in recording-set Dialog
-/// Objects."
-///
-/// The schema cannot check this — `recordings` is defined but not conditionally
-/// required, and unknown keys are permitted — so the MUST is asserted here.
-/// A set that named its members anything else validated cleanly and left a
-/// consumer unable to resolve them.
+/// core-05 removed the `recording-set` Dialog Object and the two members
+/// that tied it to its recording. A wrapped ring's recording is Dialog
+/// Object 0, as an intact ring's is.
 #[test]
-fn a_recording_set_names_its_members_with_the_field_the_spec_requires() -> Result<(), TestError> {
+fn a_wrapped_ring_writes_no_recording_set() -> Result<(), TestError> {
     let json = media_container(true)?;
-    let set = &json["dialog"][0];
-    assert_eq!(set["type"], RECORDING_SET_TYPE, "index 0 must be the set");
-    assert!(
-        set.get("recordings").is_some(),
-        "§4.3.6 makes `recordings` a MUST on a recording-set: {set}"
-    );
+    let objects = json["dialog"].as_array().ok_or("dialog is an array")?;
+    assert_eq!(objects.len(), 1, "one exchange, one Dialog Object: {json}");
+    let set = &objects[0];
+    assert_eq!(set["type"], RECORDING_TYPE, "index 0 is the recording");
+    for removed in ["recordings", "recording_set"] {
+        assert!(
+            set.get(removed).is_none(),
+            "core-05 removed `{removed}`: {set}"
+        );
+    }
     assert!(
         set.get("dialogs").is_none(),
         "`dialogs` is not a vCon field; a consumer ignores it and the set's \
@@ -1028,7 +1043,7 @@ fn no_media_container_emits_an_explicit_null() -> Result<(), TestError> {
 fn a_media_object_still_names_recording_after_type_became_optional() -> Result<(), TestError> {
     for (label, wrapped, expected) in [
         ("intact ring", false, RECORDING_TYPE),
-        ("wrapped ring", true, RECORDING_SET_TYPE),
+        ("wrapped ring", true, RECORDING_TYPE),
     ] {
         let json = media_container(wrapped)?;
         let object = &json["dialog"][0];
@@ -1242,9 +1257,9 @@ fn a_raised_budget_carries_what_the_default_would_refuse() -> Result<(), TestErr
 }
 
 /// A redacted export is built with its audio withheld, and its Dialog Object is
-/// then the placeholder of draft-ietf-vcon-vcon-core-04 section 4.3: no
+/// then the placeholder of draft-ietf-vcon-vcon-core-05 section 4.5: no
 /// observed failure gives a `recording` placeholder with no content, which
-/// core-04 section 4.3.10 permits in a redacted vCon; an observed final
+/// core-05 section 4.5.7 permits in a redacted vCon; an observed final
 /// failure names `incomplete` with the reason. Never the media fields,
 /// because there is no media.
 #[test]
@@ -1303,9 +1318,15 @@ fn audio_withheld_by_redaction_leaves_the_signaling_object_typed_by_the_rule()
             );
         }
         // The signaling parties, `From` then `To`, never a channel map: there
-        // is no audio for a channel to carry. `duration`, when present, is the
+        // is no audio for a channel to carry. A failed setup names its one
+        // contributor, the caller. `duration`, when present, is the
         // conversation the signaling shows, not a length of media.
-        assert_eq!(object["parties"], serde_json::json!([0, 1]), "{label}");
+        let contributors = if disposition.is_some() {
+            serde_json::json!([0])
+        } else {
+            serde_json::json!([0, 1])
+        };
+        assert_eq!(object["parties"], contributors, "{label}");
         let conversation = dialog
             .timing
             .conversation_ms()
@@ -1393,7 +1414,7 @@ fn referenced_audio_is_a_url_and_the_hash_of_its_wav() -> Result<(), TestError> 
         note.contains("hosts nothing") && note.contains("has not checked"),
         "the note says sipnab serves nothing and checked nothing: {note}"
     );
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     if let Err(e) = validator.validate(&json) {
         return Err(format!("does not validate: {e}\n{json:#}").into());
     }

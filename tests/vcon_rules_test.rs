@@ -420,9 +420,9 @@ fn redact_applies_to_rule_containers() -> Result<(), TestError> {
     let written = containers(&dir)?;
     assert_eq!(written.len(), 1, "{stderr}");
     assert_eq!(
-        written[0]["redacted"]["type"], "pseudonymized",
+        written[0]["redacted_from"]["type"], "pseudonymized",
         "{}",
-        written[0]["redacted"]
+        written[0]["redacted_from"]
     );
     Ok(())
 }
@@ -541,16 +541,16 @@ fn run_on(capture: &str, config: &str, home: &Path) -> Result<std::process::Outp
         .output()?)
 }
 
-/// The `(event, button)` pairs of a container's signaling object.
+/// The `(event, button)` pairs of a container's `events`.
 fn key_events(container: &serde_json::Value) -> Vec<(String, String)> {
-    container["dialog"][0]["party_history"]
+    container["events"]
         .as_array()
         .map(|list| {
             list.iter()
-                .filter(|e| matches!(e["event"].as_str(), Some("keydown" | "keyup")))
+                .filter(|e| matches!(e["type"].as_str(), Some("keydown" | "keyup")))
                 .map(|e| {
                     (
-                        e["event"].as_str().unwrap_or_default().to_owned(),
+                        e["type"].as_str().unwrap_or_default().to_owned(),
                         e["button"].as_str().unwrap_or_default().to_owned(),
                     )
                 })
@@ -624,20 +624,20 @@ fn a_rule_with_dtmf_events_writes_the_rtp_key_presses() -> Result<(), TestError>
     assert!(out.status.success(), "{stderr}");
     let written = containers(&dir)?;
     assert_eq!(written.len(), 1, "{stderr}");
-    let history = &written[0]["dialog"][0]["party_history"];
+    let history = &written[0]["events"];
     let keys: Vec<&serde_json::Value> = history
         .as_array()
         .map(|l| {
             l.iter()
-                .filter(|e| matches!(e["event"].as_str(), Some("keydown" | "keyup")))
+                .filter(|e| matches!(e["type"].as_str(), Some("keydown" | "keyup")))
                 .collect()
         })
         .unwrap_or_default();
     assert_eq!(keys.len(), 2, "one press, written once: {history:#}");
-    assert_eq!(keys[0]["event"], "keydown");
+    assert_eq!(keys[0]["type"], "keydown");
     assert_eq!(keys[0]["party"], 1);
     assert_eq!(keys[0]["button"], "#");
-    assert_eq!(keys[1]["event"], "keyup");
+    assert_eq!(keys[1]["type"], "keyup");
     Ok(())
 }
 
@@ -674,13 +674,13 @@ fn rtp_keys_from_an_unadvertised_socket_go_by_their_destination() -> Result<(), 
     assert!(out.status.success(), "{stderr}");
     let written = containers(&dir)?;
     assert_eq!(written.len(), 1, "{stderr}");
-    let history = &written[0]["dialog"][0]["party_history"];
+    let history = &written[0]["events"];
     let mut found: Vec<(String, String, Option<u64>, i64)> = Vec::new();
     for e in history.as_array().map(Vec::as_slice).unwrap_or_default() {
-        if matches!(e["event"].as_str(), Some("keydown" | "keyup")) {
+        if matches!(e["type"].as_str(), Some("keydown" | "keyup")) {
             let time = chrono::DateTime::parse_from_rfc3339(e["time"].as_str().ok_or("time")?)?;
             found.push((
-                e["event"].as_str().unwrap_or_default().to_owned(),
+                e["type"].as_str().unwrap_or_default().to_owned(),
                 e["button"].as_str().unwrap_or_default().to_owned(),
                 e["party"].as_u64(),
                 time.timestamp_micros(),
@@ -709,7 +709,7 @@ fn rtp_keys_from_an_unadvertised_socket_go_by_their_destination() -> Result<(), 
 /// sender's socket is no party's advertised endpoint, and the destination was
 /// advertised only by a forked `183` whose `To` tag is neither party's. The
 /// stream still belongs to the call through that SDP, so its key is decoded;
-/// the receiver is unknown, so `party_history` gets no `keydown` rather than
+/// the receiver is unknown, so `events` gets no `keydown` rather than
 /// one with a guessed party.
 #[test]
 fn rtp_key_presses_from_a_socket_no_party_advertised_are_not_attributed() -> Result<(), TestError> {
@@ -760,7 +760,7 @@ fn rtp_key_presses_from_a_socket_no_party_advertised_are_not_attributed() -> Res
     assert!(
         key_events(&written[0]).is_empty(),
         "no party to attribute to: {:#}",
-        written[0]["dialog"][0]["party_history"]
+        written[0]["events"]
     );
     Ok(())
 }

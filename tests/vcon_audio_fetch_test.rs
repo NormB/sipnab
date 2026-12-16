@@ -11,7 +11,7 @@
 //! contacts the internet.
 //!
 //! What is checked: the bytes written are the WAV the plain rule wrote for
-//! the same call; the `content_hash` of draft-ietf-vcon-vcon-core-04
+//! the same call; the `content_hash` of draft-ietf-vcon-vcon-core-05
 //! section 2.2 is checked before anything is decrypted; a wrong key, a plain
 //! `http://` URL and an output that exists are refused, and nothing is
 //! written.
@@ -624,7 +624,7 @@ fn a_wrong_key_is_refused() -> Result<(), TestError> {
 }
 
 /// An `http://` URL is refused without a connection: draft-ietf-vcon-vcon-
-/// core-04 section 2.4.1 says "HTTPS MUST be used for retrieval".
+/// core-05 section 2.4.1 says "HTTPS MUST be used for retrieval".
 #[test]
 fn an_http_url_is_refused() -> Result<(), TestError> {
     let home = tempfile::tempdir()?;

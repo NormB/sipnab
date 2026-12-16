@@ -20,9 +20,9 @@ use super::one_shot::OneShot;
 /// in its own stack frame, like every other group.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct FileJobArgs {
-    /// Check a vCon container file against sipnab's vendored schema
-    /// (draft-ietf-vcon-vcon-core-04), and print the verdict and every
-    /// finding.
+    /// Check a vCon container file against sipnab's vendored schema of the
+    /// version it names (draft-ietf-vcon-vcon-core-04 or -05), and print the
+    /// verdict and every finding.
     ///
     /// A signed or encrypted container is checked by the unsigned vCon
     /// inside. Exits 0 when the container is valid and 3 when it is invalid,

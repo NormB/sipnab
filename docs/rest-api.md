@@ -5356,8 +5356,9 @@ curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: app
 The `vcon` member of the container picks the rules.
 
 - sipnab checks `"0.4.0"` against the working group's
-  [draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), vendored unchanged.
-- sipnab checks `"0.5.0"` against the draft-ietf-vcon-vcon-core-05 schema, vendored
+  draft-ietf-vcon-vcon-core-04 schema, vendored unchanged.
+- sipnab checks `"0.5.0"`, which is what it writes, against the
+  [draft-ietf-vcon-vcon-core-05 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#appendix-C), vendored
   unchanged, and against rules of that draft a schema cannot state.
 - A container with no `vcon` is valid when it keeps the rules of either version.
   sipnab checks any other value as `0.5.0`, and the `vcon` member is a finding.
@@ -5393,7 +5394,7 @@ vCon inside.
 A container whose `critical` lists an extension sipnab does not support is a `422` naming each one.
 
 - sipnab supports `sip-signaling` and `CC`.
-- [Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4) forbids operating on such a container.
+- [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4) forbids operating on such a container.
 
 The MCP tool `validate_vcon` runs the same validation.
 

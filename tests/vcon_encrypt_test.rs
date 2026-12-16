@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! The encrypted form of a vCon (draft-ietf-vcon-vcon-core-04 section 5.3):
+//! The encrypted form of a vCon (draft-ietf-vcon-vcon-core-05 section 6.3):
 //! the container is signed with JWS (RS256, the signer's certificate chain in
 //! `x5c`), and the signed form is encrypted with JWE (`RSA-OAEP` key
 //! encryption, `A256CBC-HS512` content encryption) to the recipient's
@@ -188,9 +188,9 @@ fn a_sealed_container_opens_back_to_the_same_bytes_and_shows_nothing_in_clear()
     );
     assert_eq!(
         value["unprotected"]["cty"], "application/vcon",
-        "core-04 section 5.3.1"
+        "core-05 section 6.3.1"
     );
-    // core-04 sections 5.3.1 and 5.3.2: `enc` unprotected, `alg` per
+    // core-05 sections 6.3.1 and 5.3.2: `enc` unprotected, `alg` per
     // recipient, and no protected header left.
     assert_eq!(value["unprotected"]["enc"], "A256CBC-HS512");
     assert_eq!(value["recipients"][0]["header"]["alg"], "RSA-OAEP");
@@ -208,7 +208,7 @@ fn a_sealed_container_opens_back_to_the_same_bytes_and_shows_nothing_in_clear()
             .ok_or("protected")?,
     )?)?;
     assert_eq!(jws_protected, serde_json::json!({ "alg": "RS256" }));
-    // core-04 section 5.2: `x5c` in the unprotected `header`.
+    // core-05 section 6.2: `x5c` in the unprotected `header`.
     assert_eq!(
         jws["signatures"][0]["header"]["x5c"]
             .as_array()

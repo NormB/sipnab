@@ -6834,7 +6834,7 @@ pub fn run_vcon_fetch(cli: &Cli, read: &Result<LoadedConfig, PlanError>) -> Opti
 }
 
 /// Handle `--vcon-resign`: re-sign a signed vCon for a long-term archive
-/// (draft-ietf-vcon-vcon-core-04 section 5.2.3) and return the exit code, or
+/// (draft-ietf-vcon-vcon-core-05 section 6.2.3) and return the exit code, or
 /// `None` when the flag is absent. Applies the configuration `main` read, so
 /// `[vcon_input]` signer checks apply to the input; opens no capture.
 #[must_use]
@@ -7787,7 +7787,7 @@ pub(crate) fn vcon_rules(
         let sealed_updates =
             crate::app::batch::SealedUpdates::parse(rule.sealed_updates.as_deref())
                 .map_err(|why| refuse(format!("[[vcon.rule]] '{name}' has {why}")))?;
-        // core-04 section 2.4.1: a by-reference url uses HTTPS.
+        // core-05 section 2.4.1: a by-reference url uses HTTPS.
         let audio_url_base = match (audio, rule.audio_url_base.as_deref()) {
             (RuleAudio::Url, None) => {
                 return Err(refuse(format!(
@@ -7798,13 +7798,13 @@ pub(crate) fn vcon_rules(
             (RuleAudio::Url, Some(base)) if !base.starts_with("https://") => {
                 return Err(refuse(format!(
                     "[[vcon.rule]] '{name}' has audio_url_base '{base}': a vCon names \
-                     external media over https (draft-ietf-vcon-vcon-core-04 section 2.4.1)"
+                     external media over https (draft-ietf-vcon-vcon-core-05 section 2.4.1)"
                 )));
             }
             (RuleAudio::Url, Some(base)) => Some(base.trim_end_matches('/').to_owned()),
             _ => None,
         };
-        // core-04 section 5.3: the encrypted form is the signed form,
+        // core-05 section 6.3: the encrypted form is the signed form,
         // encrypted, so an encrypting rule signs too.
         let inherited = RuleSealing::of(rule, &config.vcon);
         let sealing = match (
@@ -7833,7 +7833,7 @@ pub(crate) fn vcon_rules(
                 return Err(refuse(format!(
                     "[[vcon.rule]] '{name}' has sign_only and needs sign_key and sign_cert: \
                      the signed form is signed with them \
-                     (draft-ietf-vcon-vcon-core-04 section 5.2)"
+                     (draft-ietf-vcon-vcon-core-05 section 6.2)"
                 )));
             }
             (None, None, None) => None,
@@ -7848,7 +7848,7 @@ pub(crate) fn vcon_rules(
                 return Err(refuse(format!(
                     "[[vcon.rule]] '{name}' has encrypt_to and needs sign_key and sign_cert: \
                      the encrypted form encrypts the signed form \
-                     (draft-ietf-vcon-vcon-core-04 section 5.3)"
+                     (draft-ietf-vcon-vcon-core-05 section 6.3)"
                 )));
             }
             (Some(to), Some(key), Some(cert)) => Some(
@@ -7857,7 +7857,7 @@ pub(crate) fn vcon_rules(
                     .compressed(rule_compression(name, inherited.compress).map_err(refuse)?),
             ),
         };
-        // core-04 section 5.2.2: the signature carries x5c or x5u, and x5u
+        // core-05 section 6.2.2: the signature carries x5c or x5u, and x5u
         // is an HTTPS URL. sipnab writes x5u beside x5c.
         let sealing =
             match (sealing, rule.sign_cert_url.as_deref()) {

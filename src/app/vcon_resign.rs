@@ -3,7 +3,7 @@
 
 //! `--vcon-resign`: re-sign a signed vCon for a long-term archive.
 //!
-//! [draft-ietf-vcon-vcon-core-04 section 5.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.3)
+//! [draft-ietf-vcon-vcon-core-05 section 6.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.3)
 //! keeps a signed vCon's integrity past its signing certificate's lifetime:
 //! "Before the expiration of the JWS1 signing certificate, the content of
 //! JWS1 (the vCon) is verified and then JWS1 is signed as the payload to

@@ -207,10 +207,14 @@ The line names the syntax sipnab judged the container by, and the draft that
 defines it. [Which draft checks a container](#which-draft-checks-a-container)
 has the rule.
 
+- That file is a container an earlier release wrote, so it names `0.4.0`.
+- A container this release writes names `0.5.0`, and the line for it ends
+  `valid as vCon 0.5.0 (draft-ietf-vcon-vcon-core-05)`.
+
 A container that breaks a rule prints one row per finding, with the JSON
 Pointer to the value, the schema keyword that refused it, and why. This one
-names its parties on a `transfer` Dialog Object, which core-04 forbids
-([section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4)):
+names `0.4.0` and puts `parties` on a `transfer` Dialog Object, which
+section 4.3.4 of draft-ietf-vcon-vcon-core-04 forbids:
 
 ```sh
 # Run all of these, in order.
@@ -274,8 +278,8 @@ receives a container.
   - It prints those of `0.5.0` when the container has `sessions`, `events`, `redacted_from`,
     `amended_from` or `redacted_strings`, which only `0.5.0` defines.
   - It prints those of `0.4.0` otherwise.
-- sipnab writes `0.4.0` containers. It checks `0.5.0` so that you can test a
-  container from another producer before a store refuses it.
+- sipnab writes `0.5.0` containers. It still checks `0.4.0`, so a container
+  an earlier release wrote gets the verdict it always got.
 
 The two versions give different answers for the same members. This container
 has a Dialog Object and no Session Object. `0.4.0` has no Session Object, and
@@ -376,7 +380,7 @@ dir   = "/var/spool/sipnab-vcon/all"
 | `dir` | The directory the rule writes to. sipnab creates it if it is missing |
 | `audio` | `inline`: the audio the run retained travels inside the container, within `--vcon-max-inline-media`. `omit` (the default): no audio, and the container records `media: "not-considered"`. A rule with `inline` turns audio retention on for the run, as `--retain-audio` does |
 | `audio` = `url` | sipnab writes the audio to a file beside the container. The file has the container's name with `.wav` in place of `.vcon.json` (`.ogg` with `audio_format = "opus"`): `1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json` gets `1-1966_10.0.2.20-1cc03f180ff8a774.wav`. An encrypting rule names the file by its hash instead (see [Encrypt what a rule writes](#encrypt-what-a-rule-writes)). The container's recording names `audio_url_base` followed by that file name, with the `content_hash` of the file and no body; the completeness block records `media: "referenced"`. sipnab writes the file and serves nothing: the operator's storage serves the URL. Turns audio retention on, as `inline` does |
-| `audio_url_base` | For `audio = "url"`: the HTTPS base URL that serves the audio files. Required with `url`; core-04 section 2.4.1 requires HTTPS for a reference |
+| `audio_url_base` | For `audio = "url"`: the HTTPS base URL that serves the audio files. Required with `url`; core-05 section 2.4.1 requires HTTPS for a reference |
 | `audio_format` | `wav` (the default): the recording is a WAV, `audio/x-wav`. `opus`: Ogg Opus, `audio/ogg`, about a fifth of the size. Needs `audio = "inline"` or `"url"`. See [Audio as Ogg Opus](#audio-as-ogg-opus) |
 | `max_inline_media_mib` | The largest audio this rule's containers inline, in MiB. sipnab writes a call above it without its audio and the container records `media: "refused-over-budget"`. Unset: `--vcon-max-inline-media` |
 | `live_audio` | `true`: serve each matching call's audio while it is in progress, over the REST API. See [Hear a call while it is in progress](#hear-a-call-while-it-is-in-progress) |
@@ -451,8 +455,8 @@ What the recording is:
 
 - The Opus codec ([RFC 6716](https://www.rfc-editor.org/rfc/rfc6716.html)) in an Ogg stream ([RFC 7845](https://www.rfc-editor.org/rfc/rfc7845.html)).
 - Its `mediatype` is `audio/ogg`.
-  - [core-04 section 4.3.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.8) lists `audio/ogg` among the media types a Dialog Object SHOULD use.
-  - It carries no `codecs` parameter. [Section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2) defines a media type as `type "/" subtype` alone.
+  - [core-05 section 4.5.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.5) lists `audio/ogg` among the media types a Dialog Object SHOULD use.
+  - It carries no `codecs` parameter. [Section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2) defines a media type as `type "/" subtype` alone.
 - Its `content_hash` is over the Ogg bytes.
 - It holds the same audio the WAV would. sipnab encodes the PCM it decoded for the WAV.
 - The provenance note the WAV carries travels as the stream's `DESCRIPTION` comment.
@@ -613,10 +617,14 @@ at a time.
 **The request** is one JSON document, POSTed to `url` or written to the
 `command`'s standard input. It has four members:
 
-- `schema`: `"sipnab-enrichment-request/1"`.
+- `schema`: `"sipnab-enrichment-request/2"`.
+  - It was `/1` while the `vcon` member was a `0.4.0` container. A service
+    that reads `party_history` or indexes `dialog` by position must read
+    `events` and `sessions` instead.
 - `service`: the `[[vcon.enrich]]` name, such as `"transcribe"`.
 - `vcon`: the container, with the members `vcon`, `uuid`, `created_at`,
-  `subject`, `extensions`, `parties`, `dialog`, `attachments` and `analysis`.
+  `subject`, `extensions`, `sessions`, `parties`, `events`, `dialog`,
+  `attachments` and `analysis`.
 - `audio`: one entry per leg, each with five members. For the call
   `1-1968@10.0.2.20` in
   [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
@@ -634,7 +642,7 @@ at a time.
   - Audio a key could not decrypt is never sent, because it is never decoded.
 
 **The answer** is a JSON document with an `analysis` list. Each entry is a
-core-04 Analysis Object:
+core-05 Analysis Object:
 
 ```json
 {"analysis": [{"type": "transcript", "vendor": "example-stt",
@@ -652,7 +660,7 @@ Each Analysis Object must carry:
 The shape of `body` follows its `encoding`.
 
 - With `json` the body is any JSON value, as
-  [section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2)
+  [section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2)
   defines it. sipnab keeps it as sent, a string included.
 - With `none` or `base64url` the body must be a string.
 
@@ -1323,7 +1331,7 @@ A forwarder delivers each rewrite as a new copy of the same container.
 ### Encrypt what a rule writes
 
 A rule with `encrypt_to` writes each container in the encrypted form of
-[draft-ietf-vcon-vcon-core-04 section 5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.3).
+[draft-ietf-vcon-vcon-core-05 section 6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3).
 So the spool, the forwarder's directories and the store hold nothing a reader
 without the key can open:
 
@@ -1343,7 +1351,7 @@ rule does both, in this order:
 
 - sipnab signs the container with `sign_key` (JWS, `RS256`).
   - The signature carries the `sign_cert` chain in `x5c`, in the signature's unprotected `header`.
-    - [core-04 section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2) requires it there.
+    - [core-05 section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2) requires it there.
   - The protected header holds `alg`.
 - sipnab encrypts that signed container to the RSA key in the `encrypt_to`
   certificate.
@@ -1355,10 +1363,10 @@ rule does both, in this order:
 
 - `compress = "gzip"` compresses the vCon with gzip ([RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html)) before sipnab signs it.
   - The JWS payload is then the gzip of the vCon, and the signature covers those bytes.
-  - [core-04 section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2) allows this.
-  - The encrypted form then names `cty: "application/vcon+gzip"`, the second value [section 5.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.3.1) lists.
+  - [core-05 section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2) allows this.
+  - The encrypted form then names `cty: "application/vcon+gzip"`, the second value [section 6.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3.1) lists.
 - Encrypted data does not compress, so a rule that wants a smaller file compresses before encryption.
-- [Section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-6.2) says applications SHOULD accept a gzip vCon and need not send one.
+- [Section 7.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-7.2) says applications SHOULD accept a gzip vCon and need not send one.
 - `compress = "none"`, the default, writes the vCon uncompressed.
 - sipnab writes no JWE `zip` header.
 
@@ -1369,7 +1377,7 @@ The file holds the JWE: `unprotected`, `recipients`, `iv`, `ciphertext` and
   - the container's `uuid`;
   - `enc: "A256CBC-HS512"`;
   - `cty: "application/vcon"`, or `application/vcon+gzip` with `compress = "gzip"`.
-  - [core-04 section 5.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.3.1) lists these.
+  - [core-05 section 6.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3.1) lists these.
   - A store and the forwarder's replace URL can use the uuid without the key.
 - Each recipient's `header` carries `alg: "RSA-OAEP"`.
 - With nothing left for a protected header to hold, the JWE has no `protected` member.
@@ -1421,7 +1429,7 @@ beside the container as its own JWE:
   - `mediatype`: the media type of the audio inside, `audio/x-wav` or `audio/ogg`;
   - `content_hash`: the hash of the file as written, which is the ciphertext.
 - Why the hash covers the ciphertext:
-  - [core-04 section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2) defines the hash over the body of the content at the `url`, and the body your storage serves is the JWE.
+  - [core-05 section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2) defines the hash over the body of the content at the `url`, and the body your storage serves is the JWE.
   - The draft does not say whether `mediatype` describes that body or the media inside it. sipnab names the media inside, which a reader needs after decrypting.
 - Each write uses a fresh content key, so each write of a call writes a new file.
   - sipnab deletes none of them.
@@ -1435,8 +1443,8 @@ beside the container as its own JWE:
   least 2048 bits, or EC on the P-256 curve.
   - An RSA `sign_key` is 2048 to 8192 bits, and its public exponent is at
     least 65537: `MIN_RSA_SIGNING_EXPONENT_BITS` (17) bits.
-  - An RSA recipient's entry names `alg: "RSA-OAEP"`, the value core-04
-    section 5.3.3 names.
+  - An RSA recipient's entry names `alg: "RSA-OAEP"`, the value core-05
+    section 6.3.3 names.
   - An EC recipient's entry names `alg: "ECDH-ES+A256KW"` and carries the
     `epk`, the ephemeral key sipnab agreed the key-encryption key with
     ([RFC 7518 section 4.6](https://www.rfc-editor.org/rfc/rfc7518.html#section-4.6)).
@@ -1444,7 +1452,7 @@ beside the container as its own JWE:
     ([RFC 3394](https://www.rfc-editor.org/rfc/rfc3394.html)).
 - `sign_key` is a PEM private key, readable by its owner only:
   - RSA (`PRIVATE KEY` or `RSA PRIVATE KEY`), which signs `RS256`, the value
-    core-04 section 5.2.2 names;
+    core-05 section 6.2.2 names;
   - EC P-256 (`PRIVATE KEY` or `EC PRIVATE KEY`), which signs `ES256`
     ([RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)).
     Section 5.2.2 says `alg` SHOULD be `RS256`, so a reader that knows only
@@ -1547,7 +1555,7 @@ A rule rewrites a call's container when the call changes after sipnab wrote it.
 - Any other rule on a live capture rewrites it on a late change. A `BYE` after
   an idle write is one. A retransmitted final response is another.
 
-[Section 4.1.9 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.9)
+[Section 4.1.9 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9)
 rules that out for a signed or encrypted container.
 
 - A change invalidates the container.
@@ -1562,8 +1570,8 @@ section's.
 
 | Value | What the rule writes |
 |-------|----------------------|
-| `new-uuid` (the default) | Each later version of the call is a new instance in a new file, `<uuid>.vcon.json`. Its `amended` object names the uuid of the version before it. It keeps the first version's `created_at`, and its `updated_at` is when sipnab wrote it. The earlier files stay |
-| `same-uuid` | Each later version replaces the file under the same uuid. This departs from section 4.1.9. It also departs from [section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2), which requires every uuid to be globally unique. sipnab logs one warning at startup naming the rule |
+| `new-uuid` (the default) | Each later version of the call is a new instance in a new file, `<uuid>.vcon.json`. Its `amended_from` object names the uuid of the version before it. It keeps the first version's `created_at`, and its `updated_at` is when sipnab wrote it. The earlier files stay |
+| `same-uuid` | Each later version replaces the file under the same uuid. This departs from section 4.1.9. It also departs from [section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2), which requires every uuid to be globally unique. sipnab logs one warning at startup naming the rule |
 | `final-only` | Nothing while the call is in progress. One encrypted container once every leg has ended, and none after it. When the run ends during a call, sipnab writes that call once then, and its completeness block records `call_ended: false` |
 
 sipnab refuses at startup any other `sealed_updates` value, naming the three.
@@ -1572,7 +1580,7 @@ sipnab refuses at startup any other `sealed_updates` value, naming the three.
 
 - The first version has the call's uuid.
 - The uuid of version *n* (1, 2 and so on) keeps the first uuid's 48-bit timestamp.
-- It takes its other 74 bits from SHA-256 over `amended`, the first uuid and *n*.
+- It takes its other 74 bits from SHA-256 over the word `amended`, the first uuid and *n*.
 - It depends on nothing else. So two runs over the same capture write the same
   chain of uuids.
 - Under `[vcon] uuid_domain`, version *n* keeps the first uuid's timestamp and
@@ -1580,12 +1588,12 @@ sipnab refuses at startup any other `sealed_updates` value, naming the three.
   [The uuid under a domain](#the-uuid-under-a-domain).
 
 To read a call's latest version, follow the chain. The latest version is the
-one that no other version names in `amended`.
+one that no other version names in `amended_from`.
 
 ### Sign without encrypting
 
 A rule with `sign_only = true` writes the signed form of
-[draft-ietf-vcon-vcon-core-04 section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2)
+[draft-ietf-vcon-vcon-core-05 section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2)
 alone: a JWS with no encryption.
 
 ```toml
@@ -1631,7 +1639,7 @@ sign_cert = "/etc/sipnab/vcon-signing.crt"
 
 ### Name the chain by URL
 
-[Section 5.2.2 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.2)
+[Section 6.2.2 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.2)
 has each signature carry its certificate chain in `x5c`, or name it by an
 HTTPS URL in `x5u`.
 
@@ -1694,7 +1702,7 @@ another producer's, read this way:
 
 A signing certificate expires in a few years, and an archive may keep a vCon
 for ten or more.
-[Section 5.2.3 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.3)
+[Section 6.2.3 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.3)
 keeps its integrity by nesting: before the signing certificate of JWS1
 expires, the archive verifies the vCon and signs JWS1 whole as the payload of
 a new JWS2, and so on for the life of the archive.
@@ -1758,9 +1766,9 @@ Object with a `url`, sipnab:
 
 1. Opens the container the way `-I` does: unsigned, signed, encrypted or gzip, with `--vcon-key`, `--vcon-signer-ca` and `--vcon-signer-sha256`, or their `[vcon_input]` keys.
 2. Fetches the file over `https://`, trusting the host's CA bundle, `--vcon-audio-fetch-ca` alone, or `--vcon-audio-fetch-extra-ca` as well.
-   - sipnab refuses a `url` that is not `https://` without connecting. [Section 2.4.1 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.4.1) requires HTTPS for retrieval, to protect the privacy of the file's contents.
+   - sipnab refuses a `url` that is not `https://` without connecting. [Section 2.4.1 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.4.1) requires HTTPS for retrieval, to protect the privacy of the file's contents.
    - With `--vcon-audio-fetch-local`, sipnab reads the file from the directory that holds the container instead, by the last segment of the `url`: for a spool whose files your storage does not serve yet.
-3. Checks the file against the `content_hash`, the hash of the file as written ([section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2)), before anything else reads it. sipnab refuses a file that does not match, names the dialog, and writes nothing for it.
+3. Checks the file against the `content_hash`, the hash of the file as written ([section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2)), before anything else reads it. sipnab refuses a file that does not match, names the dialog, and writes nothing for it.
 4. Decrypts a JWE with the key that opens the container, through the same code. Its `cty` must be the recording's `mediatype`.
 5. Writes the audio to `<uuid>-dialog<N>.wav`, or `.ogg` for `audio/ogg`, in `--vcon-audio-fetch-out`, mode `0600`. `<N>` is the recording's index in `dialog`. sipnab never replaces a file that exists.
 
@@ -2301,7 +2309,7 @@ The forwarder POSTs the file's bytes unchanged. It sends these headers:
     `application/vcon+json` or `application/vcon`;
   - `application/vcon+gzip` for a gzip format container, known by its first
     two bytes `1f 8b`, whatever that setting says.
-    [draft-ietf-vcon-vcon-core-04 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4)
+    [draft-ietf-vcon-vcon-core-05 section 6.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.4)
     says a gzip vCon should carry the media type `application/vcon+gzip`
     wherever a media type travels, such as an HTTPS `Content-Type` header.
 - `User-Agent: sipnab/<version>`,
@@ -2842,7 +2850,7 @@ apply to the first, the one the log line names.
 ### A signed container
 
 A container in the signed form that is not encrypted
-([draft-ietf-vcon-vcon-core-04 section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2))
+([draft-ietf-vcon-vcon-core-05 section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2))
 needs no key. The fetcher verifies it as `-I`, `analyze_vcon` and
 `validate_vcon` do, by the same function:
 
@@ -3037,13 +3045,13 @@ The [library page](library.md) covers reading a capture into a `DialogStore`.
 jq . call.json
 ```
 
-The output below is that file in full, from a run of sipnab 0.5.231. The
+The output below is that file in full, from a run of sipnab 0.5.294. The
 `uuid` and `created_at` differ on every run.
 
 **Reading `body`.** Every attachment and analysis `body`
 below declares `"encoding": "json"`.
 
-- [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2)
+- [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2)
   defines that encoding as "The value of the body parameter is a JSON value
   (object, array, number, string, or one of the literals true, false, or null)".
 - sipnab writes each of these bodies as the JSON object itself. A consumer
@@ -3054,13 +3062,26 @@ below declares `"encoding": "json"`.
 
 ```json
 {
-  "vcon": "0.4.0",
-  "uuid": "018bcfe5-6800-8026-aac2-5880ab8d0d55",
-  "created_at": "2026-10-28T01:37:45.563679561+00:00",
+  "vcon": "0.5.0",
+  "uuid": "018bcfe5-6800-8243-bd27-5c635b6399a4",
+  "created_at": "2026-12-16T12:11:24.861832094+00:00",
   "subject": "SIP call test-call-1@192.0.2.1",
   "extensions": [
     "sip-signaling",
     "CC"
+  ],
+  "sessions": [
+    {
+      "start": "2023-11-14T22:13:20+00:00",
+      "duration": 60.0,
+      "parties": [
+        0,
+        1
+      ],
+      "dialog": [
+        0
+      ]
+    }
   ],
   "parties": [
     {
@@ -3077,7 +3098,33 @@ below declares `"encoding": "json"`.
     {
       "validation": "none",
       "role": "observer",
-      "sip_user_agent": "sipnab/0.5.231 (observer; node capture-01)"
+      "sip_user_agent": "sipnab/0.5.294 (observer; node capture-01)"
+    }
+  ],
+  "events": [
+    {
+      "type": "join",
+      "time": "2023-11-14T22:13:22+00:00",
+      "sessions": 0,
+      "party": 0
+    },
+    {
+      "type": "join",
+      "time": "2023-11-14T22:13:22+00:00",
+      "sessions": 0,
+      "party": 1
+    },
+    {
+      "type": "drop",
+      "time": "2023-11-14T22:14:20+00:00",
+      "sessions": 0,
+      "party": 0
+    },
+    {
+      "type": "drop",
+      "time": "2023-11-14T22:14:20.100+00:00",
+      "sessions": 0,
+      "party": 1
     }
   ],
   "dialog": [
@@ -3092,28 +3139,6 @@ below declares `"encoding": "json"`.
       "parties": [
         0,
         1
-      ],
-      "party_history": [
-        {
-          "party": 0,
-          "time": "2023-11-14T22:13:22+00:00",
-          "event": "join"
-        },
-        {
-          "party": 1,
-          "time": "2023-11-14T22:13:22+00:00",
-          "event": "join"
-        },
-        {
-          "party": 0,
-          "time": "2023-11-14T22:14:20+00:00",
-          "event": "drop"
-        },
-        {
-          "party": 1,
-          "time": "2023-11-14T22:14:20.100+00:00",
-          "event": "drop"
-        }
       ]
     }
   ],
@@ -3498,10 +3523,10 @@ below declares `"encoding": "json"`.
         "media_note": "No RTP streams to export",
         "messages_evicted": 0,
         "node": "capture-01",
-        "note": "Produced by sipnab 0.5.231 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+        "note": "Produced by sipnab 0.5.294 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
         "sip_discarded_by_port_gate": 0,
         "sip_discarded_by_websocket_gate": 0,
-        "sipnab_version": "0.5.231",
+        "sipnab_version": "0.5.294",
         "streams_rotated": 0,
         "undecodable_frames": 0
       }
@@ -3512,7 +3537,7 @@ below declares `"encoding": "json"`.
       "type": "report",
       "dialog": 0,
       "vendor": "sipnab",
-      "product": "sipnab 0.5.231 (passive observer; not a recording system)",
+      "product": "sipnab 0.5.294 (passive observer; not a recording system)",
       "schema": "sipnab-dialog-diagnosis/1",
       "mediatype": "application/json",
       "encoding": "json",
@@ -3530,10 +3555,10 @@ below declares `"encoding": "json"`.
           "media_note": "No RTP streams to export",
           "messages_evicted": 0,
           "node": "capture-01",
-          "note": "Produced by sipnab 0.5.231 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+          "note": "Produced by sipnab 0.5.294 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
           "sip_discarded_by_port_gate": 0,
           "sip_discarded_by_websocket_gate": 0,
-          "sipnab_version": "0.5.231",
+          "sipnab_version": "0.5.294",
           "streams_rotated": 0,
           "undecodable_frames": 0
         },
@@ -3575,75 +3600,139 @@ and once inside the report, with the same value.
 
 ## What the Dialog Object says about the call
 
-The first Dialog Object describes the call's signaling.
-sipnab fills these fields from what the capture shows, and leaves a field out when the capture does not show it.
+draft-ietf-vcon-vcon-core-05 spreads what core-04 put on one Dialog Object over three arrays.
+sipnab fills each from what the capture shows, and leaves a member out when the capture does not show it.
 
+| Array | What sipnab writes in it |
+|---|---|
+| `sessions` | One Session Object per SIP dialog: when the leg ran, who was on it and who placed it |
+| `dialog` | The signaling object first, then one `text` object per SIP MESSAGE |
+| `events` | What a party did and when: `join`, `drop`, `hold`, `unhold`, key presses and transfers |
+
+### `sessions`: one per SIP dialog
+
+[Section 4.1.10 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.10) requires a Session Object beside any Dialog Object, and [section 4.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2) defines it.
+sipnab writes one for each SIP dialog.
+A container for one leg has one, at index 0.
+A [`grouping = "call"`](#calls-through-a-pbx-or-a-b2bua) container has one per leg, in leg order.
+
+- `start` is the first message of the dialog that sipnab saw.
+- `duration` is the seconds from `start` to the first BYE.
+  - It is absent when the capture holds no BYE, because the end is then not known.
+  - When the container carries a recording that lost frames from its start, `duration` runs to the last media packet if that is later.
+    The recording's own `start` and `duration` are then the file's, and the Session Object's are the call's.
+    [`[limits] max_audio_bytes`](config-reference.md#limits) says when sipnab releases frames.
 - `parties` is `[0, 1]`: the `From` party, then the `To` party.
-  - [Section 4.3.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4) makes `parties` a SHOULD on a `recording` and optional on an `incomplete`.
-  - On an `incomplete` object it names the two parties the call tried to connect.
-  - A container that carries audio lists the parties per channel instead, and only when sipnab can attribute every channel.
+  - [Section 4.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.3) makes these the receivers of the session's dialog.
+  - The observer is never in it: sipnab took no part in the call.
 - `originator` is absent when party 0 is the caller.
-  - [Section 4.3.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.5) writes it only when the first listed party is not the originator.
+  - [Section 4.2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.4) writes it only when the first listed party is not the originator.
   - Party 0 is the caller when the capture holds the request that created the dialog, which carries no `To` tag.
   - When the capture joined the call later, the caller is not known.
     sipnab then adds an empty party, which carries only `validation`, before the observer, and `originator` names it.
-    Section 4.3.5 gives that form for an originator that is not known.
-- `duration` is the conversation in seconds, from the 200 to the initial INVITE to the BYE.
-  - [Section 4.3.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.3) defines `duration` in seconds.
-  - It is absent when the capture lacks the initial INVITE, its 200 or the BYE.
-  - `start` stays the first message sipnab saw, so `start` plus `duration` is not the end of the call.
-  - On an object with no `body` or `url`, `duration` is not the length of any recording.
-    A consumer that reads `duration` to size media must check for content first.
-
+    Section 4.2.4 gives that form for an originator that is not known.
 - `session_id` is the [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) `Session-ID` of the first message that carried the header.
+  - [Section 4.2.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.5) puts it on the Session Object when it applies to the whole session, which a SIP dialog's does.
   - It always has both members, `local` and `remote`, each 32 hexadecimal digits in lower case.
   - A half the header does not carry, or carries as the nil UUID, is the nil UUID, 32 zeros.
-    [Section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12) says the nil UUID SHOULD stand for the end that has none.
+    [Section 4.5.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.9) says the nil UUID SHOULD stand for the end that has none.
     A first INVITE carries only its sender's half, so its `remote` is the nil UUID.
   - It is absent when the capture holds no `Session-ID`, when either half is not a UUID, and when both halves are the nil UUID.
   - `--redact` replaces each UUID with its pseudonym and leaves a nil UUID as it is.
+- `dialog` lists the index of every Dialog Object of the leg.
+  Each Dialog Object is in exactly one Session Object.
 
+A transfer adds Session Objects with no member, `{}`.
+[A transfer the capture shows accepted](#a-transfer-the-capture-shows-accepted) says which and why.
+
+### `dialog`: the signaling object
+
+The first Dialog Object of a leg describes its signaling.
+
+- `parties` names who contributed to the dialog, per [section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4).
+  - On a `recording` with no content it is `[0, 1]`, the `From` party and the `To` party.
+  - On an `incomplete` object it is the caller alone, because the call it tried to place never carried the other party.
+  - A container that carries audio lists the parties per channel instead, and only when sipnab can attribute every channel.
+- `duration` is the conversation in seconds, from the 200 to the initial INVITE to the BYE.
+  - [Section 4.5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.3) defines `duration` in seconds.
+  - It is absent when the capture lacks the initial INVITE, its 200 or the BYE.
+  - `start` stays the first message sipnab saw, so `start` plus `duration` is not the end of the call.
+    The Session Object's `start` and `duration` give that.
+  - On an object with no `body` or `url`, `duration` is not the length of any recording.
+    A consumer that reads `duration` to size media must check for content first.
 - `sip_cseq` is the CSeq number of the request that created the dialog.
   - [Section 5.4 of draft-howe-vcon-sip-signaling-00](https://datatracker.ietf.org/doc/html/draft-howe-vcon-sip-signaling-00#section-5.4) defines it as "the sequence number from the CSeq header field of the INVITE or other dialog-creating request".
   - It is absent when the capture joined after that request.
 
-- `party_history` lists what the capture shows each party doing, in time order, per [section 4.3.13](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.13).
-  - Each entry has `party`, `time` and `event`.
-  - `join`: both parties, at the 200 to the initial INVITE, when the capture holds that INVITE and its 200.
-  - `drop`: the sender of the first BYE, at the BYE, and the other party at the 2xx that answers it.
-  - `hold`: a re-INVITE or UPDATE whose audio is `sendonly` or `inactive` puts the other party on hold, at the request.
-  - `unhold`: a later `sendrecv` offer from the same sender takes that party off hold.
-    A `recvonly` offer changes nothing.
-  - `keydown` and `keyup` carry the digit in `button`, and appear only from a rule with `dtmf_events = true`.
-    - An INFO with `application/dtmf-relay` is a `keydown` at the INFO and a `keyup` after its stated `Duration`.
-    - An [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733.html) telephone event is a `keyup` at its end packet and a `keydown` its duration before.
-      The event belongs to the party whose own SDP advertised the sending socket.
-      When no SDP advertised the sending socket, the party whose SDP advertised the destination socket received the event, and the other party of the two sent it.
-      This is the same SDP endpoint that links the stream to its dialog.
-    - The rule turns telephone-event decoding on for the run.
-    - sipnab keeps at most 256 telephone events per RTP stream. It drops later ones.
-  - sipnab writes no `mute` or `unmute`, because SIP carries no signal for either.
-  - A message whose tags match neither party adds nothing.
-    An event adds nothing when neither party advertised its sending socket and no single party advertised its destination socket, because then sipnab cannot name a party as the receiver.
-  - `--redact` removes `keydown` and `keyup`, because a digit can be a PIN, and keeps the rest.
-  - A container that holds several legs moves each entry's `party` with the rest of the party indices.
+### What each party did
+
+`events` lists what the capture shows each party doing, in time order, per [section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3).
+It is a member of the container, not of a Dialog Object, and it is absent when the capture shows no event.
+
+- Each entry has `type`, `time`, `party` and `sessions`.
+  - `sessions` is one index: the Session Object of the leg the event happened on.
+- `join`: both parties, at the 200 to the initial INVITE, when the capture holds that INVITE and its 200.
+- `drop`: the sender of the first BYE, at the BYE, and the other party at the 2xx that answers it.
+- `hold`: a re-INVITE or UPDATE whose audio is `sendonly` or `inactive` puts the other party on hold, at the request.
+- `unhold`: a later `sendrecv` offer from the same sender takes that party off hold.
+  A `recvonly` offer changes nothing.
+- `keydown` and `keyup` carry the digit in `button`, and appear only from a rule with `dtmf_events = true`.
+  - An INFO with `application/dtmf-relay` is a `keydown` at the INFO and a `keyup` after its stated `Duration`.
+  - An [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733.html) telephone event is a `keyup` at its end packet and a `keydown` its duration before.
+    The event belongs to the party whose own SDP advertised the sending socket.
+    When no SDP advertised the sending socket, the party whose SDP advertised the destination socket received the event, and the other party of the two sent it.
+    This is the same SDP endpoint that links the stream to its dialog.
+  - The rule turns telephone-event decoding on for the run.
+  - sipnab keeps at most 256 telephone events per RTP stream. It drops later ones.
+- sipnab writes no `mute` or `unmute`, because SIP carries no signal for either.
+- A message whose tags match neither party adds nothing.
+  An event adds nothing when neither party advertised its sending socket and no single party advertised its destination socket, because then sipnab cannot name a party as the receiver.
+- `--redact` removes `keydown` and `keyup`, because a digit can be a PIN, and keeps the rest.
+- A container that holds several legs moves each entry's `party` and `sessions` with the rest of the indices.
+
+### A transfer the capture shows accepted
+
+A REFER ([RFC 3515](https://www.rfc-editor.org/rfc/rfc3515.html)) that the capture shows answered with a 2xx becomes one Event Object, per [section 4.3.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.1.3).
+
+| Member | Value |
+|---|---|
+| `type` | `consultative-transfer` when `Refer-To` carries a `Replaces`, which names a call the transferor already has with the target. `blind-transfer` otherwise |
+| `time` | When sipnab captured the REFER |
+| `sessions` | The leg that carried the REFER |
+| `party` | The party that sent the REFER, the transferor |
+| `transferee` | The other party of the leg |
+| `transfer_target` | A Party Object sipnab adds for the `Refer-To` URI |
+| `target_session` | A Session Object for the call between the transferee and the target |
+| `consultation` | On `consultative-transfer` only: a Session Object for the call the transferor has with the target |
+
+- The target and consultation calls are other SIP dialogs.
+  This container does not hold them, so each is a Session Object with no member, `{}`.
+  Section 4.3.1.3 asks for a Session Object of its own for each role, so two transfers on one leg add separate ones.
+- One REFER is one event: a retransmission has the same sender tag and CSeq.
+- A REFER makes no event in three cases, and the completeness note counts each.
+  - The capture holds no 2xx answer to it. A refused REFER transferred nothing, and an unanswered one may not have.
+  - Its `Refer-To` names no SIP URI, so there is no target to name.
+  - Its tag matches neither party, so the transferor would be a guess.
+- sipnab writes no `consultation-start`, `transfer-abandoned`, `transfer-recall` or `conference-add`.
+  A REFER and its answer do not show which of them happened.
 
 ### Text a party sent
 
-Each SIP MESSAGE ([RFC 3428](https://www.rfc-editor.org/rfc/rfc3428.html)) that carries content becomes a Dialog Object of type `text`, per [section 4.3.1.3 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.3).
+Each SIP MESSAGE ([RFC 3428](https://www.rfc-editor.org/rfc/rfc3428.html)) that carries content becomes a Dialog Object of type `text`, per [section 4.5.1.2 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.2).
 These objects come after every other Dialog Object, so they move no index.
 
 - There is one per message, and a retransmission with the same sender and CSeq is the same message.
 - `start` is when sipnab captured the message.
   Section 4.3.2 uses the send time when the typing time is not known.
-- `parties` lists the sender first, then the other party, so the sender is the originator and `originator` stays absent.
+- `parties` is the sender alone, the one contributor.
+  The receiver is in the Session Object's `parties`.
   - It is absent when the message's tag names neither party.
 - `mediatype` is the message's `Content-Type`, and the body is inline.
   - sipnab keeps the parameters: `text/plain;charset=UTF-8` stays `text/plain;charset=UTF-8`.
     A reader needs the `charset` to decode the body.
   - A message without a `Content-Type` is `text/plain`.
   - A `Content-Type` that does not begin with a type, a slash and a subtype becomes `application/octet-stream`.
-    [Section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2) defines the value as a type, a slash and a subtype.
+    [Section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2) defines the value as a type, a slash and a subtype.
   - A UTF-8 body uses `encoding: "none"`; any other body is base64url.
 - A MESSAGE with no body is not a text dialog, and neither is an `application/im-iscomposing+xml` typing indication ([RFC 3994](https://www.rfc-editor.org/rfc/rfc3994.html)).
 - `--redact` removes the body, `encoding` and `mediatype`, and keeps `start` and `parties`, as it does for a recording.
@@ -3841,8 +3930,8 @@ places in the container. This section says how to read both.
 
 ### How sipnab types the Dialog Object
 
-The core draft's `type` takes five values: `recording`, `recording-set`,
-`text`, `transfer` and `incomplete`. sipnab chooses by what the object
+The core draft's `type` takes three values: `recording`, `text` and
+`incomplete`. sipnab chooses by what the object
 carries, and by the one outcome it can observe, a final failure:
 
 | The object holds | `type` | `disposition` |
@@ -3852,12 +3941,12 @@ carries, and by the one outcome it can observe, a final failure:
 | no content, an observed final failure | `incomplete` | the reason, always |
 
 The middle row is the placeholder of
-[section 4.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3).
+[section 4.5 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5).
 
 - It is for a dialog the producer knows occurred but holds little or nothing from.
 - Such a Dialog Object "contains only
   the type parameter". For a call that reached setup, its type is `recording`.
-- [Section 4.3.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.8) waives `mediatype` when the content is
+- [Section 4.5.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.5) waives `mediatype` when the content is
   absent.
 - "No observed failure" covers:
   - an answered call,
@@ -3874,7 +3963,7 @@ and raise on the placeholder.
 `disposition` names a failure **only** when sipnab saw the final response that
 caused it.
 
-- [Section 4.3.11 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.11) makes `disposition` a MUST
+- [Section 4.5.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.8) makes `disposition` a MUST
   on an incomplete object, and no value in its closed set means "not observed".
 - So its absence never means "the call succeeded".
 
@@ -4016,14 +4105,14 @@ Both are always present, including as `false` and `0`.
   - MCP `export_vcon` refuses it by `call_id`.
     It leaves it out of a filtered export, counting it in `withheld_by_deny`.
 - `--content-deny-tombstone` writes an identity-only container for it instead,
-  carrying a `redacted` object
-  ([section 4.1.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)).
+  carrying a `redacted_from` object
+  ([section 4.1.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)).
   - It has no message trace, no media and no bodies.
-  - One case carries `amended` and no `redacted`: an encrypting or signing rule
+  - One case carries `amended_from` and no `redacted_from`: an encrypting or signing rule
     wrote the call, and a later message then carried the header.
     - The identity-only container is then a later version of the call. See
       [When an encrypted call changes](#when-an-encrypted-call-changes).
-    - Section 4.1.8 allows only one of `redacted` and `amended`.
+    - Section 4.1.8 allows only one of `redacted_from` and `amended_from`.
     - The container's note still says that sipnab withheld the content.
   - A tombstone shows that the call existed. Leave the flag off when the
     header means "this call must leave no trace".
@@ -4402,7 +4491,7 @@ paged.
 ### A signed, encrypted or compressed container
 
 A vCon arrives in one of three JSON forms, and a producer may compress any of them
-([draft-ietf-vcon-vcon-core-04 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4)).
+([draft-ietf-vcon-vcon-core-05 section 6.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.4)).
 Every reader opens each one with the same step: `-I`, `analyze_vcon`,
 `validate_vcon`, `POST /v1/vcon/analyze` and `POST /v1/vcon/validate`.
 
@@ -4412,17 +4501,17 @@ Every reader opens each one with the same step: `-I`, `analyze_vcon`,
   - `sessions` and `events` are the two markers that section 6.4 of
     draft-ietf-vcon-vcon-core-05 adds to the four of core-04. sipnab writes
     neither.
-- The gzip format ([section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-6.2)):
+- The gzip format ([section 7.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-7.2)):
   - sipnab knows it by the gzip magic bytes `1f 8b`, under any file name.
   - It inflates it, up to 64 MiB, and reads the form inside.
   - A gzip-compressed capture inflates to a capture and stays a capture.
-- The signed form ([section 5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2)):
+- The signed form ([section 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2)):
   - sipnab verifies the signature against the first certificate in `x5c`.
   - It refuses a container whose signature does not verify.
   - It refuses a container whose signature names another `uuid` than the vCon
     it signs ([The uuid a signature names](#the-uuid-a-signature-names)).
   - It needs no key.
-- The encrypted form ([section 5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.3)):
+- The encrypted form ([section 6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3)):
   - sipnab decrypts it with the private key `--vcon-key` names, or
     `[vcon_input] key`. The key file must be readable by its owner only.
   - It then verifies the signed form inside. It refuses an encrypted container
@@ -4461,7 +4550,7 @@ sipnab -N -I sealed --vcon-key recipient.key --json-dialogs --no-cli-print --qui
 Without `--vcon-key`, a container named with `-I` stops the run with exit 1:
 
 ```text
-cannot open the vCon container: the container is encrypted (draft-ietf-vcon-vcon-core-04 section 5.3), and no decryption key was given: give --vcon-key, or [vcon_input] key in the config file
+cannot open the vCon container: the container is encrypted (draft-ietf-vcon-vcon-core-05 section 6.3), and no decryption key was given: give --vcon-key, or [vcon_input] key in the config file
 ```
 
 A gzip format vCon reads like any other:
@@ -4520,7 +4609,7 @@ The MCP and REST readers:
 A signature's `header` may carry the `uuid` of the vCon in the payload, so
 that a store can file the container without verifying it. The signature does
 not cover that header.
-[draft-ietf-vcon-vcon-core-04 section 5.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.2.2)
+[draft-ietf-vcon-vcon-core-05 section 6.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.2)
 says a reader should compare the two once the signature verifies, and
 section 6.2.2 of draft-ietf-vcon-vcon-core-05 says the same. sipnab compares
 them:
@@ -4552,7 +4641,7 @@ vcon-server makes the same check when it stores a signed vCon, and answers
 A container's `critical` parameter lists the extensions a reader must support
 to interpret it.
 
-- [Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4)
+- [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4)
   says a reader that does not support one "MUST NOT attempt to process or
   operate on the vCon, except to reject it or report unsupported content".
 - sipnab supports the two extensions its own containers declare, `sip-signaling` and `CC`.
@@ -4602,7 +4691,7 @@ for that container. The MCP tool and the REST route list it in
     - That form stores no addressing. So those messages carry
       `0.0.0.0:0`, and the finding says so.
   - A container with neither form holds nothing to analyze.
-    An example is the recording-only example in core-04 Appendix A.
+    An example is the recording-only example in core-05 Appendix B.
     sipnab skips it with that reason.
 - **Detection is by content.**
   - sipnab reads a file whose first character other
@@ -4655,7 +4744,7 @@ for that container. The MCP tool and the REST route list it in
 
 By default sipnab keys a container's uuid on the node, the dialog and the capture
 (see [What this does not do](#what-this-does-not-do)). That departs from
-[draft-ietf-vcon-vcon-core-04 section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2),
+[draft-ietf-vcon-vcon-core-05 section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2),
 which says:
 
 <!-- vale Google.Passive = NO -->

@@ -497,7 +497,7 @@ impl<'de> serde::Deserialize<'de> for Members {
 /// inflated first, up to the `--vcon-fetch-max-size` default; one that does
 /// not inflate, or inflates past it, is refused.
 pub fn container_uuid(container: &[u8]) -> Result<String, String> {
-    // A gzip format container (draft-ietf-vcon-vcon-core-04 section 6.2)
+    // A gzip format container (draft-ietf-vcon-vcon-core-05 section 7.2)
     // carries its uuid inside the gzip.
     let inflated;
     let container = if container.starts_with(&crate::output::vcon_jose::GZIP_MAGIC) {
@@ -510,7 +510,7 @@ pub fn container_uuid(container: &[u8]) -> Result<String, String> {
     let doc: serde_json::Value =
         serde_json::from_slice(container).map_err(|e| format!("the container is not JSON: {e}"))?;
     // The signed and encrypted forms carry the uuid in a header, readable
-    // without the key (draft-ietf-vcon-vcon-core-04 sections 5.2.2 and
+    // without the key (draft-ietf-vcon-vcon-core-05 sections 6.2.2 and
     // 5.3.1).
     let uuid = doc
         .get("uuid")
@@ -1870,7 +1870,7 @@ pub(crate) fn request_head(
 /// The `Content-Type` a container's bytes go with: `application/vcon+gzip`
 /// for the gzip format, known by the gzip magic bytes 1f 8b
 /// ([RFC 1952 section 2.3.1](https://www.rfc-editor.org/rfc/rfc1952.html#section-2.3.1)),
-/// as [draft-ietf-vcon-vcon-core-04 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4)
+/// as [draft-ietf-vcon-vcon-core-05 section 6.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.4)
 /// says it should be identified "when a media type is available, such as in
 /// the \[HTTPS\] Content-Type header"; `json_type` for a JSON container.
 #[must_use]
@@ -2799,7 +2799,7 @@ mod tests {
         assert!(container_uuid(b"not json").is_err());
     }
 
-    /// A signed or encrypted container carries its uuid where core-04 puts
+    /// A signed or encrypted container carries its uuid where core-05 puts
     /// it for reading without the key: the JWE `unprotected` header and the
     /// JWS signature `header`. The same path checks apply there.
     #[test]

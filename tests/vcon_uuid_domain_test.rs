@@ -2,11 +2,11 @@
 // SPDX-FileCopyrightText: The sipnab contributors
 
 //! `[vcon] uuid_domain`, on the shipped binary: a container's uuid follows
-//! the layout of draft-ietf-vcon-vcon-core-04 section 4.1.2, a value that is
+//! the layout of draft-ietf-vcon-vcon-core-05 section 4.1.2, a value that is
 //! not a fully qualified host name is refused at startup naming the key, and
 //! a run without the key writes the uuid it wrote before.
 //!
-//! [Section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2):
+//! [Section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2):
 //! "The value of the string SHOULD be generated using the version 8 UUID
 //! defined in [UUID] which is generated identically to a version 7 UUID with
 //! the exception that: rand_b/custom_c is generated from the high 62 bits of

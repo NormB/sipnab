@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! `--vcon-resign`: the long-term archiving of draft-ietf-vcon-vcon-core-04
-//! section 5.2.3, on the shipped binary. "Before the expiration of the JWS1
+//! `--vcon-resign`: the long-term archiving of draft-ietf-vcon-vcon-core-05
+//! section 6.2.3, on the shipped binary. "Before the expiration of the JWS1
 //! signing certificate, the content of JWS1 (the vCon) is verified and then
 //! JWS1 is signed as the payload to construct JWS2." Reading walks the
 //! nesting: every layer's signature verifies, and the outermost signer is

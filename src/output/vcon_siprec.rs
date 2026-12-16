@@ -45,7 +45,7 @@ pub const RECORDING_SERVER_ROLE: &str = "recording-server";
 /// `purpose` of the attachment that maps each recorded stream to the party
 /// that sends it.
 ///
-/// Vendor-prefixed for the reason the completeness attachment is: core-04 has
+/// Vendor-prefixed for the reason the completeness attachment is: core-05 has
 /// no member for it, so a consumer that does not know it skips it.
 pub const SIPREC_STREAMS_PURPOSE: &str = "sipnab-siprec-streams";
 

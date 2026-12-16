@@ -1173,8 +1173,8 @@ pub const FORWARD_KINDS: &[&str] = &["generic", "vcon-store", "conserver"];
 
 /// The media types `--vcon-forward-content-type` and
 /// `[vcon_forward] content_type` accept for a JSON container, the default
-/// first. `application/vcon` is the type draft-ietf-vcon-vcon-core-04
-/// section 6.1 registers. A gzip format container always goes as
+/// first. `application/vcon` is the type draft-ietf-vcon-vcon-core-05
+/// section 7.1 registers. A gzip format container always goes as
 /// `application/vcon+gzip` (section 5.4).
 pub const FORWARD_CONTENT_TYPES: &[&str] = &[
     "application/json",
@@ -1408,7 +1408,7 @@ impl VconFetchConfig {
 }
 
 /// `[vcon_input]`: how the vCon readers open a signed or encrypted
-/// container (draft-ietf-vcon-vcon-core-04 sections 5.2 and 5.3). The
+/// container (draft-ietf-vcon-vcon-core-05 sections 6.2 and 5.3). The
 /// readers are `-I`, the MCP `analyze_vcon` and `validate_vcon` tools, and
 /// `POST /v1/vcon/analyze` and `POST /v1/vcon/validate`. Each key is the
 /// value of the flag of the same meaning, which overrides it.
@@ -2089,7 +2089,7 @@ pub struct VconConfig {
     /// The `compress` of every encrypting `[[vcon.rule]]` that sets none.
     pub compress: Option<String>,
     /// A fully qualified host name. When set, every container uuid this
-    /// process mints follows the layout of draft-ietf-vcon-vcon-core-04
+    /// process mints follows the layout of draft-ietf-vcon-vcon-core-05
     /// section 4.1.2, with the high 62 bits of SHA-1 over this name in
     /// `rand_b`. Unset keeps the node-keyed uuid. See
     /// [`normalize_uuid_domain`] for what is accepted.
@@ -2316,7 +2316,7 @@ pub struct VconRuleConfig {
     /// The PEM certificate, or a list of them, holding the RSA or EC P-256
     /// key each recipient of this rule's containers opens them with. Set,
     /// the rule writes only the encrypted form of
-    /// draft-ietf-vcon-vcon-core-04 section 5.3: signed with `sign_key` and
+    /// draft-ietf-vcon-vcon-core-05 section 6.3: signed with `sign_key` and
     /// `sign_cert`, then encrypted once, to every recipient.
     #[serde(default)]
     pub encrypt_to: Option<PathList>,
@@ -2329,8 +2329,8 @@ pub struct VconRuleConfig {
     #[serde(default)]
     pub sign_cert: Option<std::path::PathBuf>,
     /// For an encrypting rule: `none` (the default) signs the vCon as it is;
-    /// `gzip` signs its gzip instead, as draft-ietf-vcon-vcon-core-04 section
-    /// 5.2 allows, and the encrypted form names `cty: "application/vcon+gzip"`.
+    /// `gzip` signs its gzip instead, as draft-ietf-vcon-vcon-core-05 section
+    /// 6.2 allows, and the encrypted form names `cty: "application/vcon+gzip"`.
     #[serde(default)]
     pub compress: Option<String>,
     /// What an encrypting rule writes when a call it already wrote changes:
@@ -2344,8 +2344,8 @@ pub struct VconRuleConfig {
     /// producer. Default `false`. Refused under `--redact`.
     #[serde(default)]
     pub sip_messages: Option<bool>,
-    /// Write each DTMF key press as `keydown` and `keyup` events in the
-    /// signaling Dialog Object's `party_history`, with the digit, from INFO
+    /// Write each DTMF key press as `keydown` and `keyup` Event Objects in
+    /// the container's `events`, with the digit, from INFO
     /// `application/dtmf-relay` and RFC 4733 telephone events. Turns
     /// telephone-event decoding on for the run. Default `false`: a digit can
     /// be a PIN. Removed under `--redact`.
@@ -2362,14 +2362,14 @@ pub struct VconRuleConfig {
     /// The SIP header whose value becomes `interaction_id` (section 3.2.3).
     #[serde(default)]
     pub interaction_id_header: Option<String>,
-    /// `true`: write the signed form of draft-ietf-vcon-vcon-core-04 section
-    /// 5.2 alone, signed with `sign_key` and `sign_cert`, with no
+    /// `true`: write the signed form of draft-ietf-vcon-vcon-core-05 section
+    /// 6.2 alone, signed with `sign_key` and `sign_cert`, with no
     /// encryption. Refused beside the rule's own `encrypt_to`. Default
     /// `false`: a rule signs only as the inner layer of the encrypted form.
     #[serde(default)]
     pub sign_only: Option<bool>,
     /// An `https://` URL serving the PEM chain of `sign_cert`: written as
-    /// each signature's `x5u` (draft-ietf-vcon-vcon-core-04 section 5.2.2),
+    /// each signature's `x5u` (draft-ietf-vcon-vcon-core-05 section 6.2.2),
     /// beside its `x5c`.
     #[serde(default)]
     pub sign_cert_url: Option<String>,

@@ -416,7 +416,7 @@ fn only_container(dir: &Path) -> Result<(serde_json::Value, u64), TestError> {
     Ok((serde_json::from_slice(&bytes)?, bytes.len() as u64))
 }
 
-/// `compress = "gzip"` signs the gzip of the vCon (core-04 section 5.2) and
+/// `compress = "gzip"` signs the gzip of the vCon (core-05 section 6.2) and
 /// names `cty` `application/vcon+gzip` (section 5.3.1); `compress = "none"`
 /// and no `compress` name `application/vcon`. Each decrypts to the same
 /// vCon. No container carries a JWE `zip`.

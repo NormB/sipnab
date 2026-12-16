@@ -10,6 +10,8 @@
 #[path = "support/pcap_build.rs"]
 mod pcap_build;
 mod support;
+#[path = "support/vcon_core05.rs"]
+mod vcon_core05;
 
 use std::path::Path;
 use std::process::Command;
@@ -111,7 +113,7 @@ fn each_leg_names_the_other_legs_container() -> Result<(), TestError> {
     let written = containers(&dir)?;
     assert_eq!(written.len(), 2, "{stderr}");
     let (a, b) = (&written[0].1, &written[1].1);
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     for container in [a, b] {
         support::schema::assert_valid(&validator, container, "a linked leg's container");
     }
@@ -324,38 +326,21 @@ fn attachment(container: &serde_json::Value, purpose: &str) -> Option<serde_json
         .filter(serde_json::Value::is_object)
 }
 
-/// Every party and dialog index the container holds points inside it.
+/// Every index the container holds points inside it, every Dialog Object is
+/// in one Session Object, and nothing core-05 removed is there
+/// (`tests/support/vcon_core05.rs`).
 fn assert_indices_resolve(v: &serde_json::Value) -> Result<(), TestError> {
-    let parties = v["parties"].as_array().ok_or("parties")?.len() as u64;
-    let dialogs = v["dialog"].as_array().ok_or("dialog")?.len() as u64;
-    for d in v["dialog"].as_array().ok_or("dialog")? {
-        for p in d["parties"].as_array().into_iter().flatten() {
-            assert!(p.as_u64().ok_or("index")? < parties, "{d}");
-        }
-        for key in ["transferor", "transferee", "transfer_target"] {
-            if let Some(p) = d[key].as_u64() {
-                assert!(p < parties, "{key} {d}");
-            }
-        }
-        for key in ["original", "consultation", "recording_set"] {
-            if let Some(i) = d[key].as_u64() {
-                assert!(i < dialogs, "{key} {d}");
-            }
-        }
+    let broken = vcon_core05::broken_rules(v);
+    if broken.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("{broken:#?}\n{v:#}").into())
     }
-    for a in v["attachments"].as_array().ok_or("attachments")? {
-        assert!(a["party"].as_u64().ok_or("party")? < parties, "{a}");
-        assert!(a["dialog"].as_u64().ok_or("dialog")? < dialogs, "{a}");
-    }
-    for a in v["analysis"].as_array().ok_or("analysis")? {
-        assert!(a["dialog"].as_u64().ok_or("dialog")? < dialogs, "{a}");
-    }
-    Ok(())
 }
 
 /// `grouping = "call"`: both legs in one container, each leg's signaling and
 /// parties present, the tie stated, every index resolving, the container
-/// valid core-04.
+/// valid core-05.
 #[test]
 fn a_call_rule_writes_both_legs_in_one_container() -> Result<(), TestError> {
     let home = tempfile::tempdir()?;
@@ -425,7 +410,7 @@ fn a_call_rule_writes_both_legs_in_one_container() -> Result<(), TestError> {
         None,
         "no link to leg containers that were not written"
     );
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     support::schema::assert_valid(&validator, v, "a call container");
     Ok(())
 }
@@ -660,7 +645,7 @@ fn a_call_container_maps_every_channel_to_its_own_legs_party() -> Result<(), Tes
     }
     channels.sort_unstable();
     assert_eq!(channels, [0, 1, 2, 3], "every party has a channel: {v}");
-    let validator = support::schema::load_validator("vcon.schema.json")?;
+    let validator = support::schema::load_validator("vcon-0.5.0.schema.json")?;
     support::schema::assert_valid(&validator, v, "a call container with audio");
     Ok(())
 }

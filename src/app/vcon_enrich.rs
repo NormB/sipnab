@@ -5,7 +5,7 @@
 //!
 //! Before a rule's container is written, each enrichment service the rule is
 //! named in is sent the call's container (without sipnab's own analysis) and
-//! its audio, and answers with core-04 Analysis Objects, which are appended.
+//! its audio, and answers with core-05 Analysis Objects, which are appended.
 //! The service is the operator's: a URL or a program they name. sipnab chooses
 //! no model and bundles none.
 //!
@@ -20,7 +20,7 @@
 //! One JSON document, POSTed to a URL or written to a program's stdin:
 //!
 //! ```json
-//! {"schema": "sipnab-enrichment-request/1", "service": "stt",
+//! {"schema": "sipnab-enrichment-request/2", "service": "stt",
 //!  "vcon": { ...the container, analysis holding only earlier services' answers... },
 //!  "audio": [{"dialog": 0, "sip_call_id": "...", "mediatype": "audio/wav",
 //!             "encoding": "base64url", "body": "..."}]}
@@ -65,7 +65,7 @@ const ENRICH_TRUST: crate::tls_files::TrustNames<'static> = crate::tls_files::Tr
 pub const ENRICHMENT_PURPOSE: &str = "sipnab-enrichment";
 
 /// The request's `schema` value.
-pub const REQUEST_SCHEMA: &str = "sipnab-enrichment-request/1";
+pub const REQUEST_SCHEMA: &str = "sipnab-enrichment-request/2";
 
 /// How long a service is waited for when `timeout_secs` is not set.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
@@ -383,7 +383,7 @@ pub fn enrich(
 
 /// List `extension` in the container's `extensions`, once.
 ///
-/// [Section 4.1.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.3):
+/// [Section 4.1.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.3):
 /// `extensions` "SHOULD contain the list of names of all vCon extensions for
 /// any parameters used that are not defined in this core vCon schema
 /// document". Never `critical`: every extension an enrichment brings in is
@@ -450,7 +450,7 @@ fn input(element: &str, index: usize, content_hash: String) -> serde_json::Value
 ///   sent. An earlier analysis is sent at index `i` of the request and is
 ///   `own + i` in the container.
 /// - With audio, each leg's signaling Dialog Object, hashed over the WAV
-///   sent. That is the value core-04's `content_hash` takes for the same
+///   sent. That is the value core-05's `content_hash` takes for the same
 ///   audio inlined in the container.
 fn request_body(
     container: &Vcon,
@@ -1193,7 +1193,7 @@ fn answer_analysis(
         let encoding = required("encoding")?;
         if !matches!(encoding.as_ref(), "none" | "json" | "base64url") {
             return Err(format!(
-                "analysis {i} has encoding '{encoding}'; core-04 allows none, json and base64url"
+                "analysis {i} has encoding '{encoding}'; core-05 allows none, json and base64url"
             ));
         }
         let body = answer_body(entry, &encoding).ok_or(match encoding.as_ref() {
@@ -1366,7 +1366,7 @@ fn check_wtf(encoding: &str, body: &serde_json::Value) -> Result<(), String> {
 
 /// An analysis entry's body, in the shape its encoding allows.
 ///
-/// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2):
+/// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2):
 /// "\"json\": The value of the body parameter is a JSON value (object,
 /// array, number, string, or one of the literals true, false, or null)", while
 /// `base64url` and `none` describe a string value. A `json` body is therefore
@@ -1464,7 +1464,7 @@ mod tests {
     /// With `encoding: "json"` the body is any JSON value, and it is kept as
     /// that value.
     ///
-    /// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2):
+    /// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2):
     /// "\"json\": The value of the body parameter is a JSON value (object,
     /// array, number, string, or one of the literals true, false, or null)".
     #[test]
@@ -1521,7 +1521,7 @@ mod tests {
             (without("type"), "no type"),
             (without("vendor"), "no vendor"),
             (without("encoding"), "no encoding"),
-            (with("encoding", "gzip".into()), "core-04 allows"),
+            (with("encoding", "gzip".into()), "core-05 allows"),
             (without("body"), "no body"),
             (with("dialog", 3.into()), "names no dialog"),
             (with("type", "".into()), "no type"),
@@ -1682,7 +1682,7 @@ mod tests {
     }
 
     /// The lawful basis attachment of section 5.3 of
-    /// draft-howe-vcon-lawful-basis-02, with the `start` core-04 requires.
+    /// draft-howe-vcon-lawful-basis-02, with the `start` core-05 requires.
     fn lawful_basis() -> serde_json::Value {
         serde_json::json!({
             "purpose": "lawful_basis", "start": "2025-01-02T12:15:30Z",
@@ -1837,15 +1837,17 @@ mod tests {
     ) -> Job {
         Job {
             container: Vcon {
-                vcon: "0.4.0",
+                vcon: "0.5.0",
                 uuid: String::new(),
                 created_at: String::new(),
                 updated_at: None,
                 subject: String::new(),
-                redacted: None,
-                amended: None,
+                redacted_from: None,
+                amended_from: None,
                 extensions: Vec::new(),
+                sessions: Vec::new(),
                 parties: Vec::new(),
+                events: Vec::new(),
                 dialog: Vec::new(),
                 attachments: Vec::new(),
                 analysis: Vec::new(),

@@ -212,7 +212,7 @@ fn vcon_template() -> Option<Template> {
     cfg!(feature = "vcon").then_some(Template {
         uri_template: "sipnab://vcon/{call_id}",
         name: "vCon container by Call-ID",
-        description: "One dialog as a vCon container (draft-ietf-vcon-vcon-core-04), \
+        description: "One dialog as a vCon container (draft-ietf-vcon-vcon-core-05), \
              built by the same function as `export_vcon` with retained audio inline. \
              Complete `call_id` from the Call-IDs the capture holds. Refused past the \
              8 MiB resource limit; `export_vcon` with `media: \"omit\"` carries a \

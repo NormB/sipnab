@@ -2,11 +2,12 @@
 // SPDX-FileCopyrightText: The sipnab contributors
 //! Every citation of the vCon core draft names the revision sipnab implements.
 //!
-//! sipnab implements `draft-ietf-vcon-vcon-core-04`. A link to a section of
-//! `-03` sends a reader to text that `-04` changed or removed: `-03` section
-//! 4.3 allowed a Dialog Object "with no parameters in it", and `-04` does not.
-//! Section numbers alone do not reveal that, because `-04` kept every `-03`
-//! number. So the gate is on the revision in the link, not on the number.
+//! sipnab implements `draft-ietf-vcon-vcon-core-05`. A link to a section of
+//! `-04` sends a reader to text that `-05` changed, removed or renumbered:
+//! `-04` section 4.3 is the Dialog Object and `-05` section 4.3 is the Event
+//! Object, and `-04` section 4.3.13 (`party_history`) has no `-05` section at
+//! all. So the gate is on the revision in the link, and every anchor is
+//! checked against the sections `-05` has.
 //!
 //! Some references to an earlier revision are deliberate and stay:
 //!
@@ -14,12 +15,15 @@
 //!   did against the draft it targeted;
 //! - the dated notes under `website/content/notes/`, which describe a past
 //!   release in the same way;
-//! - the `-03` to `-04` comparison in `docs/design/vcon.md`, between its
-//!   `vcon-core-03-comparison` markers;
+//! - the `-03` to `-04` and `-04` to `-05` comparisons in
+//!   `docs/design/vcon.md`, between their `vcon-core-03-comparison` and
+//!   `vcon-core-04-comparison` markers;
+//! - `-04` in `src/output/vcon_schema.rs`, which still judges a container
+//!   that names `"vcon": "0.4.0"` by the `-04` rules and cites them;
 //! - `-02` in the vcon.store pages and the forwarder, because vcon.store
 //!   implements `-02` and those pages say so.
 //!
-//! Every `-04` anchor is also checked against the sections `-04` has, so a
+//! Every `-05` anchor is also checked against the sections `-05` has, so a
 //! mistyped section number fails here rather than in a reader's browser.
 
 #[path = "support/tracked.rs"]
@@ -31,22 +35,27 @@ type TestError = Box<dyn std::error::Error>;
 const DRAFT_URL: &str = "datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-";
 
 /// The revision sipnab implements.
-const CURRENT: &str = "04";
+const CURRENT: &str = "05";
 
-/// Every section and appendix anchor of `draft-ietf-vcon-vcon-core-04`, read
-/// from the Datatracker HTML rendering of the draft.
-const CORE_04_ANCHORS: &[&str] = &[
+/// Every section and appendix anchor of `draft-ietf-vcon-vcon-core-05`: its
+/// numbered sections and appendices, as the Datatracker HTML rendering of
+/// the draft anchors them.
+const CORE_05_ANCHORS: &[&str] = &[
     "appendix-A",
     "appendix-A.1",
     "appendix-A.2",
     "appendix-A.3",
     "appendix-A.4",
-    "appendix-A.5",
-    "appendix-A.6",
-    "appendix-A.7",
-    "appendix-A.8",
-    "appendix-A.9",
     "appendix-B",
+    "appendix-B.1",
+    "appendix-B.2",
+    "appendix-B.3",
+    "appendix-B.4",
+    "appendix-B.5",
+    "appendix-B.6",
+    "appendix-B.7",
+    "appendix-B.8",
+    "appendix-B.9",
     "appendix-C",
     "appendix-D",
     "appendix-E",
@@ -80,9 +89,17 @@ const CORE_04_ANCHORS: &[&str] = &[
     "section-4.1.9",
     "section-4.1.9.1",
     "section-4.1.10",
+    "section-4.1.10.1",
+    "section-4.1.10.2",
+    "section-4.1.10.3",
+    "section-4.1.10.4",
+    "section-4.1.10.5",
     "section-4.1.11",
     "section-4.1.12",
     "section-4.1.13",
+    "section-4.1.14",
+    "section-4.1.15",
+    "section-4.1.16",
     "section-4.2",
     "section-4.2.1",
     "section-4.2.2",
@@ -92,11 +109,9 @@ const CORE_04_ANCHORS: &[&str] = &[
     "section-4.2.6",
     "section-4.2.7",
     "section-4.2.8",
-    "section-4.2.9",
-    "section-4.2.10",
-    "section-4.2.11",
-    "section-4.2.12",
-    "section-4.2.13",
+    "section-4.2.8.1",
+    "section-4.2.8.2",
+    "section-4.2.8.3",
     "section-4.3",
     "section-4.3.1",
     "section-4.3.1.1",
@@ -104,7 +119,6 @@ const CORE_04_ANCHORS: &[&str] = &[
     "section-4.3.1.3",
     "section-4.3.1.4",
     "section-4.3.1.5",
-    "section-4.3.1.6",
     "section-4.3.2",
     "section-4.3.3",
     "section-4.3.4",
@@ -116,11 +130,6 @@ const CORE_04_ANCHORS: &[&str] = &[
     "section-4.3.10",
     "section-4.3.11",
     "section-4.3.12",
-    "section-4.3.13",
-    "section-4.3.13.1",
-    "section-4.3.14",
-    "section-4.3.15",
-    "section-4.3.16",
     "section-4.4",
     "section-4.4.1",
     "section-4.4.2",
@@ -129,8 +138,18 @@ const CORE_04_ANCHORS: &[&str] = &[
     "section-4.4.5",
     "section-4.4.6",
     "section-4.4.7",
+    "section-4.4.8",
+    "section-4.4.9",
+    "section-4.4.10",
+    "section-4.4.11",
+    "section-4.4.12",
+    "section-4.4.13",
     "section-4.5",
     "section-4.5.1",
+    "section-4.5.1.1",
+    "section-4.5.1.2",
+    "section-4.5.1.3",
+    "section-4.5.1.4",
     "section-4.5.2",
     "section-4.5.3",
     "section-4.5.4",
@@ -139,43 +158,79 @@ const CORE_04_ANCHORS: &[&str] = &[
     "section-4.5.7",
     "section-4.5.8",
     "section-4.5.9",
+    "section-4.5.10",
+    "section-4.5.11",
+    "section-4.5.12",
+    "section-4.5.12.1",
+    "section-4.6",
+    "section-4.6.1",
+    "section-4.6.2",
+    "section-4.6.3",
+    "section-4.6.4",
+    "section-4.6.5",
+    "section-4.6.6",
+    "section-4.6.7",
+    "section-4.6.8",
+    "section-4.7",
+    "section-4.7.1",
+    "section-4.7.2",
+    "section-4.7.3",
+    "section-4.7.4",
+    "section-4.7.5",
+    "section-4.7.6",
+    "section-4.7.7",
+    "section-4.7.8",
+    "section-4.7.9",
+    "section-4.7.10",
+    "section-4.7.11",
+    "section-4.8",
+    "section-4.8.1",
+    "section-4.8.2",
+    "section-4.8.3",
     "section-5",
     "section-5.1",
     "section-5.2",
-    "section-5.2.1",
-    "section-5.2.2",
-    "section-5.2.3",
     "section-5.3",
-    "section-5.3.1",
-    "section-5.3.2",
-    "section-5.3.3",
     "section-5.4",
+    "section-5.5",
     "section-6",
     "section-6.1",
     "section-6.2",
+    "section-6.2.1",
+    "section-6.2.2",
+    "section-6.2.3",
     "section-6.3",
     "section-6.3.1",
     "section-6.3.2",
     "section-6.3.3",
-    "section-6.3.4",
-    "section-6.3.4.1",
-    "section-6.3.4.1.1",
-    "section-6.3.4.1.2",
-    "section-6.3.5",
-    "section-6.3.5.1",
-    "section-6.3.5.1.1",
-    "section-6.3.5.1.2",
-    "section-6.3.6",
-    "section-6.3.7",
-    "section-6.3.8",
-    "section-6.3.9",
     "section-6.4",
-    "section-6.4.1",
-    "section-6.5",
     "section-7",
     "section-7.1",
     "section-7.2",
     "section-7.3",
+    "section-7.3.1",
+    "section-7.3.2",
+    "section-7.3.3",
+    "section-7.3.4",
+    "section-7.3.4.1",
+    "section-7.3.4.1.1",
+    "section-7.3.4.1.2",
+    "section-7.3.5",
+    "section-7.3.6",
+    "section-7.3.6.1",
+    "section-7.3.6.1.1",
+    "section-7.3.6.1.2",
+    "section-7.3.7",
+    "section-7.3.7.1",
+    "section-7.3.7.1.1",
+    "section-7.3.7.1.2",
+    "section-7.3.8",
+    "section-7.3.9",
+    "section-7.3.10",
+    "section-7.3.11",
+    "section-7.4",
+    "section-7.4.1",
+    "section-7.5",
     "section-8",
     "section-8.1",
     "section-8.2",
@@ -185,6 +240,7 @@ const CORE_04_ANCHORS: &[&str] = &[
 /// revisions each may name. `CHANGELOG.md` and the design page's comparison
 /// are handled separately, because only part of each is exempt.
 const EARLIER_REVISION_ALLOWED: &[(&str, &[&str])] = &[
+    ("src/output/vcon_schema.rs", &["04"]),
     ("docs/vcon-store.md", &["02"]),
     ("website/content/docs/vcon-store.md", &["02"]),
     ("website/static/llms-full.txt", &["02"]),
@@ -213,7 +269,7 @@ fn tracked_texts() -> Result<Vec<(String, String)>, TestError> {
 /// The part of `path`'s text the revision rule applies to.
 ///
 /// `CHANGELOG.md` up to its first released heading, which is the unreleased
-/// section; the design page without its `-03` comparison; dated notes not at
+/// section; the design page without its two comparisons; dated notes not at
 /// all; every other file whole.
 fn checked_part<'a>(path: &str, text: &'a str) -> std::borrow::Cow<'a, str> {
     if path.starts_with("website/content/notes/") {
@@ -224,11 +280,15 @@ fn checked_part<'a>(path: &str, text: &'a str) -> std::borrow::Cow<'a, str> {
         return std::borrow::Cow::Borrowed(&text[..released]);
     }
     if path == "docs/design/vcon.md" {
-        let start = "<!-- vcon-core-03-comparison:start -->";
-        let end = "<!-- vcon-core-03-comparison:end -->";
-        if let (Some(s), Some(e)) = (text.find(start), text.find(end)) {
-            return std::borrow::Cow::Owned(format!("{}{}", &text[..s], &text[e..]));
+        let mut kept = text.to_string();
+        for from in ["03", "04"] {
+            let start = format!("<!-- vcon-core-{from}-comparison:start -->");
+            let end = format!("<!-- vcon-core-{from}-comparison:end -->");
+            if let (Some(s), Some(e)) = (kept.find(&start), kept.find(&end)) {
+                kept.replace_range(s..e, "");
+            }
         }
+        return std::borrow::Cow::Owned(kept);
     }
     std::borrow::Cow::Borrowed(text)
 }
@@ -283,7 +343,7 @@ fn every_core_draft_link_names_the_revision_sipnab_implements() -> Result<(), Te
         stale.is_empty(),
         "{} link(s) to an earlier revision of draft-ietf-vcon-vcon-core; sipnab \
          implements -{CURRENT}. Point each at the -{CURRENT} section that says \
-         the same thing (section 7.1 of docs/design/vcon.md maps the ones whose \
+         the same thing (section 8.1 of docs/design/vcon.md maps the ones whose \
          text moved), or add the file to the allowlist with the reason:\n{}",
         stale.len(),
         stale.join("\n")
@@ -296,9 +356,9 @@ fn every_core_draft_link_names_the_revision_sipnab_implements() -> Result<(), Te
     Ok(())
 }
 
-/// Every `-04` anchor in the tree is a section or appendix `-04` has.
+/// Every `-05` anchor in the tree is a section or appendix `-05` has.
 #[test]
-fn every_core_04_anchor_exists_in_core_04() -> Result<(), TestError> {
+fn every_core_05_anchor_exists_in_core_05() -> Result<(), TestError> {
     let mut unknown = Vec::new();
     let mut checked = 0usize;
     for (path, text) in tracked_texts()? {
@@ -310,14 +370,14 @@ fn every_core_04_anchor_exists_in_core_04() -> Result<(), TestError> {
                 continue;
             }
             checked += 1;
-            if !CORE_04_ANCHORS.contains(&anchor.as_str()) {
+            if !CORE_05_ANCHORS.contains(&anchor.as_str()) {
                 unknown.push(format!("{path}: #{anchor}"));
             }
         }
     }
     assert!(
         unknown.is_empty(),
-        "anchor(s) draft-ietf-vcon-vcon-core-04 does not have:\n{}",
+        "anchor(s) draft-ietf-vcon-vcon-core-05 does not have:\n{}",
         unknown.join("\n")
     );
     assert!(checked >= 50, "only {checked} anchor(s) checked");
@@ -328,15 +388,15 @@ fn every_core_04_anchor_exists_in_core_04() -> Result<(), TestError> {
 /// that ends a sentence.
 #[test]
 fn the_link_reader_separates_revision_and_anchor() {
-    let text = "see https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.6. \
+    let text = "see https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.4. \
                 and (https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-03) and \
-                https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-A.4)";
+                https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#appendix-B.4)";
     assert_eq!(
         draft_links(text),
         vec![
-            ("04".to_string(), "section-4.3.1.6".to_string()),
+            ("05".to_string(), "section-4.5.1.4".to_string()),
             ("03".to_string(), String::new()),
-            ("04".to_string(), "appendix-A.4".to_string()),
+            ("05".to_string(), "appendix-B.4".to_string()),
         ]
     );
 }

@@ -913,8 +913,8 @@ pub struct CaptureArgs {
     )]
     pub input_name: Option<String>,
 
-    /// Decrypt an encrypted vCon container (draft-ietf-vcon-vcon-core-04
-    /// section 5.3) that `-I`, the MCP vCon tools or the REST vCon routes
+    /// Decrypt an encrypted vCon container (draft-ietf-vcon-vcon-core-05
+    /// section 6.3) that `-I`, the MCP vCon tools or the REST vCon routes
     /// read, with the RSA private key in this PEM file, then verify its
     /// signature. The file must be readable by its owner only. Without it an
     /// encrypted container is refused. Overrides `[vcon_input] key`.
@@ -946,7 +946,7 @@ pub struct CaptureArgs {
     pub vcon_signer_sha256: Option<String>,
 
     /// Fetch the certificate chain of a signed vCon container that names it
-    /// only by an `x5u` URL (draft-ietf-vcon-vcon-core-04 section 5.2.2), over
+    /// only by an `x5u` URL (draft-ietf-vcon-vcon-core-05 section 6.2.2), over
     /// https, trusting the server only when it chains to a CA in this PEM
     /// file; `system` uses the host's CA bundle. Without it such a container
     /// is refused and nothing is fetched. Overrides `[vcon_input] x5u_ca`.
@@ -1830,8 +1830,8 @@ pub struct OutputArgs {
     ///
     /// Turn it on when a consumer needs to know a call happened and was
     /// deliberately withheld. The container carries the dialog's identity and
-    /// a `redacted` object
-    /// ([draft-ietf-vcon-vcon-core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8))
+    /// a `redacted_from` object
+    /// ([draft-ietf-vcon-vcon-core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8))
     /// saying content was withheld with no unredacted instance to point at. It
     /// carries no message trace, no media and no bodies.
     ///
@@ -5620,7 +5620,7 @@ pub struct VconForwardArgs {
     /// The `Content-Type` of a JSON container: `application/json` (the
     /// default), `application/vcon+json` or `application/vcon`. A gzip
     /// format container always goes as `application/vcon+gzip`
-    /// (draft-ietf-vcon-vcon-core-04 section 5.4). Overrides
+    /// (draft-ietf-vcon-vcon-core-05 section 6.4). Overrides
     /// `[vcon_forward] content_type`.
     #[arg(
         help_heading = "vCon forwarder",
@@ -5729,12 +5729,12 @@ pub struct VconForwardArgs {
 }
 
 /// `--vcon-resign`: re-sign a signed vCon for a long-term archive, as
-/// draft-ietf-vcon-vcon-core-04 section 5.2.3 describes. A command of its
+/// draft-ietf-vcon-vcon-core-05 section 6.2.3 describes. A command of its
 /// own: it reads one file, writes one, and captures nothing.
 #[derive(clap::Args, Debug, Clone)]
 pub struct VconResignArgs {
-    /// Re-sign the signed vCon in this file (draft-ietf-vcon-vcon-core-04
-    /// section 5.2.3): verify it, its signer's certificate within its
+    /// Re-sign the signed vCon in this file (draft-ietf-vcon-vcon-core-05
+    /// section 6.2.3): verify it, its signer's certificate within its
     /// validity period now, and sign it whole as the payload of a new JWS
     /// with --vcon-resign-key and --vcon-resign-cert, written to
     /// --vcon-resign-out. --vcon-signer-ca and --vcon-signer-sha256 check
@@ -5792,7 +5792,7 @@ pub struct VconResignArgs {
 pub struct VconAudioFetchArgs {
     /// Read the vCon in this file, in any form `-I` reads, and for each
     /// recording Dialog Object with a `url`: fetch the file over `https://`,
-    /// check its `content_hash` (draft-ietf-vcon-vcon-core-04 section 2.2),
+    /// check its `content_hash` (draft-ietf-vcon-vcon-core-05 section 2.2),
     /// decrypt it with --vcon-key when it is a JWE, and write the audio to
     /// `<uuid>-dialog<N>.wav` or `.ogg` in --vcon-audio-fetch-out. Exit 0
     /// every recording written, 1 any refused, 2 bad settings. Needs the
@@ -6027,8 +6027,8 @@ pub struct VconFetchArgs {
     )]
     pub vcon_fetch_extra_ca: Option<std::path::PathBuf>,
 
-    /// Decrypt each encrypted container (draft-ietf-vcon-vcon-core-04 section
-    /// 5.3) with the RSA private key in this PEM file, verify its signature,
+    /// Decrypt each encrypted container (draft-ietf-vcon-vcon-core-05 section
+    /// 6.3) with the RSA private key in this PEM file, verify its signature,
     /// and write the unsigned vCon inside. The file must be readable by its
     /// owner only. Without it the fetcher writes an encrypted container as the
     /// store holds it. Overrides `[vcon_fetch] decrypt_key`.

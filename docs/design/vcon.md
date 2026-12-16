@@ -46,9 +46,9 @@ party, with these named gaps*. It must never produce one that claims to **be**
 the conversation.
 
 That role is in the specification rather than around it.
-[`core-04` section 2.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.1) defines
+[`core-05` section 2.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.1) defines
 a party as "an observer or participant to the conversation, either passive or
-active", and [`core-04` section 4.4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.4.3) says an organization that processes or constructs the vCon
+active", and [`core-05` section 4.6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.6.3) says an organization that processes or constructs the vCon
 and adds attachments SHOULD be represented as a Party Object. So a passive
 observer contributing to someone else's record is a shape the format already
 names. sipnab occupies that shape and stops there.
@@ -143,7 +143,7 @@ What sipnab holds is the `From` and `To` header fields of an observed dialog.
 That is a claim made by the caller about the caller, unverifiable at the tap
 and trivially spoofed — the whole reason SIP identity mechanisms exist at all.
 
-[`core-04` section 4.2.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.2.7) says `validation` SHOULD be provided if `name` is provided, so
+[`core-05` section 4.4.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.4.7) says `validation` SHOULD be provided if `name` is provided, so
 the format already treats a name as something a producer is expected to stand
 behind. sipnab cannot.
 
@@ -158,7 +158,7 @@ marked as unvalidated. The display name can be anything the sender wrote: in
 
 ### 2.5 Never host artefacts
 
-[`core-04` section 2.4.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.4.1) requires a by-reference `url` to use HTTPS. sipnab hosts
+[`core-05` section 2.4.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.4.1) requires a by-reference `url` to use HTTPS. sipnab hosts
 nothing and is not going to: a URL is a promise that a file is somewhere and
 stays there, and a tool that is *run* rather than *operated* cannot make it.
 
@@ -230,7 +230,7 @@ just absence.
 
 The nearest-looking token is `dialog.type: "incomplete"`, and it means the
 opposite of what an exporter would want it for.
-[`core-04` section 4.3.1.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.5) defines it as
+[`core-05` section 4.5.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.3) defines it as
 "the call or conversation failed to be setup to the point of exchanging any
 conversation" — a fact about the traffic.
 
@@ -256,10 +256,10 @@ clauses lands in vCon:
 
 | sipnab clause | vCon home |
 |---|---|
-| ring wrapped (`wrap_clause`) | Partial. Expressible only through a `recording-set` Dialog Object whose `start` and `duration` are the call's while the `recording` object's are the file's ([`core-04` section 4.3.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.3)). Nothing obliges a consumer to compare the two |
-| streams past two, undecodable codecs (`omitted_clause`) | Partial. [`core-04` section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4) lets a recording object name only the parties it captured — but only when some object names them all, and sipnab may not know them all. Codec identity has no home at all |
+| ring wrapped (`wrap_clause`) | Partial. Expressible only through a `recording-set` Dialog Object whose `start` and `duration` are the call's while the `recording` object's are the file's ([`core-05` section 4.5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.3)). Nothing obliges a consumer to compare the two |
+| streams past two, undecodable codecs (`omitted_clause`) | Partial. [`core-05` section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4) lets a recording object name only the parties it captured — but only when some object names them all, and sipnab may not know them all. Codec identity has no home at all |
 | decode failure (`decode_failure_clause`) | None |
-| one direction only (`direction_clause`) | None. The null-channel placeholder of [`core-04` section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4) means "no party on this channel", not "we could not see the other leg" |
+| one direction only (`direction_clause`) | None. The null-channel placeholder of [`core-05` section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4) means "no party on this channel", not "we could not see the other leg" |
 | retention off (`--retain-audio` absent) | **None, and this is the dangerous one.** A vCon with an empty `dialog[]` reads as a conversation with no media — a claim about the call |
 | dialog compaction (`messages_evicted`) | **None.** A `sip-message-trace` attachment is a `messages` array with no gap marker, so compaction silently removes its middle |
 
@@ -275,7 +275,7 @@ it by construction.
 The obvious repair is a custom extension carrying a completeness caveat, and it
 does not work, for a reason written into the format.
 
-`core-04` sections [4.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.3) and [4.1.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4)
+`core-04` sections [4.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.3) and [4.1.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4)
 offer exactly two levels. A **Compatible**
 extension is one an unsupporting consumer safely ignores. A **critical**
 extension is one an unsupporting implementation "MUST NOT attempt to process or
@@ -317,7 +317,7 @@ comparing them caught it. Same discipline here, same reason: a container whose
 embedded caveat disagreed with the run that produced it would be worse than one
 with no caveat, because it would look authoritative while contradicting itself.
 
-**Do not put the caveat in `subject`.** [`core-04` section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.7)
+**Do not put the caveat in `subject`.** [`core-05` section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.7)
 defines `subject` as
 the subject or topic of the conversation. Borrowing a content field to carry a
 producer's disclaimer is the kind of misuse that reads as authoritative to
@@ -486,7 +486,7 @@ with an empty `dialog[]` reads as *a conversation with no media*, which is a
 claim about the call rather than about the capture.
 
 `recording-set` is the one in-spec answer, and only for one of the cases.
-[`core-04` section 4.3.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.3) lets a `recording-set` Dialog Object carry the CALL's `start` and
+[`core-05` section 4.5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.3) lets a `recording-set` Dialog Object carry the CALL's `start` and
 `duration` while the `recording` object beneath it carries the FILE's. That is
 how "the ring wrapped and the file is shorter than the call" gets said in the
 format's own vocabulary. Nothing obliges a consumer to compare the two, which is
@@ -789,3 +789,143 @@ Not adopted, and why:
 - **gzip identification** ([section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-5.4)). sipnab neither
   writes nor reads a gzip-compressed vCon.
 <!-- vcon-core-03-comparison:end -->
+
+<!-- vcon-core-04-comparison:start -->
+## 8. What changed between `core-04` and `core-05`
+
+[`draft-ietf-vcon-vcon-core-05`](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05)
+replaces
+[`draft-ietf-vcon-vcon-core-04`](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04).
+Section 7 above is history: it describes `-04` against `-03`, in `-04`'s
+section numbers. This section describes `-05` against `-04`. The comparison
+read the plain-text drafts and the working group's `vcon_json_schema.json` at
+the `-05` tag (commit `61edfa1d`), which
+[`tests/schemas/vcon-0.5.0.schema.json`](../../tests/schemas/vcon-0.5.0.schema.json)
+holds unchanged.
+
+The syntax version string changes.
+[Section 4.1.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.1)
+requires `"0.5.0"`. sipnab writes `"0.5.0"` in every container, and reads
+`"0.4.0"` and `"0.5.0"`, each by its own rules.
+
+### 8.1 Section numbers
+
+`-05` adds two objects ahead of the Party Object and a section ahead of
+Security Considerations, so most numbers move.
+
+| `-04` | `-05` | What it is |
+|---|---|---|
+| none | 4.1.10, 4.2 | `sessions` and the Session Object, new |
+| none | 4.1.12, 4.3 | `events` and the Event Object, new |
+| none | 4.1.16, 4.8, 5 | `redacted_strings`, the Redacted String Object and "Redaction", new |
+| 4.1.10 to 4.1.13 | 4.1.11, 4.1.13 to 4.1.15 | `parties`, `dialog`, `attachments`, `analysis` |
+| 4.2 and 4.2.*n* | 4.4 and 4.4.*n* | Party Object |
+| 4.3 and 4.3.1 to 4.3.4 | 4.5 and 4.5.1 to 4.5.4 | Dialog Object, `type`, `start`, `duration`, `parties` |
+| 4.3.1.3, 4.3.1.5, 4.3.1.6 | 4.5.1.2, 4.5.1.3, 4.5.1.4 | `text`, `incomplete`, the applicability table (Table 1 became Table 5) |
+| 4.3.5 | 4.2.4 | `originator`, now a member of the Session Object |
+| 4.3.8 to 4.3.12 | 4.5.5 to 4.5.9 | `mediatype`, `filename`, Dialog Content, `disposition`, `session_id` |
+| 4.3.13 | 4.3 | `party_history` became the Event Object |
+| 4.3.14 | 4.3.1.3 | Dialog Transfer became the transfer events |
+| 4.3.1.2, 4.3.1.4, 4.3.6, 4.3.7 | none | `recording-set`, `transfer`, `recordings`, `recording_set`, removed |
+| 4.4, 4.5 | 4.6, 4.7 | Attachment Object, Analysis Object |
+| 5 and 5.*n* | 6 and 6.*n* | Security Considerations |
+| 6 | 7 | IANA Considerations |
+| Appendix A, B, C | Appendix B, C, D | Examples, the schema, the CDDL. Appendix A is now the list of changes |
+
+Sections 2 and 3, and 4.1.1 to 4.1.9, keep their numbers. 4.1.8 and 4.1.9
+keep theirs under new names, `redacted_from` and `amended_from`.
+
+### 8.2 Normative changes
+
+Each row is a change that binds something sipnab writes or reads.
+
+| Change | `-05` |
+|---|---|
+| The version is `"0.5.0"` | [4.1.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.1) |
+| A vCon with a Dialog Object or an Event Object MUST have a Session Object | [4.1.10](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.10) |
+| A Dialog Object is in exactly one Session Object | [4.2.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.7) |
+| `party_history` is the top-level `events`; `event` is `type`; each event names its `sessions` | [4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3) |
+| A transfer is an Event Object, with a Session Object of its own for each role | [4.3.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.1.3) |
+| `originator` is a member of the Session Object | [4.2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.4) |
+| A Dialog Object's `parties` are its contributors; the receivers are the Session Object's `parties` | [4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4), [4.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.3) |
+| `recording-set`, `transfer` and their members are gone | [Appendix A](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#appendix-A) |
+| `redacted` is `redacted_from`, `amended` is `amended_from` | [4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8), [4.1.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9) |
+| A redacted string is replaced by a reference, and `redacted_strings` says what was there | [5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-5) |
+| An empty Dialog Object `{}` holds a position | [4.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5) |
+| `sessions` and `events` identify the unsigned form | [6.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.4) |
+
+### 8.3 What sipnab does about each
+
+Each choice below is the one the code makes, with the reading it rejected.
+
+1. **One version, one release.** Every container sipnab writes names
+   `"0.5.0"`. There is no setting that writes `"0.4.0"`.
+   - Rejected: a `[vcon] syntax` setting. It would keep two writers and two
+     sets of documents alive for a draft that has expired.
+   - The cost, measured on 2026-12-16 with a container sipnab wrote:
+     vcon.store answered `400`, `vcon must be "0.4.0" when present`, and
+     stored the same container once the `vcon` member was removed. A
+     self-hosted conserver answered `201` and returned `sessions` and
+     `events` as sent. vcon-server validates `0.5.0` by its own rules.
+2. **One Session Object per SIP dialog.** Its `start` is the first message
+   sipnab saw and its `duration` runs to the first BYE. Its `parties` are the
+   `From` and `To` parties. `session_id` is on it, because a SIP dialog's
+   `Session-ID` applies to the whole leg.
+   - Rejected: the observer in `parties`. sipnab received none of the dialog
+     as a participant.
+   - Rejected: the recorded participants of a SIPREC session in `parties`.
+     The capture shows the recorder's leg, not who heard what.
+3. **A transfer is an event only when the capture shows the REFER accepted.**
+   `blind-transfer`, or `consultative-transfer` when `Refer-To` carries a
+   `Replaces`. Each unseen call is an empty Session Object, and the
+   completeness note counts each REFER that became no event.
+   - Rejected: an event for every REFER. `-04`'s `transfer` Dialog Object
+     said only that a transfer was asked for. The `-05` event types say it
+     happened.
+   - Rejected: `transfer-abandoned` for a refused REFER. A refusal is not an
+     abandonment, and the capture does not show what the transferor did next.
+   - Rejected: `consultation-start`. The consultation call is another SIP
+     dialog, and this container does not hold its start.
+4. **A `grouping = "call"` container has one Session Object per leg.** The
+   `sipnab-call-legs` attachment still says why the legs are one call.
+   - Rejected: a parent Session Object that names the legs as sub-sessions.
+     The draft's session references describe one conversation moving between
+     media, and a B2BUA's legs are two conversations sipnab correlated.
+5. **A recording that lost frames from its start is `dialog[0]` again.** Its
+   `start` and `duration` are the file's, and the Session Object's are the
+   call's.
+6. **Pseudonyms stay.** `--redact` still replaces a value with a keyed
+   pseudonym in place. `redacted_from.type` says which kind of removal the
+   container had.
+   - [Section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-5.4)
+     calls an in-place substitute NOT RECOMMENDED. Moving to references and
+     `redacted_strings` is planned work, and it changes every redacted
+     container again.
+7. **Extension members keep their names.** `sip_call_id`, `sip_from_tag`,
+   `sip_to_tag`, `sip_cseq`, `role`, `campaign`, `skill` and
+   `interaction_id` come from the SIP signaling and contact-center
+   extension drafts, which `extensions` names.
+
+### 8.4 What the writer does not follow
+
+No MUST of `-05` is known to be broken by a container sipnab writes. The
+SHOULD-level departures:
+
+- **Pseudonyms in place** under `--redact`, as item 6 says.
+- **Unsigned by default.** [Section 6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6)
+  expects a vCon that leaves its security domain to be signed. A rule signs
+  when it names `sign_key`.
+- **`ES256` and `ECDH-ES+A256KW`** for an EC key, where
+  [6.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.2)
+  and [6.3.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3.3)
+  say `RS256` and `RSA-OAEP` SHOULD be used.
+- **The uuid** follows [4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2)
+  only under `[vcon] uuid_domain`.
+- **A call with no media** is a `recording` with no content, where
+  [4.5.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.7)
+  expects a `recording` to carry or reference its content.
+  [Section 3](#3-the-gap-vcon-cannot-say-this-container-is-an-incomplete-record) has the reason.
+- **No `consultation-start` event** beside a `consultative-transfer`.
+- **No placeholder for a removed attachment.** `--redact` removes the
+  attachments that hold SIP messages, and the later ones move up.
+<!-- vcon-core-04-comparison:end -->

@@ -175,7 +175,7 @@ pub struct OmissionRow {
 ///
 /// RV7. The same facts the container carries in its completeness attachment,
 /// in the tool's OWN response — because the attachment's body is a JSON string
-/// per [draft-ietf-vcon-vcon-core-04 section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3), and an agent that has to parse a document out of a document to
+/// per [draft-ietf-vcon-vcon-core-05 section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3), and an agent that has to parse a document out of a document to
 /// learn that the audio was refused will not do it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
@@ -741,7 +741,7 @@ impl SipnabMcp {
     #[tool(
         name = "export_vcon",
         description = "Exports observed dialogs as vCon containers \
-                       (draft-ietf-vcon-vcon-core, syntax 0.4.0), structured \
+                       (draft-ietf-vcon-vcon-core, syntax 0.5.0), structured \
                        JSON, each with its SHA-256 and with what the capture \
                        missed. Takes ONE call_id, or a DSL filter selecting a \
                        SET -- use the filter rather than looping call_id, \
@@ -1969,7 +1969,7 @@ mod tests {
     ///
     /// Not a second sentence written beside it. The container already carries
     /// the completeness note, inside an attachment whose body is JSON TEXT per
-    /// [draft-ietf-vcon-vcon-core-04 section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3) -- so an agent would have to parse a document out of a document to
+    /// [draft-ietf-vcon-vcon-core-05 section 2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3) -- so an agent would have to parse a document out of a document to
     /// read it. This is the SAME string, lifted, and the assertion is that it
     /// is the same one rather than a paraphrase that can drift.
     #[cfg(feature = "vcon")]
@@ -2382,7 +2382,7 @@ mod tests {
     /// Whether a container carries audio: a `recording` Dialog Object with an
     /// inline `body`.
     ///
-    /// The `body` is the test, not the type. core-04 types the signaling
+    /// The `body` is the test, not the type. core-05 types the signaling
     /// Dialog Object of a call that was set up as `recording` too, so a type
     /// check alone finds one in every signaling-only container.
     #[cfg(feature = "vcon")]
@@ -2407,7 +2407,7 @@ mod tests {
     /// export that did not consider media, `not-considered`, so a reader of
     /// the container alone learns that the export left the audio out rather
     /// than concluding the call had none. Both containers must stay valid
-    /// against the vendored core-04 schema.
+    /// against the vendored core-05 schema.
     #[cfg(feature = "vcon")]
     #[tokio::test]
     async fn media_omit_leaves_the_audio_out_and_the_container_says_so() -> Result<(), TestError> {
@@ -2505,7 +2505,7 @@ mod tests {
     }
 
     /// Reading `sipnab://vcon/{call_id}` returns the container `export_vcon`
-    /// builds for the same dialog, and it is valid against core-04.
+    /// builds for the same dialog, and it is valid against core-05.
     ///
     /// Equal apart from `created_at`, which is the write time. Same `uuid`,
     /// same parties, same Dialog Objects, same completeness carrier: one
@@ -2927,14 +2927,14 @@ mod tests {
             "the answer must name what it judged: {v}"
         );
         assert_eq!(
-            v["schema_path"], "tests/schemas/vcon.schema.json",
+            v["schema_path"], "tests/schemas/vcon-0.5.0.schema.json",
             "and which schema it read: {v}"
         );
         assert_eq!(
             (&v["syntax"], &v["draft"]),
             (
-                &serde_json::json!("0.4.0"),
-                &serde_json::json!("draft-ietf-vcon-vcon-core-04")
+                &serde_json::json!("0.5.0"),
+                &serde_json::json!("draft-ietf-vcon-vcon-core-05")
             ),
             "and the version the container names: {v}"
         );
@@ -2945,7 +2945,7 @@ mod tests {
     /// RV6: a supplied container that breaks a rule is INVALID, and the
     /// finding says where. The rule here is one draft-ietf-vcon-vcon-core-04
     /// added: `parties` MUST NOT be present on a `transfer` Dialog Object
-    /// (core-04 section 4.3.4).
+    /// (core-05 section 4.5.4).
     #[cfg(feature = "vcon")]
     #[tokio::test]
     async fn validate_vcon_refuses_a_transfer_object_carrying_parties() -> Result<(), TestError> {
@@ -3032,7 +3032,7 @@ mod tests {
     /// A container listing a critical extension sipnab does not support is
     /// refused, naming it, rather than validated.
     ///
-    /// [Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4):
+    /// [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4):
     /// "An implementation that does not recognize or support the extensions
     /// listed in the critical parameter MUST NOT attempt to process or operate
     /// on the vCon, except to reject it or report unsupported content."

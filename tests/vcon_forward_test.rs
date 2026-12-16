@@ -2479,15 +2479,15 @@ fn the_binary_refuses_ca_and_extra_ca_together() -> Result<(), TestError> {
 
 // ── Content-Type ─────────────────────────────────────────────────────────
 
-/// The gzip of `text` (RFC 1952): a gzip format vCon, draft-ietf-vcon-vcon-core-04
-/// section 6.2.
+/// The gzip of `text` (RFC 1952): a gzip format vCon, draft-ietf-vcon-vcon-core-05
+/// section 7.2.
 fn gzip(text: &str) -> Result<Vec<u8>, TestError> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     encoder.write_all(text.as_bytes())?;
     Ok(encoder.finish()?)
 }
 
-/// core-04 section 5.4: a gzip format vCon "SHOULD be identified by the media
+/// core-05 section 6.4: a gzip format vCon "SHOULD be identified by the media
 /// type application/vcon+gzip when a media type is available, such as in the
 /// [HTTPS] Content-Type header". The forwarder sends the file as it is, with
 /// that type, whatever `content_type` says for a JSON body.

@@ -729,7 +729,7 @@ fn vcon_route_is_served_by_the_shipping_binary() -> Result<(), TestError> {
         "the container must arrive as an object, not a stringified blob: {body}"
     );
     assert_eq!(
-        body["vcon"], "0.4.0",
+        body["vcon"], "0.5.0",
         "the syntax version a consumer keys its parser on: {body}"
     );
     assert_eq!(

@@ -113,7 +113,7 @@ fn a_real_capture_exports_a_complete_signaling_only_container() -> Result<(), Te
 
     assert_eq!(v["vcon"], VCON_SYNTAX_VERSION);
     // `CC` rides beside `sip-signaling` because `Party.role` is a CC-extension
-    // parameter, not one of the thirteen core-04 section 4.2 defines. A container that
+    // parameter, not one of the thirteen core-05 section 4.4 defines. A container that
     // uses the field must declare what defines it.
     assert_eq!(v["extensions"], serde_json::json!(["sip-signaling", "CC"]));
     assert!(v["uuid"].as_str().is_some_and(|u| u.len() == 36));
@@ -253,7 +253,7 @@ fn re_exporting_one_dialog_from_one_capture_keeps_its_identifier() -> Result<(),
 
 /// A `json`-encoded body, parsed.
 ///
-/// Section 2.3.2 of draft-ietf-vcon-vcon-core-04 makes an `encoding: "json"`
+/// Section 2.3.2 of draft-ietf-vcon-vcon-core-05 makes an `encoding: "json"`
 /// body the JSON value itself, and every body sipnab writes is an object, so a
 /// string here is refused.
 fn body_of(node: &serde_json::Value) -> Result<serde_json::Value, TestError> {

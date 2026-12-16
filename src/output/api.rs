@@ -3905,7 +3905,7 @@ async fn get_lint(
     responses(
         (status = 200, description = "The verdict and any findings.", body = schema::VconValidation),
         (status = 400, description = "The body is not a JSON object.", body = schema::ProblemJson, content_type = "application/problem+json"),
-        (status = 422, description = "The container's `critical` lists an extension sipnab does not support, which draft-ietf-vcon-vcon-core-04 section 4.1.4 forbids operating on, or a signed, encrypted or gzip format container does not open. The detail says which.", body = schema::ProblemJson, content_type = "application/problem+json"),
+        (status = 422, description = "The container's `critical` lists an extension sipnab does not support, which draft-ietf-vcon-vcon-core-05 section 4.1.4 forbids operating on, or a signed, encrypted or gzip format container does not open. The detail says which.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 401, description = "No bearer credential, or one this server does not accept.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 413, description = "The body is over the 1 MiB request limit.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 503, description = "Over the per-source-IP rate limit of 100 requests per second.", body = schema::ProblemJson, content_type = "application/problem+json"),
@@ -3993,7 +3993,7 @@ async fn post_vcon_analyze(
 /// The media types a vCon request body may carry: JSON
 /// ([RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html)), the vCon JSON
 /// format, and the gzip format
-/// ([draft-ietf-vcon-vcon-core-04 sections 6.1 and 6.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-6.2)).
+/// ([draft-ietf-vcon-vcon-core-05 sections 6.1 and 7.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-7.2)).
 #[cfg(feature = "vcon")]
 pub const VCON_BODY_TYPES: [&str; 4] = [
     "application/json",
@@ -10675,7 +10675,7 @@ mod tests {
             parsed["errors"][0]["detail"]
                 .as_str()
                 .is_some_and(|d| d.contains("parties")),
-            "core-04 section 4.3.4 forbids `parties` on transfer: {parsed}"
+            "core-05 section 4.5.4 forbids `parties` on transfer: {parsed}"
         );
         for gone in ["deviations", "explanations"] {
             assert!(
@@ -10769,7 +10769,7 @@ mod tests {
     /// A container listing a critical extension sipnab does not support is a
     /// 422 naming the extension, not a verdict.
     ///
-    /// [Section 4.1.4 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.4):
+    /// [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4):
     /// "An implementation that does not recognize or support the extensions
     /// listed in the critical parameter MUST NOT attempt to process or operate
     /// on the vCon, except to reject it or report unsupported content."
@@ -14733,7 +14733,7 @@ mod tests {
             .iter()
             .find(|a| a["purpose"] == crate::output::vcon::COMPLETENESS_PURPOSE)
             .ok_or_else(|| format!("no completeness attachment: {parsed}"))?;
-        // Section 2.3.2 of core-04 makes an `encoding: "json"` body the JSON
+        // Section 2.3.2 of core-05 makes an `encoding: "json"` body the JSON
         // value itself, so both reads index the object directly.
         let attachment_body = &attachment["body"];
         let from_attachment = attachment_body["note"]

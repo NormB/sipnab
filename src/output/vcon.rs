@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: The sipnab contributors
 
 //! vCon export — one observed dialog as an unsigned observer vCon container
-//! ([`draft-ietf-vcon-vcon-core-04`], syntax version `0.4.0`).
+//! ([`draft-ietf-vcon-vcon-core-05`], syntax version `0.5.0`).
 //!
 //! # What sipnab is in a vCon, and what it is not
 //!
@@ -25,7 +25,7 @@
 //!   unverified assertion by whoever sent the request, which is why every
 //!   party emits `validation: "none"` beside it.
 //! * **No `url` by-reference that sipnab vouches for.**
-//!   [Section 2.4.1 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.4.1)
+//!   [Section 2.4.1 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.4.1)
 //!   requires HTTPS, and sipnab hosts nothing. The one `url` a container
 //!   carries is a recording a rule with `audio = "url"` wrote beside it, named
 //!   under the `audio_url_base` the operator's storage serves, with the WAV
@@ -82,7 +82,7 @@
 //! authoritative while contradicting itself. `crate::rtp::audio_export`
 //! already learned that the hard way, and this module copies its shape.
 //!
-//! [`draft-ietf-vcon-vcon-core-04`]: https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/
+//! [`draft-ietf-vcon-vcon-core-05`]: https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -100,7 +100,7 @@ use crate::sip::dialog::SipDialog;
 /// A literal rather than a computed value: it names which draft the field
 /// layout below was written against, and bumping it without re-reading that
 /// draft would advertise conformance to a document nobody checked.
-pub const VCON_SYNTAX_VERSION: &str = "0.4.0";
+pub const VCON_SYNTAX_VERSION: &str = "0.5.0";
 
 /// The one extension this container declares.
 ///
@@ -113,7 +113,7 @@ pub const SIP_SIGNALING_EXTENSION: &str = "sip-signaling";
 
 /// The extension that defines `Party.role`, declared because sipnab uses it.
 ///
-/// `role` is NOT one of the thirteen Party parameters [core-04 section 4.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.2)
+/// `role` is NOT one of the thirteen Party parameters [core-05 section 4.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.4)
 /// defines — the working group's own schema lists `tel`, `sip`, `stir`,
 /// `mailto`, `name`, `did`, `validation`, `gmlpos`, `civicaddress`, `uuid`,
 /// `type`, `org` and `dept`, and no `role`. `draft-ietf-vcon-cc-extension`
@@ -150,7 +150,7 @@ pub const COMPLETENESS_PURPOSE: &str = "sipnab-capture-completeness";
 /// legs.
 ///
 /// A call through a B2BUA or a PBX is two dialogs and so two containers.
-/// core-04 has no member that groups containers, so the link is an attachment,
+/// core-05 has no member that groups containers, so the link is an attachment,
 /// vendor-prefixed for the reason [`COMPLETENESS_PURPOSE`] is.
 pub const RELATED_LEGS_PURPOSE: &str = "sipnab-related-legs";
 
@@ -292,13 +292,19 @@ pub const OBSERVER_ROLE: &str = "observer";
 /// as "this call had no media".
 pub const MAX_INLINE_MEDIA_BYTES: usize = 5 * 1024 * 1024;
 
-/// `dialog.type` of an observed transfer, one of the five values
-/// [core-04 section 4.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1) defines.
-pub const TRANSFER_TYPE: &str = "transfer";
+/// `events[].type` of an accepted REFER whose `Refer-To` carries no
+/// `Replaces`, one of the transfer event types of
+/// [core-05 section 4.3.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.1.3).
+pub const BLIND_TRANSFER_EVENT: &str = "blind-transfer";
 
-/// `redacted.type` sipnab writes when a deny header suppressed a dialog.
+/// `events[].type` of an accepted REFER whose `Refer-To` carries a
+/// `Replaces`: the transfer follows a consultative call
+/// ([core-05 section 4.3.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.1.3)).
+pub const CONSULTATIVE_TRANSFER_EVENT: &str = "consultative-transfer";
+
+/// `redacted_from.type` sipnab writes when a deny header suppressed a dialog.
 ///
-/// The `redacted` object of [core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8) normally REFERENCES a
+/// The `redacted_from` object of [core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8) normally REFERENCES a
 /// less-redacted instance by `uuid` or `url`. Here there is nothing to
 /// reference: sipnab never wrote an unredacted container, so the object carries
 /// `type` alone. That is the format's way of saying content was withheld and no
@@ -308,8 +314,8 @@ pub const CONTENT_WITHHELD: &str = "content-withheld";
 /// `redacted.type` sipnab writes when a container went through keyed
 /// pseudonymization.
 ///
-/// Beside [`CONTENT_WITHHELD`] and in the same `redacted` slot of
-/// [core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8) deliberately. The two are the same family of
+/// Beside [`CONTENT_WITHHELD`] and in the same `redacted_from` slot of
+/// [core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8) deliberately. The two are the same family of
 /// statement — "sipnab removed something on purpose" — and giving
 /// pseudonymization its own invented mechanism would leave a consumer two
 /// places to look for one fact. It carries `type` alone, for the reason
@@ -323,26 +329,17 @@ pub const RECORDING_MEDIATYPE: &str = "audio/x-wav";
 /// `mediatype` of a recording in Ogg Opus, a rule's `audio_format = "opus"`
 /// ([`crate::app::batch::RuleAudioFormat`]).
 ///
-/// One of the media types [core-04 section 4.3.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.8)
-/// says a Dialog Object SHOULD use. No `codecs` parameter: core-04 section
+/// One of the media types [core-05 section 4.5.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.5)
+/// says a Dialog Object SHOULD use. No `codecs` parameter: core-05 section
 /// 2.2 defines "Mediatype" as `type "/" subtype` alone.
 pub const OGG_OPUS_MEDIATYPE: &str = "audio/ogg";
 
 /// `dialog.type` of the object carrying the media itself — the FILE's clock.
 pub const RECORDING_TYPE: &str = "recording";
 
-/// `dialog.type` of the wrapper carrying the CALL's clock.
-///
-/// [Section 4.3.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.3) is the one place the format can say
-/// "the file is shorter than the call": the set carries the call's `start` and
-/// `duration` while the [`RECORDING_TYPE`] object beneath it carries the
-/// file's. Emitted ONLY when a payload ring actually wrapped — a wrapper on
-/// every container would train readers to skip the one that means something.
-pub const RECORDING_SET_TYPE: &str = "recording-set";
-
 /// `type` for a Dialog Object that carries no content of its own.
 ///
-/// [Section 4.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3) calls it "Metadata for failed or
+/// [Section 4.5 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5) calls it "Metadata for failed or
 /// incompleted communications", and a signaling-only export is exactly an
 /// incompleted RECORD of the communication. The prose caveat says which of the
 /// two it is, in words, on two surfaces a consumer walks past anyway — the enum
@@ -350,11 +347,11 @@ pub const RECORDING_SET_TYPE: &str = "recording-set";
 pub const INCOMPLETE_TYPE: &str = "incomplete";
 
 /// `type` of a Dialog Object holding text one party sent,
-/// [core-04 section 4.3.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.3).
+/// [core-05 section 4.5.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.2).
 pub const TEXT_TYPE: &str = "text";
 
 /// Hash algorithm prefix of [`Dialog::content_hash`], per
-/// [section 2.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2).
+/// [section 2.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2).
 pub const CONTENT_HASH_PREFIX: &str = "sha512-";
 
 /// Header names that must never leave this process inside a vCon.
@@ -393,7 +390,7 @@ pub struct Party {
     pub sip: Option<String>,
     /// RFC 3966 `tel:` URI, when the SIP user part is a global number.
     ///
-    /// A [core-04 section 4.2.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.2.1) Party parameter, and one of the three the
+    /// A [core-05 section 4.4.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.4.1) Party parameter, and one of the three the
     /// conserver indexes on. It is absent far more often than it is present:
     /// only an RFC 3966 global number qualifies, so a SIP extension yields
     /// nothing.
@@ -413,7 +410,7 @@ pub struct Party {
     /// re-invited, and a wrong role is worse than none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<&'static str>,
-    /// `name` ([core-04 section 4.2.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.2.5)) — the display name the wire carried.
+    /// `name` ([core-05 section 4.4.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.4.5)) — the display name the wire carried.
     ///
     /// It travels under the declared key so a consumer reads it at all: a
     /// container whose only name is under `sip_display_name` is one where
@@ -422,7 +419,7 @@ pub struct Party {
     /// name a header asserted, not a person sipnab identified.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// `stir` ([core-04 section 4.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.2.3)) — an observed RFC 8224 PASSporT,
+    /// `stir` ([core-05 section 4.4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.4.3)) — an observed RFC 8224 PASSporT,
     /// copied verbatim.
     ///
     /// The JWS ALONE. An `Identity` header carries the token followed by
@@ -454,7 +451,7 @@ pub struct Party {
     pub sip_user_agent: Option<String>,
 }
 
-/// `amended` ([core-04 section 4.1.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.9)) — the instance this
+/// `amended_from` ([core-05 section 4.1.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9)) — the instance this
 /// one replaces.
 ///
 /// A sealed container cannot be changed: "A signed or encrypted vCon cannot
@@ -463,10 +460,10 @@ pub struct Party {
 /// sealing rule with `sealed_updates = "new-uuid"` therefore writes each later
 /// version of a call as a new instance carrying this object.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct Amended {
+pub struct AmendedFrom {
     /// The uuid of the prior instance.
     ///
-    /// [Section 4.1.9 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.9):
+    /// [Section 4.1.9 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9):
     /// "The prior vCon instance version SHOULD be referenced via the uuid of
     /// the prior vCon instance version". The `url` and `content_hash` the
     /// draft also allows are never set: sipnab knows no URL that serves the
@@ -474,38 +471,200 @@ pub struct Amended {
     pub uuid: String,
 }
 
-/// One Party_History Object of [core-04 section 4.3.13.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.13.1).
+/// One Session Object of [core-05 section 4.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2).
 ///
-/// Shaped as one event, with who, when and what, so it maps one-to-one onto
-/// an entry of a later `events[]` array.
-#[derive(Debug, Clone, Serialize)]
-pub struct PartyEvent {
-    /// Index into [`Vcon::parties`] of the party the event is about.
-    pub party: usize,
-    /// When the capture shows it, RFC 3339.
-    pub time: String,
-    /// One of `join`, `drop`, `hold`, `unhold`, `keydown`, `keyup`. sipnab
-    /// writes no `mute` or `unmute`: SIP carries no signal for either.
-    pub event: &'static str,
-    /// The DTMF digit, on `keydown` and `keyup` only, where section 4.3.13.1
-    /// requires it.
+/// sipnab writes one per observed SIP dialog (a leg): it carries the leg's
+/// clock, its two ends, its originator and every Dialog Object of the leg.
+/// Legs of one call in a `grouping = "call"` container stay separate
+/// Session Objects with no Session_Reference between them: none of the four
+/// reference types of core-05 section 4.2.8.2 names "legs of one call
+/// through a B2BUA", and the [`CALL_LEGS_PURPOSE`] attachment says what tied
+/// them.
+///
+/// A Session Object with no member, `{}`, is the placeholder of core-05
+/// section 4.3.1.3 for a call a transfer names and this capture did not see.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Session {
+    /// The first message of the leg sipnab saw, RFC 3339
+    /// ([core-05 section 4.2.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.1)).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub button: Option<String>,
+    pub start: Option<String>,
+    /// Seconds from [`Self::start`] to the end of the leg
+    /// ([core-05 section 4.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.2)):
+    /// the first BYE, or the last media packet of a recording whose ring
+    /// wrapped when that is later. Absent when the capture shows neither,
+    /// which section 4.2.2 reads as a session with no known end.
+    ///
+    /// This is the CALL's clock. A recording Dialog Object carries the
+    /// FILE's, and the two differing says the file is a fragment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<f64>,
+    /// The receivers: the two observed ends of the leg, `From` then `To`
+    /// ([core-05 section 4.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.3)).
+    /// Never the observer, which received nothing from a party.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parties: Option<Vec<usize>>,
+    /// `originator` ([core-05 section 4.2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.4)):
+    /// the index of the calling party, written only when [`Self::parties`]
+    /// does not list it first.
+    ///
+    /// When the capture did not see the dialog-creating request, the caller
+    /// is not known, and this names an empty Party Object, the form section
+    /// 4.2.4 gives an unknown originator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub originator: Option<usize>,
+    /// `session_id` ([core-05 section 4.2.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.5)) — the RFC 7989 pair, when the
+    /// header was observed.
+    ///
+    /// On the Session Object and not on a Dialog Object: a `Session-ID`
+    /// names one SIP session, so it applies to every Dialog Object of the
+    /// leg, which is the case section 4.2.5 puts here.
+    ///
+    /// The draft's own leg-correlation mechanism, and the one identifier that
+    /// survives a B2BUA where `Call-ID` does not: each side contributes a
+    /// half, and the far side's half comes back as `remote`.
+    ///
+    /// NOT the SIPREC session id in [`crate::sip::siprec`], which is a
+    /// different identifier with the same name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionIdPair>,
+    /// Indices into [`Vcon::dialog`] of every Dialog Object of the leg
+    /// ([core-05 section 4.2.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.7)).
+    /// Each Dialog Object is in exactly one Session Object.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dialog: Option<Vec<usize>>,
 }
 
-impl PartyEvent {
-    /// An event with no `button`.
-    fn at(party: usize, time: DateTime<Utc>, event: &'static str) -> Self {
+impl Session {
+    /// This object with every party index passed through `party` and every
+    /// Dialog Object index through `object`, for [`merge_call_legs`].
+    fn moved(self, party: &impl Fn(usize) -> usize, object: &impl Fn(usize) -> usize) -> Self {
+        let Self {
+            start,
+            duration,
+            parties,
+            originator,
+            session_id,
+            dialog,
+        } = self;
         Self {
-            party,
-            time: time.to_rfc3339(),
-            event,
-            button: None,
+            start,
+            duration,
+            parties: parties.map(|p| p.into_iter().map(party).collect()),
+            originator: originator.map(party),
+            session_id,
+            dialog: dialog.map(|d| d.into_iter().map(object).collect()),
         }
     }
 }
 
-/// `redacted` ([core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)) — content was withheld from this
+/// One Event Object of [core-05 section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3).
+///
+/// The members are those Tables 2 and 3 of core-05 section 4.3.1.5 mark
+/// mandatory for the type, and no other: `dialog`, `channel` and
+/// `contributors` have no field here, so no event sipnab writes can carry
+/// one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Event {
+    /// One of `join`, `drop`, `hold`, `unhold`, `keydown`, `keyup`,
+    /// [`BLIND_TRANSFER_EVENT`] and [`CONSULTATIVE_TRANSFER_EVENT`]. sipnab
+    /// writes no `mute` or `unmute`: SIP carries no signal for either.
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    /// When the capture shows it, RFC 3339.
+    pub time: String,
+    /// Index into [`Vcon::sessions`] of the leg the event happened in. One
+    /// index and never an array: an event sipnab observes belongs to one SIP
+    /// dialog, and core-05 section 4.3.3 requires a single index on a
+    /// transfer event.
+    pub sessions: usize,
+    /// Index into [`Vcon::parties`] of the party the event is about; the
+    /// Transferor on a transfer event.
+    pub party: usize,
+    /// The DTMF digit, on `keydown` and `keyup` only, where core-05 section
+    /// 4.3.8 requires it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button: Option<String>,
+    /// `transferee` ([core-05 section 4.3.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.9)) — party index of the party
+    /// being moved. On a transfer event only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transferee: Option<usize>,
+    /// `transfer_target` ([core-05 section 4.3.10](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.10)) — party index the
+    /// `Refer-To` named. On a transfer event only, and always there: a REFER
+    /// whose `Refer-To` yields no URI becomes no event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer_target: Option<usize>,
+    /// `consultation` ([core-05 section 4.3.11](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.11)) — index of the
+    /// placeholder Session Object for the consultative call.
+    ///
+    /// Present ONLY on a [`CONSULTATIVE_TRANSFER_EVENT`], which a `Replaces`
+    /// parameter in the `Refer-To` URI is what identifies.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consultation: Option<usize>,
+    /// `target_session` ([core-05 section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.12)) — index of the
+    /// placeholder Session Object for the target call. On a transfer event
+    /// only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_session: Option<usize>,
+}
+
+impl Event {
+    /// A party event: `type`, `time`, `sessions` and `party`, nothing else.
+    fn at(session: usize, party: usize, time: DateTime<Utc>, kind: &'static str) -> Self {
+        Self {
+            kind,
+            time: time.to_rfc3339(),
+            sessions: session,
+            party,
+            button: None,
+            transferee: None,
+            transfer_target: None,
+            consultation: None,
+            target_session: None,
+        }
+    }
+
+    /// Whether this is a `keydown` or a `keyup`.
+    fn is_key(&self) -> bool {
+        matches!(self.kind, "keydown" | "keyup")
+    }
+
+    /// The event's instant, for ordering. An unreadable `time` sorts first;
+    /// every `time` here was written by [`Self::at`].
+    fn instant(&self) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(&self.time)
+            .map_or(DateTime::<Utc>::MIN_UTC, |t| t.with_timezone(&Utc))
+    }
+
+    /// This event with every party index passed through `party` and every
+    /// Session Object index through `session`, for [`merge_call_legs`].
+    fn moved(self, party: &impl Fn(usize) -> usize, session: &impl Fn(usize) -> usize) -> Self {
+        let Self {
+            kind,
+            time,
+            sessions,
+            party: about,
+            button,
+            transferee,
+            transfer_target,
+            consultation,
+            target_session,
+        } = self;
+        Self {
+            kind,
+            time,
+            sessions: session(sessions),
+            party: party(about),
+            button,
+            transferee: transferee.map(party),
+            transfer_target: transfer_target.map(party),
+            consultation: consultation.map(session),
+            target_session: target_session.map(session),
+        }
+    }
+}
+
+/// `redacted_from` ([core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)) — content was withheld from this
 /// container.
 ///
 /// Only [`Self::kind`] is ever set. The schema also defines `uuid`, `url` and
@@ -515,13 +674,15 @@ impl PartyEvent {
 /// the withheld content for retrieval, which is the opposite of withholding
 /// it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct Redacted {
-    /// The redaction performed. Always [`CONTENT_WITHHELD`].
+pub struct RedactedFrom {
+    /// The redaction performed: [`CONTENT_WITHHELD`] or
+    /// [`CONTENT_PSEUDONYMIZED`]. Always written; the working group's schema
+    /// for 0.5.0 requires it.
     #[serde(rename = "type")]
     pub kind: &'static str,
 }
 
-/// `session_id` ([core-04 section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12)) — the two halves of an RFC 7989
+/// `session_id` ([core-05 section 4.5.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.9)) — the two halves of an RFC 7989
 /// Session-ID.
 ///
 /// Both halves are always written. Section 2.2 of the draft types the object
@@ -544,7 +705,7 @@ pub const NIL_SESSION_UUID: &str = "00000000000000000000000000000000";
 
 /// The Dialog Object — deliberately almost empty.
 ///
-/// [Section 4.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3) provides for this: "There
+/// [Section 4.5 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5) provides for this: "There
 /// are situations when little or no information is available for a dialog …
 /// and yet it is known that the dialog occurred", and the object for it is a
 /// placeholder "which contains only the type parameter". A signaling-only
@@ -553,13 +714,12 @@ pub const NIL_SESSION_UUID: &str = "00000000000000000000000000000000";
 /// describe media that does not exist.
 #[derive(Debug, Clone, Serialize)]
 pub struct Dialog {
-    /// Always present: [core-04 section 4.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1) makes `type`
+    /// Always present: [core-05 section 4.5.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1) makes `type`
     /// mandatory on every Dialog Object.
     ///
     /// `"incomplete"` ONLY when a final failure response was observed;
-    /// [`RECORDING_TYPE`] otherwise, as the placeholder of core-04 section 4.3
-    /// or on the media objects; [`RECORDING_SET_TYPE`] or [`TRANSFER_TYPE`]
-    /// on the objects of those kinds.
+    /// [`RECORDING_TYPE`] otherwise, as the placeholder of core-05 section 4.5
+    /// or on the media object; [`TEXT_TYPE`] on a text message.
     ///
     /// `"incomplete"` is never set because sipnab failed to capture the
     /// answer. It is a statement about the CALL; "we did not see the rest" is
@@ -567,49 +727,6 @@ pub struct Dialog {
     /// [`CaptureCompleteness`] where it cannot be mistaken for the first.
     #[serde(rename = "type")]
     pub kind: &'static str,
-    /// `session_id` ([core-04 section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12)) — the RFC 7989 pair, when the
-    /// header was observed.
-    ///
-    /// The draft's own leg-correlation mechanism, and the one identifier that
-    /// survives a B2BUA where `Call-ID` does not: each side contributes a
-    /// half, and the far side's half comes back as `remote`. sipnab
-    /// approximates leg correlation with `sip_from_tag`/`sip_to_tag`, which no
-    /// consumer knows how to join on; this is the field that already means
-    /// this.
-    ///
-    /// NOT the SIPREC session id in [`crate::sip::siprec`], which is a
-    /// different identifier with the same name.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<SessionIdPair>,
-    /// `transferor` ([core-04 section 4.3.14](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.14)) — party index of whoever sent
-    /// the REFER.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transferor: Option<usize>,
-    /// `transferee` ([core-04 section 4.3.14](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.14)) — party index of the party
-    /// being moved.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transferee: Option<usize>,
-    /// `transfer_target` ([core-04 section 4.3.14](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.14)) — party index the
-    /// `Refer-To` named.
-    ///
-    /// Absent when the `Refer-To` URI could not be parsed into a party: the
-    /// member is an INDEX, so it can only be emitted once the party it points
-    /// at exists in the array.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub transfer_target: Option<usize>,
-    /// `original` ([core-04 section 4.3.14](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.14)) — dialog index the transfer
-    /// happened in. Always 0.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub original: Option<usize>,
-    /// `consultation` ([core-04 section 4.3.14](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.14)) — dialog index of the
-    /// consultative call.
-    ///
-    /// Present ONLY for an attended transfer, which a `Replaces` parameter in
-    /// the `Refer-To` URI is what identifies. Its absence is the format's way
-    /// of saying the transfer was blind, so emitting it unconditionally would
-    /// claim a consultation for transfers that had none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub consultation: Option<usize>,
     /// Why the call did not complete, mapped from the observed final status.
     ///
     /// Present exactly when [`Self::kind`] is `"incomplete"`, and on no other
@@ -620,13 +737,9 @@ pub struct Dialog {
     /// The `Call-ID` this dialog was tracked under — the one identifier that
     /// ties the container back to a capture an operator still holds.
     ///
-    /// Skipped when EMPTY, which is not a defaulted value but the one case
-    /// that has no Call-ID to give: the placeholder of
-    /// [core-04 section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3) for a consultative call this leg
-    /// never saw, which "contains only the type parameter". Every other
-    /// object sets it, and the placeholder constructor is the only one that
-    /// leaves it blank.
-    #[serde(skip_serializing_if = "String::is_empty")]
+    /// On every Dialog Object sipnab writes: the calls a transfer names and
+    /// this leg never saw are placeholder Session Objects, not Dialog
+    /// Objects.
     pub sip_call_id: String,
     /// The dialog's `From` tag, when the capture observed one.
     ///
@@ -660,9 +773,9 @@ pub struct Dialog {
     /// RFC 3339 start of what this object describes.
     ///
     /// On a `recording` this is the first frame the FILE holds, which is later
-    /// than the call's start whenever a payload ring wrapped. On a
-    /// `recording-set` it is the first media packet sipnab saw at all. The two
-    /// differing is the format's own way of saying the file is a fragment.
+    /// than the call's start whenever a payload ring wrapped. The Session
+    /// Object carries the call's clock, and the two differing is the format's
+    /// own way of saying the file is a fragment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start: Option<String>,
     /// Length in seconds of what this object describes.
@@ -674,35 +787,21 @@ pub struct Dialog {
     /// exactly as long as this run happened to retain.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<f64>,
-    /// Indices into [`Vcon::parties`] whose media the channels carry, channel
-    /// order.
+    /// Indices into [`Vcon::parties`] of the contributors
+    /// ([core-05 section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4)):
+    /// on a recording with audio, the party whose media each channel
+    /// carries, channel order; on a text message, its sender; on an
+    /// `incomplete` object, the originator; on the contentless placeholder,
+    /// the two ends. The receivers are on the Session Object.
     ///
-    /// Emitted only when EVERY channel could be attributed from evidence: the
-    /// stream's sending socket matching a media endpoint that party advertised
-    /// in its own SDP. Absent otherwise, because a party index is load-bearing
-    /// — `analysis.dialog`, `attachment.party` and `originator` all index this
-    /// array — and a plausible guess corrupts every cross-reference silently.
+    /// On a recording, emitted only when EVERY channel could be attributed
+    /// from evidence: the stream's sending socket matching a media endpoint
+    /// that party advertised in its own SDP. Absent otherwise, because a
+    /// party index is load-bearing — `attachment.party` and the Session
+    /// Object's `originator` index the same array — and a plausible guess
+    /// corrupts every cross-reference silently.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parties: Option<Vec<usize>>,
-    /// `originator` ([core-04 section 4.3.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.5)):
-    /// the index of the calling party, written only when [`Self::parties`]
-    /// does not list it first.
-    ///
-    /// core-04 section 4.3.4 says the first listed party is implied to be the
-    /// originator, and section 4.3.5 says this parameter "is only provided if
-    /// the first party of the dialog Object parties list is NOT the
-    /// originator". When the capture did not see the dialog-creating request,
-    /// the caller is not known, and this names an empty Party Object, the
-    /// form section 4.3.5 gives an unknown originator.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub originator: Option<usize>,
-    /// `party_history` ([core-04 section 4.3.13](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.13)):
-    /// what the capture shows each party doing, in time order.
-    ///
-    /// On the signaling object only, and only events the capture shows (see
-    /// `party_history_of`). Absent when it shows none.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub party_history: Option<Vec<PartyEvent>>,
     /// `campaign` ([draft-ietf-vcon-cc-extension-02 section 3.2.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-cc-extension-02#section-3.2.1)),
     /// from the header a rule's `campaign_header` names. See
     /// [`add_cc_fields`].
@@ -716,25 +815,6 @@ pub struct Dialog {
     /// from the header a rule's `interaction_id_header` names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interaction_id: Option<String>,
-    /// Indices into [`Vcon::dialog`] of the objects this set groups.
-    ///
-    /// Present only on a [`RECORDING_SET_TYPE`] object, and named `recordings`
-    /// on the wire because [core-04 section 4.3.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.6) makes that a MUST: "The
-    /// recordings parameter MUST be present in recording-set Dialog Objects."
-    /// It serialized as `dialogs` until 0.5.125, which validated cleanly only
-    /// because the working group's schema leaves `additionalProperties` open —
-    /// an unknown key is ignored, so a consumer read a set whose members it
-    /// could not resolve.
-    #[serde(rename = "recordings", skip_serializing_if = "Option::is_none")]
-    pub dialogs: Option<Vec<usize>>,
-    /// Index of the [`RECORDING_SET_TYPE`] object this recording belongs to.
-    ///
-    /// [Section 4.3.7 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.7): "The recording_set parameter
-    /// SHOULD be present when a recording Dialog Object is part of a
-    /// recording-set Dialog Object." Without it the link is one-way, and a
-    /// consumer holding the audio cannot reach the call's clock.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub recording_set: Option<usize>,
     /// IANA media type of [`Self::body`] — [`RECORDING_MEDIATYPE`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mediatype: Option<std::borrow::Cow<'static, str>>,
@@ -750,7 +830,7 @@ pub struct Dialog {
     /// URL; sipnab writes the audio file beside the container and hosts nothing
     /// ([section 2.5 of `docs/design/vcon.md`](https://github.com/NormB/sipnab/blob/main/docs/design/vcon.md#25-never-host-artefacts)).
     /// Always beside [`Self::content_hash`], as
-    /// [core-04 section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.4)
+    /// [core-05 section 2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.4)
     /// requires, so any copy of the file can be checked against it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -768,20 +848,6 @@ pub struct Dialog {
 }
 
 impl Dialog {
-    /// The placeholder of [core-04 section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3) for a
-    /// consultative call: `{"type": "recording"}`, and nothing else.
-    ///
-    /// "In such situations, it is possible to have a placeholder Dialog Object
-    /// which contains only the type parameter … As the consultative call is a
-    /// call, a placeholder Dialog Object for it MUST be of type "recording" if
-    /// the call was set up". sipnab writes one for the consultative call of an
-    /// attended transfer, which this leg never saw: the `Replaces` in the
-    /// `Refer-To` names an existing dialog to replace, so that call was set
-    /// up. core-03 used `{}` here, which core-04 no longer allows.
-    fn consultation_placeholder() -> Self {
-        Self::bare(RECORDING_TYPE, String::new())
-    }
-
     /// A Dialog Object with every optional field absent.
     ///
     /// Constructor rather than `Default`, because `sip_call_id` is mandatory
@@ -791,12 +857,6 @@ impl Dialog {
     fn bare(kind: &'static str, sip_call_id: String) -> Self {
         Self {
             kind,
-            session_id: None,
-            transferor: None,
-            transferee: None,
-            transfer_target: None,
-            original: None,
-            consultation: None,
             disposition: None,
             sip_call_id,
             sip_from_tag: None,
@@ -805,13 +865,9 @@ impl Dialog {
             start: None,
             duration: None,
             parties: None,
-            originator: None,
-            party_history: None,
             campaign: None,
             skill: None,
             interaction_id: None,
-            dialogs: None,
-            recording_set: None,
             mediatype: None,
             encoding: None,
             body: None,
@@ -829,7 +885,7 @@ pub struct Attachment {
     /// Index into [`Vcon::parties`] of whoever contributed it — always the
     /// sipnab observer here.
     ///
-    /// [Section 4.4.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.4.3) makes this mandatory "to provide
+    /// [Section 4.6.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.6.3) makes this mandatory "to provide
     /// provenance for the attachment", and the requirement earns its place: an
     /// attachment with no party is a document of unknown origin inside a
     /// container about a conversation, and a reader will attribute it to a
@@ -855,11 +911,11 @@ pub struct Attachment {
     /// The attachment itself, as the JSON value (an object on every
     /// attachment sipnab writes).
     ///
-    /// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2)
+    /// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2)
     /// defines the encoding this body declares: "\"json\": The value of the
     /// body parameter is a JSON value (object, array, number, string, or one
     /// of the literals true, false, or null) as defined in \[JSON\]." The CDDL
-    /// in [Appendix C](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-C)
+    /// in [Appendix D](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#appendix-D)
     /// says the same: "body is any JSON value when encoding is \"json\";
     /// otherwise body is a string". A string holding the object's text is
     /// therefore a JSON string value, not the object.
@@ -895,7 +951,7 @@ pub struct Analysis {
     /// With `encoding: "json"` this is the JSON value, as for
     /// [`Attachment::body`]. With `none` or `base64url` it is a string, the
     /// only shape
-    /// [section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2)
+    /// [section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2)
     /// defines for those encodings.
     pub body: serde_json::Value,
     /// How an enrichment service generated this entry: the provenance record
@@ -1207,7 +1263,7 @@ impl MediaOutcome {
 pub struct EncodedRecording<'a> {
     /// The file: a WAV, or an Ogg Opus stream.
     pub bytes: &'a [u8],
-    /// Its `mediatype` ([core-04 section 4.3.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.8)).
+    /// Its `mediatype` ([core-05 section 4.5.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.5)).
     pub mediatype: &'static str,
     /// The format's name, as the over-budget refusal names it: `WAV` or
     /// `Ogg Opus`.
@@ -1277,7 +1333,7 @@ pub struct Vcon {
     pub uuid: String,
     /// When this container was WRITTEN, RFC 3339.
     ///
-    /// Not when the dialog happened. [Section 4.1.5 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.5)
+    /// Not when the dialog happened. [Section 4.1.5 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.5)
     /// defines it as the creation time of the vCon, and stamping the call's
     /// start here would make an export written years later look contemporaneous
     /// with the traffic. The dialog's own clock is reachable through the
@@ -1285,11 +1341,11 @@ pub struct Vcon {
     pub created_at: String,
     /// When the container was last rewritten, RFC 3339. Set by a `live =
     /// true` rule, which writes a call's container as it starts and rewrites
-    /// it in place as the call changes ([core-04 section 4.1.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.6));
+    /// it in place as the call changes ([core-05 section 4.1.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.6));
     /// absent on a container written once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
-    /// `subject` ([core-04 section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.7)) — descriptive, and descriptive
+    /// `subject` ([core-05 section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.7)) — descriptive, and descriptive
     /// only.
     ///
     /// It names the DIALOG so a store whose search matches subject or UUID can
@@ -1298,22 +1354,35 @@ pub struct Vcon {
     /// conversation was about, and the completeness caveat has its own two
     /// surfaces for what this run did and did not read.
     pub subject: String,
-    /// `redacted` ([core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)) — present ONLY on a container
-    /// whose content a deny header suppressed. See [`Redacted`].
+    /// `redacted_from` ([core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)) — present ONLY on a container
+    /// whose content a deny header suppressed or that went through keyed
+    /// pseudonymization. See [`RedactedFrom`].
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub redacted: Option<Redacted>,
-    /// `amended` ([core-04 section 4.1.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.9)) — present
+    pub redacted_from: Option<RedactedFrom>,
+    /// `amended_from` ([core-05 section 4.1.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9)) — present
     /// ONLY on a later instance a sealing rule wrote for a call it had already
-    /// sealed, naming the instance before it. See [`Amended`].
+    /// sealed, naming the instance before it. See [`AmendedFrom`].
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub amended: Option<Amended>,
+    pub amended_from: Option<AmendedFrom>,
     /// Always `["sip-signaling"]`. `critical` is absent by construction —
     /// there is no field for it here, because nothing in this container may
     /// refuse itself to a generic reader.
     pub extensions: Vec<&'static str>,
+    /// One Session Object per leg, each followed by the placeholder Session
+    /// Objects its transfer events name
+    /// ([core-05 section 4.1.10](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.10)).
+    /// Never empty: core-05 requires one whenever `dialog` or `events` holds
+    /// an object, and `dialog` always does.
+    pub sessions: Vec<Session>,
     /// The observed parties, then the sipnab observer as the final entry.
     pub parties: Vec<Party>,
-    /// Exactly one, near-empty, Dialog Object.
+    /// What the capture shows each party doing, in time order per leg
+    /// ([core-05 section 4.1.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.12)).
+    /// Left out when there is none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<Event>,
+    /// The signaling or recording object of each leg at its first index,
+    /// then that leg's text messages.
     pub dialog: Vec<Dialog>,
     /// The message trace and the completeness caveat.
     pub attachments: Vec<Attachment>,
@@ -1426,13 +1495,15 @@ impl crate::output::redact::Redact for Vcon {
             // When it was last rewritten. Not a fact about anybody either.
             updated_at: _,
             subject,
-            redacted,
+            redacted_from,
             // A uuid derived from this container's own uuid scheme (see
             // `revision_uuid`), so it identifies nobody.
-            amended,
+            amended_from,
             // A fixed list of extension names.
             extensions: _,
+            sessions,
             parties,
+            events,
             dialog,
             attachments,
             analysis,
@@ -1471,12 +1542,12 @@ impl crate::output::redact::Redact for Vcon {
         // pseudonymize, and overwriting it would understate what was done.
         //
         // A later instance of a sealed container names the prior instance in
-        // `amended`, and section 4.1.8 makes `redacted` and `amended`
-        // mutually exclusive. The first instance of the chain carries
-        // `redacted`; every instance carries the completeness note, whose
-        // `redaction` member says the same.
-        if redacted.is_none() && amended.is_none() {
-            *redacted = Some(Redacted {
+        // `amended_from`, and section 4.1.8 makes `redacted_from` and
+        // `amended_from` mutually exclusive. The first instance of the chain
+        // carries `redacted_from`; every instance carries the completeness
+        // note, whose `redaction` member says the same.
+        if redacted_from.is_none() && amended_from.is_none() {
+            *redacted_from = Some(RedactedFrom {
                 kind: CONTENT_PSEUDONYMIZED,
             });
         }
@@ -1484,6 +1555,15 @@ impl crate::output::redact::Redact for Vcon {
         for party in parties.iter_mut() {
             party.redact(r);
         }
+        for session in sessions.iter_mut() {
+            session.redact(r);
+        }
+        // A key event's `button` is the digit pressed, which can be a PIN or
+        // a card number, and no keyed transform of one digit hides it. The
+        // events go; the joins, drops, holds and transfers stay. Nothing
+        // refers to an Event Object by index, so removing one moves no
+        // reference.
+        events.retain(|e| !e.is_key());
         for object in dialog.iter_mut() {
             object.redact(r);
         }
@@ -1573,18 +1653,35 @@ impl crate::output::redact::Redact for Party {
     }
 }
 
+impl crate::output::redact::Redact for Session {
+    fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
+        let Self {
+            // The leg's clock.
+            start: _,
+            duration: _,
+            // Indices into arrays whose entries are themselves redacted. An
+            // index identifies nobody on its own.
+            parties: _,
+            originator: _,
+            session_id,
+            dialog: _,
+        } = self;
+        // The nil UUID says "no UUID here" and identifies nobody. A token in
+        // its place would read as an identifier the header never carried.
+        if let Some(pair) = session_id.as_mut() {
+            for half in [&mut pair.local, &mut pair.remote] {
+                if half.as_str() != NIL_SESSION_UUID {
+                    *half = r.opaque(half.as_str());
+                }
+            }
+        }
+    }
+}
+
 impl crate::output::redact::Redact for Dialog {
     fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
         let Self {
             kind,
-            session_id,
-            // Party indices into an array whose entries are themselves
-            // redacted. An index identifies nobody on its own.
-            transferor: _,
-            transferee: _,
-            transfer_target: _,
-            original: _,
-            consultation: _,
             // A coarse outcome from a fixed vocabulary.
             disposition: _,
             sip_call_id,
@@ -1598,14 +1695,12 @@ impl crate::output::redact::Redact for Dialog {
             sip_cseq: _,
             start: _,
             duration: _,
+            // Party indices into an array whose entries are themselves
+            // redacted. An index identifies nobody on its own.
             parties: _,
-            originator: _,
-            party_history,
             campaign,
             skill,
             interaction_id,
-            dialogs: _,
-            recording_set: _,
             mediatype,
             encoding,
             body,
@@ -1625,24 +1720,6 @@ impl crate::output::redact::Redact for Dialog {
         *campaign = campaign.as_deref().map(|v| r.text(v));
         *skill = skill.as_deref().map(|v| r.text(v));
         *interaction_id = interaction_id.as_deref().map(|v| r.opaque(v));
-        // A key event's `button` is the digit pressed, which can be a PIN or
-        // a card number, and no keyed transform of one digit hides it. The
-        // events go; the joins, drops and holds stay.
-        if let Some(events) = party_history.as_mut() {
-            events.retain(|e| !matches!(e.event, "keydown" | "keyup"));
-            if events.is_empty() {
-                *party_history = None;
-            }
-        }
-        // The nil UUID says "no UUID here" and identifies nobody. A token in
-        // its place would read as an identifier the header never carried.
-        if let Some(pair) = session_id.as_mut() {
-            for half in [&mut pair.local, &mut pair.remote] {
-                if half.as_str() != NIL_SESSION_UUID {
-                    *half = r.opaque(half.as_str());
-                }
-            }
-        }
 
         // The audio is REFUSED under redaction, not pseudonymized. A recording
         // is the conversation itself: there is no keyed transform of speech
@@ -1655,8 +1732,8 @@ impl crate::output::redact::Redact for Dialog {
         // never reach it with audio: they pass
         // `ObservedAudio::WithheldByRedaction`, so the Dialog Object is the
         // signaling one, typed by the rule in `dialog_object`. Cutting the
-        // content out of a `recording` here leaves the core-04 section 4.3
-        // placeholder, whose content core-04 section 4.3.10 lets a redacted
+        // content out of a `recording` here leaves the core-05 section 4.5
+        // placeholder, whose content core-05 section 4.5.7 lets a redacted
         // vCon omit; `duration` stays, so the exporter still must not hand
         // one over.
         // A text dialog is the conversation too, so its content goes the same
@@ -1949,43 +2026,122 @@ pub fn export_dialog_with_audio(
     export_dialog_with_audio_at(dialog, context, audio, Utc::now())
 }
 
-/// What an observed REFER says about a transfer.
+/// One REFER the capture shows accepted, read for what it says about a
+/// transfer.
 ///
 /// Everything here comes off the wire. The `Refer-To` URI is what one party
-/// ASKED for, not somewhere the call is known to have gone, and the transfer
-/// object says only that the request was observed.
+/// ASKED for, not somewhere the call is known to have gone: core-05 section
+/// 4.3.1.3 says the transfer events "do not indicate that the target call
+/// succeeded", and the event says only that the request was observed and
+/// accepted.
 struct ObservedTransfer {
-    /// The `Refer-To` target as a bare SIP URI, when one could be read.
-    target: Option<String>,
+    /// When sipnab captured the REFER.
+    at: DateTime<Utc>,
+    /// The party that sent the REFER, the Transferor: 0 or 1.
+    transferor: usize,
+    /// The `Refer-To` target as a bare SIP URI.
+    target: String,
     /// Whether the `Refer-To` carried a `Replaces` parameter, which is what
     /// distinguishes an attended transfer from a blind one.
     attended: bool,
 }
 
-/// The first REFER in the ladder, read for what it says about a transfer.
-///
-/// The FIRST: a dialog can carry several REFERs, and later ones are further
-/// transfers rather than restatements of this one. Emitting an object per
-/// REFER would be defensible; emitting one built from a mixture of them would
-/// not.
-fn observed_transfer(dialog: &SipDialog) -> Option<ObservedTransfer> {
-    let refer = dialog.messages.iter().find(|m| {
-        m.is_request && m.method.as_ref() == Some(&crate::sip::method::SipMethod::Refer)
-    })?;
-    // A REFER with no `Refer-To` is malformed. It still happened, so the
-    // transfer is reported with no target rather than dropped -- an absent
-    // target says the header was missing, which is a fact about the traffic.
-    let raw = refer.header("Refer-To").unwrap_or_default();
-    Some(ObservedTransfer {
-        target: refer_to_uri(raw),
-        // RFC 3891: the `Replaces` rides in the URI's header portion, after a
-        // `?`. Matched case-insensitively because a URI header name is
-        // case-insensitive and a peer that capitalizes it differently is
-        // making a blind transfer look attended -- or, worse, the reverse.
-        attended: raw
-            .split_once('?')
-            .is_some_and(|(_, q)| q.to_ascii_lowercase().contains("replaces=")),
-    })
+/// Every REFER of a leg: those that become a transfer event, and counts of
+/// those that do not, by reason.
+#[derive(Default)]
+struct ObservedTransfers {
+    /// One per REFER the capture shows answered with a 2xx, sent by one of
+    /// the two parties, whose `Refer-To` names a SIP URI.
+    accepted: Vec<ObservedTransfer>,
+    /// REFERs with no 2xx answer in the capture.
+    unanswered: usize,
+    /// Accepted REFERs whose `Refer-To` yields no SIP URI. Table 3 of core-05
+    /// section 4.3.1.5 makes `transfer_target` mandatory on the two transfer
+    /// types, and `transfer-abandoned`, the one type where it is optional,
+    /// would state an abandonment nobody observed.
+    no_target: usize,
+    /// Accepted REFERs whose tags match neither party, so the Transferor
+    /// would be a guess.
+    unattributed: usize,
+}
+
+impl ObservedTransfers {
+    /// The sentence the completeness note carries about the REFERs that
+    /// became no event, or `""` when every REFER became one.
+    fn clause(&self) -> String {
+        let reasons: Vec<String> = [
+            (self.unanswered, "had no 2xx answer in the capture"),
+            (self.no_target, "named no SIP URI in Refer-To"),
+            (self.unattributed, "came from neither party's tag"),
+        ]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, reason)| format!("{count} {reason}"))
+        .collect();
+        if reasons.is_empty() {
+            return String::new();
+        }
+        format!(
+            " This container records a transfer only for a REFER the capture shows accepted; \
+             of the REFER request(s) on this dialog that became no transfer event, {}.",
+            reasons.join(", ")
+        )
+    }
+}
+
+/// The REFERs in the ladder, each read once: a retransmission repeats the
+/// sender's tag and CSeq number and is the same request.
+fn observed_transfers(dialog: &SipDialog) -> ObservedTransfers {
+    let mut out = ObservedTransfers::default();
+    let mut seen: Vec<(Option<&str>, u32)> = Vec::new();
+    for refer in &dialog.messages {
+        if !(refer.is_request
+            && refer.method.as_ref() == Some(&crate::sip::method::SipMethod::Refer))
+        {
+            continue;
+        }
+        let cseq = refer.cseq().map(|(n, _)| n);
+        if let Some(n) = cseq {
+            let key = (refer.from_tag(), n);
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+        }
+        let accepted = dialog.messages.iter().any(|m| {
+            !m.is_request
+                && m.status_code.is_some_and(|c| (200..300).contains(&c))
+                && m.cseq()
+                    .is_some_and(|(n, method)| Some(n) == cseq && method == "REFER")
+        });
+        if !accepted {
+            out.unanswered += 1;
+            continue;
+        }
+        let raw = refer.header("Refer-To").unwrap_or_default();
+        let Some(target) = refer_to_uri(raw) else {
+            out.no_target += 1;
+            continue;
+        };
+        let Some(transferor) = sender_party(dialog, refer) else {
+            out.unattributed += 1;
+            continue;
+        };
+        out.accepted.push(ObservedTransfer {
+            at: refer.timestamp,
+            transferor,
+            target,
+            // RFC 3891: the `Replaces` rides in the URI's header portion,
+            // after a `?`. Matched case-insensitively because a URI header
+            // name is case-insensitive and a peer that capitalizes it
+            // differently is making a blind transfer look attended -- or,
+            // worse, the reverse.
+            attended: raw
+                .split_once('?')
+                .is_some_and(|(_, q)| q.to_ascii_lowercase().contains("replaces=")),
+        });
+    }
+    out
 }
 
 /// The bare SIP URI inside a `Refer-To` header value.
@@ -2033,8 +2189,8 @@ fn transfer_target_party(uri: &str) -> Party {
 /// calls.
 ///
 /// This says it where the format says it. What travels is the dialog's
-/// identity — which call, when, between whom — and a `redacted` object
-/// ([core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)) declaring that its content was withheld and no
+/// identity — which call, when, between whom — and a `redacted_from` object
+/// ([core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)) declaring that its content was withheld and no
 /// fuller instance exists. What does not travel is everything the deny header
 /// asked sipnab not to keep: no message trace, no media, no bodies.
 ///
@@ -2061,13 +2217,14 @@ pub fn export_withheld_dialog_at(
     exported_at: DateTime<Utc>,
 ) -> Vcon {
     let mut parties = observed_parties(dialog);
+    let caller = caller_party(dialog, &mut parties);
     parties.push(observer_party());
 
     let started = observed_start(dialog);
     // The same contentless object every other no-media export builds, and for
     // the same reason: no value of `type` is true of an object carrying
     // nothing. A withheld dialog is not a FAILED one.
-    let object = dialog_object(dialog, started);
+    let object = dialog_object(dialog, started, caller);
 
     let note = format!(
         "Produced by sipnab {} on node {}. The content of this dialog was WITHHELD: it carried \
@@ -2085,12 +2242,16 @@ pub fn export_withheld_dialog_at(
         created_at: exported_at.to_rfc3339(),
         updated_at: None,
         subject: subject_of(dialog),
-        redacted: Some(Redacted {
+        redacted_from: Some(RedactedFrom {
             kind: CONTENT_WITHHELD,
         }),
-        amended: None,
+        amended_from: None,
         extensions: DECLARED_EXTENSIONS.to_vec(),
+        // The leg's identity: its clock, its two ends and its one object.
+        // No event: what each party did is the withheld content.
+        sessions: vec![leg_session(dialog, caller, 1, None)],
         parties,
+        events: Vec::new(),
         dialog: vec![object],
         // No trace attachment: the trace IS the withheld content. The caveat
         // travels alone so the container still explains itself.
@@ -2145,7 +2306,7 @@ pub fn export_dialog_with_audio_at(
 ///
 /// The carrier is inside the container already, twice — in the analysis body
 /// and in the `sipnab-capture-completeness` attachment — but
-/// [section 2.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3) makes both of those JSON TEXT, so a
+/// [section 2.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3) makes both of those JSON TEXT, so a
 /// caller wanting the structured facts would have to parse a string out of a
 /// container it had just built. Worse, it would then hold a second decoding of
 /// a value this module already has.
@@ -2186,30 +2347,24 @@ pub fn export_dialog_and_completeness(
     let session = crate::output::vcon_siprec::recording_session(dialog);
     let recorded = session.place(&mut parties);
 
-    // A transfer target joins the party array BEFORE the observer, so the
-    // observer stays the final entry. Every attachment's `party` resolves to
-    // that index, and appending a participant after it would silently
-    // re-point all of them at somebody who took part in the call.
-    let transfer = observed_transfer(dialog);
-    let target_party = transfer
-        .as_ref()
-        .and_then(|t| t.target.as_deref())
-        .map(|uri| {
-            parties.push(transfer_target_party(uri));
+    // The target of each accepted transfer joins the party array BEFORE the
+    // observer, so the observer stays the final entry. Every attachment's
+    // `party` resolves to that index, and appending a participant after it
+    // would silently re-point all of them at somebody who took part in the
+    // call.
+    let transfers = observed_transfers(dialog);
+    let targets: Vec<usize> = transfers
+        .accepted
+        .iter()
+        .map(|t| {
+            parties.push(transfer_target_party(&t.target));
             parties.len() - 1
-        });
+        })
+        .collect();
 
-    // The calling party's index. Party 0 when the capture saw the
-    // dialog-creating request, whose `From` names the caller; otherwise an
-    // empty Party Object, which core-04 section 4.3.5 offers for an
-    // originator that is not known. It goes before the observer, for the
-    // reason the transfer target does.
-    let caller = if opened_by_the_caller(dialog) {
-        0
-    } else {
-        parties.push(unknown_originator_party());
-        parties.len() - 1
-    };
+    // The calling party's index, before the observer for the reason the
+    // transfer targets are.
+    let caller = caller_party(dialog, &mut parties);
 
     parties.push(observer_party());
     // Last entry, computed before the borrow ends so both attachments and any
@@ -2217,10 +2372,10 @@ pub fn export_dialog_and_completeness(
     let observer = parties.len().saturating_sub(1);
 
     // The signaling object is always index 0, which is what `Analysis::dialog`
-    // points at. Media objects are appended after it, never before, so adding
-    // audio cannot move the object the analysis describes.
+    // points at. The audio fills that object in place, so adding audio cannot
+    // move the object the analysis describes.
     let started = observed_start(dialog);
-    let mut dialog_objects = vec![dialog_object(dialog, started.clone())];
+    let mut dialog_objects = vec![dialog_object(dialog, started.clone(), caller)];
     let media = media_objects(
         dialog,
         audio,
@@ -2228,54 +2383,55 @@ pub fn export_dialog_and_completeness(
         context.media_budget(),
         recorded.as_ref(),
     );
-    name_the_originator(&mut dialog_objects, caller);
-    // On index 0 after the media is placed, because a ring-wrapped recording
-    // replaces that object with its recording-set.
-    dialog_objects[0].party_history = party_history_of(dialog);
-
-    // The transfer object goes last, after any media, for the same reason
-    // media goes after signaling: appending never moves an existing index.
-    if let Some(observed) = transfer {
-        // An attended transfer's consultative call is known to have happened
-        // and nothing about it was captured on this leg. core-04 section 4.3
-        // names this case: a placeholder typed `recording`, because the call
-        // was set up. It is pushed first so the transfer object can name its
-        // index.
-        let consultation = observed.attended.then(|| {
-            dialog_objects.push(Dialog::consultation_placeholder());
-            dialog_objects.len() - 1
-        });
-        dialog_objects.push(Dialog {
-            // core-04 Table 1 marks `start` optional on a transfer; core-03's
-            // schema required it. It is kept because it is known: the instant
-            // is the dialog's own, since a transfer is something that happened
-            // DURING this conversation, and a separate start would assert a
-            // second one nobody observed. The parameters core-04 forbids on a
-            // transfer (`parties`, `session_id` and the rest) start absent in
-            // `bare` and nothing here sets them.
-            start: Some(started.clone()),
-            // The party that sent the REFER is the caller on this leg, and the
-            // party being moved is the other one. Both come from the dialog's
-            // own From/To rather than from the REFER's, which a mid-dialog
-            // request may present in either direction.
-            transferor: Some(0),
-            transferee: Some(1),
-            transfer_target: target_party,
-            original: Some(0),
-            consultation,
-            ..Dialog::bare(TRANSFER_TYPE, dialog.call_id.clone())
-        });
-    }
-
-    // Text dialogs go last, after the transfer object, for the reason that
-    // object goes after the media: appending never moves an existing index.
+    // Text dialogs go last: appending never moves an existing index.
     dialog_objects.extend(text_dialogs_of(dialog));
+
+    // Session 0 is the leg, and every Dialog Object above is in it. The
+    // calls a transfer names were not seen on this leg, so each is a
+    // placeholder Session Object with no member, appended after the leg's:
+    // core-05 section 4.3.1.3 asks for "a unique Session Object ... for each
+    // role in the transfer".
+    let mut sessions = vec![leg_session(
+        dialog,
+        caller,
+        dialog_objects.len(),
+        media.call_end,
+    )];
+    let mut timed = party_events_of(dialog, 0);
+    for (observed, target) in transfers.accepted.iter().zip(targets) {
+        let consultation = observed.attended.then(|| {
+            sessions.push(Session::default());
+            sessions.len() - 1
+        });
+        sessions.push(Session::default());
+        timed.push((
+            observed.at,
+            Event {
+                transferee: Some(1 - observed.transferor),
+                transfer_target: Some(target),
+                consultation,
+                target_session: Some(sessions.len() - 1),
+                ..Event::at(
+                    0,
+                    observed.transferor,
+                    observed.at,
+                    if observed.attended {
+                        CONSULTATIVE_TRANSFER_EVENT
+                    } else {
+                        BLIND_TRANSFER_EVENT
+                    },
+                )
+            },
+        ));
+    }
+    timed.sort_by_key(|(at, _)| *at);
+    let events = timed.into_iter().map(|(_, e)| e).collect();
 
     let completeness = completeness_of(
         context,
         &media,
         dialog.state().is_final(),
-        &session.clause(),
+        &format!("{}{}", session.clause(), transfers.clause()),
     );
 
     let mut attachments = vec![
@@ -2306,10 +2462,12 @@ pub fn export_dialog_and_completeness(
         created_at: exported_at.to_rfc3339(),
         updated_at: None,
         subject: subject_of(dialog),
-        redacted: None,
-        amended: None,
+        redacted_from: None,
+        amended_from: None,
         extensions: DECLARED_EXTENSIONS.to_vec(),
+        sessions,
         parties,
+        events,
         dialog: dialog_objects,
         attachments,
         analysis: vec![report(dialog, &completeness, context.media)],
@@ -2382,12 +2540,14 @@ pub fn merge_call_legs(
         .sum();
     let observer = observed;
     let mut parties = Vec::with_capacity(observed + 1);
+    let mut sessions = Vec::new();
+    let mut events = Vec::new();
     let mut dialog = Vec::new();
     let mut attachments = Vec::new();
     let mut analysis = Vec::new();
     let mut extensions: Vec<&'static str> = Vec::new();
     let mut signaling = Vec::with_capacity(all.len());
-    let mut redacted = None;
+    let mut redacted_from = None;
     let mut kept_observer = None;
 
     for leg in all {
@@ -2397,10 +2557,12 @@ pub fn merge_call_legs(
             created_at: _,
             updated_at: _,
             subject: _,
-            redacted: leg_redacted,
-            amended: _,
+            redacted_from: leg_redacted_from,
+            amended_from: _,
             extensions: leg_extensions,
+            sessions: leg_sessions,
             parties: leg_parties,
+            events: leg_events,
             dialog: leg_dialog,
             attachments: leg_attachments,
             analysis: leg_analysis,
@@ -2408,6 +2570,7 @@ pub fn merge_call_legs(
         let leg_observer = leg_parties.len().saturating_sub(1);
         let party_base = parties.len();
         let dialog_base = dialog.len();
+        let session_base = sessions.len();
         let party = |i: usize| {
             if i == leg_observer {
                 observer
@@ -2416,6 +2579,7 @@ pub fn merge_call_legs(
             }
         };
         let object = |i: usize| dialog_base + i;
+        let session = |i: usize| session_base + i;
 
         for (i, p) in leg_parties.into_iter().enumerate() {
             if i == leg_observer {
@@ -2426,7 +2590,16 @@ pub fn merge_call_legs(
         }
         signaling.push(dialog_base);
         for d in leg_dialog {
-            dialog.push(d.moved(&party, &object));
+            dialog.push(d.moved(&party));
+        }
+        // One Session Object per leg and its placeholders, in leg order,
+        // with no Session_Reference between legs: the call-legs attachment
+        // says what tied them, and how strongly.
+        for s in leg_sessions {
+            sessions.push(s.moved(&party, &object));
+        }
+        for e in leg_events {
+            events.push(e.moved(&party, &session));
         }
         for mut a in leg_attachments {
             a.party = party(a.party);
@@ -2448,8 +2621,8 @@ pub fn merge_call_legs(
                 extensions.push(e);
             }
         }
-        if redacted.is_none() {
-            redacted = leg_redacted;
+        if redacted_from.is_none() {
+            redacted_from = leg_redacted_from;
         }
     }
     parties.push(kept_observer.unwrap_or_else(observer_party));
@@ -2486,10 +2659,12 @@ pub fn merge_call_legs(
         created_at,
         updated_at: None,
         subject,
-        redacted,
-        amended: None,
+        redacted_from,
+        amended_from: None,
         extensions,
+        sessions,
         parties,
+        events,
         dialog,
         attachments,
         analysis,
@@ -2515,20 +2690,14 @@ fn move_body_parties(body: &mut serde_json::Value, list: &str, party: &impl Fn(u
 }
 
 impl Dialog {
-    /// This object with every party index passed through `party` and every
-    /// Dialog Object index through `object`, for [`merge_call_legs`].
+    /// This object with every party index passed through `party`, for
+    /// [`merge_call_legs`]. A Dialog Object names no other Dialog Object.
     ///
     /// Destructured, so a new index field is a compile error here rather than
     /// an index left pointing into another leg.
-    fn moved(self, party: &impl Fn(usize) -> usize, object: &impl Fn(usize) -> usize) -> Self {
+    fn moved(self, party: &impl Fn(usize) -> usize) -> Self {
         let Self {
             kind,
-            session_id,
-            transferor,
-            transferee,
-            transfer_target,
-            original,
-            consultation,
             disposition,
             sip_call_id,
             sip_from_tag,
@@ -2537,13 +2706,9 @@ impl Dialog {
             start,
             duration,
             parties,
-            originator,
-            party_history,
             campaign,
             skill,
             interaction_id,
-            dialogs,
-            recording_set,
             mediatype,
             encoding,
             body,
@@ -2552,12 +2717,6 @@ impl Dialog {
         } = self;
         Self {
             kind,
-            session_id,
-            transferor: transferor.map(party),
-            transferee: transferee.map(party),
-            transfer_target: transfer_target.map(party),
-            original: original.map(object),
-            consultation: consultation.map(object),
             disposition,
             sip_call_id,
             sip_from_tag,
@@ -2566,21 +2725,9 @@ impl Dialog {
             start,
             duration,
             parties: parties.map(|p| p.into_iter().map(party).collect()),
-            originator: originator.map(party),
             campaign,
             skill,
             interaction_id,
-            party_history: party_history.map(|events| {
-                events
-                    .into_iter()
-                    .map(|e| PartyEvent {
-                        party: party(e.party),
-                        ..e
-                    })
-                    .collect()
-            }),
-            dialogs: dialogs.map(|d| d.into_iter().map(object).collect()),
-            recording_set: recording_set.map(object),
             mediatype,
             encoding,
             body,
@@ -2600,18 +2747,23 @@ struct MediaVerdict {
     note: Option<String>,
     /// The size clause, when the media was refused for being too large.
     refusal: Option<String>,
+    /// The last media packet of a carried recording whose ring wrapped: the
+    /// leg's Session Object must reach at least this far, so its period
+    /// holds the call the file is a fragment of.
+    call_end: Option<DateTime<Utc>>,
 }
 
-/// Append the media Dialog Objects, and report what happened.
+/// Put the media on the signaling Dialog Object, and report what happened.
 ///
-/// Appends rather than inserts, and returns the verdict rather than writing it
+/// Fills `objects[0]` in place rather than adding an object, and returns the
+/// verdict rather than writing it
 /// anywhere: the caveat is built ONCE, from this, and embedded in both
 /// surfaces. A second sentence about the media written beside this one is the
 /// drift `provenance_note` already learned to refuse.
 fn media_objects(
     dialog: &SipDialog,
     audio: ObservedAudio<'_>,
-    objects: &mut Vec<Dialog>,
+    objects: &mut [Dialog],
     budget: usize,
     recorded: Option<&crate::output::vcon_siprec::Placed>,
 ) -> MediaVerdict {
@@ -2621,6 +2773,7 @@ fn media_objects(
                 outcome: MediaOutcome::NotConsidered,
                 note: None,
                 refusal: None,
+                call_end: None,
             };
         }
         ObservedAudio::NothingToDecode(reason) => {
@@ -2628,6 +2781,7 @@ fn media_objects(
                 outcome: MediaOutcome::NoneDecodable,
                 note: Some(reason.to_string()),
                 refusal: None,
+                call_end: None,
             };
         }
         ObservedAudio::WithheldByRedaction => {
@@ -2635,12 +2789,13 @@ fn media_objects(
                 outcome: MediaOutcome::WithheldByRedaction,
                 note: None,
                 refusal: None,
+                call_end: None,
             };
         }
         ObservedAudio::Decoded(decoded) => (decoded, EncodedRecording::wav(decoded)),
         ObservedAudio::Encoded(decoded, encoded) => (decoded, encoded),
         ObservedAudio::Referenced(decoded, file) => {
-            place_recording(
+            let call_end = place_recording(
                 dialog,
                 decoded,
                 objects,
@@ -2655,6 +2810,7 @@ fn media_objects(
                 outcome: MediaOutcome::Referenced,
                 note: Some(decoded.note.clone()),
                 refusal: None,
+                call_end,
             };
         }
     };
@@ -2678,10 +2834,11 @@ fn media_objects(
                 body.len(),
                 budget,
             )),
+            call_end: None,
         };
     }
 
-    place_recording(
+    let call_end = place_recording(
         dialog,
         decoded,
         objects,
@@ -2697,6 +2854,7 @@ fn media_objects(
         outcome: MediaOutcome::Carried,
         note: Some(decoded.note.clone()),
         refusal: None,
+        call_end,
     }
 }
 
@@ -2753,105 +2911,50 @@ impl MediaBody<'_> {
     }
 }
 
-/// Put the decoded audio into `objects` as a recording, inline or by URL.
+/// Put the decoded audio onto `objects[0]` as a recording, inline or by URL.
+///
+/// Returns the last media packet when the payload ring wrapped, for the
+/// leg's Session Object.
 fn place_recording(
     dialog: &SipDialog,
     decoded: &DialogAudio,
-    objects: &mut Vec<Dialog>,
+    objects: &mut [Dialog],
     recorded: Option<&crate::output::vcon_siprec::Placed>,
     media: MediaBody<'_>,
-) {
-    // The media REPLACES the signaling object rather than sitting beside it,
-    // and that is forced by the schema rather than chosen for tidiness. Every
-    // Dialog Object needs a `type` from a closed enum, so appending a second
-    // object would put two of them in `dialog[]` for one exchange, one
-    // carrying audio and one carrying nothing. A consumer reading that sees
-    // two dialogs and has no field telling it which is real.
+) -> Option<DateTime<Utc>> {
+    // The media REPLACES the signaling object rather than sitting beside it.
+    // Appending a second object would put two of them in `dialog[]` for one
+    // exchange, one carrying audio and one carrying nothing, and a consumer
+    // reading that sees two dialogs and has no field telling it which is
+    // real.
     //
     // One exchange, one Dialog Object. The audio is what that object was always
     // describing.
-    if decoded.ring_wrapped {
-        // §4.3.3's shape: the SET carries the call's clock and points at a
-        // member carrying the file's. The set takes index 0 because the
-        // attachments and the analysis already point there, and the call's
-        // window is the thing they describe. `kind` moves to the set; the
-        // disposition stays behind on nothing, because a wrapped ring means
-        // media flowed and the call did not fail to set up.
-        let member = objects.len();
-        objects[0] = recording_set_object(dialog, decoded, member);
-        // Index 0 is the set: §4.3.7's back-pointer, so the link is two-way.
-        objects.push(recording_object(dialog, decoded, recorded, media, 0));
-    } else {
-        let signaling = &mut objects[0];
-        // Enriched in place, and RETYPED: it carries audio now, so it is a
-        // `recording`. Leaving it `incomplete` would park a WAV on an object
-        // every `type == "recording"` selector skips — the audio would be
-        // present in the container and unreachable by the consumers that want
-        // it. `disposition` goes with the retype, being an `incomplete` field.
-        // What the call DID is not lost: `final_status_code` rides in the
-        // analysis body, which is where an outcome belongs.
-        signaling.kind = RECORDING_TYPE;
-        signaling.disposition = None;
-        signaling.start = Some(decoded.first_retained.to_rfc3339());
-        signaling.duration = Some(decoded.duration_secs);
-        signaling.parties = channel_parties(dialog, decoded, recorded);
-        media.fill(signaling);
-    }
-}
-
-/// The `recording` Dialog Object — the FILE's clock, and the file.
-fn recording_object(
-    dialog: &SipDialog,
-    audio: &DialogAudio,
-    recorded: Option<&crate::output::vcon_siprec::Placed>,
-    media: MediaBody<'_>,
-    recording_set: usize,
-) -> Dialog {
-    let mut object = Dialog {
-        start: Some(audio.first_retained.to_rfc3339()),
-        duration: Some(audio.duration_secs),
-        // §4.3.7's SHOULD: the member names the set it belongs to, so a
-        // consumer holding the audio can reach the call's clock.
-        recording_set: Some(recording_set),
-        parties: channel_parties(dialog, audio, recorded),
-        ..Dialog::bare(RECORDING_TYPE, dialog.call_id.clone())
-    };
-    media.fill(&mut object);
-    object
-}
-
-/// The `recording-set` wrapper — the CALL's clock, for the ring-wrapped case
-/// only.
-///
-/// [Section 4.3.3 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.3) is the only place vCon can say "this
-/// file is a fragment of that call": the set's `start` and `duration` describe
-/// the media window sipnab observed, while the `recording` it points at
-/// describes the part that survived retention. Nothing obliges a consumer to
-/// compare them, which is why the caveat is duplicated as well and not instead.
-///
-/// The window is measured from MEDIA — first packet to last across the
-/// dialog's streams — rather than from the SIP ladder. A signaling span would
-/// state something about the call's setup and teardown in a field a reader
-/// will compare against an audio duration.
-fn recording_set_object(dialog: &SipDialog, audio: &DialogAudio, member: usize) -> Dialog {
-    let span = audio
-        .media_end
-        .signed_duration_since(audio.media_start)
-        .num_milliseconds()
-        .max(0);
-    Dialog {
-        start: Some(audio.media_start.to_rfc3339()),
-        // Milliseconds to seconds, keeping the fraction: a call rounded to a
-        // whole second could equal the file's duration and hide exactly the
-        // difference this object exists to show.
-        duration: Some(span as f64 / 1000.0),
-        dialogs: Some(vec![member]),
-        ..Dialog::bare(RECORDING_SET_TYPE, dialog.call_id.clone())
-    }
+    let signaling = objects.first_mut()?;
+    // Enriched in place, and RETYPED: it carries audio now, so it is a
+    // `recording`. Leaving it `incomplete` would park a WAV on an object
+    // every `type == "recording"` selector skips — the audio would be
+    // present in the container and unreachable by the consumers that want
+    // it. `disposition` goes with the retype, being an `incomplete` field.
+    // What the call DID is not lost: `final_status_code` rides in the
+    // analysis body, which is where an outcome belongs.
+    signaling.kind = RECORDING_TYPE;
+    signaling.disposition = None;
+    // The FILE's clock. When a payload ring wrapped, the file is shorter
+    // than the call, and the leg's Session Object is where core-05 puts the
+    // call's clock ([core-05 section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4):
+    // the Session Object's `start` and `duration` "may differ from the time
+    // periods of the Dialog Objects which it references"). core-04 said it
+    // with a `recording-set` wrapper, which core-05 removed.
+    signaling.start = Some(decoded.first_retained.to_rfc3339());
+    signaling.duration = Some(decoded.duration_secs);
+    signaling.parties = channel_parties(dialog, decoded, recorded);
+    media.fill(signaling);
+    decoded.ring_wrapped.then_some(decoded.media_end)
 }
 
 /// `sha512-` followed by the base64url SHA-512 of the media bytes, per
-/// [section 2.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2).
+/// [section 2.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2).
 ///
 /// Over the WAV, never over its base64url text. An operator who exported the
 /// same call with the `export_audio` MCP tool can run `sha512sum` on the file and get a
@@ -2870,7 +2973,7 @@ pub fn content_hash(media: &[u8]) -> String {
 /// what makes that a match rather than a coincidence: an endpoint sends from
 /// the port it told the far end to send to.
 ///
-/// All or nothing, deliberately. [Section 4.3.4 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4) has a
+/// All or nothing, deliberately. [Section 4.5.4 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4) has a
 /// null placeholder and it means "no party on this channel", not "sipnab could
 /// not tell" — using it for the second would state, about a channel full of
 /// audio, that nobody was on it. And a partly-attributed list invites a reader
@@ -3077,7 +3180,7 @@ fn sent_by_callee(m: &crate::sip::SipMessage, remote_tag: Option<&str>) -> bool 
 /// participant that never existed. What it does carry is `role: "observer"`
 /// and its own software identity, which together are what an attachment's
 /// `party` index has to resolve to for the provenance
-/// [core-04 section 4.4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.4.3) asks for to mean anything.
+/// [core-05 section 4.6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.6.3) asks for to mean anything.
 fn observer_party() -> Party {
     Party {
         sip: None,
@@ -3137,15 +3240,17 @@ fn sip_uri(user: Option<&str>, host: Option<&str>) -> Option<String> {
 
 /// The signaling Dialog Object: what one observed dialog was, with no content.
 ///
-/// `type` is a closed enum — `recording`, `text`, `transfer`, `incomplete`,
-/// `recording-set` — and [core-04 section 4.3.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1) requires
-/// it on every Dialog Object. [core-04 section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3) gives a
+/// `type` is `recording`, `text`, `incomplete` or a value an extension
+/// defines, and [core-05 section 4.5.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1) requires it on every
+/// Dialog Object that is not the empty one. [core-05 section 4.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5) gives a
 /// dialog known to have occurred, with little or nothing captured from it, a
 /// placeholder: `recording` if the call was set up, `incomplete` if it was
-/// not. Its content is absent, which core-04 section 4.3.8 and Table 1 note
-/// (1) allow without a `mediatype`.
+/// not. Its content is absent, which core-05 section 4.5.5 and Table 5 note
+/// (1) allow without a `mediatype`. sipnab never writes the empty Dialog
+/// Object `{}`: its signaling object is the one every attachment names, and
+/// it always has something to say.
 ///
-/// `incomplete` is the trap: [core-04 section 4.3.1.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.5)
+/// `incomplete` is the trap: [core-05 section 4.5.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.3)
 /// makes it mean the CALL failed to set up, so emitting it because sipnab did
 /// not capture an answer would state a fact about the conversation from a
 /// limit of the capture. That is the exact collapse this project refuses
@@ -3153,7 +3258,7 @@ fn sip_uri(user: Option<&str>, host: Option<&str>) -> Option<String> {
 /// every other outcome — answered, no final response seen, redirected — is the
 /// `recording` placeholder. The completeness carrier says in plain words when
 /// no media traveled.
-fn dialog_object(dialog: &SipDialog, start: String) -> Dialog {
+fn dialog_object(dialog: &SipDialog, start: String, caller: usize) -> Dialog {
     // The failure reason, decided once. `None` covers three different cases
     // -- the call succeeded, no final response was seen, or the final response
     // was a redirect -- and all three share the same property: sipnab observed
@@ -3167,12 +3272,12 @@ fn dialog_object(dialog: &SipDialog, start: String) -> Dialog {
         .and_then(|code| failure_disposition(code, caller_canceled));
 
     Dialog {
-        // At construction this object carries no content: it is the core-04
-        // section 4.3 placeholder for a dialog known to have occurred. Media
+        // At construction this object carries no content: it is the core-05
+        // section 4.5 placeholder for a dialog known to have occurred. Media
         // enrichment fills it in place when audio actually arrives.
         //
         // `incomplete` was once the choice for every outcome and is wrong for
-        // a call that connected: core-04 section 4.3.1.5 binds that value to
+        // a call that connected: core-05 section 4.5.1.3 binds that value to
         // a call that "failed to be setup", so a signaling-only export of a
         // ninety-second conversation shipped a container asserting the call
         // never happened. It is reserved for the case that genuinely is one.
@@ -3187,8 +3292,7 @@ fn dialog_object(dialog: &SipDialog, start: String) -> Dialog {
         sip_from_tag: dialog.from_tag.clone(),
         sip_to_tag: dialog.to_tag.clone(),
         sip_cseq: creating_cseq(dialog),
-        session_id: session_id_of(dialog),
-        // ONE decision drives both fields, because core-04 sections 4.3.1.5
+        // ONE decision drives both fields, because core-05 sections 4.5.1.3
         // and 4.3.11 couple them: an `incomplete` object MUST carry a
         // disposition, and a disposition is only nameable when a failure was
         // actually observed. Only an OBSERVED final failure names a reason;
@@ -3196,11 +3300,16 @@ fn dialog_object(dialog: &SipDialog, start: String) -> Dialog {
         // same as success.
         disposition: failure,
         start: Some(start),
-        // core-04 Table 1: `parties` SHOULD be present on a `recording` and
+        // core-05 Table 5: `parties` SHOULD be present on a `recording` and
         // is optional on an `incomplete`, where it names the parties the
         // setup was attempted between. These are the indices of the `From`
         // and `To` parties `observed_parties` built, in that order.
-        parties: Some(vec![0, 1]),
+        //
+        // core-05 section 4.5.4 makes these the contributors, and the
+        // receivers are the Session Object's. Both ends contribute to a call
+        // that was set up. A failed setup has one contributor, the party
+        // that tried: nothing was sent by the other.
+        parties: Some(failure.map_or_else(|| vec![0, 1], |_| vec![caller])),
         duration: conversation_secs(dialog),
         ..Dialog::bare(
             failure.map_or(RECORDING_TYPE, |_| INCOMPLETE_TYPE),
@@ -3239,7 +3348,7 @@ pub struct RtpKeyPress {
     pub duration_ms: u32,
 }
 
-/// Add `keydown` and `keyup` events ([core-04 section 4.3.13.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.13.1))
+/// Add `keydown` and `keyup` events ([core-05 section 4.3.1.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.1.1))
 /// to a one-leg container's signaling object, with the digit as `button`.
 ///
 /// - An in-dialog INFO with `Content-Type: application/dtmf-relay` is a
@@ -3259,11 +3368,12 @@ pub struct RtpKeyPress {
 /// A rule asks for these with `dtmf_events`, because a digit can be a PIN.
 /// Redaction removes them (see the `Dialog` redaction).
 pub fn add_key_events(container: &mut Vcon, dialog: &SipDialog, rtp: &[RtpKeyPress]) {
-    let mut added: Vec<(DateTime<Utc>, PartyEvent)> = Vec::new();
+    let mut added: Vec<(DateTime<Utc>, Event)> = Vec::new();
     let mut press = |party: usize, down: DateTime<Utc>, up: Option<DateTime<Utc>>, digit: &str| {
-        let key = |at: DateTime<Utc>, event: &'static str| PartyEvent {
+        // Session 0: the leg's own, in a one-leg container.
+        let key = |at: DateTime<Utc>, kind: &'static str| Event {
             button: Some(digit.to_string()),
-            ..PartyEvent::at(party, at, event)
+            ..Event::at(0, party, at, kind)
         };
         added.push((down, key(down, "keydown")));
         if let Some(up) = up {
@@ -3302,23 +3412,13 @@ pub fn add_key_events(container: &mut Vcon, dialog: &SipDialog, rtp: &[RtpKeyPre
     if added.is_empty() {
         return;
     }
-    let Some(signaling) = container.dialog.first_mut() else {
-        return;
-    };
-    let mut timed: Vec<(DateTime<Utc>, PartyEvent)> = signaling
-        .party_history
-        .take()
-        .unwrap_or_default()
+    let mut timed: Vec<(DateTime<Utc>, Event)> = std::mem::take(&mut container.events)
         .into_iter()
-        .map(|e| {
-            let at = DateTime::parse_from_rfc3339(&e.time)
-                .map_or(DateTime::<Utc>::MIN_UTC, |t| t.with_timezone(&Utc));
-            (at, e)
-        })
+        .map(|e| (e.instant(), e))
         .collect();
     timed.extend(added);
     timed.sort_by_key(|(at, _)| *at);
-    signaling.party_history = Some(timed.into_iter().map(|(_, e)| e).collect());
+    container.events = timed.into_iter().map(|(_, e)| e).collect();
 }
 
 /// The digit and the duration in milliseconds of an `application/dtmf-relay`
@@ -3338,18 +3438,17 @@ fn dtmf_relay(body: &[u8]) -> Option<(String, Option<u32>)> {
     Some((digit, duration))
 }
 
-/// One `text` Dialog Object ([core-04 section 4.3.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.3))
+/// One `text` Dialog Object ([core-05 section 4.5.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.2))
 /// per SIP MESSAGE ([RFC 3428](https://www.rfc-editor.org/rfc/rfc3428.html))
 /// that carried content.
 ///
 /// - One per sender tag and CSeq number: a retransmission is the same text,
 ///   and each direction numbers its own requests.
-/// - `start` is when sipnab captured the first transmission; core-04 section
-///   4.3.2 makes that the start of a text when the typing time is not known.
-/// - `parties` is the sender, then the other party, when the message's tag
-///   names the sender (see [`sender_party`]), so `originator` is never
-///   needed (core-04 section 4.3.5: for text, the originator is the sender).
-///   Absent when the tag names neither party.
+/// - `start` is when sipnab captured the first transmission; core-05 section
+///   4.5.2 makes that the start of a text when the typing time is not known.
+/// - `parties` is the sender alone, the one contributor, when the message's
+///   tag names the sender (see [`sender_party`]); the receiver is on the
+///   leg's Session Object. Absent when the tag names neither party.
 /// - `mediatype` is the message's `Content-Type`, as written. The body is
 ///   inline: the text with `encoding: "none"` when it is UTF-8, otherwise
 ///   base64url.
@@ -3386,7 +3485,9 @@ fn text_dialogs_of(dialog: &SipDialog) -> Vec<Dialog> {
         };
         texts.push(Dialog {
             start: Some(m.timestamp.to_rfc3339()),
-            parties: sender_party(dialog, m).map(|sender| vec![sender, 1 - sender]),
+            // The contributor alone (core-05 section 4.5.4). The receiver is
+            // on the leg's Session Object, which lists both ends.
+            parties: sender_party(dialog, m).map(|sender| vec![sender]),
             mediatype: Some(text_mediatype(m.content_type()).into()),
             encoding: Some(encoding),
             body: Some(body),
@@ -3396,8 +3497,8 @@ fn text_dialogs_of(dialog: &SipDialog) -> Vec<Dialog> {
     texts
 }
 
-/// The join, drop, hold and unhold events the capture shows, in time order,
-/// for [`Dialog::party_history`].
+/// The join, drop, hold and unhold events the capture shows, each with its
+/// instant, for [`Vcon::events`], in Session Object `session`.
 ///
 /// - `join`: both parties, at the 200 to the initial INVITE, when the capture
 ///   holds that INVITE and its 200 (the rule [`conversation_secs`] uses).
@@ -3410,13 +3511,13 @@ fn text_dialogs_of(dialog: &SipDialog) -> Vec<Dialog> {
 ///
 /// A message whose tags match neither party yields no event: the `party`
 /// would be a guess. `None` when there is no event.
-fn party_history_of(dialog: &SipDialog) -> Option<Vec<PartyEvent>> {
-    let mut events: Vec<(DateTime<Utc>, PartyEvent)> = Vec::new();
+fn party_events_of(dialog: &SipDialog, session: usize) -> Vec<(DateTime<Utc>, Event)> {
+    let mut events: Vec<(DateTime<Utc>, Event)> = Vec::new();
     if dialog.timing.invite_sent.is_some()
         && let Some(answered) = dialog.timing.answered_at
     {
         for party in [0, 1] {
-            events.push((answered, PartyEvent::at(party, answered, "join")));
+            events.push((answered, Event::at(session, party, answered, "join")));
         }
     }
 
@@ -3429,7 +3530,10 @@ fn party_history_of(dialog: &SipDialog) -> Option<Vec<PartyEvent>> {
         .find(|m| is(m, crate::sip::SipMethod::Bye))
         && let Some(sender) = sender_party(dialog, bye)
     {
-        events.push((bye.timestamp, PartyEvent::at(sender, bye.timestamp, "drop")));
+        events.push((
+            bye.timestamp,
+            Event::at(session, sender, bye.timestamp, "drop"),
+        ));
         let bye_cseq = bye.cseq().map(|(n, _)| n);
         if let Some(answer) = dialog.messages.iter().find(|m| {
             !m.is_request
@@ -3439,7 +3543,7 @@ fn party_history_of(dialog: &SipDialog) -> Option<Vec<PartyEvent>> {
         }) {
             events.push((
                 answer.timestamp,
-                PartyEvent::at(1 - sender, answer.timestamp, "drop"),
+                Event::at(session, 1 - sender, answer.timestamp, "drop"),
             ));
         }
     }
@@ -3459,18 +3563,20 @@ fn party_history_of(dialog: &SipDialog) -> Option<Vec<PartyEvent>> {
         match direction {
             SdpDirection::SendOnly | SdpDirection::Inactive if !held[other] => {
                 held[other] = true;
-                events.push((m.timestamp, PartyEvent::at(other, m.timestamp, "hold")));
+                events.push((m.timestamp, Event::at(session, other, m.timestamp, "hold")));
             }
             SdpDirection::SendRecv if held[other] => {
                 held[other] = false;
-                events.push((m.timestamp, PartyEvent::at(other, m.timestamp, "unhold")));
+                events.push((
+                    m.timestamp,
+                    Event::at(session, other, m.timestamp, "unhold"),
+                ));
             }
             _ => {}
         }
     }
 
-    events.sort_by_key(|(at, _)| *at);
-    (!events.is_empty()).then(|| events.into_iter().map(|(_, e)| e).collect())
+    events
 }
 
 /// The direction of the first audio media description in a message's SDP.
@@ -3492,7 +3598,7 @@ fn creating_cseq(dialog: &SipDialog) -> Option<u32> {
     dialog.messages.first()?.cseq().map(|(number, _)| number)
 }
 
-/// The empty Party Object [core-04 section 4.3.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.5)
+/// The empty Party Object [core-05 section 4.2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.4)
 /// uses for an originator that is not known: "If the originator is not known,
 /// an empty Party Object ... may be used as ... the party referenced by the
 /// originator parameter". It carries only `validation: "none"`, which every
@@ -3511,22 +3617,60 @@ fn unknown_originator_party() -> Party {
     }
 }
 
-/// Set `originator` on every object whose `parties` does not list the caller
-/// first, per [core-04 section 4.3.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.5).
+/// The calling party's index, adding the party when it is not known.
 ///
-/// An object with no `parties`, such as a transfer, where core-04 Table 1
-/// forbids `originator`, is left alone.
-fn name_the_originator(objects: &mut [Dialog], caller: usize) {
-    for object in objects {
-        if let Some(parties) = &object.parties {
-            object.originator = (parties.first() != Some(&caller)).then_some(caller);
-        }
+/// Party 0 when the capture saw the dialog-creating request, whose `From`
+/// names the caller. Otherwise an empty Party Object is appended and its
+/// index returned: the form core-05 section 4.2.4 gives an originator that
+/// is not known.
+fn caller_party(dialog: &SipDialog, parties: &mut Vec<Party>) -> usize {
+    if opened_by_the_caller(dialog) {
+        0
+    } else {
+        parties.push(unknown_originator_party());
+        parties.len() - 1
+    }
+}
+
+/// The Session Object of one leg: its clock, its two ends, its originator,
+/// its `Session-ID` and its first `objects` Dialog Objects.
+///
+/// `parties` is the `From` and `To` parties `observed_parties` built, the
+/// receivers of the leg. `originator` is written only when the caller is not
+/// the first of them, per [core-05 section 4.2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.4).
+///
+/// `media_end` is the last media packet of a recording whose ring wrapped
+/// (see [`Session::duration`]).
+fn leg_session(
+    dialog: &SipDialog,
+    caller: usize,
+    objects: usize,
+    media_end: Option<DateTime<Utc>>,
+) -> Session {
+    let end = [dialog.timing.bye_sent, media_end]
+        .into_iter()
+        .flatten()
+        .max();
+    let duration = end
+        .map(|end| {
+            end.signed_duration_since(dialog.created_at)
+                .num_milliseconds()
+        })
+        .filter(|ms| *ms >= 0)
+        .map(|ms| ms as f64 / 1000.0);
+    Session {
+        start: Some(observed_start(dialog)),
+        duration,
+        parties: Some(vec![0, 1]),
+        originator: (caller != 0).then_some(caller),
+        session_id: session_id_of(dialog),
+        dialog: Some((0..objects).collect()),
     }
 }
 
 /// The conversation's length in seconds, from the answer to the initial
 /// INVITE to the BYE, for the signaling object's `duration`
-/// ([core-04 section 4.3.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.3)).
+/// ([core-05 section 4.5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.3)).
 ///
 /// `None` unless the capture holds the initial INVITE, its 200 and a BYE: an
 /// uncaptured INVITE leaves the 200 unattributable to the initial
@@ -3540,7 +3684,7 @@ fn conversation_secs(dialog: &SipDialog) -> Option<f64> {
 /// The JWS alone from an RFC 8224 `Identity` header value.
 ///
 /// The header is `<token>;info=<...>;alg=...;ppt=shaken`. The `stir` parameter
-/// of [core-04 section 4.2.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.2.3) carries the PASSporT "in the JWS Compact
+/// of [core-05 section 4.4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.4.3) carries the PASSporT "in the JWS Compact
 /// Serialization form", which is the token and nothing else — a consumer handed
 /// the whole header value cannot parse it as a token, and the parameters
 /// describe where to FETCH the certificate rather than forming part of the
@@ -3563,7 +3707,7 @@ fn passport_of(identity: &str) -> Option<String> {
 /// The RFC 7989 pair, from the first message that carried the header.
 ///
 /// - A half the header does not carry, or carries as `nil`, is
-///   [`NIL_SESSION_UUID`]: [core-04 section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12)
+///   [`NIL_SESSION_UUID`]: [core-05 section 4.5.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.9)
 ///   says the nil UUID SHOULD stand for the end that has no UUID.
 /// - A half that is not a UUID at all yields no pair: the nil UUID would say
 ///   the end had no UUID when it had one sipnab could not read, and the
@@ -3615,7 +3759,7 @@ fn text_mediatype(content_type: Option<&str>) -> String {
     }
 }
 
-/// `subject` ([core-04 section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.7)) — what this container is about,
+/// `subject` ([core-05 section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.7)) — what this container is about,
 /// descriptively.
 ///
 /// A store whose search matches subject or UUID substring can otherwise find a
@@ -3650,7 +3794,7 @@ fn observed_start(dialog: &SipDialog) -> String {
 ///
 /// `487 Request Terminated` after a CANCEL sipnab observed (`caller_canceled`)
 /// is the caller giving up while the call rang:
-/// [section 4.3.11 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.11)
+/// [section 4.5.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.8)
 /// defines "\"no-answer\" - a call or connection was attempted, but no one
 /// answered or accepted the connection". It is not "hung-up", which the same
 /// section defines as "a call or connection was made, but the party hung-up
@@ -4765,7 +4909,7 @@ fn media_clause(outcome: MediaOutcome) -> &'static str {
 /// The host name a `[vcon] uuid_domain` declares, with the 62 bits it puts in
 /// every container uuid.
 ///
-/// [Section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2):
+/// [Section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2):
 /// "rand_b/custom_c is generated from the high 62 bits of the SHA-1 hash of
 /// the FQHN string".
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4822,7 +4966,7 @@ pub fn uuid_domain() -> Option<&'static UuidDomain> {
 }
 
 /// A UUIDv8 for one dialog out of one capture, per
-/// [section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2).
+/// [section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2).
 ///
 /// Laid out like a UUIDv7 — a 48-bit millisecond timestamp, a 12-bit `rand_a`,
 /// then a 62-bit `rand_b` — with two deliberate choices:
@@ -4839,7 +4983,7 @@ pub fn uuid_domain() -> Option<&'static UuidDomain> {
 ///   clock in there, re-exporting one dialog would mint a new identifier every
 ///   time, and a consumer deduplicating on `uuid` would accumulate copies of
 ///   one conversation. [`Vcon::created_at`] still carries the export time,
-///   where [core-04 section 4.1.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.5) puts it.
+///   where [core-05 section 4.1.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.5) puts it.
 ///
 /// `rand_a` is seeded from the `Call-ID` and `capture_id`, so the whole value
 /// is a function of the observed dialog and the capture it came from.
@@ -5110,11 +5254,11 @@ fn node_uuid(started: DateTime<Utc>, key: &str, capture_id: &str, node: &str) ->
 ///
 /// A rule that seals its containers with `sealed_updates = "new-uuid"` writes
 /// each later version of a call as a new instance, because
-/// [section 4.1.9 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.9)
+/// [section 4.1.9 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9)
 /// says "A signed or encrypted vCon cannot be modified without invalidating
 /// it. In these cases, to allow for adding of additional information a new
 /// vCon instance version MUST be created", and
-/// [section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2)
+/// [section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2)
 /// says "The UUID value MUST be globally unique".
 ///
 /// The layout is [`dialog_uuid`]'s, with these inputs:
@@ -5273,12 +5417,20 @@ fn format_uuid(bytes: &[u8; 16]) -> String {
 /// credential filter, and the UUIDv8 derivation.
 #[cfg(test)]
 mod tests {
+    /// The rules every container sipnab writes keeps under core-05, shared
+    /// with the integration tests.
+    mod core05 {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/support/vcon_core05.rs"
+        ));
+    }
 
     type TestError = Box<dyn std::error::Error>;
 
     /// A `json`-encoded body, parsed.
     ///
-    /// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2)
+    /// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2)
     /// makes an `encoding: "json"` body the JSON value itself, and every body
     /// sipnab writes is an object, so a string here is refused.
     fn body_of(node: &serde_json::Value) -> Result<serde_json::Value, TestError> {
@@ -5388,26 +5540,16 @@ mod tests {
         }
     }
 
-    /// A leg container with a recording that maps its two channels to the
-    /// leg's parties, and a transfer object naming parties and objects.
+    /// A leg container with a text message, an attended transfer and so two
+    /// placeholder Session Objects: every kind of index a leg holds.
     fn leg_with_indices() -> Result<Vcon, TestError> {
-        let mut v = export_with(&dialog_with(&[response(200, "OK")?])?, &clean_facts())?;
-        let signaling = v.dialog.len();
-        v.dialog.push(Dialog {
-            parties: Some(vec![0, 1]),
-            ..Dialog::bare("recording", "fixture".into())
-        });
-        v.dialog.push(Dialog {
-            transferor: Some(0),
-            transferee: Some(1),
-            transfer_target: Some(1),
-            original: Some(0),
-            consultation: Some(signaling),
-            dialogs: Some(vec![0, signaling]),
-            recording_set: Some(signaling),
-            ..Dialog::bare(TRANSFER_TYPE, "fixture".into())
-        });
-        Ok(v)
+        let dialog = refer_dialog(
+            "alice",
+            "<sip:carol@example.org?Replaces=abc%40example.org%3Bto-tag%3D1%3Bfrom-tag%3D2>",
+            Some("202 Accepted"),
+            vec![(sip_message("bob", 7, "text/plain", b"hi")?, 40)],
+        )?;
+        export_with(&dialog, &clean_facts())
     }
 
     /// The second leg's party and object indices move past the first leg's,
@@ -5416,6 +5558,12 @@ mod tests {
     fn merging_moves_every_index_of_the_second_leg() -> Result<(), TestError> {
         let first = leg_with_indices()?;
         let (parties, objects) = (first.parties.len() - 1, first.dialog.len());
+        let (sessions, events) = (first.sessions.len(), first.events.len());
+        assert_eq!(
+            (objects, sessions),
+            (2, 3),
+            "premise: a text, two placeholders"
+        );
         let merged = merge_call_legs(
             vec![first, leg_with_indices()?],
             &[LegTie {
@@ -5432,17 +5580,82 @@ mod tests {
         assert_eq!(merged.parties.len(), 2 * parties + 1);
         let observer = merged.parties.len() - 1;
         assert_eq!(merged.parties[observer].role, Some("observer"));
-        let second_recording = &merged.dialog[objects + objects - 2];
-        assert_eq!(second_recording.parties, Some(vec![parties, parties + 1]));
-        let transfer = &merged.dialog[2 * objects - 1];
-        assert_eq!(transfer.transferor, Some(parties));
+        let second_signaling = &merged.dialog[objects];
+        assert_eq!(
+            second_signaling.parties,
+            Some(vec![parties, parties + 1]),
+            "the second leg's signaling object names its own two parties"
+        );
+        let second_text = &merged.dialog[objects + 1];
+        assert_eq!(second_text.parties, Some(vec![parties + 1]), "its sender");
+        // The second leg's Session Object, then its two placeholders.
+        assert_eq!(
+            merged.sessions.len(),
+            2 * sessions,
+            "each leg brings its Session Objects, placeholders included"
+        );
+        let second = &merged.sessions[sessions];
+        assert_eq!(
+            second.parties,
+            Some(vec![parties, parties + 1]),
+            "the second leg's Session Object names its own two parties"
+        );
+        assert_eq!(
+            second.dialog,
+            Some(vec![objects, objects + 1]),
+            "the second leg's Session Object names its own Dialog Objects"
+        );
+        assert_eq!(
+            merged.sessions[sessions + 1],
+            Session::default(),
+            "a placeholder Session Object stays empty when it moves"
+        );
+        assert_eq!(
+            merged.events.len(),
+            2 * events,
+            "each leg brings its events"
+        );
+        let transfer = merged.events[events..]
+            .iter()
+            .find(|e| e.kind == CONSULTATIVE_TRANSFER_EVENT)
+            .ok_or("the second leg's transfer")?;
+        assert_eq!(
+            transfer.sessions, sessions,
+            "the transfer names the second leg's Session Object"
+        );
+        assert_eq!(
+            transfer.party, parties,
+            "the transferor is the second leg's first party"
+        );
         assert_eq!(transfer.transferee, Some(parties + 1));
-        assert_eq!(transfer.transfer_target, Some(parties + 1));
-        assert_eq!(transfer.original, Some(objects));
-        assert_eq!(transfer.consultation, Some(objects + objects - 2));
-        assert_eq!(transfer.dialogs, Some(vec![objects, objects + objects - 2]));
-        assert_eq!(transfer.recording_set, Some(objects + objects - 2));
+        assert_eq!(
+            transfer.transfer_target,
+            Some(parties + 2),
+            "the target party moved with the second leg's parties"
+        );
+        assert_eq!(
+            transfer.consultation,
+            Some(sessions + 1),
+            "the consultation Session Object moved with the second leg's sessions"
+        );
+        assert_eq!(
+            transfer.target_session,
+            Some(sessions + 2),
+            "the target Session Object moved with the second leg's sessions"
+        );
+        assert!(
+            merged.events[events..]
+                .iter()
+                .all(|e| e.sessions == sessions),
+            "every event of the second leg is in its Session Object"
+        );
         assert!(merged.attachments.iter().all(|a| a.party == observer));
+        let json = serde_json::to_value(&merged)?;
+        assert_eq!(
+            core05::broken_rules(&json),
+            Vec::<String>::new(),
+            "{json:#}"
+        );
         // The tie and the leg list name Dialog Objects, not leg positions.
         let legs = merged
             .attachments
@@ -6063,7 +6276,7 @@ mod tests {
     /// later revision differs from every other, the value is a well-formed
     /// UUIDv8, and it keeps the first instance's 48-bit timestamp.
     ///
-    /// [Section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2):
+    /// [Section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2):
     /// "The UUID value MUST be globally unique."
     #[test]
     fn a_revision_uuid_is_new_deterministic_and_well_formed() {
@@ -6097,7 +6310,7 @@ mod tests {
     /// Every `encoding: "json"` body is the JSON value itself, never a string
     /// holding JSON text.
     ///
-    /// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.3.2):
+    /// [Section 2.3.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.3.2):
     /// "\"json\": The value of the body parameter is a JSON value (object,
     /// array, number, string, or one of the literals true, false, or null)".
     /// sipnab's bodies are objects, so a string in that position is the
@@ -6169,7 +6382,7 @@ mod tests {
     }
 
     /// The container's own fields: version, extensions, and the two things
-    /// [core-04 section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.7) and the signing decision say must NOT be
+    /// [core-05 section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.7) and the signing decision say must NOT be
     /// there.
     #[test]
     fn the_container_declares_its_version_and_signs_nothing() -> Result<(), TestError> {
@@ -6178,7 +6391,7 @@ mod tests {
 
         assert_eq!(v["vcon"], VCON_SYNTAX_VERSION);
         // Both, and CC is not optional decoration: `Party.role` is a CC
-        // parameter, not a core-04 section 4.2 one, and the container that uses a
+        // parameter, not a core-05 section 4.4 one, and the container that uses a
         // field must name the extension that defines it.
         assert_eq!(v["extensions"], serde_json::json!(["sip-signaling", "CC"]));
         assert!(
@@ -6480,10 +6693,10 @@ mod tests {
         Ok(())
     }
 
-    /// A dialog sipnab saw succeed carries a core-04 placeholder: typed
+    /// A dialog sipnab saw succeed carries a core-05 placeholder: typed
     /// `recording`, with no Dialog Content.
     ///
-    /// [core-04 section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3) replaced core-03's Dialog Object
+    /// [core-05 section 4.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5) replaced core-03's Dialog Object
     /// "with no parameters" by a placeholder that "contains only the type
     /// parameter", and a placeholder for a call that was set up "MUST be of
     /// type "recording"". The anti-vacuity half matters as much as the type:
@@ -6500,7 +6713,7 @@ mod tests {
         assert_eq!(object["sip_call_id"], "vcon-fixture@example.com");
         assert_eq!(
             object["type"], RECORDING_TYPE,
-            "core-04 section 4.3.1 requires a type on every Dialog Object, and \
+            "core-05 section 4.5.1 requires a type on every Dialog Object, and \
              a placeholder for a call that was set up is `recording`: {object}"
         );
         assert!(
@@ -6521,10 +6734,10 @@ mod tests {
     /// A Dialog Object that carries nothing and failed at nothing is a
     /// `recording` placeholder and names no disposition.
     ///
-    /// [core-04 section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3): a placeholder "contains only the
+    /// [core-05 section 4.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5): a placeholder "contains only the
     /// type parameter" and is `recording` for a call that was set up.
     /// `incomplete` is the wrong reach because
-    /// [core-04 section 4.3.1.5](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.5) binds it to a call that
+    /// [core-05 section 4.5.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.3) binds it to a call that
     /// "failed to be setup", which is a claim about the CALL that a successful
     /// capture must not make.
     #[test]
@@ -6536,7 +6749,7 @@ mod tests {
 
         assert_eq!(
             object["type"], RECORDING_TYPE,
-            "the call connected; core-04 section 4.3 types its placeholder \
+            "the call connected; core-05 section 4.5 types its placeholder \
              `recording`: {object}"
         );
         assert!(
@@ -6565,11 +6778,11 @@ mod tests {
     /// The vendored schema requires `type`, and only `type`, on a Dialog
     /// Object.
     ///
-    /// The core-04 schema of [Appendix B](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B). core-03's copy
+    /// The core-04 schema, which a `0.4.0` container is still read by. core-03's copy
     /// carried a local deviation, `type` out of `required`, for the Dialog
     /// Object "with no parameters" core-03's prose allowed; core-04 replaced
     /// that object by a typed placeholder and made `start` a SHOULD
-    /// ([core-04 section 4.3.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.2)). A copy that still reads
+    /// ([core-05 section 4.5.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.2)). A copy that still reads
     /// `["start"]` or `["type", "start"]` is the core-03 file.
     #[test]
     fn the_vendored_schema_requires_type_and_only_type() -> Result<(), TestError> {
@@ -6590,7 +6803,7 @@ mod tests {
         assert_eq!(
             kinds.len(),
             5,
-            "core-04 section 4.3.1 defines five dialog types; a sixth means \
+            "core-05 section 4.5.1 defines five dialog types; a sixth means \
              the draft moved and the typing rule needs revisiting: {kinds:?}"
         );
         let dispositions = dialog["properties"]["disposition"]["enum"]
@@ -6610,7 +6823,7 @@ mod tests {
     /// The mapping and the schema are two independent statements of the same
     /// closed set, and `an_observed_final_failure_maps_to_a_disposition` pins
     /// only the codes someone thought to list. This sweeps the whole status
-    /// space, so a disposition invented outside [core-04 section 4.3.11](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.11)
+    /// space, so a disposition invented outside [core-05 section 4.5.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.8)
     /// cannot reach a container by way of a code nobody wrote a case for.
     #[test]
     fn every_disposition_the_export_can_emit_is_one_the_schema_admits() -> Result<(), TestError> {
@@ -6648,7 +6861,7 @@ mod tests {
 
     /// An object that names `incomplete` can always name WHY.
     ///
-    /// [Section 4.3.11 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.11) makes the disposition a MUST on an
+    /// [Section 4.5.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.8) makes the disposition a MUST on an
     /// incomplete object. The two fields are now decided together for exactly
     /// this reason, and the assertion runs in both directions: the type without
     /// the reason is a spec violation, and the reason without the type is an
@@ -6729,7 +6942,7 @@ mod tests {
         assert!(
             object.as_object().ok_or("an object")?.len() >= 3,
             "the object collapsed to its type alone, which is the bare \
-             placeholder of core-04 section 4.3 rather than an export that \
+             placeholder of core-05 section 4.5 rather than an export that \
              kept its identity: {object}"
         );
         Ok(())
@@ -6747,7 +6960,7 @@ mod tests {
     {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/schemas/vcon.schema.json"
+            "/tests/schemas/vcon-0.5.0.schema.json"
         );
         let text = std::fs::read_to_string(path)?;
         let schema: serde_json::Value = serde_json::from_str(&text)?;
@@ -7025,7 +7238,13 @@ mod tests {
     fn an_observed_session_id_is_carried_as_the_declared_pair() -> Result<(), TestError> {
         let dialog = provenance_dialog()?;
         let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let sid = &v["dialog"][0]["session_id"];
+        let sid = &v["sessions"][0]["session_id"];
+        assert!(
+            v["dialog"][0].get("session_id").is_none(),
+            "a Session-ID names the whole leg, which core-05 section 4.2.5 \
+             puts on the Session Object: {}",
+            v["dialog"][0]
+        );
 
         assert_eq!(
             sid["local"], "ab30317f1a784dc48ff824d0d3715d86",
@@ -7177,7 +7396,7 @@ mod tests {
     /// A `session_id` always has both halves, and each is a UUID.
     ///
     /// Section 2.2 of the draft types the object as two Strings, and
-    /// [core-04 section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12)
+    /// [core-05 section 4.5.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.9)
     /// says the nil UUID SHOULD stand for the end that has none. A half that
     /// is not a UUID at all is neither: the member is left out.
     #[test]
@@ -7187,7 +7406,7 @@ mod tests {
         let object = |header: &str| -> Result<serde_json::Value, TestError> {
             let dialog = dialog_carrying_header("Session-ID", header)?;
             let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-            Ok(v["dialog"][0]
+            Ok(v["sessions"][0]
                 .get("session_id")
                 .cloned()
                 .unwrap_or(serde_json::Value::Null))
@@ -7238,28 +7457,36 @@ mod tests {
             &clean_facts(),
         )?;
         let v: serde_json::Value = serde_json::from_str(&redacted_json(container)?)?;
-        let pair = &v["dialog"][0]["session_id"];
+        let pair = &v["sessions"][0]["session_id"];
         assert!(pair["local"].is_string(), "{pair}");
         assert_ne!(pair["local"], local, "the UUID is pseudonymized");
         assert_eq!(pair["remote"], NIL_SESSION_UUID, "the nil half: {pair}");
         Ok(())
     }
 
-    /// A later instance of a sealed container carries `amended` and never
-    /// `redacted` beside it: [core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)
+    /// A later instance of a sealed container carries `amended_from` and never
+    /// `redacted_from` beside it: [core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)
     /// makes the two mutually exclusive, and the schema refuses both.
     #[test]
-    fn redaction_never_writes_redacted_beside_amended() -> Result<(), TestError> {
+    fn redaction_never_writes_redacted_from_beside_amended_from() -> Result<(), TestError> {
         use crate::output::vcon_schema::{SchemaVerdict, validate};
 
         let mut container = export_with(&identifying_dialog()?, &clean_facts())?;
-        container.amended = Some(Amended {
+        container.amended_from = Some(AmendedFrom {
             uuid: revision_uuid(&container.uuid, 1),
         });
         let v: serde_json::Value = serde_json::from_str(&redacted_json(container)?)?;
-        assert!(v.get("redacted").is_none(), "{}", v["redacted"]);
-        assert!(v["amended"]["uuid"].is_string(), "{}", v["amended"]);
+        assert!(v.get("redacted_from").is_none(), "{}", v["redacted_from"]);
+        assert!(
+            v["amended_from"]["uuid"].is_string(),
+            "{}",
+            v["amended_from"]
+        );
         let report = validate(&v);
+        assert_eq!(
+            report.syntax, "0.5.0",
+            "the report judges what sipnab writes as 0.5.0"
+        );
         assert_eq!(report.verdict, SchemaVerdict::Valid, "{:?}", report.errors);
         Ok(())
     }
@@ -7267,7 +7494,7 @@ mod tests {
     /// Each SIP response class is handled on its own signaling semantics.
     ///
     /// The sweep beside this proves every disposition sipnab CAN emit is one
-    /// [core-04 section 4.3.11](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.11) admits. It does not prove the classes are
+    /// [core-05 section 4.5.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.8) admits. It does not prove the classes are
     /// told apart, and a mapping that answered "failed" for the whole
     /// `100..=699` range would satisfy it. Only a final failure to set the call
     /// up is `incomplete`, and this states what each class is instead.
@@ -7337,7 +7564,7 @@ mod tests {
                     typed,
                     Some(RECORDING_TYPE),
                     "{code} -- {why} -- must NOT be reported as a setup failure; it is \
-                     the core-04 section 4.3 `recording` placeholder: {object}"
+                     the core-05 section 4.5 `recording` placeholder: {object}"
                 );
                 assert!(
                     object.get("disposition").is_none(),
@@ -7404,8 +7631,8 @@ mod tests {
     ///
     /// `dialogs_suppressed_by_deny` is a sipnab field inside a sipnab
     /// attachment, and a consumer that reads the format rather than this
-    /// implementation will never see it. `redacted`
-    /// ([core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)) is where the format says content was
+    /// implementation will never see it. `redacted_from`
+    /// ([core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)) is where the format says content was
     /// withheld, and an object carrying `type` with no `uuid` and no `url` says
     /// the thing that is true here: content was withheld and no unredacted
     /// instance exists anywhere to point at.
@@ -7414,11 +7641,12 @@ mod tests {
         let dialog = dialog_with(&[response(200, "OK")?])?;
         let v = serde_json::to_value(export_withheld(&dialog, &clean_facts(), "X-No-Record")?)?;
 
-        let redacted = &v["redacted"];
+        assert!(v.get("redacted").is_none(), "core-05 renamed the member");
+        let redacted = &v["redacted_from"];
         assert_eq!(
             redacted["type"], CONTENT_WITHHELD,
-            "§4.1 requires `type` on a redacted object, and it names the \
-             redaction performed: {redacted}"
+            "the working group's schema requires `type` on a Redacted_from \
+             Object, and it names the redaction performed: {redacted}"
         );
         assert!(
             redacted.get("uuid").is_none(),
@@ -7459,8 +7687,8 @@ mod tests {
         assert_eq!(
             v["dialog"][0]["type"], RECORDING_TYPE,
             "a withheld call that connected is the `recording` placeholder, \
-             the same rule as any other contentless object; core-04 section \
-             4.3.10 lets the content be absent from a redacted vCon: {}",
+             the same rule as any other contentless object; core-05 section \
+             4.5.7 lets the content be absent from a redacted vCon: {}",
             v["dialog"][0]
         );
 
@@ -7482,7 +7710,7 @@ mod tests {
 
     /// An ordinary container declares no redaction at all.
     ///
-    /// The anti-vacuity half. A `redacted` object on every container would say
+    /// The anti-vacuity half. A `redacted_from` object on every container would say
     /// content was withheld from calls nothing was withheld from, which is a
     /// claim about those calls.
     #[test]
@@ -7490,7 +7718,7 @@ mod tests {
         let dialog = dialog_with(&[response(200, "OK")?])?;
         let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
         assert!(
-            v.get("redacted").is_none(),
+            v.get("redacted_from").is_none(),
             "nothing was withheld from this dialog: {v}"
         );
         Ok(())
@@ -7498,143 +7726,143 @@ mod tests {
 
     /// A dialog whose caller REFERs the callee elsewhere.
     fn dialog_with_refer(refer_to: &str) -> Result<SipDialog, TestError> {
-        let invite = invite()?;
-        let mut dialog = SipDialog::new(&invite).ok_or("INVITE opens a dialog")?;
-        dialog.messages.push(response(200, "OK")?);
-        dialog.messages.push(message(
-            "REFER sip:bob@example.net SIP/2.0",
-            &[
-                "From: \"Alice\" <sip:alice@example.com>;tag=t1",
-                "To: \"Bob\" <sip:bob@example.net>;tag=t2",
-                "Call-ID: vcon-fixture@example.com",
-                "CSeq: 2 REFER",
-                &format!("Refer-To: {refer_to}"),
-                "Content-Length: 0",
-            ],
-        )?);
-        Ok(dialog)
+        refer_dialog("alice", refer_to, Some("202 Accepted"), Vec::new())
     }
 
-    /// A transfer object carries the `start` its own schema requires.
-    ///
-    /// VAL12. Every Dialog Object in the vendored schema lists `start` as
-    /// required, and a transfer object sets `type`, so it is a typed object
-    /// with a mandatory field missing -- invalid against both the vendored and
-    /// the published schema. The value was never unavailable: `observed_start`
-    /// is computed for the signaling object a few lines above and is the same
-    /// instant, because the transfer is part of THIS dialog rather than a
-    /// separate conversation.
-    ///
-    /// The empty consultation object is the deliberate deviation here and is
-    /// not this: issue #20 settled that an attended transfer's unseen leg is
-    /// an EMPTY object, and the draft's own schema rejecting `{}` is the
-    /// working group's contradiction rather than sipnab's.
-    #[test]
-    fn a_transfer_object_carries_the_start_its_schema_requires() -> Result<(), TestError> {
-        let dialog = dialog_with_refer("<sip:carol@example.org>")?;
-        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let objects = v["dialog"].as_array().ok_or("dialog array")?;
-        let transfer = objects
-            .iter()
-            .find(|o| o["type"] == "transfer")
-            .ok_or("a transfer object")?;
-
-        let start = transfer.get("start").and_then(serde_json::Value::as_str);
-        assert!(
-            start.is_some(),
-            "the transfer object names a type and omits `start`, which every \
-             Dialog Object in the schema requires: {transfer}"
-        );
-
-        // The same instant as the signaling object it belongs to. A transfer
-        // is a thing that happened during this dialog, so a different start
-        // would assert a second conversation that nobody observed.
-        let signaling = objects.first().ok_or("a signaling object")?;
-        assert_eq!(
-            start,
-            signaling.get("start").and_then(serde_json::Value::as_str),
-            "the transfer belongs to this dialog and must share its start: \
-             {transfer}"
-        );
-        Ok(())
-    }
-
-    /// PV8: an observed REFER becomes a `transfer` Dialog Object.
-    ///
-    /// A transfer object carries no content by design, which makes it
-    /// structurally an observer's object rather than a recorder's — and a
-    /// transfer is where a passive tap adds most over a recorder that only
-    /// ever sees one leg.
-    #[test]
-    fn an_observed_refer_becomes_a_transfer_object() -> Result<(), TestError> {
-        let dialog = dialog_with_refer("<sip:carol@example.org>")?;
-        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let objects = v["dialog"].as_array().ok_or("dialog array")?;
-
-        assert!(
-            objects.len() >= 2,
-            "the transfer is a SECOND object; replacing the signaling object \
-             would move what `Analysis::dialog` points at: {objects:#?}"
-        );
-        let transfer = objects
-            .iter()
-            .find(|o| o["type"] == "transfer")
-            .ok_or("a transfer object")?;
-
-        for content in ["body", "url", "mediatype", "encoding"] {
-            assert!(
-                transfer.get(content).is_none(),
-                "§4.3.1 forbids Dialog Content on a transfer object: {transfer}"
-            );
+    /// An answered call in which `sender` sends a REFER at 30 s, answered
+    /// with `answer` a second later when one is given, and `more` after it.
+    fn refer_dialog(
+        sender: &str,
+        refer_to: &str,
+        answer: Option<&str>,
+        more: Vec<(crate::sip::SipMessage, i64)>,
+    ) -> Result<SipDialog, TestError> {
+        let refer_to = format!("Refer-To: {refer_to}");
+        let mut steps = vec![
+            (invite()?, 0),
+            (response(200, "OK")?, 3),
+            (
+                in_dialog_request("REFER", 2, sender, &[&refer_to], b"")?,
+                30,
+            ),
+        ];
+        if let Some(status) = answer {
+            steps.push((in_dialog_response(status, 2, "REFER", sender)?, 31));
         }
-        assert!(
-            transfer.get("disposition").is_none(),
-            "`disposition` belongs to `incomplete`, and nothing failed: {transfer}"
+        steps.extend(more);
+        timed_dialog(steps)
+    }
+
+    /// The transfer events of a container, as JSON.
+    fn transfer_events(v: &serde_json::Value) -> Vec<&serde_json::Value> {
+        v["events"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter(|e| e["type"].as_str().is_some_and(|t| t.contains("transfer")))
+            .collect()
+    }
+
+    /// The completeness note of a container.
+    fn note_of(v: &serde_json::Value) -> Result<&str, TestError> {
+        v["attachments"]
+            .as_array()
+            .ok_or("attachments")?
+            .iter()
+            .find(|a| a["purpose"] == COMPLETENESS_PURPOSE)
+            .and_then(|a| a["body"]["note"].as_str())
+            .ok_or_else(|| "a completeness note".into())
+    }
+
+    /// PV8: an accepted REFER becomes a `blind-transfer` Event Object, and no
+    /// Dialog Object.
+    ///
+    /// core-05 removed the `transfer` Dialog Object. The event carries the
+    /// members Table 3 of section 4.3.1.5 marks mandatory, and the target
+    /// call, which this leg never saw, is a placeholder Session Object.
+    #[test]
+    fn an_accepted_refer_becomes_a_blind_transfer_event() -> Result<(), TestError> {
+        let dialog = dialog_with_refer("<sip:carol@example.org>")?;
+        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
+
+        let objects = v["dialog"].as_array().ok_or("dialog array")?;
+        assert_eq!(objects.len(), 1, "a transfer adds no Dialog Object: {v:#}");
+        let transfers = transfer_events(&v);
+        assert_eq!(transfers.len(), 1, "{v:#}");
+        let transfer = transfers[0];
+        assert_eq!(
+            transfer["type"], BLIND_TRANSFER_EVENT,
+            "a Refer-To with no Replaces is a blind transfer"
         );
+        assert_eq!(
+            transfer["time"],
+            (ts()? + chrono::TimeDelta::seconds(30)).to_rfc3339(),
+            "the event is at the REFER"
+        );
+        assert_eq!(
+            transfer["sessions"], 0,
+            "one index, the original call's: {transfer}"
+        );
+        assert!(
+            transfer.get("consultation").is_none(),
+            "no `Replaces` was observed, so no consultative call is known to \
+             have happened, and Table 3 forbids the member: {transfer}"
+        );
+        let target_session = transfer["target_session"]
+            .as_u64()
+            .ok_or("target_session")?;
+        assert_eq!(
+            v["sessions"][target_session as usize],
+            serde_json::json!({}),
+            "the target call was not seen: a placeholder with no member"
+        );
+        assert_ne!(target_session, 0, "not the original call's Session Object");
+        assert_eq!(core05::broken_rules(&v), Vec::<String>::new(), "{v:#}");
         Ok(())
     }
 
     /// The transfer names who moved whom, by party index.
     #[test]
     fn a_transfer_names_the_transferor_the_transferee_and_the_target() -> Result<(), TestError> {
-        let dialog = dialog_with_refer("<sip:carol@example.org>")?;
-        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let parties = v["parties"].as_array().ok_or("parties")?;
-        let transfer = v["dialog"]
-            .as_array()
-            .ok_or("dialog")?
-            .iter()
-            .find(|o| o["type"] == "transfer")
-            .ok_or("a transfer object")?;
-
-        let transferor = transfer["transferor"].as_u64().ok_or("transferor index")? as usize;
-        let transferee = transfer["transferee"].as_u64().ok_or("transferee index")? as usize;
-        assert_eq!(
-            parties[transferor]["sip"], "sip:alice@example.com",
-            "the transferor is whoever SENT the REFER: {transfer}"
-        );
-        assert_eq!(
-            parties[transferee]["sip"], "sip:bob@example.net",
-            "the transferee is the party being moved: {transfer}"
-        );
-
-        let target = transfer["transfer_target"].as_u64().ok_or("target index")? as usize;
-        assert_eq!(
-            parties[target]["sip"], "sip:carol@example.org",
-            "the target comes from `Refer-To`, and it is a party index — so \
-             the party must exist in the array to point at: {transfer}"
-        );
-        assert_eq!(
-            parties[target]["validation"], "none",
-            "a Refer-To URI is what one party asked for, not an identity: {}",
-            parties[target]
-        );
-
-        assert_eq!(
-            transfer["original"], 0,
-            "`original` points at the dialog this transfer happened in, which \
-             is always index 0: {transfer}"
-        );
+        for (sender, transferor, transferee) in [
+            ("alice", "sip:alice@example.com", "sip:bob@example.net"),
+            ("bob", "sip:bob@example.net", "sip:alice@example.com"),
+        ] {
+            let dialog = refer_dialog(
+                sender,
+                "<sip:carol@example.org>",
+                Some("202 Accepted"),
+                Vec::new(),
+            )?;
+            let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
+            let parties = v["parties"].as_array().ok_or("parties")?;
+            let transfer = *transfer_events(&v).first().ok_or("a transfer event")?;
+            let party = |member: &str| -> Result<&serde_json::Value, TestError> {
+                let index = transfer[member].as_u64().ok_or(member.to_string())?;
+                Ok(&parties[index as usize])
+            };
+            assert_eq!(
+                party("party")?["sip"],
+                transferor,
+                "the transferor is whoever SENT the REFER: {transfer}"
+            );
+            assert_eq!(
+                party("transferee")?["sip"],
+                transferee,
+                "the transferee is the party being moved: {transfer}"
+            );
+            let target = party("transfer_target")?;
+            assert_eq!(
+                target["sip"], "sip:carol@example.org",
+                "the target comes from `Refer-To`, and it is a party index — so \
+                 the party must exist in the array to point at: {transfer}"
+            );
+            assert_eq!(
+                target["validation"], "none",
+                "a Refer-To URI is what one party asked for, not an identity: {target}"
+            );
+        }
         Ok(())
     }
 
@@ -7661,40 +7889,152 @@ mod tests {
         Ok(())
     }
 
-    /// An ATTENDED transfer names a consultation dialog that is a
-    /// `recording` placeholder.
+    /// An ATTENDED transfer is a `consultative-transfer` naming two
+    /// placeholder Session Objects.
     ///
     /// `Refer-To` carrying `?Replaces=` says the transferor already had a
     /// consultation call with the target. A passive tap on this leg never saw
-    /// it. [core-04 section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3) answers this case by name:
-    /// "As the consultative call is a call, a placeholder Dialog Object for it
-    /// MUST be of type "recording" if the call was set up". `Replaces` names
-    /// an existing dialog to replace, so the call was set up, and the
-    /// placeholder carries the type and nothing else.
+    /// it, nor the target call. [core-05 section 4.3.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.1.3) answers this case by
+    /// name: "a placeholder Session Object is created and its index is used
+    /// for the consultation, target_session or sessions parameter", one for
+    /// each role.
     #[test]
-    fn an_attended_transfer_points_consultation_at_a_recording_placeholder() -> Result<(), TestError>
-    {
+    fn an_attended_transfer_names_a_placeholder_session_for_each_call() -> Result<(), TestError> {
         let dialog = dialog_with_refer(
             "<sip:carol@example.org?Replaces=abc%40example.org%3Bto-tag%3D1%3Bfrom-tag%3D2>",
         )?;
         let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let objects = v["dialog"].as_array().ok_or("dialog array")?;
-        let transfer = objects
-            .iter()
-            .find(|o| o["type"] == "transfer")
-            .ok_or("a transfer object")?;
+        let transfer = *transfer_events(&v).first().ok_or("a transfer event")?;
+        assert_eq!(
+            transfer["type"], CONSULTATIVE_TRANSFER_EVENT,
+            "a Refer-To with a Replaces follows a consultation"
+        );
 
         let consultation = transfer["consultation"]
             .as_u64()
-            .ok_or("an attended transfer names its consultation")?
-            as usize;
-        let placeholder = &objects[consultation];
+            .ok_or("an attended transfer names its consultation")?;
+        let target = transfer["target_session"].as_u64().ok_or("the target")?;
+        assert_eq!(v["sessions"].as_array().map(Vec::len), Some(3), "{v:#}");
+        assert_ne!(consultation, target, "a Session Object for each role");
+        for placeholder in [consultation, target] {
+            assert_ne!(placeholder, 0, "not the original call");
+            assert_eq!(
+                v["sessions"][placeholder as usize],
+                serde_json::json!({}),
+                "sipnab saw nothing of that call"
+            );
+        }
         assert_eq!(
-            placeholder,
-            &serde_json::json!({"type": RECORDING_TYPE}),
-            "the consultation call happened and sipnab saw nothing of it. \
-             core-04 section 4.3 gives this case a placeholder holding only \
-             its type: {placeholder}"
+            v["dialog"].as_array().map(Vec::len),
+            Some(1),
+            "core-04's `recording` placeholder Dialog Object is gone: {v:#}"
+        );
+        assert_eq!(core05::broken_rules(&v), Vec::<String>::new(), "{v:#}");
+        Ok(())
+    }
+
+    /// A REFER becomes a transfer event only when the capture shows it
+    /// accepted. One with no answer, or a refusal, is no event, no
+    /// placeholder and no target party, and the completeness note says a
+    /// REFER was seen.
+    #[test]
+    fn a_refer_the_capture_does_not_show_accepted_is_no_event() -> Result<(), TestError> {
+        for answer in [None, Some("603 Decline")] {
+            let dialog = refer_dialog("alice", "<sip:carol@example.org>", answer, Vec::new())?;
+            let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
+            assert!(transfer_events(&v).is_empty(), "{answer:?}: {v:#}");
+            assert_eq!(
+                v["sessions"].as_array().map(Vec::len),
+                Some(1),
+                "a REFER that became no event adds no placeholder Session Object"
+            );
+            assert_eq!(
+                v["parties"].as_array().map(Vec::len),
+                Some(3),
+                "the two ends and the observer; no target party: {}",
+                v["parties"]
+            );
+            let note = note_of(&v)?;
+            assert!(
+                note.contains("1 had no 2xx answer in the capture"),
+                "{answer:?}: {note}"
+            );
+        }
+        Ok(())
+    }
+
+    /// An accepted REFER whose `Refer-To` names no SIP URI is no event:
+    /// `transfer_target` is mandatory on both transfer types, and
+    /// `transfer-abandoned` would state an abandonment nobody observed. The
+    /// completeness note says so.
+    #[test]
+    fn a_refer_naming_no_sip_uri_is_no_event_and_the_note_says_so() -> Result<(), TestError> {
+        let dialog = dialog_with_refer("<tel:+15550100>")?;
+        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
+        assert!(transfer_events(&v).is_empty(), "{v:#}");
+        assert_eq!(
+            v["sessions"].as_array().map(Vec::len),
+            Some(1),
+            "a REFER that became no event adds no placeholder Session Object"
+        );
+        let note = note_of(&v)?;
+        assert!(note.contains("1 named no SIP URI in Refer-To"), "{note}");
+        Ok(())
+    }
+
+    /// A retransmitted REFER is one transfer, and two REFERs are two, each
+    /// with its own placeholder and target party.
+    #[test]
+    fn each_refer_is_one_transfer() -> Result<(), TestError> {
+        let refer = |cseq: u32, to: &str| {
+            let header = format!("Refer-To: <sip:{to}@example.org>");
+            in_dialog_request("REFER", cseq, "alice", &[&header], b"")
+        };
+        let dialog = timed_dialog(vec![
+            (invite()?, 0),
+            (response(200, "OK")?, 3),
+            (refer(2, "carol")?, 30),
+            (refer(2, "carol")?, 31),
+            (in_dialog_response("202 Accepted", 2, "REFER", "alice")?, 31),
+            (refer(3, "dave")?, 40),
+            (in_dialog_response("202 Accepted", 3, "REFER", "alice")?, 41),
+        ])?;
+        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
+        let transfers = transfer_events(&v);
+        assert_eq!(transfers.len(), 2, "{v:#}");
+        assert_ne!(
+            transfers[0]["target_session"], transfers[1]["target_session"],
+            "each transfer has a target Session Object of its own"
+        );
+        assert_ne!(
+            transfers[0]["transfer_target"], transfers[1]["transfer_target"],
+            "each transfer has a target party of its own"
+        );
+        assert!(
+            !note_of(&v)?.contains("REFER"),
+            "every REFER became an event"
+        );
+        assert_eq!(core05::broken_rules(&v), Vec::<String>::new(), "{v:#}");
+        Ok(())
+    }
+
+    /// A dialog with no REFER has no transfer event, one Session Object and
+    /// no clause about REFERs.
+    #[test]
+    fn a_dialog_without_a_refer_has_no_transfer_event() -> Result<(), TestError> {
+        let dialog = dialog_with(&[response(200, "OK")?])?;
+        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
+        let objects = v["dialog"].as_array().ok_or("dialog array")?;
+        assert_eq!(objects.len(), 1, "one signaling object only: {objects:#?}");
+        assert!(transfer_events(&v).is_empty(), "nothing was transferred");
+        assert_eq!(
+            v["sessions"].as_array().map(Vec::len),
+            Some(1),
+            "a call with no REFER has the leg's Session Object alone"
+        );
+        assert!(
+            !note_of(&v)?.contains("REFER"),
+            "a call with no REFER says nothing about one"
         );
         Ok(())
     }
@@ -7716,104 +8056,95 @@ mod tests {
         ] {
             let v = serde_json::to_value(export_with(&dialog_with(&responses)?, &clean_facts())?)?;
             let report = validate(&v);
+            assert_eq!(report.syntax, "0.5.0", "judged by the version it names");
             assert_eq!(
                 report.verdict,
                 SchemaVerdict::Valid,
-                "a container sipnab writes must satisfy the schema sipnab                  vendors: {report:#?}\n{v:#}"
+                "a container sipnab writes must satisfy the schema sipnab \
+                 vendors: {report:#?}\n{v:#}"
             );
         }
         Ok(())
     }
 
-    /// An attended transfer's container is valid under core-04.
-    ///
-    /// core-03's schema rejected the empty consultation object, and the
-    /// validator reported it as a documented deviation. core-04's placeholder
-    /// carries its type, so the container sipnab writes for an attended
-    /// transfer is valid with nothing to excuse.
-    #[test]
-    fn an_attended_transfer_container_is_valid_under_core_04() -> Result<(), TestError> {
-        use crate::output::vcon_schema::{SchemaVerdict, validate};
-
-        let dialog = dialog_with_refer(
-            "<sip:carol@example.org?Replaces=abc%40example.org%3Bto-tag%3D1%3Bfrom-tag%3D2>",
-        )?;
-        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let report = validate(&v);
-
-        assert_eq!(
-            report.verdict,
-            SchemaVerdict::Valid,
-            "nothing in an attended transfer's container departs from the \
-             core-04 schema: {report:#?}\n{v:#}"
-        );
-        assert!(report.errors.is_empty(), "{report:#?}");
-        Ok(())
-    }
-
-    /// Every branch of the exporter writes a container the PUBLISHER's core-04
-    /// schema accepts, judged by `jsonschema` rather than by sipnab's own
-    /// validator.
-    ///
-    /// Two validators and two schema files would let a defect in one hide
-    /// behind the other. This reads `tests/schemas/publisher/`, the file as the
-    /// working group committed it, and runs the reference engine over every
-    /// shape the exporter has: an answered call, an observed failure, a call
-    /// with no final response, a redirect, a blind and an attended transfer,
-    /// and a withheld dialog.
-    #[test]
-    fn every_export_branch_validates_against_the_publishers_core_04_schema() -> Result<(), TestError>
-    {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/schemas/publisher/vcon_json_schema.json"
-        );
-        let schema: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-        let validator = jsonschema::validator_for(&schema)?;
-
+    /// One container per branch of the exporter, with a label.
+    fn every_export_branch() -> Result<Vec<(&'static str, serde_json::Value)>, TestError> {
         let attended = dialog_with_refer(
             "<sip:carol@example.org?Replaces=abc%40example.org%3Bto-tag%3D1%3Bfrom-tag%3D2>",
         )?;
-        let cases = [
-            (
-                "answered",
-                serde_json::to_value(export_with(
-                    &dialog_with(&[response(200, "OK")?])?,
-                    &clean_facts(),
-                )?)?,
-            ),
-            (
-                "busy",
-                serde_json::to_value(export_with(
-                    &dialog_with(&[response(486, "Busy Here")?])?,
-                    &clean_facts(),
-                )?)?,
-            ),
+        let of = |dialog: &SipDialog| -> Result<serde_json::Value, TestError> {
+            Ok(serde_json::to_value(export_with(dialog, &clean_facts())?)?)
+        };
+        let info = in_dialog_request(
+            "INFO",
+            2,
+            "bob",
+            &["Content-Type: application/dtmf-relay"],
+            b"Signal=7\r\nDuration=100\r\n",
+        )?;
+        let pressed = answered_with_media(vec![
+            (reoffer("INVITE", 3, "alice", "sendonly")?, 10),
+            (reoffer("INVITE", 4, "alice", "sendrecv")?, 15),
+            (info, 20),
+            (in_dialog_request("BYE", 5, "alice", &[], b"")?, 63),
+        ])?;
+        let mut keys = export_with(&pressed, &clean_facts())?;
+        add_key_events(&mut keys, &pressed, &[]);
+        let texts = timed_dialog(vec![
+            (sip_message("alice", 1, "text/plain", b"hello")?, 0),
+            (sip_message("bob", 1, "text/plain", b"hi back")?, 5),
+        ])?;
+        let mut later = export_with(&answered_and_ended()?, &clean_facts())?;
+        later.amended_from = Some(AmendedFrom {
+            uuid: revision_uuid(&later.uuid, 0),
+        });
+        let merged = merge_call_legs(
+            vec![
+                export_with(&attended, &clean_facts())?,
+                keys.clone(),
+                export_withheld(&answered_and_ended()?, &clean_facts(), "X-No-Record")?,
+            ],
+            &[],
+            "0192f4c6-1c2d-8e3f-9a4b-5c6d7e8f9a0b".into(),
+            false,
+        )
+        .ok_or("three legs merge")?;
+        Ok(vec![
+            ("answered", of(&dialog_with(&[response(200, "OK")?])?)?),
+            ("answered and ended", of(&answered_and_ended()?)?),
+            ("busy", of(&dialog_with(&[response(486, "Busy Here")?])?)?),
             (
                 "no final response",
-                serde_json::to_value(export_with(
-                    &dialog_with(&[response(180, "Ringing")?])?,
-                    &clean_facts(),
-                )?)?,
+                of(&dialog_with(&[response(180, "Ringing")?])?)?,
             ),
             (
                 "redirected",
-                serde_json::to_value(export_with(
-                    &dialog_with(&[response(302, "Moved Temporarily")?])?,
-                    &clean_facts(),
-                )?)?,
+                of(&dialog_with(&[response(302, "Moved Temporarily")?])?)?,
+            ),
+            (
+                "first seen mid-call",
+                of(&timed_dialog(vec![(
+                    in_dialog_request("BYE", 7, "bob", &[], b"")?,
+                    0,
+                )])?)?,
             ),
             (
                 "blind transfer",
-                serde_json::to_value(export_with(
-                    &dialog_with_refer("<sip:carol@example.org>")?,
-                    &clean_facts(),
+                of(&dialog_with_refer("<sip:carol@example.org>")?)?,
+            ),
+            ("attended transfer", of(&attended)?),
+            (
+                "refused transfer",
+                of(&refer_dialog(
+                    "bob",
+                    "<sip:carol@example.org>",
+                    Some("603 Decline"),
+                    Vec::new(),
                 )?)?,
             ),
-            (
-                "attended transfer",
-                serde_json::to_value(export_with(&attended, &clean_facts())?)?,
-            ),
+            ("holds and key presses", serde_json::to_value(&keys)?),
+            ("text messages", of(&texts)?),
+            ("session id", of(&provenance_dialog()?)?),
             (
                 "withheld",
                 serde_json::to_value(export_withheld(
@@ -7822,108 +8153,108 @@ mod tests {
                     "X-No-Record",
                 )?)?,
             ),
-        ];
-        for (label, v) in &cases {
+            (
+                "pseudonymized",
+                serde_json::from_str(&redacted_json(keys)?)?,
+            ),
+            ("later sealed instance", serde_json::to_value(&later)?),
+            ("three legs of one call", serde_json::to_value(&merged)?),
+        ])
+    }
+
+    /// Every branch of the exporter writes a container that is valid 0.5.0:
+    /// by sipnab's own report, by the working group's core-05 schema under
+    /// the reference engine, and by the rules a peer checks that neither
+    /// states (`tests/support/vcon_core05.rs`).
+    ///
+    /// Two validators and two readings would let a defect in one hide behind
+    /// the other. The schema is `tests/schemas/vcon-0.5.0.schema.json`, the
+    /// file as the working group committed it.
+    #[test]
+    fn every_export_branch_is_a_valid_core_05_container() -> Result<(), TestError> {
+        use crate::output::vcon_schema::{SchemaVerdict, validate};
+
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/schemas/vcon-0.5.0.schema.json"
+        );
+        let schema: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+        let validator = jsonschema::validator_for(&schema)?;
+
+        for (label, v) in &every_export_branch()? {
+            let report = validate(v);
+            assert_eq!(report.syntax, "0.5.0", "{label}");
+            assert_eq!(
+                (report.verdict, &report.errors, &report.notes),
+                (SchemaVerdict::Valid, &Vec::new(), &Vec::new()),
+                "the {label} container, by sipnab's report:\n{v:#}"
+            );
             if let Err(e) = validator.validate(v) {
                 return Err(format!(
-                    "the {label} container fails the publisher's core-04 schema: {e}\n{v:#}"
+                    "the {label} container fails the publisher's core-05 schema: {e}\n{v:#}"
                 )
                 .into());
             }
-        }
-        Ok(())
-    }
-
-    /// A `transfer` object carries none of the parameters core-04 prohibits on
-    /// it, even when the dialog it belongs to observed them.
-    ///
-    /// [core-04 section 4.3.1.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.6), Table 1, marks these MUST
-    /// NOT on `transfer`. The dialog here carries a `Session-ID`, so the
-    /// signaling object has a `session_id` the transfer object must not copy.
-    #[test]
-    fn a_transfer_object_carries_nothing_core_04_prohibits_on_it() -> Result<(), TestError> {
-        let mut dialog = dialog_with_refer("<sip:carol@example.org>")?;
-        dialog.messages.push(message(
-            "BYE sip:bob@example.net SIP/2.0",
-            &[
-                "From: \"Alice\" <sip:alice@example.com>;tag=t1",
-                "To: \"Bob\" <sip:bob@example.net>;tag=t2",
-                "Call-ID: vcon-fixture@example.com",
-                "CSeq: 3 BYE",
-                "Session-ID: ab30317f1a784dc48ff824d0d3715d86;remote=47755a9de7794ba387653f2099600ef2",
-                "Content-Length: 0",
-            ],
-        )?);
-        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let objects = v["dialog"].as_array().ok_or("dialog array")?;
-        assert!(
-            objects[0].get("session_id").is_some(),
-            "premise: the signaling object carries the observed session_id, or \
-             this test cannot tell a copied one from an absent one: {}",
-            objects[0]
-        );
-        let transfer = objects
-            .iter()
-            .find(|o| o["type"] == TRANSFER_TYPE)
-            .ok_or("a transfer object")?;
-        for prohibited in [
-            "parties",
-            "originator",
-            "session_id",
-            "party_history",
-            "message_id",
-            "recordings",
-            "recording_set",
-            "mediatype",
-            "filename",
-            "body",
-            "encoding",
-            "url",
-            "content_hash",
-        ] {
-            assert!(
-                transfer.get(prohibited).is_none(),
-                "core-04 Table 1 marks `{prohibited}` MUST NOT on transfer: {transfer}"
+            assert_eq!(
+                core05::broken_rules(v),
+                Vec::<String>::new(),
+                "the {label} container:\n{v:#}"
             );
         }
         Ok(())
     }
 
-    /// A BLIND transfer names no consultation at all.
-    ///
-    /// The anti-vacuity half: `consultation` present on every transfer would
-    /// claim a consultative call for transfers that were blind, and the
-    /// presence of the member is what distinguishes the two.
+    /// The rules of `tests/support/vcon_core05.rs` refuse what core-05
+    /// removed and what a peer refuses, so the test above is not vacuous.
     #[test]
-    fn a_blind_transfer_claims_no_consultation() -> Result<(), TestError> {
-        let dialog = dialog_with_refer("<sip:carol@example.org>")?;
-        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let transfer = v["dialog"]
-            .as_array()
-            .ok_or("dialog")?
-            .iter()
-            .find(|o| o["type"] == "transfer")
-            .ok_or("a transfer object")?;
-
-        assert!(
-            transfer.get("consultation").is_none(),
-            "no `Replaces` was observed, so no consultative call is known to \
-             have happened: {transfer}"
+    fn the_core_05_rules_refuse_what_core_04_wrote() -> Result<(), TestError> {
+        type Edit = (&'static str, fn(&mut serde_json::Value));
+        let good = serde_json::to_value(export_with(
+            &dialog_with_refer("<sip:carol@example.org>")?,
+            &clean_facts(),
+        )?)?;
+        assert_eq!(
+            core05::broken_rules(&good),
+            Vec::<String>::new(),
+            "the unmutated container keeps every rule"
         );
-        Ok(())
-    }
-
-    /// A dialog with no REFER gets no transfer object.
-    #[test]
-    fn a_dialog_without_a_refer_has_no_transfer_object() -> Result<(), TestError> {
-        let dialog = dialog_with(&[response(200, "OK")?])?;
-        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        let objects = v["dialog"].as_array().ok_or("dialog array")?;
-        assert_eq!(objects.len(), 1, "one signaling object only: {objects:#?}");
-        assert!(
-            objects.iter().all(|o| o["type"] != "transfer"),
-            "nothing was transferred: {objects:#?}"
-        );
+        let edits: [Edit; 9] = [
+            ("vcon is", |v| v["vcon"] = "0.4.0".into()),
+            ("`redacted` was renamed", |v| {
+                v["redacted"] = serde_json::json!({})
+            }),
+            ("party_history was removed", |v| {
+                v["dialog"][0]["party_history"] = serde_json::json!([]);
+            }),
+            ("a type core-05 removed", |v| {
+                v["dialog"][0]["type"] = "transfer".into()
+            }),
+            ("there is no Session Object", |v| {
+                v["sessions"] = serde_json::json!([])
+            }),
+            ("is in 2 Session Objects", |v| {
+                v["sessions"][1]["dialog"] = serde_json::json!([0]);
+            }),
+            ("/events/0/party names 9", |v| {
+                v["events"][0]["party"] = 9.into()
+            }),
+            ("lacks `target_session`", |v| {
+                let events = v["events"].as_array_mut().map(|e| e.len()).unwrap_or(1);
+                if let Some(transfer) = v["events"][events - 1].as_object_mut() {
+                    transfer.remove("target_session");
+                }
+            }),
+            ("carries `dialog`", |v| v["events"][0]["dialog"] = 0.into()),
+        ];
+        for (expected, edit) in edits {
+            let mut broken = good.clone();
+            edit(&mut broken);
+            let found = core05::broken_rules(&broken);
+            assert!(
+                found.iter().any(|rule| rule.contains(expected)),
+                "{expected:?} not among {found:#?}"
+            );
+        }
         Ok(())
     }
 
@@ -8003,7 +8334,7 @@ mod tests {
     /// A call the caller canceled while it rang, ended by `487 Request
     /// Terminated`, is `no-answer`.
     ///
-    /// [Section 4.3.11 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.11):
+    /// [Section 4.5.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.8):
     /// "\"no-answer\" - a call or connection was attempted, but no one answered
     /// or accepted the connection". Not `hung-up`, which is "a call or
     /// connection was made, but the party hung-up before any conversation
@@ -8944,7 +9275,7 @@ mod tests {
     /// VAL14. `capture_id` is the SOURCE half of a frame pointer, which is the
     /// path exactly as it was typed. `-I tests/x.pcap` and
     /// `-I /abs/tests/x.pcap` are the same bytes, and minted different uuids --
-    /// so a consumer deduplicating on `uuid`, which [core-04 section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2)
+    /// so a consumer deduplicating on `uuid`, which [core-05 section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2)
     /// says it may, saw two conversations where the content proves there is
     /// one.
     ///
@@ -9296,14 +9627,17 @@ mod tests {
     /// redacted.
     ///
     /// Without it an agent quotes `+1x...` to an operator as the caller's
-    /// number. The `redacted` object ([core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)) is where a
+    /// number. The `redacted_from` object ([core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)) is where a
     /// vCon consumer already looks for "content was removed", so
     /// pseudonymization goes there rather than inventing a second place.
     #[test]
     fn a_redacted_container_declares_itself() -> Result<(), TestError> {
         let json = redacted_container()?;
         let value: serde_json::Value = serde_json::from_str(&json)?;
-        assert_eq!(value["redacted"]["type"], CONTENT_PSEUDONYMIZED, "{json}");
+        assert_eq!(
+            value["redacted_from"]["type"], CONTENT_PSEUDONYMIZED,
+            "{json}"
+        );
 
         let caveat = value["attachments"]
             .as_array()
@@ -9350,7 +9684,7 @@ mod tests {
         );
         let json = sealed_json(&seal(container, Some(&policy.redactor())))?;
         let value: serde_json::Value = serde_json::from_str(&json)?;
-        assert_eq!(value["redacted"]["type"], CONTENT_WITHHELD, "{json}");
+        assert_eq!(value["redacted_from"]["type"], CONTENT_WITHHELD, "{json}");
         for leak in MUST_NOT_LEAK {
             assert!(!json.contains(leak), "'{leak}' survived: {json}");
         }
@@ -9553,18 +9887,28 @@ mod tests {
 
     /// GAP-4: the signaling object names the `From` and `To` parties, in that
     /// order, and no `originator`, because the opening INVITE's `From` is the
-    /// caller ([core-04 section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4)).
+    /// caller ([core-05 section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4)).
     #[test]
     fn the_signaling_object_names_from_then_to_as_its_parties() -> Result<(), TestError> {
         let v = export_with(&answered_and_ended()?, &clean_facts())?;
         let json = valid_json(&v)?;
         assert_eq!(json["dialog"][0]["parties"], serde_json::json!([0, 1]));
         assert!(json["dialog"][0].get("originator").is_none());
+        assert_eq!(
+            json["sessions"][0]["parties"],
+            serde_json::json!([0, 1]),
+            "the Session Object names both ends"
+        );
+        assert!(
+            json["sessions"][0].get("originator").is_none(),
+            "party 0 is the caller, so no originator is written"
+        );
         Ok(())
     }
 
-    /// GAP-4: an unanswered call still names who was called; core-04 Table 1
-    /// lets an `incomplete` object carry the parties it tried to connect.
+    /// GAP-4: an unanswered call still names who was called, on the Session
+    /// Object. Its `incomplete` Dialog Object names the one contributor, the
+    /// party that tried ([core-05 section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4)).
     #[test]
     fn a_failed_call_names_the_parties_it_tried_to_connect() -> Result<(), TestError> {
         let v = export_with(
@@ -9573,12 +9917,54 @@ mod tests {
         )?;
         let json = valid_json(&v)?;
         assert_eq!(json["dialog"][0]["type"], INCOMPLETE_TYPE);
-        assert_eq!(json["dialog"][0]["parties"], serde_json::json!([0, 1]));
+        assert_eq!(
+            json["dialog"][0]["parties"],
+            serde_json::json!([0]),
+            "an incomplete dialog names the caller alone"
+        );
+        assert_eq!(
+            json["sessions"][0]["parties"],
+            serde_json::json!([0, 1]),
+            "the Session Object names both ends"
+        );
+        Ok(())
+    }
+
+    /// The leg's Session Object: it starts at the first message seen, runs
+    /// to the BYE, lists the two ends and never the observer, and holds every
+    /// Dialog Object of the leg ([core-05 section 4.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2)).
+    #[test]
+    fn a_leg_is_one_session_from_its_first_message_to_its_bye() -> Result<(), TestError> {
+        let v = export_with(&answered_and_ended()?, &clean_facts())?;
+        let json = valid_json(&v)?;
+        assert_eq!(
+            json["sessions"],
+            serde_json::json!([{
+                "start": ts()?.to_rfc3339(),
+                "duration": 63.0,
+                "parties": [0, 1],
+                "dialog": [0],
+            }]),
+            "the INVITE is at 0 s and the BYE at 63 s"
+        );
+        assert_eq!(
+            json["dialog"][0]["duration"],
+            serde_json::json!(60.0),
+            "the Dialog Object keeps the conversation, answer to BYE"
+        );
+
+        // No BYE in the capture: the session has no known end.
+        let unended = timed_dialog(vec![(invite()?, 0), (response(200, "OK")?, 3)])?;
+        let json = valid_json(&export_with(&unended, &clean_facts())?)?;
+        assert!(
+            json["sessions"][0].get("duration").is_none(),
+            "no BYE in the capture, so the session's end is not known"
+        );
         Ok(())
     }
 
     /// GAP-4: `duration` is the conversation, answer to BYE, in seconds
-    /// ([core-04 section 4.3.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.3)).
+    /// ([core-05 section 4.5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.3)).
     #[test]
     fn the_signaling_object_carries_answer_to_bye_as_its_duration() -> Result<(), TestError> {
         let v = export_with(&answered_and_ended()?, &clean_facts())?;
@@ -9616,7 +10002,7 @@ mod tests {
 
     /// GAP-4: a capture that joined mid-call does not know who called. The
     /// first party is then not known to be the originator, so `originator`
-    /// names an empty Party Object, the form core-04 section 4.3.5 gives an
+    /// names an empty Party Object, the form core-05 section 4.2.4 gives an
     /// unknown originator, and the observer stays last.
     #[test]
     fn a_dialog_first_seen_mid_call_names_an_unknown_originator() -> Result<(), TestError> {
@@ -9624,7 +10010,16 @@ mod tests {
         let v = export_with(&dialog, &clean_facts())?;
         let json = valid_json(&v)?;
         assert_eq!(json["dialog"][0]["parties"], serde_json::json!([0, 1]));
-        let originator = json["dialog"][0]["originator"]
+        assert!(
+            json["dialog"][0].get("originator").is_none(),
+            "core-05 moved the member to the Session Object"
+        );
+        assert_eq!(
+            json["sessions"][0]["parties"],
+            serde_json::json!([0, 1]),
+            "the Session Object names both ends"
+        );
+        let originator = json["sessions"][0]["originator"]
             .as_u64()
             .ok_or("an originator index")?;
         assert_eq!(originator, 2);
@@ -10238,7 +10633,7 @@ mod tests {
         Ok(())
     }
 
-    // ── party_history ──
+    // ── events ──
 
     /// An in-dialog re-INVITE or UPDATE from `sender` whose SDP says
     /// `direction`.
@@ -10284,13 +10679,20 @@ mod tests {
         )
     }
 
-    /// `party_history` of the signaling object, as `(party, seconds after
-    /// [`ts`], event)`.
+    /// The container's `events`, as `(party, seconds after [`ts`], type)`.
     fn history(v: &Vcon) -> Result<Vec<(usize, i64, String)>, TestError> {
         let json = valid_json(v)?;
-        let Some(list) = json["dialog"][0]["party_history"].as_array() else {
+        assert!(
+            json["dialog"][0].get("party_history").is_none(),
+            "core-05 has no party_history on a Dialog Object"
+        );
+        let Some(list) = json["events"].as_array() else {
             return Ok(Vec::new());
         };
+        assert!(
+            list.iter().all(|e| e["sessions"] == 0),
+            "every event of one leg is in its Session Object: {list:?}"
+        );
         let t0 = ts()?;
         list.iter()
             .map(|e| {
@@ -10299,7 +10701,7 @@ mod tests {
                 Ok((
                     usize::try_from(e["party"].as_u64().ok_or("party")?)?,
                     (at - t0).num_seconds(),
-                    e["event"].as_str().ok_or("event")?.to_string(),
+                    e["type"].as_str().ok_or("type")?.to_string(),
                 ))
             })
             .collect()
@@ -10307,7 +10709,7 @@ mod tests {
 
     /// GAP-17: both parties join at the answer, and each drops when the
     /// capture shows it leaving: the BYE's sender at the BYE, the other at
-    /// the BYE's 200 ([core-04 section 4.3.13](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.13)).
+    /// the BYE's 200 ([core-05 section 4.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3)).
     #[test]
     fn the_answer_and_the_bye_are_joins_and_drops() -> Result<(), TestError> {
         let dialog = timed_dialog(vec![
@@ -10369,9 +10771,8 @@ mod tests {
             &clean_facts(),
         )?;
         assert!(
-            valid_json(&unanswered)?["dialog"][0]
-                .get("party_history")
-                .is_none()
+            valid_json(&unanswered)?.get("events").is_none(),
+            "no event, so no `events` member"
         );
 
         let mid_call = timed_dialog(vec![
@@ -10385,12 +10786,13 @@ mod tests {
         Ok(())
     }
 
-    /// GAP-17: merging legs moves `party_history` with the party array.
+    /// GAP-17: merging legs moves each leg's events with the party array
+    /// and with its Session Object.
     #[test]
-    fn merging_moves_the_party_history() -> Result<(), TestError> {
+    fn merging_moves_the_events() -> Result<(), TestError> {
         let first = export_with(&answered_and_ended()?, &clean_facts())?;
         let observed = first.parties.len() - 1;
-        let objects = first.dialog.len();
+        let (sessions, events) = (first.sessions.len(), first.events.len());
         let merged = merge_call_legs(
             vec![first, export_with(&answered_and_ended()?, &clean_facts())?],
             &[],
@@ -10398,26 +10800,28 @@ mod tests {
             false,
         )
         .ok_or("two legs merge")?;
-        let history = merged.dialog[objects]
-            .party_history
-            .as_ref()
-            .ok_or("the second leg's history")?;
+        let history = &merged.events[events..];
+        assert_eq!(history.len(), events, "the second leg's events");
         assert_eq!(history[0].party, observed);
         assert_eq!(history[1].party, observed + 1);
+        assert!(
+            history.iter().all(|e| e.sessions == sessions),
+            "every event of the moved leg names the moved Session Object"
+        );
         Ok(())
     }
 
     // ── keydown and keyup ──
 
-    /// One `party_history` entry as `(party, milliseconds after [`ts`],
-    /// event, button)`.
+    /// One Event Object as `(party, milliseconds after [`ts`], type,
+    /// button)`.
     type KeyEvent = (usize, i64, String, Option<String>);
 
     /// The signaling object's events, as [`KeyEvent`]s.
     fn key_history(v: &Vcon) -> Result<Vec<KeyEvent>, TestError> {
         let json = valid_json(v)?;
         let t0 = ts()?;
-        json["dialog"][0]["party_history"]
+        json["events"]
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default()
@@ -10428,7 +10832,7 @@ mod tests {
                 Ok((
                     usize::try_from(e["party"].as_u64().ok_or("party")?)?,
                     (at - t0).num_milliseconds(),
-                    e["event"].as_str().ok_or("event")?.to_string(),
+                    e["type"].as_str().ok_or("type")?.to_string(),
                     e["button"].as_str().map(str::to_string),
                 ))
             })
@@ -10450,7 +10854,7 @@ mod tests {
 
     /// GAP-17: an INFO `application/dtmf-relay` is a `keydown` at the INFO
     /// and a `keyup` its stated `Duration` later, with the digit as
-    /// `button` ([core-04 section 4.3.13.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.13.1)).
+    /// `button` ([core-05 section 4.3.1.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.1.1)).
     #[test]
     fn an_info_dtmf_relay_is_a_keydown_and_a_keyup() -> Result<(), TestError> {
         let info = in_dialog_request(
@@ -10684,7 +11088,7 @@ mod tests {
     }
 
     /// GAP-18: each SIP MESSAGE (RFC 3428) body is a `text` Dialog Object
-    /// ([core-04 section 4.3.1.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.1.3))
+    /// ([core-05 section 4.5.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.1.2))
     /// with its sender first in `parties`, its capture time as `start`, and
     /// the body inline.
     #[test]
@@ -10703,7 +11107,11 @@ mod tests {
         ])?;
         let texts = text_dialogs(&export_with(&dialog, &clean_facts())?)?;
         assert_eq!(texts.len(), 2, "a retransmission is one text");
-        assert_eq!(texts[0]["parties"], serde_json::json!([0, 1]));
+        assert_eq!(
+            texts[0]["parties"],
+            serde_json::json!([0]),
+            "the sender alone: core-05 section 4.5.4 lists contributors"
+        );
         assert_eq!(texts[0]["start"], ts()?.to_rfc3339());
         assert_eq!(
             texts[0]["mediatype"], "text/plain;charset=UTF-8",
@@ -10712,12 +11120,22 @@ mod tests {
         assert_eq!(texts[0]["encoding"], "none");
         assert_eq!(texts[0]["body"], "hello");
         assert_eq!(texts[0]["sip_call_id"], "vcon-fixture@example.com");
-        assert!(texts[0].get("originator").is_none());
-        assert_eq!(texts[1]["parties"], serde_json::json!([1, 0]));
+        assert_eq!(
+            texts[1]["parties"],
+            serde_json::json!([1]),
+            "a text names its sender alone"
+        );
         assert_eq!(texts[1]["body"], "hi back");
-        assert!(
-            texts[1].get("originator").is_none(),
-            "the sender is listed first"
+        let json = valid_json(&export_with(&dialog, &clean_facts())?)?;
+        assert_eq!(
+            json["sessions"][0]["parties"],
+            serde_json::json!([0, 1]),
+            "the receivers are on the Session Object, which lists both ends"
+        );
+        assert_eq!(
+            json["sessions"][0]["dialog"],
+            serde_json::json!([0, 1, 2]),
+            "the signaling object and both texts are in the leg's session"
         );
         Ok(())
     }
@@ -10803,7 +11221,11 @@ mod tests {
         for field in ["body", "encoding", "mediatype"] {
             assert!(texts[0].get(field).is_none());
         }
-        assert_eq!(texts[0]["parties"], serde_json::json!([0, 1]));
+        assert_eq!(
+            texts[0]["parties"],
+            serde_json::json!([0]),
+            "a text names its sender alone"
+        );
         Ok(())
     }
 
@@ -11001,7 +11423,7 @@ mod tests {
 
     /// Each field of the section 4.1.2 layout, checked on its own.
     ///
-    /// [Section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.2):
+    /// [Section 4.1.2 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2):
     /// "rand_b/custom_c is generated from the high 62 bits of the SHA-1 hash
     /// of the FQHN string".
     #[test]

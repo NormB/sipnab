@@ -1233,7 +1233,7 @@ unknown key. Dropping it would silently widen the probe to every library.
 - `validate_vcon` response `schema_version` 1 also had `deviations`,
   `explanations` and a third verdict, `valid-except-documented-deviation`, for
   the empty Dialog Object `{}` that core-03 allowed in prose and rejected in
-  its schema. core-04 section 4.3 replaced it with a typed placeholder, so
+  its schema. core-05 section 4.5 replaced it with a typed placeholder, so
   version 2 dropped them. A validation pass over 4,216 real containers found 2
   the schema rejects, with nothing on any surface saying so. The validator
   walks the vendored schema itself (the draft-07 subset the file uses) because

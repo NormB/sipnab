@@ -1448,7 +1448,7 @@ pub fn describe(uuid: &str, outcome: &Fetched) -> (tracing::Level, String) {
             tracing::Level::INFO,
             format!(
                 "{uuid}: written to {} as the store holds it: the container is encrypted \
-                 (draft-ietf-vcon-vcon-core-04 section 5.3). --vcon-fetch-decrypt-key decrypts it",
+                 (draft-ietf-vcon-vcon-core-05 section 6.3). --vcon-fetch-decrypt-key decrypts it",
                 path.display()
             ),
         ),

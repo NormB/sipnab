@@ -236,11 +236,11 @@ two codecs on one call.
 
 [`vcon_validate.py`](https://github.com/NormB/sipnab/blob/main/clients/python/vcon_validate.py) checks containers
 against
-[`tests/schemas/publisher/vcon_json_schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/publisher/vcon_json_schema.json).
+[`tests/schemas/vcon-0.5.0.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon-0.5.0.schema.json).
 
 - That is the vCon working group's schema file exactly as it stands in
-  [ietf-wg-vcon/draft-ietf-vcon-vcon-core](https://github.com/ietf-wg-vcon/draft-ietf-vcon-vcon-core/blob/99589dd0b474d95c2feed52165fc2c95b1191d3d/vcon_json_schema.json)
-  at commit `99589dd0`, the `draft-ietf-vcon-vcon-core-04` tag.
+  [ietf-wg-vcon/draft-ietf-vcon-vcon-core](https://github.com/ietf-wg-vcon/draft-ietf-vcon-vcon-core/blob/61edfa1de595b62ca73d8f55f595f18f7fe1de80/vcon_json_schema.json)
+  at commit `61edfa1d`, the `draft-ietf-vcon-vcon-core-05` tag.
 - The engine is `jsonschema`, not sipnab.
 - A plain `jsonschema` install checks none of the three formats the schema
   uses. So the program:
@@ -280,15 +280,16 @@ checked against https://ietf.org/vcon/schemas/unsigned-vcon.json (tests/schemas/
 valid    call.vcon
 ```
 
-The default file is the schema of a `0.4.0` container, which is what sipnab
-writes. For a container that names `0.5.0`, pass
-`--schema tests/schemas/vcon-0.5.0.schema.json`. The program checks every
+The default file is the schema of a `0.5.0` container, which is what sipnab
+writes. For a container that names `0.4.0`, pass
+`--schema tests/schemas/publisher/vcon_json_schema.json`, the working group's
+file at its `draft-ietf-vcon-vcon-core-04` tag. The program checks every
 file against the one schema you give it.
 
 A failed call passes. So does a call that completed without exported media.
 
 - sipnab writes its Dialog Object as the `recording` placeholder of
-  [section 4.3 of draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3).
+  [section 4.5 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5).
 - That placeholder is a type and no content.
 
 sipnab's own copy of the schema,

@@ -104,12 +104,12 @@ fn each_stream_names_its_sender() -> Result<(), TestError> {
 #[test]
 fn a_recording_session_container_validates_against_the_schema() -> Result<(), TestError> {
     let v = export(&[])?;
-    let validator = schema::load_validator("vcon.schema.json")?;
+    let validator = schema::load_validator("vcon-0.5.0.schema.json")?;
     schema::assert_valid(&validator, &v, "SIPREC recording session");
     let report = sipnab::output::vcon_schema::validate(&v);
     assert!(
         report.errors.is_empty(),
-        "the vendored core-04 schema refused it: {:#?}",
+        "the vendored core-05 schema refused it: {:#?}",
         report.errors
     );
     Ok(())

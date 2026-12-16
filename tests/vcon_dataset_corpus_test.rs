@@ -416,7 +416,7 @@ fn the_committed_subset_is_a_copy_of_the_pinned_files() -> Result<(), TestError>
 //
 // NormB/vcon-datasets-core04, pinned in CORRECTED.tsv, is three of the
 // datasets above with `mediatype` added to every inline attachment
-// (core-04 section 4.4.5) and nothing else changed. Its own CHANGES.md lists
+// (core-05 section 4.6.6) and nothing else changed. Its own CHANGES.md lists
 // what it leaves open. These tests hold it to that, with sipnab's validator
 // and the reference as the judges, beside the tests above that pin the
 // upstream findings.
@@ -549,7 +549,7 @@ fn take_added_content_hashes(up: &serde_json::Value, fixed: &mut serde_json::Val
     added
 }
 
-/// A core-04 section 2.2 SHA-512 token: `sha512-` and 86 base64url characters.
+/// A core-05 section 2.2 SHA-512 token: `sha512-` and 86 base64url characters.
 fn is_sha512_token(s: &str) -> bool {
     s.strip_prefix("sha512-").is_some_and(|d| {
         d.len() == 86

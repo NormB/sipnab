@@ -38,13 +38,23 @@ def container(**extra) -> dict:
     return {"vcon": "0.4.0", "uuid": UUID, "created_at": WHEN, **extra}
 
 
+CORE_04_SCHEMA = CLIENTS.parent.parent / "tests/schemas/publisher/vcon_json_schema.json"
+
+
 def publisher() -> dict:
-    return json.loads(vv.DEFAULT_SCHEMA.read_text())
+    """The publisher's schema of 0.4.0, which the tests below are about."""
+    return json.loads(CORE_04_SCHEMA.read_text())
 
 
-def test_the_default_schema_is_the_publishers_file():
-    assert vv.DEFAULT_SCHEMA == CLIENTS.parent.parent / "tests/schemas/publisher/vcon_json_schema.json"
-    assert publisher()["$id"] == "https://ietf.org/vcon/schemas/unsigned-vcon.json"
+def test_the_default_schema_is_the_publishers_core_05_file():
+    # sipnab writes "vcon": "0.5.0", so the default is the schema of 0.5.0.
+    assert vv.DEFAULT_SCHEMA == CLIENTS.parent.parent / "tests/schemas/vcon-0.5.0.schema.json"
+    default = json.loads(vv.DEFAULT_SCHEMA.read_text())
+    assert default["$id"] == "https://ietf.org/vcon/schemas/unsigned-vcon.json"
+    assert default["$id"] == publisher()["$id"]
+    assert vv.errors({"vcon": "0.5.0", "uuid": UUID, "created_at": WHEN}, default) == []
+    # A 0.4.0 container is not a 0.5.0 one: check it with --schema.
+    assert ("/vcon", "'0.5.0' was expected") in vv.errors(container(), default)
 
 
 def test_a_container_the_schema_admits_has_no_errors():
@@ -73,12 +83,11 @@ def test_a_dialog_with_no_type_is_refused_by_the_publishers_schema():
 
 
 def test_a_0_5_0_container_is_checked_against_the_core_05_file():
-    # The default file is the schema of 0.4.0. core-05 has its own, with the
+    # The default file is the schema of 0.5.0. core-04 has its own, with the
     # same `$id`, and the two disagree about the same container: an example
     # the draft prints is valid under one and not under the other.
     root = CLIENTS.parent.parent
-    core_05 = json.loads((root / "tests/schemas/vcon-0.5.0.schema.json").read_text())
-    assert core_05["$id"] == publisher()["$id"]
+    core_05 = json.loads(vv.DEFAULT_SCHEMA.read_text())
     example = json.loads((root / "tests/fixtures/vcon-core-05-examples/ab_call_ext_rec.vcon").read_text())
     assert example["vcon"] == "0.5.0"
     assert vv.errors(example, core_05) == []

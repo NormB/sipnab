@@ -8532,7 +8532,7 @@ impl RuleGrouping {
 /// What a rule that seals its containers (`encrypt_to`) writes when a call it
 /// already wrote changes: the `[[vcon.rule]]` `sealed_updates` key.
 ///
-/// [Section 4.1.9 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.9):
+/// [Section 4.1.9 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9):
 /// "A signed or encrypted vCon cannot be modified without invalidating it.
 /// In these cases, to allow for adding of additional information a new vCon
 /// instance version MUST be created." A rule that does not seal rewrites its
@@ -8541,7 +8541,7 @@ impl RuleGrouping {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SealedUpdates {
     /// Each later write is a new instance with its own uuid, naming the
-    /// instance before it in `amended`. The earlier files stay. The default.
+    /// instance before it in `amended_from`. The earlier files stay. The default.
     #[default]
     NewUuid,
     /// Each later write replaces the file under the same uuid. Departs from
@@ -8628,7 +8628,7 @@ impl VconRule {
             format!(
                 "[[vcon.rule]] '{}' has sealed_updates = 'same-uuid': each change to a call \
                  rewrites its sealed container under the same uuid. This departs from \
-                 draft-ietf-vcon-vcon-core-04 section 4.1.9 (\"a new vCon instance version \
+                 draft-ietf-vcon-vcon-core-05 section 4.1.9 (\"a new vCon instance version \
                  MUST be created\") and section 4.1.2 (\"The UUID value MUST be globally \
                  unique\"); 'new-uuid' writes each change as a new instance instead",
                 self.name
@@ -8646,8 +8646,8 @@ pub struct RuleAdditions {
     /// `sip_messages`: the initial INVITE, its final response and their SDP
     /// as attachments ([`crate::output::vcon::add_sip_message_attachments`]).
     pub sip_messages: bool,
-    /// `dtmf_events`: `keydown` and `keyup` in the signaling object's
-    /// `party_history`, from INFO `application/dtmf-relay` and RFC 4733
+    /// `dtmf_events`: `keydown` and `keyup` Event Objects in the
+    /// container's `events`, from INFO `application/dtmf-relay` and RFC 4733
     /// telephone events ([`crate::output::vcon::add_key_events`]).
     pub dtmf_events: bool,
     /// The `tags` attachment: set for a `[[vcon.rule]]`, which has a name,
@@ -9379,7 +9379,7 @@ fn write_vcon_containers(
         // rule writes what any rule writes. Every rule's later write of a
         // call keeps the first `created_at` and carries `updated_at`, whether
         // it rewrites the file under its uuid or seals a new instance:
-        // core-04 section 4.1.6 says `updated_at` SHOULD be updated as the
+        // core-05 section 4.1.6 says `updated_at` SHOULD be updated as the
         // vCon is modified. The first write's `created_at` is the tracker's
         // clock, the value the tracker records, so a later write repeats it
         // exactly.
@@ -9391,7 +9391,7 @@ fn write_vcon_containers(
                 container.updated_at = Some(now.to_rfc3339());
             }
         }
-        // core-04 section 4.1.9: a sealed container is never modified; a
+        // core-05 section 4.1.9: a sealed container is never modified; a
         // later version is a new instance naming the prior one.
         let sealed_before = batch
             .sealed_instances
@@ -9404,14 +9404,15 @@ fn write_vcon_containers(
         {
             let base = std::mem::take(&mut container.uuid);
             container.uuid = crate::output::vcon::revision_uuid(&base, sealed_before);
-            container.amended = Some(crate::output::vcon::Amended {
+            container.amended_from = Some(crate::output::vcon::AmendedFrom {
                 uuid: crate::output::vcon::revision_uuid(&base, sealed_before - 1),
             });
-            // Section 4.1.8 makes `redacted` and `amended` mutually
-            // exclusive. A withheld dialog's later instance names the prior
-            // one; the first instance carries `redacted`, and every instance
-            // carries the note that says the content was withheld.
-            container.redacted = None;
+            // Section 4.1.8 makes `redacted_from` and `amended_from`
+            // mutually exclusive. A withheld dialog's later instance names
+            // the prior one; the first instance carries `redacted_from`, and
+            // every instance carries the note that says the content was
+            // withheld.
+            container.redacted_from = None;
         }
         // An encrypted container is named by its uuid: a Call-ID can carry
         // host names and addresses, and the name is not encrypted.
@@ -10480,7 +10481,7 @@ fn vcon_media_name(container: &str, extension: &str) -> String {
 /// addresses; the container is named by its uuid for the same reason.
 ///
 /// The recording's `content_hash` is over these bytes, the ciphertext.
-/// core-04 section 2.2 defines the hash over "the body of the content at the
+/// core-05 section 2.2 defines the hash over "the body of the content at the
 /// given url", and the body served is the JWE. The draft does not say
 /// whether `mediatype` describes that served body or the media inside it.
 /// sipnab names the media inside (`audio/x-wav` or `audio/ogg`), which a
@@ -11739,15 +11740,17 @@ mod tests {
         let (open, gate) = std::sync::mpsc::channel::<()>();
         let blocker = crate::app::vcon_enrich::Job {
             container: crate::output::vcon::Vcon {
-                vcon: "0.4.0",
+                vcon: "0.5.0",
                 uuid: String::new(),
                 created_at: String::new(),
                 updated_at: None,
                 subject: String::new(),
-                redacted: None,
-                amended: None,
+                redacted_from: None,
+                amended_from: None,
                 extensions: Vec::new(),
+                sessions: Vec::new(),
                 parties: Vec::new(),
+                events: Vec::new(),
                 dialog: Vec::new(),
                 attachments: Vec::new(),
                 analysis: Vec::new(),
@@ -12024,7 +12027,7 @@ mod tests {
     }
 
     /// The containers of `sealed_sweeps`, ordered as written: the first has
-    /// no `amended`, and each later one names the one before it.
+    /// no `amended_from`, and each later one names the one before it.
     #[cfg(all(feature = "vcon", unix))]
     fn in_chain_order(all: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
         let mut used = vec![false; all.len()];
@@ -12034,8 +12037,8 @@ mod tests {
             let next = (0..all.len()).find(|&i| {
                 !used[i]
                     && match prior {
-                        None => all[i].get("amended").is_none(),
-                        Some(p) => all[i]["amended"]["uuid"] == all[p]["uuid"],
+                        None => all[i].get("amended_from").is_none(),
+                        Some(p) => all[i]["amended_from"]["uuid"] == all[p]["uuid"],
                     }
             });
             let Some(i) = next else {
@@ -12055,10 +12058,10 @@ mod tests {
 
     /// `sealed_updates = "new-uuid"` (the default): a sealing rule's later
     /// write of a call is a new instance with its own uuid, naming the prior
-    /// instance in `amended`, keeping the first `created_at`, and the earlier
+    /// instance in `amended_from`, keeping the first `created_at`, and the earlier
     /// files stay.
     ///
-    /// [Section 4.1.9 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.9):
+    /// [Section 4.1.9 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9):
     /// "A signed or encrypted vCon cannot be modified without invalidating
     /// it. In these cases, to allow for adding of additional information a new
     /// vCon instance version MUST be created."
@@ -12077,9 +12080,9 @@ mod tests {
             uuids[0] != uuids[1] && uuids[1] != uuids[2] && uuids[0] != uuids[2],
             "the three instances have three different uuids"
         );
-        assert!(chain[0].get("amended").is_none());
-        assert_eq!(chain[1]["amended"]["uuid"], uuids[0]);
-        assert_eq!(chain[2]["amended"]["uuid"], uuids[1]);
+        assert!(chain[0].get("amended_from").is_none());
+        assert_eq!(chain[1]["amended_from"]["uuid"], uuids[0]);
+        assert_eq!(chain[2]["amended_from"]["uuid"], uuids[1]);
         for v in &chain {
             assert_eq!(v["created_at"], chain[0]["created_at"], "created once");
             assert!(v["updated_at"].is_string());
@@ -12113,7 +12116,7 @@ mod tests {
     }
 
     /// `sealed_updates = "same-uuid"`: the sealed file is rewritten under the
-    /// one uuid, as before the setting existed, with no `amended`.
+    /// one uuid, as before the setting existed, with no `amended_from`.
     #[cfg(all(feature = "vcon", unix))]
     #[test]
     fn same_uuid_rewrites_the_sealed_file_in_place() -> Result<(), TestError> {
@@ -12123,7 +12126,7 @@ mod tests {
         assert_eq!(sealed_sweeps(rule)?, [1, 1, 1]);
         let all = opened_containers(&dir)?;
         assert_eq!(all.len(), 1, "one file, rewritten");
-        assert!(all[0].get("amended").is_none());
+        assert!(all[0].get("amended_from").is_none());
         Ok(())
     }
 
@@ -12183,7 +12186,7 @@ mod tests {
             .map(|a| a["body"].clone())
             .ok_or("completeness")?;
         assert_eq!(body["call_ended"], true, "{body}");
-        assert!(all[0].get("amended").is_none());
+        assert!(all[0].get("amended_from").is_none());
         Ok(())
     }
 
@@ -12202,7 +12205,7 @@ mod tests {
         let chain = in_chain_order(opened_containers(&dir)?);
         assert_eq!(chain.len(), 3);
         for i in 1..3 {
-            assert_eq!(chain[i]["amended"]["uuid"], chain[i - 1]["uuid"]);
+            assert_eq!(chain[i]["amended_from"]["uuid"], chain[i - 1]["uuid"]);
             assert_ne!(chain[i]["uuid"], chain[i - 1]["uuid"]);
             assert_eq!(
                 chain[i]["created_at"], chain[0]["created_at"],
@@ -12217,7 +12220,7 @@ mod tests {
     /// A rule that is neither `live` nor sealing rewrites a changed call
     /// under the uuid it holds. The rewrite keeps the first `created_at` and
     /// carries `updated_at`:
-    /// [core-04 section 4.1.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.6)
+    /// [core-05 section 4.1.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.6)
     /// says it SHOULD be updated as the vCon is modified.
     #[cfg(feature = "vcon")]
     #[test]
@@ -12287,9 +12290,9 @@ mod tests {
 
     /// A call a sealing rule wrote and a later message then refused: the
     /// end of the run writes the withheld container as a new instance. It
-    /// names the prior instance in `amended` and carries no `redacted`
+    /// names the prior instance in `amended_from` and carries no `redacted_from`
     /// beside it, which
-    /// [core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)
+    /// [core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)
     /// forbids and the schema refuses. Its note still says the content was
     /// withheld.
     #[cfg(all(feature = "vcon", unix))]
@@ -12355,10 +12358,10 @@ mod tests {
         assert_eq!(chain.len(), 2, "the first instance and the withheld one");
         let withheld = &chain[1];
         assert_eq!(
-            withheld["amended"]["uuid"], chain[0]["uuid"],
+            withheld["amended_from"]["uuid"], chain[0]["uuid"],
             "it names the instance the sweep sealed"
         );
-        assert!(withheld.get("redacted").is_none(), "{withheld}");
+        assert!(withheld.get("redacted_from").is_none(), "{withheld}");
         assert!(
             withheld.to_string().contains("WITHHELD"),
             "the note says what happened: {withheld}"
@@ -15256,7 +15259,7 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("valid JSON: {e:?}"))?;
 
-        assert_eq!(v["vcon"], "0.4.0", "syntax version: {text}");
+        assert_eq!(v["vcon"], "0.5.0", "syntax version: {text}");
         assert!(v["uuid"].is_string(), "a container needs a uuid: {text}");
         assert!(
             v["parties"].as_array().is_some_and(|p| !p.is_empty()),
@@ -16607,13 +16610,13 @@ mod tests {
             serde_json::from_str(&tombstone).map_err(|e| format!("valid JSON: {e:?}"))?;
 
         assert_eq!(
-            v["redacted"]["type"], "content-withheld",
+            v["redacted_from"]["type"], "content-withheld",
             "the withholding must be declared in the registered field: {v}"
         );
         assert!(
-            v["redacted"].get("uuid").is_none(),
+            v["redacted_from"].get("uuid").is_none(),
             "there is no unredacted instance to name: {}",
-            v["redacted"]
+            v["redacted_from"]
         );
         assert!(
             !tombstone.contains("X-No-Record: "),

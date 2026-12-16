@@ -8,6 +8,37 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking: sipnab writes vCon `0.5.0`, the syntax of draft-ietf-vcon-vcon-core-05.**
+  - Was: Every container named `0.4.0` and followed core-04.
+  - Effect: Each SIP dialog is a Session Object in `sessions`, which now carries `originator` and `session_id`.
+  - Effect: `party_history` is the top-level `events` with `event` renamed `type`. `redacted` is `redacted_from`, and `amended` is `amended_from`.
+  - Do: Upgrade a consumer that accepts only `0.4.0` first. vcon.store answers `400` to `0.5.0` today. sipnab reads both versions.
+  - Docs: [What the Dialog Object says about the call](docs/vcon.md#what-the-dialog-object-says-about-the-call), [what changed](docs/design/vcon.md#8-what-changed-between-core-04-and-core-05)
+- **Breaking: a vCon records a transfer as an event, and only when accepted.**
+  - Was: Every REFER wrote a `transfer` Dialog Object, and an attended one a placeholder `recording` beside it.
+  - Effect: A REFER the capture shows answered with a 2xx is a `blind-transfer` or `consultative-transfer` event.
+  - Effect: Each unseen call of the transfer is an empty Session Object. Later Dialog Objects move down in `dialog`.
+  - Do: Read `events` for transfers. The completeness note counts each REFER that became no event.
+  - Docs: [A transfer the capture shows accepted](docs/vcon.md#a-transfer-the-capture-shows-accepted)
+- **Breaking: a vCon Dialog Object's `parties` names its contributors only.**
+  - Was: A `text` object listed the sender then the receiver, and an `incomplete` one both parties.
+  - Effect: A `text` object lists its sender, and an `incomplete` one the caller. The Session Object lists both.
+  - Effect: A recording that lost its first frames is `dialog[0]`, with no `recording-set` around it.
+  - Do: Read the receiver from the Session Object's `parties`, and the call's `start` and `duration` from the same object.
+  - Docs: [`sessions`: one per SIP dialog](docs/vcon.md#sessions-one-per-sip-dialog)
+- **Breaking: the vCon enrichment request is `sipnab-enrichment-request/2`.**
+  - Was: The `schema` member was `sipnab-enrichment-request/1`, and `vcon` held a `0.4.0` container.
+  - Effect: `vcon` holds a `0.5.0` container.
+  - Do: Update a service that checks `schema`, reads `party_history`, or finds a Dialog Object by its position.
+  - Docs: [Enrich a call before it is written](docs/vcon.md#enrich-a-call-before-it-is-written)
+- **`clients/python/vcon_validate.py` checks against the core-05 schema by default.**
+  - Was: The default was the core-04 schema, which refuses the `0.5.0` containers sipnab now writes.
+  - Do: Pass `--schema tests/schemas/publisher/vcon_json_schema.json` to check a `0.4.0` container.
+
 ## [0.5.295] - 2026-12-16
 
 ### Changed
