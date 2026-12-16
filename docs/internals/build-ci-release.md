@@ -458,10 +458,10 @@ Troubleshooting:
 
 ### What actually gates a merge
 
-`ci-success` requires every other job in `ci.yml` but the macOS leg of Check — seventeen of them: **`check`,
+`ci-success` requires every other job in `ci.yml` but the macOS leg of Check — eighteen of them: **`check`,
 `test`, `test-results`, `install-sh`, `deb-package`, `rpm-packaging`,
 `homebrew-formula`, `tsan-verdict`, `bench-scripts`, `features`,
-`crate-package`, `audit`, `fuzz-check`, `kani`, `code-scanning-clean`,
+`crate-package`, `audit`, `fuzz-check`, `kani`, `miri`, `code-scanning-clean`,
 `symbol-split`, `pre-push-scenarios`**.
 
 `ci_success_gates_every_job` in
@@ -605,6 +605,10 @@ Their contents are worth spelling out.
     - `KANI_TOOLCHAIN` is the one nightly that bundle works with.
   - `cargo kani setup` takes the checked bundle and the installed toolchain, so it downloads nothing itself.
   - The job fails when the count of proved harnesses is not the count of `#[kani::proof]` attributes under `src/`.
+- **`miri`**: Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](testing.md#miri).
+  - [`ops/miri/unit-tests.txt`](../../ops/miri/unit-tests.txt) names the tests, and the job also runs every test of the `sipnab-bpf-types` crate.
+  - `MIRI_TOOLCHAIN` pins the nightly by date. Miri ships with the compiler, so that one value pins both.
+  - The job fails when a listed module ran no test.
 
 #### The suite in shards
 

@@ -1,0 +1,123 @@
+# The unit tests the `miri` job of .github/workflows/ci.yml runs under Miri.
+#
+# One libtest argument a line. A line that does not start with `--` is a
+# filter: every unit test of the library whose path contains it runs. A
+# `--skip=` line leaves one test out, and the comment above it says what Miri
+# cannot do there. Blank lines and `#` lines are ignored.
+#
+# A module is here when it has `unsafe` and Miri can execute its tests.
+# "Miri" in docs/internals/testing.md lists the modules with `unsafe` that
+# are NOT here, and the call that stops each one.
+#
+# A new test in a listed module runs under Miri with no change here. When it
+# stops on "unsupported operation", Miri has no model of a call the test
+# makes: add a `--skip=` line with that call as the reason. When it stops on
+# "Undefined Behavior", the code is wrong: fix the code.
+#
+# Run the list at a desk:
+#   rustup toolchain install nightly-2026-10-24 --component miri,rust-src
+#   mapfile -t args < <(grep -vE '^[[:space:]]*(#|$)' ops/miri/unit-tests.txt)
+#   MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly-2026-10-24 miri test --lib -- "${args[@]}"
+
+# src/test_alloc.rs: the counting `GlobalAlloc` every unit test of the
+# library allocates through, so each test below also exercises it.
+test_alloc::
+
+# src/sandbox.rs: the Landlock file sandbox.
+sandbox::
+# mkfifo(3): no model.
+--skip=sandbox::plan_tests::a_fifo_is_planned_as_a_file_rather_than_a_directory
+# Miri's uname(2) answers release "0.1.0"; the test compares it with the
+# running kernel's.
+--skip=sandbox::reporting_tests::the_running_release_is_read_from_the_kernel
+
+# src/seccomp.rs: the system-call filter.
+seccomp::
+# prctl(PR_GET_SECCOMP): no model.
+--skip=seccomp::tests::the_readback_is_false_in_a_process_that_installed_nothing
+
+# src/crash/frames.rs: frame addresses and image identity for the crash
+# report.
+crash::frames::
+# dl_iterate_phdr(3): no model.
+--skip=crash::frames::tests::the_running_executable_is_the_first_image_and_carries_an_identity
+# _Unwind_Backtrace: no model.
+--skip=crash::frames::tests::the_unwinder_yields_frames_in_this_executable
+
+# src/crash.rs: the panic hook and the crash report.
+crash::tests::
+# The four below install the hook and panic; the report walks the stack with
+# dl_iterate_phdr(3) and _Unwind_Backtrace, which have no model.
+--skip=crash::tests::a_panic_after_a_contained_one_is_still_reported
+--skip=crash::tests::hook_respects_reports_disabled
+--skip=crash::tests::hook_without_backtrace_records_identity_but_no_frames
+--skip=crash::tests::hook_writes_report_and_decides_clean_exit
+# Miri's geteuid(2) answers 1000 whoever runs it, and each of the five
+# compares it with the owner of a directory the test made, which is the real
+# user. They pass only where that user is 1000, and CI's runner is not.
+--skip=crash::tests::crash_report_created_mode_0600
+--skip=crash::tests::create_report_dir_accepts_fresh_nested_dir
+--skip=crash::tests::write_crash_report_accepts_owned_private_dir
+--skip=crash::tests::write_report_creates_timestamped_file_in_dir
+--skip=crash::tests::write_report_same_second_does_not_clobber
+
+# src/capture/next_ex.rs: the packet read over libpcap's out-pointers. The
+# tests call `read_with` with pointers they build.
+capture::next_ex::
+# pcap_open_offline: libpcap is C, and Miri runs no C.
+--skip=capture::next_ex::tests::the_reader_matches_the_crates_reads_on_a_real_capture
+
+# src/app/run_provenance.rs: who ran sipnab, for the run record.
+app::run_provenance::
+# getpwuid_r(3): no model.
+--skip=app::run_provenance::tests::a_newline_in_argv_cannot_forge_a_second_record
+--skip=app::run_provenance::tests::the_effective_uid_resolves_or_reports_nothing
+--skip=app::run_provenance::tests::the_record_holds_argv_cwd_user_version_and_the_capture_instance
+
+# src/privilege.rs: the privilege drop.
+privilege::
+# getpwnam_r(3): no model.
+--skip=privilege::tests::a_scratch_buffer_too_small_for_the_entry_grows_until_it_fits
+--skip=privilege::tests::resolve_user_nobody_succeeds
+--skip=privilege::tests::resolve_user_nonexistent_returns_error
+--skip=privilege::tests::resolve_user_root_is_uid_zero
+# Each of the five starts a child process, and posix_spawn(3) has no model.
+--skip=privilege::tests::drop_supplementary_groups_reports_failure_instead_of_returning_ok
+--skip=privilege::tests::group_credentials_are_surrendered_supplementary_list_first
+--skip=privilege::tests::set_gid_reports_a_refused_setgid_rather_than_returning_ok
+--skip=privilege::tests::set_uid_reports_a_refused_setuid_rather_than_returning_ok
+--skip=privilege::tests::setting_the_ids_the_process_already_holds_succeeds_and_changes_nothing
+# getgid(2): no model.
+--skip=privilege::tests::verify_dropped_accepts_the_ids_the_process_actually_holds
+--skip=privilege::tests::verify_dropped_rejects_ids_that_are_not_the_ones_requested
+# prctl(PR_SET_DUMPABLE): no model.
+--skip=privilege::tests::disable_core_dumps_does_not_panic
+# chroot(2): no model.
+--skip=privilege::tests::do_chroot_without_root_fails_and_names_the_directory
+# mlockall(2): no model.
+--skip=privilege::tests::locking_key_memory_pins_pages_the_kernel_reports
+# capset(2): no model.
+--skip=privilege::tests::raising_changes_only_the_permitted_capture_caps
+# Miri's getuid(2) answers 1000 whoever runs it; the test needs it to be the
+# owner of a file the test made.
+--skip=privilege::tests::an_own_group_readable_secret_file_is_refused_and_a_private_one_opens
+
+# src/capture/uprobe/bpf_record.rs: the perf record and the eBPF object,
+# each viewed as bytes through a raw pointer.
+capture::uprobe::bpf_record::
+
+# src/capture/uprobe/mod.rs: the volatile wipe of key material.
+capture::uprobe::tests::
+
+# src/input_wait.rs: poll(2) on the input descriptor.
+input_wait::
+
+# src/signals.rs: the sigaction(2) call that installs the handlers.
+signals::
+
+# src/security/tfps.rs: kill(2) of an alert hook's process group.
+security::tfps::
+
+# src/output/stdout.rs: fcntl(2) on standard output, once from the
+# `.init_array` entry that runs before main.
+output::stdout::
