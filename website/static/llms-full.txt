@@ -91719,6 +91719,114 @@ Audited, found sound (true-positive findings: none):
 - No disk-full test for the pcap/wav writers. Writes propagate `?`, so there is
   no panic, but no test covers the error path.
 
+## Kani proofs
+
+[Kani](https://model-checking.github.io/kani/) is a bounded model checker for Rust.
+A proof harness is a function marked `#[kani::proof]` that calls real code with inputs it leaves unknown.
+Kani then checks every value those inputs can take within the harness's bound, not a sample of them.
+
+- A proof fails on a panic, an index or slice out of bounds, an arithmetic overflow or a failed `assert!`.
+- The harnesses sit in a `proofs` module behind `#[cfg(kani)]`, beside the code they prove.
+  - Only `cargo kani` sets that flag, so no build, test run, lint or coverage run compiles them.
+  - `build.rs` declares the flag, which keeps `unexpected_cfgs` quiet.
+- The `kani` job of `ci.yml` proves every harness on each push and pull request, and `ci-success` needs it.
+  - The job fails when the count Kani proved is not the count of `#[kani::proof]` attributes under `src/`.
+    `cargo kani` alone succeeds when it finds no harness.
+  - It proves the library (`--lib`), so a harness belongs in a module of the library.
+  - The job pins Kani 0.68.0, its release bundle and its nightly. See [Build, CI and release](build-ci-release.md#what-actually-gates-a-merge).
+
+Run them with a Kani of the same version:
+
+```bash
+# Run all of these, in order.
+cargo install --locked kani-verifier --version 0.68.0
+cargo kani setup
+cargo kani --lib --features mcp-http
+```
+
+One module's proofs alone:
+
+```bash
+cargo kani --lib --features mcp-http --harness rtp::parser::proofs
+```
+
+### What the proofs cover
+
+Each row holds for every input within its bound.
+`#[kani::unwind(N)]` on a harness is its loop bound, and Kani fails the proof when a loop needs more.
+
+| Harness | Property | Bound |
+|---|---|---|
+| `rtp::parser::proofs::parse_rtp_header_stays_inside_the_packet` | [`parse_rtp_header`](../../src/rtp/parser.rs) does not panic, read past the packet or overflow. An accepted header has version 2 and a payload offset inside the packet, equal to 12 plus four bytes per CSRC plus the extension the packet declares. A `TooShort` error names a length greater than the packet's. | Every packet of 0 to 9,000 bytes, every byte unknown. No loop: unwind 1. |
+| `rtp::parser::proofs::payload_stays_inside_the_packet` | `RtpHeader::payload` does not panic or wrap. The payload lies inside the packet at the header's offset. With the padding flag clear it is the whole rest. With it set, the payload ends before the padding the last byte counts, and a count of zero or more than the rest gives an empty payload. | Every packet of 0 to 9,000 bytes, with every header: any offset, flags and count, not only a header parsed from that packet. Unwind 1. |
+| `privilege::proofs::a_world_writable_secret_file_is_always_refused` | `secret_file_fault`, the decision inside [`secret_file_refusal`](../../src/privilege.rs), refuses a regular key, token or key-log file that every user can write, and gives that reason. | Every owner, every reader and every mode: three unknown `u32` values. No loop: unwind 1. |
+| `privilege::proofs::the_readers_own_world_readable_secret_file_is_refused` | It refuses the reader's own regular file that every user can read. | Every reader and every mode. Unwind 1. |
+| `privilege::proofs::no_bit_but_other_read_and_other_write_decides` | With `o+r` and `o+w` both clear, the rule refuses no file. So group bits alone never refuse, and no owner, execute, set-ID or file-type bit does. With either set, none of those bits changes the answer. | Every owner, reader and mode. Unwind 1. |
+| `privilege::proofs::another_users_secret_file_is_refused_only_when_world_writable` | The rule refuses another user's regular file when every user can write it, and only then. | Every owner, every other reader and every mode. Unwind 1. |
+| `privilege::proofs::a_secret_that_is_not_a_regular_file_is_never_refused` | A pipe, a FIFO or a device is never refused. | Every owner, reader and mode. Unwind 1. |
+| `mcp::login_throttle::proofs::lockout_is_free_then_doubles_to_the_cap` | `lockout_for` starts no lockout for the first `FREE_FAILURES` failed logins and one for every later failure. The lockout is `FIRST_LOCKOUT` doubled once per further failure, and never more than `MAX_LOCKOUT`. Nothing overflows. | Every failure count a `u32` holds. Unwind 7, for the loop in `u32::checked_pow`. |
+| `mcp::login_throttle::proofs::lockout_never_shrinks` | One more failure never shortens the lockout. | Every pair of `u32` counts. Unwind 7. |
+| `mcp::login_throttle::proofs::ipv6_addresses_share_a_count_exactly_within_a_64` | Two IPv6 addresses share one failure count when they share a `/64`, and only then. The key is that network's address. | Every pair of IPv6 addresses that are not IPv4-mapped. Unwind 17, for the 16-byte comparison. |
+| `mcp::login_throttle::proofs::an_ipv4_mapped_address_counts_as_its_ipv4_address` | An IPv4 address and its IPv4-mapped IPv6 form share one count. | Every IPv4 address. Unwind 17. |
+| `mcp::login_throttle::proofs::the_key_of_a_key_is_itself` | Reducing an address twice gives what reducing it once gives. | Every IPv4 and IPv6 address. Unwind 17. |
+
+### What the proofs do not cover
+
+- **Packets longer than 9,000 bytes.**
+  An RTP extension can declare up to 262,140 bytes, so the largest header is 262,216 bytes.
+  The proofs stop at a jumbo frame because solver time grows faster than the length: 65,535 bytes took 18 minutes for one harness.
+  The fuzz targets and the unit tests cover the longer packets.
+- **The other parsers.**
+  SIP, SDP, HEP, RTCP, STUN and the capture file readers have no proof.
+  They loop over their input and allocate, which Kani bounds only for short inputs.
+  [Parser panic surface](#parser-panic-surface) lists what fuzzes them.
+- **The secret-file rule's text and its callers.**
+  The proofs are of `secret_file_fault`, the decision inside `secret_file_refusal`.
+  `secret_file_refusal` adds the message with `format!`, whose loops Kani cannot bound, and maps each reason to its text.
+  The callers read the owner and the mode with `fstat`, a system call Kani has no model of.
+  The unit tests in [`src/privilege.rs`](../../src/privilege.rs) and [`src/secret_files.rs`](../../src/secret_files.rs) check the text and the files.
+- **The login throttle's clock and map.**
+  `Strikes::record` adds the lockout to an `Instant`, and `LoginThrottle` holds a `HashMap` behind a mutex.
+  Kani cannot create an `Instant` without the operating system's clock, and the map's hashing is beyond its bounds.
+  The proofs cover the arithmetic those call: `lockout_for`, `lockout_after` and `peer_key`.
+  The unit tests in [`src/mcp/login_throttle.rs`](../../src/mcp/login_throttle.rs) step the rest with a supplied clock.
+- **The 16-bit and 32-bit targets.**
+  The proofs run for the aarch64 build, where `usize` is 64 bits.
+- **The compiler and the solver.**
+  A proof is of the program Kani compiles with its own nightly, checked by CBMC.
+  A defect in either can hide a failure.
+
+### A proof must be able to fail
+
+A harness that cannot fail proves nothing, so each one failed against a planted defect before its commit.
+Do the same for a new harness: break the property in the code, see the proof fail, and restore the code.
+
+| Planted defect | The proof that failed |
+|---|---|
+| `parse_rtp_header` checks for 3 bytes of extension header, not 4 | `parse_rtp_header_stays_inside_the_packet`: index out of bounds |
+| `RtpHeader::payload` accepts a padding count one past the rest | `payload_stays_inside_the_packet`: subtraction overflow |
+| `secret_file_fault` without its `o+w` check | `a_world_writable_secret_file_is_always_refused` and `another_users_secret_file_is_refused_only_when_world_writable` |
+| `secret_file_fault` refuses when the reader owns the file or every user can read it, where the rule needs both | `no_bit_but_other_read_and_other_write_decides` and `another_users_secret_file_is_refused_only_when_world_writable` |
+| `secret_file_fault` counts group read as world read (`0o044`) | `no_bit_but_other_read_and_other_write_decides` |
+| `secret_file_fault` accepts a world-readable file when its group can read it too | `the_readers_own_world_readable_secret_file_is_refused` and `no_bit_but_other_read_and_other_write_decides` |
+| `secret_file_fault` without its regular-file check | `a_secret_that_is_not_a_regular_file_is_never_refused` |
+| `lockout_after` without its `min(MAX_LOCKOUT)` | `lockout_is_free_then_doubles_to_the_cap` |
+| `lockout_after` multiplies by 0, not `u32::MAX`, when the power overflows | `lockout_never_shrinks` and `lockout_is_free_then_doubles_to_the_cap` |
+| `lockout_for` subtracts `FREE_FAILURES + 2` | `lockout_is_free_then_doubles_to_the_cap` |
+| `peer_key` masks to a `/96` | `ipv6_addresses_share_a_count_exactly_within_a_64` |
+| `peer_key` without `to_canonical` | `an_ipv4_mapped_address_counts_as_its_ipv4_address` |
+| `peer_key` shifts the address left by 64 bits | `the_key_of_a_key_is_itself` and `ipv6_addresses_share_a_count_exactly_within_a_64` |
+
+## The TLA+ model of SIP dialog tracking
+
+Kani proves properties of the Rust code for every input within a bound.
+It says nothing about whether a protocol's design is right.
+The [TLA+ model of SIP dialog tracking](../design/formal-sip-dialog.md) is the other half, and still a pilot.
+
+- It models one INVITE dialog from the text of RFC 3261, and TLC checks five properties of the model.
+- [`tests/formal_sip_dialog_conformance_test.rs`](../../tests/formal_sip_dialog_conformance_test.rs) replays every behavior of the model through the real dialog tracker and compares the labels.
+- So the model checks the design, the conformance test ties the code to the model, and the Kani proofs check the code's own arithmetic.
+
 ## Test matrix: dialog times (`updated_at` and `latest_message_at`)
 
 A dialog keeps two times of its newest activity. `updated_at` is the
@@ -92831,10 +92939,10 @@ Troubleshooting:
 
 ### What actually gates a merge
 
-`ci-success` requires every other job in `ci.yml` but the macOS leg of Check — sixteen of them: **`check`,
+`ci-success` requires every other job in `ci.yml` but the macOS leg of Check — seventeen of them: **`check`,
 `test`, `test-results`, `install-sh`, `deb-package`, `rpm-packaging`,
 `homebrew-formula`, `tsan-verdict`, `bench-scripts`, `features`,
-`crate-package`, `audit`, `fuzz-check`, `code-scanning-clean`,
+`crate-package`, `audit`, `fuzz-check`, `kani`, `code-scanning-clean`,
 `symbol-split`, `pre-push-scenarios`**.
 
 `ci_success_gates_every_job` in
@@ -92970,6 +93078,14 @@ Their contents are worth spelling out.
 - **`test-macos`**: the same suite on macOS, through `test`'s steps (`*test-steps`), in shards by the same rule.
 - **`audit`**: `cargo-audit` and `cargo-deny`.
 - **`fuzz-check`**: the `fuzz/` workspace compiles.
+- **`kani`**: Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](testing.md#kani-proofs).
+  - It runs on `ubuntu-24.04-arm`, so the proofs are of the aarch64 build.
+  - Three values in the job pin the tool, and they move together:
+    - `KANI_VERSION` is the `kani-verifier` crate, installed with `--locked`.
+    - `KANI_SHA256` is the release bundle's hash, which [`pinned-download`](../../.github/actions/pinned-download/action.yml) checks on every run.
+    - `KANI_TOOLCHAIN` is the one nightly that bundle works with.
+  - `cargo kani setup` takes the checked bundle and the installed toolchain, so it downloads nothing itself.
+  - The job fails when the count of proved harnesses is not the count of `#[kani::proof]` attributes under `src/`.
 
 #### The suite in shards
 
