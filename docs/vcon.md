@@ -3645,7 +3645,7 @@ A [`grouping = "call"`](#calls-through-a-pbx-or-a-b2bua) container has one per l
 A transfer adds Session Objects with no member, `{}`.
 [A transfer the capture shows accepted](#a-transfer-the-capture-shows-accepted) says which and why.
 
-### `dialog`: the signaling object
+### The signaling object in `dialog`
 
 The first Dialog Object of a leg describes its signaling.
 

@@ -382,7 +382,7 @@ More:
     or no `vcon` member.
   - The hosted service gave this answer on 2026-12-16 to a container sipnab
     wrote. It stored the same container, with `sessions`, `events` and the
-    `extensions` array, once the `vcon` member was removed.
+    `extensions` array, once it had no `vcon` member.
   - The forwarder does not change a container. For an unsigned container,
     remove the member before the forwarder reads the spool:
 
@@ -390,7 +390,7 @@ More:
     for f in spool/failed/*.vcon.json; do jq 'del(.vcon)' "$f" > "spool/$(basename "$f")" && rm "$f" "$f.error.json"; done
     ```
 
-  - A signed or encrypted container cannot be changed this way. A release of
+  - You cannot change a signed or encrypted container this way. A release of
     sipnab before this one writes `"0.4.0"`.
 - **Every container lands in `spool/failed` with status `400` and
   `extensions: Expected object, received array`.**
