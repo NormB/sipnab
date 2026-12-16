@@ -16,7 +16,7 @@ entry that carries them.
   - Was: Every container named `0.4.0` and followed core-04.
   - Effect: Each SIP dialog is a Session Object in `sessions`, which now carries `originator` and `session_id`.
   - Effect: `party_history` is the top-level `events` with `event` renamed `type`. `redacted` is `redacted_from`, and `amended` is `amended_from`.
-  - Do: Upgrade a consumer that accepts only `0.4.0` first. vcon.store answers `400` to `0.5.0` today. sipnab reads both versions.
+  - Do: For a store that accepts only `0.4.0`, set `[vcon] syntax = "0.4.0"`. vcon.store answered `400` to `0.5.0` on 2026-12-16.
   - Docs: [What the Dialog Object says about the call](docs/vcon.md#what-the-dialog-object-says-about-the-call), [what changed](docs/design/vcon.md#8-what-changed-between-core-04-and-core-05)
 - **Breaking: a vCon records a transfer as an event, and only when accepted.**
   - Was: Every REFER wrote a `transfer` Dialog Object, and an attended one a placeholder `recording` beside it.
@@ -38,6 +38,15 @@ entry that carries them.
 - **`clients/python/vcon_validate.py` checks against the core-05 schema by default.**
   - Was: The default was the core-04 schema, which refuses the `0.5.0` containers sipnab now writes.
   - Do: Pass `--schema tests/schemas/publisher/vcon_json_schema.json` to check a `0.4.0` container.
+
+### Deprecated
+
+- **`[vcon] syntax = "0.4.0"` writes the containers 0.5.295 wrote. It is deprecated.**
+  - Effect: Every door writes core-04 containers, byte for byte those of 0.5.295 but for the version and the clock.
+  - Effect: The enrichment request stays `sipnab-enrichment-request/1`. sipnab logs one warning at startup, and refuses any other value.
+  - Do: Set it for a store that refuses `0.5.0`, and delete the key once the store accepts it.
+  - Limit: A later release removes the setting. The default, `"0.5.0"`, needs no key.
+  - Docs: [Write the previous syntax for a store that needs it](docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it)
 
 ## [0.5.295] - 2026-12-16
 

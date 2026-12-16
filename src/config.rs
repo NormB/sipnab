@@ -200,6 +200,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "sign_cert",
             "compress",
             "uuid_domain",
+            "syntax",
         ]
         .as_slice(),
     );
@@ -2094,7 +2095,18 @@ pub struct VconConfig {
     /// `rand_b`. Unset keeps the node-keyed uuid. See
     /// [`normalize_uuid_domain`] for what is accepted.
     pub uuid_domain: Option<String>,
+    /// The vCon syntax every container this process writes follows: one of
+    /// [`VCON_SYNTAXES`]. Unset is `0.5.0`, the syntax of
+    /// draft-ietf-vcon-vcon-core-05. `0.4.0` is deprecated: it writes what
+    /// sipnab 0.5.295 wrote, for a store that refuses `0.5.0`.
+    pub syntax: Option<String>,
 }
+
+/// The values of `[vcon] syntax`, the default first.
+pub const VCON_SYNTAXES: [&str; 2] = ["0.5.0", "0.4.0"];
+
+/// The deprecated value of `[vcon] syntax`.
+pub const VCON_SYNTAX_DEPRECATED: &str = VCON_SYNTAXES[1];
 
 /// The longest `[vcon] uuid_domain`, in characters, without a trailing dot
 /// ([RFC 1035 section 2.3.4](https://www.rfc-editor.org/rfc/rfc1035.html#section-2.3.4)
@@ -2210,6 +2222,15 @@ impl VconConfig {
             normalize_uuid_domain(value).map_err(|why| {
                 crate::Error::ConfigInvalid(format!("[vcon] uuid_domain: {value:?} {why}"))
             })?;
+        }
+        if let Some(value) = &self.syntax
+            && !VCON_SYNTAXES.contains(&value.as_str())
+        {
+            return Err(crate::Error::ConfigInvalid(format!(
+                "[vcon] syntax: {value:?} is not one of \"{}\" (draft-ietf-vcon-vcon-core-05, \
+                 the default) and \"{}\" (draft-ietf-vcon-vcon-core-04, deprecated)",
+                VCON_SYNTAXES[0], VCON_SYNTAXES[1]
+            )));
         }
         match &self.compress {
             Some(value) if !VCON_COMPRESSIONS.contains(&value.as_str()) => {

@@ -538,6 +538,41 @@ Three tests keep the distinction visible:
   - It passes on the strength of the projection rather than of the filter.
   - It is what refuses the digest response the day that changes.
 
+## The deprecated `0.4.0` syntax
+
+`[vcon] syntax = "0.4.0"` writes the containers sipnab 0.5.295 wrote, for a
+store that refuses `0.5.0`. Its design keeps the removal small.
+
+- **One switch.** `bootstrap` reads the validated key once and calls
+  `output::vcon::set_writer_syntax`, a process-wide value like the uuid
+  domain. The two builders, `export_dialog_and_completeness` and
+  `export_withheld_dialog_at`, read it and stamp `Vcon::vcon`. Everything
+  after that follows the container's own `vcon` member.
+- **One module.** [`src/output/vcon/syntax_0_4_0.rs`](https://github.com/NormB/sipnab/blob/main/src/output/vcon/syntax_0_4_0.rs)
+  holds what differs: the object model of one leg (`object_model`), the
+  `party_history` type, its redaction and index moves, and the merge of key
+  events. Its module comment says what else names it.
+- **Shared types.** `Dialog` keeps the ten members only `0.4.0` writes, each
+  documented "0.4.0 only" and absent from a `0.5.0` container. `Vcon`
+  serializes through `Written`, where `redacted_from` and `amended_from`
+  take their `0.4.0` names and a `0.4.0` container has no `sessions`.
+- **The gate.** [`tests/vcon_syntax_0_4_0_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_syntax_0_4_0_test.rs)
+  runs the binary over every committed capture, plain, with `--redact`, with
+  a deny header and with audio, and over the rule-written forms: a transfer,
+  a `recording-set`, audio by URL, a call's legs, key events, signed,
+  encrypted and compressed. It compares a digest of the output with the
+  digest the released 0.5.295 binary produced,
+  [`tests/fixtures/vcon-syntax-0.4.0/golden.json`](https://github.com/NormB/sipnab/blob/main/tests/fixtures/vcon-syntax-0.4.0/golden.json).
+  With `SIPNAB_0_5_295` naming that binary, it compares the two outputs line
+  by line.
+- **Not covered by that gate**: `amended` on a later instance of a sealed
+  call, and the enrichment request's `schema`. A unit test in
+  [`src/output/vcon.rs`](https://github.com/NormB/sipnab/blob/main/src/output/vcon.rs) holds the first, and
+  [`tests/vcon_enrich_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_enrich_test.rs) the second.
+- **To remove it**: delete the module and the `0.4.0 only` members, the key
+  from `VconConfig`, `settings.rs` and the bootstrap, `REQUEST_SCHEMA_0_4_0`,
+  the test and its fixture, and the documentation of the key.
+
 ## Reading a container back
 
 The reader is a separate module,
@@ -677,6 +712,11 @@ The per-kind values come from these observations and sources.
     `sessions`, `events` and the `extensions` array in it.
   - A self-hosted conserver (vcon library 0.9.2) answered `201`, and
     `GET /vcon/{uuid}` returned `sessions` and `events` as sent.
+  - The vcon-server 0.5.0 and 0.4.27 release binaries each answered `201` to
+    every container [`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
+    writes, in the `0.5.0` syntax and in the `0.4.0` syntax of
+    `[vcon] syntax`. 0.5.0 checks a container by the rules of the version it
+    names, and 0.4.27 checks neither version's rules.
 - A self-hosted conserver, 2026-10-07, sent a synthetic container from the
   test fixtures:
   - `204` for a new container; `GET /vcon/{uuid}` then returned it with an

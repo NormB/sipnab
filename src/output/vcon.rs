@@ -91,11 +91,35 @@ use serde::Serialize;
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::analysis::{CaptureAnalysis, CaptureFacts, Severity};
+use crate::output::vcon_schema::Syntax;
 use crate::provenance::node_name;
 use crate::rtp::audio_export::DialogAudio;
 use crate::sip::dialog::SipDialog;
 
-/// The vCon syntax version this module writes, per the core draft.
+pub mod syntax_0_4_0;
+
+/// The `[vcon] syntax` of this process, when one was declared.
+static WRITER_SYNTAX: std::sync::OnceLock<Syntax> = std::sync::OnceLock::new();
+
+/// Declare the vCon syntax every container of this process is written in.
+///
+/// Process-wide, as [`set_uuid_domain`] is, so the batch export, `GET
+/// /v1/dialogs/{id}/vcon`, MCP `export_vcon` and the enrichment request write
+/// one syntax. Called once at startup, from the validated `[vcon] syntax`;
+/// the first declaration wins.
+pub fn set_writer_syntax(syntax: Syntax) {
+    let _ = WRITER_SYNTAX.set(syntax);
+}
+
+/// The syntax this process writes: [`VCON_SYNTAX_VERSION`] unless
+/// `[vcon] syntax` declared the deprecated `0.4.0`
+/// (see [`syntax_0_4_0`]).
+#[must_use]
+pub fn writer_syntax() -> Syntax {
+    WRITER_SYNTAX.get().copied().unwrap_or(Syntax::V0_5_0)
+}
+
+/// The vCon syntax version this module writes by default, per the core draft.
 ///
 /// A literal rather than a computed value: it names which draft the field
 /// layout below was written against, and bumping it without re-reading that
@@ -727,6 +751,27 @@ pub struct Dialog {
     /// [`CaptureCompleteness`] where it cannot be mistaken for the first.
     #[serde(rename = "type")]
     pub kind: &'static str,
+    /// Written under `[vcon] syntax = "0.4.0"` only, where the RFC 7989 pair
+    /// is on the signaling Dialog Object. See [`Session::session_id`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<SessionIdPair>,
+    /// 0.4.0 only, on a `transfer` object: party index of the Transferor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transferor: Option<usize>,
+    /// 0.4.0 only, on a `transfer` object: party index of the party moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transferee: Option<usize>,
+    /// 0.4.0 only, on a `transfer` object: party index the `Refer-To` named.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer_target: Option<usize>,
+    /// 0.4.0 only, on a `transfer` object: index of the Dialog Object the
+    /// transfer happened in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<usize>,
+    /// 0.4.0 only, on a `transfer` object: index of the placeholder Dialog
+    /// Object for the consultative call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consultation: Option<usize>,
     /// Why the call did not complete, mapped from the observed final status.
     ///
     /// Present exactly when [`Self::kind`] is `"incomplete"`, and on no other
@@ -737,9 +782,11 @@ pub struct Dialog {
     /// The `Call-ID` this dialog was tracked under — the one identifier that
     /// ties the container back to a capture an operator still holds.
     ///
-    /// On every Dialog Object sipnab writes: the calls a transfer names and
-    /// this leg never saw are placeholder Session Objects, not Dialog
-    /// Objects.
+    /// On every Dialog Object sipnab writes under 0.5.0: the calls a transfer
+    /// names and this leg never saw are placeholder Session Objects, not
+    /// Dialog Objects. Empty, and left out, on the 0.4.0 placeholder for a
+    /// consultative call.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub sip_call_id: String,
     /// The dialog's `From` tag, when the capture observed one.
     ///
@@ -802,6 +849,14 @@ pub struct Dialog {
     /// corrupts every cross-reference silently.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parties: Option<Vec<usize>>,
+    /// 0.4.0 only: the calling party, when [`Self::parties`] does not list
+    /// it first. See [`Session::originator`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub originator: Option<usize>,
+    /// 0.4.0 only, on the signaling object: what [`Vcon::events`] holds
+    /// under 0.5.0, without the transfers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub party_history: Option<Vec<syntax_0_4_0::PartyEvent>>,
     /// `campaign` ([draft-ietf-vcon-cc-extension-02 section 3.2.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-cc-extension-02#section-3.2.1)),
     /// from the header a rule's `campaign_header` names. See
     /// [`add_cc_fields`].
@@ -815,6 +870,13 @@ pub struct Dialog {
     /// from the header a rule's `interaction_id_header` names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interaction_id: Option<String>,
+    /// 0.4.0 only, on a `recording-set` object: indices of its members.
+    #[serde(rename = "recordings", skip_serializing_if = "Option::is_none")]
+    pub dialogs: Option<Vec<usize>>,
+    /// 0.4.0 only: index of the `recording-set` object this recording
+    /// belongs to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recording_set: Option<usize>,
     /// IANA media type of [`Self::body`] — [`RECORDING_MEDIATYPE`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mediatype: Option<std::borrow::Cow<'static, str>>,
@@ -857,6 +919,12 @@ impl Dialog {
     fn bare(kind: &'static str, sip_call_id: String) -> Self {
         Self {
             kind,
+            session_id: None,
+            transferor: None,
+            transferee: None,
+            transfer_target: None,
+            original: None,
+            consultation: None,
             disposition: None,
             sip_call_id,
             sip_from_tag: None,
@@ -865,9 +933,13 @@ impl Dialog {
             start: None,
             duration: None,
             parties: None,
+            originator: None,
+            party_history: None,
             campaign: None,
             skill: None,
             interaction_id: None,
+            dialogs: None,
+            recording_set: None,
             mediatype: None,
             encoding: None,
             body: None,
@@ -1325,9 +1397,14 @@ pub enum ObservedAudio<'a> {
 }
 
 /// A signaling-only vCon for one observed dialog.
-#[derive(Debug, Clone, Serialize)]
+///
+/// Serialized by hand (see the `Serialize` impl): the member names of
+/// [`Self::redacted_from`] and [`Self::amended_from`] and the presence of
+/// [`Self::sessions`] follow [`Self::vcon`].
+#[derive(Debug, Clone)]
 pub struct Vcon {
-    /// Syntax version — [`VCON_SYNTAX_VERSION`].
+    /// Syntax version: [`VCON_SYNTAX_VERSION`], or `0.4.0` under
+    /// `[vcon] syntax = "0.4.0"`.
     pub vcon: &'static str,
     /// UUIDv8 identifying this container. See [`dialog_uuid`].
     pub uuid: String,
@@ -1343,7 +1420,6 @@ pub struct Vcon {
     /// true` rule, which writes a call's container as it starts and rewrites
     /// it in place as the call changes ([core-05 section 4.1.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.6));
     /// absent on a container written once.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     /// `subject` ([core-05 section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.7)) — descriptive, and descriptive
     /// only.
@@ -1356,13 +1432,12 @@ pub struct Vcon {
     pub subject: String,
     /// `redacted_from` ([core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)) — present ONLY on a container
     /// whose content a deny header suppressed or that went through keyed
-    /// pseudonymization. See [`RedactedFrom`].
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// pseudonymization. See [`RedactedFrom`]. Named `redacted` under 0.4.0.
     pub redacted_from: Option<RedactedFrom>,
     /// `amended_from` ([core-05 section 4.1.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.9)) — present
     /// ONLY on a later instance a sealing rule wrote for a call it had already
-    /// sealed, naming the instance before it. See [`AmendedFrom`].
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// sealed, naming the instance before it. See [`AmendedFrom`]. Named
+    /// `amended` under 0.4.0.
     pub amended_from: Option<AmendedFrom>,
     /// Always `["sip-signaling"]`. `critical` is absent by construction —
     /// there is no field for it here, because nothing in this container may
@@ -1379,7 +1454,6 @@ pub struct Vcon {
     /// What the capture shows each party doing, in time order per leg
     /// ([core-05 section 4.1.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.12)).
     /// Left out when there is none.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<Event>,
     /// The signaling or recording object of each leg at its first index,
     /// then that leg's text messages.
@@ -1390,7 +1464,103 @@ pub struct Vcon {
     pub analysis: Vec<Analysis>,
 }
 
+/// [`Vcon`] as it is written: the members in order, each under the name its
+/// syntax gives it.
+#[derive(Serialize)]
+struct Written<'a> {
+    /// [`Vcon::vcon`].
+    vcon: &'static str,
+    /// [`Vcon::uuid`].
+    uuid: &'a str,
+    /// [`Vcon::created_at`].
+    created_at: &'a str,
+    /// [`Vcon::updated_at`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updated_at: Option<&'a str>,
+    /// [`Vcon::subject`].
+    subject: &'a str,
+    /// [`Vcon::redacted_from`], under 0.5.0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    redacted_from: Option<&'a RedactedFrom>,
+    /// [`Vcon::redacted_from`] under its 0.4.0 name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    redacted: Option<&'a RedactedFrom>,
+    /// [`Vcon::amended_from`], under 0.5.0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    amended_from: Option<&'a AmendedFrom>,
+    /// [`Vcon::amended_from`] under its 0.4.0 name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    amended: Option<&'a AmendedFrom>,
+    /// [`Vcon::extensions`].
+    extensions: &'a [&'static str],
+    /// [`Vcon::sessions`]. Absent under 0.4.0, which has no Session Object.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sessions: Option<&'a [Session]>,
+    /// [`Vcon::parties`].
+    parties: &'a [Party],
+    /// [`Vcon::events`].
+    #[serde(skip_serializing_if = "<[Event]>::is_empty")]
+    events: &'a [Event],
+    /// [`Vcon::dialog`].
+    dialog: &'a [Dialog],
+    /// [`Vcon::attachments`].
+    attachments: &'a [Attachment],
+    /// [`Vcon::analysis`].
+    analysis: &'a [Analysis],
+}
+
+impl Serialize for Vcon {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Self {
+            vcon,
+            uuid,
+            created_at,
+            updated_at,
+            subject,
+            redacted_from,
+            amended_from,
+            extensions,
+            sessions,
+            parties,
+            events,
+            dialog,
+            attachments,
+            analysis,
+        } = self;
+        let old = self.is_0_4_0();
+        // Whether a member with a 0.5.0 name (`true`) or a 0.4.0 name
+        // (`false`) is the one this container writes.
+        let named = |new: bool| new != old;
+        Written {
+            vcon,
+            uuid,
+            created_at,
+            updated_at: updated_at.as_deref(),
+            subject,
+            redacted_from: redacted_from.as_ref().filter(|_| named(true)),
+            redacted: redacted_from.as_ref().filter(|_| named(false)),
+            amended_from: amended_from.as_ref().filter(|_| named(true)),
+            amended: amended_from.as_ref().filter(|_| named(false)),
+            extensions,
+            sessions: named(true).then_some(sessions.as_slice()),
+            parties,
+            events,
+            dialog,
+            attachments,
+            analysis,
+        }
+        .serialize(serializer)
+    }
+}
+
 impl Vcon {
+    /// Whether this container is written in the deprecated 0.4.0 syntax
+    /// (`[vcon] syntax = "0.4.0"`).
+    #[must_use]
+    pub fn is_0_4_0(&self) -> bool {
+        self.vcon == Syntax::V0_4_0.as_str()
+    }
+
     /// Index into [`Self::parties`] of the sipnab observer.
     ///
     /// Always the last entry, and derived rather than remembered: the two
@@ -1682,6 +1852,13 @@ impl crate::output::redact::Redact for Dialog {
     fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
         let Self {
             kind,
+            session_id,
+            // Indices, as `parties` below.
+            transferor: _,
+            transferee: _,
+            transfer_target: _,
+            original: _,
+            consultation: _,
             // A coarse outcome from a fixed vocabulary.
             disposition: _,
             sip_call_id,
@@ -1698,9 +1875,13 @@ impl crate::output::redact::Redact for Dialog {
             // Party indices into an array whose entries are themselves
             // redacted. An index identifies nobody on its own.
             parties: _,
+            originator: _,
+            party_history,
             campaign,
             skill,
             interaction_id,
+            dialogs: _,
+            recording_set: _,
             mediatype,
             encoding,
             body,
@@ -1720,6 +1901,9 @@ impl crate::output::redact::Redact for Dialog {
         *campaign = campaign.as_deref().map(|v| r.text(v));
         *skill = skill.as_deref().map(|v| r.text(v));
         *interaction_id = interaction_id.as_deref().map(|v| r.opaque(v));
+        // The two members a 0.4.0 Dialog Object holds that 0.5.0 keeps on
+        // the Session Object and in `events`.
+        syntax_0_4_0::redact(session_id, party_history, r);
 
         // The audio is REFUSED under redaction, not pseudonymized. A recording
         // is the conversation itself: there is no keyed transform of speech
@@ -2216,15 +2400,26 @@ pub fn export_withheld_dialog_at(
     deny_header: &str,
     exported_at: DateTime<Utc>,
 ) -> Vcon {
+    let syntax = writer_syntax();
     let mut parties = observed_parties(dialog);
-    let caller = caller_party(dialog, &mut parties);
-    parties.push(observer_party());
-
     let started = observed_start(dialog);
     // The same contentless object every other no-media export builds, and for
     // the same reason: no value of `type` is true of an object carrying
     // nothing. A withheld dialog is not a FAILED one.
-    let object = dialog_object(dialog, started, caller);
+    //
+    // The leg's identity is its Session Object: its clock, its two ends and
+    // its one object. No event: what each party did is the withheld content.
+    let (object, sessions) = match syntax {
+        Syntax::V0_4_0 => (syntax_0_4_0::signaling_object(dialog, started), Vec::new()),
+        Syntax::V0_5_0 => {
+            let caller = caller_party(dialog, &mut parties);
+            (
+                dialog_object(dialog, started, caller),
+                vec![leg_session(dialog, caller, 1, None)],
+            )
+        }
+    };
+    parties.push(observer_party());
 
     let note = format!(
         "Produced by sipnab {} on node {}. The content of this dialog was WITHHELD: it carried \
@@ -2237,7 +2432,7 @@ pub fn export_withheld_dialog_at(
     );
 
     Vcon {
-        vcon: VCON_SYNTAX_VERSION,
+        vcon: syntax.as_str(),
         uuid: dialog_uuid(dialog, context.capture_id),
         created_at: exported_at.to_rfc3339(),
         updated_at: None,
@@ -2247,9 +2442,7 @@ pub fn export_withheld_dialog_at(
         }),
         amended_from: None,
         extensions: DECLARED_EXTENSIONS.to_vec(),
-        // The leg's identity: its clock, its two ends and its one object.
-        // No event: what each party did is the withheld content.
-        sessions: vec![leg_session(dialog, caller, 1, None)],
+        sessions,
         parties,
         events: Vec::new(),
         dialog: vec![object],
@@ -2319,34 +2512,36 @@ pub struct ExportedDialog {
     pub completeness: CaptureCompleteness,
 }
 
-/// [`export_dialog_with_audio_at`], handing back the completeness beside the
-/// container.
+/// What one syntax makes of one leg: the part of a container the two
+/// syntaxes build differently. [`object_model`] is the 0.5.0 one and
+/// [`syntax_0_4_0::object_model`] the deprecated one.
+struct ObjectModel {
+    /// The leg's Session Object and its placeholders. Empty under 0.4.0.
+    sessions: Vec<Session>,
+    /// The leg's Event Objects. Empty under 0.4.0, which keeps them in
+    /// `party_history`.
+    events: Vec<Event>,
+    /// The signaling or recording object at index 0, then the rest.
+    dialog: Vec<Dialog>,
+    /// What the media decided.
+    media: MediaVerdict,
+    /// What the completeness note says about transfers, or `""`.
+    clause: String,
+}
+
+/// The 0.5.0 object model of one leg: one Session Object, Event Objects,
+/// and the Dialog Objects with their contributors.
 ///
-/// For a surface that must state a container's omissions in its OWN response
-/// rather than only inside the document: an agent that gets a container with
-/// no audio and nothing saying why has been told the same nothing a silent
-/// drop would have told it.
-///
-/// # Arguments
-///
-/// The same four [`export_dialog_with_audio_at`] takes, and it is the function
-/// that does the work.
-#[must_use]
-pub fn export_dialog_and_completeness(
+/// Appends to `parties` the transfer targets, the unknown originator when
+/// there is one, and the observer last.
+fn object_model(
     dialog: &SipDialog,
-    context: &ExportContext<'_>,
     audio: ObservedAudio<'_>,
-    exported_at: DateTime<Utc>,
-) -> ExportedDialog {
-    let mut parties = observed_parties(dialog);
-
-    // A SIPREC recording session's recorded participants join right after the
-    // SRC and SRS its From and To name, before anything else is appended, so
-    // every index the session hands out below is final. See
-    // `crate::output::vcon_siprec`.
-    let session = crate::output::vcon_siprec::recording_session(dialog);
-    let recorded = session.place(&mut parties);
-
+    budget: usize,
+    parties: &mut Vec<Party>,
+    recorded: Option<&crate::output::vcon_siprec::Placed>,
+    started: &str,
+) -> ObjectModel {
     // The target of each accepted transfer joins the party array BEFORE the
     // observer, so the observer stays the final entry. Every attachment's
     // `party` resolves to that index, and appending a participant after it
@@ -2364,25 +2559,15 @@ pub fn export_dialog_and_completeness(
 
     // The calling party's index, before the observer for the reason the
     // transfer targets are.
-    let caller = caller_party(dialog, &mut parties);
+    let caller = caller_party(dialog, parties);
 
     parties.push(observer_party());
-    // Last entry, computed before the borrow ends so both attachments and any
-    // future analysis reference one number.
-    let observer = parties.len().saturating_sub(1);
 
     // The signaling object is always index 0, which is what `Analysis::dialog`
     // points at. The audio fills that object in place, so adding audio cannot
     // move the object the analysis describes.
-    let started = observed_start(dialog);
-    let mut dialog_objects = vec![dialog_object(dialog, started.clone(), caller)];
-    let media = media_objects(
-        dialog,
-        audio,
-        &mut dialog_objects,
-        context.media_budget(),
-        recorded.as_ref(),
-    );
+    let mut dialog_objects = vec![dialog_object(dialog, started.to_string(), caller)];
+    let media = media_objects(dialog, audio, &mut dialog_objects, budget, recorded);
     // Text dialogs go last: appending never moves an existing index.
     dialog_objects.extend(text_dialogs_of(dialog));
 
@@ -2425,13 +2610,74 @@ pub fn export_dialog_and_completeness(
         ));
     }
     timed.sort_by_key(|(at, _)| *at);
-    let events = timed.into_iter().map(|(_, e)| e).collect();
+    ObjectModel {
+        sessions,
+        events: timed.into_iter().map(|(_, e)| e).collect(),
+        dialog: dialog_objects,
+        media,
+        clause: transfers.clause(),
+    }
+}
+
+/// [`export_dialog_with_audio_at`], handing back the completeness beside the
+/// container.
+///
+/// For a surface that must state a container's omissions in its OWN response
+/// rather than only inside the document: an agent that gets a container with
+/// no audio and nothing saying why has been told the same nothing a silent
+/// drop would have told it.
+///
+/// # Arguments
+///
+/// The same four [`export_dialog_with_audio_at`] takes, and it is the function
+/// that does the work.
+#[must_use]
+pub fn export_dialog_and_completeness(
+    dialog: &SipDialog,
+    context: &ExportContext<'_>,
+    audio: ObservedAudio<'_>,
+    exported_at: DateTime<Utc>,
+) -> ExportedDialog {
+    let mut parties = observed_parties(dialog);
+
+    // A SIPREC recording session's recorded participants join right after the
+    // SRC and SRS its From and To name, before anything else is appended, so
+    // every index the session hands out below is final. See
+    // `crate::output::vcon_siprec`.
+    let session = crate::output::vcon_siprec::recording_session(dialog);
+    let recorded = session.place(&mut parties);
+
+    // Everything the two syntaxes say differently about one leg. Both add
+    // their parties and then the observer, which stays the final entry.
+    let syntax = writer_syntax();
+    let started = observed_start(dialog);
+    let model = match syntax {
+        Syntax::V0_4_0 => syntax_0_4_0::object_model,
+        Syntax::V0_5_0 => object_model,
+    };
+    let ObjectModel {
+        sessions,
+        events,
+        dialog: dialog_objects,
+        media,
+        clause,
+    } = model(
+        dialog,
+        audio,
+        context.media_budget(),
+        &mut parties,
+        recorded.as_ref(),
+        &started,
+    );
+    // Last entry, computed before the borrow ends so both attachments and any
+    // future analysis reference one number.
+    let observer = parties.len().saturating_sub(1);
 
     let completeness = completeness_of(
         context,
         &media,
         dialog.state().is_final(),
-        &format!("{}{}", session.clause(), transfers.clause()),
+        &format!("{}{clause}", session.clause()),
     );
 
     let mut attachments = vec![
@@ -2457,7 +2703,7 @@ pub fn export_dialog_and_completeness(
     }
 
     let container = Vcon {
-        vcon: VCON_SYNTAX_VERSION,
+        vcon: syntax.as_str(),
         uuid: dialog_uuid(dialog, context.capture_id),
         created_at: exported_at.to_rfc3339(),
         updated_at: None,
@@ -2527,9 +2773,9 @@ pub fn merge_call_legs(
     truncated: bool,
 ) -> Option<Vcon> {
     let all = legs;
-    let (created_at, subject) = {
+    let (vcon, created_at, subject) = {
         let first = all.first()?;
-        (first.created_at.clone(), first.subject.clone())
+        (first.vcon, first.created_at.clone(), first.subject.clone())
     };
 
     // Observed parties of every leg, then one observer. The observer's final
@@ -2590,7 +2836,7 @@ pub fn merge_call_legs(
         }
         signaling.push(dialog_base);
         for d in leg_dialog {
-            dialog.push(d.moved(&party));
+            dialog.push(d.moved(&party, &object));
         }
         // One Session Object per leg and its placeholders, in leg order,
         // with no Session_Reference between legs: the call-legs attachment
@@ -2654,7 +2900,7 @@ pub fn merge_call_legs(
     });
 
     Some(Vcon {
-        vcon: VCON_SYNTAX_VERSION,
+        vcon,
         uuid,
         created_at,
         updated_at: None,
@@ -2690,14 +2936,21 @@ fn move_body_parties(body: &mut serde_json::Value, list: &str, party: &impl Fn(u
 }
 
 impl Dialog {
-    /// This object with every party index passed through `party`, for
-    /// [`merge_call_legs`]. A Dialog Object names no other Dialog Object.
+    /// This object with every party index passed through `party` and every
+    /// Dialog Object index through `object`, for [`merge_call_legs`]. Only a
+    /// 0.4.0 Dialog Object names another Dialog Object.
     ///
     /// Destructured, so a new index field is a compile error here rather than
     /// an index left pointing into another leg.
-    fn moved(self, party: &impl Fn(usize) -> usize) -> Self {
+    fn moved(self, party: &impl Fn(usize) -> usize, object: &impl Fn(usize) -> usize) -> Self {
         let Self {
             kind,
+            session_id,
+            transferor,
+            transferee,
+            transfer_target,
+            original,
+            consultation,
             disposition,
             sip_call_id,
             sip_from_tag,
@@ -2706,9 +2959,13 @@ impl Dialog {
             start,
             duration,
             parties,
+            originator,
+            party_history,
             campaign,
             skill,
             interaction_id,
+            dialogs,
+            recording_set,
             mediatype,
             encoding,
             body,
@@ -2717,6 +2974,12 @@ impl Dialog {
         } = self;
         Self {
             kind,
+            session_id,
+            transferor: transferor.map(party),
+            transferee: transferee.map(party),
+            transfer_target: transfer_target.map(party),
+            original: original.map(object),
+            consultation: consultation.map(object),
             disposition,
             sip_call_id,
             sip_from_tag,
@@ -2725,9 +2988,13 @@ impl Dialog {
             start,
             duration,
             parties: parties.map(|p| p.into_iter().map(party).collect()),
+            originator: originator.map(party),
+            party_history: party_history.map(|h| syntax_0_4_0::moved(h, party)),
             campaign,
             skill,
             interaction_id,
+            dialogs: dialogs.map(|d| d.into_iter().map(object).collect()),
+            recording_set: recording_set.map(object),
             mediatype,
             encoding,
             body,
@@ -3410,6 +3677,10 @@ pub fn add_key_events(container: &mut Vcon, dialog: &SipDialog, rtp: &[RtpKeyPre
     }
 
     if added.is_empty() {
+        return;
+    }
+    if container.is_0_4_0() {
+        syntax_0_4_0::add_key_events(container, added);
         return;
     }
     let mut timed: Vec<(DateTime<Utc>, Event)> = std::mem::take(&mut container.events)
@@ -6305,6 +6576,36 @@ mod tests {
             revision_uuid("018bcfe5-6800-8a6b-a667-78f1c5213801", 1),
             "the derivation is keyed on the first instance's uuid"
         );
+    }
+
+    /// The top-level members follow the container's `vcon`: a `0.4.0`
+    /// container says `redacted` and `amended` and has no `sessions`, and a
+    /// `0.5.0` one says `redacted_from` and `amended_from`.
+    #[test]
+    fn a_0_4_0_container_names_redacted_and_amended_the_0_4_0_way() -> Result<(), TestError> {
+        let mut v = export_with(&dialog_with(&[response(200, "OK")?])?, &clean_facts())?;
+        v.amended_from = Some(AmendedFrom {
+            uuid: "prior".into(),
+        });
+        let new = serde_json::to_value(&v)?;
+        assert_eq!(new["amended_from"]["uuid"], "prior", "{new}");
+        assert!(
+            new.get("sessions").is_some() && new.get("amended").is_none(),
+            "a 0.5.0 container has sessions and no 0.4.0 name: {new}"
+        );
+
+        // What `[vcon] syntax = "0.4.0"` stamps on the container.
+        v.vcon = "0.4.0";
+        v.redacted_from = Some(RedactedFrom {
+            kind: CONTENT_WITHHELD,
+        });
+        let old = serde_json::to_value(&v)?;
+        assert_eq!(old["amended"]["uuid"], "prior", "{old}");
+        assert_eq!(old["redacted"]["type"], CONTENT_WITHHELD, "{old}");
+        for member in ["amended_from", "redacted_from", "sessions"] {
+            assert!(old.get(member).is_none(), "{member} in a 0.4.0 container");
+        }
+        Ok(())
     }
 
     /// Every `encoding: "json"` body is the JSON value itself, never a string

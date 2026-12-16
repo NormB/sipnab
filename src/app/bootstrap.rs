@@ -1027,6 +1027,18 @@ fn declare_process_globals(cli: &Cli, config: &Config) {
     {
         crate::output::vcon::set_uuid_domain(domain);
     }
+    // [vcon] syntax, read by every door that writes a container.
+    // `apply_config` has already refused any other value.
+    #[cfg(feature = "vcon")]
+    if config.vcon.syntax.as_deref() == Some(crate::config::VCON_SYNTAX_DEPRECATED) {
+        crate::output::vcon::set_writer_syntax(crate::output::vcon_schema::Syntax::V0_4_0);
+        tracing::warn!(
+            "[vcon] syntax = \"0.4.0\": every vCon this process writes follows \
+             draft-ietf-vcon-vcon-core-04, as sipnab 0.5.295 wrote it. The setting is \
+             deprecated and will be removed: move the store to one that accepts 0.5.0, \
+             then delete the key."
+        );
+    }
 
     // The Prometheus histogram boundaries are COMPOSED from the two sets just
     // declared, never written again. A literal bucket list beside a threshold

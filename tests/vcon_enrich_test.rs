@@ -311,6 +311,51 @@ fn signaling_only_sends_no_audio() -> Result<(), TestError> {
     Ok(())
 }
 
+/// Under the deprecated `[vcon] syntax = "0.4.0"` the request is the one
+/// sipnab 0.5.295 sent: `sipnab-enrichment-request/1` with a `0.4.0`
+/// container, whose `party_history` a service written for it still finds.
+/// The default sends `/2` with a `0.5.0` container.
+#[test]
+fn the_request_schema_follows_the_vcon_syntax() -> Result<(), TestError> {
+    for (section, schema, version) in [
+        ("", "sipnab-enrichment-request/2", "0.5.0"),
+        (
+            "[vcon]\nsyntax = \"0.4.0\"\n\n",
+            "sipnab-enrichment-request/1",
+            "0.4.0",
+        ),
+    ] {
+        let home = tempfile::tempdir()?;
+        let dir = home.path().join("out");
+        let (url, requests) = stub(Answer::Transcript)?;
+        let enrich = service("stt", &url, "send = [\"signaling\"]");
+        let out = run(
+            home.path(),
+            &format!("{section}{}", config(&dir, &enrich)),
+            &[],
+        )?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let request = requests.try_recv()?;
+        assert_eq!(request["schema"], schema, "{request}");
+        assert_eq!(request["vcon"]["vcon"], version, "{request}");
+        assert_eq!(
+            request["vcon"].get("sessions").is_some(),
+            version == "0.5.0",
+            "{request}"
+        );
+        assert_eq!(
+            container(&dir)?["vcon"],
+            version,
+            "the container written is in the syntax the request carried"
+        );
+    }
+    Ok(())
+}
+
 /// Every way a service can fail: the container is still written, without the
 /// service's analysis, and says which service failed and how.
 ///

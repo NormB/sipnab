@@ -278,8 +278,10 @@ receives a container.
   - It prints those of `0.5.0` when the container has `sessions`, `events`, `redacted_from`,
     `amended_from` or `redacted_strings`, which only `0.5.0` defines.
   - It prints those of `0.4.0` otherwise.
-- sipnab writes `0.5.0` containers. It still checks `0.4.0`, so a container
-  an earlier release wrote gets the verdict it always got.
+- sipnab writes `0.5.0` containers, or `0.4.0` ones under
+  [`[vcon] syntax = "0.4.0"`](#write-the-previous-syntax-for-a-store-that-needs-it).
+  It checks both, so a container an earlier release wrote gets the verdict it
+  always got.
 
 The two versions give different answers for the same members. This container
 has a Dialog Object and no Session Object. `0.4.0` has no Session Object, and
@@ -621,6 +623,8 @@ at a time.
   - It was `/1` while the `vcon` member was a `0.4.0` container. A service
     that reads `party_history` or indexes `dialog` by position must read
     `events` and `sessions` instead.
+  - Under [`[vcon] syntax = "0.4.0"`](#write-the-previous-syntax-for-a-store-that-needs-it)
+    the value is still `/1`, and `vcon` holds a `0.4.0` container.
 - `service`: the `[[vcon.enrich]]` name, such as `"transcribe"`.
 - `vcon`: the container, with the members `vcon`, `uuid`, `created_at`,
   `subject`, `extensions`, `sessions`, `parties`, `events`, `dialog`,
@@ -2232,6 +2236,67 @@ sipnab --vcon-forward ./spool --vcon-forward-kind conserver \
   --vcon-forward-once
 ```
 
+### Write the previous syntax for a store that needs it
+
+sipnab writes vCon `0.5.0`, the syntax of draft-ietf-vcon-vcon-core-05. A
+store that accepts only `0.4.0` refuses those containers. For such a store,
+set `syntax` in the `[vcon]` section of the configuration file:
+
+```toml
+[vcon]
+syntax = "0.4.0"
+```
+
+- Every container the process writes then names `0.4.0` and follows
+  draft-ietf-vcon-vcon-core-04.
+  - That holds for every door: `--export-vcon`, `--export-vcon-when`, each
+    `[[vcon.rule]]`, `GET /v1/dialogs/{call_id}/vcon`, the MCP `export_vcon`
+    tool and the `vcon` member of an enrichment request.
+  - A signed or encrypted container holds a `0.4.0` vCon inside.
+- The containers are the ones sipnab 0.5.295 wrote, the last release that
+  wrote `0.4.0`.
+  - [`tests/vcon_syntax_0_4_0_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_syntax_0_4_0_test.rs)
+    compares them byte for byte with what the released 0.5.295 binary wrote
+    from every capture in the repository.
+  - Two things differ: the sipnab version a container carries, and the time
+    of the run.
+- **This is a deprecated setting.** sipnab logs one warning at startup when
+  it finds the key, and a later release removes it. Delete the key once your
+  store accepts `0.5.0`.
+- The key has no flag and no environment variable. sipnab refuses any value
+  other than `"0.5.0"` and `"0.4.0"` at startup, with exit 1, and names both.
+- The setting changes what sipnab writes. It reads both versions either way:
+  `-I`, `--vcon-validate`, `--vcon-fetch` and the other readers.
+
+What each store answered to each syntax:
+
+| Store | Checked | The default, `0.5.0` | `syntax = "0.4.0"` |
+|---|---|---|---|
+| vcon.store, the hosted service | 2026-12-16 | `400`, `vcon must be "0.4.0" when present` | Needed. It is the syntax the service accepts |
+| vcon-server 0.5.0 | 2026-12-16 | `201`, checked against the rules of draft-ietf-vcon-vcon-core-05 | `201`, checked against the rules of draft-ietf-vcon-vcon-core-04. Not needed |
+| vcon-server 0.4.27 and earlier | 2026-12-16, with 0.4.27 | `201`. It checks the rules of neither draft | `201`. Not needed |
+| A self-hosted conserver, vcon library 0.9.2 | 2026-12-16 | `201`, and it returned `sessions` and `events` as sent | Not needed |
+
+- The vcon-server rows are runs of
+  [`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
+  against the two release binaries, with every container sipnab writes from
+  the captures in its repository, in each syntax.
+- The vcon.store and conserver rows are one `0.5.0` container, exported from
+  [`tests/fixtures/sip_call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/sip_call.pcap).
+
+A `0.4.0` container says the same call with other members:
+
+| `0.5.0` | `0.4.0` |
+|---|---|
+| `sessions[]`: one Session Object per SIP dialog, with `start`, `duration`, `parties`, `originator` and `session_id` | No `sessions`. `session_id` and `originator` are on the Dialog Object |
+| `events[]`, each with `type` and `sessions` | `party_history` on the signaling Dialog Object, each entry with `event` |
+| A `blind-transfer` or `consultative-transfer` event for each REFER the capture shows accepted | A `transfer` Dialog Object for the first REFER, accepted or not, and a placeholder `recording` beside an attended one |
+| A recording that lost its first frames is `dialog[0]`; the Session Object has the call's `start` and `duration` | A `recording-set` at `dialog[0]` with the call's `start` and `duration`, and the recording after it |
+| A `text` object's `parties` is its sender; an `incomplete` object's, the caller | The sender then the receiver; both parties |
+| `redacted_from`, `amended_from` | `redacted`, `amended` |
+
+The other sections of this page describe `0.5.0`.
+
 ### Keep the settings in sipnab.toml
 
 Every forwarder flag has a key in the `[vcon_forward]` section of the
@@ -3045,8 +3110,9 @@ The [library page](library.md) covers reading a capture into a `DialogStore`.
 jq . call.json
 ```
 
-The output below is that file in full, from a run of sipnab 0.5.294. The
-`uuid` and `created_at` differ on every run.
+The output below is that file in full, from a build of `main` after 0.5.295,
+which still reports that version. The `uuid` and `created_at` differ on every
+run, and the version is your build's.
 
 **Reading `body`.** Every attachment and analysis `body`
 below declares `"encoding": "json"`.
@@ -3098,7 +3164,7 @@ below declares `"encoding": "json"`.
     {
       "validation": "none",
       "role": "observer",
-      "sip_user_agent": "sipnab/0.5.294 (observer; node capture-01)"
+      "sip_user_agent": "sipnab/0.5.295 (observer; node capture-01)"
     }
   ],
   "events": [
@@ -3523,10 +3589,10 @@ below declares `"encoding": "json"`.
         "media_note": "No RTP streams to export",
         "messages_evicted": 0,
         "node": "capture-01",
-        "note": "Produced by sipnab 0.5.294 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+        "note": "Produced by sipnab 0.5.295 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
         "sip_discarded_by_port_gate": 0,
         "sip_discarded_by_websocket_gate": 0,
-        "sipnab_version": "0.5.294",
+        "sipnab_version": "0.5.295",
         "streams_rotated": 0,
         "undecodable_frames": 0
       }
@@ -3537,7 +3603,7 @@ below declares `"encoding": "json"`.
       "type": "report",
       "dialog": 0,
       "vendor": "sipnab",
-      "product": "sipnab 0.5.294 (passive observer; not a recording system)",
+      "product": "sipnab 0.5.295 (passive observer; not a recording system)",
       "schema": "sipnab-dialog-diagnosis/1",
       "mediatype": "application/json",
       "encoding": "json",
@@ -3555,10 +3621,10 @@ below declares `"encoding": "json"`.
           "media_note": "No RTP streams to export",
           "messages_evicted": 0,
           "node": "capture-01",
-          "note": "Produced by sipnab 0.5.294 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+          "note": "Produced by sipnab 0.5.295 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
           "sip_discarded_by_port_gate": 0,
           "sip_discarded_by_websocket_gate": 0,
-          "sipnab_version": "0.5.294",
+          "sipnab_version": "0.5.295",
           "streams_rotated": 0,
           "undecodable_frames": 0
         },

@@ -2051,6 +2051,30 @@ The `[vcon]` section's `compress` key names a compression sipnab does not write.
 
 **Exit code:** 1.
 
+### `[vcon] syntax: {value:?} is not one of "{}" (draft-ietf-vcon-vcon-core-05, the default) and "{}" (draft-ietf-vcon-vcon-core-04, deprecated)`
+
+The `[vcon]` section's `syntax` key names a vCon syntax sipnab does not write.
+
+- `{value:?}` is the value in the file.
+- The two `{}` are the accepted values: `0.5.0` and `0.4.0`.
+- The printed line starts with `invalid config value: `.
+
+**What to do:** Remove the key to write `0.5.0`. Set it to `"0.4.0"` only for a store that refuses `0.5.0`. See [Write the previous syntax for a store that needs it](@/docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it).
+
+**Exit code:** 1.
+
+### `[vcon] syntax = "0.4.0": every vCon this process writes follows draft-ietf-vcon-vcon-core-04, as sipnab 0.5.295 wrote it. The setting is deprecated and will be removed: move the store to one that accepts 0.5.0, then delete the key.`
+
+A warning, logged once at startup: the configuration file sets `[vcon] syntax = "0.4.0"`.
+
+- Every container this process writes names `"vcon": "0.4.0"`, through every door.
+- sipnab keeps running. The containers are the ones sipnab 0.5.295 wrote.
+- A later release removes the setting, and then refuses the key's value.
+
+**What to do:** Keep the key only while your store refuses `0.5.0`. See [Write the previous syntax for a store that needs it](@/docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) for what each store answered.
+
+**Exit code:** None. This is a warning, and the run continues.
+
 ### `[vcon] uuid_domain: {value:?} {why}`
 
 The `[vcon]` section's `uuid_domain` key is not a fully qualified host name.

@@ -64,8 +64,12 @@ const ENRICH_TRUST: crate::tls_files::TrustNames<'static> = crate::tls_files::Tr
 /// The `purpose` of the attachment recording every service's outcome.
 pub const ENRICHMENT_PURPOSE: &str = "sipnab-enrichment";
 
-/// The request's `schema` value.
+/// The request's `schema` value, when `vcon` holds a `0.5.0` container.
 pub const REQUEST_SCHEMA: &str = "sipnab-enrichment-request/2";
+
+/// The request's `schema` value under the deprecated `[vcon] syntax =
+/// "0.4.0"`, where `vcon` holds a `0.4.0` container.
+pub const REQUEST_SCHEMA_0_4_0: &str = "sipnab-enrichment-request/1";
 
 /// How long a service is waited for when `timeout_secs` is not set.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
@@ -462,7 +466,7 @@ fn request_body(
     use base64::Engine as _;
     let mut inputs = Vec::new();
     let mut doc = serde_json::json!({
-        "schema": REQUEST_SCHEMA,
+        "schema": if container.is_0_4_0() { REQUEST_SCHEMA_0_4_0 } else { REQUEST_SCHEMA },
         "service": service.name,
     });
     if service.send_signaling

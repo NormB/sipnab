@@ -805,8 +805,9 @@ holds unchanged.
 
 The syntax version string changes.
 [Section 4.1.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.1)
-requires `"0.5.0"`. sipnab writes `"0.5.0"` in every container, and reads
-`"0.4.0"` and `"0.5.0"`, each by its own rules.
+requires `"0.5.0"`. sipnab writes `"0.5.0"` unless the deprecated
+`[vcon] syntax = "0.4.0"` is set, and reads `"0.4.0"` and `"0.5.0"`, each by
+its own rules.
 
 ### 8.1 Section numbers
 
@@ -858,15 +859,22 @@ Each row is a change that binds something sipnab writes or reads.
 
 Each choice below is the one the code makes, with the reading it rejected.
 
-1. **One version, one release.** Every container sipnab writes names
-   `"0.5.0"`. There is no setting that writes `"0.4.0"`.
-   - Rejected: a `[vcon] syntax` setting. It would keep two writers and two
-     sets of documents alive for a draft that has expired.
-   - The cost, measured on 2026-12-16 with a container sipnab wrote:
-     vcon.store answered `400`, `vcon must be "0.4.0" when present`, and
-     stored the same container once the `vcon` member was removed. A
+1. **`"0.5.0"` by default, and a deprecated setting for `"0.4.0"`.** Every
+   container sipnab writes names `"0.5.0"` unless `[vcon] syntax = "0.4.0"`
+   is set.
+   - The measurement that decided it, on 2026-12-16 with a container sipnab
+     wrote: vcon.store answered `400`, `vcon must be "0.4.0" when present`,
+     and stored the same container once the `vcon` member was removed. A
      self-hosted conserver answered `201` and returned `sessions` and
      `events` as sent. vcon-server validates `0.5.0` by its own rules.
+   - Rejected: no setting. Every signed or encrypted container for
+     vcon.store would need a release before this one.
+   - Rejected: `"0.4.0"` as the default. The draft that defines it has
+     expired, and vcon-server and the conserver take `"0.5.0"`.
+   - The setting writes what 0.5.295 wrote, byte for byte, and a test holds
+     it to the released binary's output. The code that differs is one
+     module, [`src/output/vcon/syntax_0_4_0.rs`](https://github.com/NormB/sipnab/blob/main/src/output/vcon/syntax_0_4_0.rs), so that removing the setting
+     is removing the module and the calls to it.
 2. **One Session Object per SIP dialog.** Its `start` is the first message
    sipnab saw and its `duration` runs to the first BYE. Its `parties` are the
    `From` and `To` parties. `session_id` is on it, because a SIP dialog's

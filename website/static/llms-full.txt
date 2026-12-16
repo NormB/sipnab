@@ -27627,6 +27627,30 @@ The `[vcon]` section's `compress` key names a compression sipnab does not write.
 
 **Exit code:** 1.
 
+### `[vcon] syntax: {value:?} is not one of "{}" (draft-ietf-vcon-vcon-core-05, the default) and "{}" (draft-ietf-vcon-vcon-core-04, deprecated)`
+
+The `[vcon]` section's `syntax` key names a vCon syntax sipnab does not write.
+
+- `{value:?}` is the value in the file.
+- The two `{}` are the accepted values: `0.5.0` and `0.4.0`.
+- The printed line starts with `invalid config value: `.
+
+**What to do:** Remove the key to write `0.5.0`. Set it to `"0.4.0"` only for a store that refuses `0.5.0`. See [Write the previous syntax for a store that needs it](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it).
+
+**Exit code:** 1.
+
+### `[vcon] syntax = "0.4.0": every vCon this process writes follows draft-ietf-vcon-vcon-core-04, as sipnab 0.5.295 wrote it. The setting is deprecated and will be removed: move the store to one that accepts 0.5.0, then delete the key.`
+
+A warning, logged once at startup: the configuration file sets `[vcon] syntax = "0.4.0"`.
+
+- Every container this process writes names `"vcon": "0.4.0"`, through every door.
+- sipnab keeps running. The containers are the ones sipnab 0.5.295 wrote.
+- A later release removes the setting, and then refuses the key's value.
+
+**What to do:** Keep the key only while your store refuses `0.5.0`. See [Write the previous syntax for a store that needs it](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) for what each store answered.
+
+**Exit code:** None. This is a warning, and the run continues.
+
 ### `[vcon] uuid_domain: {value:?} {why}`
 
 The `[vcon]` section's `uuid_domain` key is not a fully qualified host name.
@@ -38268,6 +38292,7 @@ rule inherits when it does not set its own.
 | `sign_cert` | string | -- | The `sign_cert` of every encrypting `[[vcon.rule]]` that sets none. A rule's own value overrides it |
 | `compress` | string | `none` | The `compress` of every encrypting `[[vcon.rule]]` that sets none: `none` or `gzip`. A rule's own value overrides it |
 | `uuid_domain` | string | -- | A fully qualified host name, such as `pbx.example.com`. When set, every container uuid this process writes, through every door, follows the layout of [draft-ietf-vcon-vcon-core-05 section 4.1.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.2): the last 62 bits are the high 62 bits of SHA-1 over the name. sipnab hashes the name in lower case without a trailing dot. Unset, sipnab keys the uuid on the node, the dialog and the capture. sipnab refuses at startup a value that is not a host name of two or more labels (exit 1). See [The uuid under a domain](vcon.md#the-uuid-under-a-domain) |
+| `syntax` | string | `0.5.0` | The vCon syntax every container this process writes follows, through every door. `0.5.0` is draft-ietf-vcon-vcon-core-05. `0.4.0` is draft-ietf-vcon-vcon-core-04, as sipnab 0.5.295 wrote it, for a store that refuses `0.5.0`. **`0.4.0` is a deprecated value**: sipnab logs one warning at startup when it finds it, and a later release removes it. vcon.store needed `0.4.0` on 2026-12-16; vcon-server and a conserver did not. sipnab refuses any other value at startup (exit 1). The readers take both versions either way. See [Write the previous syntax for a store that needs it](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) |
 
 ### [[vcon.rule]]
 
@@ -38299,7 +38324,7 @@ and what they carry.
 | `sign_cert_url` | string | -- | An `https://` URL that serves the PEM chain of `sign_cert`. sipnab writes it as each signature's `x5u` (draft-ietf-vcon-vcon-core-05 section 6.2.2), beside the `x5c`. Refused when it is not `https://`, and on a rule that does not sign. See [Name the chain by URL](vcon.md#name-the-chain-by-url) |
 | `sign_only` | boolean | `false` | `true`: write the signed form of draft-ietf-vcon-vcon-core-05 section 6.2 alone, signed with `sign_key` and `sign_cert`, with no encryption. The rule takes `sign_key`, `sign_cert` and `compress` from `[vcon]`, and not `[vcon] encrypt_to`. Refused beside the rule's own `encrypt_to`, and without a signing key. See [Sign without encrypting](vcon.md#sign-without-encrypting) |
 | `compress` | string | `none` | For an encrypting or `sign_only` rule: `gzip` signs the gzip ([RFC 1952](https://www.rfc-editor.org/rfc/rfc1952.html)) of the vCon instead of the vCon, as draft-ietf-vcon-vcon-core-05 section 6.2 allows, and the encrypted form names `cty: "application/vcon+gzip"`; `none` signs the vCon as it is. Refused on a rule without `encrypt_to`. See [Encrypt what a rule writes](vcon.md#encrypt-what-a-rule-writes) |
-| `sealed_updates` | string | `new-uuid` | What an encrypting rule writes when a call it already wrote changes. `new-uuid`: a new instance with a new uuid whose `amended` names the prior one (draft-ietf-vcon-vcon-core-05 section 4.1.9). `same-uuid`: rewrite the file under the same uuid, with a startup warning. `final-only`: write once, when the call ends. sipnab refuses any other value at startup. No effect without `encrypt_to`. See [When an encrypted call changes](vcon.md#when-an-encrypted-call-changes) |
+| `sealed_updates` | string | `new-uuid` | What an encrypting rule writes when a call it already wrote changes. `new-uuid`: a new instance with a new uuid whose `amended_from` names the prior one (draft-ietf-vcon-vcon-core-05 section 4.1.9). `same-uuid`: rewrite the file under the same uuid, with a startup warning. `final-only`: write once, when the call ends. sipnab refuses any other value at startup. No effect without `encrypt_to`. See [When an encrypted call changes](vcon.md#when-an-encrypted-call-changes) |
 | `sip_messages` | boolean | `false` | Attach the initial INVITE and its final response in wire format, as `sip-invite` and `sip-response`, and each one's SDP as `sip-sdp`. The rule's inline budget covers them. `--redact` removes them. See [The INVITE and the final response](vcon.md#the-invite-and-the-final-response) |
 | `dtmf_events` | boolean | `false` | Write each DTMF key press as `keydown` and `keyup` Event Objects, with the digit, in the container's `events`, from INFO `application/dtmf-relay` and [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733.html) telephone events. Turns telephone-event decoding on for the run, as `--telephone-event` does. `--redact` removes the events. See [What the Dialog Object says about the call](vcon.md#what-the-dialog-object-says-about-the-call) |
 | `campaign_header` | string | -- | The SIP header whose value becomes the signaling Dialog Object's `campaign`, from the first message that carries it. See [Contact-center labels](vcon.md#contact-center-labels) |
@@ -61498,8 +61523,10 @@ receives a container.
   - It prints those of `0.5.0` when the container has `sessions`, `events`, `redacted_from`,
     `amended_from` or `redacted_strings`, which only `0.5.0` defines.
   - It prints those of `0.4.0` otherwise.
-- sipnab writes `0.5.0` containers. It still checks `0.4.0`, so a container
-  an earlier release wrote gets the verdict it always got.
+- sipnab writes `0.5.0` containers, or `0.4.0` ones under
+  [`[vcon] syntax = "0.4.0"`](#write-the-previous-syntax-for-a-store-that-needs-it).
+  It checks both, so a container an earlier release wrote gets the verdict it
+  always got.
 
 The two versions give different answers for the same members. This container
 has a Dialog Object and no Session Object. `0.4.0` has no Session Object, and
@@ -61841,6 +61868,8 @@ at a time.
   - It was `/1` while the `vcon` member was a `0.4.0` container. A service
     that reads `party_history` or indexes `dialog` by position must read
     `events` and `sessions` instead.
+  - Under [`[vcon] syntax = "0.4.0"`](#write-the-previous-syntax-for-a-store-that-needs-it)
+    the value is still `/1`, and `vcon` holds a `0.4.0` container.
 - `service`: the `[[vcon.enrich]]` name, such as `"transcribe"`.
 - `vcon`: the container, with the members `vcon`, `uuid`, `created_at`,
   `subject`, `extensions`, `sessions`, `parties`, `events`, `dialog`,
@@ -63452,6 +63481,67 @@ sipnab --vcon-forward ./spool --vcon-forward-kind conserver \
   --vcon-forward-once
 ```
 
+### Write the previous syntax for a store that needs it
+
+sipnab writes vCon `0.5.0`, the syntax of draft-ietf-vcon-vcon-core-05. A
+store that accepts only `0.4.0` refuses those containers. For such a store,
+set `syntax` in the `[vcon]` section of the configuration file:
+
+```toml
+[vcon]
+syntax = "0.4.0"
+```
+
+- Every container the process writes then names `0.4.0` and follows
+  draft-ietf-vcon-vcon-core-04.
+  - That holds for every door: `--export-vcon`, `--export-vcon-when`, each
+    `[[vcon.rule]]`, `GET /v1/dialogs/{call_id}/vcon`, the MCP `export_vcon`
+    tool and the `vcon` member of an enrichment request.
+  - A signed or encrypted container holds a `0.4.0` vCon inside.
+- The containers are the ones sipnab 0.5.295 wrote, the last release that
+  wrote `0.4.0`.
+  - [`tests/vcon_syntax_0_4_0_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_syntax_0_4_0_test.rs)
+    compares them byte for byte with what the released 0.5.295 binary wrote
+    from every capture in the repository.
+  - Two things differ: the sipnab version a container carries, and the time
+    of the run.
+- **This is a deprecated setting.** sipnab logs one warning at startup when
+  it finds the key, and a later release removes it. Delete the key once your
+  store accepts `0.5.0`.
+- The key has no flag and no environment variable. sipnab refuses any value
+  other than `"0.5.0"` and `"0.4.0"` at startup, with exit 1, and names both.
+- The setting changes what sipnab writes. It reads both versions either way:
+  `-I`, `--vcon-validate`, `--vcon-fetch` and the other readers.
+
+What each store answered to each syntax:
+
+| Store | Checked | The default, `0.5.0` | `syntax = "0.4.0"` |
+|---|---|---|---|
+| vcon.store, the hosted service | 2026-12-16 | `400`, `vcon must be "0.4.0" when present` | Needed. It is the syntax the service accepts |
+| vcon-server 0.5.0 | 2026-12-16 | `201`, checked against the rules of draft-ietf-vcon-vcon-core-05 | `201`, checked against the rules of draft-ietf-vcon-vcon-core-04. Not needed |
+| vcon-server 0.4.27 and earlier | 2026-12-16, with 0.4.27 | `201`. It checks the rules of neither draft | `201`. Not needed |
+| A self-hosted conserver, vcon library 0.9.2 | 2026-12-16 | `201`, and it returned `sessions` and `events` as sent | Not needed |
+
+- The vcon-server rows are runs of
+  [`tests/vcon_server_peer_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_server_peer_test.rs)
+  against the two release binaries, with every container sipnab writes from
+  the captures in its repository, in each syntax.
+- The vcon.store and conserver rows are one `0.5.0` container, exported from
+  [`tests/fixtures/sip_call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/sip_call.pcap).
+
+A `0.4.0` container says the same call with other members:
+
+| `0.5.0` | `0.4.0` |
+|---|---|
+| `sessions[]`: one Session Object per SIP dialog, with `start`, `duration`, `parties`, `originator` and `session_id` | No `sessions`. `session_id` and `originator` are on the Dialog Object |
+| `events[]`, each with `type` and `sessions` | `party_history` on the signaling Dialog Object, each entry with `event` |
+| A `blind-transfer` or `consultative-transfer` event for each REFER the capture shows accepted | A `transfer` Dialog Object for the first REFER, accepted or not, and a placeholder `recording` beside an attended one |
+| A recording that lost its first frames is `dialog[0]`; the Session Object has the call's `start` and `duration` | A `recording-set` at `dialog[0]` with the call's `start` and `duration`, and the recording after it |
+| A `text` object's `parties` is its sender; an `incomplete` object's, the caller | The sender then the receiver; both parties |
+| `redacted_from`, `amended_from` | `redacted`, `amended` |
+
+The other sections of this page describe `0.5.0`.
+
 ### Keep the settings in sipnab.toml
 
 Every forwarder flag has a key in the `[vcon_forward]` section of the
@@ -64265,8 +64355,9 @@ The [library page](library.md) covers reading a capture into a `DialogStore`.
 jq . call.json
 ```
 
-The output below is that file in full, from a run of sipnab 0.5.294. The
-`uuid` and `created_at` differ on every run.
+The output below is that file in full, from a build of `main` after 0.5.295,
+which still reports that version. The `uuid` and `created_at` differ on every
+run, and the version is your build's.
 
 **Reading `body`.** Every attachment and analysis `body`
 below declares `"encoding": "json"`.
@@ -64318,7 +64409,7 @@ below declares `"encoding": "json"`.
     {
       "validation": "none",
       "role": "observer",
-      "sip_user_agent": "sipnab/0.5.294 (observer; node capture-01)"
+      "sip_user_agent": "sipnab/0.5.295 (observer; node capture-01)"
     }
   ],
   "events": [
@@ -64743,10 +64834,10 @@ below declares `"encoding": "json"`.
         "media_note": "No RTP streams to export",
         "messages_evicted": 0,
         "node": "capture-01",
-        "note": "Produced by sipnab 0.5.294 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+        "note": "Produced by sipnab 0.5.295 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
         "sip_discarded_by_port_gate": 0,
         "sip_discarded_by_websocket_gate": 0,
-        "sipnab_version": "0.5.294",
+        "sipnab_version": "0.5.295",
         "streams_rotated": 0,
         "undecodable_frames": 0
       }
@@ -64757,7 +64848,7 @@ below declares `"encoding": "json"`.
       "type": "report",
       "dialog": 0,
       "vendor": "sipnab",
-      "product": "sipnab 0.5.294 (passive observer; not a recording system)",
+      "product": "sipnab 0.5.295 (passive observer; not a recording system)",
       "schema": "sipnab-dialog-diagnosis/1",
       "mediatype": "application/json",
       "encoding": "json",
@@ -64775,10 +64866,10 @@ below declares `"encoding": "json"`.
           "media_note": "No RTP streams to export",
           "messages_evicted": 0,
           "node": "capture-01",
-          "note": "Produced by sipnab 0.5.294 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+          "note": "Produced by sipnab 0.5.295 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
           "sip_discarded_by_port_gate": 0,
           "sip_discarded_by_websocket_gate": 0,
-          "sipnab_version": "0.5.294",
+          "sipnab_version": "0.5.295",
           "streams_rotated": 0,
           "undecodable_frames": 0
         },
@@ -73369,12 +73460,23 @@ Export the calls from a capture file with their audio.
 - This container is not redacted. It carries the audio and the identifiers as
   captured.
 
+- The hosted service accepts vCon `0.4.0` and refuses `0.5.0`, which sipnab
+  writes by default. On 2026-12-16 it answered `400`,
+  `vcon must be "0.4.0" when present`, to a `0.5.0` container.
+  - So the first command below writes a configuration file that sets
+    [`[vcon] syntax = "0.4.0"`](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it).
+  - It is a deprecated setting. Delete it once the service accepts `0.5.0`.
+
 ```sh
-sipnab -N --no-cli-print -I calls.pcap --retain-audio \
+# Run all of these, in order.
+printf '[vcon]\nsyntax = "0.4.0"\n' > vcon-store.toml
+chmod 600 vcon-store.toml
+sipnab -N --no-cli-print --config vcon-store.toml -I calls.pcap --retain-audio \
   --export-vcon-when "state == 'Completed'" --export-vcon-dir spool
 ```
 
-sipnab prints one line for the directory:
+sipnab logs one warning about the deprecated `0.4.0` syntax, and prints one
+line for the directory:
 
 ```text
 Wrote 1 vCon container(s) to 'spool'.
@@ -73648,21 +73750,25 @@ More:
   - Follow [Replace a container the store already holds](#replace-a-container-the-store-already-holds).
 - **Every container lands in `spool/failed` with status `400` and
   `vcon must be "0.4.0" when present`.**
-  - sipnab writes `"vcon": "0.5.0"`, the version of
-    draft-ietf-vcon-vcon-core-05, and the hosted service accepts `"0.4.0"`
-    or no `vcon` member.
+  - sipnab wrote those containers as `"vcon": "0.5.0"`, the version of
+    draft-ietf-vcon-vcon-core-05. The hosted service accepts `"0.4.0"`, or
+    no `vcon` member.
   - The hosted service gave this answer on 2026-12-16 to a container sipnab
     wrote. It stored the same container, with `sessions`, `events` and the
     `extensions` array, once it had no `vcon` member.
-  - The forwarder does not change a container. For an unsigned container,
-    remove the member before the forwarder reads the spool:
+  - Set `[vcon] syntax = "0.4.0"`, as
+    [Write the containers](#write-the-containers) does, and write the
+    containers again from the capture. The forwarder does not change a
+    container. That covers signed and encrypted containers too.
+  - The setting cannot write again a call whose capture you no longer have.
+    For such an unsigned container, remove the member and send the file
+    again:
 
     ```sh
     for f in spool/failed/*.vcon.json; do jq 'del(.vcon)' "$f" > "spool/$(basename "$f")" && rm "$f" "$f.error.json"; done
     ```
 
-  - You cannot change a signed or encrypted container this way. A release of
-    sipnab before this one writes `"0.4.0"`.
+  - You cannot change a signed or encrypted container this way.
 - **Every container lands in `spool/failed` with status `400` and
   `extensions: Expected object, received array`.**
   - The store refuses `extensions` as the array of strings both vCon drafts
@@ -73991,23 +74097,39 @@ runs the same commands against a vcon-server release binary that
 the `409`, the `422` and the `401`. CI has no vcon-server, so that test runs only where
 you set the variable.
 
+On 2026-12-16 that test ran against two vcon-server release binaries
+(aarch64), with a build of sipnab's `main` after 0.5.295:
+
+| vcon-server | Containers written as `0.5.0` | Containers written as `0.4.0` |
+|---|---|---|
+| 0.5.0 | Every one stored, `201` | Every one stored, `201` |
+| 0.4.27 | Every one stored, `201` | Every one stored, `201` |
+
+"Every one" is every call of every capture in sipnab's repository, and the
+forms the next section lists.
+
 ## Which draft the containers follow
 
 sipnab writes `"vcon": "0.5.0"`, the syntax of draft-ietf-vcon-vcon-core-05.
-Releases up to 0.5.295 wrote `"0.4.0"`.
+Releases up to 0.5.295 wrote `"0.4.0"`, and
+[`[vcon] syntax = "0.4.0"`](vcon.md#write-the-previous-syntax-for-a-store-that-needs-it)
+still writes it. It is a deprecated setting, and no vcon-server release needs
+it: leave it out for this store.
 
 - vcon-server 0.4.27 and earlier store a container of either version without
   checking the rules of its draft.
-- vcon-server after 0.4.27 checks each container against every rule of the
+- vcon-server from 0.5.0 checks each container against every rule of the
   draft its `vcon` member names, and answers `422` with the `rule`, the
-  `draft` and a `pointer` when the container breaks one.
-- On 2026-12-16 a build of vcon-server's `main` at commit `f712d282` stored
-  every container this sipnab wrote from the captures in its repository:
-  answered and failed calls, transfers, text messages, key presses, a call's
-  legs in one container, `--redact`, the identity-only container of a deny
-  header, and inline audio.
-- The same build answered `422`, rule `4.1.10-session-must`, to a `0.5.0`
+  `draft` and a `pointer` when the container breaks one. It accepts both
+  versions.
+- On 2026-12-16 the vcon-server 0.5.0 release stored every container sipnab
+  wrote from the captures in its repository, in each syntax: answered and
+  failed calls, transfers, text messages, key presses, a call's legs in one
+  container, `--redact`, the identity-only container of a deny header, and
+  inline audio.
+- The same release answered `422`, rule `4.1.10-session-must`, to a `0.5.0`
   container with its `sessions` removed.
+- The 0.4.27 release stored the same containers, in each syntax, the same day.
 
 ## Signed and encrypted containers
 
@@ -74018,8 +74140,8 @@ Releases up to 0.5.295 wrote `"0.4.0"`.
   container that no trusted key signed. Its operator adds the public key of
   your `sign_cert` to `signatures.trusted_keys`, as a JWK.
   - An RSA `sign_key` signs `RS256`, which vcon-server verifies from 0.4.27.
-- The run of 2026-12-16 stored one container a `sign_only` rule wrote and one
-  an `encrypt_to` rule wrote, with `signatures.require` off.
+- The runs of 2026-12-16 stored one container a `sign_only` rule wrote and one
+  an `encrypt_to` rule wrote, in each syntax, with `signatures.require` off.
 
 ## Put the key in a file
 
@@ -99653,6 +99775,41 @@ Three tests keep the distinction visible:
   - It passes on the strength of the projection rather than of the filter.
   - It is what refuses the digest response the day that changes.
 
+## The deprecated `0.4.0` syntax
+
+`[vcon] syntax = "0.4.0"` writes the containers sipnab 0.5.295 wrote, for a
+store that refuses `0.5.0`. Its design keeps the removal small.
+
+- **One switch.** `bootstrap` reads the validated key once and calls
+  `output::vcon::set_writer_syntax`, a process-wide value like the uuid
+  domain. The two builders, `export_dialog_and_completeness` and
+  `export_withheld_dialog_at`, read it and stamp `Vcon::vcon`. Everything
+  after that follows the container's own `vcon` member.
+- **One module.** [`src/output/vcon/syntax_0_4_0.rs`](../../src/output/vcon/syntax_0_4_0.rs)
+  holds what differs: the object model of one leg (`object_model`), the
+  `party_history` type, its redaction and index moves, and the merge of key
+  events. Its module comment says what else names it.
+- **Shared types.** `Dialog` keeps the ten members only `0.4.0` writes, each
+  documented "0.4.0 only" and absent from a `0.5.0` container. `Vcon`
+  serializes through `Written`, where `redacted_from` and `amended_from`
+  take their `0.4.0` names and a `0.4.0` container has no `sessions`.
+- **The gate.** [`tests/vcon_syntax_0_4_0_test.rs`](../../tests/vcon_syntax_0_4_0_test.rs)
+  runs the binary over every committed capture, plain, with `--redact`, with
+  a deny header and with audio, and over the rule-written forms: a transfer,
+  a `recording-set`, audio by URL, a call's legs, key events, signed,
+  encrypted and compressed. It compares a digest of the output with the
+  digest the released 0.5.295 binary produced,
+  [`tests/fixtures/vcon-syntax-0.4.0/golden.json`](../../tests/fixtures/vcon-syntax-0.4.0/golden.json).
+  With `SIPNAB_0_5_295` naming that binary, it compares the two outputs line
+  by line.
+- **Not covered by that gate**: `amended` on a later instance of a sealed
+  call, and the enrichment request's `schema`. A unit test in
+  [`src/output/vcon.rs`](../../src/output/vcon.rs) holds the first, and
+  [`tests/vcon_enrich_test.rs`](../../tests/vcon_enrich_test.rs) the second.
+- **To remove it**: delete the module and the `0.4.0 only` members, the key
+  from `VconConfig`, `settings.rs` and the bootstrap, `REQUEST_SCHEMA_0_4_0`,
+  the test and its fixture, and the documentation of the key.
+
 ## Reading a container back
 
 The reader is a separate module,
@@ -99792,6 +99949,11 @@ The per-kind values come from these observations and sources.
     `sessions`, `events` and the `extensions` array in it.
   - A self-hosted conserver (vcon library 0.9.2) answered `201`, and
     `GET /vcon/{uuid}` returned `sessions` and `events` as sent.
+  - The vcon-server 0.5.0 and 0.4.27 release binaries each answered `201` to
+    every container [`tests/vcon_server_peer_test.rs`](../../tests/vcon_server_peer_test.rs)
+    writes, in the `0.5.0` syntax and in the `0.4.0` syntax of
+    `[vcon] syntax`. 0.5.0 checks a container by the rules of the version it
+    names, and 0.4.27 checks neither version's rules.
 - A self-hosted conserver, 2026-10-07, sent a synthetic container from the
   test fixtures:
   - `204` for a new container; `GET /vcon/{uuid}` then returned it with an
