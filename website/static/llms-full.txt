@@ -91922,6 +91922,86 @@ The [TLA+ model of SIP dialog tracking](../design/formal-sip-dialog.md) is the o
 - [`tests/formal_sip_dialog_conformance_test.rs`](../../tests/formal_sip_dialog_conformance_test.rs) replays every behavior of the model through the real dialog tracker and compares the labels.
 - So the model checks the design, the conformance test ties the code to the model, and the Kani proofs check the code's own arithmetic.
 
+## Mutation testing
+
+A test suite can pass while a line of code has no test that would notice a defect on it.
+[cargo-mutants](https://mutants.rs/) finds such lines.
+It changes the code one small way at a time, and each change is a *mutant*: a `<` becomes `<=`, or a function body becomes `true`.
+It then runs the tests against each mutant.
+
+- The tests *catch* a mutant when one of them fails on it.
+- They *miss* a mutant when every test still passes on it.
+  A defect of that shape could sit on that line with the suite green.
+- A mutant that does not compile says nothing. cargo-mutants lists it in `unviable.txt`.
+
+[`.github/workflows/mutants.yml`](../../.github/workflows/mutants.yml) runs it weekly, on Saturdays at 01:43 UTC, and by hand.
+It never runs for a pull request: there are about 550 mutants, and each one rebuilds the library's test binary, which takes about three minutes on a hosted runner.
+A shard of the 24 takes about 80 minutes, and the whole run about five and a half hours with six shards at a time.
+
+### What it covers
+
+[`.cargo/mutants.toml`](../../.cargo/mutants.toml) is the scope, and cargo-mutants reads it without a flag.
+
+| Module | What it holds |
+|---|---|
+| [`src/privilege.rs`](../../src/privilege.rs) | The drop from root, the capabilities and the file-permission rules for secrets |
+| [`src/secret_files.rs`](../../src/secret_files.rs) | Reading every key, token and credential file before the drop |
+| [`src/seccomp.rs`](../../src/seccomp.rs) | The system-call filter and the allowlist a host derives for it |
+| [`src/sandbox.rs`](../../src/sandbox.rs) | The paths the Landlock file sandbox allows |
+| [`src/auth.rs`](../../src/auth.rs) | The bearer tokens of the REST API and the HTTP MCP transport |
+| [`src/rate_limit.rs`](../../src/rate_limit.rs) | The per-peer and global rate limits |
+| [`src/host_allowlist.rs`](../../src/host_allowlist.rs) | The `Host` header allowlist of every HTTP server |
+| [`src/mcp/login_throttle.rs`](../../src/mcp/login_throttle.rs) | The lockout after failed logins |
+
+- The build has the default features plus `mcp-http`, `tls`, `hep` and `vcon`, which between them compile every item in those files.
+- The library's unit tests judge each mutant: all of them, not only the mutated module's.
+
+### What it does not cover
+
+- **The integration tests.**
+  The run does not build the binaries under [`tests/`](../../tests).
+  So the list holds a mutant that only an integration test catches.
+  Most of those tests for these modules need root or a kernel feature, and skip on a hosted runner.
+- **Code outside the eight files.**
+- **The Kani proof harnesses.**
+  Each `proofs` module compiles only under `cargo kani`, so no test run builds a mutant there. The scope leaves them out.
+- **Code for another platform.**
+  The run is on Linux. A mutant in an item behind `cfg(target_os = "macos")` builds into nothing there, and reads as missed.
+- **Equivalent mutants.**
+  Some changes cannot alter what the program does, and no test can catch them.
+  Read a missed mutant before writing a test for it.
+
+### How to read a run
+
+- Each of the 24 shard jobs writes its counts and its missed mutants to the run summary.
+- The `Mutants report` job joins them into one list, in the summary and in the `mutants-report` artifact.
+  - `missed.txt` and `timeout.txt` are the lists. `caught.txt` and `unviable.txt` are the rest.
+  - Each shard's `mutants-shard-N` artifact holds cargo-mutants' own output, with the build and test log of every mutant.
+- The run has no floor yet: a missed mutant does not fail it.
+  - It fails when the unit tests fail on the unchanged tree, or when cargo-mutants itself fails.
+    Then it measured nothing.
+  - The pre-push hook refuses a tag push while the newest run on `main` has failed. See [Build, CI and release](build-ci-release.md).
+- A push that changes the workflow or the scope tests two or three mutants: shard 0 of 240.
+  That shows the workflow still works before a scheduled run depends on it.
+
+Run it at a desk the same way, with the cargo-mutants version [`pinned-tool`](../../.github/actions/pinned-tool/action.yml) pins:
+
+```bash
+cargo install --locked cargo-mutants --version 27.1.0
+```
+
+What a run would test:
+
+```bash
+cargo mutants --list
+```
+
+One file's mutants:
+
+```bash
+cargo mutants -f src/mcp/login_throttle.rs
+```
+
 ## Test matrix: dialog times (`updated_at` and `latest_message_at`)
 
 A dialog keeps two times of its newest activity. `updated_at` is the
@@ -92655,7 +92735,7 @@ So a green `--features full` says nothing about whether `--features tls` alone
 compiles.
 That is exactly why CI has a feature matrix.
 
-## The twenty-one workflows
+## The twenty-two workflows
 
 | Workflow | Trigger | What it does |
 |---|---|---|
@@ -92672,6 +92752,7 @@ That is exactly why CI has a feature matrix.
 | `release.yml` | `v*` tags | The release. See below. |
 | `sanitizers.yml` | weekly cron (Tuesdays 06:11 UTC) + manual + a push that changes its own files or a file its suites compile | ThreadSanitizer over the threaded integration suites. Nightly as a tool, not as the toolchain. |
 | `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + on its own path | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](../../scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. Runs on the local runners. |
+| `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a push that changes its own file or [`.cargo/mutants.toml`](../../.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a push to its own files tests two or three mutants. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](testing.md#mutation-testing). |
 | `self-hosted-smoke.yml` | manual (`workflow_dispatch`) | Proves the self-hosted runner can build sipnab before any production job runs on it. Fires on no automatic event, so no PR can execute on the box. |
 | `pr-text.yml` | `pull_request_target`: PR opened, edited, reopened or pushed to | Checks the text a pull request publishes for the lab's private identities and for AI attribution with [`scripts/check-message-identity.sh`](../../scripts/check-message-identity.sh), the script the `commit-msg` hook runs. The `Commit messages and PR title name no private identity` job reads the title, the branch name and every commit message in the pull request's range, which is what a merge puts on `main`, and fails on a finding. The `PR description names no private identity (advisory)` job reads the description, which stays on the pull request page, and reports a finding as a warning without failing. Both jobs check out the base branch (no checkout names a ref, which Scorecard's Dangerous-Workflow check would report), so main's workflow, script and test judge the pull request, and the job fetches the pull request's commits from `refs/pull/N/head` as data and never checks them out or runs them; the fetched head must equal the event's head SHA. `contents: read` at the workflow level and no cache, because a `pull_request_target` run otherwise holds a write token and a cache it saves is restorable on main. Every value from the event reaches the shell only through `env:`. The pull request that added the workflow was not checked by it, because main had no `pr-text.yml` yet. Not required by `ci-success`. |
 | `pr-closed.yml` | PR closed or merged | Ends the `CI` run of a closed pull request. `ci.yml` groups a pull request's runs as `ci-CI-<number>`; this workflow enters that group with `cancel-in-progress`, so GitHub cancels the run still in progress. Before it, a closed pull request's run went on to its end and held the self-hosted runners other pull requests waited for. It checks out nothing, calls no action and asks for no permission. A merge also sends `closed`; GitHub creates the run and marks its job skipped (`merged == false`), since a merged pull request's run is already over. GitHub's documentation has not stated whether a skipped job's run still enters the group; the group names only the pull request's number, so it is never main's group `ci-CI-refs/heads/main`. Limit: GitHub runs no `pull_request` workflow for a pull request with a merge conflict, so closing such a pull request leaves its run going. [`scripts/tests/test_ci_cancel_on_close.py`](../../scripts/tests/test_ci_cancel_on_close.py) holds the two group names together. |
@@ -93456,7 +93537,7 @@ Every such download now goes through one rule:
   Each one looks up the release at job time whenever its cache misses, then installs bytes that no pin in this repository names.
   On 2026-11-27 setup-trivy's lookup of `github.com/aquasecurity/trivy/releases/v0.70.0` answered HTTP 504, and main's Docker scan failed twice.
 - [`.github/actions/pinned-tool`](../../.github/actions/pinned-tool/action.yml) installs those tools instead:
-  cargo-audit, cargo-deny, cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx, cosign, `trivy`, `go` and `node`.
+  cargo-audit, cargo-deny, cargo-llvm-cov, clippy-sarif, sarif-fmt, cargo-cyclonedx, cargo-mutants, cosign, `trivy`, `go` and `node`.
   - It holds one table, a version and a sha256 per platform for each tool, and fetches through `pinned-download`.
   - `trivy`, `go` and `node` come from fixed URLs: the `aquasecurity/trivy` release asset, `go.dev/dl` and `nodejs.org/dist`.
     The action unpacks Go and Node.js whole and puts their `bin` directory on `PATH`; Go runs with `GOTOOLCHAIN=local`.

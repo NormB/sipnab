@@ -200,6 +200,7 @@ fn the_full_workflow_set_is_accounted_for() -> Result<(), TestError> {
         "docker.yml",
         "fuzz.yml",
         "memcheck.yml",
+        "mutants.yml",
         "osv-scanner.yml",
         "pages.yml",
         "pr-closed.yml",

@@ -1,0 +1,214 @@
+name: Mutation testing
+
+# cargo-mutants over the security modules: privilege drop, the secret-file
+# rules, the system-call filter, the file sandbox and the credential checks
+# with their throttles. It changes the code one small way at a time (a `<`
+# for a `<=`, a function body for `true`) and runs the library's unit tests
+# against each change. A change the tests still pass is a "missed mutant": a
+# line a defect could sit on with every test green.
+#
+# The scope is .cargo/mutants.toml, which cargo-mutants reads on its own, so
+# a run at a desk tests the same mutants against the same tests.
+#
+# No floor yet. A missed mutant or one whose tests time out does not fail the
+# run: the lists go to the run summary and to the `mutants-report` artifact.
+# The run fails only when it could not measure: the tests fail on the
+# unchanged tree, or the tool fails. A floor comes after the first lists have
+# been read.
+#
+# Never per pull request: about 550 mutants, each a rebuild of the library's
+# test binary and a run of its unit tests. Weekly, by hand, and on a push
+# that changes this file or the scope, where it runs ONE shard to show the
+# workflow still works before a scheduled run depends on it.
+on:
+  schedule:
+    # Saturdays 01:43 UTC. No other workflow here has a Saturday cron but the
+    # daily ones (bench.yml 03:29, cert-expiry.yml 07:10, ClusterFuzzLite
+    # 02:23 and 05:23), and a weekend run takes the hosted runners when the
+    # fewest pull requests want them.
+    - cron: '43 1 * * 6'
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/mutants.yml'
+      - '.cargo/mutants.toml'
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # How many shards the mutants are dealt into. The matrix below lists the
+  # same count; `shard k/SHARDS` with a k outside it would test nothing.
+  SHARDS: '24'
+  # A push tests shard 0 of this many in place of SHARDS: two or three
+  # mutants, which is enough to show that the workflow still measures, lists
+  # and reports. A shard of 24 is about 22 mutants and took 80 minutes.
+  SMOKE_SHARDS: '240'
+
+jobs:
+  mutants:
+    name: Mutants (shard ${{ matrix.shard }})
+    # ubuntu-24.04: cargo-mutants publishes one Linux binary, for x86_64, and
+    # .github/actions/pinned-tool pins that one.
+    runs-on: ubuntu-24.04
+    # A shard is about 22 mutants. The timeout bounds a wedged one; cargo-mutants
+    # bounds each mutant's tests itself, at five times the unchanged tree's.
+    timeout-minutes: 350
+    strategy:
+      # One shard's failure says nothing about the others' mutants.
+      fail-fast: false
+      # The account's hosted runners are shared by every repository. Six at a
+      # time leaves the rest for pull requests.
+      max-parallel: 6
+      matrix:
+        # All 24 on the schedule and by hand; shard 0 alone on a push that
+        # changes this file or the scope.
+        shard: ${{ fromJSON(github.event_name == 'push' && '[0]' || '[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Free disk space
+        uses: ./.github/actions/free-disk
+      - name: Install system deps
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev libasound2-dev
+      - uses: ./.github/actions/rust-toolchain
+      - name: Install cargo-mutants
+        uses: ./.github/actions/pinned-tool
+        with:
+          tool: cargo-mutants
+
+      # `--in-place`: the checkout is this job's own and is thrown away, so
+      # the mutants are applied to it directly and nothing copies the tree.
+      # `round-robin` deals the files' mutants evenly across the shards; the
+      # default gives one shard all of a large file.
+      #
+      # cargo-mutants exits 0 when the tests caught every mutant, 2 when they
+      # missed one and 3 when a mutant's tests timed out. Those three are a
+      # measurement. Anything else is not: 4 is the tests failing on the
+      # unchanged tree, 1 a usage error, and a higher number a crash.
+      - name: Test the mutants of shard ${{ matrix.shard }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -uo pipefail
+          of=$SHARDS
+          if [ "$GITHUB_EVENT_NAME" = push ]; then of=$SMOKE_SHARDS; fi
+          rc=0
+          cargo mutants --in-place --no-shuffle --sharding round-robin \
+            --shard "$SHARD/$of" || rc=$?
+          echo "cargo mutants exit status: $rc"
+          case "$rc" in
+            0|2|3) ;;
+            *) echo "::error::cargo mutants could not measure shard $SHARD (exit status $rc)"; exit 1 ;;
+          esac
+
+      # A shard with no outcome file measured nothing, whatever the exit
+      # status said.
+      - name: Summarize shard ${{ matrix.shard }}
+        if: always()
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          out=mutants.out
+          if [ ! -f "$out/outcomes.json" ]; then
+            echo "::error::shard $SHARD wrote no $out/outcomes.json"
+            exit 1
+          fi
+          count() { if [ -f "$out/$1" ]; then wc -l < "$out/$1"; else echo 0; fi; }
+          of=$SHARDS
+          if [ "$GITHUB_EVENT_NAME" = push ]; then of=$SMOKE_SHARDS; fi
+          {
+            echo "### Mutants, shard $SHARD of $of"
+            echo
+            echo "| Caught | Missed | Timed out | Did not build |"
+            echo "|---|---|---|---|"
+            echo "| $(count caught.txt) | $(count missed.txt) | $(count timeout.txt) | $(count unviable.txt) |"
+            for list in missed timeout; do
+              if [ -s "$out/$list.txt" ]; then
+                echo
+                echo "$list:"
+                echo
+                echo '```text'
+                cat "$out/$list.txt"
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the shard's outcomes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mutants-shard-${{ matrix.shard }}
+          path: mutants.out/
+          if-no-files-found: error
+          retention-days: 30
+
+  # One list for the whole run: every shard's missed and timed-out mutants,
+  # in the run summary and in one artifact.
+  report:
+    name: Mutants report
+    needs: mutants
+    # Also after a shard failed: the other shards' lists are still results.
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download every shard's outcomes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: mutants-shard-*
+          path: shards
+      - name: Join the lists
+        env:
+          SHARD_RESULT: ${{ needs.mutants.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p report shards
+          # download-artifact unpacks several artifacts each into a directory
+          # of its name, and one artifact straight into `shards/`. A push
+          # runs one shard, so both layouts occur: find the files at either
+          # depth, and count a shard by its outcomes.json.
+          for list in caught missed timeout unviable; do
+            find shards -maxdepth 2 -type f -name "$list.txt" -exec cat {} + | sort > "report/$list.txt"
+          done
+          shards=$(find shards -maxdepth 2 -type f -name outcomes.json | wc -l)
+          count() { wc -l < "report/$1.txt"; }
+          {
+            echo "## Mutation testing"
+            echo
+            echo "$shards shard(s) reported; the shard jobs ended with \`$SHARD_RESULT\`."
+            echo
+            echo "| Caught | Missed | Timed out | Did not build |"
+            echo "|---|---|---|---|"
+            echo "| $(count caught) | $(count missed) | $(count timeout) | $(count unviable) |"
+            echo
+            echo "A missed mutant is a change to the code that every unit test of the library still passed."
+            echo "The developer docs' testing page says how to read the list, under \"Mutation testing\"."
+            for list in missed timeout; do
+              echo
+              echo "### $list ($(count "$list"))"
+              echo
+              echo '```text'
+              cat "report/$list.txt"
+              echo '```'
+            done
+          } | tee report/summary.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "$shards" -eq 0 ]; then
+            echo "::error::no shard uploaded its outcomes"
+            exit 1
+          fi
+      - name: Upload the report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mutants-report
+          path: report/
+          if-no-files-found: error
+          retention-days: 90
