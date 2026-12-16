@@ -1619,7 +1619,7 @@ jobs:
   miri:
     if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes.
+    # group, which never supersedes. Observed: 26.5 min.
     timeout-minutes: 45
     name: Miri (unit tests of the unsafe modules)
     runs-on: ubuntu-24.04-arm
