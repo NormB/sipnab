@@ -173,7 +173,7 @@ AssertWithoutMessage	src/output/runtime.rs	24
 AssertWithoutMessage	src/output/sink.rs	5
 AssertWithoutMessage	src/output/stdout.rs	2
 AssertWithoutMessage	src/output/stun_report.rs	1
-AssertWithoutMessage	src/output/vcon.rs	202
+AssertWithoutMessage	src/output/vcon.rs	200
 AssertWithoutMessage	src/output/vcon_analysis.rs	32
 AssertWithoutMessage	src/output/vcon_jose.rs	80
 AssertWithoutMessage	src/output/vcon_schema.rs	10

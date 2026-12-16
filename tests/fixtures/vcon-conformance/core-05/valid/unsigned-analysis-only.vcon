@@ -1,0 +1,14 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c00a",
+  "created_at": "2026-10-23T12:00:00Z",
+  "analysis": [
+    {
+      "type": "summary",
+      "vendor": "example.com",
+      "mediatype": "text/plain",
+      "body": "A short call.",
+      "encoding": "none"
+    }
+  ]
+}

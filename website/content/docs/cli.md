@@ -1824,15 +1824,18 @@ such note.
 
 ### Check a vCon file against the schema
 
-Check that a vCon container conforms to the draft-ietf-vcon-vcon-core-04 schema
-sipnab ships:
+Check a vCon container by the rules of the version its `vcon` member names:
+`0.4.0` by the draft-ietf-vcon-vcon-core-04 schema sipnab ships, `0.5.0` by
+the draft-ietf-vcon-vcon-core-05 one.
+[Which draft checks a container](@/docs/vcon.md#which-draft-checks-a-container)
+has the rule for a container that names neither.
 
 ```sh
 sipnab --vcon-validate tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json
 ```
 
 ```text
-tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json: valid against https://ietf.org/vcon/schemas/unsigned-vcon.json
+tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json: valid as vCon 0.4.0 (draft-ietf-vcon-vcon-core-04)
 ```
 
 `--vcon-validate` reads the file and exits. It needs no capture, so give no
@@ -1855,7 +1858,7 @@ sipnab --vcon-validate tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json --json
 ```
 
 ```json
-{"schema_version":2,"verdict":"valid","schema_id":"https://ietf.org/vcon/schemas/unsigned-vcon.json","schema_path":"tests/schemas/vcon.schema.json","errors":[]}
+{"schema_version":3,"verdict":"valid","syntax":"0.4.0","draft":"draft-ietf-vcon-vcon-core-04","schema_id":"https://ietf.org/vcon/schemas/unsigned-vcon.json","schema_path":"tests/schemas/vcon.schema.json","errors":[],"notes":[]}
 ```
 
 The MCP tool `validate_vcon` runs the same check on a container an agent

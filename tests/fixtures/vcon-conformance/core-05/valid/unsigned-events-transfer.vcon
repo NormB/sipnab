@@ -1,0 +1,86 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c018",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "tel": "+15555550100",
+      "name": "Alice"
+    },
+    {
+      "mailto": "bob@example.com",
+      "name": "Bob"
+    },
+    {
+      "tel": "+15555550102",
+      "name": "Carol"
+    }
+  ],
+  "sessions": [
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ]
+    },
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        1,
+        2
+      ]
+    },
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        2
+      ]
+    },
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ]
+    }
+  ],
+  "events": [
+    {
+      "type": "consultation-start",
+      "time": "2026-10-23T12:01:00Z",
+      "sessions": 0,
+      "party": 1,
+      "transferee": 0,
+      "transfer_target": 2,
+      "consultation": 1
+    },
+    {
+      "type": "consultative-transfer",
+      "time": "2026-10-23T12:02:00Z",
+      "sessions": 0,
+      "party": 1,
+      "transferee": 0,
+      "transfer_target": 2,
+      "consultation": 1,
+      "target_session": 2
+    },
+    {
+      "type": "blind-transfer",
+      "time": "2026-10-23T12:03:00Z",
+      "sessions": 2,
+      "party": 2,
+      "transferee": 0,
+      "transfer_target": 1,
+      "target_session": 3
+    },
+    {
+      "type": "transfer-abandoned",
+      "time": "2026-10-23T12:04:00Z",
+      "sessions": 3,
+      "party": 1,
+      "transferee": 0
+    }
+  ]
+}

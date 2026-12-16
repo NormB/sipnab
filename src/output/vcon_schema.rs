@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! Validate a vCon container against the schema sipnab vendors.
+//! Validate a vCon container against the schema of the version it names.
+//!
+//! A vCon says its syntax in its `vcon` member. `"0.4.0"` is judged by the
+//! schema of draft-ietf-vcon-vcon-core-04 and `"0.5.0"` by that of
+//! draft-ietf-vcon-vcon-core-05, each vendored unmodified; [`validate`] says
+//! what happens to a container that names neither. [`Syntax`] is the pair.
 //!
 //! # Why this exists
 //!
@@ -30,9 +35,19 @@
 //! [`SchemaVerdict::Invalid`] naming it. A re-vendor that outgrows this fails
 //! loudly instead of quietly certifying whatever it is handed.
 //!
+//! # Rules a schema cannot state
+//!
+//! For a 0.5.0 container the schema is not the whole of the draft. `critical`
+//! must be a subset of `extensions`, a value an extension defines needs
+//! `extensions` to name one, and a member the draft removed must be absent:
+//! `rules_of_0_5_0` checks those, and reports each under the id of its rule
+//! in place of a schema keyword. A `__REDACTED_REF_n` that `redacted_strings`
+//! has no entry for is literal text by section 4.1.16 of the draft, so it is
+//! a note on the report and never a finding.
+//!
 //! # No documented deviation
 //!
-//! The vendored file is the working group's
+//! The 0.4.0 file is the working group's
 //! [draft-ietf-vcon-vcon-core-04](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B) schema, byte for byte. The
 //! core-03 copy removed `type` from the Dialog Object's `required` list so that
 //! a Dialog Object "with no parameters", which core-03's prose allowed and its
@@ -47,14 +62,106 @@ use std::sync::OnceLock;
 use serde::Serialize;
 use serde_json::Value;
 
-/// The vendored schema, compiled in.
+/// The vendored schemas, compiled in.
 ///
 /// The same bytes the gates in `tests/` validate against, so the answer this
 /// gives and the answer the build gives cannot come from two files.
-const SCHEMA_TEXT: &str = include_str!("../../tests/schemas/vcon.schema.json");
+const SCHEMA_TEXT_0_4_0: &str = include_str!("../../tests/schemas/vcon.schema.json");
+/// The schema of `0.5.0`, vendored and compiled in the same way.
+const SCHEMA_TEXT_0_5_0: &str = include_str!("../../tests/schemas/vcon-0.5.0.schema.json");
 
-/// Where the schema lives, for a report a reader can act on.
-pub const SCHEMA_PATH: &str = "tests/schemas/vcon.schema.json";
+/// A version of the vCon syntax, as the `vcon` member names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    /// `"0.4.0"`: draft-ietf-vcon-vcon-core-04.
+    V0_4_0,
+    /// `"0.5.0"`: draft-ietf-vcon-vcon-core-05.
+    V0_5_0,
+}
+
+impl Syntax {
+    /// Both, oldest first.
+    pub const ALL: [Self; 2] = [Self::V0_4_0, Self::V0_5_0];
+
+    /// The value of the `vcon` member: `0.4.0` or `0.5.0`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::V0_4_0 => "0.4.0",
+            Self::V0_5_0 => "0.5.0",
+        }
+    }
+
+    /// The Internet-Draft that defines the syntax.
+    #[must_use]
+    pub const fn draft(self) -> &'static str {
+        match self {
+            Self::V0_4_0 => "draft-ietf-vcon-vcon-core-04",
+            Self::V0_5_0 => "draft-ietf-vcon-vcon-core-05",
+        }
+    }
+
+    /// Where the syntax's schema lives in this repository, for a report a
+    /// reader can act on.
+    #[must_use]
+    pub const fn schema_path(self) -> &'static str {
+        match self {
+            Self::V0_4_0 => "tests/schemas/vcon.schema.json",
+            Self::V0_5_0 => "tests/schemas/vcon-0.5.0.schema.json",
+        }
+    }
+
+    /// The syntax a `vcon` member's value names, if it names one.
+    #[must_use]
+    pub fn named(version: &Value) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|syntax| version.as_str() == Some(syntax.as_str()))
+    }
+
+    /// The syntax's schema text, as vendored.
+    const fn schema_text(self) -> &'static str {
+        match self {
+            Self::V0_4_0 => SCHEMA_TEXT_0_4_0,
+            Self::V0_5_0 => SCHEMA_TEXT_0_5_0,
+        }
+    }
+
+    /// The syntax's schema, parsed once.
+    #[expect(
+        clippy::panic,
+        reason = "the schema text is a compile-time constant, not input, and every test that validates a vCon parses it first"
+    )]
+    fn schema(self) -> &'static Value {
+        static SCHEMAS: [OnceLock<Value>; 2] = [OnceLock::new(), OnceLock::new()];
+        let slot = match self {
+            Self::V0_4_0 => &SCHEMAS[0],
+            Self::V0_5_0 => &SCHEMAS[1],
+        };
+        slot.get_or_init(|| {
+            serde_json::from_str(self.schema_text()).unwrap_or_else(|e| {
+                // A compiled-in constant that will not parse is a build that
+                // shipped a broken file, and every validation below would be
+                // meaningless. Fail where the fact is, not in a caller that
+                // cannot act on it.
+                panic!(
+                    "the vendored vCon {} schema is not valid JSON: {e}",
+                    self.as_str()
+                )
+            })
+        })
+    }
+}
+
+/// Top-level members only 0.5.0 defines. A container that names no version
+/// and carries one is reported by the rules of 0.5.0 when it keeps neither.
+const ONLY_IN_0_5_0: &[&str] = &[
+    "sessions",
+    "events",
+    "redacted_from",
+    "amended_from",
+    "redacted_strings",
+];
 
 /// Keywords this validator implements.
 const IMPLEMENTED: &[&str] = &[
@@ -68,6 +175,9 @@ const IMPLEMENTED: &[&str] = &[
     "format",
     "if",
     "items",
+    "maxProperties",
+    "maximum",
+    "minItems",
     "minimum",
     "not",
     "oneOf",
@@ -113,14 +223,17 @@ impl SchemaVerdict {
     }
 }
 
-/// One place the container disagrees with the schema.
+/// One place the container disagrees with the schema, or with a rule of its
+/// draft that the schema cannot state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
 pub struct SchemaFinding {
     /// JSON Pointer to the offending value, `/dialog/2` shaped.
     pub instance_path: String,
-    /// The schema keyword that refused it.
+    /// The schema keyword that refused it. For a rule the schema cannot
+    /// state, the rule's id: the section of the draft and a word, such as
+    /// `4.1.3-critical-subset`.
     pub keyword: &'static str,
     /// What was wrong, in one sentence.
     pub detail: String,
@@ -133,33 +246,23 @@ pub struct SchemaFinding {
 pub struct SchemaReport {
     /// The one-word answer.
     pub verdict: SchemaVerdict,
+    /// The syntax the container was judged by: `0.4.0` or `0.5.0`.
+    pub syntax: &'static str,
+    /// The Internet-Draft that defines that syntax.
+    pub draft: &'static str,
     /// The `$id` the vendored schema declares.
     pub schema_id: String,
     /// Where that schema lives in this repository.
     pub schema_path: &'static str,
     /// Every finding. Empty on a clean pass.
     pub errors: Vec<SchemaFinding>,
+    /// What a reader of the container should know and the verdict does not
+    /// turn on. Today: each `__REDACTED_REF_n` of a 0.5.0 container that
+    /// `redacted_strings` has no entry for.
+    pub notes: Vec<SchemaFinding>,
 }
 
-/// The vendored schema, parsed once.
-#[expect(
-    clippy::panic,
-    reason = "SCHEMA_TEXT is a compile-time constant, not input, and every test that validates a vCon parses it first"
-)]
-fn schema() -> &'static Value {
-    static SCHEMA: OnceLock<Value> = OnceLock::new();
-    SCHEMA.get_or_init(|| {
-        serde_json::from_str(SCHEMA_TEXT).unwrap_or_else(|e| {
-            // A compiled-in constant that will not parse is a build that
-            // shipped a broken file, and every validation below would be
-            // meaningless. Fail where the fact is, not in a caller that
-            // cannot act on it.
-            panic!("the vendored vCon schema is not valid JSON: {e}")
-        })
-    })
-}
-
-/// Keywords the vendored schema uses that this validator does not implement.
+/// Keywords a vendored schema uses that this validator does not implement.
 ///
 /// The tripwire on the subset. A re-vendor that introduces `additionalProperties`,
 /// `patternProperties`, a tuple-form `items` or anything else in the draft-07
@@ -170,9 +273,9 @@ fn schema() -> &'static Value {
 ///
 /// The offending keyword names, sorted, or an empty set.
 #[must_use]
-pub fn unimplemented_keywords() -> BTreeSet<String> {
+pub fn unimplemented_keywords(syntax: Syntax) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    walk_keywords(schema(), &mut out);
+    walk_keywords(syntax.schema(), &mut out);
     out
 }
 
@@ -239,7 +342,20 @@ fn walk_keywords(node: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Validate a container against the vendored schema.
+/// Validate a container by the rules of the version it names.
+///
+/// The rule is the one vcon-server applies, so a container this reports valid
+/// is not refused there for its version:
+///
+/// - `"vcon": "0.4.0"`: the schema of core-04.
+/// - `"vcon": "0.5.0"`: the schema of core-05 and `rules_of_0_5_0`.
+/// - no `vcon` member: valid when it keeps the rules of either version,
+///   0.4.0 tried first. When it keeps neither, the findings are those of
+///   0.5.0 if it has a top-level member only 0.5.0 defines (`sessions`,
+///   `events`, `redacted_from`, `amended_from`, `redacted_strings`) and those
+///   of 0.4.0 otherwise.
+/// - any other `vcon`: judged by the rules of 0.5.0, whose first finding is
+///   then the `vcon` member itself.
 ///
 /// # Arguments
 ///
@@ -248,18 +364,52 @@ fn walk_keywords(node: &Value, out: &mut BTreeSet<String>) {
 ///
 /// # Returns
 ///
-/// A [`SchemaReport`]: the verdict and every finding.
+/// A [`SchemaReport`]: the verdict, the syntax it was reached by and every
+/// finding.
 #[must_use]
 pub fn validate(container: &Value) -> SchemaReport {
-    let schema_id = schema()["$id"].as_str().unwrap_or_default().to_owned();
+    match container.get("vcon") {
+        Some(version) => validate_as(container, Syntax::named(version).unwrap_or(Syntax::V0_5_0)),
+        None => {
+            let as_0_4_0 = validate_as(container, Syntax::V0_4_0);
+            if as_0_4_0.errors.is_empty() {
+                return as_0_4_0;
+            }
+            let as_0_5_0 = validate_as(container, Syntax::V0_5_0);
+            if as_0_5_0.errors.is_empty()
+                || ONLY_IN_0_5_0
+                    .iter()
+                    .any(|name| container.get(name).is_some())
+            {
+                as_0_5_0
+            } else {
+                as_0_4_0
+            }
+        }
+    }
+}
 
-    let unimplemented = unimplemented_keywords();
+/// Validate a container by the rules of `syntax`, whatever version it names.
+///
+/// # Returns
+///
+/// A [`SchemaReport`] whose `syntax` is the one asked for.
+#[must_use]
+pub fn validate_as(container: &Value, syntax: Syntax) -> SchemaReport {
+    let schema = syntax.schema();
+    let schema_id = schema["$id"].as_str().unwrap_or_default().to_owned();
+
+    let unimplemented = unimplemented_keywords(syntax);
     if !unimplemented.is_empty() {
-        return outgrown(&unimplemented, schema_id);
+        return outgrown(&unimplemented, syntax, schema_id);
     }
 
-    let mut errors = Vec::new();
-    check(schema(), container, "", &mut errors);
+    let mut errors = schema_findings(container, syntax);
+    let mut notes = Vec::new();
+    if syntax == Syntax::V0_5_0 {
+        rules_of_0_5_0(container, &mut errors);
+        unmatched_references(container, &mut notes);
+    }
 
     let verdict = if errors.is_empty() {
         SchemaVerdict::Valid
@@ -269,9 +419,415 @@ pub fn validate(container: &Value) -> SchemaReport {
 
     SchemaReport {
         verdict,
+        syntax: syntax.as_str(),
+        draft: syntax.draft(),
         schema_id,
-        schema_path: SCHEMA_PATH,
+        schema_path: syntax.schema_path(),
         errors,
+        notes,
+    }
+}
+
+/// What the schema of `syntax` alone finds in `container`: the part of
+/// [`validate_as`] a reference JSON Schema engine can be compared with.
+fn schema_findings(container: &Value, syntax: Syntax) -> Vec<SchemaFinding> {
+    let schema = syntax.schema();
+    let mut errors = Vec::new();
+    check(schema, schema, container, "", &mut errors);
+    errors
+}
+
+/// The values core-05 defines for each member an extension may add values to
+/// (section 2.5 of the draft), by the array that holds the objects.
+const CORE_VALUES_0_5_0: &[(&str, &str, &[&str])] = &[
+    ("dialog", "type", &["recording", "text", "incomplete"]),
+    (
+        "dialog",
+        "disposition",
+        &[
+            "no-answer",
+            "congestion",
+            "failed",
+            "busy",
+            "hung-up",
+            "voicemail-no-message",
+        ],
+    ),
+    ("dialog", "encoding", ENCODINGS_0_5_0),
+    ("attachments", "encoding", ENCODINGS_0_5_0),
+    ("analysis", "encoding", ENCODINGS_0_5_0),
+    (
+        "events",
+        "type",
+        &[
+            "join",
+            "drop",
+            "hold",
+            "unhold",
+            "mute",
+            "unmute",
+            "keydown",
+            "keyup",
+            "consultation-start",
+            "blind-transfer",
+            "consultative-transfer",
+            "transfer-abandoned",
+            "channel-contributors",
+        ],
+    ),
+];
+
+/// The `encoding` values core-05 section 2.3.2 defines.
+const ENCODINGS_0_5_0: &[&str] = &["base64url", "json", "none"];
+
+/// The `type` values core-05 section 4.2.8.2 defines for a Session_Reference.
+const REFERENCE_TYPES_0_5_0: &[&str] = &["child", "peer", "precursor", "breakout"];
+
+/// What core-04 defined and core-05 removed or renamed: the rule's id, the
+/// array that holds the objects (`""` for the vCon itself), and the members.
+const REMOVED_IN_0_5_0: &[(&str, &str, &[&str])] = &[
+    ("4.1.8-renamed", "", &["redacted"]),
+    ("4.1.9-renamed", "", &["amended"]),
+    (
+        "4.5-removed-transfer",
+        "dialog",
+        &[
+            "transferee",
+            "transferor",
+            "transfer_target",
+            "original",
+            "consultation",
+            "target_dialog",
+        ],
+    ),
+    (
+        "4.5-removed-set",
+        "dialog",
+        &["recordings", "recording_set"],
+    ),
+    ("4.5-removed-history", "dialog", &["party_history"]),
+    ("4.5-removed-originator", "dialog", &["originator"]),
+];
+
+/// The Dialog Object types core-04 defined and core-05 removed, by rule id.
+const REMOVED_DIALOG_TYPES_0_5_0: &[(&str, &str)] = &[
+    ("4.5-removed-transfer", "transfer"),
+    ("4.5-removed-set", "recording-set"),
+];
+
+/// The rules of core-05 its schema cannot state, each reported under its id.
+///
+/// The ids are vcon-server's, so a finding here and a refusal there name one
+/// rule.
+///
+/// - `4.1.3-critical-subset`: every name in `critical` is also in
+///   `extensions` (section 4.1.3, MUST).
+/// - `4.1.3-present`: `extensions` names an extension when a value is one
+///   the draft does not define (sections 2.5 and 4.1.3). Which extension
+///   defines the value is not something a reader can check, so any name
+///   satisfies the rule.
+/// - `4.1.8-renamed`, `4.1.9-renamed`, `4.5-removed-*`: no member and no
+///   Dialog Object type that core-04 defined and core-05 removed (Appendix
+///   A.1 of the draft). The stricter reading: the draft does not forbid an
+///   unknown member, and a removed name is the mark of 0.4.0 syntax under a
+///   version that says otherwise.
+/// - `2.2-mediatype`: a `mediatype` is a type, a slash and a subtype
+///   (section 2.2, MUST), with any parameters after a `;`.
+/// - `2.2-content-hash`: a `content_hash` is an algorithm in lower-case
+///   letters and digits, a hyphen and a base64url digest, or an array of
+///   such (section 2.2, MUST).
+/// - `2.4.1-https`: a `url` is an HTTPS URL (section 2.4.1, MUST).
+/// - `4.7.5-no-self`: no Analysis Object lists its own index in `analysis`
+///   (section 4.7.5, MUST NOT).
+///
+/// The last four are in core-04 too. They are not applied to a 0.4.0
+/// container, whose report stays what the core-04 schema finds.
+fn rules_of_0_5_0(container: &Value, out: &mut Vec<SchemaFinding>) {
+    let names = |member: &str| -> Vec<&str> {
+        container
+            .get(member)
+            .and_then(Value::as_array)
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    };
+    let extensions = names("extensions");
+    for (index, name) in names("critical").into_iter().enumerate() {
+        if !extensions.contains(&name) {
+            out.push(SchemaFinding {
+                instance_path: format!("/critical/{index}"),
+                keyword: "4.1.3-critical-subset",
+                detail: format!("`{name}` is in `critical` and not in `extensions`"),
+            });
+        }
+    }
+
+    let objects = |array: &'static str| {
+        container
+            .get(array)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(move |(index, object)| (format!("/{array}/{index}"), object))
+    };
+    if extensions.is_empty() {
+        // A removed type is reported once, under the rule that removed it.
+        let removed_type =
+            |value: &str| REMOVED_DIALOG_TYPES_0_5_0.iter().any(|(_, t)| *t == value);
+        let mut undefined = |path: String, value: Option<&Value>, defined: &[&str]| {
+            if let Some(value) = value.and_then(Value::as_str)
+                && !defined.contains(&value)
+                && !(path.starts_with("/dialog/") && path.ends_with("/type") && removed_type(value))
+            {
+                out.push(SchemaFinding {
+                    instance_path: path,
+                    keyword: "4.1.3-present",
+                    detail: format!(
+                        "`{value}` is not a value core-05 defines, and `extensions` names no \
+                         extension that could define it"
+                    ),
+                });
+            }
+        };
+        for (array, member, defined) in CORE_VALUES_0_5_0 {
+            for (path, object) in objects(array) {
+                undefined(format!("{path}/{member}"), object.get(member), defined);
+            }
+        }
+        for (path, session) in objects("sessions") {
+            let references = session.get("sessions").and_then(Value::as_array);
+            for (index, reference) in references.into_iter().flatten().enumerate() {
+                undefined(
+                    format!("{path}/sessions/{index}/type"),
+                    reference.get("type"),
+                    REFERENCE_TYPES_0_5_0,
+                );
+            }
+        }
+    }
+
+    for (rule, array, members) in REMOVED_IN_0_5_0 {
+        let mut removed = |path: &str, object: &Value| {
+            for member in members.iter().filter(|m| object.get(**m).is_some()) {
+                out.push(SchemaFinding {
+                    instance_path: format!("{path}/{member}"),
+                    keyword: rule,
+                    detail: format!("`{member}` is a member of 0.4.0 that core-05 removed"),
+                });
+            }
+        };
+        if array.is_empty() {
+            removed("", container);
+        } else {
+            for (path, object) in objects(array) {
+                removed(&path, object);
+            }
+        }
+    }
+    for (path, dialog) in objects("dialog") {
+        for (rule, removed) in REMOVED_DIALOG_TYPES_0_5_0 {
+            if dialog.get("type").and_then(Value::as_str) == Some(removed) {
+                out.push(SchemaFinding {
+                    instance_path: format!("{path}/type"),
+                    keyword: rule,
+                    detail: format!(
+                        "`{removed}` is a Dialog Object type of 0.4.0 that core-05 removed"
+                    ),
+                });
+            }
+        }
+    }
+
+    // The forms of the strings that name content. A value of another JSON
+    // type is the schema's finding, so only strings are read here.
+    let links = ["redacted_from", "amended_from"]
+        .into_iter()
+        .filter_map(|name| Some((format!("/{name}"), container.get(name)?)));
+    let content = ["dialog", "attachments", "analysis"]
+        .into_iter()
+        .flat_map(objects)
+        .chain(links);
+    for (path, object) in content {
+        // Parameters after a `;` are let through: the examples in Appendix B
+        // of the draft carry them (`text/plain; charset=UTF-8`), and so
+        // vcon-server reads the rule.
+        if let Some(mediatype) = object.get("mediatype").and_then(Value::as_str)
+            && !is_mediatype(mediatype.split(';').next().unwrap_or_default().trim_end())
+        {
+            out.push(SchemaFinding {
+                instance_path: format!("{path}/mediatype"),
+                keyword: "2.2-mediatype",
+                detail: format!("`{mediatype}` is not a type, a slash and a subtype"),
+            });
+        }
+        let hashes: Vec<&str> = match object.get("content_hash") {
+            Some(Value::String(hash)) => vec![hash.as_str()],
+            Some(Value::Array(hashes)) => hashes.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        for hash in hashes.into_iter().filter(|hash| !is_content_hash(hash)) {
+            out.push(SchemaFinding {
+                instance_path: format!("{path}/content_hash"),
+                keyword: "2.2-content-hash",
+                detail: format!(
+                    "`{hash}` is not an algorithm in lower-case letters and digits, a hyphen \
+                     and a base64url digest"
+                ),
+            });
+        }
+        if let Some(url) = object.get("url").and_then(Value::as_str)
+            && !url
+                .get(..8)
+                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://") && url.len() > 8)
+        {
+            out.push(SchemaFinding {
+                instance_path: format!("{path}/url"),
+                keyword: "2.4.1-https",
+                detail: format!("`{url}` is not an HTTPS URL"),
+            });
+        }
+    }
+    for (index, (path, analysis)) in objects("analysis").enumerate() {
+        let own = |value: &Value| value.as_u64() == u64::try_from(index).ok();
+        let lists_itself = match analysis.get("analysis") {
+            Some(Value::Array(indices)) => indices.iter().any(own),
+            Some(one) => own(one),
+            None => false,
+        };
+        if lists_itself {
+            out.push(SchemaFinding {
+                instance_path: format!("{path}/analysis"),
+                keyword: "4.7.5-no-self",
+                detail: format!("Analysis Object {index} lists its own index"),
+            });
+        }
+    }
+}
+
+/// Is `text` a Mediatype as section 2.2 of both drafts defines one: a type, a
+/// slash and a subtype, each an [RFC 2045 section 5.1](https://www.rfc-editor.org/rfc/rfc2045.html#section-5.1) token, with no parameters?
+#[must_use]
+pub(crate) fn is_mediatype(text: &str) -> bool {
+    let is_token = |token: &str| {
+        !token.is_empty()
+            && token
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?=".contains(&b))
+    };
+    text.split_once('/')
+        .is_some_and(|(kind, subtype)| is_token(kind) && is_token(subtype))
+}
+
+/// Is `text` a ContentHash as section 2.2 of core-05 defines one: an
+/// algorithm of lower-case letters and digits ("MUST use only lowercase
+/// letters, and they MUST NOT contain hyphen characters"), a hyphen, and the
+/// digest in base64url?
+fn is_content_hash(text: &str) -> bool {
+    text.split_once('-').is_some_and(|(algorithm, digest)| {
+        !algorithm.is_empty()
+            && algorithm
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && !digest.is_empty()
+            && digest
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
+}
+
+/// The text every reference to a redacted string starts with (core-05
+/// section 4.1.16).
+const REDACTED_REF: &str = "__REDACTED_REF_";
+
+/// Note each `__REDACTED_REF_n` in a string of the container that
+/// `redacted_strings` has no entry for.
+///
+/// Section 4.1.16 of core-05: "a processor of the VCON MUST validate that -
+/// for each instance of the regular expression ... there is a corresponding
+/// entry in the redacted_strings array", and when there is none "the
+/// substring was not actually redacted, and the literal substring value is
+/// actually whatever matched". So a miss is text a party wrote, the container
+/// is still valid, and a reader shown the text should know it stands for
+/// nothing.
+///
+/// A reference is read as vcon-server reads one: [`REDACTED_REF`] and the
+/// longest run of ASCII digits after it, anywhere in a string value. A run
+/// with a leading zero or more than five digits can name no entry (`ref` is 1
+/// to 99999) and is not noted. The strings of `redacted_strings` itself are
+/// not searched.
+fn unmatched_references(container: &Value, out: &mut Vec<SchemaFinding>) {
+    let entries: BTreeSet<u64> = container
+        .get("redacted_strings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("ref").and_then(Value::as_u64))
+        .collect();
+    let Some(top) = container.as_object() else {
+        return;
+    };
+    for (name, value) in top {
+        if name != "redacted_strings" {
+            note_references(value, &format!("/{}", pointer_token(name)), &entries, out);
+        }
+    }
+}
+
+/// `unmatched_references` for one value and everything inside it.
+fn note_references(
+    value: &Value,
+    path: &str,
+    entries: &BTreeSet<u64>,
+    out: &mut Vec<SchemaFinding>,
+) {
+    match value {
+        Value::String(text) => {
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(REDACTED_REF) {
+                rest = &rest[at + REDACTED_REF.len()..];
+                let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+                let run = &rest[..digits];
+                rest = &rest[digits..];
+                if !(1..=5).contains(&digits) || run.starts_with('0') {
+                    continue;
+                }
+                if run.parse().is_ok_and(|n: u64| !entries.contains(&n)) {
+                    out.push(SchemaFinding {
+                        instance_path: path.to_owned(),
+                        keyword: "4.1.16-validate",
+                        detail: format!(
+                            "`{REDACTED_REF}{run}` has no entry in `redacted_strings`: it is \
+                             literal text, not a redaction"
+                        ),
+                    });
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                note_references(item, &format!("{path}/{index}"), entries, out);
+            }
+        }
+        Value::Object(members) => {
+            for (name, member) in members {
+                note_references(
+                    member,
+                    &format!("{path}/{}", pointer_token(name)),
+                    entries,
+                    out,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A member name as a JSON Pointer reference token ([RFC 6901 section 3](https://www.rfc-editor.org/rfc/rfc6901.html#section-3)).
+fn pointer_token(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains(['~', '/']) {
+        name.replace('~', "~0").replace('/', "~1").into()
+    } else {
+        name.into()
     }
 }
 
@@ -286,11 +842,14 @@ pub fn validate(container: &Value) -> SchemaReport {
 /// A whole function rather than a branch inside [`validate`] so a test can
 /// reach it without re-vendoring the schema. A guard whose effect nothing can
 /// exercise is a guard nobody knows works.
-fn outgrown(unimplemented: &BTreeSet<String>, schema_id: String) -> SchemaReport {
+fn outgrown(unimplemented: &BTreeSet<String>, syntax: Syntax, schema_id: String) -> SchemaReport {
     SchemaReport {
         verdict: SchemaVerdict::Invalid,
+        syntax: syntax.as_str(),
+        draft: syntax.draft(),
         schema_id,
-        schema_path: SCHEMA_PATH,
+        schema_path: syntax.schema_path(),
+        notes: Vec::new(),
         errors: vec![SchemaFinding {
             instance_path: String::new(),
             keyword: "$schema",
@@ -308,16 +867,46 @@ fn outgrown(unimplemented: &BTreeSet<String>, schema_id: String) -> SchemaReport
     }
 }
 
-/// Validate one instance against one schema node.
-fn check(node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding>) {
+/// `minimum` and `maximum`: the bounds a schema node puts on a number.
+fn check_bounds(
+    map: &serde_json::Map<String, Value>,
+    instance: &Value,
+    path: &str,
+    out: &mut Vec<SchemaFinding>,
+) {
+    let Some(actual) = instance.as_f64() else {
+        return;
+    };
+    if let Some(minimum) = map.get("minimum").and_then(Value::as_f64)
+        && actual < minimum
+    {
+        out.push(SchemaFinding {
+            instance_path: path.to_owned(),
+            keyword: "minimum",
+            detail: format!("{actual} is below the minimum {minimum}"),
+        });
+    }
+    if let Some(maximum) = map.get("maximum").and_then(Value::as_f64)
+        && actual > maximum
+    {
+        out.push(SchemaFinding {
+            instance_path: path.to_owned(),
+            keyword: "maximum",
+            detail: format!("{actual} is above the maximum {maximum}"),
+        });
+    }
+}
+
+/// Validate one instance against one node of the schema `root`.
+fn check(root: &Value, node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding>) {
     let Some(map) = node.as_object() else {
         return;
     };
 
     // draft-07: a `$ref` replaces its siblings rather than joining them.
     if let Some(reference) = map.get("$ref").and_then(Value::as_str) {
-        match resolve(reference) {
-            Some(target) => check(target, instance, path, out),
+        match resolve(root, reference) {
+            Some(target) => check(root, target, instance, path, out),
             None => out.push(SchemaFinding {
                 instance_path: path.to_owned(),
                 keyword: "$ref",
@@ -363,16 +952,7 @@ fn check(node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding
         });
     }
 
-    if let Some(minimum) = map.get("minimum").and_then(Value::as_f64)
-        && let Some(actual) = instance.as_f64()
-        && actual < minimum
-    {
-        out.push(SchemaFinding {
-            instance_path: path.to_owned(),
-            keyword: "minimum",
-            detail: format!("{actual} is below the minimum {minimum}"),
-        });
-    }
+    check_bounds(map, instance, path, out);
 
     if let Some(format) = map.get("format").and_then(Value::as_str)
         && let Some(text) = instance.as_str()
@@ -386,7 +966,7 @@ fn check(node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding
     }
 
     if let Some(branches) = map.get("anyOf").and_then(Value::as_array)
-        && !branches.iter().any(|b| passes(b, instance))
+        && !branches.iter().any(|b| passes(root, b, instance))
     {
         out.push(SchemaFinding {
             instance_path: path.to_owned(),
@@ -396,7 +976,10 @@ fn check(node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding
     }
 
     if let Some(branches) = map.get("oneOf").and_then(Value::as_array) {
-        let matched = branches.iter().filter(|b| passes(b, instance)).count();
+        let matched = branches
+            .iter()
+            .filter(|b| passes(root, b, instance))
+            .count();
         if matched != 1 {
             out.push(SchemaFinding {
                 instance_path: path.to_owned(),
@@ -409,9 +992,19 @@ fn check(node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding
         }
     }
 
-    check_conditionals(map, instance, path, out);
+    check_conditionals(root, map, instance, path, out);
 
     if let Some(object) = instance.as_object() {
+        if let Some(most) = map.get("maxProperties").and_then(Value::as_u64)
+            && object.len() as u64 > most
+        {
+            out.push(SchemaFinding {
+                instance_path: path.to_owned(),
+                keyword: "maxProperties",
+                detail: format!("has {} members; at most {most} are permitted", object.len()),
+            });
+        }
+
         if let Some(required) = map.get("required").and_then(Value::as_array) {
             let missing: Vec<String> = required
                 .iter()
@@ -431,7 +1024,7 @@ fn check(node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding
         if let Some(properties) = map.get("properties").and_then(Value::as_object) {
             for (name, subschema) in properties {
                 if let Some(value) = object.get(name) {
-                    check(subschema, value, &format!("{path}/{name}"), out);
+                    check(root, subschema, value, &format!("{path}/{name}"), out);
                 }
             }
         }
@@ -464,11 +1057,23 @@ fn check(node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding
         }
     }
 
-    if let Some(items) = map.get("items")
-        && let Some(array) = instance.as_array()
-    {
-        for (index, value) in array.iter().enumerate() {
-            check(items, value, &format!("{path}/{index}"), out);
+    if let Some(array) = instance.as_array() {
+        if let Some(least) = map.get("minItems").and_then(Value::as_u64)
+            && (array.len() as u64) < least
+        {
+            out.push(SchemaFinding {
+                instance_path: path.to_owned(),
+                keyword: "minItems",
+                detail: format!(
+                    "has {} elements; at least {least} are required",
+                    array.len()
+                ),
+            });
+        }
+        if let Some(items) = map.get("items") {
+            for (index, value) in array.iter().enumerate() {
+                check(root, items, value, &format!("{path}/{index}"), out);
+            }
         }
     }
 }
@@ -476,6 +1081,7 @@ fn check(node: &Value, instance: &Value, path: &str, out: &mut Vec<SchemaFinding
 /// The draft-07 combinators the core-04 schema introduced: `allOf`, `if` with
 /// `then` and `else`, and `not`.
 fn check_conditionals(
+    root: &Value,
     map: &serde_json::Map<String, Value>,
     instance: &Value,
     path: &str,
@@ -487,30 +1093,30 @@ fn check_conditionals(
     // "branch 0 of 9 failed" cannot.
     if let Some(branches) = map.get("allOf").and_then(Value::as_array) {
         for branch in branches {
-            check(branch, instance, path, out);
+            check(root, branch, instance, path, out);
         }
     }
 
     // draft-07 `if`: the condition only selects which of `then` and `else`
     // applies, and is never itself a finding.
     if let Some(condition) = map.get("if") {
-        let branch = if passes(condition, instance) {
+        let branch = if passes(root, condition, instance) {
             map.get("then")
         } else {
             map.get("else")
         };
         if let Some(branch) = branch {
-            check(branch, instance, path, out);
+            check(root, branch, instance, path, out);
         }
     }
 
     if let Some(forbidden) = map.get("not")
-        && passes(forbidden, instance)
+        && passes(root, forbidden, instance)
     {
         out.push(SchemaFinding {
             instance_path: path.to_owned(),
             keyword: "not",
-            detail: forbidden_detail(forbidden, instance),
+            detail: forbidden_detail(root, forbidden, instance),
         });
     }
 }
@@ -522,10 +1128,10 @@ fn check_conditionals(
 /// type, written as `required` lists. So the detail names the properties the
 /// instance carries from those lists. Any other `not` gets a generic sentence
 /// rather than an invented explanation.
-fn forbidden_detail(forbidden: &Value, instance: &Value) -> String {
+fn forbidden_detail(root: &Value, forbidden: &Value, instance: &Value) -> String {
     let mut lists: Vec<&Value> = vec![forbidden];
     if let Some(branches) = forbidden.get("anyOf").and_then(Value::as_array) {
-        lists.extend(branches.iter().filter(|b| passes(b, instance)));
+        lists.extend(branches.iter().filter(|b| passes(root, b, instance)));
     }
     let present: Vec<String> = lists
         .iter()
@@ -549,9 +1155,9 @@ fn forbidden_detail(forbidden: &Value, instance: &Value) -> String {
 ///
 /// The branch test `anyOf`, `oneOf`, `if` and `not` need. It runs the same [`check`], so a
 /// branch and a top-level constraint can never be judged by two rules.
-fn passes(node: &Value, instance: &Value) -> bool {
+fn passes(root: &Value, node: &Value, instance: &Value) -> bool {
     let mut findings = Vec::new();
-    check(node, instance, "", &mut findings);
+    check(root, node, instance, "", &mut findings);
     findings.is_empty()
 }
 
@@ -562,9 +1168,9 @@ fn passes(node: &Value, instance: &Value) -> bool {
 /// the network to decide whether a container is well formed is a validator no
 /// air-gapped capture host can run. A reference this cannot resolve is
 /// reported, never assumed to pass.
-fn resolve(reference: &str) -> Option<&'static Value> {
+fn resolve<'s>(root: &'s Value, reference: &str) -> Option<&'s Value> {
     let name = reference.strip_prefix("#/definitions/")?;
-    schema().get("definitions")?.get(name)
+    root.get("definitions")?.get(name)
 }
 
 /// The JSON type name of a value, in the schema's vocabulary.
@@ -872,7 +1478,7 @@ mod tests {
         // different questions.
         let reference = jsonschema::options()
             .should_validate_formats(true)
-            .build(schema())
+            .build(Syntax::V0_4_0.schema())
             .map_err(|e| format!("the vendored schema compiles: {e:?}"))?;
         let documents = corpus();
         assert!(
@@ -895,7 +1501,7 @@ mod tests {
         );
 
         for (label, document) in &documents {
-            let mine = validate(document);
+            let mine = validate_as(document, Syntax::V0_4_0);
             assert_eq!(
                 agrees(&mine),
                 reference.is_valid(document),
@@ -915,14 +1521,17 @@ mod tests {
     /// answering "valid" while checking less than it used to.
     #[test]
     fn the_vendored_schema_uses_no_keyword_this_validator_ignores() -> Result<(), TestError> {
-        let unimplemented = unimplemented_keywords();
-        assert!(
-            unimplemented.is_empty(),
-            "the vendored schema uses keyword(s) this validator does not \
-             implement: {unimplemented:?}. Implement them in \
-             src/output/vcon_schema.rs -- do NOT add them to the ignore list, \
-             which would make every validation certify less than it claims"
-        );
+        for syntax in Syntax::ALL {
+            let unimplemented = unimplemented_keywords(syntax);
+            assert!(
+                unimplemented.is_empty(),
+                "the vendored {} schema uses keyword(s) this validator does not \
+                 implement: {unimplemented:?}. Implement them in \
+                 src/output/vcon_schema.rs -- do NOT add them to the ignore list, \
+                 which would make every validation certify less than it claims",
+                syntax.as_str()
+            );
+        }
 
         // Anti-vacuity: the walk has to actually be reading the file. An
         // extractor that returned early would produce an empty set too.
@@ -939,9 +1548,16 @@ mod tests {
             "not",
         ] {
             assert!(
-                SCHEMA_TEXT.contains(&format!("\"{keyword}\"")),
+                SCHEMA_TEXT_0_4_0.contains(&format!("\"{keyword}\"")),
                 "`{keyword}` is not in the vendored schema, so the walk above \
                  is not exercising the branch that handles it"
+            );
+        }
+        // The three keywords the core-05 schema added to the set.
+        for keyword in ["maxProperties", "maximum", "minItems"] {
+            assert!(
+                SCHEMA_TEXT_0_5_0.contains(&format!("\"{keyword}\"")),
+                "`{keyword}` is not in the vendored 0.5.0 schema"
             );
         }
         Ok(())
@@ -994,6 +1610,7 @@ mod tests {
             ]
             .into_iter()
             .collect(),
+            Syntax::V0_4_0,
             "https://example.invalid/schema".to_owned(),
         );
         assert_eq!(
@@ -1036,7 +1653,9 @@ mod tests {
             "nothing here departs from the schema: {report:?}"
         );
         assert!(report.errors.is_empty(), "{report:?}");
-        assert_eq!(report.schema_path, SCHEMA_PATH);
+        assert_eq!(report.schema_path, "tests/schemas/vcon.schema.json");
+        assert_eq!(report.syntax, "0.4.0", "the version the container names");
+        assert_eq!(report.draft, "draft-ietf-vcon-vcon-core-04", "{report:?}");
         assert!(
             report.schema_id.contains("vcon"),
             "the report must name the schema it read: {report:?}"
@@ -1119,7 +1738,7 @@ mod tests {
     fn the_uuid_format_is_enforced_here_and_annotated_by_the_reference() -> Result<(), TestError> {
         let reference = jsonschema::options()
             .should_validate_formats(true)
-            .build(schema())
+            .build(Syntax::V0_4_0.schema())
             .map_err(|e| format!("the vendored schema compiles: {e:?}"))?;
         let mut container = minimal();
         container["uuid"] = json!("not-a-uuid");
@@ -1420,6 +2039,563 @@ mod tests {
                 report.errors
             );
         }
+        Ok(())
+    }
+
+    // ── Validation by the version a container names ──
+
+    /// The smallest 0.5.0 container the schema accepts.
+    fn minimal_0_5_0() -> Value {
+        json!({
+            "vcon": "0.5.0",
+            "uuid": "018f3a2b-4c5d-8e6f-9012-3456789abcde",
+            "created_at": "2026-09-01T12:00:00Z",
+        })
+    }
+
+    /// A 0.5.0 container with one Session Object and these Dialog Objects.
+    fn with_dialogs_0_5_0(dialog: Value) -> Value {
+        let mut container = minimal_0_5_0();
+        let indices: Vec<usize> = (0..dialog.as_array().map_or(0, Vec::len)).collect();
+        container["parties"] = json!([{"name": "Alice"}]);
+        container["sessions"] = json!([{"parties": [0], "dialog": indices}]);
+        container["dialog"] = dialog;
+        container
+    }
+
+    /// The findings of a report as `(path, keyword)` pairs.
+    fn found(report: &SchemaReport) -> Vec<(&str, &str)> {
+        report
+            .errors
+            .iter()
+            .map(|e| (e.instance_path.as_str(), e.keyword))
+            .collect()
+    }
+
+    /// A container is judged by the draft its `vcon` member names, and the
+    /// report says which.
+    #[test]
+    fn a_container_is_judged_by_the_version_it_names() -> Result<(), TestError> {
+        let report = validate(&minimal());
+        assert_eq!(report.verdict, SchemaVerdict::Valid, "{report:?}");
+        assert_eq!(
+            (report.syntax, report.draft, report.schema_path),
+            (
+                "0.4.0",
+                "draft-ietf-vcon-vcon-core-04",
+                "tests/schemas/vcon.schema.json"
+            ),
+            "a 0.4.0 container is judged by core-04"
+        );
+
+        let report = validate(&minimal_0_5_0());
+        assert_eq!(report.verdict, SchemaVerdict::Valid, "{report:?}");
+        assert_eq!(
+            (report.syntax, report.draft, report.schema_path),
+            (
+                "0.5.0",
+                "draft-ietf-vcon-vcon-core-05",
+                "tests/schemas/vcon-0.5.0.schema.json"
+            ),
+            "a 0.5.0 container is judged by core-05"
+        );
+        Ok(())
+    }
+
+    /// One container, two verdicts: what the version says decides.
+    ///
+    /// core-05 section 4.5.1 allows a Dialog Object that is completely empty
+    /// and core-04 requires `type`; core-04 has no Session Object and core-05
+    /// section 4.1.10 requires one beside any Dialog Object.
+    #[test]
+    fn the_same_members_are_valid_under_one_version_and_not_the_other() -> Result<(), TestError> {
+        let mut container = with_dialogs_0_5_0(json!([{}]));
+        let report = validate(&container);
+        assert_eq!(
+            report.verdict,
+            SchemaVerdict::Valid,
+            "an empty Dialog Object is valid in 0.5.0: {report:?}"
+        );
+
+        container["vcon"] = json!("0.4.0");
+        let report = validate(&container);
+        assert_eq!(
+            found(&report),
+            [("/dialog/0", "required")],
+            "and lacks its `type` in 0.4.0: {report:?}"
+        );
+
+        let mut container = with_dialog(json!({"type": "recording"}));
+        assert_eq!(
+            validate(&container).verdict,
+            SchemaVerdict::Valid,
+            "0.4.0 has no sessions"
+        );
+        container["vcon"] = json!("0.5.0");
+        let report = validate(&container);
+        assert_eq!(
+            found(&report),
+            [("", "required")],
+            "a 0.5.0 dialog needs a session: {report:?}"
+        );
+        assert!(
+            report.errors[0].detail.contains("sessions"),
+            "the finding names the member: {report:?}"
+        );
+        container["sessions"] = json!([]);
+        assert_eq!(
+            found(&validate(&container)),
+            [("/sessions", "minItems")],
+            "an empty `sessions` is no Session Object"
+        );
+        Ok(())
+    }
+
+    /// A container that names no version is valid when it keeps the rules of
+    /// either, and the report says which it kept.
+    #[test]
+    fn a_container_that_names_no_version_is_valid_under_either() -> Result<(), TestError> {
+        let mut old = with_dialog(json!({"type": "recording", "party_history": []}));
+        let mut new = with_dialogs_0_5_0(json!([{}]));
+        for container in [&mut old, &mut new] {
+            container.as_object_mut().ok_or("an object")?.remove("vcon");
+        }
+        let report = validate(&old);
+        assert_eq!(
+            (report.verdict, report.syntax),
+            (SchemaVerdict::Valid, "0.4.0"),
+            "{report:?}"
+        );
+        let report = validate(&new);
+        assert_eq!(
+            (report.verdict, report.syntax),
+            (SchemaVerdict::Valid, "0.5.0"),
+            "{report:?}"
+        );
+
+        // Neither: the findings are those of the version its members are of.
+        old["dialog"][0]["start"] = json!("yesterday");
+        let report = validate(&old);
+        assert_eq!(report.syntax, "0.4.0", "no member of 0.5.0: {report:?}");
+        assert_eq!(
+            found(&report),
+            [("/dialog/0/start", "format")],
+            "{report:?}"
+        );
+        new["sessions"][0]["start"] = json!("yesterday");
+        let report = validate(&new);
+        assert_eq!(report.syntax, "0.5.0", "it has `sessions`: {report:?}");
+        assert_eq!(
+            found(&report),
+            [("/sessions/0/start", "format")],
+            "{report:?}"
+        );
+        Ok(())
+    }
+
+    /// A `vcon` that is neither `0.4.0` nor `0.5.0` is a finding at `/vcon`,
+    /// and the rest is judged by core-05.
+    #[test]
+    fn any_other_version_is_a_finding_and_is_judged_by_core_05() -> Result<(), TestError> {
+        for version in [json!("0.0.2"), json!("0.6.0"), json!(0.5), json!(null)] {
+            let mut container = minimal_0_5_0();
+            container["vcon"] = version.clone();
+            let report = validate(&container);
+            assert_eq!(report.syntax, "0.5.0", "{version}: {report:?}");
+            assert_eq!(report.verdict, SchemaVerdict::Invalid, "{version}");
+            assert!(
+                report.errors.iter().all(|e| e.instance_path == "/vcon"),
+                "{version}: only the version is wrong: {report:?}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A value an extension defines is valid when `extensions` names an
+    /// extension, and a finding when it names none (core-05 sections 2.5 and
+    /// 4.1.3). core-04's closed set refuses the value either way.
+    #[test]
+    fn an_extension_value_needs_extensions_to_name_one() -> Result<(), TestError> {
+        let mut container = with_dialogs_0_5_0(json!([
+            {"type": "screen-share", "start": "2026-09-01T12:00:00Z"},
+            {"type": "incomplete", "start": "2026-09-01T12:00:00Z", "disposition": "blocked"},
+            {"type": "text", "start": "2026-09-01T12:00:00Z", "mediatype": "text/plain",
+             "body": "aGk", "encoding": "base64"}
+        ]));
+        container["events"] = json!([
+            {"type": "tool-call", "time": "2026-09-01T12:00:01Z"}
+        ]);
+        container["sessions"][0]["sessions"] = json!([{"session": 0, "type": "replay"}]);
+        let report = validate(&container);
+        assert_eq!(
+            found(&report),
+            [
+                ("/dialog/0/type", "4.1.3-present"),
+                ("/dialog/1/disposition", "4.1.3-present"),
+                ("/dialog/2/encoding", "4.1.3-present"),
+                ("/events/0/type", "4.1.3-present"),
+                ("/sessions/0/sessions/0/type", "4.1.3-present"),
+            ],
+            "{report:?}"
+        );
+
+        container["extensions"] = json!(["example-screen"]);
+        let report = validate(&container);
+        assert_eq!(report.verdict, SchemaVerdict::Valid, "{report:?}");
+
+        let mut old = with_dialog(json!({"type": "screen-share"}));
+        old["extensions"] = json!(["example-screen"]);
+        assert_eq!(
+            found(&validate(&old)),
+            [("/dialog/0/type", "enum")],
+            "core-04 closes the set of types"
+        );
+        Ok(())
+    }
+
+    /// Every name in `critical` is also in `extensions` (core-05 section
+    /// 4.1.3), which the schema cannot state.
+    #[test]
+    fn critical_is_a_subset_of_extensions() -> Result<(), TestError> {
+        let mut container = minimal_0_5_0();
+        container["critical"] = json!(["a", "b"]);
+        container["extensions"] = json!(["b"]);
+        let report = validate(&container);
+        assert_eq!(
+            found(&report),
+            [("/critical/0", "4.1.3-critical-subset")],
+            "{report:?}"
+        );
+        assert!(report.errors[0].detail.contains("`a`"), "{report:?}");
+
+        container["extensions"] = json!(["b", "a"]);
+        assert_eq!(
+            validate(&container).verdict,
+            SchemaVerdict::Valid,
+            "both critical names are extensions the vCon lists"
+        );
+
+        // core-04 made the same sentence a SHOULD, and its schema is silent.
+        container["vcon"] = json!("0.4.0");
+        container["extensions"] = json!([]);
+        assert_eq!(
+            validate(&container).verdict,
+            SchemaVerdict::Valid,
+            "the core-04 schema does not hold `critical` to `extensions`"
+        );
+        Ok(())
+    }
+
+    /// A member or a Dialog Object type that core-05 removed is a finding in
+    /// a container that says it is 0.5.0, each under its rule.
+    #[test]
+    fn what_core_05_removed_is_refused_under_0_5_0() -> Result<(), TestError> {
+        let mut container = with_dialogs_0_5_0(json!([
+            {"type": "recording", "originator": 0, "party_history": []},
+            {"type": "transfer", "transferee": 0, "transferor": 0, "transfer_target": 0,
+             "original": 0, "target_dialog": 0},
+            {"type": "recording-set", "recordings": [0]},
+            {"type": "recording", "recording_set": 2, "consultation": 0}
+        ]));
+        container["extensions"] = json!(["example"]);
+        container["redacted"] = json!({"type": "x"});
+        let report = validate(&container);
+        let mut rules: Vec<&str> = report.errors.iter().map(|e| e.keyword).collect();
+        rules.dedup();
+        assert_eq!(
+            rules,
+            [
+                "4.1.8-renamed",
+                "4.5-removed-transfer",
+                "4.5-removed-set",
+                "4.5-removed-history",
+                "4.5-removed-originator",
+                "4.5-removed-transfer",
+                "4.5-removed-set",
+            ],
+            "{report:?}"
+        );
+        assert_eq!(
+            report.errors.len(),
+            13,
+            "one finding a member or type: {report:?}"
+        );
+
+        // With no extension named, a removed type is still one finding.
+        let transfer = with_dialogs_0_5_0(json!([{"type": "transfer"}]));
+        assert_eq!(
+            found(&validate(&transfer)),
+            [("/dialog/0/type", "4.5-removed-transfer")],
+            "not also a value no extension defines"
+        );
+
+        let mut amended = minimal_0_5_0();
+        amended["amended"] = json!({"uuid": "018f3a2b-4c5d-8e6f-9012-3456789abcde"});
+        assert_eq!(
+            found(&validate(&amended)),
+            [("/amended", "4.1.9-renamed")],
+            "core-05 names it `amended_from`"
+        );
+        Ok(())
+    }
+
+    /// The forms section 2.2 and 2.4.1 of core-05 require of a string that
+    /// names content, and the self-reference section 4.7.5 forbids: rules the
+    /// schema types as `string` and no more.
+    #[test]
+    fn the_forms_of_content_strings_are_checked_under_0_5_0() -> Result<(), TestError> {
+        let hash = "sha512-GLy6IPaIUM1GqzZqfIPZlWjaDsNgNvZM0iCONNThnH0a75fhUM6cYzLZ5GynSURREvZwmOh54-2lRRieyj82UQ";
+        let good = json!({
+            "type": "recording", "start": "2026-09-01T12:00:00Z",
+            "mediatype": "text/plain; charset=UTF-8",
+            "url": "https://example.com/a.wav", "content_hash": [hash, "sha256-abc_DEF-123"]
+        });
+        let container = with_dialogs_0_5_0(json!([good]));
+        let report = validate(&container);
+        assert_eq!(report.verdict, SchemaVerdict::Valid, "{report:?}");
+
+        let mut bad = with_dialogs_0_5_0(json!([{
+            "type": "recording", "start": "2026-09-01T12:00:00Z",
+            "mediatype": "wav", "url": "http://example.com/a.wav",
+            "content_hash": ["SHA512-abc", hash, "sha512abc", "sha512-a+b/c="]
+        }]));
+        bad["analysis"] = json!([
+            {"type": "summary", "vendor": "v", "analysis": 0},
+            {"type": "summary", "vendor": "v", "analysis": [0, 1], "mediatype": "text"}
+        ]);
+        bad["amended_from"] = json!({"url": "ftp://example.com/p", "content_hash": "sha512"});
+        let report = validate(&bad);
+        assert_eq!(
+            found(&report),
+            [
+                ("/dialog/0/mediatype", "2.2-mediatype"),
+                ("/dialog/0/content_hash", "2.2-content-hash"),
+                ("/dialog/0/content_hash", "2.2-content-hash"),
+                ("/dialog/0/content_hash", "2.2-content-hash"),
+                ("/dialog/0/url", "2.4.1-https"),
+                ("/analysis/1/mediatype", "2.2-mediatype"),
+                ("/amended_from/content_hash", "2.2-content-hash"),
+                ("/amended_from/url", "2.4.1-https"),
+                ("/analysis/0/analysis", "4.7.5-no-self"),
+                ("/analysis/1/analysis", "4.7.5-no-self"),
+            ],
+            "{report:?}"
+        );
+
+        // core-04 has the same sentences; its report stays the schema's.
+        bad["vcon"] = json!("0.4.0");
+        bad.as_object_mut().ok_or("an object")?.remove("sessions");
+        let report = validate(&bad);
+        assert!(
+            report
+                .errors
+                .iter()
+                .all(|e| !e.keyword.starts_with(|c: char| c.is_ascii_digit())),
+            "no rule beyond the schema is applied to 0.4.0: {report:?}"
+        );
+        Ok(())
+    }
+
+    /// The renamed links are exclusive under 0.5.0 as the old names were
+    /// under 0.4.0 (section 4.1.8 of both drafts).
+    #[test]
+    fn redacted_from_and_amended_from_are_exclusive() -> Result<(), TestError> {
+        let mut container = minimal_0_5_0();
+        let uuid = "018f3a2b-4c5d-8e6f-9012-3456789abcde";
+        container["redacted_from"] = json!({"uuid": uuid, "type": "UNSPECIFIED"});
+        assert_eq!(
+            validate(&container).verdict,
+            SchemaVerdict::Valid,
+            "`redacted_from` alone"
+        );
+        container["amended_from"] = json!({"uuid": uuid});
+        let report = validate(&container);
+        assert_eq!(found(&report), [("", "not")], "{report:?}");
+        assert!(
+            report.errors[0]
+                .detail
+                .contains("`redacted_from` and `amended_from`"),
+            "{report:?}"
+        );
+        Ok(())
+    }
+
+    /// A `__REDACTED_REF_n` without an entry is noted and is not a finding:
+    /// core-05 section 4.1.16 reads it as text a party wrote.
+    #[test]
+    fn a_reference_without_an_entry_is_a_note_and_not_a_finding() -> Result<(), TestError> {
+        let mut container = with_dialogs_0_5_0(json!([{
+            "type": "text", "start": "2026-09-01T12:00:00Z", "mediatype": "text/plain",
+            "encoding": "none",
+            "body": "card __REDACTED_REF_1, pin __REDACTED_REF_3. __REDACTED_REF_03 \
+                     __REDACTED_REF_123456 __REDACTED_REF_ __REDACTED_REF_99999"
+        }]));
+        container["subject"] = json!("__REDACTED_REF_2");
+        container["redacted_strings"] = json!([
+            {"ref": 1, "type": "FIN_ID_NUM"},
+            {"ref": 2, "orig": "said __REDACTED_REF_7"}
+        ]);
+        let report = validate(&container);
+        assert_eq!(report.verdict, SchemaVerdict::Valid, "{report:?}");
+        let notes: Vec<(&str, &str, &str)> = report
+            .notes
+            .iter()
+            .map(|n| (n.instance_path.as_str(), n.keyword, n.detail.as_str()))
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                (
+                    "/dialog/0/body",
+                    "4.1.16-validate",
+                    "`__REDACTED_REF_3` has no entry in `redacted_strings`: it is literal \
+                     text, not a redaction"
+                ),
+                (
+                    "/dialog/0/body",
+                    "4.1.16-validate",
+                    "`__REDACTED_REF_99999` has no entry in `redacted_strings`: it is \
+                     literal text, not a redaction"
+                ),
+            ],
+            "entries 1 and 2 exist; a leading zero and six digits name no entry"
+        );
+
+        // The schema bounds `ref` (section 4.8.1): 1 to 99999.
+        container["redacted_strings"] = json!([{"ref": 0}, {"ref": 100_000}]);
+        assert_eq!(
+            found(&validate(&container)),
+            [
+                ("/redacted_strings/0/ref", "minimum"),
+                ("/redacted_strings/1/ref", "maximum"),
+            ],
+            "a `ref` outside 1 to 99999"
+        );
+
+        // A 0.4.0 container has no string redaction to read.
+        let mut old = minimal();
+        old["subject"] = json!("__REDACTED_REF_2");
+        assert!(
+            validate(&old).notes.is_empty(),
+            "0.4.0 has no such reference"
+        );
+        Ok(())
+    }
+
+    /// The unsigned examples core-05 prints in its Appendix B are valid as
+    /// 0.5.0. They are the working group's files, with one change the README
+    /// beside them records: the mail domain of the two email examples.
+    ///
+    /// The publisher's own conforming containers. A validator that refuses
+    /// one is checking a rule the draft does not have.
+    #[test]
+    fn the_core_05_appendix_b_examples_are_valid() -> Result<(), TestError> {
+        use sha2::{Digest, Sha256};
+
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/vcon-core-05-examples");
+        for (file, sha256) in [
+            (
+                "ab_call_int_rec.vcon",
+                "8e157ab3aa3175e8d4dbe3b130146c3db15fe693c15d874f7b2864ab67fc8580",
+            ),
+            (
+                "ab_email_acct_prob_thread.vcon",
+                "89f864b748e900498e0932c7a235a57742149e8bbcc001a1bae9f6c00685c375",
+            ),
+            (
+                "ab_email_prob_followup_text_thread.vcon",
+                "8da1905c350e81bcdd3dfd3562026bd8d1bd66db211601ea3e36380487e67e1c",
+            ),
+            (
+                "ab_call_ext_rec.vcon",
+                "0aad18336c7cedce4b6b9fa60d63b328e375670128b789068821f6b5c290d68b",
+            ),
+            (
+                "ab_call_ext_rec_analysis.vcon",
+                "145e62d25b81b4875e0537481f3e177afc489d60942d039d5c6d2e8aa6a2d412",
+            ),
+            (
+                "ab_call_ext_rec_redacted.vcon",
+                "980df33a6f4d21e540a135501129c7378a4710d26fe6bf45850d57c43fdab84f",
+            ),
+        ] {
+            let bytes = std::fs::read(dir.join(file)).map_err(|e| format!("{file}: {e}"))?;
+            let digest: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(digest, sha256, "{file} is not the publisher's file");
+            let report = validate(&serde_json::from_slice(&bytes)?);
+            assert_eq!(report.syntax, "0.5.0", "{file}");
+            assert_eq!(report.verdict, SchemaVerdict::Valid, "{file}: {report:?}");
+        }
+        Ok(())
+    }
+
+    /// The core-05 schema as this validator reads it and as a draft-07 engine
+    /// reads it give one answer, over vcon-server's conformance vectors and
+    /// the draft's own examples.
+    ///
+    /// The second half of
+    /// `the_validator_agrees_with_a_reference_implementation`, for the schema
+    /// that brought `maxProperties`, `minItems` and `maximum`. Only what the
+    /// schema finds is compared: the rules of `rules_of_0_5_0` are not in
+    /// it. The `uuid` format is set aside as it is there.
+    #[test]
+    fn the_core_05_schema_is_read_as_a_reference_implementation_reads_it() -> Result<(), TestError>
+    {
+        let reference = jsonschema::options()
+            .should_validate_formats(true)
+            .build(Syntax::V0_5_0.schema())
+            .map_err(|e| format!("the vendored schema compiles: {e:?}"))?;
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let mut files = Vec::new();
+        for dir in [
+            "vcon-conformance/core-05/valid",
+            "vcon-conformance/core-05/invalid",
+            "vcon-core-05-examples",
+        ] {
+            for entry in std::fs::read_dir(fixtures.join(dir)).map_err(|e| format!("{dir}: {e}"))? {
+                let path = entry?.path();
+                if path.extension().is_some_and(|e| e == "vcon") {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        let (mut valid, mut invalid) = (0, 0);
+        for path in &files {
+            let Ok(document) = serde_json::from_slice::<Value>(&std::fs::read(path)?) else {
+                continue;
+            };
+            let mine: Vec<SchemaFinding> = schema_findings(&document, Syntax::V0_5_0)
+                .into_iter()
+                .filter(|f| !(f.keyword == "format" && f.detail.ends_with("is not a valid uuid")))
+                .collect();
+            let theirs: BTreeSet<String> = reference
+                .iter_errors(&document)
+                .map(|e| e.instance_path().as_str().to_owned())
+                .collect();
+            let paths: BTreeSet<String> = mine.iter().map(|f| f.instance_path.clone()).collect();
+            assert_eq!(
+                paths,
+                theirs,
+                "{}: this validator and the reference disagree on where the schema is \
+                 broken. Mine: {mine:?}",
+                path.display()
+            );
+            if mine.is_empty() {
+                valid += 1;
+            } else {
+                invalid += 1;
+            }
+        }
+        assert!(
+            valid >= 40 && invalid >= 40,
+            "both answers must occur often: {valid} valid, {invalid} invalid of {}",
+            files.len()
+        );
         Ok(())
     }
 }

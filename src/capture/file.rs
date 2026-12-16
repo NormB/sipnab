@@ -522,8 +522,9 @@ fn open_vcon(
     // call. The analysis carries the same findings.
     if !rebuilt.provenance.schema_findings.is_empty() {
         tracing::warn!(
-            "'{name}' fails the draft-ietf-vcon-vcon-core-04 schema ({}); its SIP is \
+            "'{name}' fails the {} schema ({}); its SIP is \
              read regardless, and the analysis carries the finding(s)",
+            rebuilt.provenance.schema_draft,
             rebuilt.provenance.schema_findings.join("; ")
         );
     }

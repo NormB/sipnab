@@ -280,6 +280,11 @@ checked against https://ietf.org/vcon/schemas/unsigned-vcon.json (tests/schemas/
 valid    call.vcon
 ```
 
+The default file is the schema of a `0.4.0` container, which is what sipnab
+writes. For a container that names `0.5.0`, pass
+`--schema tests/schemas/vcon-0.5.0.schema.json`. The program checks every
+file against the one schema you give it.
+
 A failed call passes. So does a call that completed without exported media.
 
 - sipnab writes its Dialog Object as the `recording` placeholder of

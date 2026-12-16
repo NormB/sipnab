@@ -145,6 +145,19 @@ VENDORED = [
         "License, as the repository's CONTRIBUTING.md states",
         "b3c1ae28041dea304c978a0e9e04da18253fa58517ad3472a6adf1167c01a8d9",
     ),
+    (
+        "tests/schemas/vcon-0.5.0.schema.json",
+        "vCon JSON schema: `vcon_json_schema.json` of the IETF vCon working "
+        "group's draft-ietf-vcon-vcon-core repository, unmodified. Compiled "
+        "into the binary as the schema a vCon that names syntax 0.5.0 is "
+        "checked against.",
+        "commit 61edfa1de595b62ca73d8f55f595f18f7fe1de80, tag "
+        "draft-ietf-vcon-vcon-core-05",
+        "<https://github.com/ietf-wg-vcon/draft-ietf-vcon-vcon-core>",
+        "IETF Trust Legal Provisions; code components under the Simplified BSD "
+        "License, as the repository's CONTRIBUTING.md states",
+        "87285e19c3df2520f9c5bf370f7a31aaad1a2f8e882559ef63d6fb1249948f44",
+    ),
 ]
 
 # Source files adapted from another project's code and compiled into sipnab.

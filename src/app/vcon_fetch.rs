@@ -968,7 +968,8 @@ pub struct Held {
     /// verified against: present when a signed container verified, or an
     /// encrypted one was decrypted and its signature verified.
     pub signer: Option<String>,
-    /// What the core-04 schema found in the vCon, one line each: in
+    /// What the rules of the version the vCon names found in it
+    /// ([`crate::output::vcon_schema::validate`]), one line each: in
     /// [`Self::bytes`], or for a signed container in the vCon it signs.
     /// Empty for a container left encrypted, which the schema cannot read.
     pub findings: Vec<String>,
@@ -1150,9 +1151,10 @@ pub struct InlineVcon {
     /// Whether sipnab decrypted an encrypted container with
     /// `[vcon_fetch] decrypt_key`.
     pub decrypted: bool,
-    /// Where the container fails the draft-ietf-vcon-vcon-core-04 schema,
-    /// one line each. Empty for a valid container and for one left
-    /// encrypted.
+    /// Where the container fails the rules of the vCon version its `vcon`
+    /// member names, one line each: the draft-ietf-vcon-vcon-core-04 schema
+    /// for `0.4.0`, and what the validate report applies for any other.
+    /// Empty for a valid container and for one left encrypted.
     pub schema_findings: Vec<String>,
     /// The version of this answer's shape.
     pub schema_version: u32,
@@ -1172,7 +1174,7 @@ pub struct InlineVcon {
     pub uuid: String,
 }
 
-/// What the core-04 schema finds in `doc`, one line each.
+/// What the rules of the version `doc` names find in it, one line each.
 fn schema_findings(doc: &serde_json::Value) -> Vec<String> {
     crate::output::vcon_schema::validate(doc)
         .errors

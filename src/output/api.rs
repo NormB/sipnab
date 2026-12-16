@@ -3899,7 +3899,7 @@ async fn get_lint(
     path = "/v1/vcon/validate",
     tag = "operations",
     summary = "Validate a vCon container",
-    description = "Check a vCon container a caller holds against sipnab's vendored schema, the producer-and-conserver boundary where a store that would refuse a container can tell whoever built it, before it is stored.\n\nThe schema is the working group's draft-ietf-vcon-vcon-core-04 schema, unmodified. `verdict` is `valid` or `invalid`, and `errors` names every finding. The MCP `validate_vcon` tool runs the same `vcon_schema::validate`.",
+    description = "Check a vCon container a caller holds by the rules of the version its `vcon` member names, the producer-and-conserver boundary where a store that would refuse a container can tell whoever built it, before it is stored.\n\nA `0.4.0` container is checked against the working group's draft-ietf-vcon-vcon-core-04 schema and a `0.5.0` container against its draft-ietf-vcon-vcon-core-05 schema, both unmodified, and by the core-05 rules a schema cannot state. A container that names no version is valid when it keeps the rules of either; any other version is a finding at `/vcon`. `syntax` and `draft` say which rules gave the answer. `verdict` is `valid` or `invalid`, `errors` names every finding, and `notes` holds what the verdict does not turn on. The MCP `validate_vcon` tool runs the same `vcon_schema::validate`.",
     request_body(content = serde_json::Value, description = "The vCon container to validate, in the unsigned, signed or encrypted form; the gzip format with Content-Type application/vcon+gzip.", content_type = "application/json"),
     security(("bearer" = [])),
     responses(
@@ -10626,7 +10626,15 @@ mod tests {
         let body = body_to_string(resp.into_body()).await?;
         let parsed: Value =
             serde_json::from_str(&body).map_err(|e| format!("valid JSON: {e:?}"))?;
-        assert_eq!(parsed["schema_version"], 2);
+        assert_eq!(parsed["schema_version"], 3);
+        assert_eq!(
+            (&parsed["syntax"], &parsed["draft"]),
+            (
+                &serde_json::json!("0.4.0"),
+                &serde_json::json!("draft-ietf-vcon-vcon-core-04")
+            ),
+            "a body that names no version and has no member of 0.5.0: {parsed}"
+        );
         assert_eq!(parsed["verdict"], "invalid");
         assert!(
             !parsed["errors"].as_array().ok_or("errors")?.is_empty(),
@@ -10636,8 +10644,8 @@ mod tests {
     }
 
     /// The REST route enforces a rule draft-ietf-vcon-vcon-core-04 added, with
-    /// the same finding the MCP tool and `vcon_schema::validate` give, and the
-    /// version-2 shape: no `deviations`, no `explanations`.
+    /// the same finding the MCP tool and `vcon_schema::validate` give, and
+    /// without the `deviations` and `explanations` that version 2 dropped.
     #[cfg(feature = "vcon")]
     #[tokio::test]
     async fn vcon_validate_enforces_a_core_04_rule() -> Result<(), TestError> {

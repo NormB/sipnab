@@ -4310,7 +4310,18 @@ sipnab --vcon-validate tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json
 ```
 
 ```text
-tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json: valid against https://ietf.org/vcon/schemas/unsigned-vcon.json
+tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json: valid as vCon 0.4.0 (draft-ietf-vcon-vcon-core-04)
+```
+
+The line names the version sipnab judged the container by. A container that
+names `0.5.0` gets the rules of draft-ietf-vcon-vcon-core-05:
+
+```bash
+sipnab --vcon-validate tests/fixtures/vcon-core-05-examples/ab_call_ext_rec.vcon
+```
+
+```text
+tests/fixtures/vcon-core-05-examples/ab_call_ext_rec.vcon: valid as vCon 0.5.0 (draft-ietf-vcon-vcon-core-05)
 ```
 
 [Check a container before a store gets it](@/docs/vcon.md#check-a-container-before-a-store-gets-it) shows an invalid one and what each finding says.
@@ -4324,10 +4335,12 @@ sipnab -N --mcp -I capture.pcap --quiet
 ```jsonc
 // validate_vcon { "call_id": "1-1966@10.0.2.20" }
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "verdict": "valid",
+  "syntax": "0.4.0",
   "schema_path": "tests/schemas/vcon.schema.json",
-  "errors": []
+  "errors": [],
+  "notes": []
 }
 ```
 
@@ -4337,8 +4350,9 @@ For example, one a store already rejected:
 ```jsonc
 // validate_vcon { "container": { "uuid": "018f3a2b-4c5d-8e6f-9012-3456789abcde", "created_at": "2026-09-01T12:00:00Z", "dialog": [ { "type": "transfer", "parties": [0, 1] } ] } }
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "verdict": "invalid",
+  "syntax": "0.4.0",
   "errors": [
     { "instance_path": "/dialog/0", "keyword": "not",
       "detail": "carries `parties`, which the schema forbids here" }
@@ -4349,7 +4363,8 @@ For example, one a store already rejected:
 **What to look for:**
 
 - **There are two verdicts, `valid` and `invalid`.**
-  - The schema is the working group's [draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), unchanged.
+  - This container names no version and has no member that only `0.5.0` defines, so `syntax` is `0.4.0`.
+  - The schema for `0.4.0` is the working group's [draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), unchanged.
   - The `transfer` object above breaks a rule core-04 added.
   - The rule: `parties` MUST NOT be present on a transfer ([section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4)).
 - An empty Dialog Object `{}` is an error under core-04.

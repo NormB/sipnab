@@ -72,6 +72,22 @@ def test_a_dialog_with_no_type_is_refused_by_the_publishers_schema():
     assert found == [("/dialog/0", "'type' is a required property")], found
 
 
+def test_a_0_5_0_container_is_checked_against_the_core_05_file():
+    # The default file is the schema of 0.4.0. core-05 has its own, with the
+    # same `$id`, and the two disagree about the same container: an example
+    # the draft prints is valid under one and not under the other.
+    root = CLIENTS.parent.parent
+    core_05 = json.loads((root / "tests/schemas/vcon-0.5.0.schema.json").read_text())
+    assert core_05["$id"] == publisher()["$id"]
+    example = json.loads((root / "tests/fixtures/vcon-core-05-examples/ab_call_ext_rec.vcon").read_text())
+    assert example["vcon"] == "0.5.0"
+    assert vv.errors(example, core_05) == []
+    assert ("/vcon", "'0.4.0' was expected") in vv.errors(example, publisher())
+    # core-05 section 4.1.10: a Dialog Object needs a Session Object.
+    del example["sessions"]
+    assert vv.errors(example, core_05) != []
+
+
 def test_a_schema_using_a_format_the_program_cannot_check_is_refused():
     schema = {"type": "object", "properties": {"host": {"type": "string", "format": "hostname"}}}
     with pytest.raises(vv.UncheckableFormat, match="hostname"):
