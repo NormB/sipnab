@@ -1216,6 +1216,33 @@ fn nextest_is_installed_through_one_pinned_rule() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A release tag does not start the mutation run. GitHub does not evaluate
+/// `on.push.paths` for a tag push, so a `push` trigger with `paths` and no
+/// `branches` runs for every tag: the v0.5.295 tag started all of it.
+#[test]
+fn a_tag_push_does_not_start_the_mutation_run() -> Result<(), TestError> {
+    let body = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows/mutants.yml"),
+    )?;
+    let push: Vec<&str> = body
+        .lines()
+        .skip_while(|l| *l != "  push:")
+        .skip(1)
+        .take_while(|l| l.starts_with("    ") || l.trim().is_empty())
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#'))
+        .collect();
+    assert!(
+        push.contains(&"branches: [main]"),
+        "mutants.yml: `on.push` needs `branches: [main]`: {push:?}"
+    );
+    assert!(
+        !push.iter().any(|l| l.starts_with("tags")),
+        "mutants.yml: `on.push` must not name tags: {push:?}"
+    );
+    Ok(())
+}
+
 /// The tools `.github/actions/pinned-tool` installs, each with the command a
 /// workflow runs it by. RELEASE-FAST D: these came from
 /// taiki-e/install-action and sigstore/cosign-installer, which each fetched

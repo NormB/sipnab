@@ -48,6 +48,12 @@ entry that carries them.
   - Limit: A later release removes the setting. The default, `"0.5.0"`, needs no key.
   - Docs: [Write the previous syntax for a store that needs it](docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it)
 
+### Fixed
+
+- **A release tag no longer starts the mutation testing workflow.**
+  - Was: `mutants.yml` ran on any push that matched its paths. GitHub does not check paths for a tag, so each tag ran it.
+  - Effect: The push trigger is limited to `main`. The weekly and manual runs are unchanged.
+
 ## [0.5.295] - 2026-12-16
 
 ### Changed
