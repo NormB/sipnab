@@ -163,6 +163,22 @@
     {
       "id": "event-channel-contributors-channel-on-single-channel",
       "why": "An event's channel is not checked against the channels of the recording it names."
+    },
+    {
+      "id": "inline-content-hash-mismatch",
+      "why": "A content_hash beside inline content is not recomputed over the decoded body."
+    },
+    {
+      "id": "dialog-party-out-of-range",
+      "why": "A Dialog Object's parties indices are not checked against the length of the parties array."
+    },
+    {
+      "id": "redacted-segment-party-out-of-range",
+      "why": "A redacted segment's party index is not checked against the length of the parties array."
+    },
+    {
+      "id": "redacted-string-ref-twice",
+      "why": "The ref values of redacted_strings are not compared with one another for uniqueness."
     }
   ]
 }

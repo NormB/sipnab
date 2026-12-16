@@ -19,9 +19,13 @@
 //! Unset, each test says how to run it and is counted as skipped: CI has no
 //! vcon-server, and a test that needs one is opt-in rather than faked.
 //! Run on 2026-12-12 against vcon-server 0.4.24 (aarch64), every test then
-//! in this file passed. Run on 2026-12-16 against a build of vcon-server's
-//! `main` at `f712d282`, which checks a container by the rules of the vCon
-//! version it names, every test passed.
+//! in this file passed. Run on 2026-12-16 against the vcon-server 0.5.0
+//! release binary (aarch64), which checks a container by the rules of the
+//! vCon version it names, every test passed: the store took every container
+//! in both syntaxes sipnab writes, `0.5.0` and the deprecated `0.4.0` of
+//! `[vcon] syntax`. Run the same day against the 0.4.27 release binary, which
+//! checks no version's rules, every test passed but the one that expects a
+//! `422`, which is skipped for a store older than 0.5.0.
 
 #![cfg(all(feature = "vcon", unix))]
 
@@ -399,12 +403,45 @@ fn captures() -> Result<Vec<PathBuf>, TestError> {
     Ok(found)
 }
 
-/// Export every call of `capture` into `spool`, with `extra` flags. A
-/// capture that holds no call writes nothing.
-fn export_calls(capture: &Path, spool: &Path, extra: &[&str]) -> Result<(), TestError> {
+/// The two syntaxes sipnab writes: the default, and the deprecated one of
+/// `[vcon] syntax = "0.4.0"`.
+const SYNTAXES: [&str; 2] = ["0.5.0", "0.4.0"];
+
+/// The `[vcon]` section that writes `syntax`.
+fn section(syntax: &str) -> String {
+    format!("[vcon]\nsyntax = \"{syntax}\"\n\n")
+}
+
+/// Whether the store checks a container by the rules of the version it
+/// names, which vcon-server does from 0.5.0.
+fn validates_by_version(bin: &Path) -> Result<bool, TestError> {
+    let out = Command::new(bin).arg("--version").output()?;
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut numbers = text
+        .split_whitespace()
+        .last()
+        .unwrap_or("")
+        .split('.')
+        .map(|n| n.parse::<u32>().unwrap_or(0));
+    let version = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
+    Ok(version >= (0, 5))
+}
+
+/// Export every call of `capture` into `spool` in `syntax`, with `extra`
+/// flags. A capture that holds no call writes nothing.
+fn export_calls(
+    capture: &Path,
+    spool: &Path,
+    extra: &[&str],
+    syntax: &str,
+) -> Result<(), TestError> {
+    let home = tempfile::tempdir()?;
+    let config = home.path().join("sipnab.toml");
+    std::fs::write(&config, section(syntax))?;
+    let config = config.display().to_string();
     let capture = capture.display().to_string();
     let spool = spool.display().to_string();
-    let mut args = vec!["-N", "-q", "-I", &capture];
+    let mut args = vec!["-N", "-q", "--config", &config, "-I", &capture];
     args.extend(extra);
     args.extend([
         "--export-vcon-when",
@@ -478,36 +515,40 @@ fn stored(server: &Server, spool: &Path) -> Result<usize, TestError> {
 }
 
 /// The store takes every container sipnab writes from every committed
-/// capture: answered calls, failed ones, forked legs, transfers, text
-/// messages and captures that begin mid-call. It holds a container that
-/// names `0.5.0` to every rule of draft-ietf-vcon-vcon-core-05 it checks, so
-/// one refusal here is a rule sipnab's writer breaks.
+/// capture, in each syntax: answered calls, failed ones, forked legs,
+/// transfers, text messages and captures that begin mid-call. It holds a
+/// container to every rule it checks of the draft its `vcon` member names,
+/// so one refusal here is a rule sipnab's writer breaks.
 #[test]
 fn every_call_of_every_committed_capture_is_stored() -> Result<(), TestError> {
     let Some(bin) = real_server()? else {
         return Ok(());
     };
-    let server = Server::start(&bin)?;
-    let work = tempfile::tempdir()?;
-    let spool = work.path().join("spool");
-    for capture in captures()? {
-        export_calls(&capture, &spool, &[])?;
-    }
-    let written = sipnab::app::vcon_forward::pending(&spool)?.len();
-    assert!(written >= 40, "only {written} container(s) to send");
-    let sample: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
-        spool.join(&sipnab::app::vcon_forward::pending(&spool)?[0]),
-    )?)?;
-    assert_eq!(
-        sample["vcon"], "0.5.0",
-        "the store must judge these as 0.5.0"
-    );
+    for syntax in SYNTAXES {
+        let server = Server::start(&bin)?;
+        let work = tempfile::tempdir()?;
+        let spool = work.path().join("spool");
+        for capture in captures()? {
+            export_calls(&capture, &spool, &[], syntax)?;
+        }
+        let names = sipnab::app::vcon_forward::pending(&spool)?;
+        let written = names.len();
+        assert!(
+            written >= 40,
+            "{syntax}: only {written} container(s) to send"
+        );
+        for name in &names {
+            let container: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
+            assert_eq!(container["vcon"], syntax, "{name}");
+        }
 
-    let taken = stored(&server, &spool)?;
-    assert!(
-        taken >= 40,
-        "{taken} of {written} stored: the rest share a uuid with one of them"
-    );
+        let taken = stored(&server, &spool)?;
+        assert!(
+            taken >= 40,
+            "{syntax}: {taken} of {written} stored: the rest share a uuid with one of them"
+        );
+    }
     Ok(())
 }
 
@@ -527,8 +568,14 @@ fn redacted_withheld_and_audio_containers_are_stored() -> Result<(), TestError> 
         root.join("tests/pcap-samples/sip-rtp-g711.pcap"),
         root.join("tests/pcap-samples/sip-problem-call.pcap"),
     ];
-    let kinds: [(&str, &[&str], &str); 3] = [
-        ("redacted", &["--redact"], "/redacted_from/type"),
+    // Each kind, with where a 0.5.0 container shows it and where a 0.4.0
+    // one does.
+    let kinds: [(&str, &[&str], [&str; 2]); 3] = [
+        (
+            "redacted",
+            &["--redact"],
+            ["/redacted_from/type", "/redacted/type"],
+        ),
         (
             "withheld",
             &[
@@ -536,26 +583,33 @@ fn redacted_withheld_and_audio_containers_are_stored() -> Result<(), TestError> 
                 "User-Agent",
                 "--content-deny-tombstone",
             ],
-            "/redacted_from/type",
+            ["/redacted_from/type", "/redacted/type"],
         ),
-        ("audio", &["--retain-audio"], "/dialog/0/body"),
+        (
+            "audio",
+            &["--retain-audio"],
+            ["/dialog/0/body", "/dialog/0/body"],
+        ),
     ];
-    for (kind, flags, mark) in kinds {
-        let server = Server::start(&bin)?;
-        let work = tempfile::tempdir()?;
-        let spool = work.path().join("spool");
-        for capture in &calls {
-            export_calls(capture, &spool, flags)?;
+    for (kind, flags, marks) in kinds {
+        for (syntax, mark) in SYNTAXES.into_iter().zip(marks) {
+            let server = Server::start(&bin)?;
+            let work = tempfile::tempdir()?;
+            let spool = work.path().join("spool");
+            for capture in &calls {
+                export_calls(capture, &spool, flags, syntax)?;
+            }
+            let names = sipnab::app::vcon_forward::pending(&spool)?;
+            let mut marked = 0usize;
+            for name in &names {
+                let container: serde_json::Value =
+                    serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
+                assert_eq!(container["vcon"], syntax, "{name}");
+                marked += usize::from(container.pointer(mark).is_some());
+            }
+            assert!(marked > 0, "no {kind} {syntax} container among {names:?}");
+            assert_eq!(stored(&server, &spool)?, names.len(), "{kind} {syntax}");
         }
-        let names = sipnab::app::vcon_forward::pending(&spool)?;
-        let mut marked = 0usize;
-        for name in &names {
-            let container: serde_json::Value =
-                serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
-            marked += usize::from(container.pointer(mark).is_some());
-        }
-        assert!(marked > 0, "no {kind} container among {names:?}");
-        assert_eq!(stored(&server, &spool)?, names.len(), "{kind}");
     }
     Ok(())
 }
@@ -569,7 +623,15 @@ fn rule_written_containers_are_stored() -> Result<(), TestError> {
     let Some(bin) = real_server()? else {
         return Ok(());
     };
-    let server = Server::start(&bin)?;
+    for syntax in SYNTAXES {
+        rule_written_containers_are_stored_in(&bin, syntax)?;
+    }
+    Ok(())
+}
+
+/// [`rule_written_containers_are_stored`] for one syntax.
+fn rule_written_containers_are_stored_in(bin: &Path, syntax: &str) -> Result<(), TestError> {
+    let server = Server::start(bin)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let home = tempfile::tempdir()?;
     let spool = home.path().join("spool");
@@ -579,6 +641,7 @@ fn rule_written_containers_are_stored() -> Result<(), TestError> {
             spool.display()
         )
     };
+    let vcon = section(syntax);
 
     // Two legs of one call, in one container.
     let legs = home.path().join("legs.pcap");
@@ -587,7 +650,7 @@ fn rule_written_containers_are_stored() -> Result<(), TestError> {
         home.path(),
         &legs,
         &format!(
-            "[sip]\nxcid_headers = [\"X-Call-ID\"]\n\n{}",
+            "{vcon}[sip]\nxcid_headers = [\"X-Call-ID\"]\n\n{}",
             rule("calls", "call_id =~ '.'", "grouping = \"call\"")
         ),
     )?;
@@ -595,10 +658,13 @@ fn rule_written_containers_are_stored() -> Result<(), TestError> {
     run_rules(
         home.path(),
         &root.join("tests/pcap-samples/DTMFsipinfo.pcap"),
-        &rule(
-            "keys",
-            "call_id =~ '.'",
-            "audio = \"omit\"\ndtmf_events = true",
+        &format!(
+            "{vcon}{}",
+            rule(
+                "keys",
+                "call_id =~ '.'",
+                "audio = \"omit\"\ndtmf_events = true",
+            )
         ),
     )?;
     // One call signed, the other signed and encrypted.
@@ -621,7 +687,7 @@ fn rule_written_containers_are_stored() -> Result<(), TestError> {
         home.path(),
         &root.join("tests/pcap-samples/sip-rtp-g711.pcap"),
         &format!(
-            "{}{}",
+            "{vcon}{}{}",
             rule(
                 "signed",
                 "call_id == '1-1966@10.0.2.20'",
@@ -643,21 +709,32 @@ fn rule_written_containers_are_stored() -> Result<(), TestError> {
     for name in &names {
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
-        legs_in_one += usize::from(v["sessions"].as_array().is_some_and(|s| s.len() == 2));
-        keys += usize::from(
-            v["events"]
-                .as_array()
-                .is_some_and(|e| e.iter().any(|e| e["type"] == "keydown")),
-        );
+        // Two legs: a Session Object each under 0.5.0, and under both
+        // syntaxes the attachment that says what tied them.
+        let sessions = v["sessions"].as_array().map_or(0, Vec::len);
+        let tied = v["attachments"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|a| a["purpose"] == "sipnab-call-legs"));
+        legs_in_one += usize::from(tied && sessions == if syntax == "0.5.0" { 2 } else { 0 });
+        // A key press: an Event Object, or a `party_history` entry.
+        let pressed = |list: &serde_json::Value, member: &str| {
+            list.as_array()
+                .is_some_and(|e| e.iter().any(|e| e[member] == "keydown"))
+        };
+        keys += usize::from(if syntax == "0.5.0" {
+            pressed(&v["events"], "type")
+        } else {
+            pressed(&v["dialog"][0]["party_history"], "event")
+        });
         signed += usize::from(v.get("signatures").is_some());
         sealed += usize::from(v.get("ciphertext").is_some());
     }
     assert_eq!(
         (legs_in_one > 0, keys > 0, signed, sealed),
         (true, true, 1, 1),
-        "{names:?}"
+        "{syntax}: {names:?}"
     );
-    assert_eq!(stored(&server, &spool)?, names.len(), "{names:?}");
+    assert_eq!(stored(&server, &spool)?, names.len(), "{syntax}: {names:?}");
     Ok(())
 }
 
@@ -669,6 +746,16 @@ fn a_0_5_0_container_without_a_session_is_refused_with_422() -> Result<(), TestE
     let Some(bin) = real_server()? else {
         return Ok(());
     };
+    if !validates_by_version(&bin)? {
+        test_prereq::check(
+            "vcon-server",
+            test_prereq::Need::Optional(
+                "vcon-server before 0.5.0 checks no version's rules, so it has no 422 to give.",
+            ),
+            Err::<(), String>(format!("{ENV_VAR} names an older vcon-server")),
+        )?;
+        return Ok(());
+    }
     let server = Server::start(&bin)?;
     let work = tempfile::tempdir()?;
     let spool = work.path().join("spool");
