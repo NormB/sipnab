@@ -14,7 +14,11 @@
 //!
 //! What is compared is every byte except the ones that cannot repeat:
 //!
-//! - the sipnab version, wherever a container carries it;
+//! - the sipnab version, wherever a container carries it. A recording
+//!   carries it too, in the comment its `LIST` chunk holds, so a recording
+//!   is compared chunk by chunk with the version taken out of that comment,
+//!   and the `content_hash` that names the recording is the hash of what is
+//!   compared ([`riff_normalized`]);
 //! - `created_at` and `updated_at` at the top of a container, the time of
 //!   the run;
 //! - a signature and a ciphertext, which cover those two. The payload a
@@ -38,7 +42,7 @@ use std::process::Command;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use sha2::{Digest as _, Sha256};
+use sha2::{Digest as _, Sha256, Sha512};
 use sipnab::output::vcon_jose::{self, Form};
 
 type TestError = Box<dyn std::error::Error>;
@@ -246,8 +250,28 @@ fn home() -> Result<tempfile::TempDir, TestError> {
 /// the run's clock, which is the value of the top-level `created_at`
 /// wherever it stands. The identity-only container of a deny header dates
 /// its one attachment with it too.
-fn normalized(text: &str, version: &str) -> String {
-    let out = text.replace(version, VERSION_MARK);
+fn normalized(text: &str, version: &str, recordings: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+        let mut bodies = Vec::new();
+        inline_bodies(&value, &mut bodies);
+        for body in bodies {
+            if let Ok(raw) = URL_SAFE_NO_PAD.decode(body)
+                && let Some(riff) = riff_normalized(&raw, version)
+            {
+                out = out
+                    .replace(
+                        &format!("\"{body}\""),
+                        &format!("\"{{riff {}}}\"", hex(&Sha256::digest(&riff))),
+                    )
+                    .replace(&content_hash(&raw), &content_hash(&riff));
+            }
+        }
+    }
+    for (was, now) in recordings {
+        out = out.replace(was, now);
+    }
+    let out = out.replace(version, VERSION_MARK);
     // `created_at` is the third member, before anything a container holds.
     let member = "\"created_at\":";
     let clock = out.find(member).and_then(|at| {
@@ -261,9 +285,88 @@ fn normalized(text: &str, version: &str) -> String {
     }
 }
 
+/// Every `body` a container holds in line as base64url, wherever it stands.
+fn inline_bodies<'a>(value: &'a serde_json::Value, found: &mut Vec<&'a str>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if map.get("encoding").and_then(|e| e.as_str()) == Some("base64url")
+                && let Some(body) = map.get("body").and_then(|b| b.as_str())
+            {
+                found.push(body);
+            }
+            for inner in map.values() {
+                inline_bodies(inner, found);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for inner in items {
+                inline_bodies(inner, found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A `content_hash` as sipnab writes it: `sha512-` and the base64url digest.
+fn content_hash(bytes: &[u8]) -> String {
+    format!("sha512-{}", URL_SAFE_NO_PAD.encode(Sha512::digest(bytes)))
+}
+
+/// A RIFF file as bytes to compare, or `None` for bytes that are not one.
+///
+/// sipnab ends a recording with a `LIST` chunk whose comment names the
+/// sipnab version, so the file's bytes, its sizes and its `content_hash`
+/// differ from one release to the next. What is returned holds every chunk
+/// in order: a chunk outside a `LIST` as it is, with its size, and a chunk
+/// inside one as its identifier and its text, without the version, the
+/// size and the padding. The two sizes left out are the file's and the
+/// `LIST` chunk's, which only count what is still compared.
+fn riff_normalized(bytes: &[u8], version: &str) -> Option<Vec<u8>> {
+    fn chunks(mut rest: &[u8], in_list: bool, version: &[u8], out: &mut Vec<u8>) -> Option<()> {
+        while !rest.is_empty() {
+            let id = rest.get(..4)?;
+            let size =
+                usize::try_from(u32::from_le_bytes(rest.get(4..8)?.try_into().ok()?)).ok()?;
+            let payload = rest.get(8..8 + size)?;
+            out.extend_from_slice(id);
+            if id == b"LIST" {
+                out.extend_from_slice(payload.get(..4)?);
+                chunks(payload.get(4..)?, true, version, out)?;
+            } else if in_list {
+                let end = payload.iter().rposition(|b| *b != 0).map_or(0, |at| at + 1);
+                let mut text = payload.get(..end)?;
+                while let Some(at) = text.windows(version.len()).position(|w| w == version) {
+                    out.extend_from_slice(text.get(..at)?);
+                    out.extend_from_slice(VERSION_MARK.as_bytes());
+                    text = text.get(at + version.len()..)?;
+                }
+                out.extend_from_slice(text);
+                out.push(0);
+            } else {
+                out.extend_from_slice(rest.get(4..8)?);
+                out.extend_from_slice(payload);
+            }
+            // A chunk of odd size is followed by one byte of padding.
+            rest = rest.get((8 + size + (size & 1)).min(rest.len())..)?;
+        }
+        Some(())
+    }
+    if bytes.get(..4)? != b"RIFF" {
+        return None;
+    }
+    let mut out = bytes.get(..4)?.to_vec();
+    out.extend_from_slice(bytes.get(8..12)?);
+    chunks(bytes.get(12..)?, false, version.as_bytes(), &mut out)?;
+    Some(out)
+}
+
 /// A General JWS JSON as text to compare: each signature's two headers,
 /// then the payload it covers, normalized. The signature is left out.
-fn signed(jws: &serde_json::Value, version: &str) -> Result<String, TestError> {
+fn signed(
+    jws: &serde_json::Value,
+    version: &str,
+    recordings: &[(String, String)],
+) -> Result<String, TestError> {
     let mut out = String::new();
     for signature in jws["signatures"].as_array().ok_or("no signatures")? {
         let protected = URL_SAFE_NO_PAD.decode(signature["protected"].as_str().unwrap_or(""))?;
@@ -277,15 +380,30 @@ fn signed(jws: &serde_json::Value, version: &str) -> Result<String, TestError> {
     if payload.starts_with(&[0x1f, 0x8b]) {
         payload = vcon_jose::gunzip_capped(payload.as_slice(), 1 << 26)?;
     }
-    out.push_str(&normalized(&String::from_utf8(payload)?, version));
+    out.push_str(&normalized(
+        &String::from_utf8(payload)?,
+        version,
+        recordings,
+    ));
     Ok(out)
 }
 
-/// One written file as text to compare.
-fn comparable(name: &str, bytes: &[u8], key_pem: &str, version: &str) -> Result<String, TestError> {
+/// One written file as text to compare. `recordings` holds, for each
+/// recording written beside the containers, the `content_hash` of the file
+/// and the one of what is compared in its place.
+fn comparable(
+    name: &str,
+    bytes: &[u8],
+    key_pem: &str,
+    version: &str,
+    recordings: &[(String, String)],
+) -> Result<String, TestError> {
     if !name.ends_with(".json") {
         // A recording a rule wrote beside its container.
-        return Ok(hex(&Sha256::digest(bytes)));
+        return Ok(match riff_normalized(bytes, version) {
+            Some(riff) => hex(&Sha256::digest(riff)),
+            None => hex(&Sha256::digest(bytes)),
+        });
     }
     let value: serde_json::Value = serde_json::from_slice(bytes)?;
     match vcon_jose::form_of(&value) {
@@ -300,11 +418,15 @@ fn comparable(name: &str, bytes: &[u8], key_pem: &str, version: &str) -> Result<
                 out.push_str(&format!("recipient {}\n", recipient["header"]));
             }
             let jws = vcon_jose::decrypt(bytes, key_pem)?;
-            out.push_str(&signed(&serde_json::from_slice(&jws)?, version)?);
+            out.push_str(&signed(
+                &serde_json::from_slice(&jws)?,
+                version,
+                recordings,
+            )?);
             Ok(out)
         }
-        Form::Signed => signed(&value, version),
-        _ => Ok(normalized(std::str::from_utf8(bytes)?, version)),
+        Form::Signed => signed(&value, version, recordings),
+        _ => Ok(normalized(std::str::from_utf8(bytes)?, version, recordings)),
     }
 }
 
@@ -348,7 +470,7 @@ fn written(
     // writes nothing.
     let _ = ran.status;
     let key_pem = std::fs::read_to_string(home.join("fake_grp.key"))?;
-    let mut files = BTreeMap::new();
+    let mut raw = BTreeMap::new();
     for entry in std::fs::read_dir(out.path())? {
         let path = entry?.path();
         let name = path
@@ -357,10 +479,22 @@ fn written(
             .ok_or("file name")?
             .to_string();
         if path.is_file() && name != "sipnab.toml" {
-            let text = comparable(&name, &std::fs::read(&path)?, &key_pem, version)
-                .map_err(|e| format!("{}: {name}: {e}", case.name))?;
-            files.insert(name, text);
+            raw.insert(name, std::fs::read(&path)?);
         }
+    }
+    let recordings: Vec<(String, String)> = raw
+        .iter()
+        .filter(|(name, _)| !name.ends_with(".json"))
+        .filter_map(|(_, bytes)| {
+            let riff = riff_normalized(bytes, version)?;
+            Some((content_hash(bytes), content_hash(&riff)))
+        })
+        .collect();
+    let mut files = BTreeMap::new();
+    for (name, bytes) in raw {
+        let text = comparable(&name, &bytes, &key_pem, version, &recordings)
+            .map_err(|e| format!("{}: {name}: {e}", case.name))?;
+        files.insert(name, text);
     }
     Ok(files)
 }
