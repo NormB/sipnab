@@ -8,7 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
+## [0.5.295] - 2026-12-16
 
 ### Changed
 
@@ -18,6 +18,12 @@ entry that carries them.
   - Effect: The report is `schema_version` 3, with `syntax`, `draft` and `notes`. Its first text line names the version, not the schema id.
   - Do: Read `syntax` or `schema_path` to learn which rules applied. `schema_id` is the same for both versions.
   - Docs: [Which draft checks a container](docs/vcon.md#which-draft-checks-a-container)
+- **Breaking: the vCon readers refuse a signature that names another vCon's `uuid`.**
+  - Was: The readers verified a signature and never compared its header `uuid` with the `uuid` of the vCon it signs.
+  - Effect: Every reader refuses such a container and names both values: `-I`, the TUI, the MCP tools, the REST routes, `--vcon-fetch`, `--vcon-audio-fetch` and `--vcon-resign`.
+  - Effect: A signature with no `uuid` still reads, and so does every container sipnab signed.
+  - Do: Correct the header `uuid` of such a container, which the signature does not cover, or sign the vCon again.
+  - Docs: [The uuid a signature names](docs/vcon.md#the-uuid-a-signature-names)
 - **Breaking: a vCon `session_id` always has both halves, or is absent.**
   - Was: sipnab left out the half a `Session-ID` header did not carry, so the object could hold `local` alone.
   - Effect: The missing half, or a nil half, is the nil UUID of 32 zeros, as the draft recommends.
@@ -44,12 +50,6 @@ entry that carries them.
   - Effect: A table gives the action for each problem type vcon-server answers with `422`.
   - Limit: A newer vcon-server checks more rules, so a container one release stored can get `422` from the next.
   - Docs: [When something does not work](docs/vcon-server-store.md#when-something-does-not-work)
-- **Breaking: the vCon readers refuse a signature that names another vCon's `uuid`.**
-  - Was: The readers verified a signature and never compared its header `uuid` with the `uuid` of the vCon it signs.
-  - Effect: Every reader refuses such a container and names both values: `-I`, the TUI, the MCP tools, the REST routes, `--vcon-fetch`, `--vcon-audio-fetch` and `--vcon-resign`.
-  - Effect: A signature with no `uuid` still reads, and so does every container sipnab signed.
-  - Do: Correct the header `uuid` of such a container, which the signature does not cover, or sign the vCon again.
-  - Docs: [The uuid a signature names](docs/vcon.md#the-uuid-a-signature-names)
 - **The vCon readers take `sessions` and `events` as marks of an unsigned vCon.**
   - Was: sipnab skipped a JSON file as `not_a_vcon` when it held only `sessions` or `events`, with none of `vcon`, `uuid`, `created_at`, `parties`, `dialog`, `analysis` and `attachments`.
   - Effect: `-I` and the TUI read such a file as a container. It holds no SIP, so they skip it as `no_sip_signaling`.
