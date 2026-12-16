@@ -8,7 +8,7 @@
 //! Everything the two syntaxes build differently is here, so that removing
 //! the setting is removing this file, the places in the parent module that
 //! name `syntax_0_4_0` or `is_0_4_0`, the members of
-//! [`Dialog`](super::Dialog) documented "0.4.0 only", and
+//! [`super::Dialog`] documented "0.4.0 only", and
 //! [`REQUEST_SCHEMA_0_4_0`](crate::app::vcon_enrich::REQUEST_SCHEMA_0_4_0).
 //!
 //! What 0.4.0 says that 0.5.0 says elsewhere:

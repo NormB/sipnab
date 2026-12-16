@@ -30,7 +30,7 @@
 //! SIPNAB_0_5_295=/path/to/sipnab cargo test --features full --test vcon_syntax_0_4_0_test
 //! SIPNAB_0_5_295=/path/to/sipnab SIPNAB_BLESS_VCON_0_4_0=1 cargo test --features full --test vcon_syntax_0_4_0_test
 //! ```
-#![cfg(all(feature = "native", feature = "vcon"))]
+#![cfg(all(unix, feature = "native", feature = "vcon"))]
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -334,7 +334,7 @@ fn written(
     // `[vcon]` first: a rule's own table would otherwise claim the key.
     std::fs::write(&config, format!("{section}\n{}", fill(case.config)))?;
     let ran = Command::new(bin)
-        .current_dir(root())
+        .current_dir(STAGE)
         .args(["-N", "-q", "--no-cli-print", "--node-name", "golden", "-I"])
         .arg(&case.capture)
         .arg("--config")
@@ -362,6 +362,28 @@ fn written(
         }
     }
     Ok(files)
+}
+
+/// The directory both binaries run in, the same on every host.
+///
+/// sipnab seeds a container's uuid with the absolute path of its capture
+/// (`capture_identity_key` in `src/output/vcon.rs`), which it forms from the
+/// working directory without reading the filesystem. Run in the checkout,
+/// every container would carry a uuid that depends on where the checkout
+/// is, and the committed digests would hold on one host only. So the cases
+/// run here, where `tests` is a link to the checkout's `tests`.
+const STAGE: &str = "/tmp/sipnab-vcon-syntax-0.4.0";
+
+/// Make [`STAGE`], with `tests` linked to this checkout's. The link is
+/// replaced in one step, so a run from another checkout at the same time
+/// reads whole captures: the committed ones of one checkout or the other.
+fn stage() -> Result<(), TestError> {
+    std::fs::create_dir_all(STAGE)?;
+    let fresh = Path::new(STAGE).join(format!(".tests.{}", std::process::id()));
+    let _ = std::fs::remove_file(&fresh);
+    std::os::unix::fs::symlink(root().join("tests"), &fresh)?;
+    std::fs::rename(&fresh, Path::new(STAGE).join("tests"))?;
+    Ok(())
 }
 
 /// One digest over every file of a case: names and texts, in name order.
@@ -409,6 +431,7 @@ fn first_difference(ours: &str, theirs: &str) -> String {
 /// the container sipnab 0.5.295 wrote.
 #[test]
 fn the_0_4_0_syntax_writes_what_0_5_295_wrote() -> Result<(), TestError> {
+    stage()?;
     let home = home()?;
     let ours_bin = Path::new(env!("CARGO_BIN_EXE_sipnab"));
     let release = std::env::var_os(RELEASE_ENV).map(PathBuf::from);

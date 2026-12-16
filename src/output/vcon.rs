@@ -2465,9 +2465,10 @@ pub fn export_withheld_dialog_at(
 /// [`ObservedAudio::Decoded`] under [`MAX_INLINE_MEDIA_BYTES`] becomes a
 /// `recording` Dialog Object: inline base64url, a `content_hash` over the WAV,
 /// a `duration` that is the FILE's, and `parties` only where every channel
-/// could be attributed. When the payload ring wrapped, a
-/// [`RECORDING_SET_TYPE`] wrapper is added carrying the CALL's clock — the
-/// format's one way to say the file is shorter than the call it came from.
+/// could be attributed. When the payload ring wrapped, the deprecated 0.4.0
+/// syntax adds a [`syntax_0_4_0::RECORDING_SET_TYPE`] wrapper carrying the
+/// CALL's clock — that format's one way to say the file is shorter than the
+/// call it came from.
 ///
 /// Over the budget, **no `recording` object is emitted and the refusal is
 /// stated**: [`CaptureCompleteness::media`] carries
