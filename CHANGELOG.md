@@ -12,6 +12,26 @@ entry that carries them.
 
 ### Changed
 
+- **Breaking: a vCon `session_id` always has both halves, or is absent.**
+  - Was: sipnab left out the half a `Session-ID` header did not carry, so the object could hold `local` alone.
+  - Effect: The missing half, or a nil half, is the nil UUID of 32 zeros, as the draft recommends.
+  - Effect: sipnab writes no `session_id` when either half is not a UUID, or when both are nil.
+  - Do: Treat a half of 32 zeros as no identifier when you join legs on `session_id`.
+  - Docs: [What the Dialog Object says about the call](docs/vcon.md#what-the-dialog-object-says-about-the-call)
+- **A vCon text dialog's `mediatype` is always a media type.**
+  - Was: sipnab copied the `Content-Type` of the `MESSAGE` as sent, even when it was not a type, a slash and a subtype.
+  - Effect: Such a `Content-Type` becomes `application/octet-stream`.
+  - Effect: A valid `Content-Type` keeps its parameters, so `text/plain;charset=UTF-8` is unchanged.
+  - Docs: [Text a party sent](docs/vcon.md#text-a-party-sent)
+- **Every rewrite of a vCon under its uuid carries `updated_at`.**
+  - Was: Only a `live = true` rule and an encrypting rule did. Any other rule's rewrite had a new `created_at` and no `updated_at`.
+  - Effect: On a live capture, each rule's rewrite keeps the first `created_at` and carries the time of the rewrite.
+  - Effect: With `--vcon-forward-scitt-url`, the forwarder registers `vcon_created` once for such a container, not once for each rewrite.
+  - Docs: [The spool contract for a bridge that consumes it](docs/vcon.md#the-spool-contract-for-a-bridge-that-consumes-it)
+- **A later version of an encrypted vCon never carries `redacted` beside `amended`.**
+  - Was: With `--content-deny-tombstone`, a call written and then refused by a later message got both. The draft allows one.
+  - Effect: That container names the prior version in `amended`, and its note says that sipnab withheld the content.
+  - Docs: [When a container is missing on purpose](docs/vcon.md#when-a-container-is-missing-on-purpose)
 - **The vcon-server how-to says what a `422` means and what to do about it.**
   - Was: The page covered `409`, `401` and `403`, and said nothing about a container that vcon-server refuses for breaking a rule.
   - Effect: The page shows the log line, and the problem document in the `.error.json` record.

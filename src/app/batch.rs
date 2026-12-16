@@ -8948,13 +8948,11 @@ fn live_target_sweep(
         None,
     );
     let written = *outcome.as_ref().unwrap_or_else(|(n, _)| n);
-    if target.live || target.sealing.is_some() {
-        for dialog in units.iter().take(written).flat_map(ContainerUnit::legs) {
-            tracker
-                .first_written
-                .entry(dialog.call_id.clone())
-                .or_insert(now);
-        }
+    for dialog in units.iter().take(written).flat_map(ContainerUnit::legs) {
+        tracker
+            .first_written
+            .entry(dialog.call_id.clone())
+            .or_insert(now);
     }
     if target.sealing.is_some() {
         for key in units.iter().take(written).filter_map(ContainerUnit::key) {
@@ -9378,13 +9376,14 @@ fn write_vcon_containers(
         }
         let ended = unit.ended();
         // Only a live capture has first-write times; on an `-I` run a live
-        // rule writes what any rule writes. A sealing rule's later instance
-        // keeps the first `created_at` too, whether or not the rule is live.
-        // The first write's `created_at` is the tracker's clock, the value
-        // the tracker records, so a later instance repeats it exactly.
-        if let (true, Some(first_written)) =
-            (target.live || target.sealing.is_some(), batch.first_written)
-        {
+        // rule writes what any rule writes. Every rule's later write of a
+        // call keeps the first `created_at` and carries `updated_at`, whether
+        // it rewrites the file under its uuid or seals a new instance:
+        // core-04 section 4.1.6 says `updated_at` SHOULD be updated as the
+        // vCon is modified. The first write's `created_at` is the tracker's
+        // clock, the value the tracker records, so a later write repeats it
+        // exactly.
+        if let Some(first_written) = batch.first_written {
             let now = batch.now;
             let first = first_written.get(&root.call_id).copied();
             container.created_at = first.unwrap_or(now).to_rfc3339();
@@ -9408,6 +9407,11 @@ fn write_vcon_containers(
             container.amended = Some(crate::output::vcon::Amended {
                 uuid: crate::output::vcon::revision_uuid(&base, sealed_before - 1),
             });
+            // Section 4.1.8 makes `redacted` and `amended` mutually
+            // exclusive. A withheld dialog's later instance names the prior
+            // one; the first instance carries `redacted`, and every instance
+            // carries the note that says the content was withheld.
+            container.redacted = None;
         }
         // An encrypted container is named by its uuid: a Call-ID can carry
         // host names and addresses, and the name is not encrypted.
@@ -12207,6 +12211,160 @@ mod tests {
             assert!(chain[i]["updated_at"].is_string());
         }
         assert!(chain[0].get("updated_at").is_none());
+        Ok(())
+    }
+
+    /// A rule that is neither `live` nor sealing rewrites a changed call
+    /// under the uuid it holds. The rewrite keeps the first `created_at` and
+    /// carries `updated_at`:
+    /// [core-04 section 4.1.6](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.6)
+    /// says it SHOULD be updated as the vCon is modified.
+    #[cfg(feature = "vcon")]
+    #[test]
+    fn a_rewrite_by_a_plain_rule_keeps_created_at_and_carries_updated_at() -> Result<(), TestError>
+    {
+        const CALL: &str = "plain-call@example.com";
+        let tmp = tempfile::tempdir().map_err(|e| format!("temp dir: {e:?}"))?;
+        let dir = tmp.path().join("plain");
+        let rules = vec![test_rule(
+            "plain",
+            "method == 'INVITE'",
+            &dir,
+            RuleAudio::Omit,
+        )?];
+        let cli = Cli::parse_from_args(["sipnab"]);
+        let streams = StreamStore::new(16);
+        let mut trackers = vec![LiveVconTracker::default()];
+        let mut store = DialogStore::new(16, true);
+        // Message times months old, so the call is idle at every sweep.
+        let start = chrono::DateTime::parse_from_rfc3339("2026-01-05T12:00:00Z")
+            .map_err(|e| format!("{e:?}"))?
+            .with_timezone(&chrono::Utc);
+        let messages = [
+            invite_msg(CALL)?,
+            response_msg(CALL, 486, "Busy Here")?,
+            response_msg(CALL, 486, "Busy Here")?,
+        ];
+        let mut seen = Vec::new();
+        for (seconds, mut message) in (0_i64..).zip(messages) {
+            message.timestamp = start + chrono::TimeDelta::seconds(seconds);
+            store.process_message(message);
+            let wrote = live_rules_sweep(
+                &cli,
+                &rules,
+                CaptureRead {
+                    dialogs: &store,
+                    streams: &streams,
+                    frames_read: 1,
+                },
+                None,
+                &mut trackers,
+                chrono::Utc::now(),
+            );
+            assert_eq!(wrote, 1, "idle, ended, then changed");
+            seen.push(only_container(&dir)?);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(seen[0].get("updated_at").is_none(), "{}", seen[0]);
+        for later in &seen[1..] {
+            assert_eq!(later["uuid"], seen[0]["uuid"], "the same container");
+            assert_eq!(later["created_at"], seen[0]["created_at"], "created once");
+            assert!(
+                later["updated_at"].as_str() > seen[0]["created_at"].as_str(),
+                "{} then {}",
+                seen[0]["created_at"],
+                later["updated_at"]
+            );
+        }
+        assert!(
+            seen[2]["updated_at"].as_str() > seen[1]["updated_at"].as_str(),
+            "{} then {}",
+            seen[1]["updated_at"],
+            seen[2]["updated_at"]
+        );
+        Ok(())
+    }
+
+    /// A call a sealing rule wrote and a later message then refused: the
+    /// end of the run writes the withheld container as a new instance. It
+    /// names the prior instance in `amended` and carries no `redacted`
+    /// beside it, which
+    /// [core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)
+    /// forbids and the schema refuses. Its note still says the content was
+    /// withheld.
+    #[cfg(all(feature = "vcon", unix))]
+    #[test]
+    fn a_withheld_later_instance_names_the_prior_one_and_validates() -> Result<(), TestError> {
+        const CALL: &str = "refused-late@example.com";
+        let tmp = tempfile::tempdir().map_err(|e| format!("temp dir: {e:?}"))?;
+        let dir = tmp.path().join("sealed");
+        let rules = vec![sealed_rule(&dir, tmp.path(), true, SealedUpdates::NewUuid)?];
+        let mut cli = Cli::parse_from_args(["sipnab"]);
+        cli.output_args.content_deny_header = Some("X-No-Record".to_owned());
+        cli.output_args.content_deny_tombstone = true;
+        let streams = StreamStore::new(16);
+        let mut trackers = vec![LiveVconTracker::default()];
+        let mut store = DialogStore::new(16, true);
+        let sweep = |store: &DialogStore, trackers: &mut Vec<LiveVconTracker>| {
+            live_rules_sweep(
+                &cli,
+                &rules,
+                CaptureRead {
+                    dialogs: store,
+                    streams: &streams,
+                    frames_read: 1,
+                },
+                None,
+                trackers,
+                chrono::Utc::now(),
+            )
+        };
+        store.process_message(invite_msg(CALL)?);
+        assert_eq!(sweep(&store, &mut trackers), 1, "sealed as the call starts");
+        store.process_message(response_msg_with_header(
+            CALL,
+            486,
+            "Busy Here",
+            "X-No-Record",
+            "1",
+        )?);
+        assert_eq!(
+            sweep(&store, &mut trackers),
+            0,
+            "a refused call is not swept"
+        );
+        assert!(
+            export_targets_after(
+                &cli,
+                &[(VconTarget::of(&rules[0]), trackers.first())],
+                &VconBatch {
+                    dialog_store: &store,
+                    stream_store: &streams,
+                    frames_read: 1,
+                    gate: None,
+                    suppressed_by_deny: 0,
+                    defer_enrichment: false,
+                    first_written: None,
+                    sealed_instances: None,
+                    now: chrono::Utc::now(),
+                },
+            ),
+            "the end of the run writes the tombstone"
+        );
+        let chain = in_chain_order(opened_containers(&dir)?);
+        assert_eq!(chain.len(), 2, "the first instance and the withheld one");
+        let withheld = &chain[1];
+        assert_eq!(
+            withheld["amended"]["uuid"], chain[0]["uuid"],
+            "it names the instance the sweep sealed"
+        );
+        assert!(withheld.get("redacted").is_none(), "{withheld}");
+        assert!(
+            withheld.to_string().contains("WITHHELD"),
+            "the note says what happened: {withheld}"
+        );
+        let report = crate::output::vcon_schema::validate(withheld);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
         Ok(())
     }
 

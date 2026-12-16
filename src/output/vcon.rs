@@ -524,19 +524,23 @@ pub struct Redacted {
 /// `session_id` ([core-04 section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12)) — the two halves of an RFC 7989
 /// Session-ID.
 ///
-/// Both halves are optional in the schema and both are optional here for the
-/// same reason: a first INVITE carries only the local half, and the remote
-/// half appears once the far side answers. Emitting an invented `remote` would
-/// claim a correlation that has not happened yet.
+/// Both halves are always written. Section 2.2 of the draft types the object
+/// as `{ "local": String, "remote": String }`, and section 4.3.12 says that
+/// when "one end of the \[SESSION-ID\] does not have a UUID, the "nil UUID"
+/// String value SHOULD be used". A first INVITE carries only the local half,
+/// so its `remote` is [`NIL_SESSION_UUID`] until the far side answers.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SessionIdPair {
-    /// The UUID this side contributed.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub local: Option<String>,
-    /// The UUID the far side contributed, echoed back as `remote=`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote: Option<String>,
+    /// The UUID this side contributed, or [`NIL_SESSION_UUID`].
+    pub local: String,
+    /// The UUID the far side contributed, echoed back as `remote=`, or
+    /// [`NIL_SESSION_UUID`].
+    pub remote: String,
 }
+
+/// The nil UUID of [RFC 7989 section 7](https://www.rfc-editor.org/rfc/rfc7989.html#section-7), in the 32-digit form a `Session-ID`
+/// header carries: the half of a [`SessionIdPair`] that has no UUID.
+pub const NIL_SESSION_UUID: &str = "00000000000000000000000000000000";
 
 /// The Dialog Object — deliberately almost empty.
 ///
@@ -1425,7 +1429,7 @@ impl crate::output::redact::Redact for Vcon {
             redacted,
             // A uuid derived from this container's own uuid scheme (see
             // `revision_uuid`), so it identifies nobody.
-            amended: _,
+            amended,
             // A fixed list of extension names.
             extensions: _,
             parties,
@@ -1465,7 +1469,13 @@ impl crate::output::redact::Redact for Vcon {
         // §4.1 says redaction happened, in the format's own vocabulary. A
         // withheld container keeps its own marker: nothing survived it to
         // pseudonymize, and overwriting it would understate what was done.
-        if redacted.is_none() {
+        //
+        // A later instance of a sealed container names the prior instance in
+        // `amended`, and section 4.1.8 makes `redacted` and `amended`
+        // mutually exclusive. The first instance of the chain carries
+        // `redacted`; every instance carries the completeness note, whose
+        // `redaction` member says the same.
+        if redacted.is_none() && amended.is_none() {
             *redacted = Some(Redacted {
                 kind: CONTENT_PSEUDONYMIZED,
             });
@@ -1624,9 +1634,14 @@ impl crate::output::redact::Redact for Dialog {
                 *party_history = None;
             }
         }
+        // The nil UUID says "no UUID here" and identifies nobody. A token in
+        // its place would read as an identifier the header never carried.
         if let Some(pair) = session_id.as_mut() {
-            pair.local = pair.local.as_deref().map(|v| r.opaque(v));
-            pair.remote = pair.remote.as_deref().map(|v| r.opaque(v));
+            for half in [&mut pair.local, &mut pair.remote] {
+                if half.as_str() != NIL_SESSION_UUID {
+                    *half = r.opaque(half.as_str());
+                }
+            }
         }
 
         // The audio is REFUSED under redaction, not pseudonymized. A recording
@@ -3372,13 +3387,7 @@ fn text_dialogs_of(dialog: &SipDialog) -> Vec<Dialog> {
         texts.push(Dialog {
             start: Some(m.timestamp.to_rfc3339()),
             parties: sender_party(dialog, m).map(|sender| vec![sender, 1 - sender]),
-            mediatype: Some(
-                m.content_type()
-                    .unwrap_or("text/plain")
-                    .trim()
-                    .to_string()
-                    .into(),
-            ),
+            mediatype: Some(text_mediatype(m.content_type()).into()),
             encoding: Some(encoding),
             body: Some(body),
             ..Dialog::bare(TEXT_TYPE, dialog.call_id.clone())
@@ -3553,26 +3562,62 @@ fn passport_of(identity: &str) -> Option<String> {
 
 /// The RFC 7989 pair, from the first message that carried the header.
 ///
-/// Malformed halves yield `None` rather than a transcribed string:
-/// `SessionIdHalf::uuid` answers `None` for `nil` and for anything that is not
-/// a UUID, and a correlation field holding a value nothing can join on is
-/// worse than an absent one.
+/// - A half the header does not carry, or carries as `nil`, is
+///   [`NIL_SESSION_UUID`]: [core-04 section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12)
+///   says the nil UUID SHOULD stand for the end that has no UUID.
+/// - A half that is not a UUID at all yields no pair: the nil UUID would say
+///   the end had no UUID when it had one sipnab could not read, and the
+///   string as sent is not a UUID.
+/// - Two nil halves yield no pair: nothing in it can join anything.
 fn session_id_of(dialog: &SipDialog) -> Option<SessionIdPair> {
+    use crate::sip::session_id::SessionIdHalf;
+
     let raw = dialog
         .messages
         .iter()
         .find_map(|m| m.header("Session-ID"))?;
     let parsed = crate::sip::session_id::SessionId::parse(raw)?;
-    let pair = SessionIdPair {
-        local: parsed.local.uuid().map(str::to_string),
-        remote: parsed
-            .remote
-            .as_ref()
-            .and_then(|h| h.uuid())
-            .map(str::to_string),
+    let half = |half: Option<&SessionIdHalf>| match half {
+        Some(SessionIdHalf::Uuid { value, .. }) => Some(value.clone()),
+        Some(SessionIdHalf::Nil) | None => Some(NIL_SESSION_UUID.to_owned()),
+        Some(SessionIdHalf::Malformed { .. }) => None,
     };
-    // Both halves unusable means the header carried nothing joinable.
-    (pair.local.is_some() || pair.remote.is_some()).then_some(pair)
+    let pair = SessionIdPair {
+        local: half(Some(&parsed.local))?,
+        remote: half(parsed.remote.as_ref())?,
+    };
+    (pair.local != NIL_SESSION_UUID || pair.remote != NIL_SESSION_UUID).then_some(pair)
+}
+
+/// The `mediatype` of a text dialog, from the `Content-Type` of its `MESSAGE`.
+///
+/// Section 2.2 of the draft defines a Mediatype as `type "/" subtype`. The
+/// parameters after it (`;charset=UTF-8`) are kept: the draft's own examples
+/// carry them, and without the charset a reader cannot decode the body.
+///
+/// - No `Content-Type`: `text/plain`.
+/// - A value that does not begin with two RFC 2045 tokens around one slash:
+///   `application/octet-stream`, which claims nothing about the bytes.
+fn text_mediatype(content_type: Option<&str>) -> String {
+    let Some(content_type) = content_type else {
+        return "text/plain".to_owned();
+    };
+    let content_type = content_type.trim();
+    let essence = content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim_end();
+    let is_token = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?=".contains(&b))
+    };
+    match essence.split_once('/') {
+        Some((kind, subtype)) if is_token(kind) && is_token(subtype) => content_type.to_owned(),
+        _ => "application/octet-stream".to_owned(),
+    }
 }
 
 /// `subject` ([core-04 section 4.1.7](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.7)) — what this container is about,
@@ -7134,43 +7179,93 @@ mod tests {
         Ok(())
     }
 
-    /// A Session-ID nothing can join on is dropped, not transcribed.
+    /// A `session_id` always has both halves, and each is a UUID.
     ///
-    /// `nil` is the RFC 7989 placeholder for "no UUID here", and a malformed
-    /// half is not a UUID at all. Either one in `session_id` gives a consumer
-    /// a correlation key that matches nothing -- worse than an absent field,
-    /// because absence is readable and a dead key is not.
+    /// Section 2.2 of the draft types the object as two Strings, and
+    /// [core-04 section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12)
+    /// says the nil UUID SHOULD stand for the end that has none. A half that
+    /// is not a UUID at all is neither: the member is left out.
     #[test]
-    fn a_session_id_half_that_cannot_correlate_is_left_out() -> Result<(), TestError> {
+    fn a_session_id_names_both_halves_or_is_left_out() -> Result<(), TestError> {
         let local = "ab30317f1a784dc48ff824d0d3715d86";
+        let nil = "00000000000000000000000000000000";
+        let object = |header: &str| -> Result<serde_json::Value, TestError> {
+            let dialog = dialog_carrying_header("Session-ID", header)?;
+            let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
+            Ok(v["dialog"][0]
+                .get("session_id")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null))
+        };
 
-        // A first INVITE carries only the local half.
-        let one_sided = dialog_carrying_header("Session-ID", local)?;
-        let pair = session_id_of(&one_sided).ok_or("the local half is usable")?;
-        assert_eq!(pair.local.as_deref(), Some(local));
-        assert!(
-            pair.remote.is_none(),
-            "the far side has not answered, so no remote half exists: {pair:?}"
+        // The RFC 7329 form, and a first INVITE: only the local half.
+        assert_eq!(
+            object(local)?,
+            serde_json::json!({"local": local, "remote": nil}),
+            "the end without a UUID is the nil UUID"
+        );
+        assert_eq!(
+            object(&format!("{local};remote={nil}"))?,
+            serde_json::json!({"local": local, "remote": nil}),
+            "a nil half is written as the header carried it"
+        );
+        assert_eq!(
+            object(&format!("{nil};remote={local}"))?,
+            serde_json::json!({"local": nil, "remote": local}),
+            "a nil local half is kept beside a remote UUID"
         );
 
-        // `nil` is the placeholder, not an identifier.
-        let nil_remote = dialog_carrying_header(
-            "Session-ID",
-            &format!("{local};remote=00000000000000000000000000000000"),
+        for unreadable in [
+            "not-a-uuid;remote=also-not",
+            &format!("{local};remote=also-not"),
+            &format!("not-a-uuid;remote={local}"),
+        ] {
+            assert!(
+                object(unreadable)?.is_null(),
+                "{unreadable:?} has a half that is not a UUID, so no pair is written"
+            );
+        }
+        assert!(
+            object(&format!("{nil};remote={nil}"))?.is_null(),
+            "two nil halves join nothing"
+        );
+        Ok(())
+    }
+
+    /// `--redact` leaves the nil UUID of a `session_id` as it is: it names
+    /// nobody, and a pseudonym in its place would read as a UUID the header
+    /// never carried.
+    #[test]
+    fn redaction_keeps_the_nil_half_of_a_session_id() -> Result<(), TestError> {
+        let local = "ab30317f1a784dc48ff824d0d3715d86";
+        let container = export_with(
+            &dialog_carrying_header("Session-ID", local)?,
+            &clean_facts(),
         )?;
-        let pair = session_id_of(&nil_remote).ok_or("the local half is still usable")?;
-        assert!(
-            pair.remote.is_none(),
-            "the nil UUID is 'no value here' and must not become a \
-             correlation key: {pair:?}"
-        );
+        let v: serde_json::Value = serde_json::from_str(&redacted_json(container)?)?;
+        let pair = &v["dialog"][0]["session_id"];
+        assert!(pair["local"].is_string(), "{pair}");
+        assert_ne!(pair["local"], local, "the UUID is pseudonymized");
+        assert_eq!(pair["remote"], NIL_SESSION_UUID, "the nil half: {pair}");
+        Ok(())
+    }
 
-        // Nothing usable at all yields no field rather than an empty object.
-        let junk = dialog_carrying_header("Session-ID", "not-a-uuid;remote=also-not")?;
-        assert!(
-            session_id_of(&junk).is_none(),
-            "neither half can correlate, so the field would be dead weight"
-        );
+    /// A later instance of a sealed container carries `amended` and never
+    /// `redacted` beside it: [core-04 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)
+    /// makes the two mutually exclusive, and the schema refuses both.
+    #[test]
+    fn redaction_never_writes_redacted_beside_amended() -> Result<(), TestError> {
+        use crate::output::vcon_schema::{SchemaVerdict, validate};
+
+        let mut container = export_with(&identifying_dialog()?, &clean_facts())?;
+        container.amended = Some(Amended {
+            uuid: revision_uuid(&container.uuid, 1),
+        });
+        let v: serde_json::Value = serde_json::from_str(&redacted_json(container)?)?;
+        assert!(v.get("redacted").is_none(), "{}", v["redacted"]);
+        assert!(v["amended"]["uuid"].is_string(), "{}", v["amended"]);
+        let report = validate(&v);
+        assert_eq!(report.verdict, SchemaVerdict::Valid, "{:?}", report.errors);
         Ok(())
     }
 
@@ -9112,7 +9207,11 @@ mod tests {
     fn redacted_container() -> Result<String, TestError> {
         let dialog = identifying_dialog()?;
         let facts = clean_facts();
-        let container = export_with(&dialog, &facts)?;
+        redacted_json(export_with(&dialog, &facts)?)
+    }
+
+    /// `container` as `--redact` writes it.
+    fn redacted_json(container: Vcon) -> Result<String, TestError> {
         let policy = crate::output::redact::RedactionPolicy::new(
             crate::output::redact::RedactionKey::from_secret(crate::test_material::key_bytes(
                 "vcon-leak-test",
@@ -10611,7 +10710,10 @@ mod tests {
         assert_eq!(texts.len(), 2, "a retransmission is one text");
         assert_eq!(texts[0]["parties"], serde_json::json!([0, 1]));
         assert_eq!(texts[0]["start"], ts()?.to_rfc3339());
-        assert_eq!(texts[0]["mediatype"], "text/plain;charset=UTF-8");
+        assert_eq!(
+            texts[0]["mediatype"], "text/plain;charset=UTF-8",
+            "the parameters of the Content-Type are kept"
+        );
         assert_eq!(texts[0]["encoding"], "none");
         assert_eq!(texts[0]["body"], "hello");
         assert_eq!(texts[0]["sip_call_id"], "vcon-fixture@example.com");
@@ -10623,6 +10725,39 @@ mod tests {
             "the sender is listed first"
         );
         Ok(())
+    }
+
+    /// A text dialog's `mediatype` begins with `type "/" subtype`, the form
+    /// section 2.2 of the draft requires, and keeps the parameters the
+    /// `Content-Type` carried.
+    #[test]
+    fn a_text_mediatype_is_a_type_and_a_subtype() {
+        for (content_type, expected) in [
+            (Some("text/plain"), "text/plain"),
+            (Some("text/plain;charset=UTF-8"), "text/plain;charset=UTF-8"),
+            (
+                Some("text/plain; charset=UTF-8"),
+                "text/plain; charset=UTF-8",
+            ),
+            (
+                Some(" Text/HTML ; charset=\"utf-8\"; format=flowed "),
+                "Text/HTML ; charset=\"utf-8\"; format=flowed",
+            ),
+            (Some("message/cpim"), "message/cpim"),
+            (Some("application/vnd.3gpp.sms"), "application/vnd.3gpp.sms"),
+            (None, "text/plain"),
+            (Some(""), "application/octet-stream"),
+            (Some("text"), "application/octet-stream"),
+            (Some("text/"), "application/octet-stream"),
+            (Some("/plain"), "application/octet-stream"),
+            (Some("text/plain/extra"), "application/octet-stream"),
+            (Some("text /plain"), "application/octet-stream"),
+            (Some("text/pl=ain"), "application/octet-stream"),
+            (Some(";charset=UTF-8"), "application/octet-stream"),
+            (Some("text;charset=UTF-8"), "application/octet-stream"),
+        ] {
+            assert_eq!(text_mediatype(content_type), expected, "{content_type:?}");
+        }
     }
 
     /// GAP-18: a composing indication (RFC 3994) is not text a party sent,

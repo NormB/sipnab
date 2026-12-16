@@ -1766,6 +1766,8 @@ These are the guarantees a forwarder may rely on.
   - Expect the container about ten seconds after the call's last message, at the latest.
   - The call can change after that. For example, a late `200 OK` answers a canceled
     call. sipnab then writes the container again under the same name.
+    - The rewrite keeps the `created_at` of the first write and carries `updated_at`, the time of the rewrite.
+    - The first write has no `updated_at`, unless the rule is `live = true`.
 - sipnab writes a call that has not ended once it has carried no SIP message
   and no RTP packet for 120 seconds.
   - This covers a call whose BYE sipnab never saw. For example, a phone lost power, or the capture point missed the
@@ -3506,6 +3508,14 @@ sipnab fills these fields from what the capture shows, and leaves a field out wh
   - On an object with no `body` or `url`, `duration` is not the length of any recording.
     A consumer that reads `duration` to size media must check for content first.
 
+- `session_id` is the [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) `Session-ID` of the first message that carried the header.
+  - It always has both members, `local` and `remote`, each 32 hexadecimal digits in lower case.
+  - A half the header does not carry, or carries as the nil UUID, is the nil UUID, 32 zeros.
+    [Section 4.3.12](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.12) says the nil UUID SHOULD stand for the end that has none.
+    A first INVITE carries only its sender's half, so its `remote` is the nil UUID.
+  - It is absent when the capture holds no `Session-ID`, when either half is not a UUID, and when both halves are the nil UUID.
+  - `--redact` replaces each UUID with its pseudonym and leaves a nil UUID as it is.
+
 - `sip_cseq` is the CSeq number of the request that created the dialog.
   - [Section 5.4 of draft-howe-vcon-sip-signaling-00](https://datatracker.ietf.org/doc/html/draft-howe-vcon-sip-signaling-00#section-5.4) defines it as "the sequence number from the CSeq header field of the INVITE or other dialog-creating request".
   - It is absent when the capture joined after that request.
@@ -3541,7 +3551,12 @@ These objects come after every other Dialog Object, so they move no index.
   Section 4.3.2 uses the send time when the typing time is not known.
 - `parties` lists the sender first, then the other party, so the sender is the originator and `originator` stays absent.
   - It is absent when the message's tag names neither party.
-- `mediatype` is the message's `Content-Type` as written, and the body is inline.
+- `mediatype` is the message's `Content-Type`, and the body is inline.
+  - sipnab keeps the parameters: `text/plain;charset=UTF-8` stays `text/plain;charset=UTF-8`.
+    A reader needs the `charset` to decode the body.
+  - A message without a `Content-Type` is `text/plain`.
+  - A `Content-Type` that does not begin with a type, a slash and a subtype becomes `application/octet-stream`.
+    [Section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-2.2) defines the value as a type, a slash and a subtype.
   - A UTF-8 body uses `encoding: "none"`; any other body is base64url.
 - A MESSAGE with no body is not a text dialog, and neither is an `application/im-iscomposing+xml` typing indication ([RFC 3994](https://www.rfc-editor.org/rfc/rfc3994.html)).
 - `--redact` removes the body, `encoding` and `mediatype`, and keeps `start` and `parties`, as it does for a recording.
@@ -3917,6 +3932,12 @@ Both are always present, including as `false` and `0`.
   carrying a `redacted` object
   ([section 4.1.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.1.8)).
   - It has no message trace, no media and no bodies.
+  - One case carries `amended` and no `redacted`: an encrypting or signing rule
+    wrote the call, and a later message then carried the header.
+    - The identity-only container is then a later version of the call. See
+      [When an encrypted call changes](#when-an-encrypted-call-changes).
+    - Section 4.1.8 allows only one of `redacted` and `amended`.
+    - The container's note still says that sipnab withheld the content.
   - A tombstone shows that the call existed. Leave the flag off when the
     header means "this call must leave no trace".
 
