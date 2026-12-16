@@ -17,6 +17,11 @@ examine_globs = [
     "src/mcp/login_throttle.rs",
 ]
 
+# The Kani proof harnesses sit in `proofs` modules behind `#[cfg(kani)]`,
+# which no `cargo test` compiles. A mutant there is never built, and would be
+# reported as missed every week.
+exclude_re = ["proofs::"]
+
 # Every feature that gates code in those files, on top of the default ones.
 # A mutant in code no feature compiles would be reported as missed without
 # ever having been built: src/mcp/login_throttle.rs needs `mcp-http`, and

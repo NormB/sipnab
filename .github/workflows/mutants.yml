@@ -41,6 +41,10 @@ env:
   # How many shards the mutants are dealt into. The matrix below lists the
   # same count; `shard k/SHARDS` with a k outside it would test nothing.
   SHARDS: '24'
+  # A push tests shard 0 of this many in place of SHARDS: two or three
+  # mutants, which is enough to show that the workflow still measures, lists
+  # and reports. A shard of 24 is about 22 mutants and took 80 minutes.
+  SMOKE_SHARDS: '240'
 
 jobs:
   mutants:
@@ -93,9 +97,11 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           set -uo pipefail
+          of=$SHARDS
+          if [ "$GITHUB_EVENT_NAME" = push ]; then of=$SMOKE_SHARDS; fi
           rc=0
           cargo mutants --in-place --no-shuffle --sharding round-robin \
-            --shard "$SHARD/$SHARDS" || rc=$?
+            --shard "$SHARD/$of" || rc=$?
           echo "cargo mutants exit status: $rc"
           case "$rc" in
             0|2|3) ;;
@@ -116,8 +122,10 @@ jobs:
             exit 1
           fi
           count() { if [ -f "$out/$1" ]; then wc -l < "$out/$1"; else echo 0; fi; }
+          of=$SHARDS
+          if [ "$GITHUB_EVENT_NAME" = push ]; then of=$SMOKE_SHARDS; fi
           {
-            echo "### Mutants, shard $SHARD of $SHARDS"
+            echo "### Mutants, shard $SHARD of $of"
             echo
             echo "| Caught | Missed | Timed out | Did not build |"
             echo "|---|---|---|---|"
@@ -163,15 +171,15 @@ jobs:
           SHARD_RESULT: ${{ needs.mutants.result }}
         run: |
           set -euo pipefail
-          mkdir -p report
+          mkdir -p report shards
+          # download-artifact unpacks several artifacts each into a directory
+          # of its name, and one artifact straight into `shards/`. A push
+          # runs one shard, so both layouts occur: find the files at either
+          # depth, and count a shard by its outcomes.json.
           for list in caught missed timeout unviable; do
-            : > "report/$list.txt"
-            for file in shards/mutants-shard-*/"$list.txt"; do
-              if [ -f "$file" ]; then cat "$file" >> "report/$list.txt"; fi
-            done
-            sort -o "report/$list.txt" "report/$list.txt"
+            find shards -maxdepth 2 -type f -name "$list.txt" -exec cat {} + | sort > "report/$list.txt"
           done
-          shards=$(find shards -mindepth 1 -maxdepth 1 -type d -name 'mutants-shard-*' | wc -l)
+          shards=$(find shards -maxdepth 2 -type f -name outcomes.json | wc -l)
           count() { wc -l < "report/$1.txt"; }
           {
             echo "## Mutation testing"

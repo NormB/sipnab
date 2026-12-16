@@ -1035,7 +1035,8 @@ It then runs the tests against each mutant.
 - A mutant that does not compile says nothing. cargo-mutants lists it in `unviable.txt`.
 
 [`.github/workflows/mutants.yml`](../../.github/workflows/mutants.yml) runs it weekly, on Saturdays at 01:43 UTC, and by hand.
-It never runs for a pull request: there are about 550 mutants, and each one rebuilds the library's test binary.
+It never runs for a pull request: there are about 550 mutants, and each one rebuilds the library's test binary, which takes about three minutes on a hosted runner.
+A shard of the 24 takes about 80 minutes, and the whole run about five and a half hours with six shards at a time.
 
 ### What it covers
 
@@ -1062,6 +1063,8 @@ It never runs for a pull request: there are about 550 mutants, and each one rebu
   So the list holds a mutant that only an integration test catches.
   Most of those tests for these modules need root or a kernel feature, and skip on a hosted runner.
 - **Code outside the eight files.**
+- **The Kani proof harnesses.**
+  Each `proofs` module compiles only under `cargo kani`, so no test run builds a mutant there. The scope leaves them out.
 - **Code for another platform.**
   The run is on Linux. A mutant in an item behind `cfg(target_os = "macos")` builds into nothing there, and reads as missed.
 - **Equivalent mutants.**
@@ -1078,7 +1081,7 @@ It never runs for a pull request: there are about 550 mutants, and each one rebu
   - It fails when the unit tests fail on the unchanged tree, or when cargo-mutants itself fails.
     Then it measured nothing.
   - The pre-push hook refuses a tag push while the newest run on `main` has failed. See [Build, CI and release](build-ci-release.md).
-- A push that changes the workflow or the scope runs shard 0 alone.
+- A push that changes the workflow or the scope tests two or three mutants: shard 0 of 240.
   That shows the workflow still works before a scheduled run depends on it.
 
 Run it at a desk the same way, with the cargo-mutants version [`pinned-tool`](../../.github/actions/pinned-tool/action.yml) pins:
