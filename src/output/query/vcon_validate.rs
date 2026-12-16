@@ -231,9 +231,11 @@ mod tests {
         Ok(out)
     }
 
-    /// Every unsigned conformance vector of vcon-server gets from the
-    /// validate report the answer its manifest expects, or the one
-    /// `sipnab.json` records with its reason.
+    /// Every unsigned and every signed conformance vector of vcon-server
+    /// gets from the validate report the answer its manifest expects, or
+    /// the one `sipnab.json` records with its reason. The report opens a
+    /// signed vector as every reader does, so the JOSE layouts of core-05
+    /// sections 6.2.1 and 6.2.2 are judged on the way.
     ///
     /// vcon-server is the store a sipnab forwarder posts to, and these are
     /// the files it holds itself to. A vector whose answer here is not the

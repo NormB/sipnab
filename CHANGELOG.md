@@ -35,6 +35,11 @@ entry that carries them.
   - Effect: `vcon` holds a `0.5.0` container.
   - Do: Update a service that checks `schema`, reads `party_history`, or finds a Dialog Object by its position.
   - Docs: [Enrich a call before it is written](docs/vcon.md#enrich-a-call-before-it-is-written)
+- **Breaking: the readers hold a signed or encrypted `0.5.0` vCon to core-05's header rules.**
+  - Was: A signature with `x5c` only in its protected header, or one parameter in two headers, was read in any version.
+  - Effect: sipnab refuses those, an empty `protected` member and an encrypted form without `unprotected`, when the vCon inside names `0.5.0`.
+  - Limit: A container that names `0.4.0`, another version or none is read as before.
+  - Docs: [The headers of a signed or encrypted `0.5.0` container](docs/vcon.md#the-headers-of-a-signed-or-encrypted-050-container)
 - **`clients/python/vcon_validate.py` checks against the core-05 schema by default.**
   - Was: The default was the core-04 schema, which refuses the `0.5.0` containers sipnab now writes.
   - Do: Pass `--schema tests/schemas/publisher/vcon_json_schema.json` to check a `0.4.0` container.

@@ -651,6 +651,83 @@ pub fn seal(
 /// tried. When the container's unprotected `uuid` and the signed form's
 /// `uuid` are both present they must agree.
 pub fn decrypt(jwe: &[u8], key_pem: &str) -> Result<Vec<u8>, String> {
+    let (plaintext, layout) = decrypt_layer(jwe, key_pem)?;
+    let cap = usize::try_from(crate::config::FETCH_MAX_SIZE.default).unwrap_or(usize::MAX);
+    check_layout(layout.as_ref(), &plaintext, cap)?;
+    Ok(plaintext)
+}
+
+/// A JOSE layout that core-05 refuses and that sipnab reads in a vCon of
+/// another version: what it is, and the section that refuses it.
+///
+/// The version is that of the vCon inside every layer, so a layer is read
+/// before it is judged (`check_layout`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Refused05 {
+    /// What the layer has, as the refusal says it.
+    what: String,
+    /// The section of draft-ietf-vcon-vcon-core-05 that refuses it.
+    section: &'static str,
+}
+
+impl Refused05 {
+    /// A layout `section` refuses.
+    fn new(what: impl Into<String>, section: &'static str) -> Self {
+        Self {
+            what: what.into(),
+            section,
+        }
+    }
+}
+
+/// The first name `one` header and `other` both carry. A header that is
+/// not an object carries none.
+fn in_both<'a>(one: &'a serde_json::Value, other: &serde_json::Value) -> Option<&'a str> {
+    let other = other.as_object()?;
+    one.as_object()?
+        .keys()
+        .find(|name| other.contains_key(*name))
+        .map(String::as_str)
+}
+
+/// Whether a `protected` member is there for a protected header with no
+/// parameter: core-05 sections 6.2.1 and 6.3 have the member absent then.
+fn is_empty_protected(member: Option<&serde_json::Value>, decoded: &serde_json::Value) -> bool {
+    member.is_some() && decoded.as_object().is_none_or(serde_json::Map::is_empty)
+}
+
+/// Refuse `layout`, when a layer had one, for a vCon that names `0.5.0`.
+/// `unsigned` is what the layers hold: the vCon, or a signed vCon whose
+/// payloads are read down to it (`innermost`).
+///
+/// A vCon that names `0.4.0`, another version or none is read: core-05
+/// Appendix A.1 lets a reader take what writers of 0.4.0 wrote, and sipnab
+/// 0.5.217 and 0.5.218 wrote `x5c` in the protected header. So is a
+/// plaintext that is no vCon: `Opener::open_file` decrypts a file with the
+/// same reader.
+fn check_layout(
+    layout: Option<&Refused05>,
+    unsigned: &[u8],
+    max_unsigned: usize,
+) -> Result<(), String> {
+    let Some(Refused05 { what, section }) = layout else {
+        return Ok(());
+    };
+    let version = innermost(unsigned, max_unsigned)
+        .ok()
+        .and_then(|vcon| vcon.version);
+    if version.as_deref() != Some("0.5.0") {
+        return Ok(());
+    }
+    Err(format!(
+        "{what}, which draft-ietf-vcon-vcon-core-05 section {section} refuses in a vCon that \
+         names 0.5.0"
+    ))
+}
+
+/// [`decrypt`] without the judgment of the layout: the plaintext, and what
+/// core-05 section 6.3 refuses of the JWE's members and headers.
+fn decrypt_layer(jwe: &[u8], key_pem: &str) -> Result<(Vec<u8>, Option<Refused05>), String> {
     let value: serde_json::Value =
         serde_json::from_slice(jwe).map_err(|e| format!("not JSON: {e}"))?;
     if form_of(&value) != Form::Encrypted {
@@ -665,6 +742,34 @@ pub fn decrypt(jwe: &[u8], key_pem: &str) -> Result<Vec<u8>, String> {
     let recipients = value["recipients"]
         .as_array()
         .ok_or("`recipients` is not an array")?;
+    let unprotected = &value["unprotected"];
+    let layout = if !unprotected.is_object() {
+        Some(Refused05::new(
+            "the encrypted vCon has no `unprotected` object",
+            "6.3",
+        ))
+    } else if is_empty_protected(value.get("protected"), &protected) {
+        Some(Refused05::new(
+            "the encrypted vCon has a `protected` member for an empty protected header",
+            "6.3",
+        ))
+    } else {
+        in_both(&protected, unprotected)
+            .or_else(|| {
+                recipients.iter().find_map(|r| {
+                    in_both(&r["header"], &protected).or_else(|| in_both(&r["header"], unprotected))
+                })
+            })
+            .map(|name| {
+                Refused05::new(
+                    format!(
+                        "header `{name}` is in more than one of the protected header, \
+                         `unprotected` and a recipient's `header`"
+                    ),
+                    "6.3",
+                )
+            })
+    };
     let iv: [u8; 16] = b64u_field(&value, "iv")?
         .try_into()
         .map_err(|_| "`iv` is not 16 bytes".to_owned())?;
@@ -720,7 +825,7 @@ pub fn decrypt(jwe: &[u8], key_pem: &str) -> Result<Vec<u8>, String> {
             .map_err(|_| "the content key is not 64 bytes".to_owned())?;
         let plaintext = a256cbc_hs512_open(&cek, &iv, aad.as_bytes(), &ciphertext, &tag)?;
         check_uuid(value["unprotected"].get("uuid"), &plaintext)?;
-        return Ok(plaintext);
+        return Ok((plaintext, layout));
     }
     Err(last)
 }
@@ -815,6 +920,7 @@ fn verify_with_signer(
 ) -> Result<(Vec<u8>, Vec<Vec<u8>>), String> {
     let layer = verify_layer(jws, max_unsigned, x5u)?;
     check_named_uuid(&layer.named, &layer.unsigned, max_unsigned)?;
+    check_layout(layer.layout.as_ref(), &layer.unsigned, max_unsigned)?;
     Ok((layer.unsigned, layer.chain))
 }
 
@@ -826,6 +932,49 @@ struct VerifiedLayer {
     chain: Vec<Vec<u8>>,
     /// Each `uuid` a Signature Object of the layer names.
     named: Vec<String>,
+    /// What core-05 sections 6.2.1 and 6.2.2 refuse of the layer's
+    /// Signature Objects: the first one found.
+    layout: Option<Refused05>,
+}
+
+/// What core-05 refuses of one Signature Object whose protected header
+/// decodes to `protected`, and sipnab reads in a 0.4.0 vCon:
+///
+/// - no `header` object (section 6.2.1);
+/// - a `protected` member for a protected header with no parameter
+///   (section 6.2.1: the member "MUST be absent" then);
+/// - a name in both headers, whatever its values (section 6.2.2);
+/// - no `x5c` or `x5u` in `header` (section 6.2.2).
+fn signature_layout(
+    signature: &serde_json::Value,
+    protected: &serde_json::Value,
+) -> Option<Refused05> {
+    let header = &signature["header"];
+    if !header.is_object() {
+        return Some(Refused05::new(
+            "a Signature Object has no `header` object",
+            "6.2.1",
+        ));
+    }
+    if is_empty_protected(signature.get("protected"), protected) {
+        return Some(Refused05::new(
+            "a Signature Object has a `protected` member for an empty protected header",
+            "6.2.1",
+        ));
+    }
+    if let Some(name) = in_both(protected, header) {
+        return Some(Refused05::new(
+            format!("header `{name}` is in the protected header and in `header`"),
+            "6.2.2",
+        ));
+    }
+    if header.get("x5c").is_none() && header.get("x5u").is_none() {
+        return Some(Refused05::new(
+            "a signature's `header` has no `x5c` or `x5u`",
+            "6.2.2",
+        ));
+    }
+    None
 }
 
 /// The layer `jws` is, once every signature of it verifies. The caller holds
@@ -851,12 +1000,16 @@ fn verify_layer(
         .ok_or("`signatures` is not a non-empty array")?;
     let mut signer: Option<Vec<Vec<u8>>> = None;
     let mut named: Vec<String> = Vec::new();
+    let mut layout: Option<Refused05> = None;
     for signature in signatures {
         let protected_b64 = signature
             .get("protected")
             .and_then(|p| p.as_str())
             .unwrap_or("");
         let protected = decode_header(protected_b64)?;
+        if layout.is_none() {
+            layout = signature_layout(signature, &protected);
+        }
         let headers = [&protected, &signature["header"]];
         let alg = one_header(&headers, "alg")?;
         if alg.as_deref() != Some(JWS_ALG) && alg.as_deref() != Some(JWS_ALG_ES256) {
@@ -943,6 +1096,7 @@ fn verify_layer(
         unsigned,
         chain: signer.unwrap_or_default(),
         named,
+        layout,
     })
 }
 
@@ -962,7 +1116,7 @@ fn check_named_uuid(named: &[String], unsigned: &[u8], max_unsigned: usize) -> R
     if named.is_empty() {
         return Ok(());
     }
-    let inner = payload_uuid(unsigned, max_unsigned)?;
+    let inner = innermost(unsigned, max_unsigned)?.uuid;
     match named
         .iter()
         .find(|n| !inner.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(n)))
@@ -975,19 +1129,29 @@ fn check_named_uuid(named: &[String], unsigned: &[u8], max_unsigned: usize) -> R
     }
 }
 
-/// The `uuid` of the vCon a JWS payload holds. For a re-signed vCon
-/// (core-05 section 6.2.3) the payload is a signed vCon, and the uuid is
-/// that of the innermost one: the payloads are decoded down to it, each
-/// gzip one inflated up to `max_unsigned` bytes. Nothing is verified here:
-/// [`verify`] takes off one layer and reads the uuid through the others,
-/// while [`Opener::unwrap_at`] verifies every layer before it compares.
+/// What the vCon inside every signed layer says of itself.
+struct Innermost {
+    /// Its `uuid`, when that is a string.
+    uuid: Option<String>,
+    /// Its `vcon` member, when that is a string: the version of the syntax.
+    version: Option<String>,
+}
+
+/// The `uuid` and the version of the vCon a JWS payload holds. For a
+/// re-signed vCon (core-05 section 6.2.3) the payload is a signed vCon, and
+/// they are those of the innermost one: the payloads are decoded down to
+/// it, each gzip one inflated up to `max_unsigned` bytes. Nothing is
+/// verified here: [`verify`] takes off one layer and reads through the
+/// others, while [`Opener::unwrap_at`] verifies every layer before it
+/// compares.
 ///
-/// Only `uuid`, `payload` and `signatures` are read, so no other member of
-/// the vCon is held.
-fn payload_uuid(unsigned: &[u8], max_unsigned: usize) -> Result<Option<String>, String> {
+/// Only `uuid`, `vcon`, `payload` and `signatures` are read, so no other
+/// member of the vCon is held.
+fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermost, String> {
     #[derive(serde::Deserialize)]
     struct Named<'a> {
         uuid: Option<serde_json::Value>,
+        vcon: Option<serde_json::Value>,
         #[serde(borrow)]
         payload: Option<std::borrow::Cow<'a, str>>,
         signatures: Option<serde::de::IgnoredAny>,
@@ -998,11 +1162,16 @@ fn payload_uuid(unsigned: &[u8], max_unsigned: usize) -> Result<Option<String>, 
         let vcon: Named<'_> = serde_json::from_slice(current)
             .map_err(|e| format!("the payload is not a vCon whose uuid can be read: {e}"))?;
         let (Some(payload), Some(_)) = (vcon.payload, vcon.signatures) else {
-            return Ok(vcon
-                .uuid
-                .as_ref()
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned));
+            let text = |member: &Option<serde_json::Value>| {
+                member
+                    .as_ref()
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned)
+            };
+            return Ok(Innermost {
+                uuid: text(&vcon.uuid),
+                version: text(&vcon.vcon),
+            });
         };
         let decoded = URL_SAFE_NO_PAD
             .decode(payload.as_bytes())
@@ -2082,6 +2251,7 @@ impl Opener {
     ) -> Result<Unwrapped, String> {
         use sha2::Digest as _;
         let mut layers = Vec::new();
+        let mut layout: Option<Refused05> = None;
         let mut current = if bytes.starts_with(&GZIP_MAGIC) {
             layers.push(Layer::Gzip);
             gunzip_capped(bytes, max_unsigned)?
@@ -2094,7 +2264,9 @@ impl Opener {
         };
         if form(&current) == Form::Encrypted {
             let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
-            current = decrypt(&current, key)?;
+            let (plaintext, refused) = decrypt_layer(&current, key)?;
+            current = plaintext;
+            layout = refused;
             layers.push(Layer::Encrypted);
             if form(&current) != Form::Signed {
                 return Err(
@@ -2124,8 +2296,10 @@ impl Opener {
                 unsigned,
                 chain,
                 named: layer_named,
+                layout: layer_layout,
             } = verify_layer(&current, max_unsigned, self.x5u.as_deref())?;
             named.extend(layer_named);
+            layout = layout.or(layer_layout);
             if depth == 1 {
                 self.trust.check(&chain, now)?;
             }
@@ -2136,6 +2310,8 @@ impl Opener {
         // Every layer verified, so the vCon is the one the signers signed:
         // each uuid a layer named must be its uuid.
         check_named_uuid(&named, &current, max_unsigned)?;
+        // And its version is the one that says what a layer may look like.
+        check_layout(layout.as_ref(), &current, max_unsigned)?;
         Ok(Unwrapped {
             unsigned: current,
             layers,
@@ -3366,6 +3542,266 @@ mod tests {
             .err()
             .ok_or("two enc values accepted")?;
         assert!(err.contains("enc"), "{err}");
+        Ok(())
+    }
+
+    /// A vCon that names `version`, or no version for `""`.
+    fn vcon_in(version: &str) -> Vec<u8> {
+        let mut vcon = serde_json::json!({ "uuid": UUID, "parties": [] });
+        if !version.is_empty() {
+            vcon["vcon"] = version.into();
+        }
+        vcon.to_string().into_bytes()
+    }
+
+    /// `vcon` signed by `signer` under one Signature Object with these two
+    /// headers; `None` writes no such member.
+    fn signed_under(
+        signer: &Signer,
+        vcon: &[u8],
+        protected: Option<&serde_json::Value>,
+        header: Option<serde_json::Value>,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let payload = URL_SAFE_NO_PAD.encode(vcon);
+        let encoded = protected.map(|p| URL_SAFE_NO_PAD.encode(p.to_string()));
+        let input = format!("{}.{payload}", encoded.as_deref().unwrap_or(""));
+        let mut object = serde_json::Map::new();
+        if let Some(encoded) = encoded {
+            object.insert("protected".into(), encoded.into());
+        }
+        if let Some(header) = header {
+            object.insert("header".into(), header);
+        }
+        let signature = URL_SAFE_NO_PAD.encode(signer.rs256(input.as_bytes())?);
+        object.insert("signature".into(), signature.into());
+        Ok(serde_json::to_vec(&serde_json::json!({
+            "payload": payload,
+            "signatures": [object],
+        }))?)
+    }
+
+    /// The versions a layout is read in whatever core-05 says of it: 0.4.0,
+    /// one sipnab does not know, and none.
+    const READ_AS_BEFORE: [&str; 3] = ["0.4.0", "0.3.0", ""];
+
+    /// core-05 sections 6.2.1 and 6.2.2: a Signature Object of a 0.5.0 vCon
+    /// has a `header` that holds the chain, no `protected` member for an
+    /// empty protected header, and no name in both headers. Each of those
+    /// is read in a vCon that names another version or none, as it was
+    /// before, and the opener judges as `verify` does.
+    #[test]
+    fn a_signature_layout_core_05_refuses_is_refused_in_a_0_5_0_vcon_only() -> TestResult {
+        let ours = signer()?;
+        let alg = serde_json::json!({ "alg": JWS_ALG });
+        let chain = serde_json::json!({ "alg": JWS_ALG, "x5c": ours.x5c });
+        let empty = serde_json::json!({});
+        let cases = [
+            ("6.2.1", "no `header`", Some(&chain), None),
+            (
+                "6.2.2",
+                "no `x5c` or `x5u`",
+                Some(&chain),
+                Some(serde_json::json!({ "uuid": UUID })),
+            ),
+            (
+                "6.2.2",
+                "header `alg` is in the protected header and in `header`",
+                Some(&alg),
+                Some(chain.clone()),
+            ),
+            (
+                "6.2.1",
+                "empty protected header",
+                Some(&empty),
+                Some(chain.clone()),
+            ),
+        ];
+        let opener = Opener::without_key();
+        for (section, what, protected, header) in cases {
+            let jws = signed_under(&ours, &vcon_in("0.5.0"), protected, header.clone())?;
+            let cited = format!("draft-ietf-vcon-vcon-core-05 section {section} refuses");
+            for refusal in [verify(&jws).err(), opener.unwrap(&jws, usize::MAX).err()] {
+                let refusal = refusal.ok_or_else(|| format!("{what}: read in a 0.5.0 vCon"))?;
+                assert!(
+                    refusal.contains(what) && refusal.contains(&cited),
+                    "{refusal}"
+                );
+            }
+            for version in READ_AS_BEFORE {
+                let vcon = vcon_in(version);
+                let jws = signed_under(&ours, &vcon, protected, header.clone())?;
+                assert_eq!(
+                    verify(&jws)?,
+                    vcon,
+                    "{what} in a vCon that names {version:?}"
+                );
+                assert_eq!(
+                    opener.unwrap(&jws, usize::MAX)?.unsigned,
+                    vcon,
+                    "{what} in a vCon that names {version:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// What core-05 allows of a Signature Object is read in a 0.5.0 vCon:
+    /// the layout sipnab writes, and `alg` in `header` with no `protected`
+    /// member at all.
+    #[test]
+    fn the_signature_layouts_of_core_05_are_read_in_a_0_5_0_vcon() -> TestResult {
+        let ours = signer()?;
+        let vcon = vcon_in("0.5.0");
+        assert_eq!(
+            verify(&sign(&vcon, UUID, &ours)?)?,
+            vcon,
+            "what sign writes"
+        );
+        let bare = signed_under(
+            &ours,
+            &vcon,
+            None,
+            Some(serde_json::json!({ "alg": JWS_ALG, "x5c": ours.x5c })),
+        )?;
+        assert_eq!(verify(&bare)?, vcon, "alg in `header`, no `protected`");
+        Ok(())
+    }
+
+    /// vcon-server's conformance vectors for two layouts core-05 alone
+    /// refuses are refused for the rule each one tests, not for a signature
+    /// that does not verify. Its vector for a signature with no `header`
+    /// carries no certificate at all, so no version of it verifies.
+    #[test]
+    fn vcon_servers_vectors_are_refused_for_the_rule_they_test() -> TestResult {
+        let invalid = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/vcon-conformance/core-05/invalid");
+        for (vector, what, section) in [
+            ("signed-alg-in-both-headers", "header `alg` is in", "6.2.2"),
+            (
+                "signed-empty-protected-present",
+                "empty protected header",
+                "6.2.1",
+            ),
+        ] {
+            let bytes = std::fs::read(invalid.join(format!("{vector}.vcon")))?;
+            let refusal = Opener::without_key()
+                .unwrap(&bytes, usize::MAX)
+                .err()
+                .ok_or_else(|| format!("{vector} is read"))?;
+            assert!(
+                refusal.contains(what) && refusal.contains(&format!("section {section} refuses")),
+                "{vector}: {refusal}"
+            );
+        }
+        Ok(())
+    }
+
+    /// A re-signed vCon is judged by the vCon inside every layer: an outer
+    /// layer core-05 refuses is refused when that vCon names 0.5.0.
+    #[test]
+    fn a_layer_is_judged_by_the_vcon_inside_every_layer() -> TestResult {
+        let ours = signer()?;
+        let both = serde_json::json!({ "alg": JWS_ALG, "x5c": ours.x5c });
+        for (version, read) in [("0.5.0", false), ("0.4.0", true)] {
+            let inner = sign(&vcon_in(version), UUID, &ours)?;
+            let outer = signed_under(&ours, &inner, Some(&both), Some(both.clone()))?;
+            let opened = Opener::without_key().unwrap(&outer, usize::MAX);
+            assert_eq!(opened.is_ok(), read, "{version}: {:?}", opened.err());
+            assert_eq!(verify(&outer).is_ok(), read, "{version} through verify");
+        }
+        Ok(())
+    }
+
+    /// core-05 section 6.3: an encrypted 0.5.0 vCon has an `unprotected`
+    /// object, no `protected` member for an empty protected header, and no
+    /// name in more than one of the three header places. Each is read
+    /// around a vCon that names another version or none. The two layouts
+    /// sipnab has written are read around a 0.5.0 vCon.
+    #[test]
+    fn a_jwe_layout_core_05_refuses_is_refused_around_a_0_5_0_vcon_only() -> TestResult {
+        let ours = signer()?;
+        let key = fixture("fake_grp.key")?;
+        let to = recipient()?;
+        let shared = serde_json::json!({ "cty": CONTENT_TYPE, "enc": JWE_ENC, "uuid": UUID });
+        let both = serde_json::json!({ "alg": JWE_ALG, "enc": JWE_ENC });
+        let cases = [
+            (
+                "no `unprotected` object",
+                Some(both.clone()),
+                serde_json::Value::Null,
+                None,
+            ),
+            (
+                "empty protected header",
+                Some(serde_json::json!({})),
+                shared.clone(),
+                Some(serde_json::json!({ "alg": JWE_ALG })),
+            ),
+            (
+                "header `enc` is in more than one",
+                Some(serde_json::json!({ "enc": JWE_ENC })),
+                shared.clone(),
+                Some(serde_json::json!({ "alg": JWE_ALG })),
+            ),
+            (
+                "header `alg` is in more than one",
+                Some(both.clone()),
+                serde_json::json!({ "cty": CONTENT_TYPE, "uuid": UUID }),
+                Some(serde_json::json!({ "alg": JWE_ALG })),
+            ),
+        ];
+        let (opener, _dir) = keyed_opener()?;
+        for (what, protected, unprotected, recipient) in cases {
+            let headers = JweHeaders {
+                protected,
+                unprotected,
+                recipient,
+            };
+            let sealed = |version: &str| {
+                let signed = sign(&vcon_in(version), UUID, &ours)?;
+                encrypt_under(&signed, std::slice::from_ref(&to), &headers)
+            };
+            let jwe = sealed("0.5.0")?;
+            for refusal in [
+                decrypt(&jwe, &key).err(),
+                opener.unwrap(&jwe, usize::MAX).err(),
+            ] {
+                let refusal = refusal.ok_or_else(|| format!("{what}: read around 0.5.0"))?;
+                assert!(
+                    refusal.contains(what) && refusal.contains("section 6.3 refuses"),
+                    "{refusal}"
+                );
+            }
+            for version in READ_AS_BEFORE {
+                let jwe = sealed(version)?;
+                assert_eq!(
+                    opener.unwrap(&jwe, usize::MAX)?.unsigned,
+                    vcon_in(version),
+                    "{what} around a vCon that names {version:?}"
+                );
+                assert!(decrypt(&jwe, &key).is_ok(), "{what} around {version:?}");
+            }
+        }
+
+        let vcon = vcon_in("0.5.0");
+        let signed = sign(&vcon, UUID, &ours)?;
+        let written = encrypt(&signed, UUID, &to)?;
+        assert_eq!(
+            opener.unwrap(&written, usize::MAX)?.unsigned,
+            vcon,
+            "what encrypt writes"
+        );
+        let earlier = JweHeaders {
+            protected: Some(both),
+            unprotected: serde_json::json!({ "cty": CONTENT_TYPE, "uuid": UUID }),
+            recipient: None,
+        };
+        let earlier = encrypt_under(&signed, std::slice::from_ref(&to), &earlier)?;
+        assert_eq!(
+            opener.unwrap(&earlier, usize::MAX)?.unsigned,
+            vcon,
+            "alg and enc protected, as 0.5.217 wrote"
+        );
         Ok(())
     }
 }

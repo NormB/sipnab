@@ -1,0 +1,13 @@
+{
+  "payload": "eyJ2Y29uIjoiMC41LjAiLCJ1dWlkIjoiMDFhMDdkYTgtYzJiYi04M2U1LWI5YTItMjc5ZTBkMTZjMDJjIiwiY3JlYXRlZF9hdCI6IjIwMjYtMTAtMjNUMTI6MDA6MDBaIiwicGFydGllcyI6W3sidGVsIjoiKzE1NTU1NTUwMTAwIiwibmFtZSI6IkFsaWNlIn0seyJtYWlsdG8iOiJib2JAZXhhbXBsZS5jb20iLCJuYW1lIjoiQm9iIn1dfQ",
+  "signatures": [
+    {
+      "protected": "eyJhbGciOiJSUzI1NiIsImN0eSI6ImFwcGxpY2F0aW9uL3Zjb24ifQ",
+      "header": {
+        "x5u": "https://example.com/certs/signer.pem",
+        "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c02c"
+      },
+      "signature": "f6joQt_dfogeIqxfheUe5TH2mbtFBzZqjDszAIMqP0EkBSZ0v6fxRLEDYPn7Zhs87QzHq3rLElZB9WAeO4qgfrLDqZRkp6LZuwtE9qfkGIn1HQ8R4YrjGjY-aQJHN3oxRSqf8Txg4AAW46RLCQC7CFw1jrI0jTmOEbL3BxzgYztLokoLLbJyWTfbb8zGrBDQjH2UoiBHAmjNBzaL_ReVyBAyjxDPZ8q8Yr-2wxOHnsQa6CBM7Giz_v5-O8DFbvsjZv-o-F4u9qvcW5xU33iQCNtNQ0m0dGegQZ-AmBF6igRoyTND0pq8h6aDXCeROlQXMgbx1nuoC_IpRo4tz-nAoA"
+    }
+  ]
+}
