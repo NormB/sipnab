@@ -28,6 +28,9 @@ on:
   # On changes to the check itself, so a broken watcher is caught by the thing
   # it is watching rather than at 07:10 the next morning.
   push:
+    # `branches` keeps a tag push out: GitHub does not evaluate `paths` for
+    # one, so without it every release tag started this workflow.
+    branches: [main]
     paths:
       - 'scripts/check-cert-expiry.sh'
       - 'scripts/classify-origin-cert.sh'

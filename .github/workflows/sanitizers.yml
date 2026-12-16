@@ -20,6 +20,9 @@ on:
     - cron: '11 6 * * 2'
   workflow_dispatch:
   push:
+    # `branches` keeps a tag push out: GitHub does not evaluate `paths` for
+    # one, so without it every release tag started this workflow.
+    branches: [main]
     paths:
       - '.github/workflows/sanitizers.yml'
       - 'ops/tsan/**'

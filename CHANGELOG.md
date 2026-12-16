@@ -55,9 +55,9 @@ entry that carries them.
 
 ### Fixed
 
-- **A release tag no longer starts the mutation testing workflow.**
-  - Was: `mutants.yml` ran on any push that matched its paths. GitHub does not check paths for a tag, so each tag ran it.
-  - Effect: The push trigger is limited to `main`. The weekly and manual runs are unchanged.
+- **A release tag no longer starts four workflows that are meant for `main`.**
+  - Was: Mutation testing, the certificate check, memcheck and the sanitizers ran on any push matching their paths. GitHub checks no paths for a tag.
+  - Effect: Each push trigger is limited to `main`. The scheduled and manual runs are unchanged.
 
 ## [0.5.295] - 2026-12-16
 
