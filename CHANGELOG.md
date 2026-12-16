@@ -8,6 +8,29 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **The vcon-server how-to says what a `422` means and what to do about it.**
+  - Was: The page covered `409`, `401` and `403`, and said nothing about a container that vcon-server refuses for breaking a rule.
+  - Effect: The page shows the log line, and the problem document in the `.error.json` record.
+  - Effect: A table gives the action for each problem type vcon-server answers with `422`.
+  - Limit: A newer vcon-server checks more rules, so a container one release stored can get `422` from the next.
+  - Docs: [When something does not work](docs/vcon-server-store.md#when-something-does-not-work)
+- **Breaking: the vCon readers refuse a signature that names another vCon's `uuid`.**
+  - Was: The readers verified a signature and never compared its header `uuid` with the `uuid` of the vCon it signs.
+  - Effect: Every reader refuses such a container and names both values: `-I`, the TUI, the MCP tools, the REST routes, `--vcon-fetch`, `--vcon-audio-fetch` and `--vcon-resign`.
+  - Effect: A signature with no `uuid` still reads, and so does every container sipnab signed.
+  - Do: Correct the header `uuid` of such a container, which the signature does not cover, or sign the vCon again.
+  - Docs: [The uuid a signature names](docs/vcon.md#the-uuid-a-signature-names)
+- **The vCon readers take `sessions` and `events` as marks of an unsigned vCon.**
+  - Was: sipnab skipped a JSON file as `not_a_vcon` when it held only `sessions` or `events`, with none of `vcon`, `uuid`, `created_at`, `parties`, `dialog`, `analysis` and `attachments`.
+  - Effect: `-I` and the TUI read such a file as a container. It holds no SIP, so they skip it as `no_sip_signaling`.
+  - Effect: A container sipnab writes reads as before. sipnab writes neither array.
+  - Effect: The readers now follow section 6.4 of draft-ietf-vcon-vcon-core-05, which adds the two arrays to the members that identify the unsigned form.
+  - Docs: [A signed, encrypted or compressed container](docs/vcon.md#a-signed-encrypted-or-compressed-container)
+
 ## [0.5.294] - 2026-12-15
 
 ### Added

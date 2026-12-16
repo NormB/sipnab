@@ -52,6 +52,14 @@ crash::tests::
 --skip=crash::tests::hook_respects_reports_disabled
 --skip=crash::tests::hook_without_backtrace_records_identity_but_no_frames
 --skip=crash::tests::hook_writes_report_and_decides_clean_exit
+# Miri's geteuid(2) answers 1000 whoever runs it, and each of the five
+# compares it with the owner of a directory the test made, which is the real
+# user. They pass only where that user is 1000, and CI's runner is not.
+--skip=crash::tests::crash_report_created_mode_0600
+--skip=crash::tests::create_report_dir_accepts_fresh_nested_dir
+--skip=crash::tests::write_crash_report_accepts_owned_private_dir
+--skip=crash::tests::write_report_creates_timestamped_file_in_dir
+--skip=crash::tests::write_report_same_second_does_not_clobber
 
 # src/capture/next_ex.rs: the packet read over libpcap's out-pointers. The
 # tests call `read_with` with pointers they build.
@@ -90,6 +98,9 @@ privilege::
 --skip=privilege::tests::locking_key_memory_pins_pages_the_kernel_reports
 # capset(2): no model.
 --skip=privilege::tests::raising_changes_only_the_permitted_capture_caps
+# Miri's getuid(2) answers 1000 whoever runs it; the test needs it to be the
+# owner of a file the test made.
+--skip=privilege::tests::an_own_group_readable_secret_file_is_refused_and_a_private_one_opens
 
 # src/capture/uprobe/bpf_record.rs: the perf record and the eBPF object,
 # each viewed as bytes through a raw pointer.
