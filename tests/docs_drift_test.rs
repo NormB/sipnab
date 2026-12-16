@@ -4735,6 +4735,9 @@ fn every_vendored_file_is_recorded_with_its_version() -> Result<(), TestError> {
     // publisher's file since draft-ietf-vcon-vcon-core-04, so it is
     // third-party content with a row of its own.
     vendored.push("tests/schemas/vcon.schema.json".to_string());
+    // The schema a `0.5.0` container is validated against: the publisher's
+    // file at the draft-ietf-vcon-vcon-core-05 tag, unmodified.
+    vendored.push("tests/schemas/vcon-0.5.0.schema.json".to_string());
 
     for rel in &vendored {
         let (version, sha) = rows.get(rel).ok_or_else(|| {

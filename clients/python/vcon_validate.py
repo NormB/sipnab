@@ -12,6 +12,12 @@ draft-ietf-vcon-vcon-core at 99589dd0, the draft-ietf-vcon-vcon-core-04 tag,
 2026-09-07). sipnab's own copy, tests/schemas/vcon.schema.json, has the same
 bytes. Pass --schema to check against another file.
 
+That file is the schema of a container that names "vcon": "0.4.0", which is
+what sipnab writes. For one that names "0.5.0", pass
+--schema tests/schemas/vcon-0.5.0.schema.json, the working group's file at
+its draft-ietf-vcon-vcon-core-05 tag. This program does not pick the schema
+from the container: it checks every file against the one schema it is given.
+
 The engine is jsonschema, not sipnab. sipnab's own `validate_vcon` answers
 with a validator sipnab wrote; this answers with one it did not.
 

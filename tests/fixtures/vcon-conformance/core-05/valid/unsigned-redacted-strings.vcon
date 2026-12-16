@@ -1,0 +1,30 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c020",
+  "created_at": "2026-10-23T12:00:00Z",
+  "redacted_from": {
+    "type": "FIN_ID_NUM"
+  },
+  "subject": "Closing account __REDACTED_REF_1",
+  "parties": [
+    {
+      "tel": "+15555550100",
+      "name": "__REDACTED_REF_2"
+    },
+    {
+      "mailto": "bob@example.com",
+      "name": "Bob"
+    }
+  ],
+  "redacted_strings": [
+    {
+      "ref": 1,
+      "type": "FIN_ID_NUM"
+    },
+    {
+      "ref": 2,
+      "type": "CONTACT_INFO",
+      "orig": "Alice"
+    }
+  ]
+}

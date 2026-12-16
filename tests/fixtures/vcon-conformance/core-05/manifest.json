@@ -1,0 +1,1398 @@
+{
+  "suite": "vcon-server's conformance vectors for the vCon core draft",
+  "draft": "draft-ietf-vcon-vcon-core-05",
+  "draft_url": "https://datatracker.ietf.org/doc/draft-ietf-vcon-vcon-core/05/",
+  "docs": "https://vcon-server.com/docs/conformance/",
+  "supported_critical": [
+    "example-supported"
+  ],
+  "vectors": [
+    {
+      "id": "unsigned-version-0-5-0",
+      "file": "valid/unsigned-version-0-5-0.vcon",
+      "section": "4.1.1",
+      "level": "MUST",
+      "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-parties",
+      "file": "valid/unsigned-parties.vcon",
+      "section": "4.1.2",
+      "level": "MUST",
+      "requirement": "All vCon documents MUST have the uuid parameter and value set.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-created-at",
+      "file": "valid/unsigned-created-at.vcon",
+      "section": "4.1.5",
+      "level": "MUST",
+      "requirement": "The created_at parameter provides the creation time of this vcon, which MUST be present.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-date-forms",
+      "file": "valid/unsigned-date-forms.vcon",
+      "section": "2.2",
+      "level": "MUST",
+      "requirement": "Date - A string that MUST have the form of an [RFC3339] date string.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "The two forms the draft's own examples write: a fraction of a second, and an offset that is not Z."
+    },
+    {
+      "id": "unsigned-critical-empty",
+      "file": "valid/unsigned-critical-empty.vcon",
+      "section": "4.1.4",
+      "level": "MUST",
+      "requirement": "A vCon whose critical parameter lists no extension needs no extension support.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true
+    },
+    {
+      "id": "unsigned-critical-supported",
+      "file": "valid/unsigned-critical-supported.vcon",
+      "section": "4.1.4",
+      "level": "MUST",
+      "requirement": "Each extension name listed in the critical parameter MUST also be listed in the extensions parameter; an implementation that supports the listed extensions processes the vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "The implementation under test is set to support the extension named in the manifest's supported_critical."
+    },
+    {
+      "id": "unsigned-extension-not-critical",
+      "file": "valid/unsigned-extension-not-critical.vcon",
+      "section": "4.1.3",
+      "level": "MUST",
+      "requirement": "The extensions parameter MUST contain the list of names of all vCon extensions which define any parameters, Objects or parameter values used in the vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-extension-type-not-critical",
+      "file": "valid/unsigned-extension-type-not-critical.vcon",
+      "section": "2.5",
+      "level": "SHOULD",
+      "requirement": "The implementation SHOULD ignore the Object which contains the unrecognized value and continue to process the rest of the vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-extension-encoding",
+      "file": "valid/unsigned-extension-encoding.vcon",
+      "section": "2.3.2",
+      "level": "MUST",
+      "requirement": "The string MUST have the value of one of the following tokens or a value defined in a vCon extension.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-analysis-only",
+      "file": "valid/unsigned-analysis-only.vcon",
+      "section": "6.4",
+      "level": "SHOULD",
+      "requirement": "The presence of one or more of parties, dialog, analysis, attachments, sessions or events indicates that the vCon is in the unsigned form.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true
+    },
+    {
+      "id": "unsigned-sessions-only",
+      "file": "valid/unsigned-sessions-only.vcon",
+      "section": "6.4",
+      "level": "SHOULD",
+      "requirement": "The presence of one or more of parties, dialog, analysis, attachments, sessions or events indicates that the vCon is in the unsigned form.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true
+    },
+    {
+      "id": "unsigned-events-only",
+      "file": "valid/unsigned-events-only.vcon",
+      "section": "4.1.10",
+      "level": "MUST",
+      "requirement": "At least one Session Object MUST exist if the Events array or the Dialog array contain objects.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "Its events come with the one party and the one session they name, and no dialog."
+    },
+    {
+      "id": "unsigned-gzip-media-type",
+      "file": "valid/unsigned-gzip-media-type.vcon",
+      "section": "7.2",
+      "level": "SHOULD",
+      "requirement": "Applications SHOULD support the receiving of gzip format vCons.",
+      "media_type": "application/vcon+gzip",
+      "gzip": true,
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-gzip-magic",
+      "file": "valid/unsigned-gzip-magic.vcon",
+      "section": "6.4",
+      "level": "SHOULD",
+      "requirement": "When no media type is available, a gzip compressed vCon can be identified by the gzip member header magic numbers.",
+      "gzip": true,
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true
+    },
+    {
+      "id": "unsigned-dialog-with-session",
+      "file": "valid/unsigned-dialog-with-session.vcon",
+      "section": "4.1.10",
+      "level": "MUST",
+      "requirement": "At least one Session Object MUST exist if the Events array or the Dialog array contain objects.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-session-tree",
+      "file": "valid/unsigned-session-tree.vcon",
+      "section": "4.2.8",
+      "level": "MUST",
+      "requirement": "Session_Reference Object, type: the string MUST have the value of one of the following tokens or a value defined in a vCon extension: child, peer, precursor, breakout.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-empty-dialog",
+      "file": "valid/unsigned-empty-dialog.vcon",
+      "section": "4.5.1",
+      "level": "MUST",
+      "requirement": "The type parameter MUST be present in all Dialog Objects, unless the Dialog Object is completely empty.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-dialog-inline-recording",
+      "file": "valid/unsigned-dialog-inline-recording.vcon",
+      "section": "2.3",
+      "level": "MUST",
+      "requirement": "Objects that contain a file or data inline MUST have the parameters: body and encoding.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-dialog-external",
+      "file": "valid/unsigned-dialog-external.vcon",
+      "section": "2.4",
+      "level": "MUST",
+      "requirement": "Objects that refer to a file which is externally stored from the vCon MUST have the parameters: url, content_hash.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-content-hash-array",
+      "file": "valid/unsigned-content-hash-array.vcon",
+      "section": "2.4.2",
+      "level": "MAY",
+      "requirement": "The value of the content_hash can be a single token or an array of tokens if multiple hash algorithms are desired to be provided.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true
+    },
+    {
+      "id": "unsigned-dialog-incomplete",
+      "file": "valid/unsigned-dialog-incomplete.vcon",
+      "section": "4.5.8",
+      "level": "MUST",
+      "requirement": "If the dialog type is \"incomplete\", it MUST have a disposition parameter.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-party-did",
+      "file": "valid/unsigned-party-did.vcon",
+      "section": "4.4.6",
+      "level": "MUST",
+      "requirement": "The value of the did parameter MUST be a valid DID URI.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-events-party-and-key",
+      "file": "valid/unsigned-events-party-and-key.vcon",
+      "section": "4.3.1",
+      "level": "MUST",
+      "requirement": "Event Object Parameter Applicability by Type, Table 2: type, time, sessions and party MUST be present in the party and key event types, and button in keydown and keyup.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-events-transfer",
+      "file": "valid/unsigned-events-transfer.vcon",
+      "section": "4.3.1",
+      "level": "MUST",
+      "requirement": "Event Object Parameter Applicability by Type, Table 3: the parameters that MUST, may and MUST NOT be present in each transfer event type.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "A consultation that ends in a transfer, a blind transfer, and a transfer abandoned before a consultation or a target."
+    },
+    {
+      "id": "unsigned-event-channel-contributors",
+      "file": "valid/unsigned-event-channel-contributors.vcon",
+      "section": "4.3.1",
+      "level": "MUST",
+      "requirement": "Event Object Parameter Applicability by Type, Table 4: type, time, dialog and channel MUST be present in a channel-contributors event; a null or absent contributors says that no party contributes to the channel.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-events-out-of-order",
+      "file": "valid/unsigned-events-out-of-order.vcon",
+      "section": "4.1.12",
+      "level": "MAY",
+      "requirement": "Event Objects MAY appear in any order in the events array and are not required to be in chronological order.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-redacted-from",
+      "file": "valid/unsigned-redacted-from.vcon",
+      "section": "4.1.8",
+      "level": "SHOULD",
+      "requirement": "The Redacted_from Object SHOULD contain the uuid parameter.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-redacted-from-type-only",
+      "file": "valid/unsigned-redacted-from-type-only.vcon",
+      "section": "4.1.8",
+      "level": "MAY",
+      "requirement": "Redacted_from Object: the absence of a value for uuid indicates that the less redacted version of this vCon is not available or does not exist.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true
+    },
+    {
+      "id": "unsigned-redacted-from-url",
+      "file": "valid/unsigned-redacted-from-url.vcon",
+      "section": "4.1.8",
+      "level": "MUST",
+      "requirement": "Redacted_from Object: content_hash MUST be included if url is provided.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-amended-from",
+      "file": "valid/unsigned-amended-from.vcon",
+      "section": "4.1.9",
+      "level": "SHOULD",
+      "requirement": "The prior vCon instance version SHOULD be referenced via the uuid of the prior vCon instance version.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-amended-from-url",
+      "file": "valid/unsigned-amended-from-url.vcon",
+      "section": "4.1.9",
+      "level": "MUST",
+      "requirement": "Amended_from Object: content_hash MUST be provided if url is provided; uuid is optional if external reference provided.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-redacted-strings",
+      "file": "valid/unsigned-redacted-strings.vcon",
+      "section": "4.1.16",
+      "level": "MUST",
+      "requirement": "Implementations MUST include an entry in the redacted_strings array for every unique substring value they redact.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "note": "Each reference ends its string value, so it is one under either reading of the draft's regular expression, which ends with $ while its prose says any substring."
+    },
+    {
+      "id": "unsigned-redacted-ref-literal",
+      "file": "valid/unsigned-redacted-ref-literal.vcon",
+      "section": "4.1.16",
+      "level": "MUST",
+      "requirement": "If there is no match, then it means the substring was not actually redacted, and the literal substring value is actually whatever matched.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-redacted-segments",
+      "file": "valid/unsigned-redacted-segments.vcon",
+      "section": "4.5.12",
+      "level": "SHOULD",
+      "requirement": "The redacted_segments field is optional, but SHOULD be included in a redacted vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-attachment-by-session",
+      "file": "valid/unsigned-attachment-by-session.vcon",
+      "section": "4.6.4",
+      "level": "MUST",
+      "requirement": "At least one of the dialog or session parameters MUST be present.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-attachment-by-dialog",
+      "file": "valid/unsigned-attachment-by-dialog.vcon",
+      "section": "4.6.4",
+      "level": "MUST",
+      "requirement": "At least one of the dialog or session parameters MUST be present.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "unsigned-analysis-of-sessions-and-analysis",
+      "file": "valid/unsigned-analysis-of-sessions-and-analysis.vcon",
+      "section": "4.7.2",
+      "level": "SHOULD",
+      "requirement": "At least one of the dialog, sessions, attachment or analysis parameters SHOULD be present to indicate the scope of what was input to the analysis.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned"
+    },
+    {
+      "id": "signed",
+      "file": "valid/signed.vcon",
+      "section": "6.2",
+      "level": "MUST",
+      "requirement": "A signed vCon uses [JWS] and takes the General JWS JSON Serialization Syntax form; it MUST include x5c or x5u in the unprotected header.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed"
+    },
+    {
+      "id": "signed-gzip-payload",
+      "file": "valid/signed-gzip-payload.vcon",
+      "section": "6.2",
+      "level": "MUST",
+      "requirement": "The value of the payload is the Base64Url Encoded string containing either: the unsigned form of the JSON vCon; or the gzipped unsigned form of the JSON vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed"
+    },
+    {
+      "id": "signed-again",
+      "file": "valid/signed-again.vcon",
+      "section": "6.2.3",
+      "level": "MAY",
+      "requirement": "Before the expiration of the JWS1 signing certificate, the content of JWS1 is verified and then JWS1 is signed as the payload to construct JWS2.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed",
+      "level_inferred": true
+    },
+    {
+      "id": "signed-alg-protected",
+      "file": "valid/signed-alg-protected.vcon",
+      "section": "6.2.2",
+      "level": "SHOULD",
+      "requirement": "The alg parameter SHOULD be present in the JWS Protected Header so that it is integrity protected.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed",
+      "note": "The shape of the draft's own example, Appendix B.6."
+    },
+    {
+      "id": "signed-alg-in-header",
+      "file": "valid/signed-alg-in-header.vcon",
+      "section": "6.2.2",
+      "level": "MUST",
+      "requirement": "The alg parameter MUST be present in either the JWS Protected Header or the Header Object.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed"
+    },
+    {
+      "id": "signed-no-protected",
+      "file": "valid/signed-no-protected.vcon",
+      "section": "6.2.1",
+      "level": "MUST",
+      "requirement": "The protected parameter MUST be present when the JWS Protected Header is not empty and MUST be absent otherwise.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed"
+    },
+    {
+      "id": "signed-x5u",
+      "file": "valid/signed-x5u.vcon",
+      "section": "6.2.2",
+      "level": "MUST",
+      "requirement": "The Header Object for a signed vCon MUST include at least one of x5c or x5u; the string value of x5u MUST contain an [HTTPS] URL.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed"
+    },
+    {
+      "id": "signed-two-signatures",
+      "file": "valid/signed-two-signatures.vcon",
+      "section": "6.2",
+      "level": "MAY",
+      "requirement": "The value of signatures is an array of Signature Objects.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed",
+      "level_inferred": true
+    },
+    {
+      "id": "signed-vcon-with-sessions",
+      "file": "valid/signed-vcon-with-sessions.vcon",
+      "section": "6.2",
+      "level": "MUST",
+      "requirement": "The value of the payload is the Base64Url Encoded string containing the unsigned form of the JSON vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "signed",
+      "note": "The signed vCon holds a dialog and its session, so a reader that checks the payload reads them."
+    },
+    {
+      "id": "encrypted",
+      "file": "valid/encrypted.vcon",
+      "section": "6.3",
+      "level": "MUST",
+      "requirement": "A vCon MUST be signed first using JWS, then encrypted using JWE; it takes the General JWE JSON Serialization Syntax form.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "encrypted"
+    },
+    {
+      "id": "encrypted-protected-alg-enc",
+      "file": "valid/encrypted-protected-alg-enc.vcon",
+      "section": "6.3",
+      "level": "MUST",
+      "requirement": "The alg and enc header parameters MUST each be present in one of the header locations permitted by [JWE].",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "encrypted",
+      "note": "The shape of the draft's own example, Appendix B.7."
+    },
+    {
+      "id": "encrypted-recipient-without-header",
+      "file": "valid/encrypted-recipient-without-header.vcon",
+      "section": "6.3.2",
+      "level": "MAY",
+      "requirement": "header: \"Header\" (optional).",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "encrypted",
+      "level_inferred": true
+    },
+    {
+      "id": "encrypted-uuid-without-hyphens",
+      "file": "valid/encrypted-uuid-without-hyphens.vcon",
+      "section": "6.3.1",
+      "level": "MAY",
+      "requirement": "uuid: \"String\" (SHOULD be provided), for identification of the encrypted vCon without the need of the key to decrypt the vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "encrypted",
+      "level_inferred": true,
+      "note": "vcon-server's choice: the draft says a String and no more, so the uuid's 32 digits with no hyphen are taken, and name the vCon whose uuid, inside, has them. A reader that asks for the hyphens still conforms."
+    },
+    {
+      "id": "encrypted-uuid-upper-case",
+      "file": "valid/encrypted-uuid-upper-case.vcon",
+      "section": "6.3.1",
+      "level": "MAY",
+      "requirement": "uuid: \"String\" (SHOULD be provided), for identification of the encrypted vCon without the need of the key to decrypt the vCon.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "encrypted",
+      "level_inferred": true,
+      "note": "vcon-server's choice: the uuid in upper case names the vCon whose uuid, inside, is in lower case (RFC 9562 section 4 takes either case on input)."
+    },
+    {
+      "id": "legacy-0-4-0-party-history",
+      "file": "valid/legacy-0-4-0-party-history.vcon",
+      "section": "4.1.1",
+      "level": "MAY",
+      "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"; Appendix A.1 lists what changed from 0.4.0.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true,
+      "note": "vcon-server's choice: it reads a vCon that says 0.4.0 by the rules of core-04. A reader of core-05 alone refuses it. Appendix A.1 item 3 says how it migrates."
+    },
+    {
+      "id": "legacy-0-4-0-transfer",
+      "file": "valid/legacy-0-4-0-transfer.vcon",
+      "section": "4.1.1",
+      "level": "MAY",
+      "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"; Appendix A.1 lists what changed from 0.4.0.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true,
+      "note": "vcon-server's choice: it reads a vCon that says 0.4.0 by the rules of core-04. A reader of core-05 alone refuses it. Appendix A.1 items 4 and 10 says how it migrates."
+    },
+    {
+      "id": "legacy-0-4-0-recording-set",
+      "file": "valid/legacy-0-4-0-recording-set.vcon",
+      "section": "4.1.1",
+      "level": "MAY",
+      "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"; Appendix A.1 lists what changed from 0.4.0.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true,
+      "note": "vcon-server's choice: it reads a vCon that says 0.4.0 by the rules of core-04. A reader of core-05 alone refuses it. Appendix A.1 items 9 and 10 says how it migrates."
+    },
+    {
+      "id": "legacy-0-4-0-redacted",
+      "file": "valid/legacy-0-4-0-redacted.vcon",
+      "section": "4.1.1",
+      "level": "MAY",
+      "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"; Appendix A.1 lists what changed from 0.4.0.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true,
+      "note": "vcon-server's choice: it reads a vCon that says 0.4.0 by the rules of core-04. A reader of core-05 alone refuses it. Appendix A.1 item 7 says how it migrates."
+    },
+    {
+      "id": "legacy-0-4-0-amended",
+      "file": "valid/legacy-0-4-0-amended.vcon",
+      "section": "4.1.1",
+      "level": "MAY",
+      "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"; Appendix A.1 lists what changed from 0.4.0.",
+      "media_type": "application/vcon",
+      "expect": "accept",
+      "form": "unsigned",
+      "level_inferred": true,
+      "note": "vcon-server's choice: it reads a vCon that says 0.4.0 by the rules of core-04. A reader of core-05 alone refuses it. Appendix A.1 item 8 says how it migrates."
+    },
+    {
+      "id": "missing-uuid",
+      "file": "invalid/missing-uuid.vcon",
+      "section": "4.1.2",
+      "level": "MUST",
+      "requirement": "All vCon documents MUST have the uuid parameter and value set.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-uuid"
+    },
+    {
+      "id": "uuid-not-text-form",
+      "file": "invalid/uuid-not-text-form.vcon",
+      "section": "4.1.2",
+      "level": "MUST",
+      "requirement": "The uuid is a [UUID] string, in its text form.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-uuid",
+      "level_inferred": true
+    },
+    {
+      "id": "uuid-not-a-string",
+      "file": "invalid/uuid-not-a-string.vcon",
+      "section": "4.1.2",
+      "level": "MUST",
+      "requirement": "uuid: \"String\".",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-uuid"
+    },
+    {
+      "id": "missing-created-at",
+      "file": "invalid/missing-created-at.vcon",
+      "section": "4.1.5",
+      "level": "MUST",
+      "requirement": "The created_at parameter provides the creation time of this vcon, which MUST be present.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-created-at"
+    },
+    {
+      "id": "critical-unsupported",
+      "file": "invalid/critical-unsupported.vcon",
+      "section": "4.1.4",
+      "level": "MUST",
+      "requirement": "An implementation that does not recognize or support the extensions listed in the critical parameter MUST NOT attempt to process or operate on the vCon, except to reject it or report unsupported content.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "unsupported-extension"
+    },
+    {
+      "id": "critical-not-names",
+      "file": "invalid/critical-not-names.vcon",
+      "section": "4.1.4",
+      "level": "MUST",
+      "requirement": "critical: \"String[]\".",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-critical"
+    },
+    {
+      "id": "no-form",
+      "file": "invalid/no-form.vcon",
+      "section": "6.4",
+      "level": "SHOULD",
+      "requirement": "A vCon is told to be unsigned, signed or encrypted by the members it has; a body with a uuid and the members of no form is in none.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
+    },
+    {
+      "id": "signed-and-encrypted",
+      "file": "invalid/signed-and-encrypted.vcon",
+      "section": "6.4",
+      "level": "SHOULD",
+      "requirement": "payload and signatures indicate the signed form; ciphertext and recipients the encrypted form; a vCon is in one form.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "ambiguous-form",
+      "level_inferred": true
+    },
+    {
+      "id": "not-an-object",
+      "file": "invalid/not-an-object.vcon",
+      "section": "3",
+      "level": "MUST",
+      "requirement": "The JSON form of a vCon is contained in a JSON object.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "not-json",
+      "level_inferred": true
+    },
+    {
+      "id": "not-json",
+      "file": "invalid/not-json.vcon",
+      "section": "3",
+      "level": "MUST",
+      "requirement": "The JSON form of a vCon is contained in a JSON object.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "not-json",
+      "level_inferred": true
+    },
+    {
+      "id": "duplicate-member",
+      "file": "invalid/duplicate-member.vcon",
+      "section": "3",
+      "level": "SHOULD",
+      "requirement": "A vCon is a JSON object, whose member names SHOULD be unique (RFC 8259, section 4).",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "duplicate-member",
+      "level_inferred": true
+    },
+    {
+      "id": "gzip-media-type-not-gzip",
+      "file": "invalid/gzip-media-type-not-gzip.vcon",
+      "section": "7.2",
+      "level": "MUST",
+      "requirement": "A gzip format vCon is a JSON format vCon compressed with gzip.",
+      "media_type": "application/vcon+gzip",
+      "expect": "refuse",
+      "problem": "bad-gzip",
+      "level_inferred": true
+    },
+    {
+      "id": "signed-payload-not-a-vcon",
+      "file": "invalid/signed-payload-not-a-vcon.vcon",
+      "section": "6.2",
+      "level": "MUST",
+      "requirement": "The value of the payload is the Base64Url Encoded string containing either: the unsigned form of the JSON vCon; or the gzipped unsigned form of the JSON vCon.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-payload"
+    },
+    {
+      "id": "signed-header-uuid-mismatch",
+      "file": "invalid/signed-header-uuid-mismatch.vcon",
+      "section": "6.2.2",
+      "level": "SHOULD",
+      "requirement": "The value of this uuid parameter SHOULD be verified against the UUID in the signed vCon.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "uuid-mismatch",
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
+    },
+    {
+      "id": "signed-vcon-missing-created-at",
+      "file": "invalid/signed-vcon-missing-created-at.vcon",
+      "section": "4.1.5",
+      "level": "MUST",
+      "requirement": "The created_at parameter MUST be present, in the vCon a signed vCon holds too.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-created-at"
+    },
+    {
+      "id": "encrypted-without-uuid",
+      "file": "invalid/encrypted-without-uuid.vcon",
+      "section": "6.3.1",
+      "level": "SHOULD",
+      "requirement": "uuid: \"String\" (SHOULD be provided), for identification of the encrypted vCon without the need of the key to decrypt the vCon.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-uuid",
+      "note": "Refusing it is vcon-server's choice: the draft says SHOULD, so a reader that takes it still conforms."
+    },
+    {
+      "id": "encrypted-uuid-not-a-uuid",
+      "file": "invalid/encrypted-uuid-not-a-uuid.vcon",
+      "section": "6.3.1",
+      "level": "SHOULD",
+      "requirement": "uuid: \"String\" (SHOULD be provided), for identification of the encrypted vCon without the need of the key to decrypt the vCon.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-uuid",
+      "level_inferred": true,
+      "note": "Refusing it is vcon-server's choice: the value is the vCon's uuid as a URN (urn:uuid:), which is not the String a vCon's uuid is, so it identifies no vCon. A reader that takes it still conforms."
+    },
+    {
+      "id": "created-at-not-a-date",
+      "file": "invalid/created-at-not-a-date.vcon",
+      "section": "2.2",
+      "level": "MUST",
+      "requirement": "Date - A string that MUST have the form of an [RFC3339] date string.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "updated-at-not-a-date",
+      "file": "invalid/updated-at-not-a-date.vcon",
+      "section": "2.2",
+      "level": "MUST",
+      "requirement": "Date - A string that MUST have the form of an [RFC3339] date string.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "version-not-0-5-0",
+      "file": "invalid/version-not-0-5-0.vcon",
+      "section": "4.1.1",
+      "level": "MUST",
+      "requirement": "For syntax defined in this document, the string MUST have the value: \"0.5.0\"",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "The version is one that no draft defines: vcon-server reads a vCon that says 0.4.0 by the rules of core-04."
+    },
+    {
+      "id": "critical-not-in-extensions",
+      "file": "invalid/critical-not-in-extensions.vcon",
+      "section": "4.1.3",
+      "level": "MUST",
+      "requirement": "Each extension name listed in the critical parameter MUST also be listed in the extensions parameter.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "The extension is the one the manifest's supported_critical names, so this rule alone is broken."
+    },
+    {
+      "id": "redacted-from-and-amended-from",
+      "file": "invalid/redacted-from-and-amended-from.vcon",
+      "section": "4.1.8",
+      "level": "MUST",
+      "requirement": "redacted_from: \"Redacted_from\" (optional, mutually exclusive with amended_from parameter).",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "level_inferred": true
+    },
+    {
+      "id": "redacted-from-url-without-content-hash",
+      "file": "invalid/redacted-from-url-without-content-hash.vcon",
+      "section": "4.1.8",
+      "level": "MUST",
+      "requirement": "Redacted_from Object: content_hash MUST be included if url is provided.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "amended-from-url-without-content-hash",
+      "file": "invalid/amended-from-url-without-content-hash.vcon",
+      "section": "4.1.9",
+      "level": "MUST",
+      "requirement": "Amended_from Object: content_hash MUST be provided if url is provided.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "party-did-not-a-did",
+      "file": "invalid/party-did-not-a-did.vcon",
+      "section": "4.4.6",
+      "level": "MUST",
+      "requirement": "The value of the did parameter MUST be a valid DID URI.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-without-session",
+      "file": "invalid/dialog-without-session.vcon",
+      "section": "4.1.10",
+      "level": "MUST",
+      "requirement": "At least one Session Object MUST exist if the Events array or the Dialog array contain objects.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "events-without-session",
+      "file": "invalid/events-without-session.vcon",
+      "section": "4.1.10",
+      "level": "MUST",
+      "requirement": "At least one Session Object MUST exist if the Events array or the Dialog array contain objects.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "session-reference-without-session",
+      "file": "invalid/session-reference-without-session.vcon",
+      "section": "4.2.8",
+      "level": "MUST",
+      "requirement": "Session_Reference Object, session: the session parameter MUST be provided.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "signed-vcon-dialog-without-session",
+      "file": "invalid/signed-vcon-dialog-without-session.vcon",
+      "section": "4.1.10",
+      "level": "MUST",
+      "requirement": "At least one Session Object MUST exist if the Events array or the Dialog array contain objects.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "The rule holds in the vCon a signed vCon holds too."
+    },
+    {
+      "id": "event-without-time",
+      "file": "invalid/event-without-time.vcon",
+      "section": "4.3.2",
+      "level": "MUST",
+      "requirement": "The time parameter MUST be provided.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-without-type",
+      "file": "invalid/event-without-type.vcon",
+      "section": "4.3.1",
+      "level": "MUST",
+      "requirement": "The string token for the event MUST be one of the tokens defined in the following subsections or in a vCon extension (type: \"String\", with no optional mark).",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-join-without-party",
+      "file": "invalid/event-join-without-party.vcon",
+      "section": "4.3.4",
+      "level": "MUST",
+      "requirement": "The party parameter MUST be present in all of the Event Object types defined in this document, except \"channel-contributors\" type Event Objects, in which it MUST NOT be present.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-join-without-sessions",
+      "file": "invalid/event-join-without-sessions.vcon",
+      "section": "4.3.3",
+      "level": "MUST",
+      "requirement": "The sessions parameter MUST be present in all of the Event Object types defined in this document, except \"channel-contributors\" type Event Objects, in which it MUST NOT be present.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-join-with-button",
+      "file": "invalid/event-join-with-button.vcon",
+      "section": "4.3.8",
+      "level": "MUST NOT",
+      "requirement": "The button parameter MUST be present in \"keydown\" and \"keyup\" type Event Objects and MUST NOT be present in other Event Object types.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-keydown-without-button",
+      "file": "invalid/event-keydown-without-button.vcon",
+      "section": "4.3.8",
+      "level": "MUST",
+      "requirement": "The button parameter MUST be present in \"keydown\" and \"keyup\" type Event Objects and MUST NOT be present in other Event Object types.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-join-with-channel",
+      "file": "invalid/event-join-with-channel.vcon",
+      "section": "4.3.6",
+      "level": "MUST NOT",
+      "requirement": "The channel parameter MUST be present in \"channel-contributors\" type Event Objects and MUST NOT be present in the other Event Object types defined in this document.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-join-with-contributors",
+      "file": "invalid/event-join-with-contributors.vcon",
+      "section": "4.3.7",
+      "level": "MUST NOT",
+      "requirement": "The contributors parameter MUST NOT be present in the other Event Object types defined in this document.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-transfer-sessions-array",
+      "file": "invalid/event-transfer-sessions-array.vcon",
+      "section": "4.3.3",
+      "level": "MUST",
+      "requirement": "For the transfer event types, the value of the sessions parameter MUST be a single index.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-transfer-without-transferee",
+      "file": "invalid/event-transfer-without-transferee.vcon",
+      "section": "4.3.9",
+      "level": "MUST",
+      "requirement": "The transferee parameter MUST be present in the transfer event types and MUST NOT be present in other Event Object types.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-transfer-without-transfer-target",
+      "file": "invalid/event-transfer-without-transfer-target.vcon",
+      "section": "4.3.10",
+      "level": "MUST",
+      "requirement": "The transfer_target parameter MUST be present in \"consultation-start\", \"blind-transfer\" and \"consultative-transfer\" type Event Objects.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-consultation-start-without-consultation",
+      "file": "invalid/event-consultation-start-without-consultation.vcon",
+      "section": "4.3.11",
+      "level": "MUST",
+      "requirement": "The consultation parameter MUST be present in \"consultation-start\" and \"consultative-transfer\" type Event Objects; it MUST NOT be present in \"blind-transfer\" type Event Objects or in Event Object types other than the transfer event types.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-blind-transfer-with-consultation",
+      "file": "invalid/event-blind-transfer-with-consultation.vcon",
+      "section": "4.3.11",
+      "level": "MUST NOT",
+      "requirement": "The consultation parameter MUST be present in \"consultation-start\" and \"consultative-transfer\" type Event Objects; it MUST NOT be present in \"blind-transfer\" type Event Objects or in Event Object types other than the transfer event types.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-blind-transfer-without-target-session",
+      "file": "invalid/event-blind-transfer-without-target-session.vcon",
+      "section": "4.3.1",
+      "level": "MUST",
+      "requirement": "Event Object Parameter Applicability by Type, Table 3: target_session MUST be present in blind-transfer and consultative-transfer events, and MUST NOT be present in consultation-start and transfer-abandoned events.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "Section 4.3.12 ends in the middle of its sentence, so the rule is read from Table 3 and from the parameter's own line: required for blind-transfer and consultative-transfer events."
+    },
+    {
+      "id": "event-consultation-start-with-target-session",
+      "file": "invalid/event-consultation-start-with-target-session.vcon",
+      "section": "4.3.1",
+      "level": "MUST NOT",
+      "requirement": "Event Object Parameter Applicability by Type, Table 3: target_session MUST be present in blind-transfer and consultative-transfer events, and MUST NOT be present in consultation-start and transfer-abandoned events.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "Section 4.3.12 ends in the middle of its sentence, so the rule is read from Table 3 and from the parameter's own line: required for blind-transfer and consultative-transfer events."
+    },
+    {
+      "id": "event-channel-contributors-with-party",
+      "file": "invalid/event-channel-contributors-with-party.vcon",
+      "section": "4.3.4",
+      "level": "MUST NOT",
+      "requirement": "The party parameter MUST be present in all of the Event Object types defined in this document, except \"channel-contributors\" type Event Objects, in which it MUST NOT be present.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-channel-contributors-with-sessions",
+      "file": "invalid/event-channel-contributors-with-sessions.vcon",
+      "section": "4.3.3",
+      "level": "MUST NOT",
+      "requirement": "The sessions parameter MUST be present in all of the Event Object types defined in this document, except \"channel-contributors\" type Event Objects, in which it MUST NOT be present.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-channel-contributors-without-dialog",
+      "file": "invalid/event-channel-contributors-without-dialog.vcon",
+      "section": "4.3.5",
+      "level": "MUST",
+      "requirement": "The dialog parameter MUST be present in \"channel-contributors\" type Event Objects; the Dialog Object referenced MUST be of type \"recording\".",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-channel-contributors-on-text-dialog",
+      "file": "invalid/event-channel-contributors-on-text-dialog.vcon",
+      "section": "4.3.5",
+      "level": "MUST",
+      "requirement": "The dialog parameter MUST be present in \"channel-contributors\" type Event Objects; the Dialog Object referenced MUST be of type \"recording\".",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-channel-contributors-without-channel",
+      "file": "invalid/event-channel-contributors-without-channel.vcon",
+      "section": "4.3.6",
+      "level": "MUST",
+      "requirement": "The channel parameter MUST be present in \"channel-contributors\" type Event Objects.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "event-channel-contributors-channel-out-of-range",
+      "file": "invalid/event-channel-contributors-channel-out-of-range.vcon",
+      "section": "4.3.6",
+      "level": "MUST",
+      "requirement": "The value MUST be less than the number of channels in the recording.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "The recording has two channels, so its channels are 0 and 1."
+    },
+    {
+      "id": "event-channel-contributors-channel-on-single-channel",
+      "file": "invalid/event-channel-contributors-channel-on-single-channel.vcon",
+      "section": "4.3.6",
+      "level": "MUST",
+      "requirement": "For a single channel recording, the value MUST be 0.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "note": "The recording's parties value is one index, the form of a single channel recording."
+    },
+    {
+      "id": "dialog-without-type",
+      "file": "invalid/dialog-without-type.vcon",
+      "section": "4.5.1",
+      "level": "MUST",
+      "requirement": "The type parameter MUST be present in all Dialog Objects, unless the Dialog Object is completely empty.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-incomplete-without-disposition",
+      "file": "invalid/dialog-incomplete-without-disposition.vcon",
+      "section": "4.5.8",
+      "level": "MUST",
+      "requirement": "If the dialog type is \"incomplete\", it MUST have a disposition parameter.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-incomplete-with-mediatype",
+      "file": "invalid/dialog-incomplete-with-mediatype.vcon",
+      "section": "4.5.5",
+      "level": "MUST NOT",
+      "requirement": "The mediatype parameter MUST NOT be present in \"incomplete\" type Dialog Objects as they do not have Dialog Content.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-incomplete-with-filename",
+      "file": "invalid/dialog-incomplete-with-filename.vcon",
+      "section": "4.5.6",
+      "level": "MUST NOT",
+      "requirement": "The filename parameter MUST NOT be present in \"incomplete\" type Dialog Objects as they do not have Dialog Content.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-incomplete-with-message-id",
+      "file": "invalid/dialog-incomplete-with-message-id.vcon",
+      "section": "4.5.11",
+      "level": "MUST NOT",
+      "requirement": "The message_id parameter MUST NOT be present in \"incomplete\" type Dialog Objects.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-incomplete-with-body",
+      "file": "invalid/dialog-incomplete-with-body.vcon",
+      "section": "4.5.7",
+      "level": "MUST NOT",
+      "requirement": "These parameters MUST NOT be present for the \"incomplete\" dialog type.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-inline-without-encoding",
+      "file": "invalid/dialog-inline-without-encoding.vcon",
+      "section": "2.3.2",
+      "level": "MUST",
+      "requirement": "If the body parameter is provided and is not an empty string, the encoding parameter MUST be provided.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-inline-without-mediatype",
+      "file": "invalid/dialog-inline-without-mediatype.vcon",
+      "section": "4.5.5",
+      "level": "MUST",
+      "requirement": "The mediatype parameter MUST be provided for inline dialog files.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-url-without-content-hash",
+      "file": "invalid/dialog-url-without-content-hash.vcon",
+      "section": "2.4",
+      "level": "MUST",
+      "requirement": "Objects that refer to a file which is externally stored from the vCon MUST have the parameters: url, content_hash.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "dialog-url-not-https",
+      "file": "invalid/dialog-url-not-https.vcon",
+      "section": "2.4.1",
+      "level": "MUST",
+      "requirement": "The url value contains the [HTTPS] URL where the externally referenced file is stored. HTTPS MUST be used for retrieval.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "content-hash-uppercase-algorithm",
+      "file": "invalid/content-hash-uppercase-algorithm.vcon",
+      "section": "2.2",
+      "level": "MUST",
+      "requirement": "Hash algorithm identifiers MUST use only lowercase letters, and they MUST NOT contain hyphen characters. The character following the algorithm string MUST be a hyphen character.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "content-hash-without-hyphen",
+      "file": "invalid/content-hash-without-hyphen.vcon",
+      "section": "2.2",
+      "level": "MUST",
+      "requirement": "Hash algorithm identifiers MUST use only lowercase letters, and they MUST NOT contain hyphen characters. The character following the algorithm string MUST be a hyphen character.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "mediatype-not-type-subtype",
+      "file": "invalid/mediatype-not-type-subtype.vcon",
+      "section": "2.2",
+      "level": "MUST",
+      "requirement": "Mediatype - A \"String\" value that MUST be of the following form: type \"/\" subtype.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "attachment-without-party",
+      "file": "invalid/attachment-without-party.vcon",
+      "section": "4.6.3",
+      "level": "MUST",
+      "requirement": "To provide provenance for the attachment, the party index MUST be specified.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "attachment-without-dialog-or-session",
+      "file": "invalid/attachment-without-dialog-or-session.vcon",
+      "section": "4.6.4",
+      "level": "MUST",
+      "requirement": "At least one of the dialog or session parameters MUST be present.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "attachment-inline-without-mediatype",
+      "file": "invalid/attachment-inline-without-mediatype.vcon",
+      "section": "4.6.6",
+      "level": "MUST",
+      "requirement": "The mediatype parameter MUST be provided for inline attachment files.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "analysis-references-itself",
+      "file": "invalid/analysis-references-itself.vcon",
+      "section": "4.7.5",
+      "level": "MUST NOT",
+      "requirement": "An Analysis Object MUST NOT reference itself in the analysis parameter.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "redacted-string-ref-zero",
+      "file": "invalid/redacted-string-ref-zero.vcon",
+      "section": "4.8.1",
+      "level": "MUST",
+      "requirement": "ref: \"UnsignedInt\" (required). This is always between 1 and 99999.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "level_inferred": true
+    },
+    {
+      "id": "redacted-string-ref-too-large",
+      "file": "invalid/redacted-string-ref-too-large.vcon",
+      "section": "4.8.1",
+      "level": "MUST",
+      "requirement": "ref: \"UnsignedInt\" (required). This is always between 1 and 99999.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "level_inferred": true
+    },
+    {
+      "id": "redacted-string-without-ref",
+      "file": "invalid/redacted-string-without-ref.vcon",
+      "section": "4.8.1",
+      "level": "MUST",
+      "requirement": "ref: \"UnsignedInt\" (required). This is always between 1 and 99999.",
+      "media_type": "application/vcon",
+      "expect": "refuse"
+    },
+    {
+      "id": "signed-alg-none",
+      "file": "invalid/signed-alg-none.vcon",
+      "section": "6.2.2",
+      "level": "MUST NOT",
+      "requirement": "The alg parameter MUST NOT have the value \"none\".",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "alg-none",
+      "jose_defect": true
+    },
+    {
+      "id": "signed-without-alg",
+      "file": "invalid/signed-without-alg.vcon",
+      "section": "6.2.2",
+      "level": "MUST",
+      "requirement": "The alg parameter MUST be present in either the JWS Protected Header or the Header Object.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-algorithm",
+      "jose_defect": true
+    },
+    {
+      "id": "signed-alg-in-both-headers",
+      "file": "invalid/signed-alg-in-both-headers.vcon",
+      "section": "6.2.2",
+      "level": "MUST NOT",
+      "requirement": "A header parameter MUST NOT be present in both the JWS Protected Header and the Header Object.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "repeated-header-parameter",
+      "jose_defect": true,
+      "note": "Appendix A.1 item 13 lets a reader take such a 0.4.0 vCon when the values are identical; this vCon says 0.5.0."
+    },
+    {
+      "id": "signed-without-chain",
+      "file": "invalid/signed-without-chain.vcon",
+      "section": "6.2.2",
+      "level": "MUST",
+      "requirement": "The Header Object for a signed vCon MUST include at least one of x5c or x5u.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-chain"
+    },
+    {
+      "id": "signed-x5u-not-https",
+      "file": "invalid/signed-x5u-not-https.vcon",
+      "section": "6.2.2",
+      "level": "MUST",
+      "requirement": "The string value of x5u MUST contain an [HTTPS] URL.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-chain"
+    },
+    {
+      "id": "signed-signature-without-header",
+      "file": "invalid/signed-signature-without-header.vcon",
+      "section": "6.2.1",
+      "level": "MUST",
+      "requirement": "The Signature Object MUST contain a header and signature parameter.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-jws"
+    },
+    {
+      "id": "signed-signature-without-signature",
+      "file": "invalid/signed-signature-without-signature.vcon",
+      "section": "6.2.1",
+      "level": "MUST",
+      "requirement": "The Signature Object MUST contain a header and signature parameter.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-jws",
+      "jose_defect": true
+    },
+    {
+      "id": "signed-empty-protected-present",
+      "file": "invalid/signed-empty-protected-present.vcon",
+      "section": "6.2.1",
+      "level": "MUST",
+      "requirement": "The protected parameter MUST be present when the JWS Protected Header is not empty and MUST be absent otherwise.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "bad-jws",
+      "note": "Its protected member is the encoding of an empty object."
+    },
+    {
+      "id": "encrypted-without-enc",
+      "file": "invalid/encrypted-without-enc.vcon",
+      "section": "6.3",
+      "level": "MUST",
+      "requirement": "The alg and enc header parameters MUST each be present in one of the header locations permitted by [JWE].",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-algorithm",
+      "jose_defect": true
+    },
+    {
+      "id": "encrypted-without-alg",
+      "file": "invalid/encrypted-without-alg.vcon",
+      "section": "6.3",
+      "level": "MUST",
+      "requirement": "The alg and enc header parameters MUST each be present in one of the header locations permitted by [JWE].",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "missing-algorithm",
+      "jose_defect": true
+    },
+    {
+      "id": "encrypted-enc-in-two-places",
+      "file": "invalid/encrypted-enc-in-two-places.vcon",
+      "section": "6.3",
+      "level": "MUST NOT",
+      "requirement": "A header parameter MUST NOT be present in more than one of these locations.",
+      "media_type": "application/vcon",
+      "expect": "refuse",
+      "problem": "repeated-header-parameter",
+      "jose_defect": true
+    }
+  ]
+}

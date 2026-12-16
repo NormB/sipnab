@@ -4053,7 +4053,7 @@ fn a_container_that_breaks_the_schema_exits_3_as_the_page_says() -> Result<(), T
         "`--vcon-validate` exits 3",
         "vcon",
     );
-    let example = r#"{"vcon":"0.0.2","uuid":"018f3a2b-4c5d-8e6f-9012-3456789abcde","created_at":"2026-09-01T12:00:00Z","parties":[{"tel":"+12025550100"},{"tel":"+12025550101"}],"dialog":[{"type":"transfer","parties":[0,1]}]}"#;
+    let example = r#"{"vcon":"0.4.0","uuid":"018f3a2b-4c5d-8e6f-9012-3456789abcde","created_at":"2026-09-01T12:00:00Z","parties":[{"tel":"+12025550100"},{"tel":"+12025550101"}],"dialog":[{"type":"transfer","parties":[0,1]}]}"#;
     assert!(
         VCON.contains(example),
         "the page no longer holds the container this test checks"
@@ -4064,8 +4064,31 @@ fn a_container_that_breaks_the_schema_exits_3_as_the_page_says() -> Result<(), T
     exited(&run, 3);
     printed(
         &stdout(&run),
-        "rejected.vcon.json: invalid: 2 findings against",
+        "rejected.vcon.json: invalid: 1 finding as vCon 0.4.0 (draft-ietf-vcon-vcon-core-04)",
     );
+
+    // The page's second example: a Dialog Object and no Session Object,
+    // which only the version the container names makes a finding.
+    let example = r#"{"vcon":"0.5.0","uuid":"018f3a2b-4c5d-8e6f-9012-3456789abcde","created_at":"2026-09-01T12:00:00Z","parties":[{"tel":"+12025550100"}],"dialog":[{"type":"recording","start":"2026-09-01T12:00:00Z","parties":[0]}]}"#;
+    assert!(
+        VCON.contains(example),
+        "the page no longer holds the 0.5.0 container this test checks"
+    );
+    std::fs::write(dir.path().join("no-session.vcon.json"), example)?;
+    let run = sipnab_in(dir.path(), &["--vcon-validate", "no-session.vcon.json"])?;
+    exited(&run, 3);
+    let text = stdout(&run);
+    printed(
+        &text,
+        "no-session.vcon.json: invalid: 1 finding as vCon 0.5.0 (draft-ietf-vcon-vcon-core-05)",
+    );
+    printed(&text, "missing required properties: sessions");
+    std::fs::write(
+        dir.path().join("no-session.vcon.json"),
+        example.replace(r#""vcon":"0.5.0""#, r#""vcon":"0.4.0""#),
+    )?;
+    let run = sipnab_in(dir.path(), &["--vcon-validate", "no-session.vcon.json"])?;
+    exited(&run, 0);
     Ok(())
 }
 

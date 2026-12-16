@@ -1,0 +1,55 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c063",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "tel": "+15555550100",
+      "name": "Alice"
+    },
+    {
+      "mailto": "bob@example.com",
+      "name": "Bob"
+    },
+    {
+      "tel": "+15555550102",
+      "name": "Carol"
+    }
+  ],
+  "sessions": [
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1,
+        2
+      ],
+      "dialog": [
+        0
+      ]
+    }
+  ],
+  "dialog": [
+    {
+      "type": "text",
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0
+      ],
+      "mediatype": "text/plain",
+      "body": "Hello",
+      "encoding": "none"
+    }
+  ],
+  "events": [
+    {
+      "type": "channel-contributors",
+      "time": "2026-10-23T12:01:00Z",
+      "dialog": 0,
+      "channel": 0,
+      "contributors": [
+        1
+      ]
+    }
+  ]
+}

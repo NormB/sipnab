@@ -146,7 +146,7 @@ export writes the same bytes. Pick the one that suits you:
 | An agent holding an MCP session, one call | the `export_vcon` tool, with `call_id` | one container, its SHA-256, and what the capture missed |
 | An agent holding an MCP session, a set | the `export_vcon` tool, with `filter` | one entry per matching dialog, bounded by `--mcp-max-rows` |
 | At a shell, checking a container file before a store gets it | `sipnab --vcon-validate out.json` | the verdict and every finding, and exit `0` (valid) or `3` (invalid) |
-| An agent checking a container before sending it | the `validate_vcon` tool | a verdict against the working group's draft-ietf-vcon-vcon-core-04 schema, with every finding named |
+| An agent checking a container before sending it | the `validate_vcon` tool | a verdict by the rules of the vCon version the container names, with every finding named |
 | A program checking a container it holds | `POST /v1/vcon/validate` | the same verdict as JSON |
 | A program over HTTP | `GET /v1/dialogs/{call_id}/vcon` | `200` and the container, or `404` |
 | Rust, in-process | `sipnab::output::vcon::export_dialog` | a `Vcon` value |
@@ -192,7 +192,7 @@ feature flag: use one of the ways in the table above.
 
 A store that refuses a container tells whoever sent it, not whoever built it.
 Check the file first. `--vcon-validate` reads one container file, checks it
-against the draft-ietf-vcon-vcon-core-04 schema sipnab ships, and exits. It
+by the rules of the version its `vcon` member names, and exits. It
 needs no capture, so give no `-I`:
 
 ```sh
@@ -200,28 +200,30 @@ sipnab --vcon-validate tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json
 ```
 
 ```text
-tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json: valid against https://ietf.org/vcon/schemas/unsigned-vcon.json
+tests/fixtures/vcon/sip-rtp-g711-1966.vcon.json: valid as vCon 0.4.0 (draft-ietf-vcon-vcon-core-04)
 ```
 
-A container that breaks the schema prints one row per finding, with the JSON
+The line names the syntax sipnab judged the container by, and the draft that
+defines it. [Which draft checks a container](#which-draft-checks-a-container)
+has the rule.
+
+A container that breaks a rule prints one row per finding, with the JSON
 Pointer to the value, the schema keyword that refused it, and why. This one
 names its parties on a `transfer` Dialog Object, which core-04 forbids
-([section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4)),
-and carries an old `vcon` version:
+([section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#section-4.3.4)):
 
 ```sh
 # Run all of these, in order.
-printf '{"vcon":"0.0.2","uuid":"018f3a2b-4c5d-8e6f-9012-3456789abcde","created_at":"2026-09-01T12:00:00Z","parties":[{"tel":"+12025550100"},{"tel":"+12025550101"}],"dialog":[{"type":"transfer","parties":[0,1]}]}\n' > rejected.vcon.json
+printf '{"vcon":"0.4.0","uuid":"018f3a2b-4c5d-8e6f-9012-3456789abcde","created_at":"2026-09-01T12:00:00Z","parties":[{"tel":"+12025550100"},{"tel":"+12025550101"}],"dialog":[{"type":"transfer","parties":[0,1]}]}\n' > rejected.vcon.json
 sipnab --vcon-validate rejected.vcon.json
 echo "exit $?"
 ```
 
 ```text
-rejected.vcon.json: invalid: 2 findings against https://ietf.org/vcon/schemas/unsigned-vcon.json
+rejected.vcon.json: invalid: 1 finding as vCon 0.4.0 (draft-ietf-vcon-vcon-core-04)
 Path       Keyword  Detail
 --------------------------------------------------------------------
 /dialog/0  not      carries `parties`, which the schema forbids here
-/vcon      const    expected `"0.4.0"`, found `"0.0.2"`
 exit 3
 ```
 
@@ -236,7 +238,7 @@ The exit status is the verdict, so a script or a CI step can stop on it:
 Add `--json` for the answer `POST /v1/vcon/validate` gives:
 
 ```json
-{"schema_version":2,"verdict":"invalid","schema_id":"https://ietf.org/vcon/schemas/unsigned-vcon.json","schema_path":"tests/schemas/vcon.schema.json","errors":[{"instance_path":"/dialog/0","keyword":"not","detail":"carries `parties`, which the schema forbids here"},{"instance_path":"/vcon","keyword":"const","detail":"expected `\"0.4.0\"`, found `\"0.0.2\"`"}]}
+{"schema_version":3,"verdict":"invalid","syntax":"0.4.0","draft":"draft-ietf-vcon-vcon-core-04","schema_id":"https://ietf.org/vcon/schemas/unsigned-vcon.json","schema_path":"tests/schemas/vcon.schema.json","errors":[{"instance_path":"/dialog/0","keyword":"not","detail":"carries `parties`, which the schema forbids here"}],"notes":[]}
 ```
 
 - For a signed, encrypted or gzip container, sipnab checks the unsigned vCon inside.
@@ -253,6 +255,92 @@ Add `--json` for the answer `POST /v1/vcon/validate` gives:
 
   With one valid and one invalid container in `spool`, it prints
   `invalid: spool/b.vcon.json`.
+
+#### Which draft checks a container
+
+sipnab ships two schemas, each the working group's file, unchanged. The
+container's `vcon` member picks one. vcon-server applies the same rule when it
+receives a container.
+
+| `vcon` | Checked by |
+|---|---|
+| `"0.4.0"` | The schema of draft-ietf-vcon-vcon-core-04, [`tests/schemas/vcon.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon.schema.json) |
+| `"0.5.0"` | The schema of draft-ietf-vcon-vcon-core-05, [`tests/schemas/vcon-0.5.0.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon-0.5.0.schema.json), and the rules in the next table |
+| absent | Both. The container is valid when it keeps the rules of either, and sipnab tries `0.4.0` first |
+| any other value | The rules of `0.5.0`. The `vcon` member is then a finding |
+
+- A container with no `vcon` can keep the rules of neither version. sipnab
+  then prints the findings of one of them.
+  - It prints those of `0.5.0` when the container has `sessions`, `events`, `redacted_from`,
+    `amended_from` or `redacted_strings`, which only `0.5.0` defines.
+  - It prints those of `0.4.0` otherwise.
+- sipnab writes `0.4.0` containers. It checks `0.5.0` so that you can test a
+  container from another producer before a store refuses it.
+
+The two versions give different answers for the same members. This container
+has a Dialog Object and no Session Object. `0.4.0` has no Session Object, and
+section 4.1.10 of draft-ietf-vcon-vcon-core-05
+requires one beside any Dialog Object:
+
+```sh
+# Run all of these, in order.
+printf '{"vcon":"0.5.0","uuid":"018f3a2b-4c5d-8e6f-9012-3456789abcde","created_at":"2026-09-01T12:00:00Z","parties":[{"tel":"+12025550100"}],"dialog":[{"type":"recording","start":"2026-09-01T12:00:00Z","parties":[0]}]}\n' > no-session.vcon.json
+sipnab --vcon-validate no-session.vcon.json
+echo "exit $?"
+```
+
+```text
+no-session.vcon.json: invalid: 1 finding as vCon 0.5.0 (draft-ietf-vcon-vcon-core-05)
+Path  Keyword   Detail
+-----------------------------------------------------
+      required  missing required properties: sessions
+exit 3
+```
+
+The path of that finding is empty, because the vCon itself lacks the member.
+
+For a `0.5.0` container, sipnab also checks rules of core-05 that a schema
+cannot state. Such a finding carries the id of its rule where a schema keyword
+would be. The id is the section of the draft and a word, and vcon-server names
+the same rules by the same ids.
+
+| Rule | What it requires |
+|---|---|
+| `4.1.3-critical-subset` | Each name in `critical` is also in `extensions` |
+| `4.1.3-present` | `extensions` names an extension when a Dialog Object's `type` or `disposition`, an event's `type`, a session reference's `type` or an `encoding` has a value core-05 does not define |
+| `4.1.8-renamed`, `4.1.9-renamed` | No `redacted` and no `amended`: core-05 renamed them `redacted_from` and `amended_from` |
+| `4.5-removed-transfer` | No Dialog Object of type `transfer`, and none of its members |
+| `4.5-removed-set` | No Dialog Object of type `recording-set`, and no `recordings` or `recording_set` |
+| `4.5-removed-history`, `4.5-removed-originator` | No `party_history` and no `originator` in a Dialog Object |
+| `2.2-mediatype` | A `mediatype` is a type, a slash and a subtype. Parameters after a `;` pass |
+| `2.2-content-hash` | A `content_hash` is an algorithm in lowercase letters and digits, a hyphen and a base64url digest |
+| `2.4.1-https` | A `url` is an HTTPS URL |
+| `4.7.5-no-self` | No Analysis Object lists its own index in `analysis` |
+
+- The rules that refuse a removed member are stricter than the draft. core-05 does not
+  forbid a member it does not define, and a removed name under `"0.5.0"` marks a
+  `0.4.0` container that states the wrong version.
+- `4.1.3-present` cannot tell which extension defines a value, so any name in `extensions` meets it.
+- core-04 has the last four rules too. sipnab does not apply them to a
+  `0.4.0` container, so the answer for one is the answer earlier releases gave.
+
+The report also carries `notes`. A note does not change the verdict.
+
+- Today the one kind of note is a `__REDACTED_REF_n` in a string of a `0.5.0`
+  container, when `redacted_strings` has no entry with that `ref`.
+- Section 4.1.16 of draft-ietf-vcon-vcon-core-05
+  reads such text as what a party wrote, not as a redaction, so the container
+  is still valid.
+- sipnab reads a reference anywhere in a string: `__REDACTED_REF_` and the
+  digits after it. One to five digits with no leading zero can name an entry.
+
+sipnab does not check every rule of core-05. A valid report does not promise
+that vcon-server stores the container.
+
+- sipnab does not check that an index names an element of its array, that a `did` is a DID, that
+  a `content_hash` beside inline content matches it, or the channel rules of a `channel-contributors` event.
+- [`tests/fixtures/vcon-conformance/core-05/sipnab.json`](https://github.com/NormB/sipnab/blob/main/tests/fixtures/vcon-conformance/core-05/sipnab.json) lists each of
+  vcon-server's conformance vectors where sipnab gives another answer, with the reason.
 
 Read on for what the container means once you hold one.
 
@@ -4247,8 +4335,9 @@ The columns:
   - `unreadable`: sipnab cannot read the file, or the file is over 64 MiB.
 - **Form.** The outermost form the file arrived in: `unsigned`, `signed`,
   `encrypted` or `gzip`, or `unknown` for bytes that are not a JSON object.
-- **Findings.** How many places the container disagrees with the vendored
-  draft-ietf-vcon-vcon-core-04 schema. `-` means the schema check did not
+- **Findings.** How many places the container disagrees with the rules of the
+  version it names: the vendored draft-ietf-vcon-vcon-core-04 schema for
+  `0.4.0`. `-` means the schema check did not
   run, because the file did not open or is not JSON.
 - **Calls.** The calls rebuilt from the container, by Call-ID.
 - **Duration.** Those calls' durations added up, each as the dialog table's
@@ -4477,8 +4566,10 @@ to interpret it.
 
 What sipnab skips is a container whose SIP it cannot read.
 
-- Some containers disagree with the vendored draft-ietf-vcon-vcon-core-04 schema but store
+- Some containers disagree with the schema of the version they name but store
   readable SIP. Such a container still reads.
+  [Which draft checks a container](#which-draft-checks-a-container)
+  has the rule that picks the schema.
 - sipnab reports the finding with it.
 - The common case is a container that went through vcon.store. vcon.store hands `extensions` back as an
   object rather than the array the schema requires:

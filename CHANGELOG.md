@@ -12,6 +12,12 @@ entry that carries them.
 
 ### Changed
 
+- **Breaking: the vCon validate report judges a container by the version it names.**
+  - Was: sipnab checked every container against the core-04 schema, so one that named `0.5.0` was invalid at `/vcon`.
+  - Effect: `0.5.0` gets the core-05 schema and rules. No `vcon` passes under either version, and any other value is a finding.
+  - Effect: The report is `schema_version` 3, with `syntax`, `draft` and `notes`. Its first text line names the version, not the schema id.
+  - Do: Read `syntax` or `schema_path` to learn which rules applied. `schema_id` is the same for both versions.
+  - Docs: [Which draft checks a container](docs/vcon.md#which-draft-checks-a-container)
 - **Breaking: a vCon `session_id` always has both halves, or is absent.**
   - Was: sipnab left out the half a `Session-ID` header did not carry, so the object could hold `local` alone.
   - Effect: The missing half, or a nil half, is the nil UUID of 32 zeros, as the draft recommends.

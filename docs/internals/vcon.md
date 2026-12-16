@@ -276,6 +276,28 @@ A `recording` placeholder carries no `body` and no `url`.
   holds the same bytes.
 - `the_vendored_vcon_schema_is_the_publishers_core_04_file`
   pins both to the publisher's commit and SHA-256.
+- [`tests/schemas/vcon-0.5.0.schema.json`](../../tests/schemas/vcon-0.5.0.schema.json) is the
+  working group's core-05 schema, vendored unchanged.
+  `the_vendored_vcon_0_5_0_schema_is_the_publishers_core_05_file` pins it.
+
+**The validate report picks its rules by the version a container names.**
+
+- `vcon_schema::validate` reads the `vcon` member and applies one `Syntax`:
+  `0.4.0` for that value, `0.5.0` for any other, and either for a container
+  that names none. vcon-server's `rules::check` applies the same rule.
+- Under `0.5.0`, `rules_of_0_5_0` adds the rules no schema states. Each
+  finding's `keyword` is the rule id vcon-server uses for that rule.
+- `unmatched_references` fills `notes`, which never change the verdict:
+  the draft reads a `__REDACTED_REF_n` with no entry as literal text.
+- [`tests/fixtures/vcon-conformance/core-05`](../../tests/fixtures/vcon-conformance/core-05)
+  holds vcon-server's conformance vectors, byte for byte.
+  - `the_report_answers_vcon_servers_core_05_vectors` runs each one.
+  - `sipnab.json` there lists the vectors not copied and the ones where sipnab
+    answers otherwise, each with its reason. A vector that changes sides
+    fails the test until that list says so.
+- [`tests/fixtures/vcon-core-05-examples`](../../tests/fixtures/vcon-core-05-examples)
+  holds the six examples of Appendix B of the draft, which must stay valid.
+- sipnab still writes `0.4.0`. The writer does not use `Syntax`.
 - So a re-vendor is a recorded change rather than an edit.
 
 `a_container_validates_against_the_working_group_schema` in

@@ -25,7 +25,7 @@ the other bundles and finds any tool by name.
 |---|---|---|
 | [`siprec_metadata`](#siprec-metadata) | `call_id` | The SIPREC ([RFC 7866](https://www.rfc-editor.org/rfc/rfc7866.html)) recording metadata a call carried: session id, mode, participants with AOR and display name, and the recorded streams, each naming its `m=` line label and the participant that sends it |
 | [`export_vcon`](#export-vcon) | `call_id?`, `filter?`, `named?`, `limit?`, `cursor?`, `media?` | Dialogs as vCon conversation containers, structured JSON, each with its SHA-256. One `call_id` or a whole filtered set, paged with `cursor`. Unsigned, retained audio inline unless `media` is `omit`, and every omission stated in the response |
-| [`validate_vcon`](#validate-vcon) | `call_id?`, `container?` | Checks a container against the working group's draft-ietf-vcon-vcon-core-04 schema and names every finding |
+| [`validate_vcon`](#validate-vcon) | `call_id?`, `container?` | Checks a container by the rules of the vCon version it names, `0.4.0` or `0.5.0`, and names every finding |
 | [`analyze_vcon`](#analyze-vcon) | `container?`, `container_base64?`, `limit?` (one of the first two) | Rebuilds the SIP messages a stored container holds and analyzes them apart from the loaded capture: per dialog the `--json-dialogs` object, the signaling diagnosis and the ladder, plus the capture analysis and what a container cannot reproduce |
 | [`fetch_vcon`](#fetch-vcon) | `uuid` | **Connects, off by default.** One container from the operator's `[vcon_fetch]` store by uuid, returned inline with the checks it passed. Needs `--mcp-allow-vcon-fetch`; the store and its keys come from operator configuration only |
 | [`vcon_directory_report`](#vcon-directory-report) | `directory`, `limit?`, `cursor?`, `max_response_bytes?` | Every stored container in a directory of the file root: per container its status, form, schema finding count, calls, dispositions and duration, or why sipnab skipped it, then the totals. The report `-I <dir> --report` prints |
@@ -910,9 +910,18 @@ it is absent from `tools/list`.
 
 ### `validate_vcon`
 
-Checks a vCon container against the working group's
-[draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), vendored unchanged
-([`tests/schemas/vcon.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon.schema.json)).
+Checks a vCon container by the rules of the version its `vcon` member names.
+
+- sipnab checks `0.4.0` against the working group's
+  [draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), vendored unchanged
+  ([`tests/schemas/vcon.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon.schema.json)).
+- sipnab checks `0.5.0` against the draft-ietf-vcon-vcon-core-05 schema, vendored unchanged
+  ([`tests/schemas/vcon-0.5.0.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon-0.5.0.schema.json)),
+  and against rules of that draft a schema cannot state.
+- A container with no `vcon` is valid when it keeps the rules of either.
+  sipnab checks any other value as `0.5.0`, and the `vcon` member is a finding.
+- [Which draft checks a container](@/docs/vcon.md#which-draft-checks-a-container)
+  lists the rules, and what sipnab does not check.
 
 Run it before handing containers to a store: a store that refuses a container
 reports the refusal to the client that sent it, not to the producer.
@@ -928,12 +937,23 @@ Give one, never both.
 
 | `verdict` | What it means |
 |---|---|
-| `valid` | Nothing disagrees with the schema |
+| `valid` | Nothing disagrees with the rules of the version. `notes` can still hold something to read |
 | `invalid` | At least one finding. `errors` carries each one |
 
 Each finding names the JSON Pointer of the offending value
 (`instance_path`), the schema keyword that refused it (`keyword`) and what was
-wrong (`detail`). The response is `schema_version` 2. With `call_id` it also
+wrong (`detail`). For a rule no schema states, `keyword` is the id of the
+rule, such as `4.1.3-critical-subset`.
+
+- `syntax` is the version sipnab judged the container by, `draft` the draft
+  that defines it, and `schema_path` the schema file.
+- `schema_id` is the same for both versions, because the working group gave
+  both schemas one `$id`.
+- `notes` has the same three fields. A note does not change the verdict.
+- The response is `schema_version` 3. Version 2 had no `syntax`, `draft` or
+  `notes`, and checked every container against the core-04 schema.
+
+With `call_id` it also
 carries `capture_identity`, naming the capture sipnab exported the container
 from. With `container` it does not, because that container did not come from
 this capture. An empty Dialog Object
@@ -944,11 +964,14 @@ requires a placeholder that names its type.
 ```jsonc
 // validate_vcon { "call_id": "1-1966@10.0.2.20" }
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "verdict": "valid",
+  "syntax": "0.4.0",
+  "draft": "draft-ietf-vcon-vcon-core-04",
   "schema_path": "tests/schemas/vcon.schema.json",
   "schema_id": "https://ietf.org/vcon/schemas/unsigned-vcon.json",
   "errors": [],
+  "notes": [],
   "call_id": "1-1966@10.0.2.20",
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
                         "dialog_generation": 13, "stream_generation": 2 },
@@ -963,8 +986,10 @@ Object ([section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vc
 ```jsonc
 // validate_vcon { "container": { "uuid": "018f3a2b-4c5d-8e6f-9012-3456789abcde", "created_at": "2026-09-01T12:00:00Z", "dialog": [ { "type": "transfer", "parties": [0, 1] } ] } }
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "verdict": "invalid",
+  "syntax": "0.4.0",
+  "draft": "draft-ietf-vcon-vcon-core-04",
   "schema_path": "tests/schemas/vcon.schema.json",
   "schema_id": "https://ietf.org/vcon/schemas/unsigned-vcon.json",
   "errors": [
@@ -974,6 +999,7 @@ Object ([section 4.3.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vc
       "detail": "carries `parties`, which the schema forbids here"
     }
   ],
+  "notes": [],
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -1277,7 +1303,7 @@ Returns:
 | `decrypted` | boolean | `true` when sipnab decrypted an encrypted container with `[vcon_fetch] decrypt_key` |
 | `signature_verified` | boolean | `true` when the container's signature verified, and passed `[vcon_fetch] signer_ca` and `signer_sha256` when the operator sets them: the signed form inside a decrypted container, or a signed container that is not encrypted, which needs no key. sipnab refuses a signature that does not verify, as the readers do. `false` for an unsigned container and for one left encrypted |
 | `signer_sha256` | string or null | The SHA-256 fingerprint of the certificate the signature verified against, as `openssl x509 -noout -fingerprint -sha256` prints it |
-| `schema_findings` | array | Where the container fails the draft-ietf-vcon-vcon-core-04 schema, one line each. Empty for a valid container and for one left encrypted |
+| `schema_findings` | array | Where the container fails the rules of the vCon version its `vcon` member names, one line each: the draft-ietf-vcon-vcon-core-04 schema for `0.4.0`, and what [`validate_vcon`](#validate-vcon) applies for any other. Empty for a valid container and for one left encrypted |
 | `container` | object | The vCon: the unsigned container when sipnab decrypted it, else as the store holds it, a signed container with its signature, without the store kind's envelope |
 
 A second content block is the untrusted-content note: the container holds
@@ -1362,7 +1388,7 @@ format container with the server's `--vcon-key`, `--vcon-signer-ca` and
 | `file` | The file name, relative to `directory` |
 | `uuid` | The container's `uuid`, or null when it did not open far enough to show one |
 | `form` | The outermost form the file arrived in: `unsigned`, `signed`, `encrypted`, `gzip`, or `unknown` for bytes that are not a JSON object |
-| `validation_findings` | Places the container disagrees with the vendored draft-ietf-vcon-vcon-core-04 schema. Null when the schema check did not run: the file did not open, or is not JSON |
+| `validation_findings` | Places the container disagrees with the rules of the vCon version its `vcon` member names: the vendored draft-ietf-vcon-vcon-core-04 schema for `0.4.0`. Null when the schema check did not run: the file did not open, or is not JSON |
 | `calls_rebuilt`, `call_ids` | The calls (dialogs, by Call-ID) rebuilt from it |
 | `dispositions` | Those calls counted by state, the word the `--report` dialog table's State column prints |
 | `duration_secs` | Those calls' durations added up, each as the dialog table's Duration column computes it |

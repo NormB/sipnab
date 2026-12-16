@@ -5315,7 +5315,7 @@ come back **raw**.
 
 ### POST /v1/vcon/validate
 
-Check a vCon container against sipnab's vendored schema.
+Check a vCon container by the rules of the version its `vcon` member names.
 
 - This is the producer-and-
   conserver boundary.
@@ -5335,13 +5335,16 @@ curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: app
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "verdict": "invalid",
+  "syntax": "0.4.0",
+  "draft": "draft-ietf-vcon-vcon-core-04",
   "schema_id": "https://ietf.org/vcon/schemas/unsigned-vcon.json",
   "schema_path": "tests/schemas/vcon.schema.json",
   "errors": [
     { "instance_path": "", "keyword": "required", "detail": "missing required properties: uuid, created_at" }
-  ]
+  ],
+  "notes": []
 }
 ```
 
@@ -5350,12 +5353,26 @@ curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: app
 - `valid` is a clean pass.
 - `invalid` carries every finding in `errors`.
 
-The schema is the working group's
-[draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), vendored unchanged.
+The `vcon` member of the container picks the rules.
 
-The response is `schema_version` 2. A version 1 response also carried
-`deviations`, `explanations` and a `valid-except-documented-deviation`
-verdict. Version 2 has none of them.
+- sipnab checks `"0.4.0"` against the working group's
+  [draft-ietf-vcon-vcon-core-04 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-04#appendix-B), vendored unchanged.
+- sipnab checks `"0.5.0"` against the draft-ietf-vcon-vcon-core-05 schema, vendored
+  unchanged, and against rules of that draft a schema cannot state.
+- A container with no `vcon` is valid when it keeps the rules of either version.
+  sipnab checks any other value as `0.5.0`, and the `vcon` member is a finding.
+- `syntax`, `draft` and `schema_path` say which rules sipnab applied.
+  `schema_id` is the same for both, because both schemas have one `$id`.
+- `notes` holds what sipnab noticed that does not change the verdict.
+- [Which draft checks a container](vcon.md#which-draft-checks-a-container)
+  lists the rules, and what sipnab does not check.
+
+The response is `schema_version` 3.
+
+- Version 2 had no `syntax`, `draft` or `notes`, and checked every container
+  against the core-04 schema.
+- Version 1 also carried `deviations`, `explanations` and a
+  `valid-except-documented-deviation` verdict.
 
 The body must be the JSON object itself, not a string holding it. A non-object
 is a `400`.

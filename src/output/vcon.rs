@@ -3608,15 +3608,10 @@ fn text_mediatype(content_type: Option<&str>) -> String {
         .next()
         .unwrap_or_default()
         .trim_end();
-    let is_token = |text: &str| {
-        !text.is_empty()
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_graphic() && !b"()<>@,;:\\\"/[]?=".contains(&b))
-    };
-    match essence.split_once('/') {
-        Some((kind, subtype)) if is_token(kind) && is_token(subtype) => content_type.to_owned(),
-        _ => "application/octet-stream".to_owned(),
+    if crate::output::vcon_schema::is_mediatype(essence) {
+        content_type.to_owned()
+    } else {
+        "application/octet-stream".to_owned()
     }
 }
 

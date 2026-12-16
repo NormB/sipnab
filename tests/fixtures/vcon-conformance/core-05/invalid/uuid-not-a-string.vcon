@@ -1,0 +1,15 @@
+{
+  "vcon": "0.5.0",
+  "uuid": 7,
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "tel": "+15555550100",
+      "name": "Alice"
+    },
+    {
+      "mailto": "bob@example.com",
+      "name": "Bob"
+    }
+  ]
+}

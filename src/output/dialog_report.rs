@@ -674,9 +674,10 @@ pub struct VconContainerRow {
     /// `signed`, `encrypted`, `gzip`, or `unknown` for bytes that are not a
     /// JSON object.
     pub form: String,
-    /// Places the unsigned vCon disagrees with the vendored
-    /// draft-ietf-vcon-vcon-core-04 schema. Null when the schema check did
-    /// not run: the file did not open, or is not JSON.
+    /// Places the unsigned vCon disagrees with the rules of the vCon version
+    /// its `vcon` member names: the vendored draft-ietf-vcon-vcon-core-04
+    /// schema for `0.4.0`. Null when the schema check did not run: the file
+    /// did not open, or is not JSON.
     pub validation_findings: Option<usize>,
     /// Calls (dialogs, by Call-ID) rebuilt from the container.
     pub calls_rebuilt: usize,

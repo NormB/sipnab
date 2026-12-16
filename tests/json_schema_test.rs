@@ -1109,12 +1109,12 @@ fn every_object_in_a_sipnab_schema_is_closed_at_every_depth() -> Result<(), Test
         }
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
 
-        if file == "vcon.schema.json" {
+        if file == "vcon.schema.json" || file == "vcon-0.5.0.schema.json" {
             // The exemption, paired with what justifies it.
             assert_eq!(
                 doc["$id"].as_str(),
                 Some("https://ietf.org/vcon/schemas/unsigned-vcon.json"),
-                "vcon.schema.json is exempt because it is the vCon draft's own \
+                "{file} is exempt because it is the vCon draft's own \
                  schema, vendored unchanged. Its `$id` no longer says so, which \
                  means either it was edited — and a vendored publisher schema \
                  must not be — or a schema sipnab owns has taken its name and \
@@ -1511,5 +1511,36 @@ fn the_vendored_vcon_schema_is_the_publishers_core_04_file() -> Result<(), TestE
              new commit to record here, not an edit."
         );
     }
+    Ok(())
+}
+
+/// The schema a `"vcon": "0.5.0"` container is validated against: the
+/// publisher's `vcon_json_schema.json` at [`VCON_0_5_0_PUBLISHER_COMMIT`],
+/// the commit the `draft-ietf-vcon-vcon-core-05` tag names, fetched as the
+/// `-04` file was. It matches the schema printed in Appendix C of that draft
+/// once `description`, `$comment` and `title` are set aside.
+const VCON_0_5_0_FILE: &str = "tests/schemas/vcon-0.5.0.schema.json";
+const VCON_0_5_0_PUBLISHER_COMMIT: &str = "61edfa1de595b62ca73d8f55f595f18f7fe1de80";
+const VCON_0_5_0_PUBLISHER_SHA256: &str =
+    "87285e19c3df2520f9c5bf370f7a31aaad1a2f8e882559ef63d6fb1249948f44";
+
+/// The `0.5.0` schema is vendored unchanged, as the `0.4.0` one is.
+#[test]
+fn the_vendored_vcon_0_5_0_schema_is_the_publishers_core_05_file() -> Result<(), TestError> {
+    use sha2::{Digest, Sha256};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let bytes = std::fs::read(root.join(VCON_0_5_0_FILE))
+        .map_err(|e| format!("read {VCON_0_5_0_FILE}: {e}"))?;
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        digest, VCON_0_5_0_PUBLISHER_SHA256,
+        "{VCON_0_5_0_FILE} is no longer the file the publisher committed at \
+         {VCON_0_5_0_PUBLISHER_COMMIT}. It is vendored unchanged; a new revision is a \
+         new commit to record here, not an edit."
+    );
     Ok(())
 }

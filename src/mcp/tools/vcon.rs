@@ -262,13 +262,16 @@ pub struct ExportVconResponse {
     pub capture_identity: crate::provenance::CaptureEtag,
 }
 
-/// One place a container disagrees with the schema.
+/// One place a container disagrees with the schema of its version, or with
+/// a rule of its draft that the schema cannot state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct ValidationFinding {
     /// JSON Pointer to the offending value, `/dialog/2` shaped.
     pub instance_path: String,
-    /// The schema keyword that refused it.
+    /// The schema keyword that refused it. For a rule the schema cannot
+    /// state, the rule's id: the section of the draft and a word, such as
+    /// `4.1.3-critical-subset`.
     pub keyword: String,
     /// What was wrong, in one sentence.
     pub detail: String,
@@ -282,13 +285,25 @@ pub struct ValidateVconResponse {
     pub schema_version: u32,
     /// `valid` or `invalid`.
     pub verdict: String,
+    /// The vCon syntax the container was judged by: `0.4.0` or `0.5.0`. It
+    /// is the value of the container's `vcon` member when that is one of the
+    /// two. A container that names no version is judged by both, and one
+    /// that names any other by `0.5.0`.
+    pub syntax: String,
+    /// The Internet-Draft that defines that syntax.
+    pub draft: String,
     /// Where the schema this was checked against lives in the sipnab
-    /// repository.
+    /// repository. It depends on `syntax`.
     pub schema_path: String,
     /// The `$id` that schema declares.
     pub schema_id: String,
     /// Every finding. Empty on a clean pass.
     pub errors: Vec<ValidationFinding>,
+    /// What a reader of the container should know and the verdict does not
+    /// turn on: each `__REDACTED_REF_n` of a `0.5.0` container that
+    /// `redacted_strings` has no entry for, which the draft reads as literal
+    /// text.
+    pub notes: Vec<ValidationFinding>,
     /// The dialog whose freshly exported container was validated, when the
     /// caller named one rather than supplying a document.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -433,8 +448,8 @@ impl SipnabMcp {
                        reproduce: no RTP is stored, so no media statistic is \
                        computed; stored_media_quality holds the producer's \
                        own numbers verbatim. schema_findings lists where \
-                       the container fails the draft-ietf-vcon-vcon-core-04 \
-                       schema without stopping the analysis; a container \
+                       the container fails validate_vcon's rules for its \
+                       version without stopping the analysis; a container \
                        with no readable SIP returns verdict unreadable and \
                        the reason. Bounded by limit.",
         output_schema = schema_for_output::<crate::output::vcon_analysis::VconAnalysis>(),
@@ -806,17 +821,19 @@ impl SipnabMcp {
     /// is not a JSON object, and on a build without the `vcon` feature.
     #[tool(
         name = "validate_vcon",
-        description = "Validates a vCon container against the working group's \
-                       draft-ietf-vcon-vcon-core-04 schema, vendored \
-                       unmodified (tests/schemas/vcon.schema.json). Takes a \
+        description = "Validates a vCon container by the version its vcon \
+                       member names: 0.4.0 by the working group's \
+                       draft-ietf-vcon-vcon-core-04 schema, 0.5.0 by its \
+                       core-05 schema and the core-05 rules no schema \
+                       states. With no version, either may pass. Takes a \
                        call_id, whose container is exported and then checked, \
                        or a container supplied verbatim -- one sipnab wrote, \
                        or one another producer did. Answers valid or invalid, \
-                       with every finding's JSON Pointer, the schema keyword \
-                       that refused it and what was wrong. Use it before \
-                       handing containers to a conserver: a store that \
-                       refuses one tells whoever POSTed it, not whoever built \
-                       it.",
+                       the syntax judged by, and every finding's JSON \
+                       Pointer, the keyword or rule that refused it and what \
+                       was wrong. Use it before handing containers to a \
+                       conserver: a store that refuses one tells whoever \
+                       POSTed it, not whoever built it.",
         output_schema = schema_for_output::<ValidateVconResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -1209,14 +1226,14 @@ impl SipnabMcp {
     ) -> Result<ValidateVconResponse, rmcp::ErrorData> {
         let report = crate::output::vcon_schema::validate(container);
         Ok(ValidateVconResponse {
-            // 2: the core-04 schema left nothing to excuse, so `deviations`,
-            // `explanations` and the `valid-except-documented-deviation`
-            // verdict are gone.
-            schema_version: 2,
+            schema_version: crate::output::query::vcon_validate::VALIDATION_SCHEMA_VERSION,
             verdict: report.verdict.as_str().to_owned(),
+            syntax: report.syntax.to_owned(),
+            draft: report.draft.to_owned(),
             schema_path: report.schema_path.to_owned(),
             schema_id: report.schema_id,
             errors: report.errors.iter().map(finding_row).collect(),
+            notes: report.notes.iter().map(finding_row).collect(),
             call_id: None,
             capture_identity: None,
         })
@@ -2904,7 +2921,7 @@ mod tests {
 
         assert_eq!(v["verdict"], "valid", "{v}");
         assert!(v["errors"].as_array().is_some_and(Vec::is_empty), "{v}");
-        assert_eq!(v["schema_version"], 2, "{v}");
+        assert_eq!(v["schema_version"], 3, "{v}");
         assert_eq!(
             v["call_id"], "valid@x",
             "the answer must name what it judged: {v}"
@@ -2913,6 +2930,15 @@ mod tests {
             v["schema_path"], "tests/schemas/vcon.schema.json",
             "and which schema it read: {v}"
         );
+        assert_eq!(
+            (&v["syntax"], &v["draft"]),
+            (
+                &serde_json::json!("0.4.0"),
+                &serde_json::json!("draft-ietf-vcon-vcon-core-04")
+            ),
+            "and the version the container names: {v}"
+        );
+        assert_eq!(v["notes"], serde_json::json!([]), "{v}");
         Ok(())
     }
 

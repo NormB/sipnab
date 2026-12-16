@@ -97,6 +97,7 @@ include = [
   "/tests/fixtures/tfps-*",
   "/tests/fixtures/tls_rsa/**",
   "/tests/schemas/vcon.schema.json",
+  "/tests/schemas/vcon-0.5.0.schema.json",
   # The test PKI src/tls_listener.rs's unit tests mount with #[path].
   "/tests/support/tls_pki.rs",
   # The production-source scanner src/sip/message/cache_tests.rs's

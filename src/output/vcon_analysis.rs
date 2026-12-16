@@ -89,8 +89,9 @@ pub struct VconAnalysis {
     /// Why an `unreadable` container was not analyzed. Absent on `analyzed`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Every place the container disagrees with the vendored
-    /// draft-ietf-vcon-vcon-core-04 schema. Reported beside the analysis,
+    /// Every place the container disagrees with the rules of the vCon
+    /// version its `vcon` member names: the vendored
+    /// draft-ietf-vcon-vcon-core-04 schema for `0.4.0`. Reported beside the analysis,
     /// never a reason to withhold one: a container a store reshaped, with
     /// `extensions` as an object, is still a record of the call.
     pub schema_findings: Vec<ContainerFinding>,

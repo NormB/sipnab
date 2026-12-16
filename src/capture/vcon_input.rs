@@ -167,11 +167,15 @@ pub struct VconProvenance {
     /// The producer's own caveat, verbatim, when the container carries one
     /// (sipnab's `sipnab-capture-completeness` attachment).
     pub producer_note: Option<String>,
-    /// Where the container disagrees with the vendored
-    /// draft-ietf-vcon-vcon-core-04 schema, one line per finding. Reported,
-    /// never a reason to skip a container whose SIP is readable: vcon.store,
-    /// for one, hands a container back with `extensions` as an object.
+    /// Where the container disagrees with the rules of the version its
+    /// `vcon` member names ([`crate::output::vcon_schema::validate`]), one
+    /// line per finding. Reported, never a reason to skip a container whose
+    /// SIP is readable: vcon.store, for one, hands a container back with
+    /// `extensions` as an object.
     pub schema_findings: Vec<String>,
+    /// The draft whose rules gave [`Self::schema_findings`], such as
+    /// `draft-ietf-vcon-vcon-core-04`. Empty when nothing was checked.
+    pub schema_draft: &'static str,
     /// The layers taken off the container to reach the unsigned vCon,
     /// outermost first: the gzip format, the encrypted form, the signed form
     /// and its signer. Empty for an unsigned container.
@@ -247,7 +251,9 @@ impl VconProvenance {
             self.not_recomputed.join("; ")
         );
         if !self.schema_findings.is_empty() {
-            note.push_str(" The container fails the draft-ietf-vcon-vcon-core-04 schema: ");
+            note.push_str(" The container fails the ");
+            note.push_str(self.schema_draft);
+            note.push_str(" schema: ");
             note.push_str(&self.schema_findings.join("; "));
             note.push_str(". Its SIP was read regardless.");
         }
@@ -992,7 +998,7 @@ mod reader {
         if let Some(why) = super::critical_refusal(container) {
             return Err((ContainerError::UnsupportedCritical(why), None));
         }
-        let schema_findings = schema_finding_lines(container);
+        let (schema_draft, schema_findings) = schema_finding_lines(container);
 
         let mut gaps = Gaps::default();
         let mut messages: Vec<RebuiltMessage> = Vec::new();
@@ -1048,6 +1054,7 @@ mod reader {
             not_recomputed: gaps.sentences(stored_media_quality.len()),
             producer_note: producer_note(container),
             schema_findings,
+            schema_draft,
             opened: Vec::new(),
             form: super::ContainerForm::Unsigned,
             call_ids: call_ids_of(&messages),
@@ -1083,10 +1090,11 @@ mod reader {
         ids.into_iter().collect()
     }
 
-    /// Every schema finding against `container`, one line each:
-    /// `pointer (keyword): detail`.
-    fn schema_finding_lines(container: &Value) -> Vec<String> {
-        crate::output::vcon_schema::validate(container)
+    /// The draft `container` is judged by, and every finding against it, one
+    /// line each: `pointer (keyword): detail`.
+    fn schema_finding_lines(container: &Value) -> (&'static str, Vec<String>) {
+        let report = crate::output::vcon_schema::validate(container);
+        let lines = report
             .errors
             .iter()
             .map(|e| {
@@ -1097,7 +1105,8 @@ mod reader {
                 };
                 format!("{at} ({}): {}", e.keyword, e.detail)
             })
-            .collect()
+            .collect();
+        (report.draft, lines)
     }
 
     /// Why a container yielded no message, in one sentence.
@@ -1727,6 +1736,7 @@ mod tests {
             not_recomputed: vec!["media: none".to_string(), "bodies: 1".to_string()],
             producer_note: Some("Produced by sipnab.".to_string()),
             schema_findings: vec!["/extensions (type): expected an array".to_string()],
+            schema_draft: "draft-ietf-vcon-vcon-core-04",
             opened: Vec::new(),
             ..VconProvenance::default()
         };

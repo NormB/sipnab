@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
-use sipnab::output::vcon_schema::{SchemaFinding, validate};
+use sipnab::output::vcon_schema::{SchemaFinding, Syntax, validate};
 
 /// Any error, boxed, so `?` works on every error type alike.
 pub type TestError = Box<dyn std::error::Error>;
@@ -131,15 +131,46 @@ pub fn containers(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The reference engine, over the vendored schema, formats asserted as
+/// The reference engine over each vendored schema, formats asserted as
 /// sipnab asserts them.
-pub fn reference() -> Result<jsonschema::Validator, TestError> {
-    let path = repo().join(sipnab::output::vcon_schema::SCHEMA_PATH);
-    let schema: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
-    Ok(jsonschema::options()
-        .should_validate_formats(true)
-        .build(&schema)
-        .map_err(|e| format!("compile {}: {e}", path.display()))?)
+pub struct Reference {
+    v0_4_0: jsonschema::Validator,
+    v0_5_0: jsonschema::Validator,
+}
+
+impl Reference {
+    /// The engine over the schema of the syntax a report names: the
+    /// `0.5.0` one for that name, and the `0.4.0` one for the other name a
+    /// report has.
+    pub fn of(&self, syntax: &str) -> &jsonschema::Validator {
+        if syntax == Syntax::V0_5_0.as_str() {
+            &self.v0_5_0
+        } else {
+            &self.v0_4_0
+        }
+    }
+
+    /// Whether the reference calls `doc` valid, under the schema of the
+    /// syntax sipnab judges it by.
+    pub fn is_valid(&self, doc: &Value) -> bool {
+        self.of(validate(doc).syntax).is_valid(doc)
+    }
+}
+
+/// The reference engines, one for each vendored schema.
+pub fn reference() -> Result<Reference, TestError> {
+    let engine = |syntax: Syntax| -> Result<jsonschema::Validator, TestError> {
+        let path = repo().join(syntax.schema_path());
+        let schema: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+        Ok(jsonschema::options()
+            .should_validate_formats(true)
+            .build(&schema)
+            .map_err(|e| format!("compile {}: {e}", path.display()))?)
+    };
+    Ok(Reference {
+        v0_4_0: engine(Syntax::V0_4_0)?,
+        v0_5_0: engine(Syntax::V0_5_0)?,
+    })
 }
 
 /// A finding with its array indices replaced by `*`, so one shape of
@@ -181,17 +212,21 @@ pub enum Judgment {
 }
 
 /// Judge one container's bytes.
-pub fn judge(bytes: &[u8], reference: &jsonschema::Validator) -> Judgment {
+pub fn judge(bytes: &[u8], reference: &Reference) -> Judgment {
     match serde_json::from_slice::<Value>(bytes) {
         Err(e) => Judgment::NotJson(e.to_string()),
-        Ok(doc) => Judgment::Judged {
-            findings: validate(&doc).errors,
-            reference_valid: reference.is_valid(&doc),
-            reference_paths: reference
-                .iter_errors(&doc)
-                .map(|e| e.instance_path().as_str().to_owned())
-                .collect(),
-        },
+        Ok(doc) => {
+            let report = validate(&doc);
+            let engine = reference.of(report.syntax);
+            Judgment::Judged {
+                reference_valid: engine.is_valid(&doc),
+                reference_paths: engine
+                    .iter_errors(&doc)
+                    .map(|e| e.instance_path().as_str().to_owned())
+                    .collect(),
+                findings: report.errors,
+            }
+        }
     }
 }
 
@@ -208,6 +243,10 @@ pub fn judge(bytes: &[u8], reference: &jsonschema::Validator) -> Judgment {
 /// `src/output/vcon_schema.rs`: the reference does not check `format: uuid`
 /// and sipnab does. Those findings are set aside before comparing; anything
 /// else that splits the two is a disagreement.
+///
+/// A finding whose keyword is a rule id (`4.1.3-critical-subset`) is a rule
+/// of the draft no schema states, so the reference has nothing to say about
+/// it and it is set aside too.
 pub fn disagrees(
     findings: &[SchemaFinding],
     reference_valid: bool,
@@ -216,6 +255,7 @@ pub fn disagrees(
     let compared: Vec<&SchemaFinding> = findings
         .iter()
         .filter(|f| !(f.keyword == "format" && f.detail.ends_with("is not a valid uuid")))
+        .filter(|f| !f.keyword.starts_with(|c: char| c.is_ascii_digit()))
         .collect();
     let mine: BTreeSet<String> = compared.iter().map(|f| f.instance_path.clone()).collect();
     compared.is_empty() != reference_valid || mine != *reference_paths
@@ -239,11 +279,7 @@ pub struct Tally {
 }
 
 /// Judge every container in `files`, naming each relative to `root`.
-pub fn tally(
-    root: &Path,
-    files: &[PathBuf],
-    reference: &jsonschema::Validator,
-) -> Result<Tally, TestError> {
+pub fn tally(root: &Path, files: &[PathBuf], reference: &Reference) -> Result<Tally, TestError> {
     let mut t = Tally::default();
     for path in files {
         let name = path

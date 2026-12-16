@@ -1,0 +1,41 @@
+{
+  "vcon": "0.5.0",
+  "uuid": "01a07da8-c2bb-83e5-b9a2-279e0d16c072",
+  "created_at": "2026-10-23T12:00:00Z",
+  "parties": [
+    {
+      "tel": "+15555550100",
+      "name": "Alice"
+    },
+    {
+      "mailto": "bob@example.com",
+      "name": "Bob"
+    }
+  ],
+  "sessions": [
+    {
+      "start": "2026-10-23T12:00:00Z",
+      "parties": [
+        0,
+        1
+      ],
+      "dialog": [
+        0
+      ]
+    }
+  ],
+  "dialog": [
+    {
+      "type": "recording",
+      "start": "2026-10-23T12:00:00Z",
+      "duration": 300,
+      "parties": [
+        0,
+        1
+      ],
+      "mediatype": "audio/x-wav",
+      "url": "https://example.com/recordings/call.wav",
+      "content_hash": "sha512BQcuhr5snOjYyvkZWlyuJ6Xtg7AJzyRh9WAL6ndtCTVZvtEDRLWO3huDV2BQnl0jXt3YzexsPJSi9wBH4AA5Lg"
+    }
+  ]
+}

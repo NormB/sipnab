@@ -3842,7 +3842,7 @@
             "type": "boolean"
           },
           "schema_findings": {
-            "description": "Where the container fails the draft-ietf-vcon-vcon-core-04 schema,\none line each. Empty for a valid container and for one left\nencrypted.",
+            "description": "Where the container fails the rules of the vCon version its `vcon`\nmember names, one line each: the draft-ietf-vcon-vcon-core-04 schema\nfor `0.4.0`, and what the validate report applies for any other.\nEmpty for a valid container and for one left encrypted.",
             "items": {
               "type": "string"
             },
@@ -8576,7 +8576,7 @@
             ]
           },
           "schema_findings": {
-            "description": "Every place the container disagrees with the vendored\ndraft-ietf-vcon-vcon-core-04 schema. Reported beside the analysis,\nnever a reason to withhold one: a container a store reshaped, with\n`extensions` as an object, is still a record of the call.",
+            "description": "Every place the container disagrees with the rules of the vCon\nversion its `vcon` member names: the vendored\ndraft-ietf-vcon-vcon-core-04 schema for `0.4.0`. Reported beside the analysis,\nnever a reason to withhold one: a container a store reshaped, with\n`extensions` as an object, is still a record of the call.",
             "items": {
               "$ref": "#/components/schemas/ContainerFinding"
             },
@@ -8630,7 +8630,7 @@
         "type": "object"
       },
       "VconFinding": {
-        "description": "One place a vCon container disagrees with the vendored schema.",
+        "description": "One place a vCon container disagrees with the schema of its version, or\nwith a rule of its draft that the schema cannot state.",
         "properties": {
           "detail": {
             "description": "What was wrong, in one sentence.",
@@ -8641,7 +8641,8 @@
             "type": "string"
           },
           "keyword": {
-            "description": "The schema keyword that refused it.",
+            "description": "The schema keyword that refused it. For a rule the schema cannot\nstate, the rule's id: the section of the draft and a word, such as\n`4.1.3-critical-subset`.",
+            "example": "required",
             "type": "string"
           }
         },
@@ -8653,8 +8654,13 @@
         "type": "object"
       },
       "VconValidation": {
-        "description": "The verdict on a vCon container checked against the vendored schema.",
+        "description": "The verdict on a vCon container checked by the rules of the version it\nnames.",
         "properties": {
+          "draft": {
+            "description": "The Internet-Draft that defines that syntax.",
+            "example": "draft-ietf-vcon-vcon-core-04",
+            "type": "string"
+          },
           "errors": {
             "description": "Every finding. Empty on a clean pass.",
             "items": {
@@ -8662,20 +8668,33 @@
             },
             "type": "array"
           },
+          "notes": {
+            "description": "What a reader of the container should know and the verdict does not\nturn on: each `__REDACTED_REF_n` of a `0.5.0` container that\n`redacted_strings` has no entry for, which the draft reads as literal\ntext. Empty for a `0.4.0` container.",
+            "items": {
+              "$ref": "#/components/schemas/VconFinding"
+            },
+            "type": "array"
+          },
           "schema_id": {
-            "description": "The `$id` the vendored schema declares.",
+            "description": "The `$id` the vendored schema of that syntax declares. The schemas of\n`0.4.0` and `0.5.0` declare the same one.",
             "type": "string"
           },
           "schema_path": {
             "description": "Where that schema lives in the repository.",
+            "example": "tests/schemas/vcon.schema.json",
             "type": "string"
           },
           "schema_version": {
             "description": "Version of this response's shape.",
-            "example": 2,
+            "example": 3,
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "syntax": {
+            "description": "The vCon syntax the container was judged by: `0.4.0` or `0.5.0`. It\nis the value of the container's `vcon` member when that is one of the\ntwo. A container that names no version is judged by both, and one\nthat names any other by `0.5.0`.",
+            "example": "0.4.0",
+            "type": "string"
           },
           "verdict": {
             "description": "The one-word verdict: `valid` or `invalid`.",
@@ -8685,9 +8704,12 @@
         "required": [
           "schema_version",
           "verdict",
+          "syntax",
+          "draft",
           "schema_id",
           "schema_path",
-          "errors"
+          "errors",
+          "notes"
         ],
         "type": "object"
       }
@@ -12695,7 +12717,7 @@
     },
     "/v1/vcon/validate": {
       "post": {
-        "description": "Check a vCon container a caller holds against sipnab's vendored schema, the producer-and-conserver boundary where a store that would refuse a container can tell whoever built it, before it is stored.\n\nThe schema is the working group's draft-ietf-vcon-vcon-core-04 schema, unmodified. `verdict` is `valid` or `invalid`, and `errors` names every finding. The MCP `validate_vcon` tool runs the same `vcon_schema::validate`.",
+        "description": "Check a vCon container a caller holds by the rules of the version its `vcon` member names, the producer-and-conserver boundary where a store that would refuse a container can tell whoever built it, before it is stored.\n\nA `0.4.0` container is checked against the working group's draft-ietf-vcon-vcon-core-04 schema and a `0.5.0` container against its draft-ietf-vcon-vcon-core-05 schema, both unmodified, and by the core-05 rules a schema cannot state. A container that names no version is valid when it keeps the rules of either; any other version is a finding at `/vcon`. `syntax` and `draft` say which rules gave the answer. `verdict` is `valid` or `invalid`, `errors` names every finding, and `notes` holds what the verdict does not turn on. The MCP `validate_vcon` tool runs the same `vcon_schema::validate`.",
         "operationId": "post_vcon_validate",
         "requestBody": {
           "content": {
