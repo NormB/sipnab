@@ -8,7 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
+## [0.5.296] - 2026-12-16
 
 ### Changed
 
@@ -18,6 +18,11 @@ entry that carries them.
   - Effect: `party_history` is the top-level `events` with `event` renamed `type`. `redacted` is `redacted_from`, and `amended` is `amended_from`.
   - Do: For a store that accepts only `0.4.0`, set `[vcon] syntax = "0.4.0"`. vcon.store answered `400` to `0.5.0` on 2026-12-16.
   - Docs: [What the Dialog Object says about the call](docs/vcon.md#what-the-dialog-object-says-about-the-call), [what changed](docs/design/vcon.md#8-what-changed-between-core-04-and-core-05)
+- **Breaking: the readers hold a signed or encrypted `0.5.0` vCon to core-05's header rules.**
+  - Was: A signature with `x5c` only in its protected header, or one parameter in two headers, was read in any version.
+  - Effect: sipnab refuses those, an empty `protected` member and an encrypted form without `unprotected`, when the vCon inside names `0.5.0`.
+  - Limit: A container that names `0.4.0`, another version or none is read as before.
+  - Docs: [The headers of a signed or encrypted `0.5.0` container](docs/vcon.md#the-headers-of-a-signed-or-encrypted-050-container)
 - **Breaking: a vCon records a transfer as an event, and only when accepted.**
   - Was: Every REFER wrote a `transfer` Dialog Object, and an attended one a placeholder `recording` beside it.
   - Effect: A REFER the capture shows answered with a 2xx is a `blind-transfer` or `consultative-transfer` event.
@@ -35,11 +40,6 @@ entry that carries them.
   - Effect: `vcon` holds a `0.5.0` container.
   - Do: Update a service that checks `schema`, reads `party_history`, or finds a Dialog Object by its position.
   - Docs: [Enrich a call before it is written](docs/vcon.md#enrich-a-call-before-it-is-written)
-- **Breaking: the readers hold a signed or encrypted `0.5.0` vCon to core-05's header rules.**
-  - Was: A signature with `x5c` only in its protected header, or one parameter in two headers, was read in any version.
-  - Effect: sipnab refuses those, an empty `protected` member and an encrypted form without `unprotected`, when the vCon inside names `0.5.0`.
-  - Limit: A container that names `0.4.0`, another version or none is read as before.
-  - Docs: [The headers of a signed or encrypted `0.5.0` container](docs/vcon.md#the-headers-of-a-signed-or-encrypted-050-container)
 - **`clients/python/vcon_validate.py` checks against the core-05 schema by default.**
   - Was: The default was the core-04 schema, which refuses the `0.5.0` containers sipnab now writes.
   - Do: Pass `--schema tests/schemas/publisher/vcon_json_schema.json` to check a `0.4.0` container.
@@ -49,8 +49,8 @@ entry that carries them.
 - **`[vcon] syntax = "0.4.0"` writes the containers 0.5.295 wrote. It is deprecated.**
   - Effect: Every door writes core-04 containers, byte for byte those of 0.5.295 but for the version and the clock.
   - Effect: The enrichment request stays `sipnab-enrichment-request/1`. sipnab logs one warning at startup, and refuses any other value.
-  - Do: Set it for a store that refuses `0.5.0`, and delete the key once the store accepts it.
-  - Limit: A later release removes the setting. The default, `"0.5.0"`, needs no key.
+  - Do: Set it for hosted vcon.store, which answered `400` to `0.5.0` on 2026-12-16. vcon-server 0.5.0 and 0.4.27 accept both syntaxes.
+  - Limit: A later release removes the setting, so delete the key once the store accepts `0.5.0`. The default needs no key.
   - Docs: [Write the previous syntax for a store that needs it](docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it)
 
 ### Fixed
