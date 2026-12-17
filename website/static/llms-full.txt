@@ -72592,6 +72592,22 @@ The test call produced one vCon with:
 - 2 recordings, one for each direction of the audio.
   - Each is an `audio/wav` of about 150 KB.
 
+## Store a vCon from sipnab
+
+sipnab 0.5.296 writes vCon `0.5.0`, the syntax of draft-ietf-vcon-vcon-core-05.
+Releases up to 0.5.295 wrote `0.4.0`.
+
+- A self-hosted conserver stores a `0.5.0` container without a setting.
+  - On 2026-12-16 a conserver built on vcon library 0.9.2 answered `201`.
+  - It returned the container's `sessions` and `events` as sent.
+- Leave `syntax` at its default for this server. Do not set `[vcon] syntax`.
+- Set `syntax = "0.4.0"` only for a store that refuses `0.5.0`.
+  - The hosted vcon.store did on 2026-12-16. It answered `400`,
+    `vcon must be "0.4.0" when present`.
+  - See [vCon store](vcon-store.md) for that store.
+  - The setting is in the `[vcon]` section of the configuration file. Its
+    entry is in the [configuration reference](config-reference.md#vcon).
+
 ## Operate it
 
 **Check health.**
