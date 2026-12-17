@@ -517,8 +517,27 @@ pub fn spawn(plan: MemberPlan, sources: Sources) -> std::io::Result<std::thread:
 enum Pass {
     /// Nothing is left to send.
     Drained,
-    /// Something is left; wait before the next pass. The text says why.
-    Wait(String),
+    /// Something is left; wait before the next pass. The text says why; the
+    /// duration is the wait the center asked for with `Retry-After`, when
+    /// it could not take the delivery now and said how long to wait.
+    Wait(String, Option<Duration>),
+}
+
+/// The longest wait a center's `Retry-After` sets: a center that asks for
+/// more is tried again after this, so one bad answer cannot silence a
+/// member for hours.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
+
+/// What the center answered a delivery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Reply {
+    /// The HTTP status.
+    status: u16,
+    /// The start of the answer's body.
+    text: String,
+    /// The wait the answer's `Retry-After` asks for, when it holds a value
+    /// [`super::https_client::retry_after`] reads.
+    retry_after: Option<Duration>,
 }
 
 /// How often a member that pushes call records looks at its dialogs.
@@ -704,8 +723,9 @@ impl Delivery {
 
     /// Set the next try after `pass`, ended at `now`, and log what changed:
     /// a new reason heartbeats wait, or their delivery coming back. A drained
-    /// spool waits for the next heartbeat, `next_beat`. Returns the line it
-    /// logged, if any.
+    /// spool waits for the next heartbeat, `next_beat`. A wait the center
+    /// asked for is the least the next try waits, up to
+    /// [`MAX_RETRY_AFTER`]. Returns the line it logged, if any.
     fn after(&mut self, pass: Pass, now: Instant, next_beat: Instant) -> Option<String> {
         match pass {
             Pass::Drained => {
@@ -716,9 +736,11 @@ impl Delivery {
                 tracing::info!("fleet member: {line}");
                 Some(line)
             }
-            Pass::Wait(why) => {
+            Pass::Wait(why, asked) => {
                 self.attempts = self.attempts.saturating_add(1);
-                self.next_try = now + super::spool::backoff_delay(self.attempts, 1, self.cap_secs);
+                let backoff = super::spool::backoff_delay(self.attempts, 1, self.cap_secs);
+                let wait = asked.map_or(backoff, |asked| backoff.max(asked.min(MAX_RETRY_AFTER)));
+                self.next_try = now + wait;
                 if self.waiting.as_deref() == Some(why.as_str()) {
                     return None;
                 }
@@ -877,15 +899,15 @@ fn deliver(
 }
 
 /// [`deliver`]'s rules, with `send` as the one step that reaches the
-/// center: the status and the start of the answer, or why there was none.
+/// center: its answer, or why there was none.
 fn deliver_spool(
     spool: &Path,
     keys: Option<&super::fleet_seal::Keys>,
-    mut send: impl FnMut(&[u8]) -> Result<(u16, String), String>,
+    mut send: impl FnMut(&[u8]) -> Result<Reply, String>,
 ) -> Pass {
     let names = match waiting(spool) {
         Ok(names) => names,
-        Err(e) => return Pass::Wait(format!("the spool cannot be read: {e}")),
+        Err(e) => return Pass::Wait(format!("the spool cannot be read: {e}"), None),
     };
     for name in names {
         let path = spool.join(&name);
@@ -908,9 +930,13 @@ fn deliver_spool(
         } else {
             body
         };
-        let (status, text) = match send(&body) {
+        let Reply {
+            status,
+            text,
+            retry_after,
+        } = match send(&body) {
             Ok(got) => got,
-            Err(e) => return Pass::Wait(format!("the center did not answer: {e}")),
+            Err(e) => return Pass::Wait(format!("the center did not answer: {e}"), None),
         };
         match step(status) {
             Step::Delivered => {
@@ -924,13 +950,16 @@ fn deliver_spool(
                 let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(&name));
             }
             Step::Unauthorized => {
-                return Pass::Wait(format!(
-                    "the center refused this member's token (HTTP {status}); mint a \
-                     fleet-report token with the center's key and restart the member"
-                ));
+                return Pass::Wait(
+                    format!(
+                        "the center refused this member's token (HTTP {status}); mint a \
+                         fleet-report token with the center's key and restart the member"
+                    ),
+                    None,
+                );
             }
             Step::Retry => {
-                return Pass::Wait(format!("the center answered HTTP {status}"));
+                return Pass::Wait(format!("the center answered HTTP {status}"), retry_after);
             }
         }
     }
@@ -949,14 +978,14 @@ fn ingest_path(target: &str) -> String {
     format!("{}/v1/fleet/ingest", target.trim_end_matches('/'))
 }
 
-/// `POST /v1/fleet/ingest` with `body`: the status and the start of the
-/// answer's body.
+/// `POST /v1/fleet/ingest` with `body`: the status, the start of the
+/// answer's body and the wait its `Retry-After` asks for.
 fn post(
     url: &super::https_client::Endpoint,
     tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
     token: &str,
     body: &[u8],
-) -> Result<(u16, String), String> {
+) -> Result<Reply, String> {
     let path = ingest_path(&url.target);
     let mut request = format!(
         "POST {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
@@ -971,9 +1000,15 @@ fn post(
     super::https_client::exchange(url, DELIVERY_TIMEOUT, tls, &request, |reader| {
         let head = super::https_client::read_head(reader, MAX_ANSWER_BYTES, "the center's answer")?;
         let status = super::https_client::status_of(&head)?;
+        let retry_after = super::https_client::header_value(&head, "retry-after")
+            .and_then(|v| super::https_client::retry_after(v, Utc::now()));
         let (bytes, _) = super::https_client::read_quoted_body(reader, &head, MAX_ANSWER_BYTES);
         let text: String = String::from_utf8_lossy(&bytes).chars().take(200).collect();
-        Ok((status, text))
+        Ok(Reply {
+            status,
+            text,
+            retry_after,
+        })
     })
 }
 
@@ -1261,7 +1296,7 @@ mod behavior_tests {
     type Seen = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 
     /// What a center answers: a status and body, or why there was none.
-    type Answer = Result<(u16, String), String>;
+    type Answer = Result<Reply, String>;
 
     /// A scripted center: answers `script` in order and records each body.
     fn scripted(script: Vec<Answer>) -> (impl FnMut(&[u8]) -> Answer, Seen) {
@@ -1278,8 +1313,49 @@ mod behavior_tests {
         (send, seen)
     }
 
-    fn ok(status: u16) -> Result<(u16, String), String> {
-        Ok((status, String::new()))
+    fn ok(status: u16) -> Answer {
+        Ok(Reply {
+            status,
+            text: String::new(),
+            retry_after: None,
+        })
+    }
+
+    /// An answer of `status` whose `Retry-After` asked for `secs` seconds.
+    fn asking(status: u16, secs: u64) -> Answer {
+        Ok(Reply {
+            status,
+            text: String::new(),
+            retry_after: Some(Duration::from_secs(secs)),
+        })
+    }
+
+    /// The wait a one-shot center's answer with header `Retry-After: value`
+    /// asks for, as the wire reads it.
+    fn wire_retry_after(status: u16, value: &str) -> Result<Option<Duration>, TestError> {
+        let (url, h) = one_shot(
+            format!(
+                "HTTP/1.1 {status} X\r\nRetry-After: {value}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            )
+            .into_bytes(),
+        )?;
+        let got = post(&url, None, "s2.x.y", b"hb\n")?;
+        let _ = h.join();
+        Ok(got.retry_after)
+    }
+
+    /// The wait the next try is scheduled for after one failed pass that
+    /// asked for `asked`, with heartbeats `cap_secs` apart.
+    fn first_wait(cap_secs: u64, asked: Option<Duration>) -> Duration {
+        let mut d = Delivery::new(cap_secs);
+        let now = Instant::now();
+        d.after(
+            Pass::Wait("the center answered HTTP 503".into(), asked),
+            now,
+            now,
+        );
+        d.next_try - now
     }
 
     fn left(dir: &Path) -> Result<Vec<String>, TestError> {
@@ -1464,7 +1540,11 @@ mod behavior_tests {
     fn success_delivery_coming_back_is_logged_with_the_reason() {
         let mut d = Delivery::new(30);
         let now = Instant::now();
-        d.after(Pass::Wait("the center answered HTTP 503".into()), now, now);
+        d.after(
+            Pass::Wait("the center answered HTTP 503".into(), None),
+            now,
+            now,
+        );
         let line = d.after(Pass::Drained, now, now);
         assert_eq!(
             line.as_deref(),
@@ -1494,10 +1574,82 @@ mod behavior_tests {
         let _ = h.join();
         assert_eq!(
             got,
-            (200, "{\"accepted\":1".to_string()),
+            Reply {
+                status: 200,
+                text: "{\"accepted\":1".to_string(),
+                retry_after: None,
+            },
             "success the wire returns the status and body"
         );
         Ok(())
+    }
+
+    /// The wire reads `Retry-After` as delay-seconds.
+    #[test]
+    fn success_the_wire_reads_retry_after_seconds() -> Result<(), TestError> {
+        assert_eq!(
+            wire_retry_after(503, "5")?,
+            Some(Duration::from_secs(5)),
+            "success the wire reads Retry-After seconds"
+        );
+        Ok(())
+    }
+
+    /// The wire reads `Retry-After` as an HTTP-date: one an hour ahead of
+    /// now asks for about an hour.
+    #[test]
+    fn success_the_wire_reads_retry_after_as_an_http_date() -> Result<(), TestError> {
+        let at = Utc::now() + chrono::TimeDelta::hours(1);
+        let value = at.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+        let got = wire_retry_after(503, &value)?.ok_or("a date is a wait")?;
+        assert!(
+            got > Duration::from_secs(3_500) && got <= Duration::from_secs(3_600),
+            "success the wire reads an HTTP-date an hour ahead as about an hour: {got:?}"
+        );
+        Ok(())
+    }
+
+    /// A `503` with `Retry-After` ends the pass with the wait it asked for.
+    #[test]
+    fn success_a_503_carries_its_retry_after_into_the_pass() -> Result<(), TestError> {
+        let dir = spool_with(2)?;
+        let (send, seen) = scripted(vec![asking(503, 5)]);
+        assert_eq!(
+            deliver_spool(dir.path(), None, send),
+            Pass::Wait(
+                "the center answered HTTP 503".into(),
+                Some(Duration::from_secs(5))
+            ),
+            "success a 503 carries its Retry-After into the pass"
+        );
+        assert_eq!(
+            (left(dir.path())?.len(), seen.borrow().len()),
+            (2, 1),
+            "success both heartbeats kept, one sent"
+        );
+        Ok(())
+    }
+
+    /// A wait the center asked for that is longer than the backoff is the
+    /// next try's wait.
+    #[test]
+    fn success_the_next_try_waits_what_the_center_asked() {
+        assert_eq!(
+            first_wait(30, Some(Duration::from_secs(5))),
+            Duration::from_secs(5),
+            "success the next try waits the 5 s asked for, not the first 1 s"
+        );
+    }
+
+    /// A wait asked for past one heartbeat interval is still honored: the
+    /// interval bounds the member's own backoff, not the center's ask.
+    #[test]
+    fn success_a_wait_longer_than_one_interval_is_honored() {
+        assert_eq!(
+            first_wait(5, Some(Duration::from_secs(60))),
+            Duration::from_secs(60),
+            "success 60 s asked with heartbeats 5 s apart waits 60 s"
+        );
     }
 
     /// A token file holding one token is read, trimmed.
@@ -1522,7 +1674,7 @@ mod behavior_tests {
         let (send, seen) = scripted(vec![ok(503)]);
         assert_eq!(
             deliver_spool(dir.path(), None, send),
-            Pass::Wait("the center answered HTTP 503".into()),
+            Pass::Wait("the center answered HTTP 503".into(), None),
             "failure a 5xx keeps the heartbeat and stops"
         );
         assert_eq!(left(dir.path())?.len(), 2, "both kept");
@@ -1537,7 +1689,10 @@ mod behavior_tests {
         let (send, _) = scripted(vec![Err("connection timed out".into())]);
         assert_eq!(
             deliver_spool(dir.path(), None, send),
-            Pass::Wait("the center did not answer: connection timed out".into()),
+            Pass::Wait(
+                "the center did not answer: connection timed out".into(),
+                None
+            ),
             "failure no answer keeps the heartbeat"
         );
         assert_eq!(
@@ -1553,7 +1708,7 @@ mod behavior_tests {
     fn failure_a_401_waits_and_names_the_token() -> Result<(), TestError> {
         let dir = spool_with(2)?;
         let (send, seen) = scripted(vec![ok(401)]);
-        let Pass::Wait(why) = deliver_spool(dir.path(), None, send) else {
+        let Pass::Wait(why, _) = deliver_spool(dir.path(), None, send) else {
             return Err("a 401 must wait".into());
         };
         assert!(
@@ -1573,7 +1728,7 @@ mod behavior_tests {
     fn failure_a_403_is_a_refused_token() -> Result<(), TestError> {
         let dir = spool_with(1)?;
         let (send, _) = scripted(vec![ok(403)]);
-        let Pass::Wait(why) = deliver_spool(dir.path(), None, send) else {
+        let Pass::Wait(why, _) = deliver_spool(dir.path(), None, send) else {
             return Err("a 403 must wait".into());
         };
         assert!(why.contains("HTTP 403"), "{why}");
@@ -1769,6 +1924,56 @@ mod behavior_tests {
             got.is_err(),
             "failure a heartbeat into a removed spool is an error"
         );
+        Ok(())
+    }
+
+    /// A `Retry-After` that is neither delay-seconds nor an HTTP-date is no
+    /// wait, and the member's own backoff applies.
+    #[test]
+    fn failure_a_bad_retry_after_is_no_wait() -> Result<(), TestError> {
+        for bad in ["soon", "-5", "1.5", "5 s", "Tomorrow, 32 Foo 2026"] {
+            let got = wire_retry_after(503, bad)?;
+            assert_eq!(got, None, "failure Retry-After {bad:?} is no wait");
+            assert_eq!(
+                first_wait(30, got),
+                Duration::from_secs(1),
+                "failure Retry-After {bad:?} leaves the first backoff of 1 s"
+            );
+        }
+        Ok(())
+    }
+
+    /// A `503` without `Retry-After` waits by the member's own backoff.
+    #[test]
+    fn failure_a_503_without_retry_after_backs_off_alone() -> Result<(), TestError> {
+        let (url, h) = one_shot(
+            b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec(),
+        )?;
+        let got = post(&url, None, "s2.x.y", b"hb\n")?;
+        let _ = h.join();
+        assert_eq!(
+            (got.status, got.retry_after),
+            (503, None),
+            "failure a 503 without Retry-After asks for no wait"
+        );
+        assert_eq!(
+            first_wait(30, got.retry_after),
+            Duration::from_secs(1),
+            "failure the first backoff of 1 s applies"
+        );
+        Ok(())
+    }
+
+    /// A refused token does not take the answer's `Retry-After`: the token
+    /// is the problem, not the center's load.
+    #[test]
+    fn failure_a_refused_token_ignores_retry_after() -> Result<(), TestError> {
+        let dir = spool_with(1)?;
+        let (send, _) = scripted(vec![asking(401, 120)]);
+        let Pass::Wait(_, asked) = deliver_spool(dir.path(), None, send) else {
+            return Err("a 401 must wait".into());
+        };
+        assert_eq!(asked, None, "failure a refused token ignores Retry-After");
         Ok(())
     }
 
@@ -2004,12 +2209,102 @@ mod behavior_tests {
         );
     }
 
+    /// A wait asked for that is shorter than the backoff does not shorten
+    /// it: `Retry-After` is the least the next try waits.
+    #[test]
+    fn edge_a_short_retry_after_does_not_shorten_the_backoff() {
+        let mut d = Delivery::new(30);
+        let now = Instant::now();
+        for _ in 0..3 {
+            d.after(Pass::Wait("x".into(), Some(Duration::ZERO)), now, now);
+        }
+        assert_eq!(
+            d.next_try,
+            now + Duration::from_secs(4),
+            "edge Retry-After 0 on the third failure still waits the 4 s backoff"
+        );
+    }
+
+    /// A wait asked for past [`MAX_RETRY_AFTER`] is cut to it, at the cap
+    /// and past it alike, the largest value too.
+    #[test]
+    fn edge_retry_after_is_capped() {
+        for secs in [300, 301, 86_400] {
+            assert_eq!(
+                first_wait(30, Some(Duration::from_secs(secs))),
+                MAX_RETRY_AFTER,
+                "edge Retry-After {secs} s waits {MAX_RETRY_AFTER:?}"
+            );
+        }
+        assert_eq!(
+            first_wait(30, Some(Duration::MAX)),
+            MAX_RETRY_AFTER,
+            "edge a Retry-After too large to count waits the cap"
+        );
+        assert_eq!(
+            first_wait(30, Some(Duration::from_secs(299))),
+            Duration::from_secs(299),
+            "edge just under the cap is honored"
+        );
+    }
+
+    /// A date in the past asks for no wait: the backoff applies.
+    #[test]
+    fn edge_a_past_http_date_is_no_wait() -> Result<(), TestError> {
+        let got = wire_retry_after(503, "Sun, 06 Nov 1994 08:49:37 GMT")?;
+        assert_eq!(
+            got,
+            Some(Duration::ZERO),
+            "edge a past date is a wait of zero"
+        );
+        assert_eq!(
+            first_wait(30, got),
+            Duration::from_secs(1),
+            "edge the first backoff of 1 s applies"
+        );
+        Ok(())
+    }
+
+    /// The same reason with a different wait is still logged once.
+    #[test]
+    fn edge_a_new_wait_for_the_same_reason_is_not_logged_again() {
+        let mut d = Delivery::new(30);
+        let now = Instant::now();
+        let why = || "the center answered HTTP 503".to_string();
+        d.after(Pass::Wait(why(), Some(Duration::from_secs(5))), now, now);
+        assert_eq!(
+            d.after(Pass::Wait(why(), Some(Duration::from_secs(7))), now, now),
+            None,
+            "edge a new wait for the same reason is not logged again"
+        );
+    }
+
+    /// After a wait the center asked for, a drained pass goes back to the
+    /// heartbeat schedule and the backoff starts over.
+    #[test]
+    fn edge_a_drained_pass_after_an_asked_wait_starts_over() {
+        let mut d = Delivery::new(30);
+        let now = Instant::now();
+        d.after(
+            Pass::Wait("x".into(), Some(Duration::from_secs(5))),
+            now,
+            now,
+        );
+        d.after(Pass::Drained, now, now);
+        d.after(Pass::Wait("x".into(), None), now, now);
+        assert_eq!(
+            d.next_try,
+            now + Duration::from_secs(1),
+            "edge the backoff starts over at 1 s"
+        );
+    }
+
     /// The first retry after a failure comes one second later.
     #[test]
     fn edge_the_first_retry_is_one_second_later() {
         let mut d = Delivery::new(30);
         let now = Instant::now();
-        d.after(Pass::Wait("x".into()), now, now);
+        d.after(Pass::Wait("x".into(), None), now, now);
         assert_eq!(
             d.next_try,
             now + Duration::from_secs(1),
@@ -2023,7 +2318,7 @@ mod behavior_tests {
         let mut d = Delivery::new(5);
         let now = Instant::now();
         for _ in 0..20 {
-            d.after(Pass::Wait("x".into()), now, now);
+            d.after(Pass::Wait("x".into(), None), now, now);
         }
         assert_eq!(
             d.next_try,
@@ -2038,11 +2333,11 @@ mod behavior_tests {
         let mut d = Delivery::new(30);
         let now = Instant::now();
         assert!(
-            d.after(Pass::Wait("down".into()), now, now).is_some(),
+            d.after(Pass::Wait("down".into(), None), now, now).is_some(),
             "edge the same reason is logged once"
         );
         assert_eq!(
-            d.after(Pass::Wait("down".into()), now, now),
+            d.after(Pass::Wait("down".into(), None), now, now),
             None,
             "edge the same reason is logged once"
         );
@@ -2053,8 +2348,8 @@ mod behavior_tests {
     fn edge_a_new_reason_is_logged_again() {
         let mut d = Delivery::new(30);
         let now = Instant::now();
-        d.after(Pass::Wait("down".into()), now, now);
-        let line = d.after(Pass::Wait("HTTP 401".into()), now, now);
+        d.after(Pass::Wait("down".into(), None), now, now);
+        let line = d.after(Pass::Wait("HTTP 401".into(), None), now, now);
         assert_eq!(
             line.as_deref(),
             Some("heartbeats wait in the spool: HTTP 401"),
@@ -2099,12 +2394,63 @@ mod behavior_tests {
             body.len()
         );
         let (url, h) = one_shot(reply.into_bytes())?;
-        let (status, text) = post(&url, None, "s2.x.y", b"hb\n")?;
+        let Reply { status, text, .. } = post(&url, None, "s2.x.y", b"hb\n")?;
         let _ = h.join();
         assert_eq!(
             (status, text.chars().count()),
             (400, 200),
             "edge a long answer is cut to 200 characters"
+        );
+        Ok(())
+    }
+
+    /// End to end: a member delivering to a center that is still rebuilding
+    /// at start gets the center's `503`, keeps its spool, and waits the
+    /// center's `Retry-After` before it tries again, not its own first 1 s.
+    #[test]
+    fn success_a_member_waits_the_retry_after_of_a_center_that_rebuilds() -> Result<(), TestError> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let center = std::thread::spawn(move || -> std::io::Result<()> {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(async move {
+                // A center whose store is not open yet: its slot is empty.
+                let front = crate::app::fleet_center::front_router(std::sync::Arc::new(
+                    std::sync::OnceLock::new(),
+                ));
+                axum::serve(tokio::net::TcpListener::from_std(listener)?, front)
+                    .with_graceful_shutdown(async move {
+                        let _ = stopped.await;
+                    })
+                    .await
+            })
+        });
+        let url = super::super::https_client::Endpoint::parse(
+            &format!("http://127.0.0.1:{port}"),
+            super::super::https_client::UrlUse::FLEET_REPORT,
+        )?;
+        let dir = spool_with(2)?;
+        let pass = deliver_spool(dir.path(), None, |body| post(&url, None, "s2.x.y", body));
+        let _ = stop.send(());
+        center.join().map_err(|_| "the center thread panicked")??;
+        let asked = Duration::from_secs(crate::app::fleet_center::RETRY_DURING_REBUILD_SECS);
+        assert_eq!(
+            pass,
+            Pass::Wait("the center answered HTTP 503".into(), Some(asked)),
+            "success the rebuilding center's 503 and Retry-After reach the member"
+        );
+        assert_eq!(left(dir.path())?.len(), 2, "success the spool is kept");
+        let mut d = Delivery::new(30);
+        let now = Instant::now();
+        d.after(pass, now, now);
+        assert_eq!(
+            d.next_try,
+            now + asked,
+            "success the next try waits the center's Retry-After"
         );
         Ok(())
     }
@@ -2524,7 +2870,7 @@ mod behavior_tests {
         let pass = deliver_spool(dir.path(), Some(&spool_keys()), send);
         assert_eq!(
             pass,
-            Pass::Wait("the center did not answer: refused".to_string()),
+            Pass::Wait("the center did not answer: refused".to_string(), None),
             "failure no answer keeps the sealed delivery sealed"
         );
         assert_eq!(

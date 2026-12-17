@@ -381,6 +381,38 @@ pub(crate) fn header_value<'a>(head: &'a [String], name: &str) -> Option<&'a str
     })
 }
 
+/// The wait a `Retry-After` value asks for, at `now`:
+/// [RFC 9110 section 10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)'s
+/// delay-seconds, or an HTTP-date in any of the three forms
+/// [section 5.6.7](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7)
+/// has a recipient accept. A date in the past is no wait; anything else is
+/// no value.
+#[must_use]
+pub fn retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    if value.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(
+            value
+                .parse::<u64>()
+                .map_or(Duration::MAX, Duration::from_secs),
+        );
+    }
+    let at = chrono::DateTime::parse_from_rfc2822(value)
+        .map(|d| d.with_timezone(&chrono::Utc))
+        .ok()
+        .or_else(|| {
+            // rfc850-date, then asctime-date.
+            ["%A, %d-%b-%y %H:%M:%S GMT", "%a %b %e %H:%M:%S %Y"]
+                .iter()
+                .find_map(|form| chrono::NaiveDateTime::parse_from_str(value, form).ok())
+                .map(|naive| naive.and_utc())
+        })?;
+    Some((at - now).to_std().unwrap_or(Duration::ZERO))
+}
+
 /// A body as it was read: at most `keep` bytes, whether there was more, and,
 /// when the body did not arrive whole, why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -527,6 +559,52 @@ fn read_chunked(reader: &mut (impl BufRead + ?Sized), keep: usize) -> Body {
 mod tests {
     use super::*;
     use std::io::{BufReader, ErrorKind};
+
+    /// `Retry-After` is delay-seconds or an HTTP-date in any of the three
+    /// forms [RFC 9110 section 5.6.7](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7) has a recipient accept; anything else
+    /// is no value.
+    #[test]
+    fn retry_after_reads_seconds_and_each_http_date_form() -> Result<(), String> {
+        let now = chrono::DateTime::parse_from_rfc3339("1994-11-06T08:49:30Z")
+            .map_err(|e| e.to_string())?
+            .with_timezone(&chrono::Utc);
+        let seven = Some(Duration::from_secs(7));
+        assert_eq!(retry_after("0", now), Some(Duration::ZERO), "zero seconds");
+        assert_eq!(
+            retry_after(" 120 ", now),
+            Some(Duration::from_secs(120)),
+            "seconds, trimmed"
+        );
+        assert_eq!(
+            retry_after("99999999999999999999999", now),
+            Some(Duration::MAX),
+            "too many seconds to count is still a wait"
+        );
+        assert_eq!(
+            retry_after("Sun, 06 Nov 1994 08:49:37 GMT", now),
+            seven,
+            "IMF-fixdate"
+        );
+        assert_eq!(
+            retry_after("Sunday, 06-Nov-94 08:49:37 GMT", now),
+            seven,
+            "rfc850-date"
+        );
+        assert_eq!(
+            retry_after("Sun Nov  6 08:49:37 1994", now),
+            seven,
+            "asctime-date"
+        );
+        assert_eq!(
+            retry_after("Sun, 06 Nov 1994 08:00:00 GMT", now),
+            Some(Duration::ZERO),
+            "a date in the past is no wait"
+        );
+        for bad in ["", "-1", "1.5", "soon", "5 s"] {
+            assert_eq!(retry_after(bad, now), None, "{bad:?} is no value");
+        }
+        Ok(())
+    }
 
     /// A connection that hands out `data`, at most `step` bytes a read,
     /// then ends: with `end` as the error of the next read, or at end of

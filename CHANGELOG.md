@@ -8,6 +8,15 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **A fleet member waits the `Retry-After` its center asks for.**
+  - Was: A member retried a `503` after 1 s, 2 s, 4 s, ignoring the center's `Retry-After: 5` during its rebuild.
+  - Effect: The member reads delay-seconds or an HTTP-date, and waits at least that long, at most 300 s.
+  - Docs: [What the center answers while it starts](docs/fleet.md#what-the-center-answers-while-it-starts)
+
 ## [0.5.296] - 2026-12-16
 
 ### Changed

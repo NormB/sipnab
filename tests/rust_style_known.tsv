@@ -32,7 +32,7 @@ AssertWithoutMessage	src/app/vcon_enrich.rs	18
 AssertWithoutMessage	src/app/vcon_fetch.rs	59
 AssertWithoutMessage	src/app/vcon_forward.rs	106
 AssertWithoutMessage	src/app/vcon_hash.rs	4
-AssertWithoutMessage	src/app/vcon_scitt.rs	23
+AssertWithoutMessage	src/app/vcon_scitt.rs	18
 AssertWithoutMessage	src/app/vcon_spool.rs	5
 AssertWithoutMessage	src/auth.rs	16
 AssertWithoutMessage	src/capture/archive/codepage.rs	9
