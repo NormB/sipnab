@@ -220,11 +220,10 @@ Terms used on this page:
   - sipnab records every ban in a journal.
   - `--journal-show` lists them. `--revert-actions` lifts them.
   - [Let sipnab see and control TFPS](/docs/tfps-sipnab/)
-- **Exports with pseudonyms.**
-  - `--redact` replaces identities, addresses and hostnames in an exported vCon with keyed pseudonyms.
-  - The pseudonyms stay equal when the originals were equal.
-  - So patterns survive without the identities.
-  - [Look up a command-line flag](/docs/cli/#output)
+- **Redacted exports.**
+  - `--redact` replaces identities, addresses and hostnames in an exported vCon with the references of vCon core-05, and lists each one's type in `redacted_strings`.
+  - One value keeps one reference within its container, so the call still reads without the identities.
+  - [Redact a container](/docs/vcon/#redact-a-container)
 - **Remove TLS secrets from a pcapng.** `--strip-secrets <output>` writes a copy of the input with every Decryption Secrets Block removed. [Look up a command-line flag](/docs/cli/#pcapng-metadata)
 - **Reduced privileges.**
   - Run as root, sipnab opens the capture device. It then drops to `nobody` or the `--user` you name.

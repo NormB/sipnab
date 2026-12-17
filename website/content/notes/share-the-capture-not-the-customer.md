@@ -1,7 +1,7 @@
 +++
 title = "Share a SIP capture with a vendor without sending subscriber data"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-16
 description = "Export redacted vCon records for the calls in question, or a packet file narrowed by a capture filter with its TLS secrets removed, and know which sipnab options narrow what sipnab writes."
 
 [extra]
@@ -14,8 +14,8 @@ A capture file from a production link holds every call on that link. It holds
 phone numbers, names, addresses and sometimes encryption keys.
 
 - sipnab can write one record per selected call.
-  - In each record, consistent substitutes replace those values.
-  - So a vendor can still see that two failures came from the same caller.
+  - In each record, numbered references replace those values.
+  - So a vendor can still see who called whom within the call.
   - The vendor does not see who the caller was.
 - The vendor may need the packets themselves. Then sipnab can:
   - narrow the packet file with a capture filter,
@@ -60,17 +60,19 @@ matching call into `--export-vcon-dir`.
 
 `--redact` changes what goes into the container:
 
-- Each identity (user name, number, Call-ID, host name) becomes a token.
-  - Two tokens are equal exactly when the original values were equal.
-  - So "these failures all came from one caller" is still readable from the
-    output.
-- Each IP address goes through a prefix-preserving map.
-  - Two addresses that shared their first 24 bits still share them
-    afterwards.
-  - In one run, the originals `192.168.10.13` and `192.168.10.183` became
-    `125.50.85.51` and `125.50.85.171`.
-  - Without a key file (the next step), each run produces different
-    substitutes.
+- Each identity (user name, number, Call-ID, host name, IP address) becomes a
+  reference such as `__REDACTED_REF_2`.
+  - Within one container, one value keeps one reference. The caller of this
+    call is `sip:__REDACTED_REF_2@__REDACTED_REF_3` wherever it appears.
+  - Each container numbers its references from 1. So two containers do not
+    show that their failures came from one caller, and an address keeps no
+    part of its subnet.
+  - `redacted_strings` lists each reference with a type and no original:
+    `CONTACT_INFO` for a user name, number or display name, `LOC_INFO` for a
+    host name or address, `UNSPECIFIED` for a Call-ID.
+  - This is the redaction of draft-ietf-vcon-vcon-core-05, which vCon stores
+    such as vcon-server read
+    ([Redact a container](@/docs/vcon.md#redact-a-container)).
 - sipnab deletes some values rather than replacing them:
   - the digest authentication headers (`Authorization`,
     `Proxy-Authorization`, `WWW-Authenticate`, `Proxy-Authenticate`),
@@ -84,7 +86,8 @@ The six classes in the second output line are `identity`, `network`,
 `credential`, `correlation-id`, `charging` and `media`.
 
 `key ephemeral` means the run drew a fresh secret key from the operating
-system. The key is for this run only.
+system. The key is for this run only. It names the container file, so the name
+does not show the Call-ID.
 
 Redaction applies only to the written container.
 
@@ -93,23 +96,24 @@ Redaction applies only to the written container.
 - A live capture (`-d` or `--hep-listen`) refuses `--redact`.
 - Use it when reading a file with `-I`.
 
-sipnab draws the substitute addresses from the whole IPv4 range.
+A store that needs the previous vCon syntax gets keyed tokens instead.
 
-- sipnab keeps only `0.0.0.0` as it is. In SDP it marks a call on hold.
-- So a substitute can look like a real public address.
-- A substitute can also fall in a reserved range such as multicast.
-- Tell the recipient that the addresses are substitutes.
+- With `[vcon] syntax = "0.4.0"`, each identity becomes a token that is equal
+  exactly when the original values were equal, across containers too.
+- Each IP address then goes through a prefix-preserving map, and keeps the
+  subnet it shared with other addresses.
 
-### Keep tokens stable across runs, when you need to
+### Keep file names stable across runs, when you need to
 
-By default each run uses a new key. So the tokens of two runs are not
-comparable.
+By default each run uses a new key. So two runs name the same call's
+container differently.
 
-You may want the same subscriber to produce the same token in today's export
-and next week's. Then create a key file once:
+You may want the same call to give the same file name in today's export
+and next week's, or the same tokens under `[vcon] syntax = "0.4.0"`. Then
+create a key file once, readable by its owner only:
 
 ```bash
-head -c 32 /dev/urandom > redact.key
+(umask 077; head -c 32 /dev/urandom > redact.key)
 ```
 
 This command prints nothing. Then pass the file to every export:
@@ -123,13 +127,14 @@ Wrote 1 vCon container(s) to './out-keyed/'.
 Redaction: 6 classes, key supplied, 0 leading digit(s) retained.
 ```
 
-- Two runs of this command produced containers that differed only in
-  `created_at`.
+- Two runs of this command wrote files of the same name, whose containers
+  differed only in `created_at`.
 - The whole file is the key, trailing newline included.
 - Keep it as private as the capture.
-  - Anyone holding it can compare tokens across every export made with it.
+  - Anyone holding it can compare file names, and `0.4.0` tokens, across
+    every export made with it.
 
-### Write the table that reverses the tokens, and keep it
+### Write the table that reverses the references, and keep it
 
 ```bash
 sipnab -N -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-when "state == 'Failed'" --export-vcon-dir ./out-mapped/ --redact --redact-map ./map.tsv --no-cli-print --quiet
@@ -138,11 +143,14 @@ sipnab -N -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-when "
 ```text
 Wrote 1 vCon container(s) to './out-mapped/'.
 Redaction: 6 classes, key ephemeral, 0 leading digit(s) retained.
-Wrote 7 token mapping(s) to './map.tsv' (mode 0600). It reverses every pseudonym in these containers, so it is as sensitive as the capture.
+Wrote 8 token mapping(s) to './map.tsv' (mode 0600). It reverses every reference and pseudonym in these containers, so it is as sensitive as the capture.
 ```
 
-The map has one tab-separated line per token. The token comes first, then the
-original value.
+The map has one tab-separated line per reference, and one for the token that
+names the file. The reference or token comes first, then the original value.
+The map writes a reference with the container's uuid before it, as in
+`016cd41d-a702-8639-978e-95908facbd30/__REDACTED_REF_2`, since every container
+has its own `__REDACTED_REF_2`.
 
 - sipnab creates it with mode `0600` (readable and writable by its owner
   only).
@@ -160,11 +168,11 @@ sipnab -N -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-when "
 ```text
 Wrote 1 vCon container(s) to './out-again/'.
 Redaction: 6 classes, key ephemeral, 0 leading digit(s) retained.
---redact-map './map.tsv' already exists and sipnab will not write over it. That file may be the only way back from tokens already sent somewhere
+Could not create --redact-map './map.tsv': it already exists and sipnab will not write over it
 ```
 
 The command exits with status 1. It still writes the container into
-`--export-vcon-dir`, and no map records that container's tokens. Delete that
+`--export-vcon-dir`, and no map records that container's references. Delete that
 container, choose a map path that does not exist yet, and run the export
 again.
 
@@ -272,7 +280,7 @@ The command exits with status 1.
 ### Decide what to send
 
 - For questions about specific calls, send the redacted containers.
-  - They come from the export step or the stable-token step.
+  - They come from the export step or the stable-name step.
 - When the recipient needs the packets, send the narrowed file from the
   capture-filter step.
   - Remove its secrets as in the TLS-key step.
@@ -286,6 +294,8 @@ The command exits with status 1.
 - **SDP**: the part of a SIP message that says where and how to send audio.
 - **vCon**: a JSON container format for one conversation, defined by an IETF
   working group draft.
+- **Redaction reference**: `__REDACTED_REF_` and a number, standing in a
+  container where sipnab took a value out.
 - **Redaction token**: a substitute value computed from the original with a
   secret key. Equal originals give equal tokens.
 - **Prefix-preserving map**: an address substitution in which two addresses
