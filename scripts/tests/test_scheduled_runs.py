@@ -209,8 +209,9 @@ def test_success_the_repository_list_matches_its_workflow_files():
 CI = ".github/workflows/ci.yml"
 
 
-def test_success_only_ci_has_its_push_runs_read():
-    assert sr.push_read_workflows(WORKFLOWS) == [CI], "the one workflow with jobs no pull request runs"
+def test_success_only_ci_and_ci_full_have_their_push_runs_read():
+    assert sr.push_read_workflows(WORKFLOWS) == [".github/workflows/ci-full.yml", CI], (
+        "the two workflows with jobs no pull request runs: the macOS legs")
 
 
 def test_success_a_job_condition_that_skips_pull_requests_is_found():

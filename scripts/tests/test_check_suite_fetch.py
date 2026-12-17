@@ -313,7 +313,7 @@ def test_repo_every_workflow_passes():
 
 
 def test_repo_the_rule_sees_the_suite_jobs():
-    ci = sf.jobs(repo_workflow("ci.yml"))
+    ci = {**sf.jobs(repo_workflow("ci.yml")), **sf.jobs(repo_workflow("ci-extended.yml"))}
     suite_jobs = {j for j, steps in ci.items() if any(sf.runs_suite(s) for s in steps)}
     assert {"test", "test-macos", "features"} <= suite_jobs, f"the rule must see the jobs it guards: {suite_jobs}"
     q = sf.jobs(repo_workflow("quality.yml"))

@@ -194,6 +194,8 @@ fn the_full_workflow_set_is_accounted_for() -> Result<(), TestError> {
         "bench.yml",
         "binary-size.yml",
         "ci.yml",
+        "ci-extended.yml",
+        "ci-full.yml",
         "cert-expiry.yml",
         "clusterfuzzlite.yml",
         "codeql.yml",

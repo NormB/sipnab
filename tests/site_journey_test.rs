@@ -6120,7 +6120,8 @@ fn macos_only_jobs(yaml: &str) -> Result<BTreeSet<String>, TestError> {
 /// whole, so such a job is either required, and blocks pull requests on
 /// macOS, or left out, and leaves its Linux leg ungated. Symbol split was such
 /// a job, and GitHub canceled its macOS leg for capacity on pull request #631
-/// (run 41725010284, 2026-11-03).
+/// (run 41725010284, 2026-11-03). Symbol split is tier 3 since 2026-12-17
+/// (ci-full.yml), and its macOS leg there follows the same rule.
 #[test]
 fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
     let yaml = read(".github/workflows/ci.yml")?;
@@ -6138,13 +6139,13 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
         "ci.yml job(s) {mixed:?} run on macOS beside another OS; give the macOS leg \
          its own job, through a YAML alias of the steps, that CI success does not need"
     );
-    let want: BTreeSet<String> = ["check-macos", "symbol-split-macos", "test-macos"]
+    let want: BTreeSet<String> = ["check-macos", "test-macos"]
         .iter()
         .map(|s| s.to_string())
         .collect();
     assert_eq!(
         macos, want,
-        "the macOS-only jobs of ci.yml must be the macOS legs of Check, Symbol split and Test"
+        "the macOS-only jobs of ci.yml must be the macOS legs of Check and Test"
     );
 
     // Not needed by CI success, directly or through any job it needs.
@@ -6231,7 +6232,6 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
     // shards through the Linux suite's own steps.
     for (linux, mac, anchor) in [
         ("check", "check-macos", "check-steps"),
-        ("symbol-split", "symbol-split-macos", "symbol-split-steps"),
         ("test", "test-macos", "test-steps"),
     ] {
         let linux_body = jobs
@@ -6256,6 +6256,109 @@ fn the_macos_leg_blocks_main_and_no_pull_request() -> Result<(), TestError> {
         "ci.yml does not run the whole suite on macOS in shards:\n{}",
         problems.join("\n")
     );
+    Ok(())
+}
+
+/// Tier 3's symbol split (ci-full.yml) follows the macOS rule of
+/// `the_macos_leg_blocks_main_and_no_pull_request`: the macOS leg runs the
+/// Linux leg's steps through a YAML alias, on no pull request, a release
+/// pull request included.
+#[test]
+fn the_macos_symbol_split_runs_on_no_pull_request() -> Result<(), TestError> {
+    let job_ifs = |body: &str| -> Vec<String> {
+        body.lines()
+            .filter(|l| l.starts_with("    if:"))
+            .map(str::to_string)
+            .collect()
+    };
+    let full = read(".github/workflows/ci-full.yml")?;
+    let full_jobs: BTreeMap<String, String> = workflow_jobs(&full)?.into_iter().collect();
+    assert_eq!(
+        macos_only_jobs(&full)?,
+        BTreeSet::from(["symbol-split-macos".to_string()]),
+        "the macOS-only job of ci-full.yml must be the macOS leg of Symbol split"
+    );
+    let mac = full_jobs
+        .get("symbol-split-macos")
+        .ok_or("ci-full.yml has no symbol-split-macos job")?;
+    assert_eq!(
+        job_ifs(mac),
+        vec![MACOS_SUITE_NO_PULL_REQUEST.to_string()],
+        "symbol-split-macos must run on no pull request"
+    );
+    assert!(
+        full_jobs
+            .get("symbol-split")
+            .is_some_and(|b| b.contains("\n    steps: &symbol-split-steps\n"))
+            && mac.contains("\n    steps: *symbol-split-steps\n"),
+        "symbol-split-macos must run symbol-split's steps through the alias *symbol-split-steps"
+    );
+    Ok(())
+}
+
+/// The tiers of CI (docs/internals/build-ci-release.md, "Three tiers").
+///
+/// ci-extended.yml (tier 2) and ci-full.yml (tier 3) each end in one
+/// aggregator, `CI extended success` and `CI full success`, that
+/// scripts/release-train.py and scripts/tier-gate.py read; like
+/// `CI success`, an aggregator that does not need every job of its file is
+/// green over a red job. Tier 2 takes self-hosted runners, so each of its
+/// jobs runs on a pull request from a branch of this repository only, never
+/// a fork's; tier 3 runs on a release pull request and on no other.
+#[test]
+fn each_ci_tier_gates_every_job_and_keeps_forks_off_its_runners() -> Result<(), TestError> {
+    const SAME_REPO: &str = "github.event.pull_request.head.repo.full_name == github.repository";
+    for (file, aggregator, name, pr_rule) in [
+        (
+            ".github/workflows/ci-extended.yml",
+            "ci-extended-success",
+            "CI extended success",
+            format!("(github.event_name != 'pull_request' || {SAME_REPO})"),
+        ),
+        (
+            ".github/workflows/ci-full.yml",
+            "ci-full-success",
+            "CI full success",
+            format!(
+                "(github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && {SAME_REPO})"
+            ),
+        ),
+    ] {
+        let yaml = read(file)?;
+        let jobs: BTreeMap<String, String> = workflow_jobs(&yaml)?.into_iter().collect();
+        let agg = jobs
+            .get(aggregator)
+            .ok_or_else(|| format!("{file} has no {aggregator} job"))?;
+        assert!(
+            agg.contains(&format!("\n    name: {name}\n")),
+            "{file}: {aggregator} must report as {name:?}, the name the release gates read"
+        );
+        assert!(
+            agg.contains(&format!("\n    if: always() && {pr_rule}\n")),
+            "{file}: {aggregator} must run whatever its needs concluded, on the events its jobs run on"
+        );
+        let gated: BTreeSet<String> = job_needs(agg).into_iter().collect();
+        let others: BTreeSet<String> = jobs.keys().filter(|j| *j != aggregator).cloned().collect();
+        assert_eq!(
+            gated, others,
+            "{file}: {aggregator} must need every other job of the file"
+        );
+        let bare = pr_rule
+            .strip_prefix('(')
+            .and_then(|r| r.strip_suffix(')'))
+            .unwrap_or(&pr_rule);
+        for (id, body) in &jobs {
+            if id == aggregator || id == "symbol-split-macos" {
+                continue;
+            }
+            let ifs: Vec<&str> = body.lines().filter(|l| l.starts_with("    if:")).collect();
+            assert_eq!(
+                ifs,
+                vec![format!("    if: {bare}").as_str()],
+                "{file}: {id} must run on a pull request only as its tier allows"
+            );
+        }
+    }
     Ok(())
 }
 

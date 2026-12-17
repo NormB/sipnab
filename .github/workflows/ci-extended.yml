@@ -1,0 +1,403 @@
+name: CI extended
+
+# Tier 2 of CI: the jobs that catch real defects but are too slow, or need a
+# self-hosted runner, to hold every pull request's merge. `CI success`
+# (ci.yml, tier 1) is the required check and does not wait for them;
+# `CI extended success` below reports beside it on the pull request, and
+# scripts/release-train.py lands a release only when it is green too.
+# ci-full.yml is tier 3. docs/internals/build-ci-release.md ("Three tiers")
+# says which job is in which tier and why.
+#
+# A pull request runs these jobs only from a branch of this repository: the
+# feature matrix and the RPM job take self-hosted runners, and no fork's
+# workflow may reach one. Every job carries that condition at job level, the
+# aggregator too, so a fork's pull request shows the run as skipped.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
+permissions:
+  contents: read
+
+# The same grouping as ci.yml: a pull request's runs by its number, a push's
+# by its ref, and main never cancels.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && '-workflow_dispatch' || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # Reduced feature combinations must keep compiling AND lint-clean (lib and
+  # test code). --all-features alone let `#[cfg]`-gating rot: at one point 7
+  # of 8 reduced combos failed to build. Compiling was not enough either: a
+  # lint that fires only with some features off (a `return` left as the tail
+  # once a `#[cfg(feature = "g729")]` block vanished) failed `cargo clippy`
+  # with the default features while every gate here was green. So each leg
+  # runs clippy, which checks everything `cargo check` does; the full test
+  # suite still runs under `check`.
+  features:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Bounds how long this job can hold the main-branch concurrency
+    # group, which never supersedes. Observed: 13.4 min, the headless recipe
+    # leg alone (its full test suite took 10.1 of them), on ubuntu-24.04-arm
+    # with no cargo cache to restore (pull request #601, run 40815803913),
+    # before the combinations were folded into groups and moved to the
+    # overflow runners, where every run builds from nothing at the lowest
+    # CPU priority. The timeout leaves room for that.
+    # Slowest run measured on GitHub's runners: 13.4 min
+    timeout-minutes: 45
+    name: Features (group ${{ matrix.group }}, aarch64)
+    # Self-hosted because: the 21 feature combinations queued for GitHub's 20 concurrent hosted jobs, and the aarch64 host's overflow runners take them from what its local gates leave idle.
+    #
+    # The combinations, the tests that run beside them, and what each needs
+    # are listed in .github/feature-combos.txt. They ran as 21 hosted jobs,
+    # one per combination, until 2026-11-03. A free account runs at most 20
+    # hosted jobs at once, across every workflow, and on pull request #626's
+    # runs those legs, two to four minutes each of which about 1.5 was setup,
+    # queued for up to 29 minutes and held the runners the long jobs waited
+    # for (runs 41640843394 and 41729921358). Now two groups build them one
+    # after another, on the two aarch64 runners labeled `overflow`, whose
+    # services run at CPUWeight=1, IOWeight=1 and Nice=19, so they use only
+    # the CPU and I/O the host's local gates leave idle.
+    # scripts/check-feature-matrix.py's `partition` decides which group runs
+    # which, and scripts/tests/test_feature_matrix_groups.py holds it to every
+    # combination. The script says why the x86_64 runner is not a third pool.
+    #
+    # Pull requests reach a self-hosted runner here, and only from a branch
+    # of this repository: the job-level `if:` skips a fork's. The
+    # repository's fork pull request approval policy is
+    # `all_external_contributors` (checked 2026-11-03) besides, so no
+    # workflow from a fork runs until a maintainer approves it.
+    #
+    # The runner's own toolchain, targets and packages are used as they are:
+    # nothing is installed, and the script stops with the name of anything
+    # missing. The build directory is the job's own, under the runner's
+    # per-job temporary directory, and is removed however the job ends.
+    #
+    # A push to main asks for any of the host's four aarch64 runners (all
+    # carry `jetson`), not only the overflow pair: on 2026-11-11 the run for
+    # a push to main (run 42977445618) had its two groups queued for 34 and
+    # 68 minutes behind pull request and Dependabot runs. `runner_labels` in
+    # scripts/check-feature-matrix.py is the rule and renders this line;
+    # scripts/tests/test_feature_matrix_runner.py holds the two together.
+    #
+    # A release pull request (head branch `release/...` of this repository,
+    # never a fork's) asks for the four runners too: on 2026-11-14 release
+    # PR #808's two groups queued from 23:15Z behind another pull request's
+    # job on the overflow pair.
+    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","jetson"]') || fromJSON('["self-hosted","overflow"]') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0, 1]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+          # The headless recipe's suite includes
+          # site_advertises_only_a_released_version, which asks git whether
+          # published_version has a matching tag. actions/checkout fetches NO
+          # tags by default, so that gate saw zero and refused to answer --
+          # correctly, but it turned CI red on a release commit. Fetch them so
+          # the gate is real here rather than skipped where it matters most.
+          fetch-tags: true
+          fetch-depth: 0
+
+      # Each combination of this group, linted with its tests, then the
+      # tests the file lists beside it. Every command runs even after one
+      # fails, and the step fails if any did. The corpus variables are
+      # removed so no test reads captures outside the checkout. The pre-push
+      # hook leaves this to CI; the same script with no arguments runs every
+      # lint locally.
+      # A `suite` combination runs through scripts/parallel-tests.py, under
+      # the cargo-nextest version .config/nextest.toml pins.
+      # Every platform's crates first, as in `test`: scripts/check-suite-fetch.py.
+      # A fetch builds nothing; the build directory is set here too so that
+      # no cargo command of this self-hosted job runs without it.
+      - name: Fetch every platform's crates
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
+        run: cargo fetch --locked
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/nextest
+
+      # The build directory is set per step: the `runner` context exists in
+      # a step's env, not in the job's.
+      - name: Lint and test the feature combinations
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
+        run: env -u SIPNAB_CORPUS -u SIPNAB_VCON_DATASETS python3 scripts/check-feature-matrix.py --group ${{ matrix.group }} --pool overflow
+
+      - name: Remove the build directory
+        if: always()
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
+        run: rm -rf "$CARGO_TARGET_DIR"
+
+
+  # Kani, a bounded model checker for Rust, proves every `#[kani::proof]`
+  # harness under src/: for each one, that no input within its stated bound
+  # panics, reads out of bounds, overflows or breaks the harness's
+  # assertions. docs/internals/testing.md ("Kani proofs") lists each proof,
+  # its bound and what it does not cover.
+  #
+  # Three pins, each exact. Kani 0.68.0 is the `kani-verifier` crate at that
+  # version, built with `--locked`; its release bundle (the compiler, CBMC
+  # and Kani's own standard library) is one archive checked against
+  # KANI_SHA256; and the bundle is built against exactly one nightly, the one
+  # its `rust-toolchain-version` file names, which is KANI_TOOLCHAIN. Kani
+  # refuses to set up with any other. To move Kani, change the three values
+  # together: the hash is the asset's `digest` in `gh api
+  # repos/model-checking/kani/releases/tags/kani-<version>`.
+  kani:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Bounds how long this job can hold the main-branch concurrency
+    # group, which never supersedes.
+    timeout-minutes: 30
+    name: Kani proofs
+    # ubuntu-24.04-arm: the proofs are of the aarch64 build, the one the
+    # Linux leg of Check and the suite also build.
+    runs-on: ubuntu-24.04-arm
+    env:
+      KANI_VERSION: '0.68.0'
+      KANI_TOOLCHAIN: 'nightly-2026-08-21'
+      KANI_SHA256: '0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c'
+      # Not the workflow's -Dwarnings: Kani compiles with its own nightly,
+      # and a lint that nightly has and the stable pin does not would fail a
+      # proof for a reason that is not the proof. Check and the feature
+      # matrix hold the warnings on the stable pin.
+      RUSTFLAGS: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      # The nightly the bundle was built against, through the retrying
+      # installer, so Kani's own setup downloads no toolchain.
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: ${{ env.KANI_TOOLCHAIN }}
+      - name: Install libpcap
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+      - name: Fetch the Kani bundle (pinned, cached)
+        id: bundle
+        uses: ./.github/actions/pinned-download
+        with:
+          name: kani
+          version: ${{ env.KANI_VERSION }}
+          sha256: ${{ env.KANI_SHA256 }}
+          url: https://github.com/model-checking/kani/releases/download/kani-${{ env.KANI_VERSION }}/kani-${{ env.KANI_VERSION }}-aarch64-unknown-linux-gnu.tar.gz
+          file: kani.tar.gz
+      # `cargo kani setup` with both `--use-local-*` options unpacks the
+      # verified archive and links the installed toolchain; it downloads
+      # nothing. Without them it fetches the bundle itself, unchecked.
+      - name: Install Kani
+        env:
+          KANI_BUNDLE: ${{ steps.bundle.outputs.path }}
+        run: |
+          set -euo pipefail
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup --use-local-bundle "$KANI_BUNDLE" --use-local-toolchain "$(rustc --print sysroot)"
+          cargo kani --version
+      # `mcp-http` on top of the default features: the login throttle is
+      # compiled only with it. `--lib`: every harness is in the library, and
+      # without it Kani compiles the crate a second time for the binary. A
+      # harness added outside the library fails the count below.
+      #
+      # RUSTFLAGS is unset here, not empty: Kani appends its own flags to
+      # the variable and hands the compiler each piece, so the job's empty
+      # value becomes an empty argument, which rustc reads as a second
+      # input file ("multiple input filenames provided").
+      - name: Prove every harness
+        run: |
+          set -o pipefail
+          unset RUSTFLAGS
+          cargo kani --lib --features mcp-http 2>&1 | tee kani.log
+      # `cargo kani` succeeds when it finds no harness at all. The count it
+      # proved must be the count of `#[kani::proof]` attributes in the tree,
+      # so a harness that stops being compiled fails here instead of passing
+      # unproved.
+      - name: Every harness in the tree was proved
+        run: |
+          set -euo pipefail
+          want=$(grep -rhoE '^\s*#\[kani::proof\]' src | wc -l || true)
+          got=$(sed -n 's/^Complete - \([0-9][0-9]*\) successfully verified harnesses, 0 failures, \([0-9][0-9]*\) total\.$/\1 \2/p' kani.log)
+          echo "harnesses in src/: $want; proved and total: ${got:-none reported}"
+          if [ "$want" -eq 0 ] || [ "$got" != "$want $want" ]; then
+            echo "::error::Kani proved '${got:-nothing}' of the $want harnesses under src/"
+            exit 1
+          fi
+          {
+            echo "### Kani proofs"
+            echo
+            echo "$want of $want harnesses proved, with Kani $KANI_VERSION."
+            echo
+            echo '```text'
+            grep -E '^(Checking harness |VERIFICATION:- |Verification Time: )' kani.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Miri interprets the compiled program and stops at undefined behavior the
+  # tests reach: a read outside an allocation, a use after free, a reference
+  # made from a dangling or misaligned pointer, a data race, an invalid value.
+  # The borrow checker stops at `unsafe`; this is what looks inside it.
+  #
+  # Miri has no model of most of libc and none of libpcap, and most of
+  # sipnab's `unsafe` is a call into one of them. So the job runs the unit
+  # tests of the modules whose `unsafe` Miri can execute, named in
+  # ops/miri/unit-tests.txt, and docs/internals/testing.md ("Miri") lists the
+  # modules it cannot run and the call that stops each.
+  #
+  # The nightly is pinned to a date, like every other tool here: Miri changes
+  # with the compiler, and a floating nightly would fail this job for a
+  # change nobody made. Moving it is a commit.
+  miri:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Bounds how long this job can hold the main-branch concurrency
+    # group, which never supersedes. Observed: 26.5 min.
+    timeout-minutes: 45
+    name: Miri (unit tests of the unsafe modules)
+    runs-on: ubuntu-24.04-arm
+    env:
+      MIRI_TOOLCHAIN: 'nightly-2026-10-24'
+      # Not the workflow's -Dwarnings: the nightly has lints the stable pin
+      # does not, and Check holds the warnings on the stable pin.
+      RUSTFLAGS: ''
+      # The tests read the clock, the environment and scratch files. Miri
+      # refuses all three unless its isolation is off.
+      MIRIFLAGS: -Zmiri-disable-isolation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      # rust-src: Miri builds its own standard library from source.
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          toolchain: ${{ env.MIRI_TOOLCHAIN }}
+          components: miri,rust-src
+      - name: Install libpcap
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+      - name: Build the standard library for Miri
+        run: cargo miri setup
+      # The record the eBPF program and sipnab share: every test of the
+      # crate, its doctests included.
+      - name: Run sipnab-bpf-types under Miri
+        run: cargo miri test -p sipnab-bpf-types
+      # One libtest argument a line in the list: a module filter, or a
+      # `--skip=` with the reason above it.
+      - name: Run the listed unit tests under Miri
+        run: |
+          set -euo pipefail
+          mapfile -t args < <(grep -vE '^[[:space:]]*(#|$)' ops/miri/unit-tests.txt)
+          cargo miri test --lib -- "${args[@]}" 2>&1 | tee miri.log
+      # A filter that matches no test passes with nothing run, so a renamed
+      # module would leave the job green over nothing.
+      - name: Every listed module ran a test
+        run: |
+          set -euo pipefail
+          missing=0
+          while IFS= read -r filter; do
+            ran=$(grep -cF "test $filter" miri.log || true)
+            echo "$filter $ran test line(s)"
+            if [ "$ran" -eq 0 ]; then
+              echo "::error::ops/miri/unit-tests.txt lists $filter and no test under it ran"
+              missing=1
+            fi
+          done < <(grep -vE '^[[:space:]]*(#|--|$)' ops/miri/unit-tests.txt)
+          {
+            echo "### Miri"
+            echo
+            echo '```text'
+            grep -E '^test result: ' miri.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$missing"
+
+  # Rpm packaging: the .deb and the Homebrew formula have each had a CI job for
+  # a while; build-rpm.sh had nothing, and ran for the first time on a release
+  # tag. That is how sipnab shipped four .rpms requiring Debian's
+  # libpcap.so.0.8, which no Fedora or RHEL host provides, and learned about it
+  # from a user (issue #244). Same shape as the deb job: rpmbuild over stub
+  # ELFs, no Rust toolchain, no root.
+  rpm-packaging:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Bounds how long this job can hold the main-branch concurrency
+    # group, which never supersedes.
+    # 0.1 to 0.2 min on GitHub's runners; 0.5 min (29 s) on the x86_64
+    # self-hosted runner (pull request #601, run 40735575581).
+    # Slowest run measured on the self-hosted runners: 0.5 min
+    timeout-minutes: 10
+    name: RPM packaging (build-rpm.sh)
+    # Self-hosted because: the x86_64 self-hosted runner was added on 2026-10-27 to add CI capacity beside the aarch64 ones, and this is the lightest job that runs there unchanged.
+    # That runner is a four-core VM with 6 GB of memory, registered for this
+    # repository only, and holds one Rust build at a time. This job builds no
+    # Rust: rpmbuild over stub ELFs. Every package it names (rpm, patchelf,
+    # gcc) and every tool its harness checks for is installed there, so
+    # system-deps installs nothing and the job changes nothing on the machine.
+    # It selects the runner by GitHub's architecture label `X64`, not by name:
+    # tests/private_identity_test.rs B6 says why. Safe on pull_request for
+    # the reason the feature matrix is: a fork's pull request skips the job.
+    runs-on: [self-hosted, X64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      # The runner is a virtual machine on a host that runs other virtual
+      # machines, and a job that filled its disk would stop them as well.
+      - name: Refuse to start with less than 25 GB free
+        run: bash scripts/ci-disk-floor.sh 25
+      - name: Install rpmbuild and patchelf
+        # rpm and patchelf are what the release workflow installs before
+        # calling the builder; ubuntu-24.04 ships neither. gcc builds the
+        # harness's ELF fixtures — the runner has it, but naming it keeps the
+        # job from depending on an image detail nothing here controls.
+        uses: ./.github/actions/system-deps
+        with:
+          packages: rpm patchelf gcc
+      - name: Test build-rpm.sh (full + noaudio variants)
+        run: bash packaging/rpm/test-build-rpm.sh
+
+
+  # The tier's verdict, reported on the pull request and read by the release
+  # train. Not required by branch protection: a red one does not block a
+  # merge, it blocks a release.
+  ci-extended-success:
+    timeout-minutes: 10
+    name: CI extended success
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [features, kani, miri, rpm-packaging]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify every tier-2 job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "dependency results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a tier-2 CI job did not succeed ($r)"
+              exit 1
+            fi
+          done

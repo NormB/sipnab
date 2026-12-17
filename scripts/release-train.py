@@ -12,7 +12,9 @@ starts by reading where the release is from GitHub and git, so a re-run after
 a crash continues from there:
 
     ci-wait       wait for the checks
-    land          land the pull request (land-queue, required-checks)
+    land          land the pull request (land-queue, required-checks), only
+                  when the release pull request's head has `CI extended
+                  success` and `CI full success` too
     tag           move this checkout to the merge commit, wait for GitHub's
                   proof of it, make the signed tag, push it in the lane
     release-wait  wait for the release workflow on the tag
@@ -50,8 +52,19 @@ is a failure.
 Measured: on 0.5.239 there was no window, and the tag push waited 769 s behind
 an ordinary job that had started 7 s before it. On 0.5.240 the window was
 closed for all of CI, an ordinary hook started in the same second, and the tag
-queued 434 s behind it. The default estimate is 0.5.240's 37 min of pull
-request CI.
+queued 434 s behind it. The default estimate is 30 min of pull request CI: a
+release pull request runs all three tiers of CI, and the longest job, Miri in
+tier 2, ran 25 min (median) plus a few minutes of queue on the 20 pull
+requests before 2026-12-17. Tier 1 alone is about 15.
+
+THE TIERS. Branch protection requires tier 1 (`CI success`, ci.yml) and the
+pull request text checks, and `required-checks` reads protection, so it
+passes a head whose tier 2 (`CI extended success`, ci-extended.yml) or tier 3
+(`CI full success`, ci-full.yml) did not run or did not pass. Both run on a
+release pull request; the train waits for each to appear in the rollup
+(`tier_states`: a missing one is still CI), and the landing requires each to
+have concluded `success` (`TIER_CHECKS`): `skipped`, which a fork's or a
+misnamed branch's run reports, stops the train before the merge.
 
 On 0.5.244 the one pending check was a re-run macOS job, queued with no runner
 from 15:39:23Z until GitHub canceled it at 15:55:06Z. It counted as one of the
@@ -159,6 +172,8 @@ class Facts:
     stuck: int = 0
     long_remaining: float | None = None
     rerunning: tuple = ()
+    # (name, state) of each TIER_CHECKS check whose state is not "success".
+    tiers: tuple = ()
 
 
 @dataclasses.dataclass
@@ -170,7 +185,7 @@ class Config:
     poll: float = 30.0
     last_few: int = 3
     lead_s: int = 900
-    expected_ci_s: int = 2220
+    expected_ci_s: int = 1800
     proof_wait_s: int = 300
     proof_poll_s: float = 10.0
     queued_grace_s: int = 120
@@ -204,7 +219,7 @@ def stage_of(f: Facts) -> str:
         return "no-pr"
     if f.failed:
         return "ci-failed"
-    if f.pending or f.first_started is None:
+    if f.pending or f.first_started is None or any(s == "missing" for _, s in f.tiers):
         return "ci-wait"
     return "land"
 
@@ -336,6 +351,31 @@ def awaits_rerun(c, run_, job, annotations, now: float | None, grace_s: float) -
         return True
     done = _epoch(run_.get("updated_at"))
     return now is not None and done is not None and now - done <= grace_s
+
+
+# The checks the landing requires beyond branch protection: the aggregators of
+# tiers 2 and 3 (ci-extended.yml, ci-full.yml). Exactly `success`.
+TIER_CHECKS = ("CI extended success", "CI full success")
+
+
+def tier_states(items) -> tuple:
+    """(name, state) of each TIER_CHECKS check of a statusCheckRollup whose
+    state is not "success": "missing" when no check run of that name is
+    listed, "pending" while one has not completed, otherwise its conclusion
+    in lowercase. Of several runs of one name (a re-run), a pending one
+    outranks a success, and a success outranks the rest."""
+    out = []
+    for name in TIER_CHECKS:
+        runs = [c for c in items if "context" not in c and c.get("name") == name]
+        states = ["pending" if c.get("status") != "COMPLETED" else (c.get("conclusion") or "").lower() or "pending"
+                  for c in runs]
+        if not states:
+            out.append((name, "missing"))
+        elif "pending" in states:
+            out.append((name, "pending"))
+        elif "success" not in states:
+            out.append((name, states[0]))
+    return tuple(out)
 
 
 def pending_names(items) -> list:
@@ -494,13 +534,14 @@ def read_facts(cfg: Config, run, now: float | None = None) -> Facts:
                            "--state", "all", "--json", "number,state,headRefOid,mergeCommit", "--limit", "1"])
     pr = prs[0] if prs else {}
     state = pr.get("state", "")
-    pending, failed, first, stuck, long_remaining, reruns = 0, (), None, 0, None, ()
+    pending, failed, first, stuck, long_remaining, reruns, tiers = 0, (), None, 0, None, (), ()
     if state == "OPEN":
         rollup = _read_json(run, ["gh", "pr", "view", str(pr["number"]), "--repo", cfg.repo,
                                   "--json", "statusCheckRollup"])
         items = rollup.get("statusCheckRollup") or []
         reruns = read_reruns(cfg, run, items, now)
         pending, failed, first = read_rollup(items, {url for url, _ in reruns})
+        tiers = tier_states(items)
         if now is not None:
             # A job that awaits a re-run waits for a runner, as a queued one does.
             stuck = stuck_queued(items, now, cfg.queued_grace_s) + len(reruns)
@@ -522,7 +563,7 @@ def read_facts(cfg: Config, run, now: float | None = None) -> Facts:
                  merge_sha=(pr.get("mergeCommit") or {}).get("oid", ""), pending=pending, failed=failed,
                  first_started=first, tag_exists=bool(tag.out.strip()), run_status=status,
                  run_conclusion=conclusion, post_rc=post_rc, stuck=stuck, long_remaining=long_remaining,
-                 rerunning=tuple(name for _, name in reruns))
+                 rerunning=tuple(name for _, name in reruns), tiers=tiers)
 
 
 def sync_window(cfg: Config, run, want: bool, now: float) -> str:
@@ -550,9 +591,14 @@ def sync_window(cfg: Config, run, want: bool, now: float) -> str:
 def land(cfg: Config, run, f: Facts) -> None:
     """Land the pull request: `required-checks` on the head, and the merge
     only if it passes, both under the landing lock. The train waits for the
-    check rollup, but what may land is that script's rule alone.
+    check rollup; what may land is that script's rule and, beyond branch
+    protection, every TIER_CHECKS check concluded `success` on the head.
 
     A landing that passed is recorded by `landing_record`."""
+    if f.tiers:
+        unmet = ", ".join(f"{name}: {state}" for name, state in f.tiers)
+        raise Stopped(f"pull request {f.pr_number} is not landed: its head {f.head} lacks a passed "
+                      f"{unmet} (tiers 2 and 3 of CI must pass before a release)")
     script = (f"{tool(cfg, 'required-checks')} {cfg.repo} {f.head} && "
               f"gh pr merge {f.pr_number} --repo {cfg.repo} --merge --match-head-commit {f.head}")
     r = run([tool(cfg, "land-queue"), "sipnab", "--", "bash", "-c", script], 1800)

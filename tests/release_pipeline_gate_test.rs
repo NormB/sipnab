@@ -457,7 +457,7 @@ fn ci_feature_combos() -> Result<Vec<String>, TestError> {
 /// file is built and the leg passes over nothing.
 #[test]
 fn the_feature_matrix_compiles_the_bpf_combo_with_its_tests() -> Result<(), TestError> {
-    let ci = read(".github/workflows/ci.yml")?;
+    let ci = read(".github/workflows/ci-extended.yml")?;
     let combos = ci_feature_combos()?;
     assert!(
         combos.len() >= 11,
@@ -485,12 +485,13 @@ fn the_feature_matrix_compiles_the_bpf_combo_with_its_tests() -> Result<(), Test
     Ok(())
 }
 
-/// One job of ci.yml: its header up to the next top-level job.
+/// One job of ci-extended.yml (tier 2 of CI, where the feature matrix runs):
+/// its header up to the next top-level job.
 fn ci_job(id: &str) -> Result<String, TestError> {
-    let ci = read(".github/workflows/ci.yml")?;
+    let ci = read(".github/workflows/ci-extended.yml")?;
     let body = ci
         .split_once(&format!("\n  {id}:\n"))
-        .ok_or_else(|| format!("ci.yml has no top-level `{id}:` job"))?
+        .ok_or_else(|| format!("ci-extended.yml has no top-level `{id}:` job"))?
         .1;
     // The next job header is a two-space-indented `name:` line on its own.
     let end = body
@@ -506,7 +507,7 @@ fn ci_job(id: &str) -> Result<String, TestError> {
     Ok(body.lines().take(end).collect::<Vec<_>>().join("\n"))
 }
 
-/// ci.yml's `features` job, which runs the feature-combination groups.
+/// ci-extended.yml's `features` job, which runs the feature-combination groups.
 fn ci_features_job() -> Result<String, TestError> {
     ci_job("features")
 }

@@ -102,6 +102,9 @@ class World:
         # fails). Empty by default, so the older tests run on the count rule.
         self.usual = {}
         self.usual_asks = []
+        # The aggregators of tiers 2 and 3 on the release pull request's head:
+        # (status, conclusion) per name, or None for a check not listed.
+        self.tiers = {name: ("COMPLETED", "SUCCESS") for name in rt.TIER_CHECKS}
 
     def sleep(self, s):
         self.now += s
@@ -119,6 +122,9 @@ class World:
             items.append({"name": c["name"], "status": "COMPLETED" if done else "IN_PROGRESS",
                           "conclusion": c["conclusion"] if done else "", "startedAt": iso(c["start"])})
         items.append({"context": "license/cla", "state": "SUCCESS", "startedAt": iso(T0)})
+        for name, tier in self.tiers.items():
+            if tier is not None:
+                items.append({"name": name, "status": tier[0], "conclusion": tier[1], "startedAt": iso(T0 + 30)})
         return items
 
     def pending(self):
@@ -382,7 +388,7 @@ def test_success_the_window_is_open_before_the_tag_push_queues(cfg):
 
 
 def test_success_the_window_opened_at_least_the_lead_before_the_tag_push(cfg):
-    # 36 min of CI against a 37 min estimate: it opens at the lead.
+    # 36 min of CI against a 30 min estimate: it opens at the lead.
     w = World()
     drive(cfg, w)
     first_open = next(t for t, kind in w.window_log if kind == "open")
@@ -507,6 +513,69 @@ def test_failure_a_failed_landing_stops_the_train(cfg):
     w = World()
     w.overrides.append(("land-queue", (1, "required check missing\n")))
     assert drive(cfg, w) == 1
+
+
+# ---------------------------------------------------------------------------
+# Tiers 2 and 3: branch protection names tier 1 only, the landing needs all
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["CI extended success", "CI full success"])
+@pytest.mark.parametrize("conclusion", ["SKIPPED", "NEUTRAL"])
+def test_failure_a_tier_that_passed_without_success_stops_before_the_landing(cfg, capsys, name, conclusion):
+    # `skipped` and `neutral` pass the rollup's rule (GOOD_CONCLUSIONS), and
+    # protection does not name the tiers, so only this rule refuses them.
+    w = World()
+    w.tiers[name] = ("COMPLETED", conclusion)
+    assert drive(cfg, w) == 1
+    assert "land" not in w.names(), w.names()
+    out = capsys.readouterr().out
+    assert f"{name}: {conclusion.lower()}" in out, out
+
+
+def test_failure_a_failed_tier_stops_the_train_at_ci_failed(cfg, capsys):
+    w = World()
+    w.tiers["CI extended success"] = ("COMPLETED", "FAILURE")
+    assert drive(cfg, w) == 1
+    assert "land" not in w.names(), w.names()
+    assert "CI extended success" in capsys.readouterr().out
+
+
+def test_success_a_tier_not_listed_yet_is_still_ci(cfg):
+    w = World()
+    w.tiers["CI full success"] = None
+    rollup = w.rollup()
+    pending, failed, first = rt.read_rollup(rollup)
+    f = facts(pending=pending, failed=failed, first_started=first, tiers=rt.tier_states(rollup))
+    assert rt.stage_of(f) == "ci-wait"
+
+
+def test_success_a_tier_listed_later_lands_the_release(cfg):
+    # The workflow of tier 3 starts after the others: the train waits, then lands.
+    w = World()
+    w.tiers["CI full success"] = None
+    real = w.__call__
+
+    def late(argv, timeout):
+        if w.now >= T0 + 40 * MIN:
+            w.tiers["CI full success"] = ("COMPLETED", "SUCCESS")
+        return real(argv, timeout)
+
+    assert rt.train(cfg, late, sleep=w.sleep, clock=w.clock) == 0
+    assert w.at("land")[0] >= T0 + 40 * MIN
+
+
+def test_success_a_rerun_tier_that_passed_counts_over_its_earlier_failure():
+    items = [{"name": "CI extended success", "status": "COMPLETED", "conclusion": "FAILURE"},
+             {"name": "CI extended success", "status": "COMPLETED", "conclusion": "SUCCESS"},
+             {"name": "CI full success", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    assert rt.tier_states(items) == ()
+
+
+def test_edge_a_commit_status_of_a_tiers_name_is_not_the_tier():
+    items = [{"context": "CI extended success", "state": "SUCCESS"},
+             {"name": "CI full success", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    assert rt.tier_states(items) == (("CI extended success", "missing"),)
 
 
 def test_failure_a_cla_tool_that_refuses_cannot_stop_the_train(cfg):

@@ -7209,7 +7209,7 @@ fn the_removed_wasm_bundle_gate_is_not_documented_as_live() -> Result<(), TestEr
 fn the_wasm_check_targets_wasm_in_ci_and_the_hook_runs_none() -> Result<(), TestError> {
     const TRIPLE: &str = "wasm32-unknown-unknown";
     let hook = include_str!("../.githooks/pre-push");
-    let ci = include_str!("../.github/workflows/ci.yml");
+    let ci = include_str!("../.github/workflows/ci-extended.yml");
     let hook_runs: Vec<&str> = hook
         .lines()
         .filter(|l| !l.trim_start().starts_with('#') && l.contains("cargo check"))
@@ -7218,13 +7218,14 @@ fn the_wasm_check_targets_wasm_in_ci_and_the_hook_runs_none() -> Result<(), Test
         hook_runs.is_empty(),
         "the pre-push hook runs a second copy of the wasm check again: {hook_runs:?}"
     );
-    // CI's wasm check is the `wasm` combination, which ci.yml's feature jobs
-    // run through scripts/check-feature-matrix.py since 2026-11-03. The
+    // CI's wasm check is the `wasm` combination, which the feature jobs (in
+    // ci-extended.yml since 2026-12-17) run through
+    // scripts/check-feature-matrix.py since 2026-11-03. The
     // script writes the command as a list, one argument per string, in its
     // `if features == "wasm":` branch; joined back into a line here.
     assert!(
         ci.contains("python3 scripts/check-feature-matrix.py --group "),
-        "ci.yml no longer runs the feature combinations, wasm among them, \
+        "ci-extended.yml no longer runs the feature combinations, wasm among them, \
          through scripts/check-feature-matrix.py"
     );
     let script = std::fs::read_to_string(

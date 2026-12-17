@@ -449,11 +449,11 @@ fn the_per_push_jobs_run_on_github_hosted_runners() -> Result<(), TestError> {
 #[test]
 fn the_rpm_packaging_job_runs_on_the_x86_64_self_hosted_runner() -> Result<(), TestError> {
     let jobs = all_jobs()?;
-    let value = runs_on(job(&jobs, "ci.yml", "rpm-packaging")?)?;
+    let value = runs_on(job(&jobs, "ci-extended.yml", "rpm-packaging")?)?;
     assert_eq!(
         runner_labels(value, "")?,
         vec!["self-hosted".to_string(), "X64".to_string()],
-        "ci.yml rpm-packaging must run on [self-hosted, X64] (runs-on: {value})"
+        "ci-extended.yml rpm-packaging must run on [self-hosted, X64] (runs-on: {value})"
     );
     Ok(())
 }
@@ -473,7 +473,7 @@ const SELF_HOSTED_POOLS: &[&str] = &["jetson", "overflow", "X64"];
 /// I/O the host's local gates leave idle, or the `X64` runner.
 const AARCH64_HOST_ONLY: &[(&str, &str, &str)] = &[
     (
-        "ci.yml",
+        "ci-extended.yml",
         "features",
         "only on a push to main, whose run waited 34 and 68 minutes for the \
          two overflow runners behind pull request runs on 2026-11-11 (run \
@@ -564,7 +564,7 @@ fn a_self_hosted_job_takes_overflow_or_x64_unless_it_needs_the_aarch64_host()
     assert!(
         pooled
             .iter()
-            .any(|j| j.workflow == "ci.yml" && j.id == "features"),
+            .any(|j| j.workflow == "ci-extended.yml" && j.id == "features"),
         "the feature combinations must run on the pooled runners"
     );
     Ok(())

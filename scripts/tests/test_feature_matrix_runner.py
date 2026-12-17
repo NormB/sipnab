@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # SPDX-FileCopyrightText: The sipnab contributors
 
-"""Which runners the `features` job of ci.yml asks for.
+"""Which runners the `features` job of ci-extended.yml asks for.
 
 The job ran on `[self-hosted, overflow]` for every event. Two runners carry
 that label, each group builds every combination from nothing, and on
@@ -29,7 +29,7 @@ import pytest
 from conftest import load
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-CI = REPO / ".github/workflows/ci.yml"
+CI = REPO / ".github/workflows/ci-extended.yml"
 
 fm = load("check-feature-matrix")
 
@@ -247,7 +247,7 @@ def test_the_expression_has_the_shape_these_tests_evaluate():
 
 def test_the_workflow_carries_the_rendered_expression():
     assert workflow_runs_on() == fm.runs_on_expression(), (
-        "ci.yml's features job does not ask for the runners runner_labels gives; "
+        "ci-extended.yml's features job does not ask for the runners runner_labels gives; "
         "its runs-on line is: " + workflow_runs_on()
     )
 
@@ -324,7 +324,7 @@ def test_every_label_is_a_plain_word():
 def test_the_job_still_passes_the_overflow_pool_to_the_script():
     """The pool names what the machine can run, and all four runners are one host."""
     job = CI.read_text().split("\n  features:\n", 1)[1]
-    assert "--pool overflow" in job.split("\n  crate-package:\n", 1)[0], "the features job no longer names its pool"
+    assert "--pool overflow" in job.split("\n  kani:\n", 1)[0], "the features job no longer names its pool"
 
 
 def test_no_other_job_in_any_workflow_asks_for_the_overflow_label_directly():
@@ -334,7 +334,7 @@ def test_no_other_job_in_any_workflow_asks_for_the_overflow_label_directly():
         for n, line in enumerate(wf.read_text().splitlines(), 1):
             if re.match(r"\s*runs-on:.*\boverflow\b", line):
                 found.append(f"{wf.name}:{n}")
-    assert len(found) == 1 and found[0].startswith("ci.yml:"), found
+    assert len(found) == 1 and found[0].startswith("ci-extended.yml:"), found
 
 
 def test_the_evaluator_refuses_an_expression_of_another_shape():

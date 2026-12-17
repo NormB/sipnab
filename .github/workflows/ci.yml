@@ -163,34 +163,6 @@ jobs:
           restore-keys: |
             cargo-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
 
-      - name: Install the pinned rustfmt for the scripts' tests
-        if: runner.os == 'Linux'
-        # scripts/tests/test_prepare_commit.py runs scripts/prepare-commit.sh,
-        # whose formatting fixer runs scripts/check-rustfmt.sh, which needs the
-        # dated nightly rustfmt in .rustfmt-toolchain. The Format step below
-        # installs it too, but only after this test has run.
-        run: bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
-
-      # git merges CHANGELOG.md line by line: five merges of main on
-      # 2026-11-13 and 2026-11-14 put entries under another heading or inside
-      # a released section without a conflict. The script compares the file
-      # with the one of the merge base with origin/main, which on a pull
-      # request is its base (this job checks out the whole history). The
-      # pre-commit hook runs the same script.
-      - name: The CHANGELOG is as the base has it
-        if: runner.os == 'Linux'
-        run: python3 scripts/check-changelog-merge.py
-
-      - name: Test Python examples and documentation tooling
-        if: runner.os == 'Linux'
-        run: |
-          python3 -m venv .venv-client-tests
-          . .venv-client-tests/bin/activate
-          python3 -m pip install --require-hashes -r clients/python/requirements-test.txt
-          python3 -m compileall -q clients/python
-          python3 -m pytest clients/python/tests -q
-          python3 -m pytest scripts/tests -q
-
       # The client programs the reference pages quote, each language held to
       # a bar. tests/client_snippets_test.rs holds every Go, JavaScript,
       # Python and TypeScript fence in docs/rest-api.md,
@@ -440,15 +412,6 @@ jobs:
           tmux -V
           cargo test --features tui --test tui_e2e_test -- --ignored
 
-      # Every behavior of the TLA+ model docs/design/formal/SipDialogObserver.tla,
-      # 342,354 traces, replayed through the dialog tracker. About four minutes
-      # in a debug build, past the suite's 180 s limit, so the suite replays
-      # only the short traces and this step replays them all. See
-      # docs/design/formal-sip-dialog.md.
-      - name: Formal model conformance, every trace (Linux)
-        if: runner.os == 'Linux'
-        run: cargo test --test formal_sip_dialog_conformance_test -- --ignored --nocapture
-
       # What a pane's process sees after each way the TUI tests lose its
       # terminal, and how long sipnab takes to end after each, printed under
       # --nocapture so a passing run carries the numbers
@@ -475,6 +438,85 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  # The Python client tests and the scripts' own tests (scripts/tests), split
+  # out of `check` on 2026-12-17 so they run beside its build. Linux only, as
+  # they were there. The packages and the toolchain are Check's, so every
+  # test sees the machine it saw there; no cargo cache, as nothing here
+  # builds the workspace.
+  check-python:
+    if: github.event_name != 'schedule'
+    # Observed as a step of Check: 8.4 min (median, 2026-12-15..17).
+    timeout-minutes: 30
+    name: Python examples and documentation tooling
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          # Some script tests read the history and the tags, as Check's did.
+          fetch-tags: true
+          fetch-depth: 0
+      # git merges CHANGELOG.md line by line: five merges of main on
+      # 2026-11-13 and 2026-11-14 put entries under another heading or inside
+      # a released section without a conflict. The script compares the file
+      # with the one of the merge base with origin/main, which on a pull
+      # request is its base (this job checks out the whole history). The
+      # pre-commit hook runs the same script.
+      - name: The CHANGELOG is as the base has it
+        if: runner.os == 'Linux'
+        run: python3 scripts/check-changelog-merge.py
+      - name: Install system deps
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev libasound2-dev libyang2-tools tmux cmake
+      - uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - name: Install the pinned rustfmt for the scripts' tests
+        # scripts/tests/test_prepare_commit.py runs scripts/prepare-commit.sh,
+        # whose formatting fixer runs scripts/check-rustfmt.sh, which needs the
+        # dated nightly rustfmt in .rustfmt-toolchain.
+        run: bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
+      - name: Test Python examples and documentation tooling
+        run: |
+          python3 -m venv .venv-client-tests
+          . .venv-client-tests/bin/activate
+          python3 -m pip install --require-hashes -r clients/python/requirements-test.txt
+          python3 -m compileall -q clients/python
+          python3 -m pytest clients/python/tests -q
+          python3 -m pytest scripts/tests -q
+
+  # Every behavior of the TLA+ model docs/design/formal/SipDialogObserver.tla,
+  # 342,354 traces, replayed through the dialog tracker. About four minutes
+  # in a debug build, past the suite's 180 s limit, so the suite replays only
+  # the short traces and this job replays them all. See
+  # docs/design/formal-sip-dialog.md. Its own job since 2026-12-17, beside
+  # Check, which ran it as a step. No cargo cache: a job restores only its
+  # own family (tests/ci_cache_policy_test.rs), and this one builds the
+  # default features only, which Check's entry does not hold.
+  check-formal:
+    if: github.event_name != 'schedule'
+    # Observed as a step of Check: 4.3 min (median, 2026-12-15..17), on a
+    # warm build; the build from nothing comes on top.
+    timeout-minutes: 30
+    name: Formal model conformance, every trace
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Free disk space (Linux)
+        if: runner.environment == 'github-hosted'
+        uses: ./.github/actions/free-disk
+      - name: Install system deps
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev libasound2-dev cmake
+      - uses: ./.github/actions/rust-toolchain
+      - name: Formal model conformance, every trace
+        run: cargo test --test formal_sip_dialog_conformance_test -- --ignored --nocapture
 
   # The macOS leg of Check: the same steps as `check`, through the YAML
   # alias. The macOS suite is the job `test-macos`, which follows the same
@@ -538,7 +580,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        shard: [1, 2]
+        # Three since 2026-12-17: two took 14.7 min (median) each, the
+        # longest job on the required path once Check was split.
+        shard: [1, 2, 3]
     steps: &test-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -808,189 +852,20 @@ jobs:
           path: test-output.txt
           if-no-files-found: error
 
-  # Installer: unit tests for the platform/glibc detection and artifact
-  # selection in website/static/install.sh (served at sipnab.com/install.sh).
-  # Pure POSIX sh — no Rust toolchain needed.
-  # The release splits each binary's debug symbols into a published .debug
-  # (Linux) or .dSYM.zip (macOS) with scripts/split-debuginfo.sh. release.yml
-  # runs only on a tag, so a split that breaks, above all the macOS half,
-  # which no other job exercises, would first fail when a tag is already
-  # public. This job builds the RELEASE profile with the same symbol flags
-  # release.yml takes from `split-debuginfo.sh --rustflags`, on one Linux
-  # x86_64 and one macOS runner, runs the split, and checks the pairing.
-  # A minimal feature set keeps it cheap: the flags and the link are what
-  # decide whether the symbols survive, not which features are compiled.
-  symbol-split:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency group.
-    # A cold release build with LTO: not yet observed in CI, bounded like the
-    # check job.
-    timeout-minutes: 40
-    name: Symbol split (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    # The macOS half is the job `symbol-split-macos` below, which runs these
-    # same steps (the YAML alias `*symbol-split-steps`), which no pull
-    # request runs and which `CI success` does not need, for the reason
-    # check-macos gives.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-    steps: &symbol-split-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it.
-          persist-credentials: false
-      - name: Free disk space (Linux)
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/free-disk
-
-      - name: Install system deps (Linux)
-        if: runner.os == 'Linux'
-        uses: ./.github/actions/system-deps
-        with:
-          packages: libpcap-dev
-
-      - id: toolchain
-        uses: ./.github/actions/rust-toolchain
-        with:
-          targets: ${{ matrix.target }}
-          # llvm-objcopy, which the split uses on Linux.
-          components: llvm-tools
-
-      # Restored on every run and saved, at the end of this job, from main
-      # only: tests/ci_cache_policy_test.rs says why.
-      - name: Restore the cargo cache
-        id: cargo-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: cargo-symbol-split-${{ matrix.target }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            cargo-symbol-split-${{ matrix.target }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
-
-      - name: Build the release profile with the release's symbol flags
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        # Appended to the workflow's RUSTFLAGS (-Dwarnings), not passed as
-        # --config: a set RUSTFLAGS replaces --config's build.rustflags, and
-        # that is exactly how this job's first run built without the flags.
-        run: |
-          RUSTFLAGS="${RUSTFLAGS:-} $(bash scripts/split-debuginfo.sh --rustflags "$TARGET")" \
-            cargo build --release --target "$TARGET" --no-default-features --features native --bin sipnab
-
-      # The script verifies the pairing itself. This step checks the result
-      # again with the platform's own tools, so a script that passed its own
-      # checks by mistake still goes red here.
-      - name: Prove the release symbol split
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          bin="target/${TARGET}/release/sipnab"
-          stem="dist/sipnab-ci-${TARGET}"
-          bash scripts/split-debuginfo.sh "$bin" "$stem"
-          # The stripped binary must still run: on macOS an arm64 binary whose
-          # signature the strip broke is killed on launch, and the release's
-          # smoke test would first see that on a tag.
-          "$bin" --version >/dev/null || { echo "::error::$bin does not run after the split"; exit 1; }
-          case "$TARGET" in
-            *-linux-*)
-              dbg="${stem}.debug"
-              # `|| true`: under pipefail a readelf that cannot read the file
-              # would end the step silently here, before the error below
-              # could name the mismatch.
-              bid=$(readelf -n "$bin" 2>/dev/null | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p' | sed -n 1p) || true
-              did=$(readelf -n "$dbg" 2>/dev/null | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p' | sed -n 1p) || true
-              if [ -z "$bid" ] || [ "$bid" != "$did" ]; then
-                echo "::error::build ID mismatch: $bin is '${bid}', $dbg is '${did}'"
-                exit 1
-              fi
-              # Captured once, then searched: `readelf | grep -q` under
-              # pipefail can report a match as failure when grep exits first.
-              secs=$(readelf -S -W "$bin")
-              if printf '%s\n' "$secs" | grep -E '\] \.symtab ' >/dev/null; then
-                echo "::error::$bin still has a .symtab after the split"
-                exit 1
-              fi
-              if ! printf '%s\n' "$secs" | grep -E '\] \.gnu_debuglink ' >/dev/null; then
-                echo "::error::$bin has no .gnu_debuglink after the split"
-                exit 1
-              fi
-              echo "Linux split OK: build ID $bid, $(wc -c < "$dbg" | tr -d ' ') byte .debug"
-              ;;
-            *-apple-darwin)
-              zip="${stem}.dSYM.zip"
-              if [ ! -s "$zip" ]; then
-                echo "::error::no $zip after the split"
-                exit 1
-              fi
-              bu=$(dwarfdump --uuid "$bin" | awk '/^UUID:/ && !f { print $2; f = 1 }')
-              du=$(dwarfdump --uuid "$bin.dSYM" | awk '/^UUID:/ && !f { print $2; f = 1 }')
-              if [ -z "$bu" ] || [ "$bu" != "$du" ]; then
-                echo "::error::UUID mismatch: $bin is '${bu}', $bin.dSYM is '${du}'"
-                exit 1
-              fi
-              echo "macOS split OK: UUID $bu, $(wc -c < "$zip" | tr -d ' ') byte .dSYM.zip"
-              ;;
-            *)
-              echo "::error::no symbol-split check for $TARGET"
-              exit 1
-              ;;
-          esac
-
-      # The workspace's own executables are rebuilt by any change to the
-      # sources, so they are removed before the save; see the script.
-      # Every run, so the log records the size the entry would have.
-      - name: Prune the cargo cache
-        run: bash scripts/ci-cache-prune.sh "$GITHUB_WORKSPACE/target"
-      - name: Save the cargo cache
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
-
-  # The macOS half of the symbol split: the same steps as `symbol-split`,
-  # through the YAML alias. Like check-macos, no pull request runs it and
-  # `CI success` does not need it: GitHub canceled it for capacity on pull
-  # request #631 (run 41725010284, 2026-11-03). It runs on every push to
-  # main, on the nightly schedule and on a run by hand, and on main a
-  # failure fails the CI run, which the pre-push hook's tag gate refuses.
-  symbol-split-macos:
-    if: github.event_name != 'pull_request'
-    timeout-minutes: 40
-    name: Symbol split (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-26
-            target: aarch64-apple-darwin
-    steps: *symbol-split-steps
-
-  install-sh:
+  # The script checks, one job: each step took under 0.3 min and none failed
+  # in the 20 pull requests before 2026-12-17, while each of the six jobs they
+  # were queued 9 to 23 min (median) for a hosted runner. No Rust toolchain:
+  # pure POSIX sh, bash, dpkg-deb and formula text, arch-independent, so
+  # GitHub-hosted. Every step runs even after one fails
+  # (`if: success() || failure()`), so one red step does not hide the
+  # others' verdicts.
+  scripts:
     if: github.event_name != 'schedule'
     # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 0.1 min.
+    # group, which never supersedes. Observed: 0.1 to 0.3 min per step.
     timeout-minutes: 15
-    name: Installer (install.sh)
+    name: Scripts (installer, packaging, ops, bench, hooks)
     runs-on: ubuntu-24.04
-    # GitHub-hosted on purpose: pure POSIX sh, no Rust toolchain.
-    # The self-hosted runner is ONE machine and runs one job at a time, so every job
-    # pinned there that does not need it delays every job that does.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -998,182 +873,89 @@ jobs:
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
           persist-credentials: false
+
+      # Installer: unit tests for the platform/glibc detection and artifact
+      # selection in website/static/install.sh (served at sipnab.com/install.sh).
       - name: Run install.sh test suite
         run: sh tests/install-sh/run-tests.sh
-      - name: Shellcheck
+      - name: Shellcheck the installer
+        if: success() || failure()
         run: shellcheck -s sh website/static/install.sh tests/install-sh/run-tests.sh
 
-  # Deb packaging: build-deb.sh must produce correct control metadata and
-  # payload for the full and noaudio variants (release.yml builds both).
-  # Pure dpkg-deb over dummy binaries — no Rust toolchain needed.
-  deb-package:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 0.1 min.
-    timeout-minutes: 15
-    name: Deb packaging (build-deb.sh)
-    runs-on: ubuntu-24.04
-    # GitHub-hosted on purpose: packaging script, arch-independent.
-    # The self-hosted runner is ONE machine and runs one job at a time, so every job
-    # pinned there that does not need it delays every job that does.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
+      # Deb packaging: build-deb.sh must produce correct control metadata and
+      # payload for the full and noaudio variants (release.yml builds both).
+      # Pure dpkg-deb over dummy binaries.
       - name: Test build-deb.sh (full + noaudio variants)
+        if: success() || failure()
         run: bash packaging/deb/test-build-deb.sh
 
-  # Rpm packaging: the .deb and the Homebrew formula have each had a CI job for
-  # a while; build-rpm.sh had nothing, and ran for the first time on a release
-  # tag. That is how sipnab shipped four .rpms requiring Debian's
-  # libpcap.so.0.8, which no Fedora or RHEL host provides, and learned about it
-  # from a user (issue #244). Same shape as the deb job: rpmbuild over stub
-  # ELFs, no Rust toolchain, no root.
-  rpm-packaging:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes.
-    # 0.1 to 0.2 min on GitHub's runners; 0.5 min (29 s) on the x86_64
-    # self-hosted runner (pull request #601, run 40735575581).
-    # Slowest run measured on the self-hosted runners: 0.5 min
-    timeout-minutes: 10
-    name: RPM packaging (build-rpm.sh)
-    # Self-hosted because: the x86_64 self-hosted runner was added on 2026-10-27 to add CI capacity beside the aarch64 ones, and this is the lightest job that runs there unchanged.
-    # That runner is a four-core VM with 6 GB of memory, registered for this
-    # repository only, and holds one Rust build at a time. This job builds no
-    # Rust: rpmbuild over stub ELFs. Every package it names (rpm, patchelf,
-    # gcc) and every tool its harness checks for is installed there, so
-    # system-deps installs nothing and the job changes nothing on the machine.
-    # It selects the runner by GitHub's architecture label `X64`, not by name:
-    # tests/private_identity_test.rs B6 says why. Safe on pull_request for
-    # the reason the feature matrix was: an external contributor's workflow
-    # runs only after approval (fork-pr-contributor-approval =
-    # all_external_contributors).
-    runs-on: [self-hosted, X64]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
-      # The runner is a virtual machine on a host that runs other virtual
-      # machines, and a job that filled its disk would stop them as well.
-      - name: Refuse to start with less than 25 GB free
-        run: bash scripts/ci-disk-floor.sh 25
-      - name: Install rpmbuild and patchelf
-        # rpm and patchelf are what the release workflow installs before
-        # calling the builder; ubuntu-24.04 ships neither. gcc builds the
-        # harness's ELF fixtures — the runner has it, but naming it keeps the
-        # job from depending on an image detail nothing here controls.
-        uses: ./.github/actions/system-deps
-        with:
-          packages: rpm patchelf gcc
-      - name: Test build-rpm.sh (full + noaudio variants)
-        run: bash packaging/rpm/test-build-rpm.sh
-
-  # Homebrew formula generation. update-formula.sh runs on every release to
-  # produce sipnab.rb from SHA256SUMS.txt, and its test harness sat in the tree
-  # unrun — no workflow referenced it, so the only thing that had ever executed
-  # it was whoever wrote it. The deb builder next door has had a CI job all
-  # along; this is the same contract with nothing watching.
-  #
-  # TWO checks, because "the harness passes" and "the generator works on real
-  # input" are different claims. The harness feeds a fixture; the second step
-  # fetches the real SHA256SUMS.txt from the latest published release and runs
-  # the real generator against it, so a failure that depends on real input — a
-  # new artifact name, a platform that did not build, a change in asset count
-  # or ordering — surfaces here instead of on a tag that is already publishing.
-  # That is the shape that shipped 0.5.113's .rpm broken.
-  homebrew-formula:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 0.1 min.
-    timeout-minutes: 15
-    name: Homebrew formula (update-formula.sh)
-    runs-on: ubuntu-24.04
-    # GitHub-hosted on purpose: formula text, arch-independent.
-    # The self-hosted runner is ONE machine and runs one job at a time, so every job
-    # pinned there that does not need it delays every job that does.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
+      # Homebrew formula generation. update-formula.sh runs on every release
+      # to produce sipnab.rb from SHA256SUMS.txt, and its test harness sat in
+      # the tree unrun until it had a job. TWO checks, because "the harness
+      # passes" and "the generator works on real input" are different claims:
+      # the harness feeds a fixture; the second step runs the real generator
+      # against the real SHA256SUMS.txt of the latest published release, so a
+      # failure that depends on real input (a new artifact name, a platform
+      # that did not build, a change in asset count or ordering) surfaces here
+      # instead of on a tag that is already publishing. That is the shape that
+      # shipped 0.5.113's .rpm broken.
       - name: Test update-formula.sh
+        if: success() || failure()
         run: bash packaging/homebrew/test-update-formula.sh
-
-      # Network-coupled on purpose, and it adds no failure surface this job did
-      # not already have: actions/checkout above already needs GitHub to be up,
-      # and `gh api` reads the same host. The alternative — a wider fixture —
-      # cannot see the one class that matters, which is what the LAST release
-      # actually published. The fixture stays too, and is wide enough to match
-      # a real manifest's shape, so a contributor with no network still runs
-      # every assertion offline.
+      # Network-coupled on purpose, and it adds no failure surface this job
+      # did not already have: actions/checkout above already needs GitHub to
+      # be up, and `gh api` reads the same host. The fixture stays too, so a
+      # contributor with no network still runs every assertion offline.
       - name: Test update-formula.sh against a real release SHA256SUMS.txt
+        if: success() || failure()
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: bash packaging/homebrew/test-real-sums.sh
 
-  # The ThreadSanitizer verdict. sanitizers.yml is weekly, so a bug in how it
-  # reads its own logs would sit undetected for a week at a time — and one did:
-  # the verdict used to fail the job when the tree was CLEAN (a bare grep found
-  # nothing, pipefail promoted the 1, `bash -e` killed the step) and pass while a
-  # thread leak was present. It went green on one commit for that reason. The
-  # logic now lives in a script so it can be run against fixtures here, on every
-  # push, instead of only on the weekly run it gates.
-  # Pure bash over fixture logs — no Rust toolchain needed.
-  tsan-verdict:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 0.1 min.
-    timeout-minutes: 15
-    name: Ops scripts (verdict.sh, platform-table.sh)
-    runs-on: ubuntu-24.04
-    # GitHub-hosted on purpose: shell scripts, arch-independent.
-    # The self-hosted runner is ONE machine and runs one job at a time, so every job
-    # pinned there that does not need it delays every job that does.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
+      # The ThreadSanitizer verdict. sanitizers.yml is weekly, so a bug in how
+      # it reads its own logs would sit undetected for a week at a time, and
+      # one did: the verdict failed the job when the tree was CLEAN and passed
+      # while a thread leak was present. The logic lives in a script so it
+      # runs against fixtures here, on every push.
       - name: Test ops/tsan/verdict.sh
+        if: success() || failure()
         run: bash ops/tsan/test-verdict.sh
-
       # The release-body download table. release.yml runs only on a tag, so
       # without this the first time anyone learns the table is broken is a
-      # release — and a broken table either fails the release step or silently
-      # omits a platform.
+      # release.
       - name: Test ops/release/platform-table.sh
+        if: success() || failure()
         run: bash ops/release/test-platform-table.sh
 
-  # bench/live-capture.sh measures the live capture path, so the run itself
-  # needs root, CAP_NET_RAW and a network namespace and can never execute here.
-  # Its `--self-test` deliberately can: the arithmetic, the argv construction,
-  # the counter parsing and the verdict rules are pure functions over strings,
-  # exercised against fixture text with no privileged call. Without this step
-  # they would rot unobserved between the rare occasions an operator runs the
-  # harness for real — the same failure mode as the corpus suite that CI has
-  # never run.
-  #
-  # A separate job rather than a line appended to install-sh's shellcheck: that
-  # step is pinned to `-s sh` for two `#!/bin/sh` files, and every bench script
-  # is `#!/usr/bin/env bash`. Forcing bash through a POSIX parser reports arrays,
-  # `local` and `[[ ]]` as errors, so the shell here is `-s bash`.
-  #
-  # scaling.sh and compare.sh are deliberately NOT in this list yet: scaling.sh
-  # trips SC2046 at its `set -- $(awk ...)`, where the word splitting is the
-  # point. Silencing that correctly is its own change, not a rider on this one.
-  # Pure bash — no Rust toolchain needed.
+      # bench/live-capture.sh measures the live capture path, so the run
+      # itself needs root, CAP_NET_RAW and a network namespace and can never
+      # execute here. Its `--self-test` deliberately can: the arithmetic, the
+      # argv construction, the counter parsing and the verdict rules are pure
+      # functions over strings. `-s bash`, not the installer's `-s sh`: every
+      # bench script is `#!/usr/bin/env bash`. scaling.sh and compare.sh are
+      # not in the list yet: scaling.sh trips SC2046 at its
+      # `set -- $(awk ...)`, where the word splitting is the point.
+      - name: Shellcheck the bench script (bash)
+        if: success() || failure()
+        run: shellcheck -s bash bench/live-capture.sh
+      - name: Bench self-test (no root, no netns, no capture device)
+        if: success() || failure()
+        run: bash bench/live-capture.sh --self-test
+
+      # PRE-PUSH-958-PERCENT-B: .githooks/pre-push printed a literal `%b` and
+      # never reset its color after the phase-one release note, a defect
+      # shellcheck reports as SC2182 (error). Nothing ran shellcheck over the
+      # git hooks. All three are clean at warning level, so any new warning
+      # fails here.
+      - name: Shellcheck the git hooks (bash)
+        if: success() || failure()
+        run: shellcheck -s bash -S warning .githooks/pre-push .githooks/pre-commit .githooks/commit-msg
+      # The pre-push hook runs this helper for every push that holds a tag.
+      - name: Shellcheck the tag proof picker (sh)
+        if: success() || failure()
+        run: shellcheck -s sh -S warning scripts/pick-tag-proof.sh
+
   pre-push-scenarios:
     if: github.event_name != 'schedule'
     # The pre-push hook's own BDD suite, which nothing ran. From 2026-09-10 to
@@ -1211,196 +993,6 @@ jobs:
         run: sh scripts/test-pre-push.sh
       - name: Run the pre-commit hook against its scenarios
         run: sh scripts/test-pre-commit.sh
-
-  bench-scripts:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 0.1 min.
-    timeout-minutes: 15
-    name: Bench scripts (live-capture.sh)
-    runs-on: ubuntu-24.04
-    # GitHub-hosted on purpose: shell script, arch-independent.
-    # The self-hosted runner is ONE machine and runs one job at a time, so every job
-    # pinned there that does not need it delays every job that does.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
-      - name: Shellcheck (bash)
-        run: shellcheck -s bash bench/live-capture.sh
-      - name: Self-test (no root, no netns, no capture device)
-        run: bash bench/live-capture.sh --self-test
-
-  hook-shellcheck:
-    if: github.event_name != 'schedule'
-    # PRE-PUSH-958-PERCENT-B: .githooks/pre-push printed a literal `%b` and
-    # never reset its color after the phase-one release note, a defect
-    # shellcheck reports as SC2182 (error). Nothing ran shellcheck over the
-    # git hooks. All three are clean at warning level, so any new warning
-    # fails here. Observed: under 0.1 min.
-    timeout-minutes: 15
-    name: Shellcheck (git hooks)
-    runs-on: ubuntu-24.04
-    # GitHub-hosted on purpose: shell scripts, arch-independent, and the
-    # image ships shellcheck, as the bench-scripts job above relies on.
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Shellcheck (bash)
-        run: shellcheck -s bash -S warning .githooks/pre-push .githooks/pre-commit .githooks/commit-msg
-      # The pre-push hook runs this helper for every push that holds a tag.
-      - name: Shellcheck (sh, tag proof picker)
-        run: shellcheck -s sh -S warning scripts/pick-tag-proof.sh
-
-  # Reduced feature combinations must keep compiling AND lint-clean (lib and
-  # test code). --all-features alone let `#[cfg]`-gating rot: at one point 7
-  # of 8 reduced combos failed to build. Compiling was not enough either: a
-  # lint that fires only with some features off (a `return` left as the tail
-  # once a `#[cfg(feature = "g729")]` block vanished) failed `cargo clippy`
-  # with the default features while every gate here was green. So each leg
-  # runs clippy, which checks everything `cargo check` does; the full test
-  # suite still runs under `check`.
-  features:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 13.4 min, the headless recipe
-    # leg alone (its full test suite took 10.1 of them), on ubuntu-24.04-arm
-    # with no cargo cache to restore (pull request #601, run 40815803913),
-    # before the combinations were folded into groups and moved to the
-    # overflow runners, where every run builds from nothing at the lowest
-    # CPU priority. The timeout leaves room for that.
-    # Slowest run measured on GitHub's runners: 13.4 min
-    timeout-minutes: 45
-    name: Features (group ${{ matrix.group }}, aarch64)
-    # Self-hosted because: the 21 feature combinations queued for GitHub's 20 concurrent hosted jobs, and the aarch64 host's overflow runners take them from what its local gates leave idle.
-    #
-    # The combinations, the tests that run beside them, and what each needs
-    # are listed in .github/feature-combos.txt. They ran as 21 hosted jobs,
-    # one per combination, until 2026-11-03. A free account runs at most 20
-    # hosted jobs at once, across every workflow, and on pull request #626's
-    # runs those legs, two to four minutes each of which about 1.5 was setup,
-    # queued for up to 29 minutes and held the runners the long jobs waited
-    # for (runs 41640843394 and 41729921358). Now two groups build them one
-    # after another, on the two aarch64 runners labeled `overflow`, whose
-    # services run at CPUWeight=1, IOWeight=1 and Nice=19, so they use only
-    # the CPU and I/O the host's local gates leave idle.
-    # scripts/check-feature-matrix.py's `partition` decides which group runs
-    # which, and scripts/tests/test_feature_matrix_groups.py holds it to every
-    # combination. The script says why the x86_64 runner is not a third pool.
-    #
-    # Pull requests reach a self-hosted runner here. The repository's fork
-    # pull request approval policy is `all_external_contributors` (checked
-    # 2026-11-03), so no workflow from a fork runs until a maintainer
-    # approves it, which is the condition the 2026-10-27 rule sets for a
-    # `pull_request` job on a self-hosted runner.
-    #
-    # The runner's own toolchain, targets and packages are used as they are:
-    # nothing is installed, and the script stops with the name of anything
-    # missing. The build directory is the job's own, under the runner's
-    # per-job temporary directory, and is removed however the job ends.
-    #
-    # A push to main asks for any of the host's four aarch64 runners (all
-    # carry `jetson`), not only the overflow pair: on 2026-11-11 the run for
-    # a push to main (run 42977445618) had its two groups queued for 34 and
-    # 68 minutes behind pull request and Dependabot runs. `runner_labels` in
-    # scripts/check-feature-matrix.py is the rule and renders this line;
-    # scripts/tests/test_feature_matrix_runner.py holds the two together.
-    #
-    # A release pull request (head branch `release/...` of this repository,
-    # never a fork's) asks for the four runners too: on 2026-11-14 release
-    # PR #808's two groups queued from 23:15Z behind another pull request's
-    # job on the overflow pair.
-    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","jetson"]') || fromJSON('["self-hosted","overflow"]') }}
-    strategy:
-      fail-fast: false
-      matrix:
-        group: [0, 1]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
-          # The headless recipe's suite includes
-          # site_advertises_only_a_released_version, which asks git whether
-          # published_version has a matching tag. actions/checkout fetches NO
-          # tags by default, so that gate saw zero and refused to answer --
-          # correctly, but it turned CI red on a release commit. Fetch them so
-          # the gate is real here rather than skipped where it matters most.
-          fetch-tags: true
-          fetch-depth: 0
-
-      # Each combination of this group, linted with its tests, then the
-      # tests the file lists beside it. Every command runs even after one
-      # fails, and the step fails if any did. The corpus variables are
-      # removed so no test reads captures outside the checkout. The pre-push
-      # hook leaves this to CI; the same script with no arguments runs every
-      # lint locally.
-      # A `suite` combination runs through scripts/parallel-tests.py, under
-      # the cargo-nextest version .config/nextest.toml pins.
-      # Every platform's crates first, as in `test`: scripts/check-suite-fetch.py.
-      # A fetch builds nothing; the build directory is set here too so that
-      # no cargo command of this self-hosted job runs without it.
-      - name: Fetch every platform's crates
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
-        run: cargo fetch --locked
-
-      - name: Install cargo-nextest
-        uses: ./.github/actions/nextest
-
-      # The build directory is set per step: the `runner` context exists in
-      # a step's env, not in the job's.
-      - name: Lint and test the feature combinations
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
-        run: env -u SIPNAB_CORPUS -u SIPNAB_VCON_DATASETS python3 scripts/check-feature-matrix.py --group ${{ matrix.group }} --pool overflow
-
-      - name: Remove the build directory
-        if: always()
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
-        run: rm -rf "$CARGO_TARGET_DIR"
-
-  # What `cargo publish` would upload, built from its own files alone.
-  # `tests/crate_package_test.rs` packages without compiling, so it catches a
-  # missing dependency version, the size limit, an embedded file left out of
-  # `include`, and a second binary. This job runs the VERIFYING package, which
-  # unpacks each .crate and builds it with default features. So anything the
-  # build reads that the allowlist does not ship fails here, not at
-  # `cargo publish`. All three crates in one command, so sipnab's path
-  # dependencies are resolved against the freshly packaged sipnab-bpf-types
-  # and sipnab-g729 rather than crates.io, which may not have them yet.
-  crate-package:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. A cold default-feature build.
-    timeout-minutes: 40
-    name: Crate package (cargo package, verified)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
-      - name: Free disk space
-        uses: ./.github/actions/free-disk
-
-      - name: Install system deps
-        uses: ./.github/actions/system-deps
-        with:
-          packages: libpcap-dev libasound2-dev
-
-      - uses: ./.github/actions/rust-toolchain
-      - name: Package and verify the three crates
-        run: cargo package --locked -p sipnab-bpf-types -p sipnab-g729 -p sipnab
 
   audit:
     if: github.event_name != 'schedule'
@@ -1496,196 +1088,6 @@ jobs:
       - name: Check fuzz targets
         run: cd fuzz && cargo check
 
-  # Kani, a bounded model checker for Rust, proves every `#[kani::proof]`
-  # harness under src/: for each one, that no input within its stated bound
-  # panics, reads out of bounds, overflows or breaks the harness's
-  # assertions. docs/internals/testing.md ("Kani proofs") lists each proof,
-  # its bound and what it does not cover.
-  #
-  # Three pins, each exact. Kani 0.68.0 is the `kani-verifier` crate at that
-  # version, built with `--locked`; its release bundle (the compiler, CBMC
-  # and Kani's own standard library) is one archive checked against
-  # KANI_SHA256; and the bundle is built against exactly one nightly, the one
-  # its `rust-toolchain-version` file names, which is KANI_TOOLCHAIN. Kani
-  # refuses to set up with any other. To move Kani, change the three values
-  # together: the hash is the asset's `digest` in `gh api
-  # repos/model-checking/kani/releases/tags/kani-<version>`.
-  kani:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes.
-    timeout-minutes: 30
-    name: Kani proofs
-    # ubuntu-24.04-arm: the proofs are of the aarch64 build, the one the
-    # Linux leg of Check and the suite also build.
-    runs-on: ubuntu-24.04-arm
-    env:
-      KANI_VERSION: '0.68.0'
-      KANI_TOOLCHAIN: 'nightly-2026-08-21'
-      KANI_SHA256: '0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c'
-      # Not the workflow's -Dwarnings: Kani compiles with its own nightly,
-      # and a lint that nightly has and the stable pin does not would fail a
-      # proof for a reason that is not the proof. Check and the feature
-      # matrix hold the warnings on the stable pin.
-      RUSTFLAGS: ''
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
-      # The nightly the bundle was built against, through the retrying
-      # installer, so Kani's own setup downloads no toolchain.
-      - uses: ./.github/actions/rust-toolchain
-        with:
-          toolchain: ${{ env.KANI_TOOLCHAIN }}
-      - name: Install libpcap
-        uses: ./.github/actions/system-deps
-        with:
-          packages: libpcap-dev
-      - name: Fetch the Kani bundle (pinned, cached)
-        id: bundle
-        uses: ./.github/actions/pinned-download
-        with:
-          name: kani
-          version: ${{ env.KANI_VERSION }}
-          sha256: ${{ env.KANI_SHA256 }}
-          url: https://github.com/model-checking/kani/releases/download/kani-${{ env.KANI_VERSION }}/kani-${{ env.KANI_VERSION }}-aarch64-unknown-linux-gnu.tar.gz
-          file: kani.tar.gz
-      # `cargo kani setup` with both `--use-local-*` options unpacks the
-      # verified archive and links the installed toolchain; it downloads
-      # nothing. Without them it fetches the bundle itself, unchecked.
-      - name: Install Kani
-        env:
-          KANI_BUNDLE: ${{ steps.bundle.outputs.path }}
-        run: |
-          set -euo pipefail
-          cargo install --locked kani-verifier --version "$KANI_VERSION"
-          cargo kani setup --use-local-bundle "$KANI_BUNDLE" --use-local-toolchain "$(rustc --print sysroot)"
-          cargo kani --version
-      # `mcp-http` on top of the default features: the login throttle is
-      # compiled only with it. `--lib`: every harness is in the library, and
-      # without it Kani compiles the crate a second time for the binary. A
-      # harness added outside the library fails the count below.
-      #
-      # RUSTFLAGS is unset here, not empty: Kani appends its own flags to
-      # the variable and hands the compiler each piece, so the job's empty
-      # value becomes an empty argument, which rustc reads as a second
-      # input file ("multiple input filenames provided").
-      - name: Prove every harness
-        run: |
-          set -o pipefail
-          unset RUSTFLAGS
-          cargo kani --lib --features mcp-http 2>&1 | tee kani.log
-      # `cargo kani` succeeds when it finds no harness at all. The count it
-      # proved must be the count of `#[kani::proof]` attributes in the tree,
-      # so a harness that stops being compiled fails here instead of passing
-      # unproved.
-      - name: Every harness in the tree was proved
-        run: |
-          set -euo pipefail
-          want=$(grep -rhoE '^\s*#\[kani::proof\]' src | wc -l || true)
-          got=$(sed -n 's/^Complete - \([0-9][0-9]*\) successfully verified harnesses, 0 failures, \([0-9][0-9]*\) total\.$/\1 \2/p' kani.log)
-          echo "harnesses in src/: $want; proved and total: ${got:-none reported}"
-          if [ "$want" -eq 0 ] || [ "$got" != "$want $want" ]; then
-            echo "::error::Kani proved '${got:-nothing}' of the $want harnesses under src/"
-            exit 1
-          fi
-          {
-            echo "### Kani proofs"
-            echo
-            echo "$want of $want harnesses proved, with Kani $KANI_VERSION."
-            echo
-            echo '```text'
-            grep -E '^(Checking harness |VERIFICATION:- |Verification Time: )' kani.log
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # Miri interprets the compiled program and stops at undefined behavior the
-  # tests reach: a read outside an allocation, a use after free, a reference
-  # made from a dangling or misaligned pointer, a data race, an invalid value.
-  # The borrow checker stops at `unsafe`; this is what looks inside it.
-  #
-  # Miri has no model of most of libc and none of libpcap, and most of
-  # sipnab's `unsafe` is a call into one of them. So the job runs the unit
-  # tests of the modules whose `unsafe` Miri can execute, named in
-  # ops/miri/unit-tests.txt, and docs/internals/testing.md ("Miri") lists the
-  # modules it cannot run and the call that stops each.
-  #
-  # The nightly is pinned to a date, like every other tool here: Miri changes
-  # with the compiler, and a floating nightly would fail this job for a
-  # change nobody made. Moving it is a commit.
-  miri:
-    if: github.event_name != 'schedule'
-    # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 26.5 min.
-    timeout-minutes: 45
-    name: Miri (unit tests of the unsafe modules)
-    runs-on: ubuntu-24.04-arm
-    env:
-      MIRI_TOOLCHAIN: 'nightly-2026-10-24'
-      # Not the workflow's -Dwarnings: the nightly has lints the stable pin
-      # does not, and Check holds the warnings on the stable pin.
-      RUSTFLAGS: ''
-      # The tests read the clock, the environment and scratch files. Miri
-      # refuses all three unless its isolation is off.
-      MIRIFLAGS: -Zmiri-disable-isolation
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          # Do not leave GITHUB_TOKEN in .git/config for later steps or
-          # third-party actions to read. Nothing here pushes with it:
-          # wiki-sync and release pass the token explicitly via GH_TOKEN.
-          persist-credentials: false
-      # rust-src: Miri builds its own standard library from source.
-      - uses: ./.github/actions/rust-toolchain
-        with:
-          toolchain: ${{ env.MIRI_TOOLCHAIN }}
-          components: miri,rust-src
-      - name: Install libpcap
-        uses: ./.github/actions/system-deps
-        with:
-          packages: libpcap-dev
-      - name: Build the standard library for Miri
-        run: cargo miri setup
-      # The record the eBPF program and sipnab share: every test of the
-      # crate, its doctests included.
-      - name: Run sipnab-bpf-types under Miri
-        run: cargo miri test -p sipnab-bpf-types
-      # One libtest argument a line in the list: a module filter, or a
-      # `--skip=` with the reason above it.
-      - name: Run the listed unit tests under Miri
-        run: |
-          set -euo pipefail
-          mapfile -t args < <(grep -vE '^[[:space:]]*(#|$)' ops/miri/unit-tests.txt)
-          cargo miri test --lib -- "${args[@]}" 2>&1 | tee miri.log
-      # A filter that matches no test passes with nothing run, so a renamed
-      # module would leave the job green over nothing.
-      - name: Every listed module ran a test
-        run: |
-          set -euo pipefail
-          missing=0
-          while IFS= read -r filter; do
-            ran=$(grep -cF "test $filter" miri.log || true)
-            echo "$filter $ran test line(s)"
-            if [ "$ran" -eq 0 ]; then
-              echo "::error::ops/miri/unit-tests.txt lists $filter and no test under it ran"
-              missing=1
-            fi
-          done < <(grep -vE '^[[:space:]]*(#|--|$)' ops/miri/unit-tests.txt)
-          {
-            echo "### Miri"
-            echo
-            echo '```text'
-            grep -E '^test result: ' miri.log
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$missing"
-
-  # Single aggregate gate for branch protection: green only if every other
-  # job succeeded. Require just this check so the protection rule survives
-  # matrix changes without re-listing per-job contexts.
   code-scanning-clean:
     if: github.event_name != 'schedule'
     name: Code scanning has no open alerts
@@ -1724,7 +1126,7 @@ jobs:
 
   ci-success:
     # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 0.0 min, but it waits on 18 needs.
+    # group, which never supersedes. Observed: 0.0 min, but it waits on its needs.
     timeout-minutes: 10
     name: CI success
     # Not on the nightly schedule: that run starts the macOS jobs only, and
@@ -1736,17 +1138,21 @@ jobs:
     # "every other job" — so install-sh and deb-package could both fail with
     # the one required check on main still green.
     #
-    # The macOS-only jobs (check-macos, test-macos, symbol-split-macos) are
+    # The macOS-only jobs (check-macos, test-macos) are
     # left out on purpose, and this list
     # is the one place that rule lives: no pull request runs them, and on
     # main a macOS failure still fails the CI run, which the tag gate
     # refuses. See the comment on check-macos;
     # the_macos_leg_blocks_main_and_no_pull_request in site_journey_test.rs
     # holds it.
-    needs: [check, test, test-results, hook-shellcheck, install-sh, deb-package, rpm-packaging,
-            homebrew-formula, tsan-verdict, bench-scripts, features,
-            crate-package, audit, fuzz-check, kani, miri,
-            code-scanning-clean, symbol-split, pre-push-scenarios]
+    #
+    # This file is tier 1 of three. The feature matrix, Kani, Miri and the
+    # RPM packaging job are tier 2 (ci-extended.yml, `CI extended success`);
+    # the crate package and the symbol split are tier 3 (ci-full.yml,
+    # `CI full success`). Neither blocks a merge; both block a release
+    # (scripts/release-train.py, scripts/tier-gate.py).
+    needs: [check, check-python, check-formal, test, test-results, scripts,
+            pre-push-scenarios, audit, fuzz-check, code-scanning-clean]
     runs-on: ubuntu-24.04
     steps:
       - name: Verify all required jobs succeeded

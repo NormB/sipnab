@@ -79,11 +79,13 @@ So a green `--features full` says nothing about whether `--features tls` alone
 compiles.
 That is exactly why CI has a feature matrix.
 
-## The twenty-two workflows
+## The twenty-four workflows
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | The merge gate. See below. The macOS jobs run on no pull request: on a push to `main`, nightly, where they are the only jobs, and on a manual run. See [The macOS jobs](#the-macos-jobs). |
+| `ci.yml` | push to main, PR, nightly cron (00:52 UTC) + manual | Tier 1 of CI, the merge gate. See below. The macOS jobs run on no pull request: on a push to `main`, nightly, where they are the only jobs, and on a manual run. See [The macOS jobs](#the-macos-jobs). |
+| `ci-extended.yml` | push to main, PR from a branch of this repository (never a fork's), manual | Tier 2 of CI: the feature matrix, Kani, Miri and the RPM packaging job. `CI extended success` reports on the pull request and blocks a release, not a merge. See [Three tiers](#three-tiers). |
+| `ci-full.yml` | push to main, nightly cron (01:17 UTC), manual, and a release pull request (a head branch of this repository whose name starts with `release/`) | Tier 3 of CI: the verified crate package and the symbol split. `CI full success` blocks a release. An ordinary pull request's run skips every job. See [Three tiers](#three-tiers). |
 | `cert-expiry.yml` | daily at 07:10 UTC, and on a push to `main` that changes it or a file it reads | Reads the EDGE and the ORIGIN certificates for sipnab.com and fails with three weeks to spare. Both, because the public name resolves to the CDN: on 2026-09-11 the edge certificate was healthy with 85 days left while the origin had expired and every visitor got a 526. It also refuses a CNAME that disagrees with `base_url`, which is what had been dropping the certificate on every deploy. Its step that checks the live page names `published_version` runs on the schedule and a manual run only, never on a push: the push that moves `published_version` comes before the deploy that makes the page name it |
 | `quality.yml` | push to main, PR, weekly cron (Wednesdays 04:23 UTC) + manual | Line coverage (`cargo-llvm-cov`), clippy SARIF upload, and the prose gates below on push and PR. Branch coverage (nightly) runs on the schedule, where it is the only job, and on a manual run, alongside the rest. Not required by `ci-success`. |
 | `codeql.yml` | push to main, PR, weekly cron (Tuesdays 02:34 UTC) | GitHub's static analysis. |
@@ -104,7 +106,7 @@ That is exactly why CI has a feature matrix.
 | `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](../../bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. |
 | `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
 | `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, on the self-hosted runner, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
-| `rerun-not-acquired.yml` | when a `CI` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
+| `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
 ### Scorecard token
 
@@ -459,11 +461,9 @@ Troubleshooting:
 
 ### What actually gates a merge
 
-`ci-success` requires every other job in `ci.yml` but the macOS leg of Check — eighteen of them: **`check`,
-`test`, `test-results`, `install-sh`, `deb-package`, `rpm-packaging`,
-`homebrew-formula`, `tsan-verdict`, `bench-scripts`, `features`,
-`crate-package`, `audit`, `fuzz-check`, `kani`, `miri`, `code-scanning-clean`,
-`symbol-split`, `pre-push-scenarios`**.
+`ci-success` requires every other job in `ci.yml` but the macOS jobs, ten of them: **`check`,
+`check-python`, `check-formal`, `test`, `test-results`, `scripts`,
+`pre-push-scenarios`, `audit`, `fuzz-check`, `code-scanning-clean`**.
 
 `ci_success_gates_every_job` in
 [`site_journey_test`](../../tests/site_journey_test.rs) holds the list to that.
@@ -488,9 +488,46 @@ Troubleshooting:
   and the job failed 147 s before CodeQL uploaded the analysis, with no alert open.
 - [`test_code_scanning_wait.py`](../../scripts/tests/test_code_scanning_wait.py) holds the rule.
 
+#### Three tiers
+
+CI has three tiers since 2026-12-17.
+Over the 20 pull requests merged before that day, a pull request took 44 minutes (median) and 164 (p90) from its push to a green `CI success`.
+Most of that time went to waiting for a runner, not to running.
+
+- **Tier 1, `ci.yml`, `CI success`**: the merge gate, the one required status check of this workflow.
+  It runs on GitHub's runners only, and every job in it caught a defect or costs little.
+  - Check's Python tests and its full replay of the TLA+ model are jobs of their own, `check-python` and `check-formal`, beside Check.
+    They took 8.4 and 4.3 of Check's 24 minutes.
+  - The suite runs in three shards, not two.
+  - The six script jobs (the installer, the deb, the Homebrew formula, the ops scripts, the bench script, the hooks' shellcheck) are one job, `scripts`.
+    Each step takes under 0.3 minutes, and each job had waited 9 to 23 minutes (median) for a runner.
+- **Tier 2, `ci-extended.yml`, `CI extended success`**: `features`, `kani`, `miri` and `rpm-packaging`.
+  - It runs on every push to `main` and on a pull request from a branch of this repository.
+    The feature matrix and the RPM job take self-hosted runners, so each job has the job-level condition that skips a fork's pull request.
+  - The feature matrix caught defects that nothing in tier 1 catches: per-combination clippy failures on 3 of the 20 pull requests.
+    It does not block the merge; it blocks the release.
+  - Kani and Miri stay on GitHub's `ubuntu-24.04-arm` runners.
+    Their setup installs a toolchain and makes it the default, which on the shared self-hosted machine would change what its local builds use.
+- **Tier 3, `ci-full.yml`, `CI full success`**: `crate-package`, `symbol-split` and `symbol-split-macos`.
+  - It runs on every push to `main`, nightly, on a manual run and on a release pull request.
+    An ordinary pull request starts the workflow and skips every job, the aggregator too.
+  - None of these failed on a pull request in the window, and each checks what a release ships.
+  - `symbol-split-macos` runs on no pull request, a release one included, for the reason in [The macOS jobs](#the-macos-jobs).
+  - `quality.yml`'s `bench` job is tier 3 too: it runs on a push to `main` and on a release pull request only.
+- **Branch protection** requires `CI success`, `Commit messages and PR title name no private identity` and `DCO`, unchanged.
+  `CI extended success` and `CI full success` are not required: each reports on the pull request.
+- **The release** requires all three tiers.
+  - [`scripts/release-train.py`](../../scripts/release-train.py) waits until both aggregators appear in the release pull request's checks, and lands only when each concluded `success` on its head.
+    `skipped` stops the train.
+  - `release.yml`'s preflight runs [`scripts/tier-gate.py`](../../scripts/tier-gate.py) on the tagged commit.
+    `CI full success` must have passed on that commit, or on the head of the merged pull request with the same tree.
+    This stops a tag pushed outside the train.
+- `ci_success_gates_every_job` and `each_ci_tier_gates_every_job_and_keeps_forks_off_its_runners` in
+  [`site_journey_test`](../../tests/site_journey_test.rs) hold each aggregator to every job of its file, and each tier's jobs to the events above.
+
 #### The macOS jobs
 
-`ci-success` leaves out the macOS jobs, `check-macos`, `test-macos` and `symbol-split-macos`, on purpose.
+`ci-success` leaves out the macOS jobs, `check-macos` and `test-macos`, on purpose, and tier 3 runs `symbol-split-macos` on no pull request.
 Since 2026-12-14 no pull request runs them either.
 
 - GitHub runs five macOS jobs at a time for an account, and its macOS runners are short of capacity.
@@ -530,7 +567,7 @@ Since 2026-12-14 no pull request runs them either.
   - No job runs on macOS beside another OS: `needs` takes a matrix job whole, so such a job would either block pull requests on macOS or leave its other leg out of the required check.
   - Each macOS job has that one job-level `if:` and no `continue-on-error`. Every other job skips the schedule and no other event.
   - `ci.yml` runs on every push to `main`, every pull request, a schedule and a manual run.
-  - `check-macos` runs `check`'s steps through the YAML alias `*check-steps`, `test-macos` runs `test`'s through `*test-steps`, and `symbol-split-macos` runs `symbol-split`'s through `*symbol-split-steps`, so the legs cannot drift.
+  - `check-macos` runs `check`'s steps through the YAML alias `*check-steps`, `test-macos` runs `test`'s through `*test-steps`, and in `ci-full.yml` `symbol-split-macos` runs `symbol-split`'s through `*symbol-split-steps`, so the legs cannot drift.
 
 The rest of this section describes five of them.
 Their contents are worth spelling out.
@@ -542,10 +579,10 @@ Their contents are worth spelling out.
   - [`scripts/check-rustfmt.sh`](../../scripts/check-rustfmt.sh) (the pinned nightly rustfmt)
   - `cargo doc --no-deps --all-features --workspace`
   - plus the `--ignored` PTY TUI end-to-end tests
-  - On Linux it also compiles the Python clients under `clients/python/`.
-    It runs `pytest` over their tests and `scripts/tests`.
-    The pre-commit hook runs `scripts/tests` on every commit except a release-only one, whatever the commit stages: those tests read documentation pages and workflows too.
-- **`features`**: `cargo clippy --no-default-features --features X --tests
+- **`check-python`**: compiles the Python clients under `clients/python/`, and runs `pytest` over their tests and `scripts/tests`.
+  The pre-commit hook runs `scripts/tests` on every commit except a release-only one, whatever the commit stages: those tests read documentation pages and workflows too.
+- **`check-formal`**: replays every trace of the TLA+ model through the dialog tracker.
+- **`features`** (tier 2): `cargo clippy --no-default-features --features X --tests
   -- -D warnings` across twenty-one feature sets.
   - [`.github/feature-combos.txt`](../../.github/feature-combos.txt) lists the sets, the tests that run beside them, what each needs from the machine, and which sets the pre-push hook lints as well (`hook`).
   - The sets: each of `native`, `tls`, `api`, `mcp`, `hep`,
@@ -566,7 +603,8 @@ Their contents are worth spelling out.
       The one tool a job fetches, the pinned cargo-nextest that runs the `suite` set, goes into the job's own temporary directory.
     - Each job builds in its own directory under the runner's per-job temporary directory, and its last step removes it, `if: always()`.
     - The RPM packaging job, on the x86_64 runner, refuses to start with less than 25 GiB free ([`scripts/ci-disk-floor.sh`](../../scripts/ci-disk-floor.sh)).
-    - The repository's fork pull request approval policy is `all_external_contributors`, so no workflow from a fork reaches these runners before a maintainer approves it.
+    - A fork's pull request skips these jobs: each has a job-level condition that runs it on a pull request from a branch of this repository only.
+      The repository's fork pull request approval policy, `all_external_contributors`, holds a fork's workflow until a maintainer approves it besides.
   - `wasm` is lib-only, and gets a `cargo check` of the library for the
     `wasm32-unknown-unknown` target instead.
   - Clippy, not `cargo check`: it compiles the same code and also denies
@@ -598,7 +636,7 @@ Their contents are worth spelling out.
 - **`test-macos`**: the same suite on macOS, through `test`'s steps (`*test-steps`), in shards by the same rule.
 - **`audit`**: `cargo-audit` and `cargo-deny`.
 - **`fuzz-check`**: the `fuzz/` workspace compiles.
-- **`kani`**: Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](testing.md#kani-proofs).
+- **`kani`** (tier 2): Kani proves every `#[kani::proof]` harness under `src/`. See [Kani proofs](testing.md#kani-proofs).
   - It runs on `ubuntu-24.04-arm`, so the proofs are of the aarch64 build.
   - Three values in the job pin the tool, and they move together:
     - `KANI_VERSION` is the `kani-verifier` crate, installed with `--locked`.
@@ -606,14 +644,14 @@ Their contents are worth spelling out.
     - `KANI_TOOLCHAIN` is the one nightly that bundle works with.
   - `cargo kani setup` takes the checked bundle and the installed toolchain, so it downloads nothing itself.
   - The job fails when the count of proved harnesses is not the count of `#[kani::proof]` attributes under `src/`.
-- **`miri`**: Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](testing.md#miri).
+- **`miri`** (tier 2): Miri runs the unit tests of the modules whose `unsafe` it can execute, and stops at undefined behavior. See [Miri](testing.md#miri).
   - [`ops/miri/unit-tests.txt`](../../ops/miri/unit-tests.txt) names the tests, and the job also runs every test of the `sipnab-bpf-types` crate.
   - `MIRI_TOOLCHAIN` pins the nightly by date. Miri ships with the compiler, so that one value pins both.
   - The job fails when a listed module ran no test.
 
 #### The suite in shards
 
-The `test` job runs the Linux suite on two runners at once.
+The `test` job runs the Linux suite on three runners at once.
 
 - Measured on run 41620629642 (2026-11-03), before the split:
   - Check (ubuntu-latest) took 20.3 minutes, 12.3 of them in its Test step.

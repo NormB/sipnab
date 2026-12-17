@@ -91,7 +91,7 @@ RERUN_CONCLUSIONS = ("failure", "cancelled")
 
 # The workflows whose runs .github/workflows/rerun-not-acquired.yml looks into,
 # by the names they carry (its `workflows:` list; a test holds the two equal).
-WORKFLOWS = ("CI", "Release")
+WORKFLOWS = ("CI", "CI extended", "CI full", "Release")
 
 PER_PAGE = 100
 # 50 pages of 100: more jobs than one run can hold.
