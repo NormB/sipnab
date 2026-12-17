@@ -886,23 +886,34 @@ impl SipnabMcp {
                          itself, not a string holding it",
                     ));
                 }
-                // A signed or encrypted container is validated by the
-                // unsigned vCon inside, opened by the readers' one step.
+                // The report `--vcon-validate` and `POST /v1/vcon/validate`
+                // give: a signed or encrypted container is validated by the
+                // unsigned vCon inside, or judged as a reader without keys
+                // judges it.
                 let bytes = serde_json::to_vec(&container).map_err(|e| {
                     rmcp::ErrorData::internal_error(format!("re-encoding the container: {e}"), None)
                 })?;
-                let (container, _) =
-                    crate::capture::vcon_input::open_bytes(&bytes).map_err(|e| {
+                let answer =
+                    crate::output::query::vcon_validate::validate_bytes(&bytes).map_err(|e| {
                         errors::refuse_param(Reason::InvalidValue, "container", e.to_string())
                     })?;
-                if let Some(why) = crate::capture::vcon_input::critical_refusal(&container) {
-                    return Err(errors::refuse_param(
-                        Reason::InvalidValue,
-                        "container",
-                        format!("sipnab must not validate this vCon container: {why}"),
-                    ));
+                let row = |f: crate::output::query::vcon_validate::VconFinding| ValidationFinding {
+                    instance_path: f.instance_path,
+                    keyword: f.keyword,
+                    detail: f.detail,
+                };
+                ValidateVconResponse {
+                    schema_version: answer.schema_version,
+                    verdict: answer.verdict,
+                    syntax: answer.syntax,
+                    draft: answer.draft,
+                    schema_path: answer.schema_path,
+                    schema_id: answer.schema_id,
+                    errors: answer.errors.into_iter().map(row).collect(),
+                    notes: answer.notes.into_iter().map(row).collect(),
+                    call_id: None,
+                    capture_identity: None,
                 }
-                self.validate_container(&container)?
             }
         };
 

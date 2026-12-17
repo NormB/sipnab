@@ -438,8 +438,9 @@ any call.
   it. The terminal UI holds the audio of the calls it shows in memory
   ([Audio retention budget](config-reference.md#audio-retention-budget)).
 - **Redaction.** `--redact` replaces identities, addresses and hostnames in an
-  exported vCon with keyed pseudonyms, and deletes inline audio
-  ([the `--redact` flags](cli-reference.md#output)).
+  exported vCon with references, and deletes inline audio
+  ([the `--redact` flags](cli-reference.md#output),
+  [Redact a container](vcon.md#redact-a-container)).
 - **Stopping on request.** A running capture can stop writing call content and
   start again without a restart
   ([Stop writing call content partway through a run](vcon.md#stop-writing-call-content-partway-through-a-run)).

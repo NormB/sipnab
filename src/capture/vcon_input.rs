@@ -340,10 +340,27 @@ pub fn unsupported_critical(container: &serde_json::Value) -> Vec<String> {
             .collect(),
         _ => Vec::new(),
     };
+    let supported = SUPPORTED_CRITICAL.read();
     listed
         .into_iter()
-        .filter(|name| !crate::output::vcon::DECLARED_EXTENSIONS.contains(&name.as_str()))
+        .filter(|name| {
+            !crate::output::vcon::DECLARED_EXTENSIONS.contains(&name.as_str())
+                && !supported.contains(name)
+        })
         .collect()
+}
+
+/// The extension names `[vcon_input] supported_critical` adds to those
+/// sipnab implements.
+#[cfg(feature = "vcon")]
+static SUPPORTED_CRITICAL: parking_lot::RwLock<Vec<String>> = parking_lot::RwLock::new(Vec::new());
+
+/// Take `names` in a container's `critical` as supported, beside the
+/// extensions sipnab implements: `[vcon_input] supported_critical`, the
+/// operator's statement that whatever reads sipnab's results supports them.
+#[cfg(feature = "vcon")]
+pub fn set_supported_critical(names: Vec<String>) {
+    *SUPPORTED_CRITICAL.write() = names;
 }
 
 /// Why sipnab must not read `container`, when its `critical` lists an
@@ -361,12 +378,17 @@ pub fn critical_refusal(container: &serde_json::Value) -> Option<String> {
     let draft = crate::output::vcon_schema::Syntax::named(&container["vcon"])
         .unwrap_or(crate::output::vcon_schema::Syntax::V0_5_0)
         .draft();
+    let supported: Vec<String> = crate::output::vcon::DECLARED_EXTENSIONS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .chain(SUPPORTED_CRITICAL.read().iter().cloned())
+        .collect();
     Some(format!(
         "its critical parameter lists {}, which sipnab does not support, and \
          {draft} section 4.1.4 forbids processing a vCon that \
          lists an unsupported critical extension. sipnab supports {}",
         unsupported.join(", "),
-        crate::output::vcon::DECLARED_EXTENSIONS.join(" and ")
+        supported.join(" and ")
     ))
 }
 
@@ -410,9 +432,9 @@ pub fn reset_read_report() {
 
 #[cfg(feature = "vcon")]
 pub use reader::{
-    ContainerError, ReaderKeys, Rebuilt, RebuiltMessage, Refused, form_of_bytes, into_stores,
-    open_bytes, opener, packets, read_file, read_file_reporting, read_file_reporting_no_links,
-    read_opened, rebuild, set_reader_keys,
+    ContainerError, Opened, ReaderKeys, Rebuilt, RebuiltMessage, Refused, form_of_bytes,
+    into_stores, open_bytes, open_bytes_reporting, opener, packets, read_file, read_file_reporting,
+    read_file_reporting_no_links, read_opened, rebuild, set_reader_keys,
 };
 
 #[cfg(all(feature = "native", not(feature = "vcon")))]
@@ -967,6 +989,48 @@ mod reader {
             value,
             unwrapped.layers.iter().map(ToString::to_string).collect(),
         ))
+    }
+
+    /// What [`open_bytes_reporting`] found.
+    #[derive(Debug)]
+    pub enum Opened {
+        /// The unsigned vCon, its bytes, and each signature read without
+        /// being verified ([`crate::output::vcon_jose::Unwrapped::not_verified`]).
+        Vcon {
+            /// The vCon.
+            value: Value,
+            /// Its bytes, as the innermost layer held them.
+            unsigned: Vec<u8>,
+            /// Why each unverified signature was not verified.
+            not_verified: Vec<String>,
+        },
+        /// An encrypted container the reader has no key for, judged by its
+        /// members and headers ([`crate::output::vcon_jose::encrypted_layout`]).
+        Sealed(Result<(), String>),
+    }
+
+    /// [`open_bytes`] for the validate report: what a reader without keys
+    /// can judge is judged, as [`crate::output::vcon_jose::Opener::unwrap_reporting`]
+    /// says, and nothing is fetched that `open_bytes` would not fetch.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_bytes`].
+    pub fn open_bytes_reporting(bytes: &[u8]) -> Result<Opened, ContainerError> {
+        use crate::output::vcon_jose::Reported;
+        let cap = usize::try_from(MAX_CONTAINER_BYTES).unwrap_or(usize::MAX);
+        let reported = opener()
+            .and_then(|opener| opener.unwrap_reporting(bytes, cap))
+            .map_err(ContainerError::Unopened)?;
+        match reported {
+            Reported::Sealed(layout) => Ok(Opened::Sealed(layout)),
+            Reported::Unwrapped(unwrapped) => Ok(Opened::Vcon {
+                value: serde_json::from_slice(&unwrapped.unsigned)
+                    .map_err(|e| ContainerError::NotJson(e.to_string()))?,
+                unsigned: unwrapped.unsigned,
+                not_verified: unwrapped.not_verified,
+            }),
+        }
     }
 
     /// Validate `container` and rebuild every SIP message it stores.

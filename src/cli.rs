@@ -1885,10 +1885,18 @@ pub struct OutputArgs {
     )]
     pub vcon_out: Option<std::path::PathBuf>,
 
-    /// Pseudonymize identities, addresses and hostnames in exported
-    /// containers.
+    /// Redact identities, addresses and hostnames in exported containers.
     ///
-    /// Not masking. Every identity becomes a keyed token that is equal exactly
+    /// A container of syntax 0.5.0, the default, takes each one out as
+    /// draft-ietf-vcon-vcon-core-05 section 4.1.16 asks: a reference
+    /// `__REDACTED_REF_n` stands in its place, and `redacted_strings` gives
+    /// the reference its type (`CONTACT_INFO`, `LOC_INFO` or `UNSPECIFIED`)
+    /// with no original. One string is one reference throughout the
+    /// container, and no reference joins two containers. Section 5.4 does
+    /// not recommend the keyed pseudonyms below.
+    ///
+    /// A container of the deprecated syntax 0.4.0 is pseudonymized, as
+    /// before. Every identity becomes a keyed token that is equal exactly
     /// when the original was equal, and every address goes through a
     /// prefix-preserving map, so "these forty failures came from one
     /// subscriber" and "the media went to a subnet the SDP never advertised"
@@ -1908,6 +1916,10 @@ pub struct OutputArgs {
     pub redact: bool,
 
     /// Read the redaction secret from this file instead of drawing a fresh one.
+    ///
+    /// The key makes the pseudonyms of a 0.4.0 container and the names of
+    /// redacted container files; a 0.5.0 container holds references, which
+    /// no key changes.
     ///
     /// Without it every run draws its own key, which is the safe default: the
     /// tokens cannot be joined against any other export and nothing anywhere
@@ -1944,6 +1956,10 @@ pub struct OutputArgs {
     pub redact_keep_prefix: Option<usize>,
 
     /// Write the token-to-original table to this file, mode 0600.
+    ///
+    /// A reference of a 0.5.0 container is a row `<uuid>/__REDACTED_REF_n`,
+    /// since each container numbers its own; a pseudonym is a row of its
+    /// own token.
     ///
     /// The reversal of every pseudonym the run produced, so it is exactly as
     /// sensitive as the capture it came from and is created with an explicit

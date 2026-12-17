@@ -420,9 +420,16 @@ fn redact_applies_to_rule_containers() -> Result<(), TestError> {
     let written = containers(&dir)?;
     assert_eq!(written.len(), 1, "{stderr}");
     assert_eq!(
-        written[0]["redacted_from"]["type"], "pseudonymized",
+        written[0]["redacted_from"]["type"], "UNSPECIFIED",
         "{}",
         written[0]["redacted_from"]
+    );
+    assert!(
+        written[0]["redacted_strings"]
+            .as_array()
+            .is_some_and(|entries| !entries.is_empty()),
+        "{}",
+        written[0]
     );
     Ok(())
 }

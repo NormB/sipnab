@@ -773,12 +773,28 @@ mod tests {
         ));
         let r = policy.redactor();
         v.redact(&r);
+        // The type of the entry `reference` names.
+        let kind = |reference: &str| {
+            v.redacted_strings
+                .iter()
+                .find(|e| reference == format!("__REDACTED_REF_{}", e.reference))
+                .map(|e| e.kind.as_str())
+        };
         let alice = &v.parties[2];
+        let (user, host) = alice
+            .sip
+            .as_deref()
+            .and_then(|sip| sip.strip_prefix("sip:"))
+            .and_then(|aor| aor.split_once('@'))
+            .ok_or("an AOR of references")?;
         assert_eq!(
-            alice.sip.as_deref(),
-            Some(r.uri("sip:alice@example.invalid").as_str())
+            (kind(user), kind(host)),
+            (Some("CONTACT_INFO"), Some("LOC_INFO"))
         );
-        assert_eq!(alice.name.as_deref(), Some(r.identity("Alice").as_str()));
+        assert_eq!(
+            kind(alice.name.as_deref().unwrap_or("")),
+            Some("CONTACT_INFO")
+        );
         let json = serde_json::to_string(&v)?;
         for original in ["alice@", "Alice", "15550100"] {
             assert!(

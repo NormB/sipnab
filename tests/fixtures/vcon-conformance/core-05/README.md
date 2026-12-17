@@ -12,10 +12,10 @@ of [vcon-server](https://github.com/NormB/vcon-server) at commit
 - [`manifest.json`](manifest.json) is the whole manifest: for each vector the
   section of the draft, the requirement in the draft's words, and whether a
   reader accepts or refuses the file.
-- `valid/` and `invalid/` hold the 141 vectors that are not an encrypted
-  vCon. The 10 encrypted ones are not copied: sipnab reads an encrypted vCon
-  only with the recipient's private key, and judges its layout once it has
-  decrypted it.
+- `valid/` and `invalid/` hold all 151 vectors. The report judges the 10
+  encrypted ones as vcon-server does, without a key: by the members and
+  headers of section 6.3, with a note that the vCon inside was not read.
+  `keys/` is not copied.
 - [`sipnab.json`](sipnab.json) is sipnab's statement, in the form of
   vcon-server's own `vcon-server.json`. It names the vectors that are not
   copied, and each copied vector where the validate report gives another

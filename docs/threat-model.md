@@ -302,7 +302,7 @@ Each item below is a threat the code does not fully answer today.
     ([`src/output/api.rs::authenticate`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs)).
   - On a shared host, every local user can read the capture through them.
 - **Authenticated clients see real data.**
-  - `--redact` replaces identities with pseudonyms in exported vCon containers
+  - `--redact` replaces identities with references in exported vCon containers
     only.
   - The REST API and MCP answer with the real addresses and identities.
     Neither calls the redactor

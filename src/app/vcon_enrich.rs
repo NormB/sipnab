@@ -1855,6 +1855,7 @@ mod tests {
                 dialog: Vec::new(),
                 attachments: Vec::new(),
                 analysis: Vec::new(),
+                redacted_strings: Vec::new(),
             },
             audio: Vec::new(),
             services: Vec::new(),

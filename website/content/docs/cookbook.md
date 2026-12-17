@@ -3312,7 +3312,7 @@ Export the dialogs as vCon containers. That export IS dialog-filtered:
 sipnab -N -I capture.pcap --export-vcon-when "from.user == '1001'" --export-vcon-dir ./out
 ```
 
-Or export those dialogs with the identifiers replaced by pseudonyms.
+Or export those dialogs with the identifiers taken out.
 `--redact` rewrites exported containers only. There is no redacted pcap, and `-O` with `--redact` and no vCon export stops with exit 2:
 
 ```bash
@@ -4216,7 +4216,7 @@ sipnab --completions zsh
 - The subscriber numbers may not leave the building in the clear.
 
 `--export-vcon-when` takes a filter. It writes one container per matching dialog into a directory.
-`--redact` turns every identity into a keyed pseudonym:
+`--redact` takes every identity out of the containers and leaves a reference in its place ([Redact a container](@/docs/vcon.md#redact-a-container)):
 
 ```bash
 sipnab -N -I capture.pcap --export-vcon-when "state == 'Failed'" --export-vcon-dir ./vcons --redact --vcon-digest
@@ -4262,21 +4262,19 @@ To check the containers later, save the lines and verify them from inside the ex
 
 **What to look for:**
 
-- Redaction is **not** masking.
-  - Every identity becomes a token that is equal exactly when the original was equal.
-  - Addresses go through a prefix-preserving map.
-  - So both of these are still answerable on the output:
-    - "these forty failures came from one subscriber",
-    - "the media went to a subnet no SDP advertised".
-- Two things go entirely, rather than becoming tokens: digest credentials and inline audio.
-  - No pseudonym of them carries diagnostic value.
+- Each identity becomes a reference such as `__REDACTED_REF_3`, numbered from 1 in each container.
+  - Within one container, one identity keeps one reference, so the container still shows who called whom.
+  - Across containers the references do not join: "these forty failures came from one subscriber" is no longer answerable on the output.
+  - `redacted_strings` gives each reference its type: contact, location or unspecified.
+  - [`[vcon] syntax = "0.4.0"`](@/docs/vcon.md#write-the-previous-syntax-for-a-store-that-needs-it) writes keyed pseudonyms instead, which do join across containers and keep an address's subnet.
+- Two things go entirely, rather than becoming references: digest credentials and inline audio.
 - Redaction affects the **serialized container only**.
   - The TUI, the reports and every in-process analysis keep the real values.
   - So a redacted export and a live triage session read the same capture.
 - Every run draws a fresh redaction key, unless you pass `--redact-key-file`.
-  - That default is the safe one.
-  - The tokens join against no other export, and nothing anywhere can reverse them.
-  - Supply a file when tokens must stay stable across captures or across hosts.
+  - The key names the container files, and makes the pseudonyms of a `0.4.0` container.
+  - That default is the safe one: nothing anywhere can reverse the names or the pseudonyms.
+  - Supply a file when the names, or the `0.4.0` pseudonyms, must stay stable across captures or across hosts.
   - The whole file is the secret, trailing newline included.
   - Understand what that buys whoever holds it.
 
@@ -4284,7 +4282,7 @@ To check the containers later, save the lines and verify them from inside the ex
 
 - `--export-vcon-when` takes the same expressions as `--filter`, aliases included.
   - `--export-vcon-when problems` exports every call `--problems` would select.
-- `--redact-map` is the reversal of every pseudonym the run produced.
+- `--redact-map` is the reversal of every reference and pseudonym the run produced.
   - So it is exactly as sensitive as the capture.
   - sipnab creates it mode 0600.
   - It **refuses to overwrite** an existing one. That file may be the map for containers already sent somewhere.

@@ -10243,7 +10243,8 @@ fn export_targets_after(
             match write_redaction_map(path, r) {
                 Ok(n) => stderr_line!(
                     "Wrote {n} token mapping(s) to '{}' (mode 0600). It reverses every \
-                     pseudonym in these containers, so it is as sensitive as the capture.",
+                     reference and pseudonym in these containers, so it is as sensitive \
+                     as the capture.",
                     path.display()
                 ),
                 Err(reason) => {
@@ -11754,6 +11755,7 @@ mod tests {
                 dialog: Vec::new(),
                 attachments: Vec::new(),
                 analysis: Vec::new(),
+                redacted_strings: Vec::new(),
             },
             audio: Vec::new(),
             services: Vec::new(),

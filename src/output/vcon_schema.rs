@@ -41,7 +41,13 @@
 //! must be a subset of `extensions`, a value an extension defines needs
 //! `extensions` to name one, and a member the draft removed must be absent:
 //! `rules_of_0_5_0` checks those, and reports each under the id of its rule
-//! in place of a schema keyword. A `__REDACTED_REF_n` that `redacted_strings`
+//! in place of a schema keyword. The same pass checks what else the prose
+//! asks and the schema cannot say: every index names an element of the array
+//! it points into, a session reference names a Session Object, a
+//! `channel-contributors` event names a `recording` and a channel below its
+//! count, a `did` is a DID, no two `redacted_strings` entries share a `ref`,
+//! an inline `content_hash` matches its bytes, and the vCon has a member of
+//! the unsigned form. A `__REDACTED_REF_n` that `redacted_strings`
 //! has no entry for is literal text by section 4.1.16 of the draft, so it is
 //! a note on the report and never a finding.
 //!
@@ -132,7 +138,7 @@ impl Syntax {
         clippy::panic,
         reason = "the schema text is a compile-time constant, not input, and every test that validates a vCon parses it first"
     )]
-    fn schema(self) -> &'static Value {
+    pub(crate) fn schema(self) -> &'static Value {
         static SCHEMAS: [OnceLock<Value>; 2] = [OnceLock::new(), OnceLock::new()];
         let slot = match self {
             Self::V0_4_0 => &SCHEMAS[0],
@@ -561,15 +567,7 @@ fn rules_of_0_5_0(container: &Value, out: &mut Vec<SchemaFinding>) {
         }
     }
 
-    let objects = |array: &'static str| {
-        container
-            .get(array)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .map(move |(index, object)| (format!("/{array}/{index}"), object))
-    };
+    let objects = |array: &'static str| objects_in(container, array);
     if extensions.is_empty() {
         // A removed type is reported once, under the rule that removed it.
         let removed_type =
@@ -687,6 +685,9 @@ fn rules_of_0_5_0(container: &Value, out: &mut Vec<SchemaFinding>) {
             });
         }
     }
+    indices_resolve(container, out);
+    channel_contributors(container, out);
+    member_rules(container, out);
     for (index, (path, analysis)) in objects("analysis").enumerate() {
         let own = |value: &Value| value.as_u64() == u64::try_from(index).ok();
         let lists_itself = match analysis.get("analysis") {
@@ -702,6 +703,417 @@ fn rules_of_0_5_0(container: &Value, out: &mut Vec<SchemaFinding>) {
             });
         }
     }
+}
+
+/// Each element of `container`'s array `array`, with its JSON pointer.
+fn objects_in<'a>(
+    container: &'a Value,
+    array: &'static str,
+) -> impl Iterator<Item = (String, &'a Value)> + 'a {
+    container
+        .get(array)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(move |(index, object)| (format!("/{array}/{index}"), object))
+}
+
+/// The rules of [`rules_of_0_5_0`] on single members: `4.4.6-did`,
+/// `4.8.1-unique`, `2.4.2-inline` and `6.4-no-form`.
+fn member_rules(container: &Value, out: &mut Vec<SchemaFinding>) {
+    let objects = |array: &'static str| objects_in(container, array);
+    for (path, party) in objects("parties") {
+        if let Some(did) = party.get("did").and_then(Value::as_str)
+            && !is_did(did)
+        {
+            out.push(SchemaFinding {
+                instance_path: format!("{path}/did"),
+                keyword: "4.4.6-did",
+                detail: format!(
+                    "`{did}` is not a DID: `did:`, a method of lower-case letters and digits, \
+                     `:` and an identifier, with no path, query or fragment"
+                ),
+            });
+        }
+    }
+    let mut refs = BTreeSet::new();
+    for (path, entry) in objects("redacted_strings") {
+        if let Some(reference) = entry.get("ref").and_then(Value::as_u64)
+            && !refs.insert(reference)
+        {
+            out.push(SchemaFinding {
+                instance_path: format!("{path}/ref"),
+                keyword: "4.8.1-unique",
+                detail: format!("ref {reference} is the ref of an earlier entry"),
+            });
+        }
+    }
+    for (path, object) in ["dialog", "attachments", "analysis"]
+        .into_iter()
+        .flat_map(objects)
+    {
+        if let Some(hash) = inline_hash_mismatch(object) {
+            out.push(SchemaFinding {
+                instance_path: format!("{path}/content_hash"),
+                keyword: "2.4.2-inline",
+                detail: format!("`{hash}` is not the hash of the inline body"),
+            });
+        }
+    }
+    if !UNSIGNED_MARKERS
+        .iter()
+        .any(|name| container.get(name).is_some())
+    {
+        out.push(SchemaFinding {
+            instance_path: String::new(),
+            keyword: "6.4-no-form",
+            detail: format!(
+                "the vCon has none of {}, the members that mark the unsigned form",
+                UNSIGNED_MARKERS.join(", ")
+            ),
+        });
+    }
+}
+
+/// The members whose presence marks the unsigned form: the six arrays
+/// section 6.4 of core-05 lists.
+const UNSIGNED_MARKERS: [&str; 6] = [
+    "parties",
+    "dialog",
+    "analysis",
+    "attachments",
+    "sessions",
+    "events",
+];
+
+/// How an index member may be written.
+#[derive(Clone, Copy)]
+enum Shape {
+    /// One index.
+    One,
+    /// An array of indices.
+    Many,
+    /// One index or an array of them.
+    Either,
+    /// One index, an array of them, or an array with an index, an array of
+    /// indices or null for each channel: a Dialog Object's `parties`.
+    Channels,
+}
+
+/// Every index member core-05 defines: its rule id, the array whose objects
+/// hold it, the member, its shape and the array it indexes.
+const INDICES_0_5_0: &[(&str, &str, &str, Shape, &str)] = &[
+    ("4.2.3-range", "sessions", "parties", Shape::Many, "parties"),
+    (
+        "4.2.4-range",
+        "sessions",
+        "originator",
+        Shape::One,
+        "parties",
+    ),
+    ("4.2.7-range", "sessions", "dialog", Shape::Many, "dialog"),
+    (
+        "4.3.3-range",
+        "events",
+        "sessions",
+        Shape::Either,
+        "sessions",
+    ),
+    ("4.3.4-range", "events", "party", Shape::One, "parties"),
+    ("4.3.5-range", "events", "dialog", Shape::One, "dialog"),
+    (
+        "4.3.7-range",
+        "events",
+        "contributors",
+        Shape::Either,
+        "parties",
+    ),
+    ("4.3.9-range", "events", "transferee", Shape::One, "parties"),
+    (
+        "4.3.10-range",
+        "events",
+        "transfer_target",
+        Shape::One,
+        "parties",
+    ),
+    (
+        "4.3.11-range",
+        "events",
+        "consultation",
+        Shape::One,
+        "sessions",
+    ),
+    (
+        "4.3.12-range",
+        "events",
+        "target_session",
+        Shape::One,
+        "sessions",
+    ),
+    (
+        "4.5.4-range",
+        "dialog",
+        "parties",
+        Shape::Channels,
+        "parties",
+    ),
+    ("4.6.3-range", "attachments", "party", Shape::One, "parties"),
+    ("4.6.4-range", "attachments", "dialog", Shape::One, "dialog"),
+    (
+        "4.6.5-range",
+        "attachments",
+        "session",
+        Shape::Either,
+        "sessions",
+    ),
+    ("4.7.2-range", "analysis", "dialog", Shape::Either, "dialog"),
+    (
+        "4.7.3-range",
+        "analysis",
+        "sessions",
+        Shape::Either,
+        "sessions",
+    ),
+    (
+        "4.7.4-range",
+        "analysis",
+        "attachment",
+        Shape::Either,
+        "attachments",
+    ),
+    (
+        "4.7.5-range",
+        "analysis",
+        "analysis",
+        Shape::Either,
+        "analysis",
+    ),
+];
+
+/// The indices `value`, written in `shape`, holds: each with the JSON
+/// Pointer suffix that reaches it. A value of another shape holds none here;
+/// its type is the schema's finding.
+fn indices(value: &Value, shape: Shape) -> Vec<(String, u64)> {
+    let list = |values: &[Value], prefix: &str| -> Vec<(String, u64)> {
+        values
+            .iter()
+            .enumerate()
+            .filter_map(|(i, v)| Some((format!("{prefix}/{i}"), v.as_u64()?)))
+            .collect()
+    };
+    match (shape, value) {
+        (Shape::Many | Shape::Either, Value::Array(values)) => list(values, ""),
+        (Shape::Channels, Value::Array(channels)) => channels
+            .iter()
+            .enumerate()
+            .flat_map(|(i, channel)| match channel {
+                Value::Array(values) => list(values, &format!("/{i}")),
+                one => one
+                    .as_u64()
+                    .map(|index| (format!("/{i}"), index))
+                    .into_iter()
+                    .collect(),
+            })
+            .collect(),
+        (Shape::Many, _) => Vec::new(),
+        (_, one) => one
+            .as_u64()
+            .map(|index| (String::new(), index))
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// Every index names an object of the array it indexes: the `-range` rules
+/// of core-05 sections 4.2 to 4.7, and the `parties` of a redacted segment
+/// (section 4.5.12). Ids as vcon-server's.
+fn indices_resolve(container: &Value, out: &mut Vec<SchemaFinding>) {
+    let count = |array: &str| {
+        container
+            .get(array)
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len)
+    };
+    let items = |array: &str| {
+        container
+            .get(array)
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    };
+    let mut out_of_range =
+        |rule: &'static str, path: String, value: &Value, shape: Shape, target: &str| {
+            let limit = count(target);
+            for (suffix, index) in indices(value, shape) {
+                if usize::try_from(index).map_or(true, |i| i >= limit) {
+                    out.push(SchemaFinding {
+                        instance_path: format!("{path}{suffix}"),
+                        keyword: rule,
+                        detail: format!(
+                            "index {index} names no entry of `{target}`, which has {limit}"
+                        ),
+                    });
+                }
+            }
+        };
+    for (rule, array, member, shape, target) in INDICES_0_5_0 {
+        for (i, object) in items(array).iter().enumerate() {
+            if let Some(value) = object.get(member) {
+                out_of_range(
+                    rule,
+                    format!("/{array}/{i}/{member}"),
+                    value,
+                    *shape,
+                    target,
+                );
+            }
+        }
+    }
+    for (i, session) in items("sessions").iter().enumerate() {
+        let references = session.get("sessions").and_then(Value::as_array);
+        for (j, reference) in references.into_iter().flatten().enumerate() {
+            if let Some(value) = reference.get("session") {
+                out_of_range(
+                    "4.2.8-session",
+                    format!("/sessions/{i}/sessions/{j}/session"),
+                    value,
+                    Shape::One,
+                    "sessions",
+                );
+            }
+        }
+    }
+    for (i, dialog) in items("dialog").iter().enumerate() {
+        let segments = dialog.get("redacted_segments").and_then(Value::as_array);
+        for (j, segment) in segments.into_iter().flatten().enumerate() {
+            if let Some(value) = segment.get("parties") {
+                out_of_range(
+                    "4.5.12-range",
+                    format!("/dialog/{i}/redacted_segments/{j}/parties"),
+                    value,
+                    Shape::Many,
+                    "parties",
+                );
+            }
+        }
+    }
+}
+
+/// A `channel-contributors` event names a `recording` (section 4.3.5) and
+/// a `channel` below the number of channels the recording's `parties` gives
+/// it, one for a single index (section 4.3.6). Ids as vcon-server's.
+fn channel_contributors(container: &Value, out: &mut Vec<SchemaFinding>) {
+    let dialogs = container.get("dialog").and_then(Value::as_array);
+    let events = container.get("events").and_then(Value::as_array);
+    for (i, event) in events.into_iter().flatten().enumerate() {
+        if event.get("type").and_then(Value::as_str) != Some("channel-contributors") {
+            continue;
+        }
+        let recording = event
+            .get("dialog")
+            .and_then(Value::as_u64)
+            .and_then(|index| dialogs?.get(usize::try_from(index).ok()?));
+        let Some(recording) = recording else {
+            continue;
+        };
+        if recording.get("type").and_then(Value::as_str) != Some("recording") {
+            out.push(SchemaFinding {
+                instance_path: format!("/events/{i}/dialog"),
+                keyword: "4.3.5-recording",
+                detail: "a channel-contributors event names a Dialog Object that is not a \
+                         recording"
+                    .to_owned(),
+            });
+        }
+        let channels = match recording.get("parties") {
+            Some(Value::Array(entries)) => Some(entries.len() as u64),
+            Some(one) => one.as_u64().map(|_| 1),
+            None => None,
+        };
+        if let (Some(channel), Some(channels)) =
+            (event.get("channel").and_then(Value::as_u64), channels)
+            && channel >= channels
+        {
+            out.push(SchemaFinding {
+                instance_path: format!("/events/{i}/channel"),
+                keyword: "4.3.6-range",
+                detail: format!("channel {channel} is not one of the recording's {channels}"),
+            });
+        }
+    }
+}
+
+/// A DID (W3C Decentralized Identifiers 1.0 section 3.1): `did:`, a method
+/// name of lower-case letters and digits, `:`, and a method-specific
+/// identifier of letters, digits, `.`, `-`, `_`, `:` and percent-encoded
+/// octets that does not end with `:`. The stricter reading of core-05
+/// section 4.4.6, as vcon-server's: a DID URL, which adds a path, a query or
+/// a fragment, is not one.
+fn is_did(text: &str) -> bool {
+    let Some((method, id)) = text
+        .strip_prefix("did:")
+        .and_then(|rest| rest.split_once(':'))
+    else {
+        return false;
+    };
+    let method_ok = !method.is_empty()
+        && method
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    let mut bytes = id.bytes();
+    let mut id_ok = !id.is_empty() && !id.ends_with(':');
+    while let Some(b) = bytes.next() {
+        id_ok &= match b {
+            b'%' => (0..2).all(|_| bytes.next().is_some_and(|h| h.is_ascii_hexdigit())),
+            other => other.is_ascii_alphanumeric() || b".-_:".contains(&other),
+        };
+    }
+    method_ok && id_ok
+}
+
+/// The first `content_hash` of `object` that is not the hash of its inline
+/// body, when the object holds its content inline and has no `url`.
+///
+/// Core-05 section 2.4.2 defines the hash for the file at a `url`. Beside an
+/// inline body, the stricter reading, vcon-server's: the hash is of the
+/// body, of its decoded bytes under `base64url` and of its text under
+/// `none`. A body under `json` has more than one text and is not judged,
+/// and neither is an algorithm other than `sha512`, `sha384` or `sha256`.
+fn inline_hash_mismatch(object: &Value) -> Option<&str> {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    if object.get("url").is_some() {
+        return None;
+    }
+    let body = object
+        .get("body")?
+        .as_str()
+        .filter(|body| !body.is_empty())?;
+    let bytes: std::borrow::Cow<'_, [u8]> = match object.get("encoding")?.as_str()? {
+        "base64url" => base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(body)
+            .ok()?
+            .into(),
+        "none" => body.as_bytes().into(),
+        _ => return None,
+    };
+    let hashes = match object.get("content_hash")? {
+        Value::Array(hashes) => hashes.iter().collect(),
+        one => vec![one],
+    };
+    hashes.into_iter().filter_map(Value::as_str).find(|hash| {
+        let Some((algorithm, claimed)) = hash.split_once('-') else {
+            return false;
+        };
+        let real = match algorithm {
+            "sha512" => sha2::Sha512::digest(&bytes).to_vec(),
+            "sha384" => sha2::Sha384::digest(&bytes).to_vec(),
+            "sha256" => sha2::Sha256::digest(&bytes).to_vec(),
+            _ => return false,
+        };
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(real) != claimed
+    })
 }
 
 /// Is `text` a Mediatype as section 2.2 of both drafts defines one: a type, a
@@ -735,10 +1147,6 @@ fn is_content_hash(text: &str) -> bool {
     })
 }
 
-/// The text every reference to a redacted string starts with (core-05
-/// section 4.1.16).
-const REDACTED_REF: &str = "__REDACTED_REF_";
-
 /// Note each `__REDACTED_REF_n` in a string of the container that
 /// `redacted_strings` has no entry for.
 ///
@@ -750,11 +1158,12 @@ const REDACTED_REF: &str = "__REDACTED_REF_";
 /// is still valid, and a reader shown the text should know it stands for
 /// nothing.
 ///
-/// A reference is read as vcon-server reads one: [`REDACTED_REF`] and the
-/// longest run of ASCII digits after it, anywhere in a string value. A run
-/// with a leading zero or more than five digits can name no entry (`ref` is 1
-/// to 99999) and is not noted. The strings of `redacted_strings` itself are
-/// not searched.
+/// A reference is read as vcon-server reads one
+/// ([`crate::output::redact::references`]): the prefix and the longest run
+/// of ASCII digits after it, anywhere in a string value. A run with a
+/// leading zero or more than five digits can name no entry (`ref` is 1 to
+/// 99999) and is not noted. The strings of `redacted_strings` itself are not
+/// searched.
 fn unmatched_references(container: &Value, out: &mut Vec<SchemaFinding>) {
     let entries: BTreeSet<u64> = container
         .get("redacted_strings")
@@ -782,22 +1191,19 @@ fn note_references(
 ) {
     match value {
         Value::String(text) => {
-            let mut rest = text.as_str();
-            while let Some(at) = rest.find(REDACTED_REF) {
-                rest = &rest[at + REDACTED_REF.len()..];
-                let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-                let run = &rest[..digits];
-                rest = &rest[digits..];
-                if !(1..=5).contains(&digits) || run.starts_with('0') {
-                    continue;
-                }
-                if run.parse().is_ok_and(|n: u64| !entries.contains(&n)) {
+            use crate::output::redact::REDACTED_REF_PREFIX;
+            for reference in crate::output::redact::references(text) {
+                if reference
+                    .number
+                    .is_some_and(|n| !entries.contains(&u64::from(n)))
+                {
                     out.push(SchemaFinding {
                         instance_path: path.to_owned(),
                         keyword: "4.1.16-validate",
                         detail: format!(
-                            "`{REDACTED_REF}{run}` has no entry in `redacted_strings`: it is \
-                             literal text, not a redaction"
+                            "`{REDACTED_REF_PREFIX}{}` has no entry in `redacted_strings`: it \
+                             is literal text, not a redaction",
+                            reference.digits
                         ),
                     });
                 }
@@ -2044,12 +2450,14 @@ mod tests {
 
     // ── Validation by the version a container names ──
 
-    /// The smallest 0.5.0 container the schema accepts.
+    /// The smallest valid 0.5.0 container: what the schema requires, and
+    /// one of the arrays that mark the unsigned form (section 6.4).
     fn minimal_0_5_0() -> Value {
         json!({
             "vcon": "0.5.0",
             "uuid": "018f3a2b-4c5d-8e6f-9012-3456789abcde",
             "created_at": "2026-09-01T12:00:00Z",
+            "parties": [],
         })
     }
 

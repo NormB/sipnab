@@ -411,7 +411,14 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
     // tools) open a signed or encrypted container.
     m.insert(
         "vcon_input",
-        ["key", "signer_ca", "signer_sha256", "x5u_ca"].as_slice(),
+        [
+            "key",
+            "signer_ca",
+            "signer_sha256",
+            "x5u_ca",
+            "supported_critical",
+        ]
+        .as_slice(),
     );
     m.insert(
         "names",
@@ -1431,6 +1438,13 @@ pub struct VconInputConfig {
     /// for the host's CA bundle. Set, a signature that names its chain only
     /// by `x5u` has the chain fetched. `--vcon-x5u-ca` overrides it.
     pub x5u_ca: Option<PathBuf>,
+    /// Extension names the readers take in a container's `critical`, beside
+    /// the ones sipnab implements: the operator says that whatever reads
+    /// sipnab's results supports them (draft-ietf-vcon-vcon-core-05 section
+    /// 4.1.4), as vcon-server's `supported_critical` does for a store. Empty
+    /// by default, so a container that lists any other extension in
+    /// `critical` is refused. File only.
+    pub supported_critical: Vec<String>,
 }
 
 impl VconInputConfig {
