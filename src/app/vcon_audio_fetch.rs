@@ -51,8 +51,9 @@ pub struct UrlRecording {
     pub index: usize,
     /// The `url`.
     pub url: String,
-    /// The `content_hash`, as the container gives it.
-    pub content_hash: Option<String>,
+    /// The tokens of the `content_hash`: one for a string, each string of
+    /// an array, none when the member is absent.
+    pub content_hash: Vec<String>,
     /// The `mediatype` of the audio.
     pub mediatype: Option<String>,
 }
@@ -75,13 +76,27 @@ pub fn url_recordings(container: &serde_json::Value) -> Vec<UrlRecording> {
                     Some(UrlRecording {
                         index,
                         url: text(d, "url")?,
-                        content_hash: text(d, "content_hash"),
+                        content_hash: hash_tokens(d.get("content_hash")),
                         mediatype: text(d, "mediatype"),
                     })
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The tokens of a `content_hash` member: section 2.2 gives `ContentHash`
+/// as one token or an array of tokens.
+fn hash_tokens(member: Option<&serde_json::Value>) -> Vec<String> {
+    match member {
+        Some(serde_json::Value::String(token)) => vec![token.clone()],
+        Some(serde_json::Value::Array(tokens)) => tokens
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The file extension the audio of `mediatype` is written with: `wav` for
@@ -95,23 +110,29 @@ pub fn extension_for(mediatype: &str) -> Option<&'static str> {
     }
 }
 
-/// Check `body` against `content_hash`, the `sha512-` token of
-/// [section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2).
+/// Check `body` against every `sha512-` token of `content_hash`, the
+/// tokens of
+/// [section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2)
+/// (one, or each of an array). Tokens of another algorithm are skipped.
 ///
 /// # Errors
 ///
-/// No `content_hash`, an algorithm other than `sha512`, or a hash that is
-/// not `body`'s.
-pub fn check_content_hash(body: &[u8], content_hash: Option<&str>) -> Result<(), String> {
-    let Some(expected) = content_hash else {
+/// No token, no `sha512-` token, or a `sha512-` token that is not `body`'s.
+pub fn check_content_hash(body: &[u8], content_hash: &[String]) -> Result<(), String> {
+    if content_hash.is_empty() {
         return Err("names no content_hash, so the file cannot be checked".into());
-    };
-    if !expected.starts_with(crate::output::vcon::CONTENT_HASH_PREFIX) {
+    }
+    let mut sha512 = content_hash
+        .iter()
+        .filter(|token| token.starts_with(crate::output::vcon::CONTENT_HASH_PREFIX))
+        .peekable();
+    if sha512.peek().is_none() {
         return Err(format!(
-            "has content_hash {expected:?}, and sipnab checks sha512 only"
+            "has content_hash {content_hash:?}, and sipnab checks sha512 only"
         ));
     }
-    if crate::app::vcon_hash::token(body) != expected {
+    let actual = crate::app::vcon_hash::token(body);
+    if sha512.any(|expected| *expected != actual) {
         return Err(
             "content_hash does not match the file: the file is not the one the vCon names".into(),
         );
@@ -383,7 +404,7 @@ fn fetch_one(
             )?
         }
     };
-    check_content_hash(&body, recording.content_hash.as_deref())
+    check_content_hash(&body, &recording.content_hash)
         .map_err(|e| format!("{url}: {e}; nothing was written"))?;
     let audio = audio_of(&body, mediatype, extension, opener)
         .map_err(|e| format!("{url}: {e}; nothing was written"))?;
@@ -417,11 +438,23 @@ mod tests {
             vec![UrlRecording {
                 index: 2,
                 url: "https://a/b.wav".into(),
-                content_hash: Some("sha512-x".into()),
+                content_hash: vec!["sha512-x".into()],
                 mediatype: Some("audio/x-wav".into()),
             }]
         );
         assert!(url_recordings(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn a_content_hash_array_gives_each_token() {
+        let c = json!({"dialog": [
+            {"type": "recording", "url": "https://a/b.wav",
+             "content_hash": ["sha256-y", "sha512-x"], "mediatype": "audio/x-wav"},
+        ]});
+        assert_eq!(
+            url_recordings(&c)[0].content_hash,
+            vec!["sha256-y".to_owned(), "sha512-x".to_owned()]
+        );
     }
 
     #[test]
@@ -435,10 +468,42 @@ mod tests {
     #[test]
     fn check_content_hash_needs_the_file_s_sha512() {
         let token = crate::app::vcon_hash::token(b"audio");
-        assert!(check_content_hash(b"audio", Some(&token)).is_ok());
-        assert!(check_content_hash(b"audio!", Some(&token)).is_err());
-        assert!(check_content_hash(b"audio", None).is_err());
-        assert!(check_content_hash(b"audio", Some("sha256-abc")).is_err());
+        let one = |t: &str| vec![t.to_owned()];
+        assert!(
+            check_content_hash(b"audio", &one(&token)).is_ok(),
+            "the file's own sha512 token"
+        );
+        assert!(
+            check_content_hash(b"audio!", &one(&token)).is_err(),
+            "another file's token"
+        );
+        assert!(
+            check_content_hash(b"audio", &[]).is_err(),
+            "no content_hash"
+        );
+        assert!(
+            check_content_hash(b"audio", &one("sha256-abc")).is_err(),
+            "no sha512 token"
+        );
+    }
+
+    #[test]
+    fn an_array_is_checked_by_every_sha512_token() {
+        let token = crate::app::vcon_hash::token(b"audio");
+        let other = crate::app::vcon_hash::token(b"other");
+        let tokens = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(
+            check_content_hash(b"audio", &tokens(&["sha256-abc", &token])).is_ok(),
+            "a sha512 token beside another algorithm's is checked"
+        );
+        assert!(
+            check_content_hash(b"audio", &tokens(&[&token, &other])).is_err(),
+            "every sha512 token must match"
+        );
+        assert!(
+            check_content_hash(b"audio", &tokens(&["sha256-abc", "sha384-def"])).is_err(),
+            "an array with no sha512 token is refused"
+        );
     }
 
     #[test]

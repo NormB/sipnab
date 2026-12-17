@@ -27,7 +27,7 @@ AssertWithoutMessage	src/app/relay_reconciler.rs	2
 AssertWithoutMessage	src/app/run_provenance.rs	8
 AssertWithoutMessage	src/app/servers.rs	5
 AssertWithoutMessage	src/app/tui_mode.rs	62
-AssertWithoutMessage	src/app/vcon_audio_fetch.rs	15
+AssertWithoutMessage	src/app/vcon_audio_fetch.rs	12
 AssertWithoutMessage	src/app/vcon_enrich.rs	18
 AssertWithoutMessage	src/app/vcon_fetch.rs	59
 AssertWithoutMessage	src/app/vcon_forward.rs	106

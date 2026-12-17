@@ -936,8 +936,10 @@ Checks a vCon container by the rules of the version its `vcon` member names.
   [draft-ietf-vcon-vcon-core-05 schema](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#appendix-C), vendored unchanged
   ([`tests/schemas/vcon-0.5.0.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon-0.5.0.schema.json)),
   and against rules of that draft a schema cannot state.
-- A container with no `vcon` is valid when it keeps the rules of either.
-  sipnab checks any other value as `0.5.0`, and the `vcon` member is a finding.
+- sipnab checks a container with no `vcon` by the version its members are of.
+  Checked as `0.5.0`, the missing `vcon` is a finding, `4.1.1-present`, as
+  vcon-server refuses such a container by default. sipnab checks any other
+  value as `0.5.0`, and the `vcon` member is a finding.
 - [Which draft checks a container](@/docs/vcon.md#which-draft-checks-a-container)
   lists the rules, and what sipnab does not check.
 
@@ -1001,8 +1003,8 @@ allows it in a `0.5.0` one.
 }
 ```
 
-This container names no version and has no member that only `0.5.0`
-defines, so sipnab reports the findings of `0.4.0`. Section 4.3.4 of
+This container names no version, and its `transfer` Dialog Object is a type
+`0.5.0` removed, so sipnab reports the findings of `0.4.0`. Section 4.3.4 of
 draft-ietf-vcon-vcon-core-04 says `parties` MUST NOT be present on a
 `transfer` Dialog Object:
 

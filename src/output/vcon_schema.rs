@@ -159,15 +159,70 @@ impl Syntax {
     }
 }
 
-/// Top-level members only 0.5.0 defines. A container that names no version
-/// and carries one is reported by the rules of 0.5.0 when it keeps neither.
-const ONLY_IN_0_5_0: &[&str] = &[
-    "sessions",
-    "events",
-    "redacted_from",
-    "amended_from",
-    "redacted_strings",
+/// What core-05 defines and core-04 does not: the array that holds the
+/// objects (`""` for the vCon itself), and the members. A container that
+/// names no version and carries one is judged by the rules of 0.5.0.
+const ONLY_IN_0_5_0: &[(&str, &[&str])] = &[
+    (
+        "",
+        &[
+            "sessions",
+            "events",
+            "redacted_from",
+            "amended_from",
+            "redacted_strings",
+        ],
+    ),
+    ("dialog", &["redacted_segments"]),
+    ("attachments", &["session"]),
+    ("analysis", &["sessions", "analysis"]),
 ];
+
+/// The id of the rule a container with no `vcon` member breaks, as
+/// vcon-server names it.
+pub const VERSION_PRESENT: &str = "4.1.1-present";
+
+/// The version a container that names none is judged by, from its members:
+/// 0.5.0 when it carries a member only core-05 defines (`ONLY_IN_0_5_0`),
+/// 0.4.0 when it carries one core-05 removed (`REMOVED_IN_0_5_0`) or a
+/// Dialog Object type core-05 removed, and `None` when its members do not
+/// tell.
+#[must_use]
+pub fn syntax_by_members(container: &Value) -> Option<Syntax> {
+    let carries = |array: &str, members: &[&str]| {
+        let has = |object: &Value| members.iter().any(|m| object.get(*m).is_some());
+        if array.is_empty() {
+            has(container)
+        } else {
+            container
+                .get(array)
+                .and_then(Value::as_array)
+                .is_some_and(|objects| objects.iter().any(has))
+        }
+    };
+    if ONLY_IN_0_5_0
+        .iter()
+        .any(|(array, members)| carries(array, members))
+    {
+        return Some(Syntax::V0_5_0);
+    }
+    let removed_type = container
+        .get("dialog")
+        .and_then(Value::as_array)
+        .is_some_and(|dialogs| {
+            dialogs.iter().any(|d| {
+                let kind = d.get("type").and_then(Value::as_str);
+                REMOVED_DIALOG_TYPES_0_5_0
+                    .iter()
+                    .any(|(_, removed)| kind == Some(removed))
+            })
+        });
+    (removed_type
+        || REMOVED_IN_0_5_0
+            .iter()
+            .any(|(_, array, members)| carries(array, members)))
+    .then_some(Syntax::V0_4_0)
+}
 
 /// Keywords this validator implements.
 const IMPLEMENTED: &[&str] = &[
@@ -266,6 +321,13 @@ pub struct SchemaReport {
     /// turn on. Today: each `__REDACTED_REF_n` of a 0.5.0 container that
     /// `redacted_strings` has no entry for.
     pub notes: Vec<SchemaFinding>,
+    /// How many `__REDACTED_REF_n` that could name an entry a 0.5.0
+    /// container holds outside `redacted_strings`, with an entry or not; 0
+    /// for any other version. For a reader's one-line summary beside
+    /// [`Self::notes`]; not part of the report a caller is sent.
+    #[serde(skip)]
+    #[cfg_attr(feature = "mcp", schemars(skip))]
+    pub references: usize,
 }
 
 /// Keywords a vendored schema uses that this validator does not implement.
@@ -355,11 +417,15 @@ fn walk_keywords(node: &Value, out: &mut BTreeSet<String>) {
 ///
 /// - `"vcon": "0.4.0"`: the schema of core-04.
 /// - `"vcon": "0.5.0"`: the schema of core-05 and `rules_of_0_5_0`.
-/// - no `vcon` member: valid when it keeps the rules of either version,
-///   0.4.0 tried first. When it keeps neither, the findings are those of
-///   0.5.0 if it has a top-level member only 0.5.0 defines (`sessions`,
-///   `events`, `redacted_from`, `amended_from`, `redacted_strings`) and those
-///   of 0.4.0 otherwise.
+/// - no `vcon` member: judged by the version its members are of
+///   ([`syntax_by_members`]); when they do not tell, by the version whose
+///   rules it keeps, 0.4.0 tried first, or by 0.4.0 when it keeps neither.
+///   Judged by 0.5.0, the missing member is a finding under rule
+///   [`VERSION_PRESENT`] at `/vcon`: core-05 section 4.1.1 says that for
+///   its syntax the member "MUST have the value" `0.5.0`, and vcon-server
+///   refuses a vCon without it by default. That is the stricter reading;
+///   core-04's own examples (its Appendix A) have no `vcon`, so a container
+///   judged by 0.4.0 is not held to it.
 /// - any other `vcon`: judged by the rules of 0.5.0, whose first finding is
 ///   then the `vcon` member itself.
 ///
@@ -374,25 +440,39 @@ fn walk_keywords(node: &Value, out: &mut BTreeSet<String>) {
 /// finding.
 #[must_use]
 pub fn validate(container: &Value) -> SchemaReport {
-    match container.get("vcon") {
-        Some(version) => validate_as(container, Syntax::named(version).unwrap_or(Syntax::V0_5_0)),
+    if let Some(version) = container.get("vcon") {
+        return validate_as(container, Syntax::named(version).unwrap_or(Syntax::V0_5_0));
+    }
+    let mut report = match syntax_by_members(container) {
+        Some(syntax) => validate_as(container, syntax),
         None => {
             let as_0_4_0 = validate_as(container, Syntax::V0_4_0);
             if as_0_4_0.errors.is_empty() {
-                return as_0_4_0;
-            }
-            let as_0_5_0 = validate_as(container, Syntax::V0_5_0);
-            if as_0_5_0.errors.is_empty()
-                || ONLY_IN_0_5_0
-                    .iter()
-                    .any(|name| container.get(name).is_some())
-            {
-                as_0_5_0
-            } else {
                 as_0_4_0
+            } else {
+                let as_0_5_0 = validate_as(container, Syntax::V0_5_0);
+                if as_0_5_0.errors.is_empty() {
+                    as_0_5_0
+                } else {
+                    as_0_4_0
+                }
             }
         }
+    };
+    if report.syntax == Syntax::V0_5_0.as_str() && container.is_object() {
+        report.errors.insert(
+            0,
+            SchemaFinding {
+                instance_path: "/vcon".to_owned(),
+                keyword: VERSION_PRESENT,
+                detail: "there is no `vcon` member, and core-05 section 4.1.1 requires \
+                         \"0.5.0\" in a vCon of its syntax"
+                    .to_owned(),
+            },
+        );
+        report.verdict = SchemaVerdict::Invalid;
     }
+    report
 }
 
 /// Validate a container by the rules of `syntax`, whatever version it names.
@@ -412,9 +492,10 @@ pub fn validate_as(container: &Value, syntax: Syntax) -> SchemaReport {
 
     let mut errors = schema_findings(container, syntax);
     let mut notes = Vec::new();
+    let mut references = 0;
     if syntax == Syntax::V0_5_0 {
         rules_of_0_5_0(container, &mut errors);
-        unmatched_references(container, &mut notes);
+        references = unmatched_references(container, &mut notes);
     }
 
     let verdict = if errors.is_empty() {
@@ -431,6 +512,7 @@ pub fn validate_as(container: &Value, syntax: Syntax) -> SchemaReport {
         schema_path: syntax.schema_path(),
         errors,
         notes,
+        references,
     }
 }
 
@@ -532,6 +614,8 @@ const REMOVED_DIALOG_TYPES_0_5_0: &[(&str, &str)] = &[
 ///   the draft does not define (sections 2.5 and 4.1.3). Which extension
 ///   defines the value is not something a reader can check, so any name
 ///   satisfies the rule.
+/// - `4.1.3-members`: the same for a member of the vCon, or of an object
+///   core-05 defines inside it, that the draft does not define.
 /// - `4.1.8-renamed`, `4.1.9-renamed`, `4.5-removed-*`: no member and no
 ///   Dialog Object type that core-04 defined and core-05 removed (Appendix
 ///   A.1 of the draft). The stricter reading: the draft does not forbid an
@@ -602,6 +686,8 @@ fn rules_of_0_5_0(container: &Value, out: &mut Vec<SchemaFinding>) {
                 );
             }
         }
+        let schema = Syntax::V0_5_0.schema();
+        undeclared_members(container, schema, schema, String::new(), out);
     }
 
     for (rule, array, members) in REMOVED_IN_0_5_0 {
@@ -703,6 +789,93 @@ fn rules_of_0_5_0(container: &Value, out: &mut Vec<SchemaFinding>) {
             });
         }
     }
+}
+
+/// Each member of `instance` that the core-05 schema node `node` does not
+/// define, under rule `4.1.3-members`; called for a container whose
+/// `extensions` names none, so no extension can define it. The walk follows
+/// the schema's `properties`, `items`, local `$ref`s and the branches of
+/// `anyOf`/`oneOf`, so it sees the vCon and every object core-05 defines
+/// inside it. A member core-05 removed is reported under the rule that
+/// removed it instead.
+fn undeclared_members(
+    instance: &Value,
+    node: &Value,
+    root: &Value,
+    path: String,
+    out: &mut Vec<SchemaFinding>,
+) {
+    let node = match node.get("$ref").and_then(Value::as_str) {
+        Some(reference) => match resolve(root, reference) {
+            Some(target) => target,
+            None => return,
+        },
+        None => node,
+    };
+    let wanted = match instance {
+        Value::Object(_) => "properties",
+        Value::Array(_) => "items",
+        _ => return,
+    };
+    if node.get(wanted).is_none() {
+        let branch = ["anyOf", "oneOf"]
+            .into_iter()
+            .filter_map(|keyword| node.get(keyword).and_then(Value::as_array))
+            .flatten()
+            .map(|branch| match branch.get("$ref").and_then(Value::as_str) {
+                Some(reference) => resolve(root, reference).unwrap_or(branch),
+                None => branch,
+            })
+            .find(|branch| branch.get(wanted).is_some());
+        if let Some(branch) = branch {
+            undeclared_members(instance, branch, root, path, out);
+        }
+        return;
+    }
+    match instance {
+        Value::Object(members) => {
+            let defined = node.get("properties").and_then(Value::as_object);
+            for (name, member) in members {
+                let at = format!("{path}/{}", pointer_token(name));
+                match defined.and_then(|defined| defined.get(name)) {
+                    Some(sub) => undeclared_members(member, sub, root, at, out),
+                    None if removed_member(&path, name) => {}
+                    None => out.push(SchemaFinding {
+                        instance_path: at,
+                        keyword: "4.1.3-members",
+                        detail: format!(
+                            "`{name}` is not a member core-05 defines here, and `extensions` \
+                             names no extension that could define it"
+                        ),
+                    }),
+                }
+            }
+        }
+        Value::Array(items) => {
+            if let Some(item) = node.get("items") {
+                for (index, element) in items.iter().enumerate() {
+                    undeclared_members(element, item, root, format!("{path}/{index}"), out);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether `name`, a member of the object at `path`, is one core-05 removed
+/// ([`REMOVED_IN_0_5_0`]): reported by that rule, not as undeclared.
+fn removed_member(path: &str, name: &str) -> bool {
+    REMOVED_IN_0_5_0.iter().any(|(_, array, members)| {
+        members.contains(&name)
+            && if array.is_empty() {
+                path.is_empty()
+            } else {
+                path.strip_prefix('/')
+                    .and_then(|rest| rest.strip_prefix(*array))
+                    .and_then(|rest| rest.strip_prefix('/'))
+                    .is_some_and(|index| index.bytes().all(|b| b.is_ascii_digit()))
+            }
+    })
 }
 
 /// Each element of `container`'s array `array`, with its JSON pointer.
@@ -1164,7 +1337,12 @@ fn is_content_hash(text: &str) -> bool {
 /// leading zero or more than five digits can name no entry (`ref` is 1 to
 /// 99999) and is not noted. The strings of `redacted_strings` itself are not
 /// searched.
-fn unmatched_references(container: &Value, out: &mut Vec<SchemaFinding>) {
+///
+/// # Returns
+///
+/// How many references that could name an entry the container holds, with
+/// an entry or not.
+fn unmatched_references(container: &Value, out: &mut Vec<SchemaFinding>) -> usize {
     let entries: BTreeSet<u64> = container
         .get("redacted_strings")
         .and_then(Value::as_array)
@@ -1173,30 +1351,36 @@ fn unmatched_references(container: &Value, out: &mut Vec<SchemaFinding>) {
         .filter_map(|entry| entry.get("ref").and_then(Value::as_u64))
         .collect();
     let Some(top) = container.as_object() else {
-        return;
+        return 0;
     };
+    let mut counted = 0;
     for (name, value) in top {
         if name != "redacted_strings" {
-            note_references(value, &format!("/{}", pointer_token(name)), &entries, out);
+            let path = format!("/{}", pointer_token(name));
+            note_references(value, &path, &entries, out, &mut counted);
         }
     }
+    counted
 }
 
-/// `unmatched_references` for one value and everything inside it.
+/// `unmatched_references` for one value and everything inside it, adding
+/// each reference that could name an entry to `counted`.
 fn note_references(
     value: &Value,
     path: &str,
     entries: &BTreeSet<u64>,
     out: &mut Vec<SchemaFinding>,
+    counted: &mut usize,
 ) {
     match value {
         Value::String(text) => {
             use crate::output::redact::REDACTED_REF_PREFIX;
             for reference in crate::output::redact::references(text) {
-                if reference
-                    .number
-                    .is_some_and(|n| !entries.contains(&u64::from(n)))
-                {
+                let Some(number) = reference.number else {
+                    continue;
+                };
+                *counted += 1;
+                if !entries.contains(&u64::from(number)) {
                     out.push(SchemaFinding {
                         instance_path: path.to_owned(),
                         keyword: "4.1.16-validate",
@@ -1211,7 +1395,7 @@ fn note_references(
         }
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
-                note_references(item, &format!("{path}/{index}"), entries, out);
+                note_references(item, &format!("{path}/{index}"), entries, out, counted);
             }
         }
         Value::Object(members) => {
@@ -1221,6 +1405,7 @@ fn note_references(
                     &format!("{path}/{}", pointer_token(name)),
                     entries,
                     out,
+                    counted,
                 );
             }
         }
@@ -1256,6 +1441,7 @@ fn outgrown(unimplemented: &BTreeSet<String>, syntax: Syntax, schema_id: String)
         schema_id,
         schema_path: syntax.schema_path(),
         notes: Vec::new(),
+        references: 0,
         errors: vec![SchemaFinding {
             instance_path: String::new(),
             keyword: "$schema",
@@ -2559,32 +2745,42 @@ mod tests {
         Ok(())
     }
 
-    /// A container that names no version is valid when it keeps the rules of
-    /// either, and the report says which it kept.
+    /// A container that names no version is judged by the version its
+    /// members are of. Judged by core-05 it is invalid under
+    /// `4.1.1-present`, as vcon-server refuses it by default; judged by
+    /// core-04, whose own examples have no `vcon`, it is not.
     #[test]
-    fn a_container_that_names_no_version_is_valid_under_either() -> Result<(), TestError> {
+    fn a_container_that_names_no_version_is_judged_by_its_members() -> Result<(), TestError> {
         let mut old = with_dialog(json!({"type": "recording", "party_history": []}));
         let mut new = with_dialogs_0_5_0(json!([{}]));
-        for container in [&mut old, &mut new] {
+        let mut plain = minimal();
+        for container in [&mut old, &mut new, &mut plain] {
             container.as_object_mut().ok_or("an object")?.remove("vcon");
         }
-        let report = validate(&old);
-        assert_eq!(
-            (report.verdict, report.syntax),
-            (SchemaVerdict::Valid, "0.4.0"),
-            "{report:?}"
-        );
-        let report = validate(&new);
-        assert_eq!(
-            (report.verdict, report.syntax),
-            (SchemaVerdict::Valid, "0.5.0"),
-            "{report:?}"
-        );
+        for (container, syntax, verdict, findings) in [
+            (&old, "0.4.0", SchemaVerdict::Valid, vec![]),
+            (
+                &new,
+                "0.5.0",
+                SchemaVerdict::Invalid,
+                vec![("/vcon", VERSION_PRESENT)],
+            ),
+            (&plain, "0.4.0", SchemaVerdict::Valid, vec![]),
+        ] {
+            let report = validate(container);
+            assert_eq!(
+                (report.verdict, report.syntax, found(&report)),
+                (verdict, syntax, findings),
+                "{container}"
+            );
+        }
 
-        // Neither: the findings are those of the version its members are of.
         old["dialog"][0]["start"] = json!("yesterday");
         let report = validate(&old);
-        assert_eq!(report.syntax, "0.4.0", "no member of 0.5.0: {report:?}");
+        assert_eq!(
+            report.syntax, "0.4.0",
+            "a member core-05 removed: {report:?}"
+        );
         assert_eq!(
             found(&report),
             [("/dialog/0/start", "format")],
@@ -2595,8 +2791,58 @@ mod tests {
         assert_eq!(report.syntax, "0.5.0", "it has `sessions`: {report:?}");
         assert_eq!(
             found(&report),
-            [("/sessions/0/start", "format")],
+            [("/vcon", VERSION_PRESENT), ("/sessions/0/start", "format")],
             "{report:?}"
+        );
+        Ok(())
+    }
+
+    /// A container that names no version and carries a member only core-05
+    /// defines is judged by core-05 even when core-04 would pass it: its
+    /// Session Object naming a Dialog Object that is not there is a finding.
+    /// Any member core-05 adds tells, at the top or in an object; one
+    /// core-05 removed tells core-04.
+    #[test]
+    fn a_core_05_member_holds_an_unversioned_container_to_core_05() -> Result<(), TestError> {
+        let mut container = minimal();
+        container.as_object_mut().ok_or("an object")?.remove("vcon");
+        container["sessions"] = json!([{"dialog": [5]}]);
+        let report = validate(&container);
+        assert_eq!(report.syntax, "0.5.0", "{report:?}");
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| e.instance_path.starts_with("/sessions/0/dialog")),
+            "the core-05 index rule applies: {report:?}"
+        );
+
+        for (array, member) in [
+            ("dialog", "redacted_segments"),
+            ("attachments", "session"),
+            ("analysis", "sessions"),
+        ] {
+            let mut c = minimal();
+            c.as_object_mut().ok_or("an object")?.remove("vcon");
+            c[array] = json!([{}]);
+            c[array][0][member] = json!([]);
+            assert_eq!(
+                syntax_by_members(&c),
+                Some(Syntax::V0_5_0),
+                "{array}[].{member}"
+            );
+        }
+        let mut c = with_dialog(json!({"type": "transfer"}));
+        c.as_object_mut().ok_or("an object")?.remove("vcon");
+        assert_eq!(
+            syntax_by_members(&c),
+            Some(Syntax::V0_4_0),
+            "a Dialog Object type core-05 removed tells core-04"
+        );
+        assert_eq!(
+            syntax_by_members(&minimal()),
+            None,
+            "uuid and created_at tell neither"
         );
         Ok(())
     }
@@ -2657,6 +2903,41 @@ mod tests {
             found(&validate(&old)),
             [("/dialog/0/type", "enum")],
             "core-04 closes the set of types"
+        );
+        Ok(())
+    }
+
+    /// A member core-05 does not define, at any depth, is a finding when
+    /// `extensions` names no extension that could define it, and valid when
+    /// it names one. A member core-05 removed keeps its own rule.
+    #[test]
+    fn an_extension_member_needs_extensions_to_name_one() -> Result<(), TestError> {
+        let mut container = with_dialogs_0_5_0(json!([
+            {"type": "recording", "start": "2026-09-01T12:00:00Z", "x_foo": 1,
+             "originator": 0}
+        ]));
+        container["x_top"] = json!(true);
+        container["parties"] = json!([{"name": "Alice", "civicaddress": {"x_room": "4"}}]);
+        container["sessions"][0]["session_id"] = json!({"local": "a", "remote": "b", "x_leg": "c"});
+        container["extensions"] = json!([]);
+        let report = validate(&container);
+        assert_eq!(
+            found(&report),
+            [
+                ("/dialog/0/x_foo", "4.1.3-members"),
+                ("/parties/0/civicaddress/x_room", "4.1.3-members"),
+                ("/sessions/0/session_id/x_leg", "4.1.3-members"),
+                ("/x_top", "4.1.3-members"),
+                ("/dialog/0/originator", "4.5-removed-originator"),
+            ],
+            "{report:?}"
+        );
+
+        container["extensions"] = json!(["example-members"]);
+        assert_eq!(
+            found(&validate(&container)),
+            [("/dialog/0/originator", "4.5-removed-originator")],
+            "an extension named in `extensions` may define the members"
         );
         Ok(())
     }

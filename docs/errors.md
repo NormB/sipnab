@@ -5105,9 +5105,9 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 **Exit code:** 1.
 
-### `has content_hash {expected:?}, and sipnab checks sha512 only`
+### `has content_hash {content_hash:?}, and sipnab checks sha512 only`
 
-The recording's `content_hash` names a hash algorithm other than SHA-512. sipnab checks every file it fetches before it reads it, and checks SHA-512 only, the algorithm draft-ietf-vcon-vcon-core-05 section 2.2 names. sipnab writes nothing for the recording. The message follows `--vcon-audio-fetch: dialog N: URL: `.
+The recording's `content_hash` has no SHA-512 token: its one token, or each token of its array, names another hash algorithm. sipnab checks every file it fetches before it reads it, and checks SHA-512 only, the algorithm draft-ietf-vcon-vcon-core-05 section 2.2 names. sipnab writes nothing for the recording. The message follows `--vcon-audio-fetch: dialog N: URL: `.
 
 **What to do:** Check the file with a tool that supports the algorithm the vCon names.
 

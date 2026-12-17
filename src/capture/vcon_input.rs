@@ -176,6 +176,14 @@ pub struct VconProvenance {
     /// The draft whose rules gave [`Self::schema_findings`], such as
     /// `draft-ietf-vcon-vcon-core-04`. Empty when nothing was checked.
     pub schema_draft: &'static str,
+    /// One sentence on the `__REDACTED_REF_n` references a 0.5.0 container
+    /// holds and how many have no entry in `redacted_strings`, which core-05
+    /// section 4.1.16 makes literal text rather than a redaction; `None`
+    /// when it holds none. A rebuilt message shows the reference as it is.
+    pub redaction_references: Option<String>,
+    /// The validator's note on each reference with no entry
+    /// ([`crate::output::vcon_schema::SchemaReport::notes`]), one line each.
+    pub reference_notes: Vec<String>,
     /// The layers taken off the container to reach the unsigned vCon,
     /// outermost first: the gzip format, the encrypted form, the signed form
     /// and its signer. Empty for an unsigned container.
@@ -256,6 +264,15 @@ impl VconProvenance {
             note.push_str(" schema: ");
             note.push_str(&self.schema_findings.join("; "));
             note.push_str(". Its SIP was read regardless.");
+        }
+        if let Some(references) = &self.redaction_references {
+            note.push(' ');
+            note.push_str(references);
+            if !self.reference_notes.is_empty() {
+                note.push_str(": ");
+                note.push_str(&self.reference_notes.join("; "));
+            }
+            note.push('.');
         }
         if !self.opened.is_empty() {
             note.push_str(" Opened from: ");
@@ -1067,7 +1084,12 @@ mod reader {
         if let Some(why) = super::critical_refusal(container) {
             return Err((ContainerError::UnsupportedCritical(why), None));
         }
-        let (schema_draft, schema_findings) = schema_finding_lines(container);
+        let SchemaLines {
+            draft: schema_draft,
+            findings: schema_findings,
+            references: redaction_references,
+            reference_notes,
+        } = schema_finding_lines(container);
 
         let mut gaps = Gaps::default();
         let mut messages: Vec<RebuiltMessage> = Vec::new();
@@ -1124,6 +1146,8 @@ mod reader {
             producer_note: producer_note(container),
             schema_findings,
             schema_draft,
+            redaction_references,
+            reference_notes,
             opened: Vec::new(),
             form: super::ContainerForm::Unsigned,
             call_ids: call_ids_of(&messages),
@@ -1159,23 +1183,47 @@ mod reader {
         ids.into_iter().collect()
     }
 
-    /// The draft `container` is judged by, and every finding against it, one
-    /// line each: `pointer (keyword): detail`.
-    fn schema_finding_lines(container: &Value) -> (&'static str, Vec<String>) {
+    /// What the validator says of one container, as the provenance carries
+    /// it.
+    struct SchemaLines {
+        /// The draft the container is judged by.
+        draft: &'static str,
+        /// Every finding, one line each: `pointer (keyword): detail`.
+        findings: Vec<String>,
+        /// The one-sentence summary of its redaction references, if any.
+        references: Option<String>,
+        /// Each note on a reference with no entry, as `findings` is written.
+        reference_notes: Vec<String>,
+    }
+
+    /// The draft `container` is judged by, every finding against it and
+    /// what its redaction references are.
+    fn schema_finding_lines(container: &Value) -> SchemaLines {
         let report = crate::output::vcon_schema::validate(container);
-        let lines = report
-            .errors
-            .iter()
-            .map(|e| {
-                let at = if e.instance_path.is_empty() {
-                    "/"
-                } else {
-                    e.instance_path.as_str()
-                };
-                format!("{at} ({}): {}", e.keyword, e.detail)
-            })
-            .collect();
-        (report.draft, lines)
+        let line = |e: &crate::output::vcon_schema::SchemaFinding| {
+            let at = if e.instance_path.is_empty() {
+                "/"
+            } else {
+                e.instance_path.as_str()
+            };
+            format!("{at} ({}): {}", e.keyword, e.detail)
+        };
+        let references = (report.references > 0).then(|| {
+            format!(
+                "The container holds {} redaction reference(s) (`{}n`), {} with no entry in \
+                 `redacted_strings`, which draft-ietf-vcon-vcon-core-05 section 4.1.16 makes \
+                 literal text rather than a redaction",
+                report.references,
+                crate::output::redact::REDACTED_REF_PREFIX,
+                report.notes.len()
+            )
+        });
+        SchemaLines {
+            draft: report.draft,
+            findings: report.errors.iter().map(line).collect(),
+            references,
+            reference_notes: report.notes.iter().map(line).collect(),
+        }
     }
 
     /// Why a container yielded no message, in one sentence.
@@ -2003,6 +2051,42 @@ mod tests {
             // A clean container carries none.
             let clean = rebuild(&container(trace(json!([invite()]))), "t")?;
             assert!(clean.provenance.schema_findings.is_empty());
+            Ok(())
+        }
+
+        /// A 0.5.0 container's redaction references travel with what is read
+        /// from it: one sentence that counts them and those with no entry,
+        /// and the validator's note on each such one, in the analysis note.
+        #[test]
+        fn the_redaction_references_travel_with_the_read() -> Result<(), TestError> {
+            let mut c = container(trace(json!([invite()])));
+            c["vcon"] = json!("0.5.0");
+            c["subject"] = json!("__REDACTED_REF_1 to __REDACTED_REF_3");
+            c["redacted_strings"] = json!([{"ref": 1, "type": "CONTACT_INFO"}]);
+            let p = rebuild(&c, "t")?.provenance;
+            let summary = p.redaction_references.clone().ok_or("a summary")?;
+            assert!(
+                summary.contains("2 redaction reference(s)") && summary.contains("1 with no entry"),
+                "{summary}"
+            );
+            assert_eq!(p.reference_notes.len(), 1, "{:?}", p.reference_notes);
+            assert!(
+                p.reference_notes[0].starts_with("/subject (4.1.16-validate)")
+                    && p.reference_notes[0].contains("__REDACTED_REF_3"),
+                "{:?}",
+                p.reference_notes
+            );
+            let note = p.note();
+            assert!(
+                note.contains(&summary) && note.contains(&p.reference_notes[0]),
+                "{note}"
+            );
+
+            let plain = rebuild(&container(trace(json!([invite()]))), "t")?.provenance;
+            assert_eq!(
+                plain.redaction_references, None,
+                "no reference, no sentence"
+            );
             Ok(())
         }
 

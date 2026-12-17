@@ -287,8 +287,8 @@ pub struct ValidateVconResponse {
     pub verdict: String,
     /// The vCon syntax the container was judged by: `0.4.0` or `0.5.0`. It
     /// is the value of the container's `vcon` member when that is one of the
-    /// two. A container that names no version is judged by both, and one
-    /// that names any other by `0.5.0`.
+    /// two. A container that names no version is judged by the version its
+    /// members are of, and one that names any other by `0.5.0`.
     pub syntax: String,
     /// The Internet-Draft that defines that syntax.
     pub draft: String,
