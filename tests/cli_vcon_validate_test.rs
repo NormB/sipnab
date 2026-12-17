@@ -211,3 +211,31 @@ fn what_cannot_be_validated_exits_1() -> Result<(), TestError> {
     assert!(stderr.contains("missing.json"), "stderr:\n{stderr}");
     Ok(())
 }
+
+/// `[vcon_input] supported_critical` holds for `--vcon-validate` as for the
+/// REST and MCP readers: a container whose `critical` names an extension the
+/// key lists is checked, and without the key it cannot be.
+#[test]
+fn a_critical_extension_the_config_supports_is_checked() -> Result<(), TestError> {
+    const VECTOR: &str =
+        "tests/fixtures/vcon-conformance/core-05/valid/unsigned-critical-supported.vcon";
+    let dir = tempfile::tempdir()?;
+    let none = dir.path().join("none.toml");
+    std::fs::write(&none, "")?;
+    let listed = dir.path().join("listed.toml");
+    std::fs::write(
+        &listed,
+        "[vcon_input]\nsupported_critical = [\"example-supported\"]\n",
+    )?;
+    for (config, code) in [(&none, 1), (&listed, 0)] {
+        let config = config.to_str().ok_or("utf-8")?;
+        let out = run(&["--config", config, "--vcon-validate", VECTOR])?;
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{config}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    Ok(())
+}

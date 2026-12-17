@@ -2254,8 +2254,9 @@ fn leaked_identities(text: &str) -> Vec<&'static str> {
 /// `failed/`, the `error.json` record and every forwarder log line. Whoever
 /// receives a redacted spool reads the names before any container.
 ///
-/// The name has to be the container's own pseudonym rather than any other
-/// token, so a reader can still match a file to the Call-ID inside it.
+/// A 0.5.0 container holds references, which every container numbers from
+/// 1, so the name is the keyed pseudonym of the Call-ID: two calls never
+/// share a name, and the same key names a re-export the same.
 #[test]
 fn a_redacted_spool_names_no_raw_identity_anywhere_the_name_travels() -> Result<(), TestError> {
     // The first container is accepted, the second refused, so the name passes
@@ -2282,26 +2283,14 @@ fn a_redacted_spool_names_no_raw_identity_anywhere_the_name_travels() -> Result<
         leaked_identities(&name)
     );
 
-    // The name is the container's own pseudonymized Call-ID, sanitized.
+    // The container's Call-ID is references; the name is not.
     let container: serde_json::Value =
         serde_json::from_slice(&std::fs::read(rig.spool().join(&name))?)?;
-    let token = container["dialog"][0]["sip_call_id"]
+    let call_id = container["dialog"][0]["sip_call_id"]
         .as_str()
         .ok_or("the container has no sip_call_id")?;
-    let stem: String = token
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    assert!(
-        name.starts_with(&format!("{stem}-")),
-        "'{name}' is not named after the container's Call-ID '{token}'"
-    );
+    assert!(call_id.contains("__REDACTED_REF_"), "{call_id}");
+    assert!(!name.contains("__REDACTED_REF_"), "{name}");
 
     let args = forward_args(&rig, &store.url("/v1/vcons"));
     let argv: Vec<&str> = args.iter().map(String::as_str).collect();

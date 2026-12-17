@@ -21,6 +21,19 @@
 //! carries diagnostic value: digest credentials (see [`Redactor::header`]) and
 //! inline media.
 //!
+//! # String redaction in a 0.5.0 vCon
+//!
+//! The pseudonyms above are what a container of syntax `0.4.0` carries.
+//! Draft-ietf-vcon-vcon-core-05 section 4.1.16 defines its own redaction, and
+//! section 5.4 does not recommend keyed pseudonyms, so a `0.5.0` container
+//! takes each substring out and leaves a reference ([`REDACTED_REF_PREFIX`]
+//! and a number) in its place, with a [`RedactedString`] naming its
+//! [`RedactedType`] and never the original. References are numbered per
+//! container: they keep "who called whom" within a call and give up the
+//! cross-container correlation the pseudonyms keep. [`references`] reads one
+//! the way vcon-server 0.5.0 does, since the draft's pattern leaves what its
+//! `$` anchors open.
+//!
 //! # Where this runs
 //!
 //! At **serialization**, never at parse. The dialog store, the TUI and every
@@ -121,6 +134,163 @@ const HOST_SUFFIX: &str = ".invalid";
 /// operator reading either surface should not have to learn two vocabularies
 /// for "sipnab removed this on purpose".
 pub const WITHHELD: &str = "[redacted]";
+
+/// The text every reference to a redacted string starts with
+/// ([core-05 section 4.1.16](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.16)).
+pub const REDACTED_REF_PREFIX: &str = "__REDACTED_REF_";
+
+/// The largest `ref` of a Redacted_string Object, and so the most substrings
+/// one vCon may have redacted
+/// ([core-05 section 4.8.1](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.8.1)).
+pub const MAX_REDACTED_REF: u32 = 99_999;
+
+/// One place in a string where [`REDACTED_REF_PREFIX`] stands, with the
+/// longest run of ASCII digits after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reference<'a> {
+    /// The digits after the prefix, possibly none.
+    pub digits: &'a str,
+    /// The `ref` they write: 1 to 5 digits with no leading zero. `None` for
+    /// any other run, which can name no entry and is literal text.
+    pub number: Option<u32>,
+}
+
+/// Each reference in `text`, in order, read as vcon-server 0.5.0 reads one:
+/// the prefix and the longest run of ASCII digits after it, anywhere in the
+/// string.
+///
+/// The regular expression of section 4.1.16, `__REDACTED_REF_\d{1,5}$`, ends
+/// in `$`. The draft replaces a substring, so a reference can stand inside a
+/// string, and `$` is taken for the end of the digit run, as vcon-server
+/// takes it.
+pub fn references(text: &str) -> impl Iterator<Item = Reference<'_>> + '_ {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let start = from + text.get(from..)?.find(REDACTED_REF_PREFIX)?;
+        let after = start + REDACTED_REF_PREFIX.len();
+        let run = text[after..].bytes().take_while(u8::is_ascii_digit).count();
+        // The prefix ends with the character it starts with, so another can
+        // start inside one that no digit follows.
+        from = if run == 0 { start + 1 } else { after + run };
+        let digits = &text[after..after + run];
+        Some(Reference {
+            digits,
+            number: reference_number(digits),
+        })
+    })
+}
+
+/// The `ref` that `digits` writes: 1 to 5 digits with no leading zero.
+fn reference_number(digits: &str) -> Option<u32> {
+    if digits.is_empty() || digits.len() > 5 || digits.starts_with('0') {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// What a redacted substring was: a `type` of
+/// [core-05 section 4.8.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.8.2).
+///
+/// Only the values the draft defines are written. The draft's "TODO: add IANA
+/// registry" leaves the list open; sipnab takes it as vcon-server 0.5.0 does,
+/// as the ten values the section names, and needs three of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RedactedType {
+    /// `CONTACT_INFO`: a name, a number, a user part of a URI.
+    ContactInfo,
+    /// `LOC_INFO`: an IP address or a host name.
+    LocInfo,
+    /// `UNSPECIFIED`: a correlation identifier (`Call-ID`, `icid-value`, a
+    /// Session-ID half) or an operator identifier, which no other value
+    /// describes.
+    Unspecified,
+}
+
+impl RedactedType {
+    /// The value written.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ContactInfo => "CONTACT_INFO",
+            Self::LocInfo => "LOC_INFO",
+            Self::Unspecified => "UNSPECIFIED",
+        }
+    }
+}
+
+/// A Redacted_string Object
+/// ([core-05 section 4.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.8)):
+/// the `ref` that stands in the vCon's strings for a substring, and the type
+/// of information it was. `orig` is never written: the substring is what the
+/// redaction removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct RedactedString {
+    /// `ref`: 1 to [`MAX_REDACTED_REF`].
+    #[serde(rename = "ref")]
+    pub reference: u32,
+    /// `type`.
+    #[serde(rename = "type", serialize_with = "redacted_type")]
+    pub kind: RedactedType,
+}
+
+/// Serialize a [`RedactedType`] as its value.
+fn redacted_type<S: Serializer>(kind: &RedactedType, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(kind.as_str())
+}
+
+/// The redacted substrings of the one vCon a [`Redactor`] is redacting with
+/// references.
+#[derive(Debug, Default)]
+struct Referenced {
+    /// Numbers that stand after the prefix as text of the vCon, and the
+    /// leading digits of each: none is given, so that no text a party wrote
+    /// reads as a reference.
+    literal: std::collections::BTreeSet<u32>,
+    /// Each substring, its entry, in the order given, which is the order of
+    /// the refs.
+    entries: Vec<(String, RedactedString)>,
+    /// The highest ref given so far.
+    given: u32,
+}
+
+/// The numbers a reference in a string of `value` can be read as, and those
+/// its leading digits can: a redaction that keeps leading digits of a number
+/// (`--redact-keep-prefix`) can leave the prefix before some of them.
+#[must_use]
+pub fn literal_references(value: &serde_json::Value) -> std::collections::BTreeSet<u32> {
+    let mut out = std::collections::BTreeSet::new();
+    each_string(value, &mut |text| {
+        for reference in references(text) {
+            for end in 1..=reference.digits.len().min(5) {
+                out.extend(reference_number(&reference.digits[..end]));
+            }
+        }
+    });
+    out
+}
+
+/// The `ref` of every reference the strings of `value` hold.
+#[must_use]
+pub fn held_references(value: &serde_json::Value) -> std::collections::BTreeSet<u32> {
+    let mut out = std::collections::BTreeSet::new();
+    each_string(value, &mut |text| {
+        out.extend(references(text).filter_map(|r| r.number));
+    });
+    out
+}
+
+/// Calls `visit` with each string value in `value`; member names are not
+/// values.
+fn each_string(value: &serde_json::Value, visit: &mut dyn FnMut(&str)) {
+    match value {
+        serde_json::Value::String(text) => visit(text),
+        serde_json::Value::Array(items) => items.iter().for_each(|item| each_string(item, visit)),
+        serde_json::Value::Object(members) => {
+            members.values().for_each(|item| each_string(item, visit));
+        }
+        _ => {}
+    }
+}
 
 /// How the key for a run was obtained.
 ///
@@ -265,6 +435,7 @@ impl RedactionPolicy {
         Redactor {
             policy: self,
             mappings: RefCell::new(Vec::new()),
+            referenced: RefCell::new(None),
         }
     }
 
@@ -351,6 +522,10 @@ pub struct Redactor<'a> {
     policy: &'a RedactionPolicy,
     /// Pseudonym, then the original it stands for, in first-seen order.
     mappings: RefCell<Vec<(String, String)>>,
+    /// While a vCon of 0.5.0 is redacted: its redacted substrings. Every
+    /// value is then replaced by a reference instead of a pseudonym
+    /// ([`Self::begin_references`]).
+    referenced: RefCell<Option<Referenced>>,
 }
 
 /// Split a header value at COMMAs that separate values, not at commas inside a
@@ -457,6 +632,83 @@ impl<'a> Redactor<'a> {
         table.push((pseudonym.to_string(), original.to_string()));
     }
 
+    /// From here until [`Self::end_references`], replace each value with a
+    /// reference to a redacted string, `__REDACTED_REF_n`, instead of a
+    /// pseudonym: the string redaction of
+    /// [core-05 section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-5.4),
+    /// which marks in-place substitution NOT RECOMMENDED. One substring gets
+    /// one `ref` wherever it stands; refs are given from 1 in the order the
+    /// substrings are met, and none of `literal` is given
+    /// ([`literal_references`] of the vCon before redaction), so text a party
+    /// wrote that reads as a reference stays text.
+    pub fn begin_references(&self, literal: std::collections::BTreeSet<u32>) {
+        *self.referenced.borrow_mut() = Some(Referenced {
+            literal,
+            ..Referenced::default()
+        });
+    }
+
+    /// The entries of `redacted_strings` for the vCon redacted since
+    /// [`Self::begin_references`]: those whose ref `held` has
+    /// ([`held_references`] of the redacted vCon), since a value redacted and
+    /// then removed leaves no reference. Each is added to the
+    /// `--redact-map` table as `<uuid>/__REDACTED_REF_<n>` and the substring,
+    /// a ref being the vCon's own.
+    pub fn end_references(
+        &self,
+        held: &std::collections::BTreeSet<u32>,
+        uuid: &str,
+    ) -> Vec<RedactedString> {
+        let Some(referenced) = self.referenced.borrow_mut().take() else {
+            return Vec::new();
+        };
+        let mut kept = Vec::new();
+        for (substring, entry) in referenced.entries {
+            if held.contains(&entry.reference) {
+                self.remember(
+                    &format!("{uuid}/{REDACTED_REF_PREFIX}{}", entry.reference),
+                    &substring,
+                );
+                kept.push(entry);
+            }
+        }
+        kept
+    }
+
+    /// Whether references are being written ([`Self::begin_references`]).
+    fn referencing(&self) -> bool {
+        self.referenced.borrow().is_some()
+    }
+
+    /// The reference that replaces `substring`, while references are being
+    /// written; `None` otherwise, and the caller writes a pseudonym.
+    ///
+    /// A substring past the 99999th of the vCon is removed: core-05 section
+    /// 4.1.16 allows no more references, and a pseudonym in its place would
+    /// be the in-place substitution the vCon otherwise avoids.
+    fn reference(&self, substring: &str, kind: RedactedType) -> Option<String> {
+        let mut referenced = self.referenced.borrow_mut();
+        let referenced = referenced.as_mut()?;
+        if substring.is_empty() {
+            return Some(String::new());
+        }
+        let entry = match referenced.entries.iter().find(|(s, _)| s == substring) {
+            Some((_, entry)) => *entry,
+            None => {
+                let free = (referenced.given + 1..=MAX_REDACTED_REF)
+                    .find(|n| !referenced.literal.contains(n));
+                let Some(reference) = free else {
+                    return Some(String::new());
+                };
+                referenced.given = reference;
+                let entry = RedactedString { reference, kind };
+                referenced.entries.push((substring.to_owned(), entry));
+                entry
+            }
+        };
+        Some(format!("{REDACTED_REF_PREFIX}{}", entry.reference))
+    }
+
     /// The keyed pseudorandom function every token derives from.
     fn prf(&self, domain: u8, input: &[u8]) -> [u8; 32] {
         let mut message = Vec::with_capacity(input.len() + 1);
@@ -505,6 +757,14 @@ impl<'a> Redactor<'a> {
         if value.is_empty() {
             return String::new();
         }
+        if let Some((local, host)) = value.split_once('@')
+            && let Some(local) = self.reference(local, RedactedType::Unspecified)
+        {
+            return format!("{local}@{}", self.host(host));
+        }
+        if let Some(reference) = self.reference(value, RedactedType::Unspecified) {
+            return reference;
+        }
         // An `@` half is a host and is redacted as one, so a pseudonymized
         // Call-ID keeps the shape a consumer's parser expects.
         let token = match value.split_once('@') {
@@ -531,6 +791,9 @@ impl<'a> Redactor<'a> {
         let trimmed = value.trim();
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("void") {
             return value.to_string();
+        }
+        if let Some(reference) = self.reference(trimmed, RedactedType::Unspecified) {
+            return reference;
         }
         let token = format!(
             "{HOST_PREFIX}{}{HOST_SUFFIX}",
@@ -606,6 +869,12 @@ impl<'a> Redactor<'a> {
         // hostname — which redacts, but destroys the prefix-preserving map and
         // emits a name where an address belongs.
         if let Ok(addr) = host.parse::<IpAddr>() {
+            if addr.is_unspecified() {
+                return host.to_string();
+            }
+            if let Some(reference) = self.reference(host, RedactedType::LocInfo) {
+                return reference;
+            }
             let pseudo = self.ip(addr);
             if pseudo == addr {
                 return host.to_string();
@@ -626,28 +895,52 @@ impl<'a> Redactor<'a> {
         };
         let trimmed = bare.trim_start_matches('[').trim_end_matches(']');
         let mapped = match trimmed.parse::<IpAddr>() {
-            Ok(addr) => {
-                let pseudo = self.ip(addr);
-                if pseudo == addr {
-                    // The unspecified address, returned as itself. Nothing was
-                    // pseudonymized, so nothing goes in the reverse table.
-                    return host.to_string();
-                }
-                match pseudo {
-                    IpAddr::V6(_) if bare.starts_with('[') => format!("[{pseudo}]"),
-                    _ => pseudo.to_string(),
-                }
-            }
+            // The unspecified address, returned as itself. Nothing was
+            // pseudonymized, so nothing goes in the reverse table.
+            Ok(addr) if addr.is_unspecified() => return host.to_string(),
             Err(_) if trimmed.is_empty() => return host.to_string(),
-            Err(_) => format!(
-                "{HOST_PREFIX}{}{HOST_SUFFIX}",
-                self.hex(DOMAIN_HOST, trimmed, 12)
-            ),
+            parsed => match self.reference(trimmed, RedactedType::LocInfo) {
+                Some(reference) => {
+                    let reference = if bare.starts_with('[') {
+                        format!("[{reference}]")
+                    } else {
+                        reference
+                    };
+                    return match port {
+                        Some(p) => format!("{reference}:{p}"),
+                        None => reference,
+                    };
+                }
+                None => self.pseudonymous_host(parsed, bare, trimmed),
+            },
         };
         self.remember(&mapped, trimmed);
         match port {
             Some(p) => format!("{mapped}:{p}"),
             None => mapped,
+        }
+    }
+
+    /// The pseudonym of the host `trimmed` that [`Self::host`] writes: a
+    /// prefix-preserving address, bracketed as `bare` was, or a keyed name.
+    fn pseudonymous_host(
+        &self,
+        parsed: Result<IpAddr, std::net::AddrParseError>,
+        bare: &str,
+        trimmed: &str,
+    ) -> String {
+        match parsed {
+            Ok(addr) => {
+                let pseudo = self.ip(addr);
+                match pseudo {
+                    IpAddr::V6(_) if bare.starts_with('[') => format!("[{pseudo}]"),
+                    _ => pseudo.to_string(),
+                }
+            }
+            Err(_) => format!(
+                "{HOST_PREFIX}{}{HOST_SUFFIX}",
+                self.hex(DOMAIN_HOST, trimmed, 12)
+            ),
         }
     }
 
@@ -668,15 +961,20 @@ impl<'a> Redactor<'a> {
                 // no redaction at all, and silently obeying would publish the
                 // number under a flag whose name says it is redacting.
                 let keep = self.policy.keep_prefix.min(digits.len().saturating_sub(1));
+                let plus = if plus { "+" } else { "" };
+                // The digits after the kept ones are the substring redacted.
+                if let Some(reference) = self.reference(&digits[keep..], RedactedType::ContactInfo)
+                {
+                    return format!("{plus}{}{reference}", &digits[..keep]);
+                }
                 let replaced = digits.len() - keep;
                 let pseudo = self.digits(user, replaced.saturating_sub(1));
-                format!(
-                    "{}{}{NUMBER_MARKER}{pseudo}",
-                    if plus { "+" } else { "" },
-                    &digits[..keep]
-                )
+                format!("{plus}{}{NUMBER_MARKER}{pseudo}", &digits[..keep])
             }
-            None => format!("{USER_PREFIX}{}", self.hex(DOMAIN_IDENTITY, user, 10)),
+            None => match self.reference(user, RedactedType::ContactInfo) {
+                Some(reference) => return reference,
+                None => format!("{USER_PREFIX}{}", self.hex(DOMAIN_IDENTITY, user, 10)),
+            },
         };
         self.remember(&token, user);
         token
@@ -1160,6 +1458,9 @@ impl<'a> Redactor<'a> {
     fn sweep_addr(&self, caps: &regex::Captures<'_>) -> String {
         let found = caps.get(0).map_or("", |m| m.as_str());
         match found.parse::<IpAddr>() {
+            Ok(addr) if !addr.is_unspecified() && self.referencing() => self
+                .reference(found, RedactedType::LocInfo)
+                .unwrap_or_default(),
             Ok(addr) => {
                 let pseudo = self.ip(addr);
                 if pseudo != addr {

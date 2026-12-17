@@ -484,12 +484,15 @@ mod rest_reader {
         Ok(())
     }
 
-    /// A server without a key refuses an encrypted container, naming the
-    /// flag: the analyze route answers `verdict: unreadable` with the
-    /// reason, as for any container it cannot read, and the validate route
-    /// answers 422, as for a container it must not operate on.
+    /// A server without a key refuses to analyze an encrypted container,
+    /// naming the flag: the analyze route answers `verdict: unreadable` with
+    /// the reason, as for any container it cannot read. The validate route
+    /// judges what it can read without the key, the layout of core-05
+    /// section 6.3, and notes, naming the flag, that the vCon inside was not
+    /// read.
     #[test]
-    fn the_rest_routes_refuse_an_encrypted_container_without_a_key() -> Result<(), TestError> {
+    fn without_a_key_the_rest_routes_read_only_an_encrypted_containers_layout()
+    -> Result<(), TestError> {
         let home = tempfile::tempdir()?;
         let sealed = export(home.path(), "sealed", &sealing(home.path())?)?;
         let srv = server::ApiServer::spawn(&[])?;
@@ -502,8 +505,18 @@ mod rest_reader {
             "{answer}"
         );
         let (status, answer) = post(&srv.addr, "/v1/vcon/validate", "application/json", &body)?;
-        assert_eq!(status, 422, "{answer}");
-        assert!(answer.to_string().contains("--vcon-key"), "{answer}");
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(answer["verdict"], "valid", "{answer}");
+        assert_eq!(
+            answer["notes"][0]["keyword"], "6.3-not-decrypted",
+            "{answer}"
+        );
+        assert!(
+            answer["notes"][0]["detail"]
+                .to_string()
+                .contains("--vcon-key"),
+            "{answer}"
+        );
         Ok(())
     }
 }

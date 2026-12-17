@@ -215,6 +215,18 @@ fn vcon_validate(cli: &Cli) -> Option<i32> {
     #[cfg(feature = "vcon")]
     {
         use crate::output::query::vcon_validate::{render, validate_bytes};
+        // `[vcon_input] supported_critical` holds for this reader as for the
+        // REST and MCP ones, so the three give one answer.
+        let loaded = match crate::app::bootstrap::load_config(cli) {
+            Ok(loaded) => loaded,
+            Err(e) => {
+                stderr_line!("{}", e.message);
+                return Some(e.exit_code);
+            }
+        };
+        crate::capture::vcon_input::set_supported_critical(
+            loaded.config.vcon_input.supported_critical.clone(),
+        );
         // A file that cannot be read and a document that cannot be validated
         // fail the job alike, each with its reason.
         // The bytes are read first; started as root, the run then drops

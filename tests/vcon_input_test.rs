@@ -394,9 +394,10 @@ fn a_schema_invalid_container_with_readable_sip_is_read_with_its_findings() -> R
     Ok(())
 }
 
-/// A redacted container reads back with its pseudonyms, never anything else.
+/// A redacted container reads back with its references, never anything
+/// else.
 #[test]
-fn a_redacted_container_keeps_its_pseudonyms() -> Result<(), TestError> {
+fn a_redacted_container_keeps_its_references() -> Result<(), TestError> {
     let dir = tmp_dir("redacted")?;
     let files = export_sample(&dir, &["--redact"])?;
     let container: serde_json::Value = serde_json::from_slice(&std::fs::read(&files[0])?)?;
@@ -416,14 +417,20 @@ fn a_redacted_container_keeps_its_pseudonyms() -> Result<(), TestError> {
         assert_eq!(
             m["call_id"],
             call_id.as_str(),
-            "the pseudonymous Call-ID changed"
+            "the redacted Call-ID changed"
         );
         let text = m.to_string();
         assert!(
             !text.contains("10.0.2.20") && !text.contains("10.0.2.15") && !text.contains("sipp@"),
             "an original identity or address came back: {text}"
         );
-        assert!(m["from"].as_str().ok_or("from")?.contains("u-"), "{text}");
+        assert!(
+            m["from"]
+                .as_str()
+                .ok_or("from")?
+                .contains("__REDACTED_REF_"),
+            "{text}"
+        );
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())

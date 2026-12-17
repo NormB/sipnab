@@ -5388,9 +5388,16 @@ vCon inside.
 - sipnab opens it with the server's `--vcon-key`, `--vcon-signer-ca` and
   `--vcon-signer-sha256`: see
   [A signed, encrypted or compressed container](@/docs/vcon.md#a-signed-encrypted-or-compressed-container).
-- A container that does not open is a `422` with the reason: an encrypted one
-  with no `--vcon-key`, a signature that does not verify, a signer the checks
-  refuse.
+- A container that does not open is a `422` with the reason: a signature that
+  does not verify, a signer the checks refuse.
+- For an encrypted container with no `--vcon-key`, the report judges the layout of
+  section 6.3 of draft-ietf-vcon-vcon-core-05, with the note `6.3-not-decrypted`.
+- A signature that names its chain by `x5u` alone, with no `--vcon-x5u-ca`,
+  leaves the vCon read and checked, with the note `6.2-not-verified`.
+- A body sent as `application/vcon+gzip` that is not gzip is a `400`, on this
+  route and on `POST /v1/vcon/analyze`.
+- [Which draft checks a container](@/docs/vcon.md#which-draft-checks-a-container) lists
+  every rule and note.
 
 A container whose `critical` lists an extension sipnab does not support is a `422` naming each one.
 

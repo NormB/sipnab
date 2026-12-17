@@ -25,7 +25,10 @@
 //! in both syntaxes sipnab writes, `0.5.0` and the deprecated `0.4.0` of
 //! `[vcon] syntax`. Run the same day against the 0.4.27 release binary, which
 //! checks no version's rules, every test passed but the one that expects a
-//! `422`, which is skipped for a store older than 0.5.0.
+//! `422`, which is skipped for a store older than 0.5.0. Run again on
+//! 2026-12-16 against the 0.5.0 release binary once `--redact` wrote core-05
+//! references: every test passed, and the store's masked view read each
+//! redacted name as `name redacted`.
 
 #![cfg(all(feature = "vcon", unix))]
 
@@ -552,15 +555,83 @@ fn every_call_of_every_committed_capture_is_stored() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The store's masked view of the container it holds under `uuid`
+/// (`GET /vcons/{uuid}?view=masked`), read with curl: sipnab's fetcher takes
+/// only a container, and the view is a summary of one.
+fn masked_view(server: &Server, uuid: &str) -> Result<serde_json::Value, TestError> {
+    let out = Command::new("curl")
+        .args(["-sS", "--fail-with-body", "--cacert", &server.ca_file, "-H"])
+        .arg(format!("@{}", server.auth()))
+        .arg(format!("https://{}/vcons/{uuid}?view=masked", server.addr))
+        .output()
+        .map_err(|e| format!("the masked view is read with curl, which did not run: {e}"))?;
+    assert!(
+        out.status.success(),
+        "masked view of {uuid}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+/// What the store makes of a `0.5.0` container sipnab redacted: the
+/// container has no note, as every reference has its entry, and the masked
+/// view says each number, address and name holding a reference is redacted
+/// rather than reading the reference as the value. Returns how many it said
+/// so of.
+fn references_read_as_redactions(
+    server: &Server,
+    name: &str,
+    container: &serde_json::Value,
+) -> Result<usize, TestError> {
+    let report = sipnab::output::vcon_schema::validate(container);
+    assert!(
+        report.errors.is_empty() && report.notes.is_empty(),
+        "{name}: {:?} {:?}",
+        report.errors,
+        report.notes
+    );
+    let uuid = container["uuid"].as_str().ok_or("no uuid")?;
+    let view = masked_view(server, uuid)?;
+    let lines = view["parties"].as_array().ok_or("no parties in the view")?;
+    let parties = container["parties"].as_array().ok_or("no parties")?;
+    assert_eq!(lines.len(), parties.len(), "{name}: {view}");
+    let mut said = 0usize;
+    for (party, line) in parties.iter().zip(lines) {
+        let line = line.as_str().unwrap_or("");
+        for (member, words) in [
+            ("tel", "number redacted"),
+            ("mailto", "address redacted"),
+            ("name", "name redacted"),
+        ] {
+            let held = party[member]
+                .as_str()
+                .is_some_and(|v| v.contains("__REDACTED_REF_"));
+            if held {
+                assert!(
+                    line.contains(words),
+                    "{name}: {member} of {party} is {line:?}"
+                );
+                said += 1;
+            }
+        }
+    }
+    Ok(said)
+}
+
 /// The store takes what `--redact`, a deny header and `--retain-audio` make
-/// of a call: pseudonyms with `redacted_from`, the identity-only container,
-/// and a recording inline. Each kind goes to a store of its own, because a
-/// call has one uuid however it is written.
+/// of a call: references with `redacted_strings` and `redacted_from` (keyed
+/// pseudonyms under `0.4.0`), the identity-only container, and a recording
+/// inline. Each kind goes to a store of its own, because a call has one uuid
+/// however it is written. The store's masked view reads sipnab's references
+/// as redactions.
 #[test]
 fn redacted_withheld_and_audio_containers_are_stored() -> Result<(), TestError> {
     let Some(bin) = real_server()? else {
         return Ok(());
     };
+    // A store older than 0.5.0 reads no `redacted_strings` in its masked view.
+    let reads_references = validates_by_version(&bin)?;
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let calls = [
         root.join("tests/fixtures/sip_call.pcap"),
@@ -601,14 +672,23 @@ fn redacted_withheld_and_audio_containers_are_stored() -> Result<(), TestError> 
             }
             let names = sipnab::app::vcon_forward::pending(&spool)?;
             let mut marked = 0usize;
+            let mut containers = Vec::new();
             for name in &names {
                 let container: serde_json::Value =
                     serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
                 assert_eq!(container["vcon"], syntax, "{name}");
                 marked += usize::from(container.pointer(mark).is_some());
+                containers.push((name, container));
             }
             assert!(marked > 0, "no {kind} {syntax} container among {names:?}");
             assert_eq!(stored(&server, &spool)?, names.len(), "{kind} {syntax}");
+            if reads_references && kind == "redacted" && syntax == "0.5.0" {
+                let mut said = 0usize;
+                for (name, container) in &containers {
+                    said += references_read_as_redactions(&server, name, container)?;
+                }
+                assert!(said > 0, "no party holds a reference in {names:?}");
+            }
         }
     }
     Ok(())

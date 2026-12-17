@@ -968,6 +968,8 @@ rule, such as `4.1.3-critical-subset`.
 - `schema_id` is the same for both versions, because the working group gave
   both schemas one `$id`.
 - `notes` has the same three fields. A note does not change the verdict.
+  For an encrypted container with no `[vcon_input] key`, the report judges its layout, with the
+  note `6.3-not-decrypted`; [Which draft checks a container](@/docs/vcon.md#which-draft-checks-a-container) gives each rule and note.
 - The response is `schema_version` 3. Version 2 had no `syntax`, `draft` or
   `notes`, and checked every container against the core-04 schema.
 

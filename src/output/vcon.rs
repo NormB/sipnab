@@ -335,7 +335,7 @@ pub const CONSULTATIVE_TRANSFER_EVENT: &str = "consultative-transfer";
 /// fuller version of it exists anywhere to ask for.
 pub const CONTENT_WITHHELD: &str = "content-withheld";
 
-/// `redacted.type` sipnab writes when a container went through keyed
+/// `redacted.type` sipnab writes when a 0.4.0 container went through keyed
 /// pseudonymization.
 ///
 /// Beside [`CONTENT_WITHHELD`] and in the same `redacted_from` slot of
@@ -346,6 +346,17 @@ pub const CONTENT_WITHHELD: &str = "content-withheld";
 /// [`CONTENT_WITHHELD`] does: there is no less-redacted instance to reference,
 /// because sipnab never wrote one.
 pub const CONTENT_PSEUDONYMIZED: &str = "pseudonymized";
+
+/// `redacted_from.type` sipnab writes when `--redact` replaced substrings of
+/// a 0.5.0 container with references to `redacted_strings`.
+///
+/// Section 4.1.8.1 of core-05 gives `type` "the same set of values defined
+/// for the type field of the redacted_string object". The redaction takes
+/// out names and numbers (`CONTACT_INFO`), addresses and host names
+/// (`LOC_INFO`) and identifiers (`UNSPECIFIED`), so no one value of section
+/// 4.8.2 names it but `UNSPECIFIED`: "not able to be determined". Each entry
+/// of `redacted_strings` says what its own substring was.
+pub const REDACTED_STRINGS_TYPE: &str = "UNSPECIFIED";
 
 /// `mediatype` of the media sipnab inlines. RIFF/WAVE, 16-bit linear PCM.
 pub const RECORDING_MEDIATYPE: &str = "audio/x-wav";
@@ -1462,6 +1473,11 @@ pub struct Vcon {
     pub attachments: Vec<Attachment>,
     /// Exactly one report.
     pub analysis: Vec<Analysis>,
+    /// The substrings `--redact` replaced with `__REDACTED_REF_n`, one entry
+    /// each ([core-05 section 4.1.16](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.16)).
+    /// Left out when empty, and always empty under 0.4.0, which redacts with
+    /// pseudonyms.
+    pub redacted_strings: Vec<crate::output::redact::RedactedString>,
 }
 
 /// [`Vcon`] as it is written: the members in order, each under the name its
@@ -1507,6 +1523,9 @@ struct Written<'a> {
     attachments: &'a [Attachment],
     /// [`Vcon::analysis`].
     analysis: &'a [Analysis],
+    /// [`Vcon::redacted_strings`].
+    #[serde(skip_serializing_if = "<[crate::output::redact::RedactedString]>::is_empty")]
+    redacted_strings: &'a [crate::output::redact::RedactedString],
 }
 
 impl Serialize for Vcon {
@@ -1526,6 +1545,7 @@ impl Serialize for Vcon {
             dialog,
             attachments,
             analysis,
+            redacted_strings,
         } = self;
         let old = self.is_0_4_0();
         // Whether a member with a 0.5.0 name (`true`) or a 0.4.0 name
@@ -1548,6 +1568,7 @@ impl Serialize for Vcon {
             dialog,
             attachments,
             analysis,
+            redacted_strings,
         }
         .serialize(serializer)
     }
@@ -1651,7 +1672,30 @@ pub fn seal(
 // serialized JSON.
 
 impl crate::output::redact::Redact for Vcon {
+    /// Under 0.5.0 each identifying substring becomes `__REDACTED_REF_n` with
+    /// its entry in `redacted_strings` (core-05 sections 4.1.16 and 5.4);
+    /// under 0.4.0, which has no such member, a keyed pseudonym.
     fn redact(&mut self, r: &crate::output::redact::Redactor<'_>) {
+        let referencing = !self.is_0_4_0();
+        if referencing {
+            let before = serde_json::to_value(&*self).unwrap_or_default();
+            r.begin_references(crate::output::redact::literal_references(&before));
+        }
+        self.redact_members(r);
+        if referencing {
+            let after = serde_json::to_value(&*self).unwrap_or_default();
+            self.redacted_strings =
+                r.end_references(&crate::output::redact::held_references(&after), &self.uuid);
+        }
+    }
+}
+
+impl Vcon {
+    /// [`crate::output::redact::Redact::redact`] of every member but
+    /// `redacted_strings`, which it fills.
+    fn redact_members(&mut self, r: &crate::output::redact::Redactor<'_>) {
+        use crate::output::redact::Redact as _;
+        let referencing = !self.is_0_4_0();
         let Self {
             // A syntax version.
             vcon: _,
@@ -1677,6 +1721,8 @@ impl crate::output::redact::Redact for Vcon {
             dialog,
             attachments,
             analysis,
+            // Filled by the caller from what the members below now hold.
+            redacted_strings: _,
         } = self;
 
         // The subject is built from the Call-ID, and the same token has to
@@ -1718,7 +1764,11 @@ impl crate::output::redact::Redact for Vcon {
         // note, whose `redaction` member says the same.
         if redacted_from.is_none() && amended_from.is_none() {
             *redacted_from = Some(RedactedFrom {
-                kind: CONTENT_PSEUDONYMIZED,
+                kind: if referencing {
+                    REDACTED_STRINGS_TYPE
+                } else {
+                    CONTENT_PSEUDONYMIZED
+                },
             });
         }
 
@@ -2450,6 +2500,7 @@ pub fn export_withheld_dialog_at(
         // travels alone so the container still explains itself.
         attachments: vec![withheld_caveat(&note, exported_at)],
         analysis: Vec::new(),
+        redacted_strings: Vec::new(),
     }
 }
 
@@ -2718,6 +2769,7 @@ pub fn export_dialog_and_completeness(
         dialog: dialog_objects,
         attachments,
         analysis: vec![report(dialog, &completeness, context.media)],
+        redacted_strings: Vec::new(),
     };
 
     ExportedDialog {
@@ -2813,6 +2865,8 @@ pub fn merge_call_legs(
             dialog: leg_dialog,
             attachments: leg_attachments,
             analysis: leg_analysis,
+            // Empty: legs are merged before any redaction.
+            redacted_strings: _,
         } = leg;
         let leg_observer = leg_parties.len().saturating_sub(1);
         let party_base = parties.len();
@@ -2915,6 +2969,7 @@ pub fn merge_call_legs(
         dialog,
         attachments,
         analysis,
+        redacted_strings: Vec::new(),
     })
 }
 
@@ -9937,7 +9992,7 @@ mod tests {
         let json = redacted_container()?;
         let value: serde_json::Value = serde_json::from_str(&json)?;
         assert_eq!(
-            value["redacted_from"]["type"], CONTENT_PSEUDONYMIZED,
+            value["redacted_from"]["type"], REDACTED_STRINGS_TYPE,
             "{json}"
         );
 
@@ -9953,6 +10008,78 @@ mod tests {
                 .as_array()
                 .is_some_and(|c| c.iter().any(|v| v == "credential")),
             "{body}"
+        );
+        Ok(())
+    }
+
+    /// Every substring `--redact` takes out of a 0.5.0 container is a
+    /// reference with its entry (core-05 section 4.1.16): the report has no
+    /// note of a reference without one, every entry is referenced, no `ref`
+    /// is given twice, every `type` is a value section 4.8.2 defines, and no
+    /// entry keeps the substring in `orig`.
+    #[test]
+    fn a_redacted_container_references_every_substring_it_took_out() -> Result<(), TestError> {
+        let json = redacted_container()?;
+        let value: serde_json::Value = serde_json::from_str(&json)?;
+        let report = crate::output::vcon_schema::validate(&value);
+        assert!(report.errors.is_empty(), "{report:?}");
+        assert!(report.notes.is_empty(), "{:?}", report.notes);
+
+        let entries = value["redacted_strings"]
+            .as_array()
+            .ok_or_else(|| format!("no redacted_strings: {json}"))?;
+        let mut refs = std::collections::BTreeSet::new();
+        for entry in entries {
+            let reference = entry["ref"].as_u64().ok_or("a ref")?;
+            assert!(refs.insert(reference), "ref {reference} twice: {json}");
+            assert!(
+                ["CONTACT_INFO", "LOC_INFO", "UNSPECIFIED"]
+                    .contains(&entry["type"].as_str().unwrap_or("")),
+                "{entry}"
+            );
+            assert!(entry.get("orig").is_none(), "{entry}");
+        }
+        let mut without = value.clone();
+        if let Some(top) = without.as_object_mut() {
+            top.remove("redacted_strings");
+        }
+        let held = crate::output::redact::held_references(&without);
+        assert_eq!(
+            held.into_iter().map(u64::from).collect::<Vec<_>>(),
+            refs.into_iter().collect::<Vec<_>>(),
+            "every reference has an entry and every entry a reference: {json}"
+        );
+        Ok(())
+    }
+
+    /// Text a party wrote that reads as a reference stays text: its number
+    /// is given to no entry, and the report notes it as literal text.
+    #[test]
+    fn a_reference_a_party_wrote_is_given_to_no_entry() -> Result<(), TestError> {
+        let dialog = identifying_dialog()?;
+        let mut container = export_with(&dialog, &clean_facts())?;
+        container.parties[0].sip_user_agent = Some("Softphone __REDACTED_REF_1".to_owned());
+        let json = redacted_json(container)?;
+        let value: serde_json::Value = serde_json::from_str(&json)?;
+        let entries = value["redacted_strings"].as_array().ok_or("entries")?;
+        assert!(!entries.is_empty(), "{json}");
+        assert!(
+            entries.iter().all(|entry| entry["ref"] != 1),
+            "ref 1 stands as text in the vCon: {json}"
+        );
+        assert_eq!(
+            value["parties"][0]["sip_user_agent"], "Softphone __REDACTED_REF_1",
+            "{json}"
+        );
+        let report = crate::output::vcon_schema::validate(&value);
+        assert_eq!(
+            report
+                .notes
+                .iter()
+                .map(|n| n.instance_path.as_str())
+                .collect::<Vec<_>>(),
+            ["/parties/0/sip_user_agent"],
+            "{report:?}"
         );
         Ok(())
     }
@@ -11643,11 +11770,11 @@ mod tests {
         Ok(())
     }
 
-    /// GAP-25: under redaction `interaction_id` becomes a token, so two
-    /// containers of one interaction still join, and `campaign` and `skill`
-    /// are swept as text.
+    /// GAP-25: under redaction `interaction_id` becomes a reference to a
+    /// redacted string of type `UNSPECIFIED` in 0.5.0, and in 0.4.0 the
+    /// keyed token that joins two containers of one interaction.
     #[test]
-    fn redaction_tokenizes_the_interaction_id() -> Result<(), TestError> {
+    fn redaction_replaces_the_interaction_id() -> Result<(), TestError> {
         use crate::output::redact::{Redact as _, RedactionKey, RedactionPolicy};
         let dialog = timed_dialog(vec![(
             invite_carrying(&["X-Interaction-ID: 4155550100-77"])?,
@@ -11665,13 +11792,40 @@ mod tests {
         let policy = RedactionPolicy::new(RedactionKey::from_secret(
             crate::test_material::key_bytes("cc"),
         ));
+        let mut old = v.clone();
+        old.vcon = Syntax::V0_4_0.as_str();
+
         v.redact(&policy.redactor());
         let id = v.dialog[0]
             .interaction_id
             .as_deref()
             .ok_or("an interaction_id")?;
-        assert_ne!(id, "4155550100-77");
-        assert_eq!(id, policy.redactor().opaque("4155550100-77"));
+        let entry = v
+            .redacted_strings
+            .iter()
+            .find(|entry| id == format!("__REDACTED_REF_{}", entry.reference))
+            .ok_or_else(|| format!("{id} has no entry in {:?}", v.redacted_strings))?;
+        assert_eq!(
+            entry.kind.as_str(),
+            "UNSPECIFIED",
+            "an interaction id is a correlation identifier"
+        );
+
+        old.redact(&policy.redactor());
+        let token = old.dialog[0]
+            .interaction_id
+            .as_deref()
+            .ok_or("an interaction_id")?;
+        assert_ne!(
+            token, "4155550100-77",
+            "0.4.0 keeps no interaction id in the clear"
+        );
+        assert_eq!(
+            token,
+            policy.redactor().opaque("4155550100-77"),
+            "0.4.0 writes the keyed pseudonym of the interaction id"
+        );
+        assert!(old.redacted_strings.is_empty(), "0.4.0 has no such member");
         Ok(())
     }
 

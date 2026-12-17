@@ -406,9 +406,9 @@ Next:
   - It reads directories, tar archives and password-protected ZIP and 7z
     archives.
   - It reads stored vCon containers as the SIP messages they hold.
-- **vCons with pseudonyms, and a hardened process.**
+- **Redacted vCons, and a hardened process.**
   - `--redact` replaces identities, addresses and hostnames in exported vCons
-    with keyed pseudonyms.
+    with the references of vCon core-05.
   - `--redact-map` writes the reverse map to a file only you can read.
   - A capture started as root drops to `--user` after opening its devices.
   - It can confine itself with a Landlock sandbox (`--sandbox`) and a seccomp

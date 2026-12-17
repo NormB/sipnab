@@ -4018,7 +4018,12 @@ async fn vcon_body(request: axum::extract::Request) -> Result<axum::body::Bytes,
         .and_then(|v| v.split(';').next())
         .map(|v| v.trim().to_ascii_lowercase());
     match media_type {
-        Some(t) if VCON_BODY_TYPES.contains(&t.as_str()) => Ok(bytes),
+        Some(t) if VCON_BODY_TYPES.contains(&t.as_str()) => {
+            match crate::output::query::vcon_validate::media_type_mismatch(&bytes, &t) {
+                Some(why) => Err(Problem::detailed(StatusCode::BAD_REQUEST, why)),
+                None => Ok(bytes),
+            }
+        }
         _ => Err(Problem::detailed(
             StatusCode::BAD_REQUEST,
             format!(

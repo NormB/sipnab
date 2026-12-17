@@ -7343,6 +7343,10 @@ pub fn apply_config(cli: &Cli, loaded: LoadedConfig) -> Result<LoadedConfig, Pla
         Ok(keys) => crate::capture::vcon_input::set_reader_keys(keys),
         Err((origin, problem)) => return Err(PlanError::refused(origin, problem)),
     }
+    #[cfg(feature = "vcon")]
+    crate::capture::vcon_input::set_supported_critical(
+        loaded.config.vcon_input.supported_critical.clone(),
+    );
 
     // Apply configurable security limits from the [limits] section.
     if let Some(v) = loaded.config.limits.max_header_line {

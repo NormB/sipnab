@@ -2213,6 +2213,15 @@ static KEY_SPECS: &[KeySpec] = &[
     ),
     (
         "vcon_input",
+        "supported_critical",
+        KeyKind::Literal {
+            accept: &["[]", "[\"example-supported\"]", "[\"a\", \"b\"]"],
+            reject: &["\"x\""],
+            ctx: "",
+        },
+    ),
+    (
+        "vcon_input",
         "signer_sha256",
         KeyKind::Literal {
             accept: &[

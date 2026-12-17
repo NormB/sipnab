@@ -247,6 +247,8 @@ Add `--json` for the answer `POST /v1/vcon/validate` gives:
 ```
 
 - For a signed, encrypted or gzip container, sipnab checks the unsigned vCon inside.
+  Without `--vcon-key`, it checks an encrypted container's layout and notes that it read nothing inside.
+  [Which draft checks a container](#which-draft-checks-a-container) gives each note.
 - A binary without the `vcon` feature refuses the flag:
   `--vcon-validate requires the 'vcon' feature (not compiled in)`.
   [Before you start](#before-you-start) names the release packages that
@@ -322,34 +324,129 @@ the same rules by the same ids.
 | `2.2-mediatype` | A `mediatype` is a type, a slash and a subtype. Parameters after a `;` pass |
 | `2.2-content-hash` | A `content_hash` is an algorithm in lowercase letters and digits, a hyphen and a base64url digest |
 | `2.4.1-https` | A `url` is an HTTPS URL |
+| `2.4.2-inline` | A `content_hash` beside inline content, with no `url`, matches it: SHA-512, SHA-384 or SHA-256 of the bytes `body` holds after its `encoding` |
 | `4.7.5-no-self` | No Analysis Object lists its own index in `analysis` |
+| `4.2.3-range` to `4.7.5-range`, and `4.5.12-range` | Each index in a Session, Dialog, Event, Attachment or Analysis Object, or in a redacted segment, names an element of the array it points into |
+| `4.2.8-session` | A session reference names a Session Object |
+| `4.3.5-recording`, `4.3.6-range` | A `channel-contributors` event names a `recording` Dialog Object, and each `channel` is below its channel count |
+| `4.4.6-did` | A `did` is a DID: `did:`, a method of lowercase letters and digits, a colon and an identifier |
+| `4.8.1-unique` | No two entries of `redacted_strings` have the same `ref` |
+| `6.4-no-form` | The vCon has one of the members that mark the unsigned form: `parties`, `dialog`, `analysis`, `attachments`, `sessions` or `events` |
+| `3-duplicate-member` | No object of the container's JSON text names one member twice |
 
 - The rules that refuse a removed member are stricter than the draft. core-05 does not
   forbid a member it does not define, and a removed name under `"0.5.0"` marks a
   `0.4.0` container that states the wrong version.
 - `4.1.3-present` cannot tell which extension defines a value, so any name in `extensions` meets it.
-- core-04 has the last four rules too. sipnab does not apply them to a
+- core-04 has `2.2-mediatype`, `2.2-content-hash`, `2.4.1-https` and `4.7.5-no-self` too. sipnab does not apply them to a
   `0.4.0` container, so the answer for one is the answer earlier releases gave.
+- `3-duplicate-member` holds for every version: section 3 of core-05 and [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html) both ask for unique member names.
+- A signed container names its version inside the payload. A Signature Object with no
+  `protected` member breaks section 5.2.1 of draft-ietf-vcon-vcon-core-04 in a `0.4.0` vCon, and sipnab refuses it there, as vcon-server does.
+  Core-05 leaves the member out when the protected header is empty, so a `0.5.0` vCon reads the same layout.
 
 The report also carries `notes`. A note does not change the verdict.
 
-- Today the one kind of note is a `__REDACTED_REF_n` in a string of a `0.5.0`
-  container, when `redacted_strings` has no entry with that `ref`.
+| Note | When |
+|---|---|
+| `4.1.16-validate` | A `__REDACTED_REF_n` in a string of a `0.5.0` container has no entry in `redacted_strings` |
+| `6.2-not-verified` | A signature names its certificate chain by `x5u` alone, and sipnab fetched nothing: the report reads and checks the payload, and verifies no signature |
+| `6.3-not-decrypted` | sipnab holds no key for an encrypted container: the report judges its layout and not the vCon inside |
+
 - Section 4.1.16 of draft-ietf-vcon-vcon-core-05
-  reads such text as what a party wrote, not as a redaction, so the container
+  reads a reference with no entry as text a party wrote, not as a redaction, so the container
   is still valid.
 - sipnab reads a reference anywhere in a string: `__REDACTED_REF_` and the
   digits after it. One to five digits with no leading zero can name an entry.
+- A report fetches no `x5u`: a validator that dials the URL a container names would reach a host
+  of the sender's choice. `--vcon-x5u-ca` lets the readers that verify fetch it. Every other reader refuses such a signature
+  unless that key or flag allows a fetch.
+- For an encrypted container without a key, the report applies section 6.3 of core-05 to the JWE in General JSON Serialization:
+  `unprotected` is an object, `iv`, `ciphertext`, `tag` and `aad` are base64url, each recipient has a `header` object,
+  no header member is in two places, `enc` is in a shared header and `alg` is in a shared header or in every recipient,
+  and `uuid` is a uuid, with or without hyphens. Its finding carries the id `6.3-layout`.
+- sipnab refuses a container that names an extension in `critical` that it does not support, as section 4.1.3 asks.
+  The file-only key `[vcon_input] supported_critical` lists more names sipnab treats as supported,
+  for a deployment whose consumer of the container implements them, as vcon-server's `supported_critical` does.
+- The REST API and the MCP tool give the same report. The REST API answers `400` to a body sent as
+  `application/vcon+gzip` that is not gzip.
 
 sipnab does not check every rule of core-05. A valid report does not promise
 that vcon-server stores the container.
 
-- sipnab does not check that an index names an element of its array, that a `did` is a DID, that
-  a `content_hash` beside inline content matches it, or the channel rules of a `channel-contributors` event.
-- [`tests/fixtures/vcon-conformance/core-05/sipnab.json`](https://github.com/NormB/sipnab/blob/main/tests/fixtures/vcon-conformance/core-05/sipnab.json) lists each of
-  vcon-server's conformance vectors where sipnab gives another answer, with the reason.
+- sipnab gives the same answer as vcon-server 0.5.0 to each of its 151 core-05 conformance vectors.
+  [`tests/fixtures/vcon-conformance/core-05/sipnab.json`](https://github.com/NormB/sipnab/blob/main/tests/fixtures/vcon-conformance/core-05/sipnab.json) would list each vector where sipnab
+  gives another answer, with the reason, and lists none.
 
 Read on for what the container means once you hold one.
+
+### Redact a container
+
+`--redact` takes the identities, addresses, hostnames and correlation
+identifiers out of every container the run writes. It deletes digest
+credentials and inline audio. Only the written container changes: the TUI,
+the reports and every analysis keep the real values.
+
+In a container of syntax `0.5.0`, the default, sipnab redacts as
+[section 4.1.16](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.16)
+of draft-ietf-vcon-vcon-core-05 asks. A reference `__REDACTED_REF_n` stands in
+place of each substring it takes out, and `redacted_strings` gives each
+reference its type and no original. The committed call [`tests/fixtures/sip_call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/sip_call.pcap), exported with `--redact`,
+has this `subject`, `redacted_from` and `redacted_strings`, and these first two parties, the caller and the callee.
+The third party, sipnab as observer, holds `__REDACTED_REF_6`, the name of the host that ran it:
+
+```json
+{"subject":"SIP call __REDACTED_REF_1@__REDACTED_REF_2","redacted_from":{"type":"UNSPECIFIED"},
+ "redacted_strings":[{"ref":1,"type":"UNSPECIFIED"},{"ref":2,"type":"LOC_INFO"},{"ref":3,"type":"CONTACT_INFO"},
+                     {"ref":4,"type":"CONTACT_INFO"},{"ref":5,"type":"LOC_INFO"},{"ref":6,"type":"LOC_INFO"}]}
+```
+
+```json
+[{"sip":"sip:__REDACTED_REF_3@__REDACTED_REF_2","validation":"none","sip_contact":"<sip:__REDACTED_REF_3@__REDACTED_REF_2:5060>","sip_user_agent":"sipnab-test/1.0"},
+ {"sip":"sip:__REDACTED_REF_4@__REDACTED_REF_5","validation":"none","sip_contact":"<sip:__REDACTED_REF_4@__REDACTED_REF_5:5060>"}]
+```
+
+- A user part, a number and a display name are `CONTACT_INFO`. A host name and an
+  IP address are `LOC_INFO`. A Call-ID and every other identifier sipnab takes out
+  are `UNSPECIFIED`.
+- One substring has one reference throughout its container: `__REDACTED_REF_2` above
+  is the same host in the subject and in the party.
+- `--redact-keep-prefix` keeps the leading digits of a number before its reference,
+  as in `tel:+1415__REDACTED_REF_4`.
+- `redacted_from` has no `uuid`: sipnab wrote no container of the call that keeps the values.
+  Its `type` is `UNSPECIFIED`, the value of
+  [section 4.8.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.8.2) for a redaction of several types.
+- [`--vcon-validate`](#check-a-container-before-a-store-gets-it) reports
+  no note for a container sipnab redacted. vcon-server's masked view shows a party
+  whose number, address or name holds a reference as `number redacted`, `address redacted` or `name redacted`.
+
+References replace the keyed pseudonyms of earlier releases, which
+[section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-5.4)
+does not recommend. What that changes:
+
+- Each container numbers its references from 1. One subscriber has a different
+  reference in two containers, so containers no longer join on a redacted identity,
+  and an address no longer keeps its subnet.
+- `--redact-map` writes a reference as the row `<uuid>/__REDACTED_REF_n`, with the
+  container's uuid, and the original after a tab.
+- A container's file name is still the keyed pseudonym of its Call-ID, so two calls
+  never share a name. The name is no longer the Call-ID inside the container.
+  `--redact-key-file` keeps the name the same across re-exports.
+- [`[vcon] syntax = "0.4.0"`](#write-the-previous-syntax-for-a-store-that-needs-it) writes the
+  keyed pseudonyms, byte for byte as earlier releases did, since core-04 defines no `redacted_strings`.
+
+The draft leaves two points open. sipnab settles each as vcon-server 0.5.0 does,
+so the store reads what sipnab writes the way sipnab means it:
+
+- **The end of a reference.** The draft writes a reference as the pattern
+  `__REDACTED_REF_\d{1,5}$`, and does not say what `$` anchors. sipnab and vcon-server read
+  `__REDACTED_REF_` and the whole run of digits after it, anywhere in a string.
+  The writer never gives a reference a number that text in the container already shows,
+  writes an entry only for a reference the container holds, and gives no `ref` twice.
+  Past `__REDACTED_REF_99999`, the bound `MAX_REDACTED_REF` (99999) of section 4.8.1, sipnab removes the substring and writes no reference.
+- **The registry of types.** The draft asks IANA for a registry the working group
+  has not created. sipnab writes only the ten values of section 4.8.2 and uses three
+  of them. vcon-server writes the same ten and reads a value it does not know as `UNSPECIFIED`.
 
 ## Write calls by rule
 
@@ -907,7 +1004,7 @@ A service that does not succeed never loses the call:
 sipnab also refuses a run with `--redact` and any `[[vcon.enrich]]`.
 
 - sipnab sends a service the call as it captured it.
-- It cannot replace anything the service answers with pseudonyms.
+- It cannot redact anything the service answers.
 
 A dialog that `--content-deny-header` withheld is never sent to a service. It
 is not exported at all.
@@ -1944,14 +2041,15 @@ beyond the first 180 characters. They still get two names:
 - The readable part of the name can match.
 - The SHA-256 suffix differs.
 
-**With `--redact`, the name comes from the redacted Call-ID.**
+**With `--redact`, the name comes from the keyed pseudonym of the Call-ID.**
 
-- sipnab names the file after the pseudonym the container carries in `sip_call_id`.
 - So the original Call-ID and the host address inside it appear in none of these:
   - the spool,
   - the `--vcon-digest` lines,
   - the forwarder's `delivered/` and `failed/` directories and log lines.
-- The name still matches the Call-ID inside the container.
+- In a `0.4.0` container the name matches the pseudonym the container carries in `sip_call_id`.
+  A `0.5.0` container carries references there, which every container numbers from 1,
+  so the name does not match them.
 - With the same `--redact-key-file`, a re-export produces the same
   name and overwrites the file.
 
@@ -2118,7 +2216,7 @@ messages arrived while writing was off.
 Captures carry personal data, and a store belongs to another party. Decide
 what may leave the machine before you forward anything:
 
-- `--redact` on the export replaces identities and addresses with keyed tokens.
+- `--redact` on the export replaces identities and addresses with references, as [Redact a container](#redact-a-container) says.
 - [What may you conclude](#someone-handed-you-a-sipnab-vcon-what-may-you-conclude)
   lists what a container carries.
 
@@ -3707,7 +3805,7 @@ A [`grouping = "call"`](#calls-through-a-pbx-or-a-b2bua) container has one per l
     [Section 4.5.9](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.9) says the nil UUID SHOULD stand for the end that has none.
     A first INVITE carries only its sender's half, so its `remote` is the nil UUID.
   - It is absent when the capture holds no `Session-ID`, when either half is not a UUID, and when both halves are the nil UUID.
-  - `--redact` replaces each UUID with its pseudonym and leaves a nil UUID as it is.
+  - `--redact` replaces each UUID with a reference, or with its pseudonym in a `0.4.0` container, and leaves a nil UUID as it is.
 - `dialog` lists the index of every Dialog Object of the leg.
   Each Dialog Object is in exactly one Session Object.
 
@@ -3826,7 +3924,8 @@ interaction_id_header = "X-Interaction-ID"
 - A header the call never carried, or one with no value, leaves its parameter absent.
 - The values go on the first Dialog Object, the signaling one.
 - A key that is not a SIP header name, such as one holding a space or a colon, refuses the run.
-- `--redact` turns `interaction_id` into a token, so two containers of one interaction still match, and sweeps `campaign` and `skill` as free text.
+- `--redact` turns `interaction_id` into a reference of type `UNSPECIFIED`, and sweeps `campaign` and `skill` as free text.
+  In a `0.4.0` container it is a keyed token instead, so two containers of one interaction still match.
 - The parameter is `interaction_id`, as section 3.2.3 spells it.
   vcon-lib's list of Dialog parameters spells it `interaction`, so a vcon-lib reader that filters on that list drops it.
 
@@ -4840,7 +4939,7 @@ for that container. The MCP tool and the REST route list it in
   - `Content-Length` states the body the container holds.
 - **No frame pointers.** A rebuilt message was never a frame anyone can read
   again. So it carries none.
-- **`--redact`ed containers** read back with their pseudonyms. Nothing can
+- **`--redact`ed containers** read back with their references or pseudonyms. Nothing can
   recover the originals from them.
 - **Not with `--cores` or a BPF filter.**
   - `--cores` shards captured frames. A BPF filter selects them.

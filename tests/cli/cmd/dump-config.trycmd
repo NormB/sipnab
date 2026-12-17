@@ -63,6 +63,7 @@ allow = []
 [vcon_fetch]
 
 [vcon_input]
+supported_critical = []
 
 [g729]
 

@@ -8,7 +8,31 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
+## [0.5.297] - 2026-12-17
+
+### Changed
+
+- **Breaking: `--redact` writes the references of core-05 in a `0.5.0` vCon.**
+  - Was: Each identity became a keyed pseudonym, and each address went through a prefix-preserving map.
+  - Effect: Each value taken out is `__REDACTED_REF_n`, and `redacted_strings` gives its type. `redacted_from.type` is `UNSPECIFIED`.
+  - Effect: Numbered per container, references join no two containers and keep no subnet. `--redact-map` rows read `<uuid>/__REDACTED_REF_n`.
+  - Limit: `[vcon] syntax = "0.4.0"` writes the keyed pseudonyms as before.
+  - Docs: [Redact a container](docs/vcon.md#redact-a-container)
+- **Breaking: the readers refuse a `0.4.0` signature without a `protected` member.**
+  - Was: A Signature Object with no `protected` member was read in a vCon of any version.
+  - Effect: A vCon naming `0.4.0` is refused, as section 5.2.1 of core-04 and vcon-server 0.5.0 do. sipnab always wrote the member.
+  - Docs: [Which draft checks a container](docs/vcon.md#which-draft-checks-a-container)
+- **The vCon validate report gives vcon-server 0.5.0's answer to each of its 151 core-05 vectors.**
+  - Effect: New rules check indices, session references, `channel-contributors`, DIDs, `redacted_strings` refs, inline hashes, the unsigned form and duplicate members.
+  - Effect: An `x5u`-only signature is read unverified (note `6.2-not-verified`). A keyless encrypted container is judged by its layout (note `6.3-not-decrypted`).
+  - Effect: The REST API answers `400` to a body sent as `application/vcon+gzip` that is not gzip. The MCP `validate_vcon` tool gives the CLI's report.
+  - Docs: [Check a container before a store gets it](docs/vcon.md#check-a-container-before-a-store-gets-it)
+
+### Added
+
+- **`[vcon_input] supported_critical` lists extensions the readers accept in `critical`.**
+  - Effect: A container whose `critical` names one of them is read, as vcon-server's setting of that name does. Empty by default.
+  - Docs: [Which draft checks a container](docs/vcon.md#which-draft-checks-a-container), [`[vcon_input]`](docs/config-reference.md#vcon_input)
 
 ### Fixed
 

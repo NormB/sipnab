@@ -31,6 +31,12 @@
 //! The invariant below needs no knowledge of any original: **no value in the
 //! map may itself be a key**. A token-to-token row is exactly that, and it
 //! cannot hide behind a plausible-looking address.
+//!
+//! The default syntax, 0.5.0, redacts with references (`__REDACTED_REF_n`
+//! and `redacted_strings`), which are the container's own: its rows are
+//! keyed `<uuid>/__REDACTED_REF_n`. The deprecated 0.4.0 syntax redacts with
+//! keyed pseudonyms, keyed by the pseudonym. The tests that are about what a
+//! pseudonym is run under 0.4.0.
 
 #![cfg(feature = "vcon")]
 
@@ -65,12 +71,19 @@ struct Export {
 }
 
 impl Export {
+    /// The export in the default syntax, 0.5.0.
     fn run(name: &str) -> Result<Self, TestError> {
-        Self::run_with_key(name, [0x5au8; 32])
+        Self::run_with_key(name, [0x5au8; 32], "0.5.0")
     }
 
-    /// The same export under a caller-chosen key.
-    fn run_with_key(name: &str, key_bytes: [u8; 32]) -> Result<Self, TestError> {
+    /// The export in the deprecated syntax 0.4.0, which redacts with keyed
+    /// pseudonyms.
+    fn run_0_4_0(name: &str) -> Result<Self, TestError> {
+        Self::run_with_key(name, [0x5au8; 32], "0.4.0")
+    }
+
+    /// The same export under a caller-chosen key, in `syntax`.
+    fn run_with_key(name: &str, key_bytes: [u8; 32], syntax: &str) -> Result<Self, TestError> {
         let dir = test_scratch::ScratchDir::new_in(
             std::path::Path::new(env!("CARGO_TARGET_TMPDIR")),
             &format!("{name}-"),
@@ -83,8 +96,13 @@ impl Export {
         secret_file::write(&key, key_bytes).map_err(|e| format!("write key: {e}"))?;
 
         let map = dir.join("map.tsv");
+        let config = dir.join("sipnab.toml");
+        std::fs::write(&config, format!("[vcon]\nsyntax = \"{syntax}\"\n"))
+            .map_err(|e| format!("write config: {e}"))?;
         let out = Command::new(bin())
             .args([
+                "--config",
+                config.to_str().ok_or("config path")?,
                 "-N",
                 "-I",
                 repo().join(FIXTURE).to_str().ok_or("fixture path")?,
@@ -175,13 +193,83 @@ fn no_mapping_reverses_to_another_token() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The subject of a 0.5.0 container reverses through the map: each
+/// reference in it has the row of its container.
+#[test]
+fn each_reference_in_the_subject_has_its_containers_row() -> Result<(), TestError> {
+    let export = Export::run("redact_map_subject_refs")?;
+    let keys: BTreeSet<&str> = export.mappings.iter().map(|(k, _)| k.as_str()).collect();
+    let mut missing = Vec::new();
+    let mut checked = 0;
+    for c in &export.containers {
+        let uuid = c["uuid"].as_str().ok_or("a uuid")?;
+        let subject = c["subject"].as_str().ok_or("a subject")?;
+        for reference in references(subject) {
+            checked += 1;
+            if !keys.contains(format!("{uuid}/{reference}").as_str()) {
+                missing.push(format!("  {uuid}: {reference} in {subject:?}"));
+            }
+        }
+    }
+    export.discard();
+    assert!(checked >= 1, "no subject held a reference");
+    assert!(missing.is_empty(), "no row for:\n{}", missing.join("\n"));
+    Ok(())
+}
+
+/// Each `__REDACTED_REF_n` of `text`, the prefix and its digits.
+fn references(text: &str) -> Vec<String> {
+    const PREFIX: &str = "__REDACTED_REF_";
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(PREFIX) {
+        rest = &rest[at + PREFIX.len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        rest = &rest[digits.len()..];
+        if !digits.is_empty() {
+            out.push(format!("{PREFIX}{digits}"));
+        }
+    }
+    out
+}
+
+/// Every entry of a 0.5.0 container's `redacted_strings` has exactly one
+/// row, and every row of a reference names an entry of its container.
+#[test]
+fn every_redacted_string_has_one_row() -> Result<(), TestError> {
+    let export = Export::run("redact_map_entries")?;
+    let mut expected = BTreeSet::new();
+    for c in &export.containers {
+        let uuid = c["uuid"].as_str().ok_or("a uuid")?;
+        for entry in c["redacted_strings"].as_array().into_iter().flatten() {
+            expected.insert(format!("{uuid}/__REDACTED_REF_{}", entry["ref"]));
+        }
+    }
+    let rows: Vec<&str> = export
+        .mappings
+        .iter()
+        .map(|(k, _)| k.as_str())
+        .filter(|k| k.contains("/__REDACTED_REF_"))
+        .collect();
+    let found: BTreeSet<String> = rows.iter().map(|k| (*k).to_owned()).collect();
+    let row_count = rows.len();
+    export.discard();
+    assert!(expected.len() >= 4, "only {} entries", expected.len());
+    assert_eq!(row_count, found.len(), "a reference has two rows");
+    assert_eq!(
+        found, expected,
+        "each reference maps back to the value it took out"
+    );
+    Ok(())
+}
+
 /// The subject reverses through the map.
 ///
 /// The operator-visible half. `subject` is what a store searches on, so a
 /// container whose subject no row can reverse is one nobody can trace back.
 #[test]
 fn the_container_subject_reverses_through_the_map() -> Result<(), TestError> {
-    let export = Export::run("redact_map_subject")?;
+    let export = Export::run_0_4_0("redact_map_subject")?;
     let keys: BTreeSet<&str> = export.mappings.iter().map(|(k, _)| k.as_str()).collect();
 
     let mut unreversible = Vec::new();
@@ -233,7 +321,7 @@ fn the_container_subject_reverses_through_the_map() -> Result<(), TestError> {
 /// result should contain nothing that still needs reversing.
 #[test]
 fn applying_every_mapping_leaves_no_token_in_the_container() -> Result<(), TestError> {
-    let export = Export::run("redact_map_roundtrip")?;
+    let export = Export::run_0_4_0("redact_map_roundtrip")?;
     let mut leftover = Vec::new();
     let containers = export.containers.len();
 
@@ -413,11 +501,11 @@ fn one_key_produces_the_same_mapping_twice() -> Result<(), TestError> {
 /// once, which is not a pseudonym at all.
 #[test]
 fn a_different_key_produces_different_tokens() -> Result<(), TestError> {
-    let a = Export::run("redact_key_a")?;
+    let a = Export::run_0_4_0("redact_key_a")?;
     let tokens_a: BTreeSet<String> = a.mappings.iter().map(|(k, _)| k.clone()).collect();
     a.discard();
 
-    let b = Export::run_with_key("redact_key_b", [0xa5u8; 32])?;
+    let b = Export::run_with_key("redact_key_b", [0xa5u8; 32], "0.4.0")?;
     let tokens_b: BTreeSet<String> = b.mappings.iter().map(|(k, _)| k.clone()).collect();
     let count = tokens_b.len();
     b.discard();

@@ -1227,6 +1227,7 @@ How the vCon readers open a signed or encrypted container (see
 | `signer_ca` | path | -- | The CA (PEM) a signed or encrypted container's signing certificate must chain to, through the intermediates in its `x5c`, every certificate within its validity period; `system` for the host's CA bundle. sipnab then refuses an unsigned container. `--vcon-signer-ca` overrides it |
 | `signer_sha256` | string | -- | The SHA-256 fingerprint the signing certificate must have: 64 hex digits, plain or colon-separated, either case. sipnab then refuses an unsigned container. `--vcon-signer-sha256` overrides it |
 | `x5u_ca` | path | -- | The CA (PEM) the HTTPS server of an `x5u` URL must chain to, or `system` for the host's CA bundle. Set, sipnab fetches the chain of a signature that names it only by `x5u`, within 256 KiB and 10 seconds. `--vcon-x5u-ca` overrides it |
+| `supported_critical` | array of strings | `[]` | Extension names the readers accept in a container's `critical`, beside the ones sipnab implements. List an extension here only when whatever reads sipnab's results implements it ([section 4.1.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4) of draft-ietf-vcon-vcon-core-05), as vcon-server's `supported_critical` does for a store. Empty, the readers refuse a container whose `critical` names any other extension. `--vcon-validate` reads it too. File only |
 
 ```toml
 [vcon_input]
