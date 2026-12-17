@@ -20,3 +20,19 @@ The example was produced by the working group's reference tool, py-vcon, with
 directory). It is the one encrypted vCon in the draft, so sipnab decrypting
 it and verifying its signature, and producing the same RS256 signature over
 the same bytes with the same key, is the interoperability check.
+
+## Signed and encrypted containers
+
+`vcon-server/` holds containers that vcon-server's writer made, which
+`src/output/vcon_jose.rs` opens and verifies
+(`vcon_server_written_rs256_and_rsa_oaep_containers_open`,
+`vcon_servers_rs256_vectors_verify`). vcon-server is
+[NormB/vcon-server](https://github.com/NormB/vcon-server), license
+`MIT OR Apache-2.0` ([`../vcon-conformance/core-05/LICENSE-vcon-server`](../vcon-conformance/core-05/LICENSE-vcon-server)).
+
+| File | Source | SHA-256 |
+|------|--------|---------|
+| `signed.json`, `signed-gzip.json`, `encrypted.json`, `encrypted-gzip.json` | Written on 2026-12-17 by `crates/vcon/examples/jose_interop.rs` of vcon-server at commit `96a43a44da7185ce8e7004ab0e2c61da2ed18143`, the 0.5.0 release, built with `--features aws-lc`: `RS256` signatures, and `RSA-OAEP` recipients with `A256CBC-HS512` content, the plaintext gzipped in `encrypted-gzip.json`. Its keys come from `openssl req -x509 -newkey rsa:2048 -nodes -days 36500` | `a0b86f40b9b3913dd9cb5d3397a314bbe327a6093644ad43e21a292fca55bbd8`, `0af8c952b70a09c73b6af1bc380207861d0e413aaf721c3b339e0b29be3ec128`, `0935ca90e580a0c6f3fb910586191788b59d7f6188527d82375e1c14491506b3`, `f0efa7d2c045a8817cd9c2054daabb33be2e2dcffa50618efd6d61dcd928b40f` |
+| `signer.crt` | The certificate of the key that signed them (subject `CN=vcon-server-signer.invalid`) | `b2f8dbd4ed42766cddca804a5e32ce49b37a5eba6ae1728408048351bbba8666` |
+| `alice.key` | The private key of the first recipient (subject `CN=vcon-server-alice.invalid`) | `a691a29a08c7f83f63eead93bb5c58a1eddb931e4b7ebd4a60b43a19a58efeef` |
+| `conformance-recipient.key` | `conformance/core-05/keys/recipient.jwk` of vcon-server at the same commit (SHA-256 `b75b6c1c18c06e8f8ef6863970273d334efd4338e80851c117dd8363ce63cfb4`), the recipient key of `valid/encrypted.vcon` in [`../vcon-conformance/core-05`](../vcon-conformance/core-05/README.md), written as PKCS #8 PEM with Python's `cryptography` | `d7f26e5caae85c0f4af629a89afd1c0b328fdc23d5feb75522149357b5c4b648` |

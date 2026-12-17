@@ -5055,6 +5055,14 @@ The forwarder delivered the container `{name}`, and the transparency service at 
 
 **Exit code:** 1 or 2, as listed.
 
+### `--vcon-resign-key is an EC P-256 key, which signs ES256, where draft-ietf-vcon-vcon-core-05 section 6.2.2 says alg SHOULD be RS256; an RSA key of 2048 bits or more signs RS256`
+
+`--vcon-resign` signs with an EC P-256 key. The new signature is `ES256`, which sipnab and vcon-server verify, but a reader that implements only the algorithm the draft recommends cannot. See [Which key to choose](vcon.md#which-key-to-choose).
+
+**What to do:** Nothing, if every reader of the archive verifies `ES256`. Otherwise re-sign with an RSA key of 2048 to 8192 bits and its certificate.
+
+**Exit code:** None. This is a warning, and the run continues.
+
 ### `'{}' is {len} bytes, over the {cap}-byte limit for one container`
 
 `--vcon-resign` names an input over the 64 MiB limit for one vCon container, the limit `-I` applies too. sipnab reads nothing of it. The message follows `--vcon-resign: `.

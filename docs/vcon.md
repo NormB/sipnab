@@ -1558,8 +1558,8 @@ beside the container as its own JWE:
     core-05 section 6.2.2 names;
   - EC P-256 (`PRIVATE KEY` or `EC PRIVATE KEY`), which signs `ES256`
     ([RFC 7518 section 3.4](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.4)).
-    Section 5.2.2 says `alg` SHOULD be `RS256`, so a reader that knows only
-    `RS256` cannot verify it.
+    Section 6.2.2 says `alg` SHOULD be `RS256`, so a reader that knows only
+    `RS256` cannot verify it. See [Which key to choose](#which-key-to-choose).
   - The first certificate in `sign_cert` must be that key's certificate.
 - A reader verifies a signature with the algorithm of the certificate's key.
   sipnab refuses an `alg` that is not that algorithm.
@@ -1601,7 +1601,8 @@ beside the container as its own JWE:
   `encrypt_to`
 - a key or certificate file that sipnab cannot read, that holds no key or certificate,
   or that holds a key other than RSA of at least 2048 bits or EC P-256
-- an RSA `sign_key` over 8192 bits, or one whose public exponent is under 65537
+- an RSA `sign_key` under 2048 bits, which the refusal names with its size;
+  one over 8192 bits; or one whose public exponent is under 65537
 - an empty `encrypt_to` list
 - a `sign_cert` whose first certificate is not the certificate of `sign_key`
 - a `sign_key` that other users can read (`chmod 600` it)
@@ -1649,6 +1650,33 @@ unsigned form. The rule `--export-vcon-when` with `--export-vcon-dir` makes
 takes none of them. sipnab refuses at startup a `[vcon] compress` other than
 `none` or `gzip`. `sealed_updates` is not one of the section's keys: each rule
 sets its own.
+
+#### Which key to choose
+
+Use RSA keys of at least 2048 bits, for `sign_key` and for every `encrypt_to`
+certificate.
+
+- They write the algorithms core-05 recommends:
+  - `RS256` for the signature, which
+    [section 6.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.2)
+    says `alg` SHOULD be;
+  - `RSA-OAEP` for each recipient, with `A256CBC-HS512` for the content, which
+    [section 6.3.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3.3)
+    says a producer SHOULD use.
+- A reader that implements only those algorithms verifies and opens what
+  sipnab writes.
+  - vcon-server 0.5.0 verifies `RS256` against its `signatures.trusted_keys`
+    ([Store sipnab's vCons in vcon-server](vcon-server-store.md#signed-and-encrypted-containers)).
+- An EC P-256 key still works, and writes what it wrote before: it signs
+  `ES256` and takes `ECDH-ES+A256KW`. Both are outside the draft's SHOULD.
+  - sipnab logs one warning at startup for each rule with an EC key. The
+    warning names the algorithm the draft recommends and the RSA key that
+    writes it.
+  - `--vcon-resign-key` with an EC key logs the same warning.
+  - Choose EC only for readers you know verify `ES256` and open
+    `ECDH-ES+A256KW`, such as sipnab.
+- sipnab reads both, whichever key it signs with: `RS256` and `ES256`
+  signatures, and `RSA-OAEP`, `ECDH-ES+A256KW` and `ECDH-ES` recipients.
 
 #### When an encrypted call changes
 
@@ -1709,8 +1737,10 @@ sign_key  = "/etc/sipnab/vcon-signing.key"
 sign_cert = "/etc/sipnab/vcon-signing.crt"
 ```
 
-- sipnab signs each container as an encrypting rule does: `RS256`, the
-  `sign_cert` chain in `x5c`, the uuid in the signature's `header`.
+- sipnab signs each container as an encrypting rule does: `RS256` with an RSA
+  `sign_key` (an EC P-256 key signs `ES256`; see
+  [Which key to choose](#which-key-to-choose)), the `sign_cert` chain in
+  `x5c`, the uuid in the signature's `header`.
 - `compress = "gzip"` signs the gzip of the vCon, as for an encrypting rule.
 - sipnab names each file `<uuid>.vcon.json`, and `sealed_updates` applies,
   as for an encrypting rule.
@@ -1826,7 +1856,9 @@ INFO sipnab::app::bootstrap: --vcon-resign: wrote 'archived.vcon.json'
   Section 5.2.3 re-signs before it expires, so sipnab refuses an expired one.
 - The new JWS carries the input byte for byte as its payload. Its signature
   `header` carries the new signer's `x5c` and the vCon's uuid.
-- The new key signs `RS256` (RSA) or `ES256` (EC P-256).
+- The new key signs `RS256` (RSA) or `ES256` (EC P-256). An EC key logs a
+  warning: core-05 section 6.2.2 recommends `RS256`
+  ([Which key to choose](#which-key-to-choose)).
 - sipnab writes the result mode `0600`, and never replaces a file that exists.
 - It refuses an unsigned or encrypted input: section 5.2.3 re-signs the signed
   form.
@@ -4681,7 +4713,11 @@ Every reader opens each one with the same step: `-I`, `analyze_vcon`,
 - The encrypted form ([section 6.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.3)):
   - sipnab decrypts it with the private key `--vcon-key` names, or
     `[vcon_input] key`. The key file must be readable by its owner only.
-  - It then verifies the signed form inside. It refuses an encrypted container
+  - It opens an `RSA-OAEP` recipient with an RSA key, and an
+    `ECDH-ES+A256KW` or `ECDH-ES` recipient with an EC P-256 key.
+  - sipnab inflates a plaintext that is gzip, as vcon-server's writer makes
+    under `cty: "application/vcon+gzip"`, up to the same limit.
+  - It then verifies the signed form inside, `RS256` or `ES256`. It refuses an encrypted container
     that does not hold the signed form.
   - Without a key it refuses the container and names the flag. It never
     analyzes the encrypted JSON as a container with no SIP.

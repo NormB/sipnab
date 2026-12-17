@@ -8635,6 +8635,21 @@ impl VconRule {
             )
         })
     }
+
+    /// The startup warning this rule's keys call for when they write an
+    /// algorithm core-05 does not recommend (an EC P-256 `sign_key` or
+    /// `encrypt_to` certificate), if any. The rule still writes; the
+    /// warning names the RSA key that writes the draft's algorithm.
+    #[must_use]
+    pub fn algorithms_warning(&self) -> Option<String> {
+        let outside = self.sealing.as_deref()?.outside_core05_algorithms()?;
+        Some(format!(
+            "[[vcon.rule]] '{}' writes an algorithm draft-ietf-vcon-vcon-core-05 does not \
+             recommend: {outside}. sipnab writes and reads these, but a reader that \
+             implements only the draft's algorithms cannot verify or open the containers",
+            self.name
+        ))
+    }
 }
 
 /// What a rule adds to each container beyond what every export carries.

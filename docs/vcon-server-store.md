@@ -120,9 +120,21 @@ it: leave it out for this store.
 - With `signatures.require = true` in its configuration, it refuses a signed
   container that no trusted key signed. Its operator adds the public key of
   your `sign_cert` to `signatures.trusted_keys`, as a JWK.
-  - An RSA `sign_key` signs `RS256`, which vcon-server verifies from 0.4.27.
+  - An RSA `sign_key` signs `RS256`, the algorithm core-05 recommends, which
+    vcon-server verifies from 0.4.27. Write the key's modulus and exponent as
+    an `RSA` JWK: `{"keys": [{"kty": "RSA", "n": "<the modulus, base64url>", "e": "AQAB"}]}`.
+  - An EC P-256 `sign_key` signs `ES256`, which vcon-server also verifies,
+    from an `EC` JWK. See [Which key to choose](vcon.md#which-key-to-choose).
+- With `signatures.require` on, vcon-server refuses an encrypted container,
+  whose signature it cannot read, unless the tenant's `encrypted_vcons`
+  setting is `accept`.
 - The runs of 2026-12-16 stored one container a `sign_only` rule wrote and one
   an `encrypt_to` rule wrote, in each syntax, with `signatures.require` off.
+- On 2026-12-17 the 0.5.0 release, with `signatures.require` on and the
+  public key of sipnab's RSA `sign_key` trusted, verified and stored the
+  `RS256` container. It stored the `RSA-OAEP` container under
+  `encrypted_vcons = "accept"`, and answered `bad-signature` to the same call
+  signed by a key it did not trust.
 
 ## Put the key in a file
 
