@@ -399,14 +399,15 @@ def test_ci_success_needs_the_code_scanning_job_the_head_proof_relies_on():
 def test_the_macos_jobs_the_head_does_not_run_are_judged_by_the_newest_ci_run_on_main():
     # No pull request runs the macOS jobs, so a head proof says nothing of
     # them. What gates a tag instead is scripts/scheduled-runs.py, which must
-    # therefore read ci.yml, its push runs included.
+    # therefore read ci.yml and ci-full.yml (tier 3, the macOS symbol split),
+    # their push runs included.
     sr = load("scheduled-runs")
-    text = _ci()
-    for job in ("check-macos", "test-macos", "symbol-split-macos"):
+    full = (REPO / ".github/workflows/ci-full.yml").read_text()
+    for text, job in ((_ci(), "check-macos"), (_ci(), "test-macos"), (full, "symbol-split-macos")):
         block = text[text.index(f"\n  {job}:\n"):]
         block = block[: block.index("\n    steps:")]
         assert "\n    if: github.event_name != 'pull_request'\n" in block, block
         assert "continue-on-error" not in block, block
     workflows = REPO / ".github" / "workflows"
     assert ".github/workflows/ci.yml" in sr.scheduled_workflows(workflows)
-    assert sr.push_read_workflows(workflows) == [".github/workflows/ci.yml"]
+    assert sr.push_read_workflows(workflows) == [".github/workflows/ci-full.yml", ".github/workflows/ci.yml"]

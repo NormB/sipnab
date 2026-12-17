@@ -528,11 +528,13 @@ fn the_workflow_scan_reads_the_real_workflow() -> Result<(), TestError> {
 // Ordinary CI proves the split before a tag depends on it.
 // ---------------------------------------------------------------------------
 
-const CI: &str = ".github/workflows/ci.yml";
+// Tier 3 of CI since 2026-12-17: on every push to main, nightly and on a
+// release pull request, and release.yml refuses a tag without it.
+const CI: &str = ".github/workflows/ci-full.yml";
 const CI_BUILD_STEP: &str = "Build the release profile with the release's symbol flags";
 const CI_PROVE_STEP: &str = "Prove the release symbol split";
 
-/// The ci.yml job that holds `step`: the text from the job's two-space key to
+/// The ci-full.yml job that holds `step`: the text from the job's two-space key to
 /// the next one.
 fn ci_job_holding(step: &str) -> Result<String, TestError> {
     let text = read(CI)?;
@@ -586,8 +588,8 @@ fn ci_proves_the_split_on_linux_and_macos_before_a_tag() -> Result<(), TestError
         "the split job must run x86_64 Linux on ubuntu-24.04:\n{job}"
     );
     // The macOS half is its own job, `symbol-split-macos`, which runs these
-    // same steps through a YAML alias and which the required `CI success`
-    // does not need (the_macos_leg_blocks_main_and_no_pull_request in
+    // same steps through a YAML alias and which no pull request runs
+    // (the_macos_leg_blocks_main_and_no_pull_request in
     // tests/site_journey_test.rs says why).
     assert!(
         job.contains("\n    steps: &symbol-split-steps\n"),
@@ -597,7 +599,7 @@ fn ci_proves_the_split_on_linux_and_macos_before_a_tag() -> Result<(), TestError
     let mac = text
         .split_once("\n  symbol-split-macos:\n")
         .map(|(_, rest)| rest.split("\n\n  ").next().unwrap_or_default())
-        .ok_or("ci.yml has no symbol-split-macos job")?;
+        .ok_or("ci-full.yml has no symbol-split-macos job")?;
     assert!(
         mac.contains("os: macos-26")
             && mac.contains("target: aarch64-apple-darwin")

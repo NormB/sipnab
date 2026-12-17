@@ -43,6 +43,13 @@ jobs:
     timeout-minutes: 45
     name: Tag matches crate version
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # The tier gate below reads the tagged commit's check runs and commit
+      # statuses, and the merged pull request it is the merge commit of.
+      checks: read
+      statuses: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -70,6 +77,18 @@ jobs:
       - name: Check that the release has its CHANGELOG section
         if: startsWith(github.ref, 'refs/tags/v')
         run: python3 -I scripts/release-notes.py "${GITHUB_REF_NAME#v}" --repo "$GITHUB_REPOSITORY" > /dev/null
+      - name: The tagged commit passed CI full
+        # Branch protection requires tier 1 of CI only. A tag ships tier 3's
+        # checks too (the crate package, the symbol split): `CI full success`
+        # must have passed on the tagged commit, or on the head of the merged
+        # release pull request with the same tree, before anything is built.
+        # scripts/release-train.py requires it before the landing; this holds
+        # a tag pushed any other way. While the commit's own run is still
+        # going and no head proves it, the script waits up to 40 minutes.
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/tier-gate.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --check 'CI full success' --wait-secs 2400 --poll-secs 60
 
   build:
     needs: preflight

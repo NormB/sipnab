@@ -1,0 +1,269 @@
+name: CI full
+
+# Tier 3 of CI: the jobs that have never caught a defect on a pull request
+# but check what a release ships. They run on every push to main, nightly, by
+# hand, and on a release pull request (a head branch of this repository
+# whose name starts with `release/`), and scripts/release-train.py lands a
+# release only when
+# `CI full success` is green on the release pull request's head; release.yml
+# refuses a tag whose commit, or the merged release pull request's head with
+# the same tree, does not have it (scripts/tier-gate.py). An ordinary pull
+# request starts this workflow and skips every job, the aggregator too.
+# docs/internals/build-ci-release.md ("Three tiers") lists the tiers.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+
+permissions:
+  contents: read
+
+# As ci.yml: a pull request's runs by its number, a push's by its ref, a
+# nightly run and a run by hand in groups of their own, and main never
+# cancels.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('-{0}', github.event_name) || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # What `cargo publish` would upload, built from its own files alone.
+  # `tests/crate_package_test.rs` packages without compiling, so it catches a
+  # missing dependency version, the size limit, an embedded file left out of
+  # `include`, and a second binary. This job runs the VERIFYING package, which
+  # unpacks each .crate and builds it with default features. So anything the
+  # build reads that the allowlist does not ship fails here, not at
+  # `cargo publish`. All three crates in one command, so sipnab's path
+  # dependencies are resolved against the freshly packaged sipnab-bpf-types
+  # and sipnab-g729 rather than crates.io, which may not have them yet.
+  crate-package:
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    # Bounds how long this job can hold the main-branch concurrency
+    # group, which never supersedes. A cold default-feature build.
+    timeout-minutes: 40
+    name: Crate package (cargo package, verified)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it:
+          # wiki-sync and release pass the token explicitly via GH_TOKEN.
+          persist-credentials: false
+      - name: Free disk space
+        uses: ./.github/actions/free-disk
+
+      - name: Install system deps
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev libasound2-dev
+
+      - uses: ./.github/actions/rust-toolchain
+      - name: Package and verify the three crates
+        run: cargo package --locked -p sipnab-bpf-types -p sipnab-g729 -p sipnab
+
+  # The release splits each binary's debug symbols into a published .debug
+  # (Linux) or .dSYM.zip (macOS) with scripts/split-debuginfo.sh. release.yml
+  # runs only on a tag, so a split that breaks, above all the macOS half,
+  # which no other job exercises, would first fail when a tag is already
+  # public. This job builds the RELEASE profile with the same symbol flags
+  # release.yml takes from `split-debuginfo.sh --rustflags`, on one Linux
+  # x86_64 and one macOS runner, runs the split, and checks the pairing.
+  # A minimal feature set keeps it cheap: the flags and the link are what
+  # decide whether the symbols survive, not which features are compiled.
+  symbol-split:
+    if: github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository
+    # Bounds how long this job can hold the main-branch concurrency group.
+    # A cold release build with LTO: not yet observed in CI, bounded like the
+    # check job.
+    timeout-minutes: 40
+    name: Symbol split (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    # The macOS half is the job `symbol-split-macos` below, which runs these
+    # same steps (the YAML alias `*symbol-split-steps`) and which no pull
+    # request runs, a release pull request included, for the reason
+    # check-macos in ci.yml gives.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+    steps: &symbol-split-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Do not leave GITHUB_TOKEN in .git/config for later steps or
+          # third-party actions to read. Nothing here pushes with it.
+          persist-credentials: false
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/free-disk
+
+      - name: Install system deps (Linux)
+        if: runner.os == 'Linux'
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev
+
+      - id: toolchain
+        uses: ./.github/actions/rust-toolchain
+        with:
+          targets: ${{ matrix.target }}
+          # llvm-objcopy, which the split uses on Linux.
+          components: llvm-tools
+
+      # Restored on every run and saved, at the end of this job, from main
+      # only: tests/ci_cache_policy_test.rs says why.
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-symbol-split-${{ matrix.target }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-symbol-split-${{ matrix.target }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+
+      - name: Build the release profile with the release's symbol flags
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        # Appended to the workflow's RUSTFLAGS (-Dwarnings), not passed as
+        # --config: a set RUSTFLAGS replaces --config's build.rustflags, and
+        # that is exactly how this job's first run built without the flags.
+        run: |
+          RUSTFLAGS="${RUSTFLAGS:-} $(bash scripts/split-debuginfo.sh --rustflags "$TARGET")" \
+            cargo build --release --target "$TARGET" --no-default-features --features native --bin sipnab
+
+      # The script verifies the pairing itself. This step checks the result
+      # again with the platform's own tools, so a script that passed its own
+      # checks by mistake still goes red here.
+      - name: Prove the release symbol split
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bin="target/${TARGET}/release/sipnab"
+          stem="dist/sipnab-ci-${TARGET}"
+          bash scripts/split-debuginfo.sh "$bin" "$stem"
+          # The stripped binary must still run: on macOS an arm64 binary whose
+          # signature the strip broke is killed on launch, and the release's
+          # smoke test would first see that on a tag.
+          "$bin" --version >/dev/null || { echo "::error::$bin does not run after the split"; exit 1; }
+          case "$TARGET" in
+            *-linux-*)
+              dbg="${stem}.debug"
+              # `|| true`: under pipefail a readelf that cannot read the file
+              # would end the step silently here, before the error below
+              # could name the mismatch.
+              bid=$(readelf -n "$bin" 2>/dev/null | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p' | sed -n 1p) || true
+              did=$(readelf -n "$dbg" 2>/dev/null | sed -n 's/.*Build ID: *\([0-9a-f]*\).*/\1/p' | sed -n 1p) || true
+              if [ -z "$bid" ] || [ "$bid" != "$did" ]; then
+                echo "::error::build ID mismatch: $bin is '${bid}', $dbg is '${did}'"
+                exit 1
+              fi
+              # Captured once, then searched: `readelf | grep -q` under
+              # pipefail can report a match as failure when grep exits first.
+              secs=$(readelf -S -W "$bin")
+              if printf '%s\n' "$secs" | grep -E '\] \.symtab ' >/dev/null; then
+                echo "::error::$bin still has a .symtab after the split"
+                exit 1
+              fi
+              if ! printf '%s\n' "$secs" | grep -E '\] \.gnu_debuglink ' >/dev/null; then
+                echo "::error::$bin has no .gnu_debuglink after the split"
+                exit 1
+              fi
+              echo "Linux split OK: build ID $bid, $(wc -c < "$dbg" | tr -d ' ') byte .debug"
+              ;;
+            *-apple-darwin)
+              zip="${stem}.dSYM.zip"
+              if [ ! -s "$zip" ]; then
+                echo "::error::no $zip after the split"
+                exit 1
+              fi
+              bu=$(dwarfdump --uuid "$bin" | awk '/^UUID:/ && !f { print $2; f = 1 }')
+              du=$(dwarfdump --uuid "$bin.dSYM" | awk '/^UUID:/ && !f { print $2; f = 1 }')
+              if [ -z "$bu" ] || [ "$bu" != "$du" ]; then
+                echo "::error::UUID mismatch: $bin is '${bu}', $bin.dSYM is '${du}'"
+                exit 1
+              fi
+              echo "macOS split OK: UUID $bu, $(wc -c < "$zip" | tr -d ' ') byte .dSYM.zip"
+              ;;
+            *)
+              echo "::error::no symbol-split check for $TARGET"
+              exit 1
+              ;;
+          esac
+
+      # The workspace's own executables are rebuilt by any change to the
+      # sources, so they are removed before the save; see the script.
+      # Every run, so the log records the size the entry would have.
+      - name: Prune the cargo cache
+        run: bash scripts/ci-cache-prune.sh "$GITHUB_WORKSPACE/target"
+      - name: Save the cargo cache
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  # The macOS half of the symbol split: the same steps as `symbol-split`,
+  # through the YAML alias. Like check-macos in ci.yml, no pull request runs
+  # it: GitHub canceled it for capacity on pull request #631 (run
+  # 41725010284, 2026-11-03). It runs on every push to main, on the nightly
+  # schedule and on a run by hand, and on main a failure fails the CI full
+  # run, which the pre-push hook's tag gate refuses.
+  symbol-split-macos:
+    if: github.event_name != 'pull_request'
+    timeout-minutes: 40
+    name: Symbol split (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            target: aarch64-apple-darwin
+    steps: *symbol-split-steps
+
+
+  # The tier's verdict. Every job must succeed, except the macOS symbol split
+  # on a release pull request, which no pull request runs (see check-macos in
+  # ci.yml); main's push run has it, and the tag gate refuses a red one.
+  ci-full-success:
+    timeout-minutes: 10
+    name: CI full success
+    if: always() && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository)
+    needs: [crate-package, symbol-split, symbol-split-macos]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify every tier-3 job succeeded
+        env:
+          EVENT: ${{ github.event_name }}
+          CRATE_PACKAGE: ${{ needs.crate-package.result }}
+          SYMBOL_SPLIT: ${{ needs.symbol-split.result }}
+          SYMBOL_SPLIT_MACOS: ${{ needs.symbol-split-macos.result }}
+        run: |
+          echo "crate-package: $CRATE_PACKAGE, symbol-split: $SYMBOL_SPLIT, symbol-split-macos: $SYMBOL_SPLIT_MACOS"
+          if [ "$EVENT" = pull_request ] && [ "$SYMBOL_SPLIT_MACOS" = skipped ]; then
+            SYMBOL_SPLIT_MACOS=success
+          fi
+          for r in "$CRATE_PACKAGE" "$SYMBOL_SPLIT" "$SYMBOL_SPLIT_MACOS"; do
+            if [ "$r" != "success" ]; then
+              echo "::error::a tier-3 CI job did not succeed ($r)"
+              exit 1
+            fi
+          done

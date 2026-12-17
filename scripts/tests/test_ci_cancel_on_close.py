@@ -329,7 +329,8 @@ def test_the_workflows_page_lists_the_closed_workflow():
     page = text(REPO / "docs" / "internals" / "build-ci-release.md")
     assert "| `pr-closed.yml` |" in page
     count = len(sorted(WORKFLOWS.glob("*.yml")))
-    words = {19: "nineteen", 20: "twenty", 21: "twenty-one", 22: "twenty-two"}
+    words = {19: "nineteen", 20: "twenty", 21: "twenty-one", 22: "twenty-two", 23: "twenty-three",
+             24: "twenty-four", 25: "twenty-five"}
     assert f"## The {words[count]} workflows" in page, count
 
 

@@ -65,9 +65,15 @@ jobs:
   # criterion keeps in target/criterion and does not survive a cache miss; the
   # durable record is benches/BASELINES.md and it is hand-maintained. Treat this
   # as "the benchmarks still run", not "performance has not regressed".
+  #
+  # Tier 3 (docs/internals/build-ci-release.md, "Three tiers"): on every push
+  # to main and on a release pull request, not on other pull requests. It
+  # failed on none of the 20 pull requests before 2026-12-17 and took a
+  # hosted runner for 10.7 min (median) on each push; Check's clippy
+  # --all-targets still compiles every benchmark on every pull request.
   # ---------------------------------------------------------------------------
   bench:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/'))
     # Bounds a wedged job: an unbounded one holds its
     # concurrency group indefinitely. Observed: 12.9 min slowest (Coverage / Benchmarks).
     timeout-minutes: 40

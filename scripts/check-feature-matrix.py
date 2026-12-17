@@ -11,7 +11,7 @@ everything ON. The only build that catches it is one combo at a time, which
 until now happened solely in CI, so the feedback loop for that class was a full
 push-and-wait cycle.
 
-The combo list is read from .github/feature-combos.txt, the file ci.yml's
+The combo list is read from .github/feature-combos.txt, the file ci-extended.yml's
 `features` job runs from, rather than restated here. A gate that duplicates
 its source of truth drifts from it, and a local gate that checks a stale set
 of combos is worse than none: it reports a pass CI will contradict.
@@ -19,7 +19,7 @@ of combos is worse than none: it reports a pass CI will contradict.
     check-feature-matrix.py                         lint every combo
     check-feature-matrix.py --group I --pool P      CI: run group I on pool P
 
-CI folds the combos into a few groups (ci.yml's `features` job), each on a
+CI folds the combos into a few groups (ci-extended.yml's `features` job), each on a
 pool of self-hosted runners. `GROUPS` names
 each group's pool, `POOLS` what each pool can run, and `partition` is the
 one rule for which group runs what: every combo in exactly one group, with
@@ -60,7 +60,7 @@ def _root() -> Path:
 
 
 ROOT = _root()
-WORKFLOW = ROOT / ".github/workflows/ci.yml"
+WORKFLOW = ROOT / ".github/workflows/ci-extended.yml"
 COMBOS = ROOT / ".github/feature-combos.txt"
 
 # A combo's lint, or one test target, costs about one unit; a full suite
@@ -86,11 +86,11 @@ SUITE_WEIGHT = 8
 POOLS: dict[str, set[str]] = {
     "overflow": {"tests", "wasm32", "cmake"},
 }
-# The pool each group runs on, by index; ci.yml runs each index once, on
+# The pool each group runs on, by index; ci-extended.yml runs each index once, on
 # that pool. Two groups, because two runners carry `overflow`.
 GROUPS: list[str] = ["overflow", "overflow"]
 
-# The runner labels ci.yml's `features` job asks for. Pull request runs use
+# The runner labels ci-extended.yml's `features` job asks for. Pull request runs use
 # the two runners labeled `overflow`. A push to main uses any of the host's
 # four aarch64 runners (all carry `jetson`; the overflow pair carries both
 # labels): on 2026-11-11 the run for a push to main (run 42977445618) had its
@@ -141,7 +141,7 @@ def runner_labels(
 
 
 def runs_on_expression() -> str:
-    """`runner_labels` as the expression after `runs-on: ` in ci.yml.
+    """`runner_labels` as the expression after `runs-on: ` in ci-extended.yml.
 
     scripts/tests/test_feature_matrix_runner.py holds the workflow to this
     text and evaluates it against `runner_labels`.
@@ -880,7 +880,7 @@ def missing_tools(pool: str) -> list[str]:
 
 
 def run_group(index: int, pool: str) -> int:
-    """Run group `index` on `pool`, as ci.yml's feature jobs do.
+    """Run group `index` on `pool`, as ci-extended.yml's feature jobs do.
 
     Every command runs even after one fails; the exit status is 1 if any
     failed. Nothing is skipped and nothing is installed: a tool the pool
@@ -891,7 +891,7 @@ def run_group(index: int, pool: str) -> int:
         return 2
     if GROUPS[index] != pool:
         print(f"check-feature-matrix: group {index} runs on the {GROUPS[index]!r} pool, "
-              f"not {pool!r}; ci.yml and GROUPS disagree")
+              f"not {pool!r}; ci-extended.yml and GROUPS disagree")
         return 2
     try:
         groups = partition(parse_combos(COMBOS.read_text(encoding="utf-8")))

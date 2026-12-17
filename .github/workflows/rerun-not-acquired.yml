@@ -1,7 +1,7 @@
 name: Re-run jobs no runner took
 
-# Re-runs the failed jobs of a CI or Release run that failed only because
-# jobs never started.
+# Re-runs the failed jobs of a CI, CI extended, CI full or Release run that
+# failed only because jobs never started.
 #
 # GitHub cancels a job when no hosted runner takes it. The job ends with the
 # conclusion GitHub gives a canceled job, no steps, and the annotation "The job was not
@@ -44,7 +44,7 @@ name: Re-run jobs no runner took
 
 on:
   workflow_run:
-    workflows: [CI, Release]
+    workflows: [CI, CI extended, CI full, Release]
     types: [completed]
   workflow_dispatch:
     inputs:

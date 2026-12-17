@@ -5,11 +5,11 @@
 
 `.github/feature-combos.txt` lists the combinations, the tests that run only
 where a feature is absent beside the combination that lacks it, and what a
-combination needs from the machine. ci.yml's `features` job runs
+combination needs from the machine. ci-extended.yml's `features` job runs
 `scripts/check-feature-matrix.py --group I --pool P`, one group per leg; `partition` in that script decides which group runs what, given the
 pool each group runs on (`GROUPS`) and what each pool can run (`POOLS`).
 These hold the rule complete, disjoint and deterministic, and hold the real
-file and ci.yml to it, so no combination can drop out of CI unnoticed.
+file and ci-extended.yml to it, so no combination can drop out of CI unnoticed.
 """
 
 import json
@@ -22,7 +22,7 @@ import pytest
 from conftest import load
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-CI = REPO / ".github/workflows/ci.yml"
+CI = REPO / ".github/workflows/ci-extended.yml"
 COMBOS = REPO / ".github/feature-combos.txt"
 
 fm = load("check-feature-matrix")
@@ -151,7 +151,7 @@ def ci_job(job_id):
 
 
 def ci_groups():
-    """(group index, pool) for every group ci.yml runs, from both jobs.
+    """(group index, pool) for every group ci-extended.yml runs, from both jobs.
 
     A job names its group either literally or as `${{ matrix.group }}`, whose
     values its `group:` matrix list gives.
@@ -160,7 +160,7 @@ def ci_groups():
     for job_id in ("features",):
         job = ci_job(job_id)
         m = re.search(r"python3 scripts/check-feature-matrix.py --group (\$\{\{ matrix.group \}\}|\d+) --pool (\S+)", job)
-        assert m, f"ci.yml's {job_id} job does not run check-feature-matrix.py --group I --pool P"
+        assert m, f"ci-extended.yml's {job_id} job does not run check-feature-matrix.py --group I --pool P"
         index, pool = m.groups()
         if index.isdigit():
             out.append((int(index), pool))
@@ -263,7 +263,7 @@ def calls(log):
 def run_group(tmp_path, bindir, index, pool, combos_text):
     crate = tmp_path / "crate"
     (crate / ".github/workflows").mkdir(parents=True)
-    (crate / ".github/workflows/ci.yml").write_text("name: CI\nenv:\n  RUSTFLAGS: -Dwarnings\njobs: {}\n")
+    (crate / ".github/workflows/ci-extended.yml").write_text("name: CI\nenv:\n  RUSTFLAGS: -Dwarnings\njobs: {}\n")
     (crate / ".github/feature-combos.txt").write_text(combos_text)
     subprocess.run(["git", "init", "-q", str(crate)], check=True)
     return subprocess.run(
@@ -300,7 +300,7 @@ def test_a_group_on_the_wrong_pool_is_refused(capsys):
     # In process: with one pool, the command line's `--pool` choices admit
     # no other name, so run_group is called with one directly.
     assert fm.run_group(0, "not-" + fm.GROUPS[0]) == 2
-    assert "ci.yml and GROUPS disagree" in capsys.readouterr().out
+    assert "ci-extended.yml and GROUPS disagree" in capsys.readouterr().out
 
 
 def test_a_group_index_outside_the_groups_is_refused(tmp_path):
