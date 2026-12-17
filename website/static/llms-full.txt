@@ -57834,6 +57834,38 @@ These read a dialog's messages against each other.
 | `SDP-3264-8.2-REJECTED-STREAM-ATTRIBUTES` | notice | interop | [RFC 3264 section 8.2](https://www.rfc-editor.org/rfc/rfc3264.html#section-8.2) | A stream the answer declined with port zero still carries `a=rtpmap`, `a=fmtp`, `a=crypto`, `a=candidate`, `a=ptime`, `a=rtcp-mux` or `a=rtcp`. Streams the offer already set to port zero are exempt. | Omit the attributes from declined streams. An `a=crypto` there publishes key material for a stream that carries no media. |
 | `SDP-7587-7-OPUS-RTPMAP-RATE` | error | must | [RFC 7587 section 7](https://www.rfc-editor.org/rfc/rfc7587.html#section-7) | An `a=rtpmap` names `opus` at a clock rate other than 48000, or with a channel count other than 2. | Write `a=rtpmap:<pt> opus/48000/2`, and signal a narrower band with `maxplaybackrate` in `a=fmtp`. |
 
+## Where sipnab differs from the SIP torture tests
+
+[RFC 4475](https://www.rfc-editor.org/rfc/rfc4475.html) and
+[RFC 5118](https://www.rfc-editor.org/rfc/rfc5118.html) are the IETF sets of
+hard SIP messages. Each section says whether its message is well formed, or
+malformed and answered with an error. sipnab parses a message for each of the
+61 sections. The files are in
+[`tests/fixtures/sip-torture/`](https://github.com/NormB/sipnab/tree/main/tests/fixtures/sip-torture).
+
+sipnab agrees with a section when it reports no finding for a well-formed
+message, and refuses or reports a finding for a malformed one. Some sections
+allow either answer: RFC 4475 sections 3.2.1 and 3.3.15, and RFC 5118
+section 4.10 with three colons. A section that asks the receiver to refuse a
+scheme, an extension or a body type it does not support says nothing about the
+message, so sipnab reports nothing there.
+
+sipnab differs on these seven messages, each well formed by its RFC:
+
+| Message | RFC section | sipnab reports | Why |
+|---|---|---|---|
+| `rfc4475/3.1.1.1-wsinv.dat` | [RFC 4475 section 3.1.1.1](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.1.1.1) | `SIP-3261-8.1.1.7-BRANCH-COOKIE` | The top `Via` branch has no `z9hG4bK` cookie. That is legal, but transaction matching falls back to the [RFC 2543](https://www.rfc-editor.org/rfc/rfc2543.html) rules. |
+| `rfc4475/3.1.1.2-intmeth.dat` | [RFC 4475 section 3.1.1.2](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.1.1.2) | `SIP-3261-20.22-MAX-FORWARDS-RANGE` | `Max-Forwards` is above the recommended 70. The rule is a `should` notice. |
+| `rfc4475/3.1.1.3-esc01.dat` | [RFC 4475 section 3.1.1.3](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.1.1.3) | `SIP-3261-20.22-MAX-FORWARDS-RANGE` | `Max-Forwards` is above the recommended 70. The rule is a `should` notice. |
+| `rfc4475/3.1.1.7-longreq.dat` | [RFC 4475 section 3.1.1.7](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.1.1.7) | `SIP-3261-8.1.1.7-BRANCH-COOKIE` | The top `Via` carries no branch at all. |
+| `rfc4475/3.3.11-zeromf.dat` | [RFC 4475 section 3.3.11](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.3.11) | `SIP-3261-20.22-MAX-FORWARDS-RANGE` | `Max-Forwards: 0` is legal, but a proxy answers it with 483 rather than forwarding it, so sipnab notes it. |
+| `rfc4475/3.4.1-inv2543.dat` | [RFC 4475 section 3.4.1](https://www.rfc-editor.org/rfc/rfc4475.html#section-3.4.1) | `SIP-3261-16.6-RECORD-ROUTE-NOT-LOOSE`, `SIP-3261-19.1.1-URI-PARAM-DEMOTED`, `SIP-3261-8.1.1.6-MAX-FORWARDS-MISSING`, `SIP-3261-8.1.1.7-BRANCH-COOKIE` | The message is legal RFC 2543 SIP. Each finding names a field that RFC 3261 changed. |
+| `rfc5118/4.6-ipv6-in-sdp.dat` | [RFC 5118 section 4.6](https://www.rfc-editor.org/rfc/rfc5118.html#section-4.6) | `SIP-3261-20.14-CONTENT-LENGTH-MISMATCH` | The message in the RFC declares a `Content-Length` larger than its body, and the file keeps that defect. The IPv6 addresses in its SDP raise nothing. |
+
+The test
+[`tests/sip_torture_rfc_messages_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/sip_torture_rfc_messages_test.rs)
+fails when this table and the parser's answers disagree.
+
 ## Use the linter from Rust
 
 ```rust

@@ -19,7 +19,7 @@
 //! [`verdict`] holds no value a message author chooses (no URI, Call-ID or
 //! number), only what the RFC case is about.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
@@ -421,6 +421,162 @@ fn every_fixture_gets_the_verdict_the_rfc_message_got() -> Result<(), TestError>
     Ok(())
 }
 
+/// What an RFC section says of its message.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Rfc {
+    /// Well formed: a receiver accepts it, so sipnab should report nothing.
+    Valid,
+    /// Malformed, or every receiver answers it with an error: sipnab should
+    /// refuse it or report a finding.
+    Invalid,
+    /// The section allows a receiver to accept it or to refuse it.
+    Either,
+}
+
+/// Each section's answer, read from RFC 4475 and RFC 5118. A section whose
+/// receiver refuses only a scheme, extension or body type it does not
+/// support (RFC 4475 sections 3.3.2 to 3.3.7) calls the message well formed.
+// rustfmt::skip: one section per line.
+#[rustfmt::skip]
+const RFC_EXPECTS: &[(&str, Rfc)] = &[
+    ("rfc4475/3.1.1.1-wsinv.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.2-intmeth.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.3-esc01.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.4-escnull.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.5-esc02.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.6-lwsdisp.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.7-longreq.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.8-dblreq.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.9-semiuri.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.10-transports.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.11-mpart01.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.12-unreason.dat", Rfc::Valid),
+    ("rfc4475/3.1.1.13-noreason.dat", Rfc::Valid),
+    ("rfc4475/3.1.2.1-badinv01.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.2-clerr.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.3-ncl.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.4-scalar02.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.5-scalarlg.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.6-quotbal.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.7-ltgtruri.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.8-lwsruri.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.9-lwsstart.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.10-trws.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.11-escruri.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.12-baddate.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.13-regbadct.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.14-badaspec.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.15-baddn.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.16-badvers.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.17-mismatch01.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.18-mismatch02.dat", Rfc::Invalid),
+    ("rfc4475/3.1.2.19-bigcode.dat", Rfc::Invalid),
+    ("rfc4475/3.2.1-badbranch.dat", Rfc::Either),
+    ("rfc4475/3.3.1-insuf.dat", Rfc::Invalid),
+    ("rfc4475/3.3.2-unkscm.dat", Rfc::Valid),
+    ("rfc4475/3.3.3-novelsc.dat", Rfc::Valid),
+    ("rfc4475/3.3.4-unksm2.dat", Rfc::Valid),
+    ("rfc4475/3.3.5-bext01.dat", Rfc::Valid),
+    ("rfc4475/3.3.6-invut.dat", Rfc::Valid),
+    ("rfc4475/3.3.7-regaut01.dat", Rfc::Valid),
+    ("rfc4475/3.3.8-multi01.dat", Rfc::Invalid),
+    ("rfc4475/3.3.9-mcl01.dat", Rfc::Invalid),
+    ("rfc4475/3.3.10-bcast.dat", Rfc::Valid),
+    ("rfc4475/3.3.11-zeromf.dat", Rfc::Valid),
+    ("rfc4475/3.3.12-cparam01.dat", Rfc::Valid),
+    ("rfc4475/3.3.13-cparam02.dat", Rfc::Valid),
+    ("rfc4475/3.3.14-regescrt.dat", Rfc::Valid),
+    ("rfc4475/3.3.15-sdp01.dat", Rfc::Either),
+    ("rfc4475/3.4.1-inv2543.dat", Rfc::Valid),
+    ("rfc5118/4.1-ipv6-good.dat", Rfc::Valid),
+    ("rfc5118/4.2-ipv6-bad.dat", Rfc::Invalid),
+    ("rfc5118/4.3-port-ambiguous.dat", Rfc::Valid),
+    ("rfc5118/4.4-port-unambiguous.dat", Rfc::Valid),
+    ("rfc5118/4.5-via-received-param-with-delim.dat", Rfc::Valid),
+    ("rfc5118/4.5-via-received-param-no-delim.dat", Rfc::Valid),
+    ("rfc5118/4.6-ipv6-in-sdp.dat", Rfc::Valid),
+    ("rfc5118/4.7-mult-ip-in-header.dat", Rfc::Valid),
+    ("rfc5118/4.8-mult-ip-in-sdp.dat", Rfc::Valid),
+    ("rfc5118/4.9-ipv4-mapped-ipv6.dat", Rfc::Valid),
+    ("rfc5118/4.10-ipv6-bug-abnf-3-colons.dat", Rfc::Either),
+    ("rfc5118/4.10-ipv6-correct-abnf-2-colons.dat", Rfc::Valid),
+];
+
+/// The fixtures whose answer differs from their RFC section's, each with what
+/// sipnab reports: its rule ids, or `refused <kind>`.
+fn differences() -> Result<BTreeMap<String, BTreeSet<String>>, TestError> {
+    let mut out = BTreeMap::new();
+    for (file, rfc) in RFC_EXPECTS {
+        let reported: BTreeSet<String> = match parse(&read(file)?) {
+            Err(e) => {
+                let d = format!("{e:?}");
+                BTreeSet::from([format!(
+                    "refused {}",
+                    d.split([' ', '{', '(']).next().unwrap_or("")
+                )])
+            }
+            Ok(m) => rule_ids(&m).into_iter().map(str::to_string).collect(),
+        };
+        let flagged = !reported.is_empty();
+        let differs = match rfc {
+            Rfc::Valid => flagged,
+            Rfc::Invalid => !flagged,
+            Rfc::Either => false,
+        };
+        if differs {
+            out.insert((*file).to_string(), reported);
+        }
+    }
+    Ok(out)
+}
+
+/// The rows of the differences table in docs/sip-lint-rules.md: each row's
+/// fixture and the backquoted rule ids of its "sipnab reports" cell, or
+/// `refused <kind>` when the cell says sipnab refuses the message.
+fn documented_differences() -> Result<BTreeMap<String, BTreeSet<String>>, TestError> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("docs/sip-lint-rules.md");
+    let text = std::fs::read_to_string(&path)?;
+    let heading = "## Where sipnab differs from the SIP torture tests\n";
+    let start = text
+        .find(heading)
+        .ok_or("docs/sip-lint-rules.md has no torture-test differences section")?;
+    let section = &text[start + heading.len()..];
+    let section = &section[..section.find("\n## ").unwrap_or(section.len())];
+    let mut out = BTreeMap::new();
+    for row in section.lines().filter(|l| l.starts_with("| `rfc")) {
+        let cells: Vec<&str> = row.split(" | ").collect();
+        let (Some(file), Some(reports)) = (cells.first(), cells.get(2)) else {
+            return Err(format!("short row: {row}").into());
+        };
+        let file = file.trim_start_matches("| ").trim_matches('`').to_string();
+        let ids: BTreeSet<String> = reports
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect();
+        if out.insert(file.clone(), ids).is_some() {
+            return Err(format!("{file} has two rows").into());
+        }
+    }
+    Ok(out)
+}
+
+#[test]
+fn the_documented_differences_are_the_suites_differences() -> Result<(), TestError> {
+    let got = differences()?;
+    let documented = documented_differences()?;
+    assert!(
+        !documented.is_empty(),
+        "the differences table in docs/sip-lint-rules.md has no rows"
+    );
+    assert_eq!(
+        documented, got,
+        "docs/sip-lint-rules.md lists these differences (left); the fixtures give these (right)"
+    );
+    Ok(())
+}
+
 /// The fixture files on disk, as `rfcNNNN/<name>.dat`.
 fn on_disk() -> Result<BTreeSet<String>, TestError> {
     let mut out = BTreeSet::new();
@@ -437,6 +593,16 @@ fn both_tables_name_every_fixture_exactly_once() -> Result<(), TestError> {
     let disk = on_disk()?;
     let cases: BTreeSet<String> = CASES.iter().map(|c| c.file.to_string()).collect();
     let verdicts: BTreeSet<String> = RFC_VERDICTS.iter().map(|(f, _)| (*f).to_string()).collect();
+    let expects: BTreeSet<String> = RFC_EXPECTS.iter().map(|(f, _)| (*f).to_string()).collect();
+    assert_eq!(
+        expects.len(),
+        RFC_EXPECTS.len(),
+        "a fixture is listed twice in RFC_EXPECTS"
+    );
+    assert_eq!(
+        disk, expects,
+        "the fixtures on disk and RFC_EXPECTS disagree"
+    );
     assert_eq!(
         cases.len(),
         CASES.len(),
