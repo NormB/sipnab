@@ -28,7 +28,10 @@
 //! `422`, which is skipped for a store older than 0.5.0. Run again on
 //! 2026-12-16 against the 0.5.0 release binary once `--redact` wrote core-05
 //! references: every test passed, and the store's masked view read each
-//! redacted name as `name redacted`.
+//! redacted name as `name redacted`. Run on 2026-12-17 against the 0.5.0
+//! release binary with `signatures.require` on and sipnab's RSA signing key
+//! trusted: the store verified and stored the `RS256` container, stored the
+//! `RSA-OAEP` one, and refused the one signed by an untrusted key.
 
 #![cfg(all(feature = "vcon", unix))]
 
@@ -89,6 +92,15 @@ impl Server {
     /// Set a store up as the guide does: a configuration, a master key, a
     /// tenant and a key with the write and read scopes; then serve it.
     fn start(bin: &Path) -> Result<Self, TestError> {
+        Self::start_with(bin, None)
+    }
+
+    /// [`Self::start`], and with `trusted_keys`, a JWK Set, the store's
+    /// `[signatures]` table set to require a signature by one of those keys
+    /// and the tenant's `encrypted_vcons` set to `accept`: a store that
+    /// requires signatures refuses an encrypted container otherwise, since
+    /// it cannot read the signature inside.
+    fn start_with(bin: &Path, trusted_keys: Option<&str>) -> Result<Self, TestError> {
         let dir = tempfile::tempdir()?;
         let pki = tls_pki::test_pki("vcon-server")?;
         let data = dir.path().join("data");
@@ -97,16 +109,22 @@ impl Server {
         std::fs::write(&master, master_key()?)?;
         std::fs::set_permissions(&master, std::fs::Permissions::from_mode(0o400))?;
         let config = dir.path().join("vcon-server.toml");
-        std::fs::write(
-            &config,
-            format!(
-                "listen = \"127.0.0.1:0\"\ndata_dir = \"{}\"\nmaster_key = \"{}\"\n\n[tls]\ncert = \"{}\"\nkey = \"{}\"\n",
-                data.display(),
-                master.display(),
-                pki.cert,
-                pki.key
-            ),
-        )?;
+        let mut text = format!(
+            "listen = \"127.0.0.1:0\"\ndata_dir = \"{}\"\nmaster_key = \"{}\"\n\n[tls]\ncert = \"{}\"\nkey = \"{}\"\n",
+            data.display(),
+            master.display(),
+            pki.cert,
+            pki.key
+        );
+        if let Some(jwks) = trusted_keys {
+            let keys = dir.path().join("trusted-keys.jwks");
+            std::fs::write(&keys, jwks)?;
+            text.push_str(&format!(
+                "\n[signatures]\ntrusted_keys = \"{}\"\nrequire = true\n",
+                keys.display()
+            ));
+        }
+        std::fs::write(&config, text)?;
         let tenant = admin(bin, &config, &["tenant", "create", "sipnab"])?;
         let tenant = json_field(&tenant, "id")?;
         let key = admin(
@@ -131,6 +149,27 @@ impl Server {
         let auth = dir.path().join("vcon-server.auth");
         std::fs::write(&auth, format!("Authorization: Bearer {token}\n"))?;
         std::fs::set_permissions(&auth, std::fs::Permissions::from_mode(0o600))?;
+        let admin_auth = dir.path().join("tenant-admin.auth");
+        if trusted_keys.is_some() {
+            let key = admin(
+                bin,
+                &config,
+                &[
+                    "key",
+                    "create",
+                    "--tenant",
+                    &tenant,
+                    "--scope",
+                    "tenant_admin",
+                    "--label",
+                    "settings",
+                    "--expires-days",
+                    "1",
+                ],
+            )?;
+            let token = json_field(&key, "token")?;
+            std::fs::write(&admin_auth, format!("Authorization: Bearer {token}\n"))?;
+        }
 
         let mut child = Command::new(bin)
             .args(["serve", "--config"])
@@ -162,6 +201,24 @@ impl Server {
         server.addr = listen
             .map_err(|_| "vcon-server did not log `serving listen=` within 30 s")?
             .parse()?;
+        if trusted_keys.is_some() {
+            let out = Command::new("curl")
+                .args(["-sS", "--fail-with-body", "--cacert", &server.ca_file])
+                .args(["-X", "PUT", "-H", "Content-Type: application/json", "-H"])
+                .arg(format!("@{}", admin_auth.display()))
+                .args(["--data", r#"{"encrypted_vcons": "accept"}"#])
+                .arg(format!("https://{}/tenant/settings", server.addr))
+                .output()
+                .map_err(|e| {
+                    format!("the tenant setting is set with curl, which did not run: {e}")
+                })?;
+            assert!(
+                out.status.success(),
+                "PUT /tenant/settings: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
         Ok(server)
     }
 
@@ -815,6 +872,162 @@ fn rule_written_containers_are_stored_in(bin: &Path, syntax: &str) -> Result<(),
         "{syntax}: {names:?}"
     );
     assert_eq!(stored(&server, &spool)?, names.len(), "{syntax}: {names:?}");
+    Ok(())
+}
+
+/// The public key of the PEM RSA private key `pem` as a JWK Set of one
+/// `RSA` key ([RFC 7518 section 6.3.1](https://www.rfc-editor.org/rfc/rfc7518.html#section-6.3.1)),
+/// the form of vcon-server's `signatures.trusted_keys`.
+fn rsa_jwks(pem: &str) -> Result<String, TestError> {
+    use base64::Engine as _;
+    use rsa::pkcs1::DecodeRsaPrivateKey as _;
+    use rsa::pkcs8::DecodePrivateKey as _;
+    use rsa::traits::PublicKeyParts as _;
+    let key =
+        rsa::PrivateKey::from_pkcs8_pem(pem).or_else(|_| rsa::PrivateKey::from_pkcs1_pem(pem))?;
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    Ok(serde_json::json!({
+        "keys": [{ "kty": "RSA", "n": b64(&key.n_bytes()), "e": b64(&key.e_bytes()) }]
+    })
+    .to_string())
+}
+
+/// With `signatures.require` on and the RSA public key of sipnab's
+/// `sign_key` its one trusted key, the store verifies the `RS256` signature
+/// of what a `sign_only` rule wrote and stores it, and stores what an
+/// encrypting rule wrote (`RSA-OAEP`, `A256CBC-HS512`) under the tenant's
+/// `encrypted_vcons = "accept"`. The same container signed `RS256` by a key
+/// it does not trust is refused, so the signature was checked.
+#[test]
+fn an_rs256_container_verifies_where_signatures_are_required() -> Result<(), TestError> {
+    let Some(bin) = real_server()? else {
+        return Ok(());
+    };
+    if !validates_by_version(&bin)? {
+        test_prereq::check(
+            "vcon-server",
+            test_prereq::Need::Optional(
+                "vcon-server before 0.5.0 is not the release this test pins.",
+            ),
+            Err::<(), String>(format!("{ENV_VAR} names an older vcon-server")),
+        )?;
+        return Ok(());
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let fixtures = root.join("tests/fixtures/vcon-jose");
+    let server = Server::start_with(
+        &bin,
+        Some(&rsa_jwks(&std::fs::read_to_string(
+            fixtures.join("fake_grp.key"),
+        )?)?),
+    )?;
+    let home = tempfile::tempdir()?;
+    let key = |name: &str| -> Result<PathBuf, TestError> {
+        let path = home.path().join(name);
+        std::fs::copy(fixtures.join(name), &path)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(path)
+    };
+    let (trusted, stranger) = (key("fake_grp.key")?, key("other.key")?);
+    let mut chain = String::new();
+    for name in ["fake_grp.crt", "fake_div.crt", "fake_ca_root.crt"] {
+        chain.push_str(&std::fs::read_to_string(fixtures.join(name))?);
+    }
+    let chain_file = home.path().join("chain.pem");
+    std::fs::write(&chain_file, chain)?;
+    let (spool, refused_spool) = (home.path().join("spool"), home.path().join("stranger"));
+    let rule = |name: &str, call: &str, dir: &Path, extra: &str| {
+        format!(
+            "[[vcon.rule]]\nname = \"{name}\"\nwhen = \"call_id == '{call}'\"\ndir = \"{}\"\naudio = \"inline\"\n{extra}\n",
+            dir.display()
+        )
+    };
+    let signing = |key: &Path, cert: &Path| {
+        format!(
+            "sign_key = \"{}\"\nsign_cert = \"{}\"\n",
+            key.display(),
+            cert.display()
+        )
+    };
+    run_rules(
+        home.path(),
+        &root.join("tests/pcap-samples/sip-rtp-g711.pcap"),
+        &[
+            rule(
+                "signed",
+                "1-1966@10.0.2.20",
+                &spool,
+                &format!("sign_only = true\n{}", signing(&trusted, &chain_file)),
+            ),
+            rule(
+                "sealed",
+                "1-1968@10.0.2.20",
+                &spool,
+                &format!(
+                    "encrypt_to = \"{}\"\n{}",
+                    fixtures.join("fake_grp.crt").display(),
+                    signing(&trusted, &chain_file)
+                ),
+            ),
+            rule(
+                "stranger",
+                "1-1966@10.0.2.20",
+                &refused_spool,
+                &format!(
+                    "sign_only = true\n{}",
+                    signing(&stranger, &fixtures.join("other.crt"))
+                ),
+            ),
+        ]
+        .concat(),
+    )?;
+
+    let names = sipnab::app::vcon_forward::pending(&spool)?;
+    let mut algs = Vec::new();
+    for name in &names {
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(spool.join(name))?)?;
+        if let Some(signature) = v["signatures"].get(0) {
+            use base64::Engine as _;
+            let protected: serde_json::Value = serde_json::from_slice(
+                &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(signature["protected"].as_str().unwrap_or_default())?,
+            )?;
+            algs.push(protected["alg"].clone());
+        }
+        if let Some(recipient) = v["recipients"].get(0) {
+            algs.push(recipient["header"]["alg"].clone());
+            algs.push(v["unprotected"]["enc"].clone());
+        }
+    }
+    algs.sort_by_key(ToString::to_string);
+    assert_eq!(
+        algs,
+        ["A256CBC-HS512", "RS256", "RSA-OAEP"].map(serde_json::Value::from),
+        "{names:?}"
+    );
+
+    // The untrusted container first: it holds the uuid of the call the
+    // trusted `signed` rule wrote, which the store would otherwise answer
+    // with `409`.
+    let refused = sipnab::app::vcon_forward::pending(&refused_spool)?;
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    let (err, code) = forward(&server, &refused_spool)?;
+    assert_eq!(code, Some(1), "{err}");
+    let record: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(
+        refused_spool
+            .join("failed")
+            .join(format!("{}.error.json", refused[0])),
+    )?)?;
+    let body: serde_json::Value =
+        serde_json::from_str(record["body"].as_str().ok_or("the record has no body")?)?;
+    assert!(
+        body["type"]
+            .as_str()
+            .is_some_and(|t| t.ends_with("/problems/bad-signature")),
+        "a signature by an untrusted key is refused as bad-signature: {record}"
+    );
+    assert_eq!(stored(&server, &spool)?, 2, "{names:?}");
     Ok(())
 }
 

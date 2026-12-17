@@ -67,8 +67,8 @@ fn rsa_key(home: &Path) -> Result<PathBuf, TestError> {
 }
 
 /// Export `CALL` through one rule with `extra` keys into `home/out`, and
-/// return the one container written.
-fn export(home: &Path, extra: &str) -> Result<PathBuf, TestError> {
+/// return the one container written and what sipnab printed on stderr.
+fn export(home: &Path, extra: &str) -> Result<(PathBuf, String), TestError> {
     let dir = home.join("out");
     let config = home.join("rules.toml");
     std::fs::write(
@@ -96,7 +96,10 @@ fn export(home: &Path, extra: &str) -> Result<PathBuf, TestError> {
         .map(|e| e.map(|e| e.path()))
         .collect::<Result<_, _>>()?;
     match files.as_slice() {
-        [one] => Ok(one.clone()),
+        [one] => Ok((
+            one.clone(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )),
         _ => Err(format!("{} files written, not 1", files.len()).into()),
     }
 }
@@ -128,7 +131,15 @@ fn a_container_encrypted_to_an_rsa_and_an_ec_recipient_opens_with_either_key()
         ec_cert.display(),
         rsa_key(home.path())?.display(),
     );
-    let sealed = export(home.path(), &extra)?;
+    let (sealed, stderr) = export(home.path(), &extra)?;
+    // The EC recipient is outside core-05 section 6.3.3's SHOULD; the RSA
+    // signing key is not.
+    assert!(
+        stderr.contains("[[vcon.rule]] 'sealed' writes an algorithm")
+            && stderr.contains("1 of its 2 encrypt_to certificates hold an EC P-256 key")
+            && !stderr.contains("with an EC P-256 sign_key"),
+        "{stderr}"
+    );
     let value: serde_json::Value = serde_json::from_slice(&std::fs::read(&sealed)?)?;
     assert_eq!(vcon_jose::form_of(&value), Form::Encrypted);
     let recipients = value["recipients"].as_array().ok_or("recipients")?;
@@ -155,7 +166,13 @@ fn an_ec_signing_key_signs_es256() -> Result<(), TestError> {
         sign_key.display(),
         sign_cert.display(),
     );
-    let sealed = export(home.path(), &extra)?;
+    let (sealed, stderr) = export(home.path(), &extra)?;
+    assert!(
+        stderr.contains("it signs ES256 with an EC P-256 sign_key")
+            && stderr.contains("an RSA sign_key of 2048 bits or more signs RS256")
+            && !stderr.contains("encrypt_to certificates hold"),
+        "{stderr}"
+    );
     let key = std::fs::read_to_string(format!("{FIXTURES}/fake_grp.key"))?;
     let signed = vcon_jose::decrypt(&std::fs::read(&sealed)?, &key)?;
     let value: serde_json::Value = serde_json::from_slice(&signed)?;

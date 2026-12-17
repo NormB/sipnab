@@ -8050,10 +8050,11 @@ fn warn_settings_with_no_effect(cli: &Cli, config: &Config) {
 
 /// Log, once at startup, each warning a resolved export rule calls for.
 fn warn_vcon_rules(rules: &[crate::app::batch::VconRule]) {
-    for msg in rules
-        .iter()
-        .filter_map(crate::app::batch::VconRule::sealed_updates_warning)
-    {
+    for msg in rules.iter().flat_map(|rule| {
+        rule.sealed_updates_warning()
+            .into_iter()
+            .chain(rule.algorithms_warning())
+    }) {
         tracing::warn!("{msg}");
     }
 }

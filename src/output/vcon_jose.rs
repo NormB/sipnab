@@ -233,7 +233,8 @@ impl Signer {
         };
         let key = match label.as_str() {
             "RSA PRIVATE KEY" => SigningKey::Rsa(
-                aws_lc_rs::signature::RsaKeyPair::from_der(&der).map_err(|e| not_usable(&e))?,
+                aws_lc_rs::signature::RsaKeyPair::from_der(&der)
+                    .map_err(|e| rsa_too_small(&der).unwrap_or_else(|| not_usable(&e)))?,
             ),
             "EC PRIVATE KEY" => SigningKey::Es256(es256_from_sec1(&der)?),
             _ => match aws_lc_rs::signature::RsaKeyPair::from_pkcs8(&der) {
@@ -243,7 +244,7 @@ impl Signer {
                         &aws_lc_rs::signature::ECDSA_P256_SHA256_FIXED_SIGNING,
                         &der,
                     )
-                    .map_err(|_| not_usable(&rsa_error))?,
+                    .map_err(|_| rsa_too_small(&der).unwrap_or_else(|| not_usable(&rsa_error)))?,
                 ),
             },
         };
@@ -329,6 +330,25 @@ impl Signer {
     pub fn rs256(&self, input: &[u8]) -> Result<Vec<u8>, String> {
         self.sign_input(input)
     }
+}
+
+/// The refusal of the RSA signing key `der` (PKCS #8 or PKCS #1) when it is
+/// under [`MIN_RSA_BITS`], naming its size; `None` for any other key, whose
+/// refusal is the general one. aws-lc-rs refuses such a key without saying
+/// why, so the size is read here.
+fn rsa_too_small(der: &[u8]) -> Option<String> {
+    use rsa::pkcs1::DecodeRsaPrivateKey as _;
+    use rsa::pkcs8::DecodePrivateKey as _;
+    let key = rsa::PrivateKey::from_pkcs8_der(der)
+        .or_else(|_| rsa::PrivateKey::from_pkcs1_der(der))
+        .ok()?;
+    let bits = key.n().bit_width();
+    (usize::try_from(bits).ok()? < MIN_RSA_BITS).then(|| {
+        format!(
+            "the signing key is an RSA key of {bits} bits; {JWS_ALG} needs one of at least \
+             {MIN_RSA_BITS} bits"
+        )
+    })
 }
 
 /// An `ES256` key pair from a SEC1 `EC PRIVATE KEY`
@@ -651,8 +671,8 @@ pub fn seal(
 /// tried. When the container's unprotected `uuid` and the signed form's
 /// `uuid` are both present they must agree.
 pub fn decrypt(jwe: &[u8], key_pem: &str) -> Result<Vec<u8>, String> {
-    let (plaintext, layout) = decrypt_layer(jwe, key_pem)?;
     let cap = usize::try_from(crate::config::FETCH_MAX_SIZE.default).unwrap_or(usize::MAX);
+    let (plaintext, layout, _) = decrypt_layer(jwe, key_pem, cap)?;
     check_layout(&layout, &plaintext, cap)?;
     Ok(plaintext)
 }
@@ -892,9 +912,16 @@ pub fn encrypted_layout(jwe: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// [`decrypt`] without the judgment of the layout: the plaintext, and what
-/// core-05 section 6.3 refuses of the JWE's members and headers.
-fn decrypt_layer(jwe: &[u8], key_pem: &str) -> Result<(Vec<u8>, Layout), String> {
+/// [`decrypt`] without the judgment of the layout: the plaintext, what
+/// core-05 section 6.3 refuses of the JWE's members and headers, and
+/// whether the plaintext was gzip. A gzip plaintext
+/// (`cty: "application/vcon+gzip"`, which section 6.3.1 allows and
+/// vcon-server's writer makes) is inflated up to `max_unsigned` bytes.
+fn decrypt_layer(
+    jwe: &[u8],
+    key_pem: &str,
+    max_unsigned: usize,
+) -> Result<(Vec<u8>, Layout, bool), String> {
     let value: serde_json::Value =
         serde_json::from_slice(jwe).map_err(|e| format!("not JSON: {e}"))?;
     if form_of(&value) != Form::Encrypted {
@@ -991,8 +1018,14 @@ fn decrypt_layer(jwe: &[u8], key_pem: &str) -> Result<(Vec<u8>, Layout), String>
             .try_into()
             .map_err(|_| "the content key is not 64 bytes".to_owned())?;
         let plaintext = a256cbc_hs512_open(&cek, &iv, aad.as_bytes(), &ciphertext, &tag)?;
+        let gzipped = plaintext.starts_with(&GZIP_MAGIC);
+        let plaintext = if gzipped {
+            gunzip_capped(plaintext.as_slice(), max_unsigned)?
+        } else {
+            plaintext
+        };
         check_uuid(value["unprotected"].get("uuid"), &plaintext)?;
-        return Ok((plaintext, Layout::of_0_5_0(layout)));
+        return Ok((plaintext, Layout::of_0_5_0(layout), gzipped));
     }
     Err(last)
 }
@@ -1931,6 +1964,39 @@ impl Sealing {
         encrypt_under(file, &self.recipients, &headers)
     }
 
+    /// What this sealing writes that core-05 does not recommend: `ES256`
+    /// from an EC P-256 signing key, where section 6.2.2 says `alg` SHOULD
+    /// be `RS256`, and `ECDH-ES+A256KW` for an EC P-256 recipient, where
+    /// section 6.3.3 says SHOULD `RSA-OAEP`. Each part names the RSA key
+    /// that writes the draft's algorithm. `None` when every algorithm is the
+    /// draft's.
+    #[must_use]
+    pub fn outside_core05_algorithms(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.signer.alg() != JWS_ALG {
+            parts.push(format!(
+                "it signs {} with an EC P-256 sign_key, where draft-ietf-vcon-vcon-core-05 \
+                 section 6.2.2 says alg SHOULD be {JWS_ALG}; an RSA sign_key of \
+                 {MIN_RSA_BITS} bits or more signs {JWS_ALG}",
+                self.signer.alg()
+            ));
+        }
+        let ec = self
+            .recipients
+            .iter()
+            .filter(|r| matches!(r, Recipient::P256(_)))
+            .count();
+        if ec > 0 {
+            parts.push(format!(
+                "{ec} of its {} encrypt_to certificates hold an EC P-256 key, which takes \
+                 {JWE_ALG_ECDH}, where section 6.3.3 says SHOULD {JWE_ALG}; an RSA \
+                 certificate of {MIN_RSA_BITS} bits or more takes {JWE_ALG}",
+                self.recipients.len()
+            ));
+        }
+        (!parts.is_empty()).then(|| parts.join(", and "))
+    }
+
     /// This sealing, compressing as `compression` says.
     #[must_use]
     pub fn compressed(mut self, compression: Compression) -> Self {
@@ -2515,10 +2581,13 @@ impl Opener {
                 return Ok(Reported::Sealed(encrypted_layout(&current)));
             }
             let key = self.key_pem.as_deref().ok_or(NO_KEY)?;
-            let (plaintext, refused) = decrypt_layer(&current, key)?;
+            let (plaintext, refused, gzipped) = decrypt_layer(&current, key, max_unsigned)?;
             current = plaintext;
             layout = refused;
             layers.push(Layer::Encrypted);
+            if gzipped {
+                layers.push(Layer::Gzip);
+            }
             if form(&current) != Form::Signed {
                 return Err(
                     "the encrypted container does not hold the signed form, which \
@@ -3368,6 +3437,172 @@ mod tests {
         .err()
         .ok_or("a key with public exponent 3 was accepted")?;
         assert!(err.contains("public exponent is under 65537"), "{err}");
+        Ok(())
+    }
+
+    /// An RSA signing key under 2048 bits is refused, and the refusal names
+    /// its size and the size `RS256` needs, in both PEM forms of the key.
+    #[test]
+    fn an_rsa_signing_key_under_2048_bits_is_refused_with_its_size() -> TestResult {
+        use rsa::pkcs1::EncodeRsaPrivateKey as _;
+        use rsa::pkcs8::DecodePrivateKey as _;
+        let pkcs8 = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/tls_rsa/key_512.pem"
+        ))?;
+        let pkcs1 = rsa::PrivateKey::from_pkcs8_pem(&pkcs8)?
+            .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)?
+            .to_string();
+        for (form, key) in [("PKCS #8", pkcs8), ("PKCS #1", pkcs1)] {
+            let err = Signer::from_pem(&key, &fixture("fake_grp.crt")?)
+                .err()
+                .ok_or_else(|| format!("{form}: a 512-bit key was accepted"))?;
+            assert!(
+                err.contains("RSA key of 512 bits") && err.contains("at least 2048 bits"),
+                "{form}: {err}"
+            );
+        }
+        Ok(())
+    }
+
+    /// An RSA signing key and RSA recipients write only the algorithms
+    /// core-05 recommends, so they draw no warning. An EC P-256 key in
+    /// either place draws one that names the algorithm it writes, the one
+    /// the draft says SHOULD be written, and the RSA key that writes it.
+    #[test]
+    fn only_an_ec_key_writes_outside_core05s_algorithms() -> TestResult {
+        let (ec_key, ec_cert) = ec_pair()?;
+        let sealing = |signer: Signer, recipients: Vec<Recipient>| Sealing {
+            signer,
+            recipients,
+            compression: Compression::None,
+        };
+        let rsa = sealing(signer()?, vec![recipient()?]);
+        assert_eq!(rsa.outside_core05_algorithms(), None, "RSA throughout");
+        let rsa_signing = sealing(signer()?, Vec::new());
+        assert_eq!(rsa_signing.outside_core05_algorithms(), None, "sign_only");
+
+        let ec_signer = sealing(Signer::from_pem(&ec_key, &ec_cert)?, vec![recipient()?])
+            .outside_core05_algorithms()
+            .ok_or("an EC signing key drew no warning")?;
+        assert!(
+            ec_signer.contains("signs ES256")
+                && ec_signer.contains("section 6.2.2 says alg SHOULD be RS256")
+                && ec_signer.contains("an RSA sign_key of 2048 bits or more")
+                && !ec_signer.contains(JWE_ALG_ECDH),
+            "{ec_signer}"
+        );
+        let ec_recipient = sealing(
+            signer()?,
+            vec![recipient()?, Recipient::from_cert_pem(&ec_cert)?],
+        )
+        .outside_core05_algorithms()
+        .ok_or("an EC recipient drew no warning")?;
+        assert!(
+            ec_recipient.contains("1 of its 2 encrypt_to certificates")
+                && ec_recipient.contains("takes ECDH-ES+A256KW")
+                && ec_recipient.contains("section 6.3.3 says SHOULD RSA-OAEP")
+                && !ec_recipient.contains("ES256 with"),
+            "{ec_recipient}"
+        );
+        Ok(())
+    }
+
+    /// The containers vcon-server's writer (`vcon::write` of vcon-server
+    /// 0.5.0, built with `aws-lc`) signed `RS256` and encrypted `RSA-OAEP`
+    /// with `A256CBC-HS512`, plain and gzipped, open in sipnab: each
+    /// signature verifies against its `x5c`, each JWE opens with the
+    /// recipient's key, and the signer is vcon-server's certificate.
+    #[test]
+    fn vcon_server_written_rs256_and_rsa_oaep_containers_open() -> TestResult {
+        use sha2::Digest as _;
+        let dir = format!("{FIXTURES}/vcon-server");
+        let read = |name: &str| std::fs::read(format!("{dir}/{name}"));
+        let signer_cert = certificates(&std::fs::read_to_string(format!("{dir}/signer.crt"))?);
+        let fingerprint = colon_hex(&sha2::Sha256::digest(
+            signer_cert
+                .first()
+                .ok_or("signer.crt holds no certificate")?,
+        ));
+        let unsigned = verify(&read("signed.json")?)?;
+        let vcon: serde_json::Value = serde_json::from_slice(&unsigned)?;
+        assert_eq!(
+            vcon["subject"], "A call to check the JOSE algorithms",
+            "the vCon vcon-server signed: {vcon}"
+        );
+        assert_eq!(
+            verify(&read("signed-gzip.json")?)?,
+            unsigned,
+            "gzip payload"
+        );
+        let opener = Opener {
+            key_pem: Some(std::fs::read_to_string(format!("{dir}/alice.key"))?),
+            trust: SignerTrust::default(),
+            x5u: None,
+        };
+        for name in ["encrypted.json", "encrypted-gzip.json"] {
+            let jwe = read(name)?;
+            let value: serde_json::Value = serde_json::from_slice(&jwe)?;
+            assert_eq!(value["unprotected"]["enc"], JWE_ENC, "{name}");
+            assert_eq!(value["recipients"][0]["header"]["alg"], JWE_ALG, "{name}");
+            let opened = opener.unwrap(&jwe, usize::MAX)?;
+            assert_eq!(opened.unsigned, unsigned, "{name}");
+            assert!(
+                opened.layers.contains(&Layer::Signed(fingerprint.clone())),
+                "{name}: {:?}",
+                opened.layers
+            );
+        }
+        Ok(())
+    }
+
+    /// vcon-server's own conformance vectors for the signed form, each
+    /// signed `RS256` by its test key, verify in sipnab. The two with a
+    /// signature that names its chain by `x5u` alone are refused until that
+    /// chain may be fetched, since every signature must verify. Its
+    /// encrypted vector opens with its recipient key.
+    #[test]
+    fn vcon_servers_rs256_vectors_verify() -> TestResult {
+        let valid = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/vcon-conformance/core-05/valid");
+        let mut verified = 0;
+        for entry in std::fs::read_dir(&valid)? {
+            let path = entry?.path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            if !name.starts_with("signed") {
+                continue;
+            }
+            let result = Opener::without_key().unwrap(&std::fs::read(&path)?, usize::MAX);
+            if name == "signed-x5u.vcon" || name == "signed-two-signatures.vcon" {
+                let err = result.err().ok_or("an x5u-only chain was fetched")?;
+                assert!(err.contains(X5U_NOT_FETCHED), "{err}");
+                continue;
+            }
+            let opened = result.map_err(|e| format!("{name}: {e}"))?;
+            assert!(
+                matches!(opened.layers.first(), Some(Layer::Signed(_))),
+                "{name}: {:?}",
+                opened.layers
+            );
+            verified += 1;
+        }
+        assert_eq!(verified, 7, "every signed vector with an x5c chain");
+        let opener = Opener {
+            key_pem: Some(fixture("vcon-server/conformance-recipient.key")?),
+            trust: SignerTrust::default(),
+            x5u: None,
+        };
+        let opened = opener.unwrap(&std::fs::read(valid.join("encrypted.vcon"))?, usize::MAX)?;
+        assert_eq!(
+            opened.layers.first(),
+            Some(&Layer::Encrypted),
+            "{:?}",
+            opened.layers
+        );
         Ok(())
     }
 

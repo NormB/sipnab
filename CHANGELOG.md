@@ -8,6 +8,24 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **An EC P-256 vCon signing or recipient key logs a startup warning naming RSA.**
+  - Effect: An RSA `sign_key` signs `RS256`; an RSA `encrypt_to` certificate takes `RSA-OAEP` with `A256CBC-HS512`, as core-05 recommends.
+  - Effect: EC keys still write `ES256` and `ECDH-ES+A256KW`, unchanged. `--vcon-resign-key` warns the same way.
+  - Effect: sipnab refuses an RSA `sign_key` under 2048 bits, and the message names its size.
+  - Effect: vcon-server 0.5.0 verified sipnab's `RS256` under `signatures.require`; sipnab opens vcon-server's `RS256` and `RSA-OAEP` containers.
+  - Docs: [Which key to choose](docs/vcon.md#which-key-to-choose), [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#signed-and-encrypted-containers)
+
+### Fixed
+
+- **The readers open an encrypted vCon whose plaintext is gzip.**
+  - Was: A JWE with `cty: "application/vcon+gzip"` and a gzip plaintext, as vcon-server writes, failed as not JSON.
+  - Effect: The readers inflate the plaintext under their size limit, then verify it as the signed form.
+  - Docs: [A signed, encrypted or compressed container](docs/vcon.md#a-signed-encrypted-or-compressed-container)
+
 ## [0.5.297] - 2026-12-17
 
 ### Changed

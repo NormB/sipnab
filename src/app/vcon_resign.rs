@@ -109,6 +109,13 @@ pub fn prepare(args: &crate::cli::VconResignArgs) -> Result<Prepared, (i32, Stri
     let signer = crate::output::vcon_jose::load_signing(key, cert)
         .map_err(|e| (BAD_SETTINGS, format!("--vcon-resign-key: {e}")))?
         .signer;
+    if signer.alg() != crate::output::vcon_jose::JWS_ALG {
+        tracing::warn!(
+            "--vcon-resign-key is an EC P-256 key, which signs ES256, where \
+             draft-ietf-vcon-vcon-core-05 section 6.2.2 says alg SHOULD be RS256; an RSA key \
+             of 2048 bits or more signs RS256"
+        );
+    }
     let opener = crate::capture::vcon_input::opener().map_err(|e| (BAD_SETTINGS, e))?;
     let cap = crate::capture::vcon_input::MAX_CONTAINER_BYTES;
     let bytes = read_capped(input, cap).map_err(|e| (REFUSED, e))?;

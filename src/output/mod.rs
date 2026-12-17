@@ -101,6 +101,15 @@ pub mod vcon_jose {
     /// What an encrypting rule seals with, which this build cannot have.
     #[derive(Debug)]
     pub enum Sealing {}
+
+    impl Sealing {
+        /// What the vCon build's sealing writes outside core-05's
+        /// algorithms; this build has no sealing to ask.
+        #[must_use]
+        pub fn outside_core05_algorithms(&self) -> Option<String> {
+            match *self {}
+        }
+    }
 }
 #[cfg(feature = "vcon")]
 pub mod vcon_schema;
