@@ -852,11 +852,11 @@ the package file.
 
 - The subcommand did not exist before then, and distributions lag.
 - Ubuntu 24.04 ships 2.45. There the command prints
-  `unknown command "attestation"` followed by the general help text **and
-  still exits 0**.
-- Piped or scripted, that reads as success while verifying nothing.
-- Install a current `gh` from <https://github.com/cli/cli/releases> rather
-  than trusting a silent pass.
+  `unknown command "attestation"` and the general help text to standard
+  error, and exits 1.
+- A script reading only the exit status sees a failed check, not a missing
+  command: read the message before concluding the file is not the release.
+- Install a current `gh` from <https://github.com/cli/cli/releases>.
 
 **Signature and provenance files.** Releases after v0.5.231 attach two more
 files. The release workflow makes both from its own short-lived GitHub

@@ -4046,6 +4046,12 @@ entry that carries them.
   - Effect: `[mcp] tools` sets the list in the config file, and the flag replaces it; the handshake names what loaded and what did not.
   - Limit: an unknown or empty name refuses the run, exit 2, and the error lists the valid bundles.
   - Docs: [Choosing which tools load](docs/mcp-tools.md#choosing-which-tools-load).
+- **The REST API serves HTTPS with `--api-tls-cert` and `--api-tls-key`.**
+  - Was: sipnab refused both flags, saying the TLS listener was not yet integrated.
+  - Effect: the `--api` port speaks HTTPS only: TLS 1.2 and 1.3 through rustls, ALPN `http/1.1`.
+  - Effect: a slow or silent handshake times out after 10 s and cannot stall other clients.
+  - Limit: either flag alone, an unreadable file or a key every user can read stops sipnab at startup.
+  - Docs: [API TLS](docs/rest-api.md#api-tls).
 - **`max_capture_sources` sets how many capture sources sipnab remembers by name.**
   - Effect: each input file, device, HEP sender and traced process takes a slot, which the `--json` `frame` field uses to point back at its bytes.
   - Do: set it with `--max-capture-sources N` or `[limits] max_capture_sources`; default 65536, floor 1.
