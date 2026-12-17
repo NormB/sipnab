@@ -2122,7 +2122,7 @@ const REBUILDING: &str = if HAS_HISTORY_STORE {
 
 /// The seconds of `Retry-After` in the `503` a request gets while the
 /// center opens.
-const RETRY_DURING_REBUILD_SECS: u64 = 5;
+pub(crate) const RETRY_DURING_REBUILD_SECS: u64 = 5;
 
 /// Open the center while the bound listener answers `503`, then serve
 /// until SIGINT or SIGTERM, keeping the store.
@@ -2158,7 +2158,7 @@ async fn run(plan: ServePlan) -> i32 {
 /// The routes of the center behind `slot`: each request goes to the
 /// router `slot` holds, or, while it holds none, is answered `503` with
 /// `Retry-After` and [`REBUILDING`].
-fn front_router(slot: Arc<std::sync::OnceLock<axum::Router>>) -> axum::Router {
+pub(crate) fn front_router(slot: Arc<std::sync::OnceLock<axum::Router>>) -> axum::Router {
     axum::Router::new()
         .fallback(answer_or_wait)
         .with_state(slot)

@@ -663,7 +663,7 @@ fn read_answer(reader: &mut dyn BufRead) -> Result<Answer, String> {
         status,
         location: header_value(&head, "location").map(str::to_owned),
         retry_after: header_value(&head, "retry-after")
-            .and_then(|v| retry_after(v, chrono::Utc::now())),
+            .and_then(|v| crate::app::https_client::retry_after(v, chrono::Utc::now())),
         body,
         truncated,
     })
@@ -808,38 +808,6 @@ fn poll_wait(retry_after: Option<Duration>, attempt: u32, jitter: u8) -> Duratio
     }
     let full = FIRST_POLL_WAIT.saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX));
     full / 2 + full.saturating_mul(u32::from(jitter)) / 510
-}
-
-/// The wait a `Retry-After` value asks for, at `now`:
-/// [RFC 9110 section 10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)'s
-/// delay-seconds, or an HTTP-date in any of the three forms
-/// [section 5.6.7](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7)
-/// has a recipient accept. A date in the past is no wait; anything else is
-/// no value.
-#[must_use]
-pub fn retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
-    let value = value.trim();
-    if value.is_empty() {
-        return None;
-    }
-    if value.bytes().all(|b| b.is_ascii_digit()) {
-        return Some(
-            value
-                .parse::<u64>()
-                .map_or(Duration::MAX, Duration::from_secs),
-        );
-    }
-    let at = chrono::DateTime::parse_from_rfc2822(value)
-        .map(|d| d.with_timezone(&chrono::Utc))
-        .ok()
-        .or_else(|| {
-            // rfc850-date, then asctime-date.
-            ["%A, %d-%b-%y %H:%M:%S GMT", "%a %b %e %H:%M:%S %Y"]
-                .iter()
-                .find_map(|form| chrono::NaiveDateTime::parse_from_str(value, form).ok())
-                .map(|naive| naive.and_utc())
-        })?;
-    Some((at - now).to_std().unwrap_or(Duration::ZERO))
 }
 
 /// The endpoint a `202`'s `location` names, which must be on the service's
@@ -1134,36 +1102,6 @@ mod tests {
     fn the_cose_alg_follows_the_key() {
         assert_eq!(cose_alg(crate::output::vcon_jose::JWS_ALG_ES256), -7);
         assert_eq!(cose_alg(crate::output::vcon_jose::JWS_ALG), -257);
-    }
-
-    /// `Retry-After` is delay-seconds or an HTTP-date in any of the three
-    /// forms [RFC 9110 section 5.6.7](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.7) has a recipient accept; anything else
-    /// is no value.
-    #[test]
-    fn retry_after_reads_seconds_and_each_http_date_form() -> Result<(), String> {
-        let now = chrono::DateTime::parse_from_rfc3339("1994-11-06T08:49:30Z")
-            .map_err(|e| e.to_string())?
-            .with_timezone(&chrono::Utc);
-        let seven = Some(Duration::from_secs(7));
-        assert_eq!(retry_after("0", now), Some(Duration::ZERO));
-        assert_eq!(retry_after(" 120 ", now), Some(Duration::from_secs(120)));
-        assert_eq!(
-            retry_after("99999999999999999999999", now),
-            Some(Duration::MAX),
-            "too many seconds to count is still a wait"
-        );
-        assert_eq!(retry_after("Sun, 06 Nov 1994 08:49:37 GMT", now), seven);
-        assert_eq!(retry_after("Sunday, 06-Nov-94 08:49:37 GMT", now), seven);
-        assert_eq!(retry_after("Sun Nov  6 08:49:37 1994", now), seven);
-        assert_eq!(
-            retry_after("Sun, 06 Nov 1994 08:00:00 GMT", now),
-            Some(Duration::ZERO),
-            "a date in the past is no wait"
-        );
-        for bad in ["", "-1", "1.5", "soon", "5 s"] {
-            assert_eq!(retry_after(bad, now), None, "{bad:?}");
-        }
-        Ok(())
     }
 
     /// Without `Retry-After` the wait starts at [`FIRST_POLL_WAIT`] and

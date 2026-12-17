@@ -645,7 +645,8 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
 - **`the center answered HTTP 503`.** The center is starting and rebuilds
   its member list, or its rate limit refused the member. The heartbeats
   wait, and the member tries again after 1 s, 2 s, 4 s and so on, at most
-  one `heartbeat_secs` apart
+  one `heartbeat_secs` apart. When the answer has a `Retry-After`, the
+  member waits at least that long, up to 300 s
   ([What the center answers while it starts](#what-the-center-answers-while-it-starts)).
 - **`the center did not answer: sending: invalid peer certificate: UnknownIssuer`.**
   The member does not trust the center's certificate. Set `report_ca_file` to
@@ -1513,9 +1514,15 @@ opening its store` in step 3.
 
 **What a member does with the `503`.** It keeps the heartbeat or the call
 records in its spool and logs `heartbeats wait in the spool: the center
-answered HTTP 503` once. It tries again after 1 s, then 2 s, 4 s and so on,
-never more than one `[fleet] heartbeat_secs` apart, and delivers the spool
-once the center serves. It does not read `Retry-After`.
+answered HTTP 503` once. It tries again after the `Retry-After` seconds,
+5 s, and delivers the spool once the center serves.
+
+The member reads `Retry-After` as seconds or as an HTTP-date. The wait is
+the larger of that value and the member's own backoff: 1 s, then 2 s, 4 s
+and so on, never more than one `[fleet] heartbeat_secs`. A value above
+300 s waits 300 s, so a wrong value cannot silence a member for hours. The
+member ignores a value that is neither seconds nor a date, and a
+`Retry-After` on a `401` or `403`.
 
 **A stop during the start.** A SIGTERM or SIGINT during the rebuild in step
 4 ends the rebuild before the next file it would read. The center logs the
