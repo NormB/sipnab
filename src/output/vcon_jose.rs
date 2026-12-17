@@ -751,29 +751,46 @@ fn is_empty_protected(member: Option<&serde_json::Value>, decoded: &serde_json::
 ///
 /// A layout core-05 refuses is read in a vCon of `0.4.0`: core-05 Appendix
 /// A.1 lets a reader take what writers of 0.4.0 wrote, and sipnab 0.5.217
-/// and 0.5.218 wrote `x5c` in the protected header. A vCon that names
-/// another version or none is read when it keeps the rules of either, as
-/// vcon-server 0.5.0 reads one. So is a plaintext that is no vCon:
-/// `Opener::open_file` decrypts a file with the same reader.
+/// and 0.5.218 wrote `x5c` in the protected header. A vCon that names no
+/// version is held to the rules of the version its members are of
+/// ([`crate::output::vcon_schema::syntax_by_members`]): core-05's for one
+/// that carries `sessions` or another member only core-05 defines. One whose
+/// members do not tell, or that names another version, is read when it
+/// keeps the rules of either, as vcon-server 0.5.0 reads one. So is a
+/// plaintext that is no vCon: `Opener::open_file` decrypts a file with the
+/// same reader.
 fn check_layout(layout: &Layout, unsigned: &[u8], max_unsigned: usize) -> Result<(), String> {
+    use crate::output::vcon_schema::Syntax;
     if layout.of_0_4_0.is_none() && layout.of_0_5_0.is_none() {
         return Ok(());
     }
-    let version = innermost(unsigned, max_unsigned)
-        .ok()
-        .and_then(|vcon| vcon.version);
-    let (refused, draft) = match version.as_deref() {
-        Some("0.5.0") => (layout.of_0_5_0.as_ref(), "05"),
-        Some("0.4.0") => (layout.of_0_4_0.as_ref(), "04"),
+    let Ok(vcon) = innermost(unsigned, max_unsigned) else {
+        return Ok(());
+    };
+    let (syntax, names) = match (vcon.version.as_deref(), vcon.by_members) {
+        (Some("0.5.0"), _) => (Syntax::V0_5_0, "names 0.5.0"),
+        (Some("0.4.0"), _) => (Syntax::V0_4_0, "names 0.4.0"),
+        (None, Some(Syntax::V0_5_0)) => (
+            Syntax::V0_5_0,
+            "names no version and carries a member only core-05 defines",
+        ),
+        (None, Some(Syntax::V0_4_0)) => (
+            Syntax::V0_4_0,
+            "names no version and carries a member core-05 removed",
+        ),
+        _ if layout.of_0_4_0.is_some() => (Syntax::V0_5_0, "keeps the rules of neither draft"),
         _ => return Ok(()),
+    };
+    let (refused, draft) = match syntax {
+        Syntax::V0_5_0 => (layout.of_0_5_0.as_ref(), "05"),
+        Syntax::V0_4_0 => (layout.of_0_4_0.as_ref(), "04"),
     };
     let Some(Refused { what, section }) = refused else {
         return Ok(());
     };
     Err(format!(
         "{what}, which draft-ietf-vcon-vcon-core-{draft} section {section} refuses in a vCon \
-         that names {}",
-        version.unwrap_or_default()
+         that {names}"
     ))
 }
 
@@ -1366,6 +1383,9 @@ struct Innermost {
     uuid: Option<String>,
     /// Its `vcon` member, when that is a string: the version of the syntax.
     version: Option<String>,
+    /// For a vCon with no `vcon` member, the version its members are of
+    /// ([`crate::output::vcon_schema::syntax_by_members`]); `None` otherwise.
+    by_members: Option<crate::output::vcon_schema::Syntax>,
 }
 
 /// The `uuid` and the version of the vCon a JWS payload holds. For a
@@ -1399,9 +1419,19 @@ fn innermost(unsigned: &[u8], max_unsigned: usize) -> Result<Innermost, String> 
                     .and_then(serde_json::Value::as_str)
                     .map(str::to_owned)
             };
+            // Read again whole only when it names no version: the members
+            // then say which rules hold.
+            let by_members = if vcon.vcon.is_none() {
+                serde_json::from_slice::<serde_json::Value>(current)
+                    .ok()
+                    .and_then(|whole| crate::output::vcon_schema::syntax_by_members(&whole))
+            } else {
+                None
+            };
             return Ok(Innermost {
                 uuid: text(&vcon.uuid),
                 version: text(&vcon.vcon),
+                by_members,
             });
         };
         let decoded = URL_SAFE_NO_PAD
@@ -4140,6 +4170,39 @@ mod tests {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// A vCon that names no version but carries a member only core-05
+    /// defines is held to core-05's Signature Object rules, as one that
+    /// names 0.5.0 is; one whose members are of 0.4.0 is read as before.
+    #[test]
+    fn a_vcon_that_names_no_version_is_held_to_the_rules_its_members_are_of() -> TestResult {
+        let ours = signer()?;
+        let chain = serde_json::json!({ "alg": JWS_ALG, "x5c": ours.x5c });
+        let opener = Opener::without_key();
+        let new = serde_json::json!({ "uuid": UUID, "sessions": [{}] })
+            .to_string()
+            .into_bytes();
+        let jws = signed_under(&ours, &new, Some(&chain), None)?;
+        for refusal in [verify(&jws).err(), opener.unwrap(&jws, usize::MAX).err()] {
+            let refusal = refusal.ok_or("no `header` read in a vCon with `sessions`")?;
+            assert!(
+                refusal.contains("draft-ietf-vcon-vcon-core-05 section 6.2.1 refuses")
+                    && refusal.contains("carries a member only core-05 defines"),
+                "{refusal}"
+            );
+        }
+        let old = serde_json::json!({ "uuid": UUID, "redacted": {"type": "x"} })
+            .to_string()
+            .into_bytes();
+        let jws = signed_under(&ours, &old, Some(&chain), None)?;
+        assert_eq!(verify(&jws)?, old, "a vCon whose members are of 0.4.0");
+        assert_eq!(
+            opener.unwrap(&jws, usize::MAX)?.unsigned,
+            old,
+            "the opener reads it as verify does"
+        );
         Ok(())
     }
 

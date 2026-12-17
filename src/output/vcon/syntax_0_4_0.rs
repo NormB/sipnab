@@ -43,6 +43,10 @@ pub const TRANSFER_TYPE: &str = "transfer";
 /// whose payload ring wrapped (core-04 section 4.3.3).
 pub const RECORDING_SET_TYPE: &str = "recording-set";
 
+/// `redacted.type` of a container a deny header withheld, as sipnab 0.5.295
+/// and earlier wrote it: the deprecated syntax keeps what it wrote.
+pub const CONTENT_WITHHELD: &str = "content-withheld";
+
 /// One Party_History Object of core-04 section 4.3.13.1.
 #[derive(Debug, Clone, Serialize)]
 pub struct PartyEvent {

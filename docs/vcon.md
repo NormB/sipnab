@@ -272,14 +272,25 @@ receives a container.
 |---|---|
 | `"0.4.0"` | The schema of draft-ietf-vcon-vcon-core-04, [`tests/schemas/vcon.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon.schema.json) |
 | `"0.5.0"` | The schema of draft-ietf-vcon-vcon-core-05, [`tests/schemas/vcon-0.5.0.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon-0.5.0.schema.json), and the rules in the next table |
-| absent | Both. The container is valid when it keeps the rules of either, and sipnab tries `0.4.0` first |
+| absent | The rules of the version its members are of. Under `0.5.0`, the missing `vcon` is a finding, `4.1.1-present` |
 | any other value | The rules of `0.5.0`. The `vcon` member is then a finding |
 
-- A container with no `vcon` can keep the rules of neither version. sipnab
-  then prints the findings of one of them.
-  - It prints those of `0.5.0` when the container has `sessions`, `events`, `redacted_from`,
-    `amended_from` or `redacted_strings`, which only `0.5.0` defines.
-  - It prints those of `0.4.0` otherwise.
+- sipnab checks a container with no `vcon` by one version.
+  - It uses `0.5.0` when the container has a member only `0.5.0` defines:
+    `sessions`, `events`, `redacted_from`, `amended_from` or `redacted_strings`,
+    `redacted_segments` in a Dialog Object, `session` in an Attachment Object,
+    or `sessions` or `analysis` in an Analysis Object.
+  - It uses `0.4.0` when the container has a member or Dialog Object type that
+    `0.5.0` removed, such as `redacted` or `party_history`.
+  - Otherwise it uses the version whose rules the container keeps, `0.4.0`
+    tried first, or `0.4.0` when it keeps neither.
+  - Checked as `0.5.0`, the container is invalid: section 4.1.1 says the
+    member "MUST have the value" `"0.5.0"` for that syntax, and vcon-server
+    refuses a container without it by default. The examples of
+    draft-ietf-vcon-vcon-core-04 have no `vcon`, so a container checked as
+    `0.4.0` is not held to it.
+- The signed-vCon readers follow the same members: a signed vCon with no
+  `vcon` that has `sessions` must have the Signature Object of `0.5.0`.
 - sipnab writes `0.5.0` containers, or `0.4.0` ones under
   [`[vcon] syntax = "0.4.0"`](#write-the-previous-syntax-for-a-store-that-needs-it).
   It checks both, so a container an earlier release wrote gets the verdict it
@@ -316,6 +327,7 @@ the same rules by the same ids.
 |---|---|
 | `4.1.3-critical-subset` | Each name in `critical` is also in `extensions` |
 | `4.1.3-present` | `extensions` names an extension when a Dialog Object's `type` or `disposition`, an event's `type`, a session reference's `type` or an `encoding` has a value core-05 does not define |
+| `4.1.3-members` | `extensions` names an extension when the vCon, or an object core-05 defines inside it, has a member core-05 does not define |
 | `4.1.8-renamed`, `4.1.9-renamed` | No `redacted` and no `amended`: core-05 renamed them `redacted_from` and `amended_from` |
 | `4.5-removed-transfer` | No Dialog Object of type `transfer`, and none of its members |
 | `4.5-removed-set` | No Dialog Object of type `recording-set`, and no `recordings` or `recording_set` |
@@ -418,6 +430,10 @@ The third party, sipnab as observer, holds `__REDACTED_REF_6`, the name of the h
 - [`--vcon-validate`](#check-a-container-before-a-store-gets-it) reports
   no note for a container sipnab redacted. vcon-server's masked view shows a party
   whose number, address or name holds a reference as `number redacted`, `address redacted` or `name redacted`.
+- `-I`, vCon analysis and the TUI show a rebuilt message's references as they are, and say how many the container holds.
+  - `-I` logs one line: how many references, and how many have no `redacted_strings` entry. It is a warning when any has none, and shows with `SIPNAB_LOG=info` otherwise.
+  - Section 4.1.16 makes a reference with no entry literal text, not a redaction.
+  - The `rebuilt_from_vcon` finding carries the same line, and the validator's note for each reference with no entry.
 
 References replace the keyed pseudonyms of earlier releases, which
 [section 5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-5.4)
@@ -1904,6 +1920,7 @@ Object with a `url`, sipnab:
    - sipnab refuses a `url` that is not `https://` without connecting. [Section 2.4.1 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.4.1) requires HTTPS for retrieval, to protect the privacy of the file's contents.
    - With `--vcon-audio-fetch-local`, sipnab reads the file from the directory that holds the container instead, by the last segment of the `url`: for a spool whose files your storage does not serve yet.
 3. Checks the file against the `content_hash`, the hash of the file as written ([section 2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-2.2)), before anything else reads it. sipnab refuses a file that does not match, names the dialog, and writes nothing for it.
+   - A `content_hash` is one token or an array of tokens. sipnab checks every `sha512-` token, skips tokens of other algorithms, and refuses a recording whose `content_hash` has no `sha512-` token.
 4. Decrypts a JWE with the key that opens the container, through the same code. Its `cty` must be the recording's `mediatype`.
 5. Writes the audio to `<uuid>-dialog<N>.wav`, or `.ogg` for `audio/ogg`, in `--vcon-audio-fetch-out`, mode `0600`. `<N>` is the recording's index in `dialog`. sipnab never replaces a file that exists.
 
@@ -3899,7 +3916,7 @@ A REFER ([RFC 3515](https://www.rfc-editor.org/rfc/rfc3515.html)) that the captu
 | `sessions` | The leg that carried the REFER |
 | `party` | The party that sent the REFER, the transferor |
 | `transferee` | The other party of the leg |
-| `transfer_target` | A Party Object sipnab adds for the `Refer-To` URI |
+| `transfer_target` | A Party Object sipnab adds for the `Refer-To` URI: `sip` for a SIP URI, `tel` for a tel URI, and no member but `validation` when sipnab cannot read the URI ([section 4.3.10](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.3.10)) |
 | `target_session` | A Session Object for the call between the transferee and the target |
 | `consultation` | On `consultative-transfer` only: a Session Object for the call the transferor has with the target |
 
@@ -3907,9 +3924,8 @@ A REFER ([RFC 3515](https://www.rfc-editor.org/rfc/rfc3515.html)) that the captu
   This container does not hold them, so each is a Session Object with no member, `{}`.
   Section 4.3.1.3 asks for a Session Object of its own for each role, so two transfers on one leg add separate ones.
 - One REFER is one event: a retransmission has the same sender tag and CSeq.
-- A REFER makes no event in three cases, and the completeness note counts each.
+- A REFER makes no event in two cases, and the completeness note counts each.
   - The capture holds no 2xx answer to it. A refused REFER transferred nothing, and an unanswered one may not have.
-  - Its `Refer-To` names no SIP URI, so there is no target to name.
   - Its tag matches neither party, so the transferor would be a guess.
 - sipnab writes no `consultation-start`, `transfer-abandoned`, `transfer-recall` or `conference-add`.
   A REFER and its answer do not show which of them happened.
@@ -4305,7 +4321,9 @@ Both are always present, including as `false` and `0`.
     It leaves it out of a filtered export, counting it in `withheld_by_deny`.
 - `--content-deny-tombstone` writes an identity-only container for it instead,
   carrying a `redacted_from` object
-  ([section 4.1.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8)).
+  ([section 4.1.8 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8))
+  whose `type` is `UNSPECIFIED`, a value of section 4.8.2
+  (`content-withheld` under `[vcon] syntax = "0.4.0"`).
   - It has no message trace, no media and no bodies.
   - One case carries `amended_from` and no `redacted_from`: an encrypting or signing rule
     wrote the call, and a later message then carried the header.

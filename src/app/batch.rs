@@ -16627,8 +16627,9 @@ mod tests {
             serde_json::from_str(&tombstone).map_err(|e| format!("valid JSON: {e:?}"))?;
 
         assert_eq!(
-            v["redacted_from"]["type"], "content-withheld",
-            "the withholding must be declared in the registered field: {v}"
+            v["redacted_from"]["type"], "UNSPECIFIED",
+            "the withholding must be declared in the registered field, by a \
+             value of core-05 section 4.8.2: {v}"
         );
         assert!(
             v["redacted_from"].get("uuid").is_none(),

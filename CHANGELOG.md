@@ -18,9 +18,36 @@ entry that carries them.
   - Effect: sipnab refuses an RSA `sign_key` under 2048 bits, and the message names its size.
   - Effect: vcon-server 0.5.0 verified sipnab's `RS256` under `signatures.require`; sipnab opens vcon-server's `RS256` and `RSA-OAEP` containers.
   - Docs: [Which key to choose](docs/vcon.md#which-key-to-choose), [Store sipnab's vCons in vcon-server](docs/vcon-server-store.md#signed-and-encrypted-containers)
+- **`--vcon-validate` reports a member core-05 does not define when `extensions` is empty.**
+  - Effect: Rule `4.1.3-members`, vcon-server's id, at the member's path, at any depth of a core-05 object.
+  - Docs: [Which draft checks a container](docs/vcon.md#which-draft-checks-a-container)
+- **`-I` and vCon analysis count a container's `__REDACTED_REF_n` references.**
+  - Effect: One line names how many have no `redacted_strings` entry, so are literal text; the `rebuilt_from_vcon` note lists each.
+  - Docs: [Redact a container](docs/vcon.md#redact-a-container)
+
+### Changed
+
+- **Breaking: sipnab judges a vCon without `vcon` by the version of its members.**
+  - Was: It was valid as `0.4.0` whenever core-04 passed, even with `sessions` that broke core-05.
+  - Effect: A member only core-05 defines holds it to core-05, and the missing `vcon` is then finding `4.1.1-present`.
+  - Effect: A member core-05 removed holds it to core-04, which its own examples keep without `vcon`.
+  - Effect: The signed-vCon readers apply core-05's Signature Object rules by the same members.
+  - Docs: [Which draft checks a container](docs/vcon.md#which-draft-checks-a-container)
+- **The deny tombstone's `redacted_from.type` is `UNSPECIFIED`, a value of core-05 section 4.8.2.**
+  - Was: `content-withheld`, which no draft or declared extension defines.
+  - Effect: The completeness note still says that sipnab withheld the content, and why.
+  - Limit: `[vcon] syntax = "0.4.0"` still writes `content-withheld`.
 
 ### Fixed
 
+- **`--vcon-audio-fetch` reads a `content_hash` array.**
+  - Was: sipnab refused a recording whose `content_hash` was an array, saying it named none.
+  - Effect: sipnab checks every `sha512-` token and refuses an array with none.
+  - Docs: [Fetch the audio a vCon names](docs/vcon.md#fetch-the-audio-a-vcon-names)
+- **A REFER to a `tel:` URI, or one sipnab cannot read, is a transfer event.**
+  - Was: It made no event, only a count in the completeness note.
+  - Effect: `transfer_target` is a Party with `tel`, or the empty Party Object of core-05 section 4.3.10.
+  - Docs: [A transfer the capture shows accepted](docs/vcon.md#a-transfer-the-capture-shows-accepted)
 - **The readers open an encrypted vCon whose plaintext is gzip.**
   - Was: A JWE with `cty: "application/vcon+gzip"` and a gzip plaintext, as vcon-server writes, failed as not JSON.
   - Effect: The readers inflate the plaintext under their size limit, then verify it as the signed form.

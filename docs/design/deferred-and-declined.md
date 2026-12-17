@@ -92,7 +92,7 @@ generators and proxies — where operators most want to compare two captures.
 ordered list (`input_set::resolve`,
 [`input_set.rs:380`](https://github.com/NormB/sipnab/blob/main/src/capture/input_set.rs#L380)<!-- "/// resolves" -->), and streams every file
 into **one** `DialogStore` through one channel
-(`capture_files`, [`file.rs:600`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L600)<!-- "/// packets in replay mode, checks the global shutdown flag, and logs progress." -->). It is tempting to
+(`capture_files`, [`file.rs:617`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L617)<!-- "/// packets in replay mode, checks the global shutdown flag, and logs progress." -->). It is tempting to
 read that as "sipnab now has a cross-capture story, so the comparison request is
 satisfied."
 
@@ -107,7 +107,7 @@ the same traffic, packets present in both are counted twice
 ```
 
 and its companion in the read path, `overlap_message`
-([`file.rs:1390`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L1390)<!-- "/// anyway, so" -->), repeats the consequence for the
+([`file.rs:1407`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L1407)<!-- "/// anyway, so" -->), repeats the consequence for the
 end-against-start case: *"they overlap by {by} ms, so packets present in both
 are counted twice."* The doc comment above `warn_on_overlap` is explicit that
 *"Overlap means the set is not one sequence — most often two capture runs, or

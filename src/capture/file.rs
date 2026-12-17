@@ -517,23 +517,40 @@ fn open_vcon(
         );
     }
     let rebuilt = member.read_container()?;
-    // Reported per container, and not a reason to skip one: the SIP is what
-    // is analyzed, and a container a store reshaped is still a record of the
-    // call. The analysis carries the same findings.
-    if !rebuilt.provenance.schema_findings.is_empty() {
-        tracing::warn!(
-            "'{name}' fails the {} schema ({}); its SIP is \
-             read regardless, and the analysis carries the finding(s)",
-            rebuilt.provenance.schema_draft,
-            rebuilt.provenance.schema_findings.join("; ")
-        );
-    }
+    log_what_the_validator_said(&name, &rebuilt.provenance);
     tracing::info!(
         "Reading '{name}' as a stored vCon container: {} SIP message(s) rebuilt. A vCon \
          stores no RTP, so no media is analyzed from it",
         rebuilt.provenance.messages
     );
     Ok(rebuilt)
+}
+
+/// Log what the validator said of a container `-I` reads: its findings and
+/// its redaction references, one line each.
+///
+/// Reported per container, and not a reason to skip one: the SIP is what is
+/// analyzed, and a container a store reshaped is still a record of the call.
+/// The analysis carries the same lines.
+fn log_what_the_validator_said(
+    name: &str,
+    provenance: &crate::capture::vcon_input::VconProvenance,
+) {
+    if !provenance.schema_findings.is_empty() {
+        tracing::warn!(
+            "'{name}' fails the {} schema ({}); its SIP is \
+             read regardless, and the analysis carries the finding(s)",
+            provenance.schema_draft,
+            provenance.schema_findings.join("; ")
+        );
+    }
+    if let Some(references) = &provenance.redaction_references {
+        if provenance.reference_notes.is_empty() {
+            tracing::info!("'{name}': {references}");
+        } else {
+            tracing::warn!("'{name}': {references}; the analysis names each");
+        }
+    }
 }
 
 /// Send a rebuilt container's messages, until they run out, shutdown is

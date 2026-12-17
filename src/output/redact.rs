@@ -130,9 +130,8 @@ const HOST_SUFFIX: &str = ".invalid";
 
 /// What replaces a value that is deleted rather than pseudonymized.
 ///
-/// Deliberately the same shape as the vCon `content-withheld` marker: an
-/// operator reading either surface should not have to learn two vocabularies
-/// for "sipnab removed this on purpose".
+/// One marker for every value deleted rather than pseudonymized, so an
+/// operator has one string to look for to see what sipnab removed on purpose.
 pub const WITHHELD: &str = "[redacted]";
 
 /// The text every reference to a redacted string starts with

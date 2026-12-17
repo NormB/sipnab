@@ -8692,7 +8692,7 @@
             "type": "integer"
           },
           "syntax": {
-            "description": "The vCon syntax the container was judged by: `0.4.0` or `0.5.0`. It\nis the value of the container's `vcon` member when that is one of the\ntwo. A container that names no version is judged by both, and one\nthat names any other by `0.5.0`.",
+            "description": "The vCon syntax the container was judged by: `0.4.0` or `0.5.0`. It\nis the value of the container's `vcon` member when that is one of the\ntwo. A container that names no version is judged by the version its\nmembers are of, and one that names any other by `0.5.0`.",
             "example": "0.4.0",
             "type": "string"
           },
@@ -12717,7 +12717,7 @@
     },
     "/v1/vcon/validate": {
       "post": {
-        "description": "Check a vCon container a caller holds by the rules of the version its `vcon` member names, the producer-and-conserver boundary where a store that would refuse a container can tell whoever built it, before it is stored.\n\nA `0.4.0` container is checked against the working group's draft-ietf-vcon-vcon-core-04 schema and a `0.5.0` container against its draft-ietf-vcon-vcon-core-05 schema, both unmodified, and by the core-05 rules a schema cannot state. A container that names no version is valid when it keeps the rules of either; any other version is a finding at `/vcon`. `syntax` and `draft` say which rules gave the answer. `verdict` is `valid` or `invalid`, `errors` names every finding, and `notes` holds what the verdict does not turn on. The MCP `validate_vcon` tool runs the same `vcon_schema::validate`.",
+        "description": "Check a vCon container a caller holds by the rules of the version its `vcon` member names, the producer-and-conserver boundary where a store that would refuse a container can tell whoever built it, before it is stored.\n\nA `0.4.0` container is checked against the working group's draft-ietf-vcon-vcon-core-04 schema and a `0.5.0` container against its draft-ietf-vcon-vcon-core-05 schema, both unmodified, and by the core-05 rules a schema cannot state. A container that names no version is judged by the version its members are of; judged by `0.5.0`, the missing member is a finding at `/vcon` (`4.1.1-present`, as vcon-server refuses one by default). Any other version is a finding at `/vcon`. `syntax` and `draft` say which rules gave the answer. `verdict` is `valid` or `invalid`, `errors` names every finding, and `notes` holds what the verdict does not turn on. The MCP `validate_vcon` tool runs the same `vcon_schema::validate`.",
         "operationId": "post_vcon_validate",
         "requestBody": {
           "content": {

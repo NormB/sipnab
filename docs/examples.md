@@ -4357,7 +4357,7 @@ For example, one a store already rejected:
 **What to look for:**
 
 - **There are two verdicts, `valid` and `invalid`.**
-  - This container names no version and has no member that only `0.5.0` defines, so `syntax` is `0.4.0`.
+  - This container names no version, and its `transfer` Dialog Object is a type that `0.5.0` removed, so `syntax` is `0.4.0`.
   - The schema for `0.4.0` is the working group's draft-ietf-vcon-vcon-core-04 schema, unchanged.
   - The `transfer` object above breaks a rule of that draft.
   - The rule: `parties` MUST NOT be present on a transfer (its section 4.3.4).

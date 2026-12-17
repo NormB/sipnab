@@ -331,9 +331,14 @@ pub const CONSULTATIVE_TRANSFER_EVENT: &str = "consultative-transfer";
 /// The `redacted_from` object of [core-05 section 4.1.8](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.8) normally REFERENCES a
 /// less-redacted instance by `uuid` or `url`. Here there is nothing to
 /// reference: sipnab never wrote an unredacted container, so the object carries
-/// `type` alone. That is the format's way of saying content was withheld and no
+/// `type` alone. That is the format's way of saying content was removed and no
 /// fuller version of it exists anywhere to ask for.
-pub const CONTENT_WITHHELD: &str = "content-withheld";
+///
+/// Section 4.1.8.1 takes `type` from the values of section 4.8.2, and none of
+/// them names a whole dialog withheld, so the value is `UNSPECIFIED`. The
+/// container's completeness note says the content was withheld and why. The
+/// deprecated 0.4.0 syntax writes [`syntax_0_4_0::CONTENT_WITHHELD`].
+pub const CONTENT_WITHHELD: &str = "UNSPECIFIED";
 
 /// `redacted.type` sipnab writes when a 0.4.0 container went through keyed
 /// pseudonymization.
@@ -2273,11 +2278,25 @@ struct ObservedTransfer {
     at: DateTime<Utc>,
     /// The party that sent the REFER, the Transferor: 0 or 1.
     transferor: usize,
-    /// The `Refer-To` target as a bare SIP URI.
-    target: String,
+    /// The `Refer-To` target.
+    target: TransferTarget,
     /// Whether the `Refer-To` carried a `Replaces` parameter, which is what
     /// distinguishes an attended transfer from a blind one.
     attended: bool,
+}
+
+/// What a `Refer-To` names as the Transfer Target.
+#[derive(Debug, PartialEq, Eq)]
+enum TransferTarget {
+    /// A bare `sip:` or `sips:` URI: the Party's `sip`.
+    Sip(String),
+    /// A bare `tel:` URI: the Party's `tel`.
+    Tel(String),
+    /// Nothing sipnab can read as either. Table 3 of core-05 section 4.3.1.5
+    /// makes `transfer_target` mandatory on both transfer types, and section
+    /// 4.3.10 says "If the Transfer Target is not known, an empty Party
+    /// Object ... is referenced".
+    Unknown,
 }
 
 /// Every REFER of a leg: those that become a transfer event, and counts of
@@ -2285,15 +2304,10 @@ struct ObservedTransfer {
 #[derive(Default)]
 struct ObservedTransfers {
     /// One per REFER the capture shows answered with a 2xx, sent by one of
-    /// the two parties, whose `Refer-To` names a SIP URI.
+    /// the two parties.
     accepted: Vec<ObservedTransfer>,
     /// REFERs with no 2xx answer in the capture.
     unanswered: usize,
-    /// Accepted REFERs whose `Refer-To` yields no SIP URI. Table 3 of core-05
-    /// section 4.3.1.5 makes `transfer_target` mandatory on the two transfer
-    /// types, and `transfer-abandoned`, the one type where it is optional,
-    /// would state an abandonment nobody observed.
-    no_target: usize,
     /// Accepted REFERs whose tags match neither party, so the Transferor
     /// would be a guess.
     unattributed: usize,
@@ -2305,7 +2319,6 @@ impl ObservedTransfers {
     fn clause(&self) -> String {
         let reasons: Vec<String> = [
             (self.unanswered, "had no 2xx answer in the capture"),
-            (self.no_target, "named no SIP URI in Refer-To"),
             (self.unattributed, "came from neither party's tag"),
         ]
         .into_iter()
@@ -2353,10 +2366,6 @@ fn observed_transfers(dialog: &SipDialog) -> ObservedTransfers {
             continue;
         }
         let raw = refer.header("Refer-To").unwrap_or_default();
-        let Some(target) = refer_to_uri(raw) else {
-            out.no_target += 1;
-            continue;
-        };
         let Some(transferor) = sender_party(dialog, refer) else {
             out.unattributed += 1;
             continue;
@@ -2364,7 +2373,7 @@ fn observed_transfers(dialog: &SipDialog) -> ObservedTransfers {
         out.accepted.push(ObservedTransfer {
             at: refer.timestamp,
             transferor,
-            target,
+            target: transfer_target(raw),
             // RFC 3891: the `Replaces` rides in the URI's header portion,
             // after a `?`. Matched case-insensitively because a URI header
             // name is case-insensitive and a peer that capitalizes it
@@ -2378,20 +2387,43 @@ fn observed_transfers(dialog: &SipDialog) -> ObservedTransfers {
     out
 }
 
-/// The bare SIP URI inside a `Refer-To` header value.
+/// The bare URI inside a `Refer-To` header value.
 ///
 /// Strips the angle brackets, any display name before them, and the URI
 /// header portion after `?`. What remains is what can be compared against a
-/// party's `sip` value; keeping the parameters would make every target a
-/// string no other field in the container matches.
-fn refer_to_uri(raw: &str) -> Option<String> {
+/// party's `sip` or `tel` value; keeping the parameters would make every
+/// target a string no other field in the container matches.
+fn bare_refer_to(raw: &str) -> &str {
     let inside = match (raw.find('<'), raw.find('>')) {
         (Some(a), Some(b)) if b > a + 1 => &raw[a + 1..b],
         // A bare URI with no brackets is legal when it carries no parameters.
         _ => raw.trim(),
     };
-    let uri = inside.split('?').next().unwrap_or("").trim();
+    inside.split('?').next().unwrap_or("").trim()
+}
+
+/// The bare SIP URI inside a `Refer-To` header value, if it names one.
+fn refer_to_uri(raw: &str) -> Option<String> {
+    let uri = bare_refer_to(raw);
     (uri.starts_with("sip:") || uri.starts_with("sips:")).then(|| uri.to_string())
+}
+
+/// What a `Refer-To` header value names: a SIP URI, a tel URI with digits
+/// after the scheme, or nothing sipnab can read.
+fn transfer_target(raw: &str) -> TransferTarget {
+    if let Some(uri) = refer_to_uri(raw) {
+        return TransferTarget::Sip(uri);
+    }
+    let uri = bare_refer_to(raw);
+    match uri.get(..4) {
+        Some(scheme)
+            if scheme.eq_ignore_ascii_case("tel:")
+                && uri[4..].bytes().any(|b| b.is_ascii_digit()) =>
+        {
+            TransferTarget::Tel(format!("tel:{}", &uri[4..]))
+        }
+        _ => TransferTarget::Unknown,
+    }
 }
 
 /// The party a `Refer-To` names, appended so `transfer_target` has an index.
@@ -2402,14 +2434,20 @@ fn refer_to_uri(raw: &str) -> Option<String> {
 fn transfer_target_party(uri: &str) -> Party {
     Party {
         sip: Some(uri.to_string()),
-        tel: None,
-        validation: "none",
-        role: None,
-        name: None,
-        stir: None,
-        sip_display_name: None,
-        sip_contact: None,
-        sip_user_agent: None,
+        ..unknown_party()
+    }
+}
+
+/// The party of a [`TransferTarget`]: `sip` or `tel` from the URI, or the
+/// empty Party Object of section 4.3.10 for a target that is not known.
+fn target_party(target: &TransferTarget) -> Party {
+    match target {
+        TransferTarget::Sip(uri) => transfer_target_party(uri),
+        TransferTarget::Tel(uri) => Party {
+            tel: Some(uri.clone()),
+            ..unknown_party()
+        },
+        TransferTarget::Unknown => unknown_party(),
     }
 }
 
@@ -2488,7 +2526,10 @@ pub fn export_withheld_dialog_at(
         updated_at: None,
         subject: subject_of(dialog),
         redacted_from: Some(RedactedFrom {
-            kind: CONTENT_WITHHELD,
+            kind: match syntax {
+                Syntax::V0_4_0 => syntax_0_4_0::CONTENT_WITHHELD,
+                Syntax::V0_5_0 => CONTENT_WITHHELD,
+            },
         }),
         amended_from: None,
         extensions: DECLARED_EXTENSIONS.to_vec(),
@@ -2604,7 +2645,7 @@ fn object_model(
         .accepted
         .iter()
         .map(|t| {
-            parties.push(transfer_target_party(&t.target));
+            parties.push(target_party(&t.target));
             parties.len() - 1
         })
         .collect();
@@ -3926,11 +3967,12 @@ fn creating_cseq(dialog: &SipDialog) -> Option<u32> {
 }
 
 /// The empty Party Object [core-05 section 4.2.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.2.4)
-/// uses for an originator that is not known: "If the originator is not known,
-/// an empty Party Object ... may be used as ... the party referenced by the
-/// originator parameter". It carries only `validation: "none"`, which every
+/// uses for an originator that is not known ("If the originator is not
+/// known, an empty Party Object ... may be used as ... the party referenced
+/// by the originator parameter") and section 4.3.10 for a Transfer Target
+/// that is not known. It carries only `validation: "none"`, which every
 /// sipnab party carries.
-fn unknown_originator_party() -> Party {
+fn unknown_party() -> Party {
     Party {
         sip: None,
         tel: None,
@@ -3954,7 +3996,7 @@ fn caller_party(dialog: &SipDialog, parties: &mut Vec<Party>) -> usize {
     if opened_by_the_caller(dialog) {
         0
     } else {
-        parties.push(unknown_originator_party());
+        parties.push(unknown_party());
         parties.len() - 1
     }
 }
@@ -8001,9 +8043,10 @@ mod tests {
         assert!(v.get("redacted").is_none(), "core-05 renamed the member");
         let redacted = &v["redacted_from"];
         assert_eq!(
-            redacted["type"], CONTENT_WITHHELD,
+            redacted["type"], "UNSPECIFIED",
             "the working group's schema requires `type` on a Redacted_from \
-             Object, and it names the redaction performed: {redacted}"
+             Object, and section 4.1.8.1 takes it from the values of section \
+             4.8.2, of which only UNSPECIFIED fits a withheld dialog: {redacted}"
         );
         assert!(
             redacted.get("uuid").is_none(),
@@ -8320,22 +8363,48 @@ mod tests {
         Ok(())
     }
 
-    /// An accepted REFER whose `Refer-To` names no SIP URI is no event:
-    /// `transfer_target` is mandatory on both transfer types, and
-    /// `transfer-abandoned` would state an abandonment nobody observed. The
-    /// completeness note says so.
+    /// An accepted REFER whose `Refer-To` is a `tel:` URI is a transfer to a
+    /// Party with that `tel`; one sipnab cannot read is a transfer to the
+    /// empty Party Object, which core-05 section 4.3.10 references "If the
+    /// Transfer Target is not known". Either way the container keeps every
+    /// core-05 rule.
     #[test]
-    fn a_refer_naming_no_sip_uri_is_no_event_and_the_note_says_so() -> Result<(), TestError> {
-        let dialog = dialog_with_refer("<tel:+15550100>")?;
-        let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
-        assert!(transfer_events(&v).is_empty(), "{v:#}");
-        assert_eq!(
-            v["sessions"].as_array().map(Vec::len),
-            Some(1),
-            "a REFER that became no event adds no placeholder Session Object"
-        );
-        let note = note_of(&v)?;
-        assert!(note.contains("1 named no SIP URI in Refer-To"), "{note}");
+    fn a_refer_to_a_tel_or_unreadable_target_is_still_a_transfer() -> Result<(), TestError> {
+        for (refer_to, party) in [
+            (
+                "<tel:+15550100>",
+                serde_json::json!({"tel": "tel:+15550100", "validation": "none"}),
+            ),
+            (
+                "TEL:+15550100",
+                serde_json::json!({"tel": "tel:+15550100", "validation": "none"}),
+            ),
+            (
+                "<mailto:carol@example.org>",
+                serde_json::json!({"validation": "none"}),
+            ),
+            ("<>", serde_json::json!({"validation": "none"})),
+            ("", serde_json::json!({"validation": "none"})),
+        ] {
+            let dialog = dialog_with_refer(refer_to)?;
+            let v = serde_json::to_value(export_with(&dialog, &clean_facts())?)?;
+            let transfers = transfer_events(&v);
+            assert_eq!(transfers.len(), 1, "{refer_to}: {v:#}");
+            let target = transfers[0]["transfer_target"]
+                .as_u64()
+                .and_then(|i| usize::try_from(i).ok())
+                .ok_or("transfer_target is an index")?;
+            assert_eq!(v["parties"][target], party, "{refer_to}");
+            assert!(
+                !note_of(&v)?.contains("REFER"),
+                "{refer_to}: every REFER became an event"
+            );
+            assert_eq!(
+                core05::broken_rules(&v),
+                Vec::<String>::new(),
+                "{refer_to}: {v:#}"
+            );
+        }
         Ok(())
     }
 
@@ -10084,13 +10153,10 @@ mod tests {
         Ok(())
     }
 
-    /// A withheld container keeps its own marker.
-    ///
-    /// `content-withheld` is the stronger statement of the two: nothing
-    /// survived to pseudonymize. Overwriting it would understate what the deny
-    /// rule did.
+    /// A withheld container keeps its own marker: redaction does not replace
+    /// the `redacted_from` the deny rule wrote, and leaks nothing.
     #[test]
-    fn a_withheld_container_keeps_its_stronger_marker() -> Result<(), TestError> {
+    fn a_withheld_container_keeps_its_marker_and_leaks_nothing() -> Result<(), TestError> {
         let dialog = identifying_dialog()?;
         let facts = clean_facts();
         let container = export_withheld_dialog_at(
