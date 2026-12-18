@@ -75,7 +75,7 @@ More:
 |---|---|
 | Docker Engine / Compose | 29.8.1 / v5.5.1, from the Docker apt repository |
 | vcon-server | [`d441470b`](https://github.com/vcon-dev/vcon-server/commit/d441470b), main on 2026-09-20 |
-| Valkey / PostgreSQL | `valkey/valkey:9.1.2-alpine` / `postgres:17.11-alpine` |
+| Valkey / PostgreSQL | `valkey/valkey:9.1.2-alpine` / `postgres:18.7-alpine` |
 | OpenSIPS, built here | [`f46ef9337b`](https://github.com/OpenSIPS/opensips/commit/f46ef9337b), master, 4.1.0-dev |
 | OpenSIPS, from packages | 4.0.2, installed as [the OpenSIPS guide](@/docs/opensips.md) installs it |
 | rtpengine | [`8da4be3355`](https://github.com/sipwise/rtpengine/commit/8da4be3355), master, packaged as 26.3.0.0 |
@@ -192,12 +192,12 @@ services:
     restart: unless-stopped
 
   postgres:
-    image: postgres:17.11-alpine
+    image: postgres:18.7-alpine
     environment:
       POSTGRES_DB: vcon
       POSTGRES_USER: vcon
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
-    volumes: [postgres_data:/var/lib/postgresql/data]
+    volumes: [postgres_data:/var/lib/postgresql]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U vcon -d vcon"]
       interval: 10s
