@@ -63,7 +63,7 @@ it describes. The commands pin the components to the versions below.
 | Docker Engine / Compose | from the Docker apt repository |
 | heplify-server | `ghcr.io/sipcapture/heplify-server:1.60.9` |
 | homer-app | `ghcr.io/sipcapture/homer-app:1.5.21` |
-| PostgreSQL | `postgres:17.11-alpine` |
+| PostgreSQL | `postgres:18.7-alpine` |
 | OpenSIPS, built here | [`f46ef9337b`](https://github.com/OpenSIPS/opensips/commit/f46ef9337b), master, 4.1.0-dev |
 | OpenSIPS, from packages | 4.0.2, installed as [the OpenSIPS guide](opensips.md) installs it |
 | Kamailio | 6.1.4, installed as [the Kamailio guide](kamailio.md) installs it |
@@ -158,13 +158,13 @@ EOF
 cat > docker-compose.yml <<'EOF'
 services:
   db:
-    image: postgres:17.11-alpine
+    image: postgres:18.7-alpine
     environment:
       POSTGRES_USER: root
       POSTGRES_PASSWORD: ${DB_PASS}
     volumes:
       - ./init-user-db.sh:/docker-entrypoint-initdb.d/init-user-db.sh:ro
-      - db-data:/var/lib/postgresql/data
+      - db-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "psql -h localhost -U root -c '\\l'"]
       interval: 2s
