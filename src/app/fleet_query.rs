@@ -212,6 +212,20 @@ pub fn alerts_target(recent_mins: Option<u64>, baseline_hours: Option<u64>) -> S
     )
 }
 
+/// The route and query of a question for the other legs of the call
+/// `call_id` that `member` pushed.
+#[must_use]
+pub fn correlated_target(member: &str, call_id: &str, window_secs: Option<u64>) -> String {
+    target(
+        "/v1/fleet/correlated",
+        &[
+            ("member", Some(member.to_string())),
+            ("call_id", Some(call_id.to_string())),
+            ("window_secs", window_secs.map(|s| s.to_string())),
+        ],
+    )
+}
+
 /// A number of an answer as a table shows it: `-` for none.
 fn cell(value: &serde_json::Value) -> String {
     match value {
@@ -337,6 +351,56 @@ pub fn render_alerts(answer: &serde_json::Value) -> String {
     out
 }
 
+/// A legs answer as a table: one line naming the call and counting its
+/// legs, one line per leg, and a line for each thing the answer could not
+/// compare.
+#[must_use]
+pub fn render_correlated(answer: &serde_json::Value) -> String {
+    let source = &answer["source"];
+    let legs = answer["legs"].as_array().cloned().unwrap_or_default();
+    let mut out = format!(
+        "Legs of {} on {}: {} leg(s)\n",
+        cell(&source["call_id"]),
+        cell(&source["member"]),
+        cell(&answer["total_matched"])
+    );
+    let rows: Vec<Vec<String>> = legs
+        .iter()
+        .map(|leg| {
+            ["member", "call_id", "strategy", "score", "selected_by"]
+                .iter()
+                .map(|k| cell(&leg[*k]))
+                .collect()
+        })
+        .collect();
+    if !rows.is_empty() {
+        out.push_str(&columns(
+            &["member", "call_id", "strategy", "score", "selected_by"].map(str::to_string),
+            &rows,
+        ));
+    }
+    let shown = legs.len() as u64;
+    if let Some(more) = answer["total_matched"].as_u64().filter(|n| *n > shown) {
+        out.push_str(&format!(
+            "{} more leg(s) past the first {shown}\n",
+            more - shown
+        ));
+    }
+    if source["keyed"].as_bool() == Some(false) {
+        out.push_str(
+            "the call's record carries no keys (pushed by release 0.5.299 or earlier): no leg can \
+             be joined to it\n",
+        );
+    }
+    if let Some(n) = answer["unkeyed"].as_u64().filter(|n| *n > 0) {
+        out.push_str(&format!(
+            "{n} record(s) in the window carry no keys and were not compared\n"
+        ));
+    }
+    out.push_str(&incomplete_note(answer));
+    out
+}
+
 /// The line that says an answer left files unread, or nothing.
 fn incomplete_note(answer: &serde_json::Value) -> String {
     if answer["complete"].as_bool() == Some(false) {
@@ -442,6 +506,21 @@ pub fn alerts_command(flags: crate::cli::fleet_args::AlertFlags) -> i32 {
             render_alerts,
             |answer| answer["count"].as_u64().is_some_and(|n| n > 0),
             "alerts",
+        )
+    })
+}
+
+/// `sipnab fleet correlated`. Returns the exit code.
+pub fn correlated_command(flags: crate::cli::fleet_args::CorrelatedFlags) -> i32 {
+    let target = correlated_target(&flags.member, &flags.call_id, flags.window_secs);
+    with_center(&flags.center, "fleet correlated", |client| {
+        ask_and_print(
+            client,
+            &target,
+            flags.center.json,
+            render_correlated,
+            |_| false,
+            "correlated",
         )
     })
 }
@@ -647,5 +726,62 @@ mod tests {
             "verbatim"
         );
         Ok(())
+    }
+
+    #[test]
+    fn success_a_correlated_target_encodes_the_call() {
+        assert_eq!(
+            correlated_target("sbc", "a@192.0.2.10", Some(600)),
+            "/v1/fleet/correlated?member=sbc&call_id=a%40192.0.2.10&window_secs=600",
+            "every parameter, encoded"
+        );
+        assert_eq!(
+            correlated_target("sbc", "a", None),
+            "/v1/fleet/correlated?member=sbc&call_id=a",
+            "no window: the center's default"
+        );
+    }
+
+    #[test]
+    fn success_the_legs_table_names_each_leg_and_its_strategy() {
+        let answer = serde_json::json!({
+            "source": {"member": "sbc", "call_id": "a@x", "keyed": true},
+            "legs": [{"member": "pbx", "call_id": "b@y", "strategy": "session_id",
+                      "score": 100, "selected_by": "failed"}],
+            "total_matched": 1, "unkeyed": 0, "complete": true});
+        let (text, code) = shown(&answer, false, render_correlated, false);
+        assert_eq!(code, 0, "answered whole");
+        assert!(text.starts_with("Legs of a@x on sbc: 1 leg(s)\n"), "{text}");
+        assert!(
+            text.contains("pbx     b@y      session_id  100    failed"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn failure_a_source_without_keys_and_unkeyed_records_are_said() {
+        let answer = serde_json::json!({
+            "source": {"member": "sbc", "call_id": "a", "keyed": false},
+            "legs": [], "total_matched": 0, "unkeyed": 3, "complete": true});
+        let text = render_correlated(&answer);
+        assert!(text.contains("carries no keys"), "{text}");
+        assert!(
+            text.contains("3 record(s) in the window carry no keys"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn edge_legs_past_the_cap_and_an_incomplete_answer_are_said() {
+        let answer = serde_json::json!({
+            "source": {"member": "sbc", "call_id": "a", "keyed": true},
+            "legs": [{"member": "pbx", "call_id": "b", "strategy": "via_branch", "score": 80,
+                      "selected_by": "all"}],
+            "total_matched": 101, "unkeyed": 0, "complete": false, "refused": [],
+            "files_not_read": 2});
+        let (text, code) = shown(&answer, false, render_correlated, false);
+        assert_eq!(code, 1, "an incomplete answer exits 1");
+        assert!(text.contains("100 more leg(s) past the first 1"), "{text}");
+        assert!(text.contains("incomplete:"), "{text}");
     }
 }

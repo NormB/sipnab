@@ -107,7 +107,7 @@ Distribute the printed token to clients.
 
 | Scope | Surface | What it reaches |
 |---|---|---|
-| `full` | either | Every read route or tool on the token's audience. Not the actions, and not the live-audio routes. On a fleet center it reads the call records, `GET /v1/fleet/calls`. |
+| `full` | either | Every read route or tool on the token's audience. Not the actions, and not the live-audio routes. On a fleet center it reads the call records, `GET /v1/fleet/calls`, and the legs joined across members, `GET /v1/fleet/correlated`. |
 | `metrics` | REST API | `GET /metrics`, and nothing else. Every `/v1/` route answers `401`. |
 | `read` | MCP | Only the tools `tools/list` marks read-only. Calling any other tool gets a JSON-RPC error refusal, not a `401`. |
 | `actions` | either | Everything `full` reaches, plus the actions that change another system, such as a TFPS ban, where the server enables them with `--allow-action`. It lifts only the bans it placed. |

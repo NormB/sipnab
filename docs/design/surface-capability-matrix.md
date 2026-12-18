@@ -655,6 +655,17 @@ How is the whole fleet's traffic doing, from the rollups every member sends its 
 | REST | decision: the routes are the fleet center's `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, served by `sipnab fleet serve`, not this process's API |
 | MCP | `fleet_traffic` and `fleet_alerts` |
 
+### Fleet correlation
+
+Which other members hold legs of this call, and by which identifier were they joined?
+
+| Surface | Detail |
+|---|---|
+| CLI | decision: the subcommand `sipnab fleet correlated` asks the center; a capture run's `--correlate` answers for its own capture |
+| TUI | decision: the TUI is bound to one instance's capture, and the fleet's answer lives at the center |
+| REST | decision: the route is the fleet center's `GET /v1/fleet/correlated`, served by `sipnab fleet serve`, not this process's API |
+| MCP | decision: deferred; the server bundle's description bytes are at their cap, and a tool would need another's text shortened first |
+
 ### Remote lifecycle stop
 
 Stop this process, or remove the uprobes, from a caller with no OS signal.

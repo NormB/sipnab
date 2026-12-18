@@ -7460,7 +7460,7 @@ only.
 
 | Scope | Reaches | Mint it for |
 |---|---|---|
-| `full` (default) | Every read route and `/metrics`. Not the action routes (`/v1/tfps/ban`, `/v1/tfps/unban`, `/v1/actions/revert`) and not the live-audio routes (`/v1/calls/live`). On a fleet center it reads the call records, `GET /v1/fleet/calls`. | A dashboard or script that reads calls and streams. |
+| `full` (default) | Every read route and `/metrics`. Not the action routes (`/v1/tfps/ban`, `/v1/tfps/unban`, `/v1/actions/revert`) and not the live-audio routes (`/v1/calls/live`). On a fleet center it reads the call records, `GET /v1/fleet/calls`, and the legs joined across members, `GET /v1/fleet/correlated`. | A dashboard or script that reads calls and streams. |
 | `metrics` | `GET /metrics` only. Every other route returns `401`. | A Prometheus scrape job. |
 | `actions` | Everything `full` reaches, plus the action routes that ask TFPS to ban or unban a source. The run must also enable them with `--allow-action tfps:rest`. It lifts only the bans it placed. | The system that decides to block a source. |
 | `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. | An operator who must be able to lift any ban. |
@@ -25451,6 +25451,14 @@ It exits `0` when the center answered whole, `1` when it left a file of rollups 
 
 It exits `0` when no rule fired, `1` when one fired or the center left a file unread, refused the question or did not answer, and `2` when it cannot use the center file.
 
+`sipnab fleet correlated` asks a fleet center for the other legs of one call (`GET /v1/fleet/correlated`): the call records it holds, of any member, that the `keys` they carry tie to the call, each with the strategy that joined it. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, with a center file whose token is of scope `full`, and:
+
+- `--member <ID>`: the member that pushed the call. Required.
+- `--call-id <CALL_ID>`: the call's Call-ID on that member. Required.
+- `--window-secs <SECS>`: the receive time searched on each side of the call's record, 60 to 86400 seconds. Default `3600`.
+
+It exits `0` when the center answered whole, `1` when it holds no such record, left a file unread, refused the question or did not answer, and `2` when it cannot use the center file. [Follow a call to its other legs on other members](fleet.md#follow-a-call-to-its-other-legs-on-other-members) is the how-to.
+
 ## G.729 tables (`sipnab g729`)
 
 `sipnab g729` installs and checks the G.729 codebook tables that `--g729-tables` reads. A codebook table is the set of numeric values the G.729 decoder needs. sipnab does not ship them. [G.729 audio](g729.md) is the full how-to.
@@ -31958,6 +31966,27 @@ empty value or one longer than 256 bytes, after the line number and `keys:`.
 
 **What to do:** Send call records from a sipnab member, which leaves such a
 value out whole.
+
+### `unknown parameter {other:?}; this route reads member, call_id and window_secs`
+
+The center's `400` to `GET /v1/fleet/correlated` with a parameter it does
+not read.
+
+**What to do:** Ask with `member`, `call_id` and, optionally, `window_secs`.
+
+### `{name} is given more than once`
+
+The center's `400` to `GET /v1/fleet/correlated` with a parameter given
+twice.
+
+**What to do:** Give each parameter once.
+
+### `call_id is longer than {max_call_id_bytes} bytes`
+
+The center's `400` to `GET /v1/fleet/correlated` with a Call-ID longer than
+1024 bytes, which no record it holds can have.
+
+**What to do:** Check the Call-ID with `GET /v1/fleet/calls`.
 
 ### `heartbeat_secs {} is outside {MIN_HEARTBEAT_SECS} to {MAX_HEARTBEAT_SECS}`
 
@@ -45025,6 +45054,76 @@ and `edge-b` reading
 - **`complete` is `false`.** The center could not read a file of rollups.
   `refused` names it and why. [Verify the history store](#verify-the-history-store)
   with `--class rollups` checks every file.
+
+### Follow a call to its other legs on other members
+
+**Purpose.** A call through an SBC on one member and a PBX on another is two
+dialogs with two Call-IDs. When one member pushes a failed or degraded leg,
+the center finds the other legs among the call records it holds, by the
+identifiers each record carries in `keys`, and names the strategy that
+joined each leg.
+
+#### Before you start following a call
+
+- The members push call records (see
+  [Push call records to the center](#push-call-records-to-the-center)), from
+  a release after 0.5.299: an older member's record carries no `keys`.
+- The center's build has the history store (`fleet-store`).
+- A token of scope `full` for the center, in the center file's `token_file`:
+  the answer names calls.
+
+#### Steps to follow a call
+
+1. **[operator]** Ask the center for the legs of the call the SBC pushed:
+
+   ```bash
+   sipnab fleet correlated --center center.toml --member sbc --call-id a-leg@sbc
+   ```
+
+   ```text
+   Legs of a-leg@sbc on sbc: 1 leg(s)
+   member  call_id    strategy    score  selected_by
+   pbx     b-leg@pbx  session_id  100    failed
+   ```
+
+   `--json` prints the center's answer. `GET /v1/fleet/correlated?member=sbc&call_id=a-leg%40sbc`
+   returns the same answer, with `window_secs` optional.
+
+2. **[operator]** Read the strategy. The names and scores are those of
+   `GET /v1/dialogs/{call_id}/correlated` on one member: `session_id` and
+   `x_call_id` 100, `charging_vector_related_icid` 95, `sdp_origin` 90,
+   `charging_vector_icid` 85, `via_branch` 80.
+
+#### Verify the legs
+
+- The PBX's leg appears with the strategy that joined it. Another call on
+  the PBX at the same instant, with no identifier in common, does not.
+- `keyed` counts the records compared; `unkeyed` counts records in the
+  window that carry no keys.
+
+#### What following a call covers and what it does not
+
+- The center searches records received up to `window_secs` (default 3600,
+  60 to 86400) on each side of the source's record. A leg's first and last
+  message must come within 300 seconds (`MAX_CLOCK_SKEW_SECS`) of the
+  source's, on the members' clocks.
+- A shared SDP origin joins two legs only when they overlap in time and no
+  two records on one hop carry it, the rule each member applies.
+- The center never joins legs by timing alone, and the OpenSIPS
+  topology-hiding strategies stay on the member that holds the secret.
+- The center joins only the legs it holds: it does not find a leg its member
+  did not push, such as a good call under `call_push = "exceptions"`.
+- An answer lists at most 100 legs (`MAX_LEGS`); `total_matched` counts all.
+
+#### Troubleshoot following a call
+
+- **`answered 404`.** The center holds no record of that Call-ID from that
+  member. Check the member id and the Call-ID with `GET /v1/fleet/calls`.
+- **`answered 401`.** The center file's token is not of scope `full`.
+- **`the call's record carries no keys`.** A member of release 0.5.299 or
+  earlier pushed it. Upgrade the member.
+- **`incomplete:`.** The center could not read a file of call records.
+  [Verify the history store](#verify-the-history-store) names it.
 
 ### Step 3: send a heartbeat by hand
 
@@ -59550,7 +59649,7 @@ started as root changes in nothing.
 | `sipnab fleet serve` | Reads its key files and binds as root, then runs as `--user`, else `nobody`, before it opens the store or accepts |
 | `sipnab fleet inventory` | Reads the hosts file and every token file as root, then asks each instance as `--user`, else `nobody` |
 | `sipnab fleet verify` | Reads its key files as root, then lists and reads the history files as `--user`, else `nobody` |
-| `sipnab fleet traffic`, `sipnab fleet alerts` | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
+| `sipnab fleet traffic`, `sipnab fleet alerts`, `sipnab fleet correlated` | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
 | `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch` | Reads its credential, key and CA files as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it creates a directory or connects |
 | `--relay-holdings`, `--relay-sessions` | Runs as `--user`, else `[privilege] user`, else `nobody`, before it asks the relay |
 | `--show-frame`, `--strip-secrets`, `--write-annotated`, `--find-in-files`, `--compare-captures` | Since 0.5.257: names and opens its capture files (and the notes file) as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it unpacks or parses any of them |
@@ -69890,7 +69989,7 @@ Distribute the printed token to clients.
 
 | Scope | Surface | What it reaches |
 |---|---|---|
-| `full` | either | Every read route or tool on the token's audience. Not the actions, and not the live-audio routes. On a fleet center it reads the call records, `GET /v1/fleet/calls`. |
+| `full` | either | Every read route or tool on the token's audience. Not the actions, and not the live-audio routes. On a fleet center it reads the call records, `GET /v1/fleet/calls`, and the legs joined across members, `GET /v1/fleet/correlated`. |
 | `metrics` | REST API | `GET /metrics`, and nothing else. Every `/v1/` route answers `401`. |
 | `read` | MCP | Only the tools `tools/list` marks read-only. Calling any other tool gets a JSON-RPC error refusal, not a `401`. |
 | `actions` | either | Everything `full` reaches, plus the actions that change another system, such as a TFPS ban, where the server enables them with `--allow-action`. It lifts only the bans it placed. |
