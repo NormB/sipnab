@@ -73830,8 +73830,8 @@ With Kamailio, this is how a vCon server gets vCons at all.
 
 - No released Kamailio (6.1 and earlier) has a SIPREC module to record with,
   as [the vCon server guide](vcon-server.md#with-kamailio-a-gap) explains. A
-  `siprec` module reached Kamailio's development branch on 2026-12-02 and is
-  in no release yet.
+  `siprec` module reached Kamailio's development branch on 2026-12-02;
+  Kamailio has not shipped it in a release yet.
 - [With Kamailio](#with-kamailio) says what changes.
 
 ## Before you start
@@ -74082,7 +74082,7 @@ What the forwarder does with each file:
 | The server answers | The forwarder |
 |---|---|
 | `2xx` | deletes the file, unless sipnab replaced it during the send, in which case it sends the new one on the next pass |
-| `401`, `403` or `404` | exits with status 1 and prints `vcon_forward: <url> answered 403 for ingress list 'sipnab': check the key and the list name`: the key or the list name is wrong. The unit above has `Restart=on-failure`, so systemd starts it again 10 seconds later, and it repeats every 10 s until the key or list name is fixed |
+| `401`, `403` or `404` | exits with status 1 and prints `vcon_forward: <url> answered 403 for ingress list 'sipnab': check the key and the list name`: the key or the list name is wrong. The unit above has `Restart=on-failure`, so systemd starts it again 10 seconds later, and it repeats every 10 s until someone fixes the key or list name |
 | another `4xx` | moves the file to `rejected/` in the directory, for a person to read |
 | `5xx`, or no answer | keeps the file and tries again five seconds later |
 
@@ -75826,7 +75826,7 @@ sipnab runs `tfps_ctl`, TFPS's own command, and reads its answers:
 | `POST /v1/tfps/ban` | `tfps_ban` | `tfps_ctl ban` | the block map and `/etc/tfps/config.json`, once `--allow-action` turns it on |
 | `POST /v1/tfps/unban` | `tfps_unban` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
 | `POST /v1/actions/revert` | `actions_revert` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
-| `GET /v1/tfps/dropped` | `tfps_dropped` | `tfps_ctl dropped` | a TFPS that reports its kernel drops in the form sipnab reads. No TFPS release has `dropped`, and the `dropped` that TFPS master gained on 2026-12-07 names its members differently, so this answers `502` |
+| `GET /v1/tfps/dropped` | `tfps_dropped` | `dropped`, a `tfps_ctl` subcommand no release has | a TFPS that reports its kernel drops in the form sipnab reads. No TFPS release has `dropped`, and the `dropped` that TFPS master gained on 2026-12-07 names its members differently, so this answers `502` |
 
 The [REST API reference](rest-api.md) gives every request and response.
 

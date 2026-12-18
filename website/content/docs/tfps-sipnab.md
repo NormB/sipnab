@@ -35,7 +35,7 @@ sipnab runs `tfps_ctl`, TFPS's own command, and reads its answers:
 | `POST /v1/tfps/ban` | `tfps_ban` | `tfps_ctl ban` | the block map and `/etc/tfps/config.json`, once `--allow-action` turns it on |
 | `POST /v1/tfps/unban` | `tfps_unban` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
 | `POST /v1/actions/revert` | `actions_revert` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
-| `GET /v1/tfps/dropped` | `tfps_dropped` | `tfps_ctl dropped` | a TFPS that reports its kernel drops in the form sipnab reads. No TFPS release has `dropped`, and the `dropped` that TFPS master gained on 2026-12-07 names its members differently, so this answers `502` |
+| `GET /v1/tfps/dropped` | `tfps_dropped` | `dropped`, a `tfps_ctl` subcommand no release has | a TFPS that reports its kernel drops in the form sipnab reads. No TFPS release has `dropped`, and the `dropped` that TFPS master gained on 2026-12-07 names its members differently, so this answers `502` |
 
 The [REST API reference](@/docs/api.md) gives every request and response.
 
