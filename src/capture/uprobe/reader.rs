@@ -24,7 +24,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{BANDS, InstalledProbes, accept, is_interesting, perf, probe_name, record};
+use super::{
+    BANDS, InstalledProbes, accept, in_band, is_interesting, kernel_filter_for, perf, probe_name,
+    record,
+};
 use crate::capture::channel::PacketTx;
 use crate::capture::packet::{FrameOrigin, Packet, PreParsed};
 
@@ -37,6 +40,9 @@ const IP_PROTO_TCP: u8 = 6;
 
 /// One CPU's ring paired with the layout its probe publishes.
 struct Band {
+    /// The band this ring's probe fetches, which decides the write lengths it
+    /// may deliver.
+    band: usize,
     /// The ring to drain.
     ring: perf::PerfRing,
     /// How to read the records it yields.
@@ -67,6 +73,10 @@ pub struct UprobeReader {
     /// and a process's messages named one another's frames. Advanced only for
     /// a packet actually sent, as the BPF backend does.
     next_ordinal: u64,
+    /// SIP writes larger than the largest band, which only a prefix of
+    /// reached: counted and reported, never sent as a message that looks
+    /// whole and is missing its tail.
+    oversized: u64,
 }
 
 /// One library to probe, and the symbol to probe in it.
@@ -126,6 +136,7 @@ impl UprobeReader {
             bands: Vec::new(),
             probes: Vec::new(),
             next_ordinal: 0,
+            oversized: 0,
         };
 
         for (slot, target) in targets.iter().enumerate() {
@@ -151,9 +162,16 @@ impl UprobeReader {
                          sipnab reads; refusing rather than decoding at guessed offsets"
                     ))
                 })?);
+                let filter = kernel_filter_for(band);
                 for cpu in 0..i32::try_from(cpus).unwrap_or(1) {
-                    match perf::PerfRing::open(perf::event_id(tracefs, &name)?, cpu, 8) {
+                    // A ring the kernel will not filter would deliver every
+                    // write on the symbol, so a refused filter refuses the
+                    // ring rather than reading unfiltered.
+                    let opened = perf::PerfRing::open(perf::event_id(tracefs, &name)?, cpu, 8)
+                        .and_then(|ring| ring.set_filter(&filter).map(|()| ring));
+                    match opened {
                         Ok(ring) => this.bands.push(Band {
+                            band,
                             ring,
                             layout: Arc::clone(&layout),
                         }),
@@ -196,18 +214,29 @@ impl UprobeReader {
     pub fn drain_once(&mut self, tx: &PacketTx) -> usize {
         let mut sent = 0;
         let next_ordinal = &mut self.next_ordinal;
+        let oversized = &mut self.oversized;
         for band in &mut self.bands {
             let layout = Arc::clone(&band.layout);
+            let size = band.band;
             band.ring.drain(|raw| {
                 let Some(mut rec) = record::decode(raw, &layout) else {
                     return;
                 };
+                // Every band's probe fires on every write; only the band that
+                // owns the length may deliver it, or one write is four packets.
+                if !in_band(size, rec.len) {
+                    return;
+                }
                 // accept() truncates to the length the application wrote and
                 // wipes the rest, so nothing past it can leave this call.
                 let Some(acc) = accept(&mut rec.bytes, rec.len) else {
                     return;
                 };
                 if !is_interesting(&acc.bytes) {
+                    return;
+                }
+                if acc.truncated {
+                    *oversized = oversized.saturating_add(1);
                     return;
                 }
                 if tx
@@ -233,11 +262,33 @@ impl UprobeReader {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
+        self.report_missing();
+    }
+
+    /// SIP writes larger than the largest band: read only in part, so never
+    /// sent on.
+    #[must_use]
+    pub fn oversized(&self) -> u64 {
+        self.oversized
+    }
+
+    /// Say what the capture is missing: records the kernel dropped, and SIP
+    /// writes too large to read whole. Silent only when nothing is missing.
+    pub fn report_missing(&self) {
         let lost = self.lost();
         if lost > 0 {
             tracing::warn!(
                 "uprobe capture: the kernel dropped {lost} record(s) because this \
                  reader fell behind. Those messages are missing from the capture"
+            );
+        }
+        let oversized = self.oversized;
+        if oversized > 0 {
+            tracing::warn!(
+                "uprobe capture: {oversized} SIP write(s) were larger than {} bytes, \
+                 the most a probe reads, so only part of each reached sipnab. They \
+                 are missing from the capture rather than shown as whole messages",
+                super::max_fetch()
             );
         }
     }
@@ -351,13 +402,7 @@ pub fn capture_uprobe(
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
-    let lost = reader.lost();
-    if lost > 0 {
-        tracing::warn!(
-            "uprobe capture: the kernel dropped {lost} record(s) because this \
-             reader fell behind; those messages are missing from the capture"
-        );
-    }
+    reader.report_missing();
     // `reader` drops here: rings first, then probes, which is the only order
     // the kernel accepts.
     Ok(())
@@ -452,11 +497,13 @@ mod tests {
         let (ring, file) = fake::ring(1, 0, records)?;
         let reader = UprobeReader {
             bands: vec![Band {
+                band: BANDS[0],
                 ring,
                 layout: layout()?,
             }],
             probes: Vec::new(),
             next_ordinal: 0,
+            oversized: 0,
         };
         Ok((reader, file))
     }
@@ -569,16 +616,19 @@ mod tests {
         let mut reader = UprobeReader {
             bands: vec![
                 Band {
+                    band: BANDS[0],
                     ring: ring_a,
                     layout: layout()?,
                 },
                 Band {
+                    band: BANDS[0],
                     ring: ring_b,
                     layout: layout()?,
                 },
             ],
             probes: Vec::new(),
             next_ordinal: 0,
+            oversized: 0,
         };
         let (tx, _rx) = packet_channel(16);
         assert_eq!(reader.lost(), 0);
@@ -620,6 +670,71 @@ mod tests {
         assert!(
             logs.contains("dropped 5 record(s)") && logs.contains("missing from the capture"),
             "the loss is reported, with its size: {logs}"
+        );
+        Ok(())
+    }
+
+    /// Every band's probe sits on the same symbol, so one write fires all of
+    /// them. With `--portrange 0-65535`, each `SSL_write_ex` printed four times,
+    /// once per band (0.5.299, run as root). Only the ring whose band owns
+    /// the write's length may deliver it.
+    #[test]
+    fn one_write_seen_by_every_band_becomes_one_packet() -> Result<(), TestError> {
+        let rec = fake::sample(&tracepoint(NO_SUCH_PID, INVITE, INVITE.len() as i32))?;
+        let mut bands = Vec::new();
+        let mut files = Vec::new();
+        for band in BANDS {
+            let (ring, file) = fake::ring(1, 0, &rec)?;
+            bands.push(Band {
+                band,
+                ring,
+                layout: layout()?,
+            });
+            files.push(file);
+        }
+        let mut reader = UprobeReader {
+            bands,
+            probes: Vec::new(),
+            next_ordinal: 0,
+            oversized: 0,
+        };
+        let (tx, rx) = packet_channel(16);
+        assert_eq!(
+            reader.drain_once(&tx),
+            1,
+            "a {}-byte write belongs to the 64-byte band alone",
+            INVITE.len()
+        );
+        assert_eq!(rx.try_iter().count(), 1, "one packet per write");
+        Ok(())
+    }
+
+    /// A write larger than every band reaches only in part. It is counted and
+    /// reported, never sent as a message that looks whole without its tail.
+    #[test]
+    fn a_write_larger_than_every_band_is_counted_not_sent() -> Result<(), TestError> {
+        let rec = fake::sample(&tracepoint(NO_SUCH_PID, INVITE, 9000))?;
+        let (ring, _file) = fake::ring(1, 0, &rec)?;
+        let mut reader = UprobeReader {
+            bands: vec![Band {
+                band: super::super::max_fetch(),
+                ring,
+                layout: layout()?,
+            }],
+            probes: Vec::new(),
+            next_ordinal: 0,
+            oversized: 0,
+        };
+        let (tx, rx) = packet_channel(16);
+        let stop = AtomicBool::new(false);
+        assert_eq!(reader.drain_once(&tx), 0, "a fragment is not sent");
+        assert_eq!(rx.try_iter().count(), 0, "nothing reached the channel");
+        assert_eq!(reader.oversized(), 1, "the fragment is counted");
+        stop.store(true, Ordering::Relaxed);
+        let logs = capture_logs(|| reader.run(&tx, &stop));
+        assert!(
+            logs.contains("1 SIP write(s) were larger than 2048 bytes"),
+            "the run says what it could not read: {logs}"
         );
         Ok(())
     }
@@ -961,6 +1076,7 @@ mod tests {
                     .map_err(|e| format!("wolfssl: {e:?}"))?,
             ],
             next_ordinal: 0,
+            oversized: 0,
         };
 
         assert_eq!(
