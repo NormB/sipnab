@@ -1089,9 +1089,11 @@ sudo sipnab -N --uprobe-tls --uprobe-library /usr/lib/x86_64-linux-gnu/libssl.so
 
 **Pitfalls:**
 
-- Needs root and a mounted `tracefs`. sipnab refuses `CAP_SYS_ADMIN` + `CAP_PERFMON`
-  alone where `tracefs` is root's alone (mode `0700`, as on the test host):
-  sipnab 0.5.299 refused such a run on 2026-12-18, on Linux 6.8.
+- Needs root and a mounted `tracefs`. Without root, where `tracefs` is root's
+  alone (mode `0700`, as on the test host), it needs `CAP_PERFMON` +
+  `CAP_DAC_OVERRIDE`, and `CAP_SYS_PTRACE` to find other users' libraries.
+  `CAP_SYS_ADMIN` + `CAP_PERFMON` alone are not enough: sipnab 0.5.299 refused
+  such a run on 2026-12-18, on Linux 6.8.
   - Unprivileged, `/proc/<pid>/maps` is readable only for your own processes.
   - So `--uprobe-list` quietly shows a fraction of the host.
   - Run it as root before concluding a daemon is not using TLS.
@@ -1106,8 +1108,9 @@ sudo sipnab -N --uprobe-tls --uprobe-library /usr/lib/x86_64-linux-gnu/libssl.so
 - This input can never transmit.
   - `--hep-allow-kill` has an equivalent for HEP input.
   - There is no such flag here, because sipnab has no observed peer to answer to.
-- A write larger than 2048 bytes arrives truncated.
-  - sipnab marks it as such, rather than presenting a fragment as a whole message.
+- A probe reads at most 2048 bytes of a write.
+  - sipnab leaves a larger SIP message out rather than present a fragment as a whole message.
+  - On exit it says how many it left out.
 
 ### Read TLS *and* who the peer was
 
@@ -1123,7 +1126,7 @@ The `bpf` backend closes that gap.
 - It reports the addresses the plaintext actually went out on:
 
 ```bash
-sudo sipnab -N --uprobe-tls --uprobe-backend bpf --portrange 0-65535
+sudo sipnab -N --uprobe-tls --uprobe-backend bpf
 ```
 
 ```text
@@ -1155,10 +1158,9 @@ You may ask for it on a build or a kernel that cannot run it. Then sipnab **refu
 
 **Pitfalls:**
 
-- **Widen `--portrange`.**
-  - A TLS trunk on 5061 is the exception.
+- **`--portrange` does not apply.**
   - The port a uprobe reports is whatever the socket actually used. That is often ephemeral.
-  - The default range drops them.
+  - sipnab keeps the message whatever the port. Releases through 0.5.299 dropped it unless `--portrange` covered the port.
 - A write the TLS library buffered rather than sent arrives with **no addresses**.
   - That is exactly like a capture from [7g. Read TLS with no keys at all](#read-tls-with-no-keys-at-all).
   - sipnab does not guess a peer for it. A guessed one would be indistinguishable from an observed one.
