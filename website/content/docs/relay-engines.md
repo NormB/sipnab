@@ -165,14 +165,17 @@ engines = [
 
 ## Ask about a call
 
-The output in this section came from this build of sipnab with two scripted
-engines on loopback, the fake `ng` responder sipnab's own tests use, on
-`127.0.0.2:2223` (engine A) and `127.0.0.3:2223` (engine B). Each answered
+The output in this section came from a development build after 0.5.234, on
+2026-11-05, with two scripted engines on loopback, the fake `ng` responder
+sipnab's own tests use, on `127.0.0.2:2223` (engine A) and `127.0.0.3:2223`
+(engine B). Each answered
 `query` with a recorded rtpengine 12.5.1 reply. The SIP reached sipnab over
 HEP: one call's first offer and answer on engine A's ports, then a re-INVITE
 that moved it to engine B's. The commands use the addresses in the table
 above. The output shows the loopback addresses it came from, `127.0.0.2:2223`
-for engine A and `127.0.0.3:2223` for engine B.
+for engine A and `127.0.0.3:2223` for engine B. Every later output on this
+page that names those two addresses came from the same engines and a
+development build of 2026-11-05 or 2026-11-06, after 0.5.234 or 0.5.235.
 
 Start a server that sees the SIP, with the map and the REST opt-in:
 
@@ -263,9 +266,10 @@ Held by several engines: moved-1@192.0.2.21
 At startup sipnab asks every engine the run lists which calls it holds, and
 reads each call's ports, so sipnab names the media of a call set up before it
 started, whichever engine carries it. Those calls have no `offer` for sipnab to
-see. The output in this section came from the two scripted engines described
-in [Ask about a call](#ask-about-a-call), on `127.0.0.2:2223` (engine A) and
-`127.0.0.3:2223` (engine B):
+see. The output in this section came from a development build after 0.5.234,
+on 2026-11-05 and 2026-11-06 (the times in it), and the two scripted engines
+described in [Ask about a call](#ask-about-a-call), on `127.0.0.2:2223`
+(engine A) and `127.0.0.3:2223` (engine B):
 
 ```bash
 sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.5:2223 \
@@ -369,15 +373,15 @@ sipnab opens one control socket per engine for each question, never more.
 A thread of its own asks each engine, and every thread ends before sipnab
 prints the answer.
 
-Measured with one engine that answers and three that never answer, on
-loopback (`--rtpengine-control 127.0.0.1:42301` and three
+Measured on 2026-11-08 with one engine that answers and three that never
+answer, on loopback (`--rtpengine-control 127.0.0.1:42301` and three
 `--rtpengine-ng-engine` rows), from start until the third `did not answer
 the statistics request` line, three runs each:
 
 | sipnab | Startup reconciliation and `--relay-stats` |
 |---|---|
 | 0.5.238, engines asked one after another | 12.16 to 12.20 s: six timeouts, three at startup and three for `--relay-stats` |
-| This change, engines asked at once | 4.10 to 4.11 s: two timeouts, one at startup and one for `--relay-stats` |
+| A development build after 0.5.239, engines asked at once, as every later release asks them | 4.10 to 4.11 s: two timeouts, one at startup and one for `--relay-stats` |
 
 To check it on your own run, read the timestamps of the startup lines: every
 engine's `could not be asked` line is at most about 2 s after sipnab started,
@@ -422,7 +426,8 @@ How to read it:
 - A stream that turned up while the budget was empty reads `the
   control-transaction budget was empty, so this port was not asked about`,
   once per engine, until the reason changes.
-- When the run ends, each engine's line gives the counts:
+- When the run ends, each engine's line gives the counts. This line is from
+  a run on 2026-11-08, with a development build after 0.5.239:
 
   ```text
   rtpengine at 192.0.2.5:2223: 2 unexplained stream(s) offered, 0 attributed, 4 control transaction(s) spent; 62 of 66 left in the budget, which refills at 33 per hour
@@ -464,8 +469,9 @@ curl -s "http://127.0.0.1:18764/v1/relay/stats/call/only-b-1@192.0.2.21" | jq '{
 
 **What it costs.** One `list` per listed engine, asked once per question
 and of every engine at once, then the question itself to the chosen engine.
-A question that names several calls asks each engine once. Measured on one
-host, with the engines on loopback, five questions each:
+A question that names several calls asks each engine once. Measured on
+2026-11-06 with a development build after 0.5.235, on one host, with the
+engines on loopback, five questions each:
 
 | Engines listed | Time per question |
 |---|---|
@@ -704,7 +710,8 @@ your Homer.
    curl -s "http://127.0.0.1:18764/v1/relay/stats/call/cap-1@192.0.2.21" | jq -r '.outcome, .relay'
    ```
 
-Measured with two rtpengine 12.5.1 engines on `127.0.0.2:42223` and
+Measured on 2026-11-06, with a development build after 0.5.235 and two
+rtpengine 12.5.1 engines on `127.0.0.2:42223` and
 `127.0.0.3:42223`, sipnab capturing on `lo`, and a call offered to the first
 engine and then to the second:
 
@@ -717,7 +724,8 @@ relay (rtpengine at 127.0.0.3:42223), chosen by the newest ng offer for this cal
 
 `-d` takes one interface. `-d any` captures every interface at once, so one
 sipnab sees the requests the proxy sends to an engine on `eth0` and to an
-engine reached through a tunnel. Measured with sipnab on `-d any` and the
+engine reached through a tunnel. Measured on 2026-11-06, with a development
+build after 0.5.235 on `-d any` and the
 command above: an engine on `192.0.2.5:2223` reached on a LAN interface, an
 engine on `198.51.100.2:2223` reached through an IP-in-IP tunnel, and one
 `offer` to each:
@@ -756,7 +764,8 @@ does not matter. Both proxies' `rtpengine` modules send ng over UDP:
 | OpenSIPS 4.0 (`rtpengine` module) | `udp:`, `udp6:` | yes |
 | Kamailio 6.0 (`rtpengine` module) | `udp:`, `udp6:`, `ws://`, `wss://` | `udp:` and `udp6:`; not `ws://` or `wss://` |
 
-Measured with two rtpengine 12.5.1 engines on `192.0.2.5:2223` and
+Measured on 2026-11-06, with a development build after 0.5.235 and two
+rtpengine 12.5.1 engines on `192.0.2.5:2223` and
 `192.0.2.6:2223`, OpenSIPS and Kamailio each with both engines in one set
 (`modparam("rtpengine", "rtpengine_sock", "udp:192.0.2.5:2223
 udp:192.0.2.6:2223")`), and sipnab capturing the network between them: four
@@ -783,8 +792,8 @@ nothing for them:
 sipnab does not ask the engines on a timer, or when the first ng request after
 a quiet spell arrives. The questions above already reach the calls that are
 up when the VIP moves, and a standby that asked on its own would spend its
-control transactions (66 per engine for the run) before anyone asked it
-anything.
+control transactions (a burst of 66 per engine, refilled at 33 an hour)
+before anyone asked it anything.
 
 #### An engine the proxy uses that you did not list
 
@@ -841,7 +850,8 @@ sudo sipnab -N -d any -L 192.0.2.40:9060 \
   --api 127.0.0.1:18764 --api-allow-relay-query
 ```
 
-Measured with two rtpengine 12.5.1 engines, `homer-id` 2001 on
+Measured on 2026-11-06, with a development build after 0.5.235 and two
+rtpengine 12.5.1 engines, `homer-id` 2001 on
 `127.0.0.1:42223` and 2002 on `127.0.0.1:42224`, both sending HEP to sipnab on
 `127.0.0.1:49060`, and a call offered to 2001 and then to 2002:
 
@@ -883,8 +893,9 @@ host, and sipnab names the engine by `homer-id`. Two things differ:
 The HEP copy also reports the `listen-ng` address the engine bound. sipnab
 shows it in the `engine not listed` message, and never sends to it. When that
 address is not loopback, the message also gives the row that would list the
-engine, as a flag and as a config line. Measured with two rtpengine 12.5.1
-engines on one network, `homer-id` 2009 on `192.0.2.5:2223` with no row and
+engine, as a flag and as a config line. Measured on 2026-11-06, with a
+development build after 0.5.235 and two rtpengine 12.5.1 engines on one
+network, `homer-id` 2009 on `192.0.2.5:2223` with no row and
 `homer-id` 2010 on `192.0.2.6:2223` with one, both sending HEP to sipnab on
 `192.0.2.1:9060`:
 
@@ -1055,9 +1066,9 @@ The run prints one `Holdings of` block per engine and `exit 0`. It prints
   --rtpengine-control <ADDR>`** with `--relay-holdings` or `--relay-sessions`.
   Those flags need `--rtpengine-control`, with or without a map.
 - **`--relay-previous-engine needs an engine rule to name a previous
-  engine: add --rtpengine-engine rows, [relay] engines, or
-  --rtpengine-trust-sdp-address`** and exit 2. Add engine rows, or drop the
-  flag.
+  engine: add --rtpengine-engine rows, [relay] engines,
+  --rtpengine-trust-sdp-address, or --rtpengine-ng-engine rows`** and exit 2.
+  Add engine rows or ng engine rows, or drop the flag.
 - **`--rtpengine-trust-sdp-address and an engine map (--rtpengine-engine or
   [relay] engines) are two rules for one question; the map is an allowlist and
   trusting SDP is none. Give one of them`** and exit 2. Keep one rule.

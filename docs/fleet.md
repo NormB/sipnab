@@ -489,19 +489,23 @@ used.
     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key
   ```
 
+  Release 0.5.299 logged these lines, in this order, on 2026-12-18. That
+  run listened on `127.0.0.1:19423`, under a key of its own:
+
   ```text
-  INFO sipnab::app::fleet_center: fleet center store 'center.store': 0 member(s), 0 past --retention-hours 72 removed
-  INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:8444
+  INFO sipnab::app::fleet_center: fleet center store encryption sealed, key id ee7cd604a64caa8b, 0 old key(s)
+  INFO sipnab::app::fleet_center: fleet center answering 503 on 127.0.0.1:19423 until it serves: the center is rebuilding its member list from the history store
   INFO sipnab::output::api: REST API serves HTTPS only (TLS 1.2/1.3, ALPN http/1.1)
-  INFO sipnab::output::api: REST API listening on 127.0.0.1:8444
+  INFO sipnab::output::api: REST API listening on 127.0.0.1:19423
+  INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
+  INFO sipnab::app::fleet_center: fleet center store 'center.store': 0 member(s), 0 past --retention-hours 72 removed; 0 call record(s) in its intake
+  INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:19423
   ```
 
-  A center of 0.5.244 or later also logs the key it encrypts the store under,
-  before the store line. This line is from a run on 2026-11-10:
-
-  ```text
-  INFO sipnab::app::fleet_center: fleet center store encryption sealed, key id ac7b02adecf75d31, 0 old key(s)
-  ```
+  The first line names the key the center encrypts the store under (0.5.244
+  and later). Until the last line the center answers `503`, as
+  [What the center answers while it starts](#what-the-center-answers-while-it-starts)
+  describes.
 
   It creates the store with mode `0600`, encrypted. It removes a member it has not heard
   from for `--retention-hours` (default 72), at start and every minute.
@@ -840,6 +844,8 @@ history store, `edge-a` reading
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
 and `edge-b` reading
 [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap).
+Release 0.5.299, run the same way later that day, printed the same counts
+and rows. Only the times differ.
 
 #### Before you start sending rollups
 
@@ -986,8 +992,9 @@ and `edge-b` reading
   than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.
 - Setup time and MOS count in fixed bins, so the rollups of many
   members and intervals sum without loss. A percentile is the upper bound of
-  its bin. A setup time past 60 seconds counts in `over_max`.
-- Size, measured: a rollup of the two buckets in
+  its bin. A setup time past 30 seconds counts in `over_max`.
+- Size, measured on 2026-12-18 on the code of release 0.5.299: a rollup of
+  the two buckets in
   `a_rollups_bytes_per_member_per_day_are_measured`
   ([`tests/fleet_rollups_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/fleet_rollups_test.rs)) is 640 bytes of JSON. At one rollup a
   minute that is 921,600 bytes per member per day, and 1.84 GB a day for
@@ -1056,13 +1063,13 @@ restarts.
   ```
 
   ```text
-  {"accepted":1,"duplicate":0,"member":"edge-a"}
+  {"accepted":1,"calls":0,"duplicate":0,"member":"edge-a","rollups":0}
   ```
 
   Sent again, the same file is a duplicate:
 
   ```text
-  {"accepted":0,"duplicate":1,"member":"edge-a"}
+  {"accepted":0,"calls":0,"duplicate":1,"member":"edge-a","rollups":0}
   ```
 
 ### Verify the center
@@ -1456,9 +1463,9 @@ answer with this page.
   call record holds the numbers and addresses of a call, so an `inventory`
   token does not read it.
 - **Room on the center's disk.** The center compresses the files with zstd.
-  In a run of the tests, 20,000 call records of about 0.8 kB each made one
-  file of 660,654 bytes; releases 0.5.249 to 0.5.253 wrote the same records
-  without compression as 16,493,345 bytes. See [Upgrade a center to
+  In a run of the tests on 2026-12-18, 800 call records of about 0.8 kB each
+  made one file of 28,981 bytes. Without compression, as releases 0.5.249 to
+  0.5.253 wrote them, the same records made 661,446 bytes. See [Upgrade a center to
   compressed history files](#upgrade-a-center-to-compressed-history-files)
   for what the compression gives on other rows.
 - **Other systems.** Nothing changes on OpenSIPS, Kamailio, Homer or any HEP
@@ -1479,7 +1486,7 @@ answer with this page.
    ```
 
    ```text
-   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), heartbeats 72 hour(s)
+   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
    ```
 
    - `--calls-retention-days` takes 1 to 548. The center removes the days
@@ -1578,7 +1585,7 @@ answer with this page.
   ```
 
   ```json
-  {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rows_filed":1}
+  {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rollups_retention_days":15,"rows_filed":1}
   {"bytes":0,"call_records":0,"removed":0}
   ```
 
@@ -1797,8 +1804,8 @@ A filing of heartbeats has the same three steps over the rows that wait in
 memory. The releases 0.5.249 to 0.5.256 held the lock for all three steps of
 a filing of call records, so nothing got an answer until the filing ended.
 
-Measured in a release build (Cargo feature set `full`, aarch64, load average
-13 to 22, three runs) with a full intake of 54,000 synthetic call records
+Measured on 2026-11-14 in a release build (Cargo feature set `full`,
+aarch64, load average 13 to 22, three runs) with a full intake of 54,000 synthetic call records
 (67,412,988 bytes before sealing): steps 1 and 3 together held the lock 19
 to 22 ms when no record arrived during the filing, and 28 to 30 ms when
 2,000 records arrived during it. Step 1 alone took 23 to 30 microseconds.
@@ -2284,24 +2291,25 @@ message.
 
 ### Upgrade a center to compressed history files
 
-**Purpose.** From this release the center compresses every history file it
+**Purpose.** Since release 0.5.254 the center compresses every history file it
 writes, call records and heartbeats, with zstd at level 1. Releases 0.5.249
 to 0.5.253 wrote the same rows without compression. This section says what
 an upgrade changes on disk, how to see it, and what a downgrade does.
 
-What the compression gives, measured on synthetic rows (the test
-`edge_a_filing_is_measured_with_and_without_the_codec`, with 2,000 members
-and 10 call records for each):
+What the compression gives, measured on 2026-12-18 on the code of release
+0.5.299, on synthetic rows: the test
+`edge_a_filing_is_measured_with_and_without_the_codec`, with 200 members and
+4 call records for each. It writes each file both ways:
 
-| One sealed file | 0.5.253, bytes | This release, bytes | Share |
+| One sealed file | Without compression, as 0.5.249 to 0.5.253 wrote it, bytes | With zstd, bytes | Share |
 |---|---|---|---|
-| One heartbeat of each of 2,000 members | 887,305 | 62,048 | 7.0% |
-| 20,000 call records | 16,493,345 | 660,654 | 4.0% |
+| One heartbeat of each of 200 members | 90,020 | 7,819 | 8.7% |
+| 800 call records | 661,446 | 28,981 | 4.4% |
 
 The share depends on the rows. An inventory or a call record repeats most of
 its field names and many of its values from row to row, and that is what the
 codec removes. The rows of that test repeat more than the rows of a
-fleet do. In a second measurement, each row held digests, addresses and
+fleet do. In a second measurement on 2026-11-13, each row held digests, addresses and
 counters of its own, as `GET /v1/inventory` and `GET /v1/dialogs/:call_id`
 answer them: a heartbeat file was 11.7% of its uncompressed size and a call
 record file 10.7%. Text that does not repeat does not shrink.
@@ -2480,7 +2488,7 @@ would.
    ```
 
    ```text
-   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), heartbeats 72 hour(s)
+   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
    ```
 
    - `--retention-hours` is how long a member stays listed after its last
@@ -2563,7 +2571,7 @@ would.
   ```
 
   ```json
-  {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rows_filed":1}
+  {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rollups_retention_days":15,"rows_filed":1}
   ```
 
   `heartbeats_waiting` counts the heartbeats not yet in a file,

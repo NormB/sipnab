@@ -454,7 +454,8 @@ server need these build options beyond ML-DSA and ML-KEM:
 - `--enable-ticket-nonce-malloc`, when session tickets are on
   (`--enable-session-ticket`, or `--enable-opensslall`, which
   `--enable-wolfclu` turns on): without it, wolfSSL 5.9.4 accepts a TLS 1.3
-  session ticket nonce of at most 8 bytes. sipnab sends 32, so the client's
+  session ticket nonce of at most 8 bytes. sipnab sends 32 (rustls, its TLS
+  library, makes every ticket nonce 32 bytes), so the client's
   first read after the handshake fails with `-425` (`The security parameter
   is invalid`).
 
