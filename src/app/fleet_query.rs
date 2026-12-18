@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// SPDX-FileCopyrightText: The sipnab contributors
+
+//! Questions to a fleet center about its members' traffic and alerts:
+//! `sipnab fleet traffic`, `sipnab fleet alerts`, and the MCP tools
+//! `fleet_traffic` and `fleet_alerts`.
+//!
+//! The center answers `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`
+//! ([`super::fleet_center`]) from the rollups its members send
+//! ([`super::fleet_rollups`]). The command and the tools ask the same
+//! routes with the same query string ([`traffic_target`],
+//! [`alerts_target`]) and show the center's own answer, so no surface
+//! computes a rate of its own.
+//!
+//! The center is named by a center file: the hosts file of
+//! `sipnab fleet inventory`, holding one `[[host]]` whose `url` is the
+//! center and whose `token_file` holds a token of scope `inventory`.
+
+use std::path::Path;
+use std::time::Duration;
+
+use super::fleet::{HostEntry, HostFiles};
+
+/// The most bytes of a center's answer that are read.
+const MAX_ANSWER_BYTES: usize = 8 * 1024 * 1024;
+
+/// The most bytes of the answer's status line and headers.
+const MAX_HEAD_BYTES: usize = 16 * 1024;
+
+/// The center a command or a tool asks: its entry and its files, read once.
+pub struct CenterClient {
+    /// The center file's one `[[host]]`.
+    entry: HostEntry,
+    /// Its URL, token and TLS configuration, or why they were refused.
+    files: Result<HostFiles, String>,
+    /// How long one step of a question may take.
+    timeout: Duration,
+}
+
+impl std::fmt::Debug for CenterClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The token is never shown.
+        f.debug_struct("CenterClient")
+            .field("url", &self.entry.url)
+            .field("ready", &self.files.is_ok())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a center answered a question.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CenterAnswer {
+    /// A `200` with a JSON body.
+    Json(serde_json::Value),
+    /// Another status, with the start of its body: the problem the center
+    /// named, such as the parameter it refused.
+    Refused {
+        /// The status.
+        status: u16,
+        /// The start of the body.
+        detail: String,
+    },
+}
+
+impl CenterClient {
+    /// The center the center file at `path` names, its token and CA files
+    /// read now, so a run that drops privileges reads them first. A token
+    /// or CA file that is refused is kept as the reason, and every question
+    /// is then answered with it.
+    ///
+    /// # Errors
+    ///
+    /// The center file cannot be read, is not a hosts file, or names other
+    /// than one `[[host]]`. The message names the file.
+    pub fn open(path: &Path, timeout: Duration) -> Result<Self, String> {
+        let shown = path.display();
+        let text =
+            std::fs::read_to_string(path).map_err(|e| format!("center file '{shown}': {e}"))?;
+        let mut entries =
+            super::fleet::parse_hosts(&text).map_err(|e| format!("center file '{shown}': {e}"))?;
+        if entries.len() != 1 {
+            return Err(format!(
+                "center file '{shown}' names {} [[host]] tables; it names the one center",
+                entries.len()
+            ));
+        }
+        let entry = entries.remove(0);
+        let files = super::fleet::read_files(&entry);
+        Ok(Self {
+            entry,
+            files,
+            timeout,
+        })
+    }
+
+    /// The center's URL, as the center file gives it.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.entry.url
+    }
+
+    /// `GET target` on the center, `target` being a route and its query.
+    ///
+    /// # Errors
+    ///
+    /// The center file's token or CA file was refused, or the center could
+    /// not be reached or answered something that is not HTTP or not JSON.
+    /// No message quotes the token.
+    pub fn get(&self, target: &str) -> Result<CenterAnswer, String> {
+        let files = self.files.as_ref().map_err(Clone::clone)?;
+        super::fleet::get_with(files, target, self.timeout, &mut |reader| {
+            read_answer(reader)
+        })
+    }
+}
+
+/// A center's answer read from `reader`.
+fn read_answer(reader: &mut dyn std::io::BufRead) -> Result<CenterAnswer, String> {
+    use super::https_client::{read_body, read_head, read_quoted_body, status_of};
+    let head = read_head(reader, MAX_HEAD_BYTES, "the answer's headers")?;
+    let status = status_of(&head)?;
+    if status != 200 {
+        let (body, _) = read_quoted_body(reader, &head, 4096);
+        return Ok(CenterAnswer::Refused {
+            status,
+            detail: String::from_utf8_lossy(&body).trim().to_string(),
+        });
+    }
+    let (body, more) = read_body(reader, &head, MAX_ANSWER_BYTES)?;
+    if more {
+        return Err(format!(
+            "the answer is larger than {MAX_ANSWER_BYTES} bytes"
+        ));
+    }
+    serde_json::from_slice(&body)
+        .map(CenterAnswer::Json)
+        .map_err(|e| format!("the answer is not JSON: {e}"))
+}
+
+/// `value` with every byte outside the unreserved set of
+/// [RFC 3986 section 2.3](https://www.rfc-editor.org/rfc/rfc3986.html#section-2.3)
+/// percent-encoded, for a query string.
+#[must_use]
+pub fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// `route` with the parameters of `pairs` that have a value, encoded.
+fn target(route: &str, pairs: &[(&str, Option<String>)]) -> String {
+    let query: Vec<String> = pairs
+        .iter()
+        .filter_map(|(name, value)| value.as_ref().map(|v| format!("{name}={}", encode(v))))
+        .collect();
+    if query.is_empty() {
+        route.to_string()
+    } else {
+        format!("{route}?{}", query.join("&"))
+    }
+}
+
+/// What a traffic question asks: the parameters of
+/// `GET /v1/fleet/traffic`, each passed as given; the center checks them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrafficAsk {
+    /// `from`, RFC 3339.
+    pub from: Option<String>,
+    /// `to`, RFC 3339.
+    pub to: Option<String>,
+    /// `member`.
+    pub member: Option<String>,
+    /// `group_by`, comma-separated.
+    pub group_by: Option<String>,
+    /// `step_secs`.
+    pub step_secs: Option<u64>,
+    /// `limit`.
+    pub limit: Option<usize>,
+}
+
+/// The route and query of a traffic question.
+#[must_use]
+pub fn traffic_target(ask: &TrafficAsk) -> String {
+    target(
+        "/v1/fleet/traffic",
+        &[
+            ("from", ask.from.clone()),
+            ("to", ask.to.clone()),
+            ("member", ask.member.clone()),
+            ("group_by", ask.group_by.clone()),
+            ("step_secs", ask.step_secs.map(|s| s.to_string())),
+            ("limit", ask.limit.map(|l| l.to_string())),
+        ],
+    )
+}
+
+/// The route and query of an alert question.
+#[must_use]
+pub fn alerts_target(recent_mins: Option<u64>, baseline_hours: Option<u64>) -> String {
+    target(
+        "/v1/fleet/alerts",
+        &[
+            ("recent_mins", recent_mins.map(|m| m.to_string())),
+            ("baseline_hours", baseline_hours.map(|h| h.to_string())),
+        ],
+    )
+}
+
+/// A number of an answer as a table shows it: `-` for none.
+fn cell(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "-".to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// One row of the traffic table: the group's values, then its counts.
+fn traffic_row(row: &serde_json::Value, dims: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = dims.iter().map(|d| cell(&row[d.as_str()])).collect();
+    out.extend([
+        cell(&row["calls"]),
+        cell(&row["asr"]),
+        cell(&row["ner"]),
+        cell(&row["acd_secs"]),
+        cell(&row["setup_ms"]["p50"]),
+        cell(&row["mos"]["p50"]),
+        cell(&row["loss_pct"]),
+    ]);
+    out
+}
+
+/// `rows` as aligned columns under `header`.
+fn columns(header: &[String], rows: &[Vec<String>]) -> String {
+    let mut widths: Vec<usize> = header.iter().map(String::len).collect();
+    for row in rows {
+        for (w, c) in widths.iter_mut().zip(row) {
+            *w = (*w).max(c.len());
+        }
+    }
+    let line = |cells: &[String]| {
+        let parts: Vec<String> = cells
+            .iter()
+            .zip(&widths)
+            .map(|(c, w)| format!("{c:<w$}"))
+            .collect();
+        format!("{}\n", parts.join("  ").trim_end())
+    };
+    let mut out = line(header);
+    for row in rows {
+        out.push_str(&line(row));
+    }
+    out
+}
+
+/// A traffic answer as a table: one line naming the window and the
+/// members, the groups, the groups past the limit, and the total.
+#[must_use]
+pub fn render_traffic(answer: &serde_json::Value) -> String {
+    let dims: Vec<String> = answer["group_by"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| d.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut header = dims.clone();
+    header.extend(
+        [
+            "calls",
+            "asr",
+            "ner",
+            "acd_s",
+            "setup_p50_ms",
+            "mos_p50",
+            "loss_pct",
+        ]
+        .map(str::to_string),
+    );
+    let mut rows: Vec<Vec<String>> = answer["groups"]
+        .as_array()
+        .map(|groups| groups.iter().map(|g| traffic_row(g, &dims)).collect())
+        .unwrap_or_default();
+    let label = |text: &str| {
+        let mut row = vec![text.to_string()];
+        row.resize(dims.len().max(1), String::new());
+        row
+    };
+    if !answer["other"].is_null() {
+        let mut row = label("(other groups)");
+        row.extend(traffic_row(&answer["other"], &[]));
+        rows.push(row);
+    }
+    let mut total = label("(total)");
+    total.extend(traffic_row(&answer["total"], &[]));
+    rows.push(total);
+    if dims.is_empty() {
+        header.insert(0, String::new());
+    }
+    let mut out = format!(
+        "Traffic from {} to {}: {} member(s), {} rollup(s), {} capture drop(s)\n",
+        cell(&answer["from"]),
+        cell(&answer["to"]),
+        cell(&answer["members"]),
+        cell(&answer["rollups"]),
+        cell(&answer["capture_drops"])
+    );
+    out.push_str(&columns(&header, &rows));
+    out.push_str(&incomplete_note(answer));
+    out
+}
+
+/// An alert answer as a table: one line counting the alerts, then one line
+/// per alert.
+#[must_use]
+pub fn render_alerts(answer: &serde_json::Value) -> String {
+    let alerts = answer["alerts"].as_array().cloned().unwrap_or_default();
+    let mut out = format!("Alerts at {}: {}\n", cell(&answer["now"]), alerts.len());
+    let rows: Vec<Vec<String>> = alerts
+        .iter()
+        .map(|a| vec![cell(&a["rule"]), cell(&a["member"]), cell(&a["detail"])])
+        .collect();
+    if !rows.is_empty() {
+        out.push_str(&columns(
+            &["rule", "member", "detail"].map(str::to_string),
+            &rows,
+        ));
+    }
+    out.push_str(&incomplete_note(answer));
+    out
+}
+
+/// The line that says an answer left files unread, or nothing.
+fn incomplete_note(answer: &serde_json::Value) -> String {
+    if answer["complete"].as_bool() == Some(false) {
+        format!(
+            "incomplete: {} file(s) refused, {} not read; the center's log names them\n",
+            answer["refused"].as_array().map_or(0, Vec::len),
+            cell(&answer["files_not_read"])
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// What a command prints and exits with for `answer`: the JSON or the
+/// table `render` draws, and 0, or 1 when the answer is incomplete or
+/// `alarming` says it calls for a look.
+fn shown(
+    answer: &serde_json::Value,
+    json: bool,
+    render: fn(&serde_json::Value) -> String,
+    alarming: bool,
+) -> (String, i32) {
+    let text = if json {
+        serde_json::to_string_pretty(answer).map_or_else(|e| e.to_string(), |t| t + "\n")
+    } else {
+        render(answer)
+    };
+    let complete = answer["complete"].as_bool() != Some(false);
+    (text, i32::from(!complete || alarming))
+}
+
+/// `sipnab fleet traffic` or `sipnab fleet alerts`: ask `client` for
+/// `target`, print the answer and return the exit code. 0 when the center
+/// answered whole and, for alerts, raised none; 1 when it raised one, left
+/// a file unread, refused the question or could not be reached.
+fn ask_and_print(
+    client: &CenterClient,
+    target: &str,
+    json: bool,
+    render: fn(&serde_json::Value) -> String,
+    alarms: fn(&serde_json::Value) -> bool,
+    command: &str,
+) -> i32 {
+    use std::io::Write as _;
+    match client.get(target) {
+        Ok(CenterAnswer::Json(answer)) => {
+            let (text, code) = shown(&answer, json, render, alarms(&answer));
+            if super::batch::write_stdout(&text) {
+                code
+            } else {
+                1
+            }
+        }
+        Ok(CenterAnswer::Refused { status, detail }) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "sipnab fleet {command}: {} answered {status}: {detail}",
+                client.url()
+            );
+            1
+        }
+        Err(e) => {
+            let _ = writeln!(
+                std::io::stderr(),
+                "sipnab fleet {command}: {}: {e}",
+                client.url()
+            );
+            1
+        }
+    }
+}
+
+/// `sipnab fleet traffic`. Returns the exit code.
+pub fn traffic_command(flags: crate::cli::fleet_args::TrafficFlags) -> i32 {
+    let ask = TrafficAsk {
+        from: flags.from,
+        to: flags.to,
+        member: flags.member,
+        group_by: flags.group_by,
+        step_secs: flags.step_secs,
+        limit: flags.limit,
+    };
+    with_center(&flags.center, "fleet traffic", |client| {
+        ask_and_print(
+            client,
+            &traffic_target(&ask),
+            flags.center.json,
+            render_traffic,
+            |_| false,
+            "traffic",
+        )
+    })
+}
+
+/// `sipnab fleet alerts`. Returns the exit code.
+pub fn alerts_command(flags: crate::cli::fleet_args::AlertFlags) -> i32 {
+    let target = alerts_target(flags.recent_mins, flags.baseline_hours);
+    with_center(&flags.center, "fleet alerts", |client| {
+        ask_and_print(
+            client,
+            &target,
+            flags.center.json,
+            render_alerts,
+            |answer| answer["count"].as_u64().is_some_and(|n| n > 0),
+            "alerts",
+        )
+    })
+}
+
+/// Open the center `flags` names, drop privileges as the early-exit row
+/// `row` plans when started as root, and run `ask`. Returns its exit code,
+/// or 2 when the center file or the drop is refused.
+fn with_center(
+    flags: &crate::cli::fleet_args::CenterFlags,
+    row: &str,
+    ask: impl FnOnce(&CenterClient) -> i32,
+) -> i32 {
+    use std::io::Write as _;
+    crate::app::bootstrap::install_tls_profile(crate::config::TlsProfile::effective(
+        flags.tls_profile,
+        None,
+    ));
+    // The files first, then the drop, then the network (COMMANDS-KEEP-ROOT).
+    let client = match CenterClient::open(&flags.center, Duration::from_secs(flags.timeout)) {
+        Ok(client) => client,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr(), "sipnab {row}: {e}");
+            return 2;
+        }
+    };
+    if crate::privilege::is_root() {
+        crate::app::bootstrap::init_logging_at("warn");
+    }
+    if let Err(e) = crate::early_exit::confine(row, flags.run_as.asked(), &[]) {
+        let _ = writeln!(std::io::stderr(), "sipnab {e}");
+        return 2;
+    }
+    ask(&client)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The answer `wire` holds, as [`CenterClient::get`] reads it.
+    fn answer_of(wire: &[u8]) -> Result<CenterAnswer, String> {
+        read_answer(&mut std::io::BufReader::new(wire))
+    }
+
+    #[test]
+    fn success_a_traffic_target_encodes_each_parameter() {
+        let target = traffic_target(&TrafficAsk {
+            from: Some("2026-12-17T10:00:00+01:00".to_string()),
+            group_by: Some("member,codec".to_string()),
+            limit: Some(5),
+            ..TrafficAsk::default()
+        });
+        assert_eq!(
+            target,
+            "/v1/fleet/traffic?from=2026-12-17T10%3A00%3A00%2B01%3A00&group_by=member%2Ccodec&limit=5",
+            "a '+' in an offset must not reach the center as a space"
+        );
+    }
+
+    #[test]
+    fn edge_a_bare_question_has_no_query() {
+        assert_eq!(
+            traffic_target(&TrafficAsk::default()),
+            "/v1/fleet/traffic",
+            "no '?'"
+        );
+        assert_eq!(alerts_target(None, None), "/v1/fleet/alerts", "no '?'");
+        assert_eq!(
+            alerts_target(Some(5), Some(24)),
+            "/v1/fleet/alerts?recent_mins=5&baseline_hours=24",
+            "both"
+        );
+    }
+
+    #[test]
+    fn success_a_200_is_the_json() -> TestResult {
+        let got = answer_of(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"count\":0}")?;
+        assert_eq!(
+            got,
+            CenterAnswer::Json(serde_json::json!({"count": 0})),
+            "the body"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_400_keeps_the_centers_reason() -> TestResult {
+        let body = br#"{"detail":"limit must be a number from 1 to 1000"}"#;
+        let wire = [
+            format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Length: {}\r\n\r\n",
+                body.len()
+            )
+            .as_bytes(),
+            body,
+        ]
+        .concat();
+        let got = answer_of(&wire)?;
+        assert!(
+            matches!(&got, CenterAnswer::Refused { status: 400, detail } if detail.contains("limit must be")),
+            "{got:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_body_that_is_not_json_is_refused() {
+        let got = answer_of(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nnot");
+        assert!(
+            got.is_err_and(|e| e.contains("not JSON")),
+            "a 200 must carry JSON"
+        );
+    }
+
+    #[test]
+    fn failure_a_center_file_of_two_hosts_is_refused() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("center.toml");
+        std::fs::write(
+            &path,
+            "[[host]]\nname = \"a\"\nurl = \"https://a\"\ntoken_file = \"t\"\n\
+             [[host]]\nname = \"b\"\nurl = \"https://b\"\ntoken_file = \"t\"\n",
+        )?;
+        let got = CenterClient::open(&path, Duration::from_secs(1));
+        assert!(got.is_err_and(|e| e.contains("names 2")), "one center only");
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_refused_token_file_answers_every_question() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("center.toml");
+        std::fs::write(
+            &path,
+            format!(
+                "[[host]]\nname = \"c\"\nurl = \"http://127.0.0.1:9\"\ntoken_file = \"{}\"\n",
+                dir.path().join("absent.token").display()
+            ),
+        )?;
+        let client = CenterClient::open(&path, Duration::from_secs(1))?;
+        let got = client.get("/v1/fleet/alerts");
+        assert!(
+            got.is_err_and(|e| e.contains("token_file")),
+            "the reason is the token file"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_the_traffic_table_names_each_group_and_the_total() {
+        let answer = serde_json::json!({
+            "from": "2026-12-17T09:00:00Z", "to": "2026-12-17T10:00:00Z",
+            "members": 2, "rollups": 3, "capture_drops": 0,
+            "group_by": ["member"],
+            "groups": [{"member": "edge-a", "calls": 3, "asr": 0.667, "ner": 1.0,
+                        "acd_secs": 60.0, "setup_ms": {"p50": 300}, "mos": {"p50": 4.3},
+                        "loss_pct": 0.0}],
+            "other": null,
+            "total": {"calls": 3, "asr": 0.667, "ner": 1.0, "acd_secs": 60.0,
+                      "setup_ms": {"p50": 300}, "mos": {"p50": 4.3}, "loss_pct": 0.0},
+            "complete": true
+        });
+        let table = render_traffic(&answer);
+        assert!(table.contains("2 member(s), 3 rollup(s)"), "{table}");
+        assert!(
+            table
+                .lines()
+                .any(|l| l.starts_with("edge-a") && l.contains("0.667")),
+            "{table}"
+        );
+        assert!(table.lines().any(|l| l.starts_with("(total)")), "{table}");
+        assert!(!table.contains("incomplete"), "{table}");
+    }
+
+    #[test]
+    fn edge_an_incomplete_answer_exits_1_and_says_so() {
+        let answer = serde_json::json!({"now": "x", "alerts": [], "count": 0,
+                                        "complete": false, "refused": [{}], "files_not_read": 0});
+        let (text, code) = shown(&answer, false, render_alerts, false);
+        assert_eq!(code, 1, "an answer missing a file is not a clean answer");
+        assert!(text.contains("incomplete: 1 file(s) refused"), "{text}");
+    }
+
+    #[test]
+    fn success_an_alert_answer_lists_each_alert() {
+        let answer = serde_json::json!({"now": "2026-12-17T10:00:00Z", "count": 1, "complete": true,
+            "alerts": [{"rule": "asr_drop", "member": "edge-a", "detail": "edge-a: ASR 0.2"}]});
+        let (text, code) = shown(&answer, false, render_alerts, true);
+        assert_eq!(code, 1, "an alert calls for a look");
+        assert!(text.contains("asr_drop  edge-a"), "{text}");
+    }
+
+    #[test]
+    fn edge_json_output_is_the_answer_itself() -> TestResult {
+        let answer = serde_json::json!({"count": 0, "alerts": [], "complete": true});
+        let (text, code) = shown(&answer, true, render_alerts, false);
+        assert_eq!(code, 0, "no alert, complete");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text)?,
+            answer,
+            "verbatim"
+        );
+        Ok(())
+    }
+}

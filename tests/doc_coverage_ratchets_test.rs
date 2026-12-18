@@ -572,7 +572,13 @@ fn permissive_rest_schema_components_do_not_increase() -> Result<(), TestError> 
 /// same change made the count read `output_schema = ` attribute lines rather
 /// than every mention of the word: at that change the word appeared 63 times
 /// under `src/mcp` and 36 of those were declarations.
-const TOOLS_WITHOUT_OUTPUT_SCHEMA: usize = 36;
+///
+/// 36 -> 38 by `fleet_traffic` and `fleet_alerts` (src/mcp/tools/fleet.rs),
+/// which return the document another process, the fleet center, wrote. A
+/// schema this build declared would hold a center of another version to this
+/// build's keys; the documents are described on docs/mcp-tools-server.md and
+/// carry their own `schema_version`.
+const TOOLS_WITHOUT_OUTPUT_SCHEMA: usize = 38;
 
 #[test]
 fn mcp_tools_without_an_output_schema_do_not_increase() -> Result<(), TestError> {

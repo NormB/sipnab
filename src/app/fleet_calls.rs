@@ -142,6 +142,21 @@ impl CallFacts {
         .into_iter()
         .find_map(|(holds, name)| holds.then_some(name))
     }
+
+    /// The finding ids of this call, by rule: every fact that makes it an
+    /// exception but the failure itself, which is its outcome.
+    pub fn findings(&self) -> impl Iterator<Item = &'static str> {
+        [
+            (self.one_way_audio, "one_way_audio"),
+            (self.no_media, "no_media"),
+            (self.nat_mismatch, "nat_mismatch"),
+            (self.asymmetry, "asymmetry"),
+            (self.late_media, "late_media"),
+            (self.findings > 0, "finding"),
+        ]
+        .into_iter()
+        .filter_map(|(holds, name)| holds.then_some(name))
+    }
 }
 
 /// What selected a call for the push under `rule`: `"all"`, the exception's

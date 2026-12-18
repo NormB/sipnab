@@ -5754,14 +5754,44 @@ member does not report. The capture goes on.
 **What to do:** Run `chmod 600` on the file and restart the member. If
 someone else may have read it, create a new key and name that one.
 
-### `fleet member: call records were not written to the spool: {e}`
+### `fleet member: {what} not written to the spool: {e}`
 
-A warning. The member selected ended calls and could not seal them into
-its spool: the directory does not exist, the disk is full, or the system
-random source failed. Those calls are not sent. The capture goes on.
+A warning. `{what}` is `call records were` or `a rollup was`. The member
+selected ended calls, or closed a rollup interval, and could not write the
+delivery to its spool: the directory does not exist, the disk is full, or
+the system random source failed. That delivery is not sent. The capture
+goes on.
 
 **What to do:** Check that `[fleet] spool_dir` exists, is writable by the
 sipnab user and has free space.
+
+### `[fleet] rollup_secs {secs} is outside 0 to {MAX_ROLLUP_SECS}; 0 sends no rollup`
+
+`[fleet] rollup_secs` is over 3600. The member does not start, and the run
+stops before it captures.
+
+**What to do:** Set `rollup_secs` from 1 to 3600, or `0` to send no rollup.
+
+### `[fleet] center_file: {e}`
+
+The sipnab that serves MCP could not use the file `[fleet] center_file`
+names. The text after it says why: the file is missing or unreadable, is
+not a hosts file, or names other than one center. The run stops before
+anything listens.
+
+**What to do:** Point `center_file` at a hosts file with one `[[host]]`, the
+center, whose `token_file` holds a token of scope `inventory`, or remove
+the key.
+
+### `center file '{shown}' names {} [[host]] tables; it names the one center`
+
+The center file of `sipnab fleet traffic`, `sipnab fleet alerts` or
+`[fleet] center_file` names no `[[host]]` or more than one. A center file
+names the center only.
+
+**What to do:** Keep one `[[host]]` table, the center's.
+
+**Exit code:** 2 from `sipnab fleet traffic` and `sipnab fleet alerts`.
 
 ### `fleet member: sealed layer: {name}: {why}; it is moved to {FAILED_DIR}/ and not sent`
 
@@ -6158,14 +6188,91 @@ number. It reads version 1, and accepted none of the batch.
 **What to do:** Run the same sipnab version on the center as on the members,
 or a newer one on the center.
 
-### `kind {:?}; this center accepts {KIND_HEARTBEAT:?} and {:?}`
+### `kind {:?}; this center accepts {KIND_HEARTBEAT:?}, {KIND_CALL:?} and {KIND_ROLLUP:?}`
 
-The center's answer to a record whose `kind` is not `heartbeat` or `call`,
-after the line number. It accepted none of the batch.
+The center's answer to a record whose `kind` is not `heartbeat`, `call` or
+`rollup`, after the line number. It accepted none of the batch.
 
-**What to do:** Send only heartbeats and call records to this center's
-version. A member newer than the center may send a kind the center does not
-read yet: upgrade the center first.
+**What to do:** Send only heartbeats, call records and rollups to this
+center's version. A member newer than the center may send a kind the center
+does not read yet: upgrade the center first.
+
+### `secs {} is outside 1 to {MAX_ROLLUP_SECS}`
+
+The center's answer to a rollup whose interval is under 1 second or over
+3600, after the line number. It accepted none of the batch.
+
+**What to do:** Send rollups from a sipnab member, which checks `[fleet]
+rollup_secs` at start. A rollup another program writes needs `secs` from 1
+to 3600.
+
+### `{named} buckets; a rollup holds at most {MAX_BUCKETS} and {OTHER}`
+
+The center's answer to a rollup with more than 100 buckets besides the
+`(other)` bucket, after the line number. A member sums the calls past 100
+buckets into `(other)`.
+
+**What to do:** Send rollups from a sipnab member. A rollup another program
+writes sums its buckets past 100 into one bucket whose values are all
+`(other)`.
+
+### `bucket {n}: its key is given twice`
+
+The center's answer to a rollup with two buckets of the same next hop, To
+domain, response class and codec, after the line number.
+
+**What to do:** Sum the two buckets into one before sending.
+
+### `bucket {n}: a value of {} bytes; each is 1 to {MAX_VALUE_BYTES}`
+
+The center's answer to a rollup bucket with an empty value or one over 128
+bytes, after the line number. A member cuts a longer value and writes
+`(none)` for an empty one.
+
+**What to do:** Send rollups from a sipnab member, or keep each value 1 to
+128 bytes.
+
+### `answered {} <= ner_ok {} <= calls {} does not hold`
+
+The center's answer to rollup counts that no member counts, after the line
+number: more answered calls than calls that completed without a network
+error, or more of those than calls.
+
+**What to do:** Send rollups from a sipnab member. The counts of a rollup
+another program writes must keep `answered` at most `ner_ok`, and `ner_ok`
+at most `calls`.
+
+### `more than {MAX_FINDINGS} finding ids`
+
+The center's answer to a rollup bucket that counts more than 32 finding ids
+(`MAX_FINDINGS`), after the line number.
+
+**What to do:** Count at most 32 finding ids in one bucket.
+
+### `finding id {:?} is not 1 to 64 letters, digits, '.', '_' or '-'`
+
+The center's answer to a rollup bucket that counts a finding under an id
+that is empty, over 64 characters, or holds another character, after the
+line number.
+
+**What to do:** Name findings with letters, digits, `.`, `_` and `-`.
+
+### `{name} bin {bin} is past the last, {}`
+
+The center's answer to a rollup whose setup-time or MOS histogram counts a
+bin the histogram does not have, after the line number. The histograms of
+the center and the member differ.
+
+**What to do:** Run the same sipnab version on the center as on the members,
+or a newer one on the center.
+
+### `{name} counts {sum} calls of {most}`
+
+The center's answer to a rollup whose setup-time or MOS histogram counts
+more calls than the bucket holds, after the line number.
+
+**What to do:** Send rollups from a sipnab member. A histogram counts each
+call at most once.
 
 ### `stream must be 1 to {MAX_ID_LEN} letters, digits, '.', '_' or '-'`
 
@@ -6195,11 +6302,11 @@ store. The route's `501` carries the same text as its `detail`.
 [Keep call history at the center](@/docs/fleet.md#keep-call-history-at-the-center)
 lists the builds.
 
-### `fleet center: the call records were not filed and stay in the intake: {e}`
+### `fleet center: the call records and rollups were not filed and stay in the intake: {e}`
 
-A warning. The center could not move the call records from its intake into
-the history store, for the reason at the end of the line. The records stay in
-the intake and the center tries again after `--calls-flush-secs`.
+A warning. The center could not move the call records and rollups from its
+intake into the history store, for the reason at the end of the line. They
+stay in the intake and the center tries again after `--calls-flush-secs`.
 `failed_filings` in `GET /v1/fleet/members` counts these.
 
 **What to do:** Fix the cause the line ends with: a directory under
@@ -6215,6 +6322,50 @@ file or directory and the system's reason.
 
 **What to do:** Check that the center's user can read the intake and every
 directory under `<store>.parquet`.
+
+### `fleet center: the rollups could not be read: {e}`
+
+An error. `GET /v1/fleet/traffic` or `GET /v1/fleet/alerts` could not read
+the intake or list the rollups of the history store, and answered `503`. The
+line ends with the file or directory and the system's reason.
+
+**What to do:** Check that the center's user can read the intake and every
+directory under `<store>.parquet`.
+
+### `parameter {:?} is given twice`
+
+The `400` of `GET /v1/fleet/traffic` or `GET /v1/fleet/alerts` to a question
+that gives one parameter twice. `sipnab fleet traffic` and `sipnab fleet
+alerts` print it after `answered 400`.
+
+**What to do:** Give each parameter once.
+
+### `{:?} is not a parameter of this route; it takes from, to, member, group_by, step_secs and limit`
+
+The `400` of `GET /v1/fleet/traffic` to a question with another parameter.
+
+**What to do:** Use only the parameters the message names.
+
+### `{:?} is not a parameter of this route; it takes recent_mins and baseline_hours`
+
+The `400` of `GET /v1/fleet/alerts` to a question with another parameter.
+
+**What to do:** Use only `recent_mins` and `baseline_hours`.
+
+### `group_by names {} twice`
+
+The `400` of `GET /v1/fleet/traffic` to a `group_by` that names one
+dimension twice.
+
+**What to do:** Name each of `member`, `time`, `next_hop`, `to_domain`,
+`response_class` and `codec` at most once.
+
+### `the window from {} to {} is longer than {MAX_WINDOW_HOURS} hours`
+
+The `400` of `GET /v1/fleet/traffic` to a window longer than 31 days
+(`MAX_WINDOW_HOURS`, 744 hours).
+
+**What to do:** Ask for 31 days or less, and ask again for the rest.
 
 ### `fleet center: past {past} and not removed: {left}`
 
@@ -6321,7 +6472,7 @@ system's reason. The center starts with the members of its store file.
 
 ### `the history store: {rel} exists and holds other rows; it is not replaced`
 
-Printed after `the call records were not filed and stay in the intake:`. The
+Printed after `the call records and rollups were not filed and stay in the intake:`. The
 records to file would get the name of a file that exists and that holds other
 records: the same member, stream, position and millisecond of receipt, sent
 at another time. The center does not replace a file.
@@ -6332,7 +6483,7 @@ send two records at one position of one stream.
 
 ### `a {} of member '{}' was received at {at}, before 1970; the history store keeps no such row`
 
-Printed after `the call records were not filed and stay in the intake:` for
+Printed after `the call records and rollups were not filed and stay in the intake:` for
 a call record, or after `the heartbeats were not filed and wait in the store
 file:` for a heartbeat. The center's clock was before 1970 when it took the
 record. The history store names files and prunes questions by the time of
@@ -6506,14 +6657,14 @@ Printed after `sipnab fleet verify:`. The window ends before it starts.
 
 **Exit code:** 2.
 
-### `--class {other}: the classes are {CLASS_CALLS} and {CLASS_MEMBERS}`
+### `--class {other}: the classes are {CLASS_CALLS}, {CLASS_MEMBERS} and {CLASS_ROLLUPS}`
 
-The class is not one of the history store: `calls` or `members`. The
-command line refuses another value of `--class` before this check, so a run
-of the command does not print the line.
+The class is not one of the history store: `calls`, `members` or `rollups`.
+The command line refuses another value of `--class` before this check, so a
+run of the command does not print the line.
 
-**What to do:** Give `--class calls` or `--class members`, or leave the flag
-out to read both.
+**What to do:** Give `--class calls`, `--class members` or `--class
+rollups`, or leave the flag out to read all three.
 
 **Exit code:** 2.
 

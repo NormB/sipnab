@@ -3789,6 +3789,8 @@ fn server_selection(
         fleet_member: crate::app::fleet_member::MemberPlan::resolve(cli, config)
             .ok()
             .flatten(),
+        #[cfg(feature = "api")]
+        fleet_center: config.fleet.center_file.clone(),
         vcon_fetch: config.vcon_fetch.clone(),
         live_audio: crate::app::bootstrap::live_audio_filters(cli, config),
     }

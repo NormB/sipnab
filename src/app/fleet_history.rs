@@ -86,6 +86,13 @@ pub const CLASS_CALLS: &str = "calls";
 /// heartbeat the center accepted.
 pub const CLASS_MEMBERS: &str = "members";
 
+/// The directory of the data class of rollups: one row for each rollup the
+/// center accepted ([`super::fleet_rollups`]).
+pub const CLASS_ROLLUPS: &str = "rollups";
+
+/// Every data class of the history store.
+pub const CLASSES: [&str; 3] = [CLASS_CALLS, CLASS_MEMBERS, CLASS_ROLLUPS];
+
 /// The most files one question opens. The files are read from the latest
 /// rows back; a question that rules in more is answered from these, and
 /// the answer says how many files were not read.
@@ -211,6 +218,18 @@ const MEMBERS_SCHEMA: &str = "message heartbeat {
     required int64 call_records (INTEGER(64,false));
     required binary calls (JSON);
     required binary inventory (JSON);
+}";
+
+/// The Parquet schema of a rollup file.
+const ROLLUPS_SCHEMA: &str = "message rollup {
+    required int64 received_at (TIMESTAMP(NANOS,true));
+    required binary member (STRING);
+    required binary stream (STRING);
+    required int64 seq (INTEGER(64,false));
+    required binary sent_at (STRING);
+    required int64 start (TIMESTAMP(MILLIS,true));
+    required int64 secs (INTEGER(64,false));
+    required binary rollup (JSON);
 }";
 
 /// The column of the receive time in every class's schema.
@@ -362,6 +381,7 @@ impl Row for IntakeRecord {
                     format!("parquet: row {} has a call that is not JSON: {e}", row + 1)
                 })?;
                 Ok(Self {
+                    kind: super::fleet_intake::IntakeKind::Call,
                     member: text(members, row)?,
                     received_at: DateTime::from_timestamp_nanos(long_at(received, row)?),
                     stream: text(streams, row)?,
@@ -370,6 +390,105 @@ impl Row for IntakeRecord {
                     selected_by: text(selected, row)?,
                     call,
                 })
+            })
+            .collect()
+    }
+}
+
+/// A rollup as the history store keeps it: the intake's record of it, of
+/// kind [`super::fleet_intake::IntakeKind::Rollup`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RollupRow(pub IntakeRecord);
+
+impl RollupRow {
+    /// The rollup, read back; `None` when the row holds no rollup.
+    #[must_use]
+    pub fn rollup(&self) -> Option<super::fleet_rollups::Rollup> {
+        self.0.as_rollup()
+    }
+}
+
+impl Row for RollupRow {
+    const CLASS: &'static str = CLASS_ROLLUPS;
+    const KIND: Kind = Kind::Rollups;
+    const SCHEMA: &'static str = ROLLUPS_SCHEMA;
+    const NOUN: &'static str = "rollup";
+    const FILTER_COLUMN: Option<&'static str> = None;
+
+    fn member(&self) -> &str {
+        &self.0.member
+    }
+
+    fn received_at(&self) -> DateTime<Utc> {
+        self.0.received_at
+    }
+
+    fn stream(&self) -> &str {
+        &self.0.stream
+    }
+
+    fn seq(&self) -> u64 {
+        self.0.seq
+    }
+
+    fn identity(&self) -> (&str, u64, DateTime<Utc>) {
+        (&self.0.stream, self.0.seq, self.0.sent_at)
+    }
+
+    fn answers(&self, _query: &Query) -> bool {
+        true
+    }
+
+    fn columns(rows: &[Self]) -> Result<Vec<Column>, String> {
+        let rollups = rows
+            .iter()
+            .map(|row| {
+                row.rollup().ok_or_else(|| {
+                    format!("a rollup of member '{}' does not read back", row.0.member)
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let bodies = rows
+            .iter()
+            .map(|row| serde_json::to_vec(&row.0.call).map_err(|e| e.to_string()))
+            .collect::<Result<Vec<Vec<u8>>, String>>()?;
+        Ok(vec![
+            received_column(rows)?,
+            text_column(rows, |row| row.0.member.clone().into_bytes()),
+            text_column(rows, |row| row.0.stream.clone().into_bytes()),
+            Column::Longs(rows.iter().map(|row| long(row.0.seq)).collect()),
+            text_column(rows, |row| sent_text(row.0.sent_at).into_bytes()),
+            Column::Longs(rollups.iter().map(|r| r.start.timestamp_millis()).collect()),
+            Column::Longs(rollups.iter().map(|r| long(r.secs)).collect()),
+            Column::Texts(bodies),
+        ])
+    }
+
+    fn from_columns(columns: &[GroupColumn], rows: &[usize]) -> Result<Vec<Self>, String> {
+        let received = longs(columns, 0)?;
+        let members = texts(columns, 1)?;
+        let streams = texts(columns, 2)?;
+        let positions = longs(columns, 3)?;
+        let sent = texts(columns, 4)?;
+        let bodies = texts(columns, 7)?;
+        rows.iter()
+            .map(|&row| {
+                let call = serde_json::from_slice(bytes_at(bodies, row)?).map_err(|e| {
+                    format!(
+                        "parquet: row {} has a rollup that is not JSON: {e}",
+                        row + 1
+                    )
+                })?;
+                Ok(Self(IntakeRecord {
+                    kind: super::fleet_intake::IntakeKind::Rollup,
+                    member: text(members, row)?,
+                    received_at: DateTime::from_timestamp_nanos(long_at(received, row)?),
+                    stream: text(streams, row)?,
+                    seq: count(long_at(positions, row)?),
+                    sent_at: sent_time(sent, row)?,
+                    selected_by: super::fleet_rollups::KIND_ROLLUP.to_string(),
+                    call,
+                }))
             })
             .collect()
     }
@@ -1642,6 +1761,37 @@ pub struct Filed {
     pub already: usize,
 }
 
+impl Filed {
+    /// What this filing and `other` did together.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        Self {
+            files: self.files + other.files,
+            rows: self.rows + other.rows,
+            already: self.already + other.already,
+        }
+    }
+}
+
+/// What one [`History::scan`] read.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Scanned {
+    /// The files that could not be read, each with the reason.
+    pub refused: Unread,
+    /// The files that were opened.
+    pub files_read: usize,
+    /// The files left unread because more than the bound could hold rows.
+    pub files_not_read: usize,
+}
+
+impl Scanned {
+    /// Whether every file the question needed was read.
+    #[must_use]
+    pub fn complete(&self) -> bool {
+        self.refused.is_empty() && self.files_not_read == 0
+    }
+}
+
 /// A file of the history store that can hold an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
@@ -1819,7 +1969,7 @@ impl History {
             dir: dir.clone(),
             keys,
         };
-        for class in [CLASS_CALLS, CLASS_MEMBERS] {
+        for class in CLASSES {
             for (_, day) in history.day_dirs(class).map_err(refused)? {
                 // A day's own files, and those of the member directories
                 // release 0.5.249 wrote in it.
@@ -2241,6 +2391,34 @@ impl History {
         Ok(out)
     }
 
+    /// Every row of `files` that answers `query`, each given to `each`,
+    /// with at most `max_files` files opened. A file that was removed
+    /// since it was listed is passed over.
+    pub fn scan<R: Row>(
+        &self,
+        files: &[Listed],
+        query: &Query,
+        max_files: usize,
+        each: &mut dyn FnMut(R),
+    ) -> Scanned {
+        let mut out = Scanned::default();
+        for (index, file) in files.iter().enumerate() {
+            if out.files_read + out.refused.len() >= max_files {
+                out.files_not_read = files.len() - index;
+                break;
+            }
+            match self.read_io::<R>(&file.rel, query) {
+                Ok(decoded) => {
+                    out.files_read += 1;
+                    decoded.rows.into_iter().for_each(&mut *each);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => out.refused.push((file.rel.clone(), reason(&file.rel, &e))),
+            }
+        }
+        out
+    }
+
     /// The answer to `query` from `files`, which [`History::list`] gave
     /// for it, and `waiting`, the rows the intake holds. A file that was
     /// removed since it was listed is passed over. Files are read from the
@@ -2594,6 +2772,7 @@ mod store_tests {
     /// milliseconds into 2026-11-11.
     fn row(member: &str, ms: i64, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at_ms(ms),
             stream: "s".to_string(),
@@ -3424,6 +3603,7 @@ mod tests {
     /// milliseconds into 2026-11-11.
     fn row(member: &str, ms: i64, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at_ms(ms),
             stream: "s".to_string(),
@@ -4562,6 +4742,7 @@ mod members_tests {
     /// into 2026-11-11.
     fn call(member: &str, ms: i64, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at_ms(ms),
             stream: "s".to_string(),
@@ -5438,6 +5619,7 @@ mod codec_tests {
     /// 2026-11-11, with the fields of a call a member pushes.
     fn call(member: &str, ms: i64, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at_ms(ms),
             stream: "s".to_string(),
@@ -6714,6 +6896,7 @@ mod wanted_tests {
     /// into 2026-11-11.
     fn call(member: &str, ms: i64, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at_ms(ms),
             stream: "s".to_string(),
@@ -8135,6 +8318,7 @@ mod layout_tests {
     /// into 2026-11-11.
     fn call(member: &str, ms: i64, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at_ms(ms),
             stream: "s".to_string(),
@@ -10299,6 +10483,7 @@ mod stop_tests {
     /// into 2026-11-11.
     fn call(member: &str, ms: i64, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at_ms(ms),
             stream: "s".to_string(),

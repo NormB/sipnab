@@ -211,6 +211,10 @@ pub struct Selection {
     /// one already, by the same `MemberPlan::resolve`.
     #[cfg(feature = "api")]
     pub fleet_member: Option<crate::app::fleet_member::MemberPlan>,
+    /// `[fleet] center_file`: the center the MCP tools `fleet_traffic` and
+    /// `fleet_alerts` ask.
+    #[cfg(feature = "api")]
+    pub fleet_center: Option<std::path::PathBuf>,
 }
 
 /// Handles to the running servers thread.
@@ -902,6 +906,23 @@ pub fn start_servers(
             &selection.vcon_fetch,
         )
         .map_err(anyhow::Error::msg)?;
+        // The fleet center the fleet tools ask, its files read once here. A
+        // center file that is not one center stops the run before anything
+        // listens; a token file it names that is refused is the answer of
+        // each fleet tool.
+        #[cfg(feature = "api")]
+        let mcp_fleet_center = selection
+            .fleet_center
+            .as_deref()
+            .map(|path| {
+                crate::app::fleet_query::CenterClient::open(
+                    path,
+                    std::time::Duration::from_secs(30),
+                )
+                .map(Arc::new)
+                .map_err(|e| anyhow::anyhow!("[fleet] center_file: {e}"))
+            })
+            .transpose()?;
         let new_server = || {
             let s = crate::mcp::SipnabMcp::new(Arc::clone(dialog_store), Arc::clone(stream_store))
                 .with_source_exhausted(Arc::clone(&exhausted))
@@ -962,6 +983,9 @@ pub fn start_servers(
             let s = s.with_vcon_spools(selection.vcon_spools.clone());
             #[cfg(feature = "vcon")]
             let s = s.with_vcon_fetch(mcp_vcon_fetch.clone());
+            // The center `fleet_traffic` and `fleet_alerts` ask.
+            #[cfg(feature = "api")]
+            let s = s.with_fleet_center(mcp_fleet_center.clone());
             // What a relay's HEP assertion is worth on this run. Without it
             // every run reported `port-gated-only`, `--hep-auth-mode hmac`
             // included.
@@ -1336,6 +1360,8 @@ mod tests {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         }

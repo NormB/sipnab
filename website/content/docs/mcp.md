@@ -622,7 +622,7 @@ true
 
 The test suite runs this check on each build: it sends the three messages of
 the fence above to the binary and reads the same two fields. On Ubuntu 24.04
-(Linux 6.8, aarch64) the full build answered `sipnab` and listed 80 tools,
+(Linux 6.8, aarch64) the full build answered `sipnab` and listed 82 tools,
 `triage_call` among them. The suite reads the answers in Rust, not with `jq`.
 
 ## When something does not work

@@ -1,8 +1,8 @@
 # MCP tool reference: server bundle
 
 The `server` bundle reports on the sipnab process and its capture path:
-capture health, HEP senders, resource use and build capabilities, and it stops
-the server.
+capture health, HEP senders, resource use and build capabilities. It asks a
+fleet center for its members' traffic and alerts, and it stops the server.
 
 Load only these tools with `--mcp-tools server`, or combine bundles as
 [Choosing which tools load](mcp-tools.md#choosing-which-tools-load) describes.
@@ -16,6 +16,8 @@ the other bundles and finds any tool by name.
 | [`runtime_stats`](#runtime_stats) | `sample_seconds?` | What sipnab is doing and what it costs the host: its own memory, threads, descriptors and CPU; the host's totals and the basis they came from; its share of them and whether that share is load-bearing; per-interface counters; store occupancy against the caps |
 | [`capture_health`](#capture_health) | `sample_seconds` | Capture-path counters read twice: run totals, deltas across the window, `undecoded_fraction`, and undecodable frames by reason |
 | [`fleet_inventory`](#fleet_inventory) | -- | What this process is, for a fleet controller: build, binary SHA-256, signature state, configuration digests, privilege, uptime, interface, capture and HEP counters, and HEP sender addresses |
+| [`fleet_traffic`](#fleet_traffic) | `from?`, `to?`, `member?`, `group_by?`, `step_secs?`, `limit?` | A fleet center's traffic over a window, from its members' rollups: calls, ASR, NER, ACD, setup-time and MOS percentiles, retransmissions, loss and findings, grouped by member, time, next hop, To domain, response class or codec. Needs `[fleet] center_file` |
+| [`fleet_alerts`](#fleet_alerts) | `recent_mins?`, `baseline_hours?` | What a fleet center's alert rules find now: silent members, a version split, and members whose ASR, median MOS or capture drops moved against their own baseline. Needs `[fleet] center_file` |
 | [`hep_senders`](#hep_senders) | `limit?` | Who feeds this run's HEP listener: each sender, its count, when it was last heard and whether it went silent, and every address the listener refused, by reason |
 | [`server_capabilities`](#server_capabilities) | -- | sipnab version, the optional features this binary carries, and the libpcap it runs |
 | [`shutdown_server`](#shutdown_server) | `dry_run?`, `save_to?`, `discard_unsaved?` | **Destructive.** Stops the process. Needs `--mcp-allow-shutdown`; dry-run by default |
@@ -494,6 +496,100 @@ most tools, the answer carries no `source_exhausted` or `source_stopped_early`:
 it describes the process, not a result read from the capture. A `read` token
 reaches this tool. [Manage many
 sipnab instances](fleet.md) reads the REST route from every instance.
+
+### `fleet_traffic`
+
+A fleet center's traffic over a window, summed from the rollups its members
+send each interval. The tool asks the center that `[fleet] center_file` names
+and returns the center's answer: the center computes the rates, once.
+The answer holds counts by member, next hop, `To` domain, response class and
+codec. It holds no number, URI or Call-ID, and no byte of a packet.
+
+| Parameter | Type | Meaning | When omitted |
+|---|---|---|---|
+| `from?` | string? | Intervals that start at this [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) time or later. The window is at most 31 days. | An hour before `to` |
+| `to?` | string? | Intervals that start before this RFC 3339 time. | Now |
+| `member?` | string? | One member's rollups only. | Every member |
+| `group_by?` | string? | Dimensions, comma-separated: `member`, `time`, `next_hop`, `to_domain`, `response_class`, `codec`. | One total, no groups |
+| `step_secs?` | u64? | Width of a `time` group, 60 to 86400 seconds. | 3600 |
+| `limit?` | usize? | Most groups returned, the most calls first, 1 to 1000. `other` sums the rest, and `total` counts everything. | 100 |
+
+The example ran on 2026-12-18 with a development build after 0.5.298, against
+a center with two members, `edge-a` reading
+[`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
+and `edge-b` reading
+[`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap):
+
+```jsonc
+// fleet_traffic {"group_by": "codec"}
+{
+  "schema_version": 1,
+  "from": "2026-12-17T23:24:05Z", "to": "2026-12-18T00:24:05Z",
+  "group_by": ["codec"],
+  "members": 2, "rollups": 2, "capture_drops": 0,
+  "complete": true, "files_read": 1, "files_not_read": 0, "refused": [],
+  "groups": [
+    { "codec": "(none)", "calls": 5, "answered": 1, "asr": 0.2, "ner": 0.6, "acd_secs": 17.91,
+      "setup_ms": { "p50": 3000, "p95": 3000, "over_max": 0 },
+      "mos": { "p05": null, "p50": null, "scored": 0 },
+      "loss_pct": null, "retransmits": 0, "findings": {} },
+    { "codec": "PCMU", "calls": 1, "answered": 1, "asr": 1.0, "ner": 1.0, "acd_secs": 8.499,
+      "setup_ms": { "p50": 100, "p95": 100, "over_max": 0 },
+      "mos": { "p05": 4.4, "p50": 4.4, "scored": 1 },
+      "loss_pct": 0.0, "retransmits": 0, "findings": { "finding": 1, "one_way_audio": 1 } }
+  ],
+  "other": null,
+  "total": { "calls": 6, "answered": 2, "asr": 0.333, "ner": 0.667, "acd_secs": 13.205,
+             "setup_ms": { "p50": 100, "p95": 3000, "over_max": 0 },
+             "mos": { "p05": 4.4, "p50": 4.4, "scored": 1 },
+             "loss_pct": 0.0, "retransmits": 0, "findings": { "finding": 1, "one_way_audio": 1 } }
+}
+```
+
+- `complete` is `false` when the center could not read a file of rollups.
+  `refused` names each one and why.
+- A percentile is the upper bound of its fixed bin, so the rollups of many
+  members sum without loss. A setup time past 60 seconds counts in
+  `over_max`.
+- A call with no codec, or no answer, counts under `(none)`.
+
+`GET /v1/fleet/traffic` on the center and `sipnab fleet traffic --json`
+return the same document. Without `[fleet] center_file` the call fails with
+`no fleet center`. A center without the history store answers `501`, and the
+tool fails naming it. [Send rollups and watch the fleet's
+traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) sets up the
+members and the center.
+
+### `fleet_alerts`
+
+What a fleet center's alert rules find now, from the members' heartbeats and
+rollups. The tool asks the center that `[fleet] center_file` names and returns
+the center's answer.
+
+| Parameter | Type | Meaning | When omitted |
+|---|---|---|---|
+| `recent_mins?` | u64? | The recent window, ending now, 1 to 1440 minutes. | 15 |
+| `baseline_hours?` | u64? | The baseline window before it, 1 to 168 hours. | 6 |
+
+The example ran against the same center as the `fleet_traffic` example:
+
+```jsonc
+// fleet_alerts {}
+{
+  "schema_version": 1,
+  "now": "2026-12-18T00:24:05Z",
+  "recent_from": "2026-12-18T00:09:05Z",
+  "baseline_from": "2026-12-17T18:09:05Z",
+  "count": 0, "alerts": [],
+  "complete": true, "files_read": 1, "files_not_read": 0, "refused": []
+}
+```
+
+The rules are `member_silent`, `version_split`, `asr_drop`, `mos_drop` and
+`drops_rising`. [The rule
+table](fleet.md#send-rollups-and-watch-the-fleets-traffic) gives each one's
+threshold. `GET /v1/fleet/alerts` on the center and `sipnab fleet alerts
+--json` return the same document.
 
 ### `server_capabilities`
 

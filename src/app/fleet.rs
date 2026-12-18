@@ -489,21 +489,33 @@ fn ask(
     timeout: std::time::Duration,
     addresses: &mut Vec<IpAddr>,
 ) -> Result<Answer, String> {
+    resolve_into(&files.base, addresses);
+    get_with(files, "/v1/inventory", timeout, &mut |reader| {
+        read_inventory(reader)
+    })
+}
+
+/// `GET route` on the instance `files` reach, `route` being a path and its
+/// query under the URL's own path, with the instance's token; its answer is
+/// read by `read`.
+///
+/// # Errors
+///
+/// No connection, or what `read` returns. No message quotes the token.
+pub(crate) fn get_with<T>(
+    files: &HostFiles,
+    route: &str,
+    timeout: std::time::Duration,
+    read: &mut dyn FnMut(&mut dyn std::io::BufRead) -> Result<T, String>,
+) -> Result<T, String> {
     let HostFiles { base, token, tls } = files;
-    resolve_into(base, addresses);
-    let path = format!("{}/v1/inventory", base.target.trim_end_matches('/'));
+    let path = format!("{}{route}", base.target.trim_end_matches('/'));
     let request = format!(
         "GET {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
          Accept: application/json\r\nConnection: close\r\n\r\n",
         base.host_header()
     );
-    super::https_client::exchange(
-        base,
-        timeout,
-        tls.as_ref(),
-        request.as_bytes(),
-        read_inventory,
-    )
+    super::https_client::exchange(base, timeout, tls.as_ref(), request.as_bytes(), |r| read(r))
 }
 
 /// An instance's answer to `GET /v1/inventory`, read from `reader`.
@@ -648,6 +660,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 allowed_host,
                 rate_limit_per_peer,
                 calls_retention_days,
+                rollups_retention_days,
                 calls_flush_secs,
                 run_as,
             } = *flags;
@@ -675,11 +688,18 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 allowed_hosts: allowed_host,
                 rate_limit_per_peer,
                 calls_retention_days,
+                rollups_retention_days,
                 calls_flush_secs,
                 run_as,
             });
         }
         crate::cli::fleet_args::FleetCommand::Verify(flags) => return verify_command(flags),
+        crate::cli::fleet_args::FleetCommand::Traffic(flags) => {
+            return super::fleet_query::traffic_command(flags);
+        }
+        crate::cli::fleet_args::FleetCommand::Alerts(flags) => {
+            return super::fleet_query::alerts_command(flags);
+        }
     };
     let mut err = std::io::stderr();
     let entries = match std::fs::read_to_string(&hosts)

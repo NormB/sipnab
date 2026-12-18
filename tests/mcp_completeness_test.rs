@@ -1322,6 +1322,11 @@ fn the_mcp_tools_page_names_exactly_the_source_independent_tools() -> Result<(),
         "Twenty-three",
         "Twenty-four",
         "Twenty-five",
+        "Twenty-six",
+        "Twenty-seven",
+        "Twenty-eight",
+        "Twenty-nine",
+        "Thirty",
     ];
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/mcp-tools.md");
     let page = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;

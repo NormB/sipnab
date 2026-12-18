@@ -52,7 +52,7 @@ A bundle is a named set of tools defined in sipnab's code.
 | [`media`](mcp-tools-media.md) | 4 | Where a call's media endpoints came from, why a stream has no dialog, the facts under a quality score, and audio export. |
 | [`relay`](mcp-tools-relay.md) | 5 | Questions put to the configured media relay, and decoding the relay control messages sipnab captured. |
 | [`tfps`](mcp-tools-tfps.md) | 7 | The toll-fraud prevention peer (TFPS): what it blocks and logs, and the operator's ban, unban and revert actions. |
-| [`server`](mcp-tools-server.md) | 6 | The sipnab process and its capture path: capture health, HEP senders, resource use, build capabilities, the fleet inventory record, and shutdown. |
+| [`server`](mcp-tools-server.md) | 8 | The sipnab process and its capture path: capture health, HEP senders, resource use, build capabilities, the fleet inventory record, a fleet center's traffic and alerts, and shutdown. |
 | [`vcon`](mcp-tools-vcon.md) | 7 | vCon conversation containers, exported, validated and analyzed, one at a time or a directory at once, read from the operator's store, the vCon export spool's counts, and the SIPREC recording metadata a call carried. |
 | [`tls`](mcp-tools-tls.md) | 3 | Reading SIP inside TLS without keys through kernel uprobes, and which TLS libraries this host runs. |
 
@@ -133,10 +133,10 @@ resource.
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 4,988 | 42,165 |
 | tfps | 7 | 5,717 | 16,267 |
-| server | 6 | 5,976 | 38,359 |
+| server | 8 | 5,992 | 38,375 |
 | vcon | 7 | 10,913 | 35,973 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 80 | 94,124 | 337,840 |
+| full | 82 | 94,140 | 337,856 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -181,7 +181,9 @@ links to its section on the bundle's page.
 | [`find_in_captures`](mcp-tools-captures.md#find_in_captures) | [captures](mcp-tools-captures.md) | Which capture files hold dialogs matching a filter, without opening any of them; a sweep that outlasts its wait returns a job |
 | [`find_in_captures_status`](mcp-tools-captures.md#find_in_captures_status) | [captures](mcp-tools-captures.md) | A `find_in_captures` job's progress, or its result once it finishes |
 | [`find_problems`](mcp-tools-core.md#find_problems) | [core](mcp-tools-core.md) | A page of dialogs matching one or more diagnostic alias names |
+| [`fleet_alerts`](mcp-tools-server.md#fleet_alerts) | [server](mcp-tools-server.md) | **Connects.** What the fleet center's alert rules find now: silent members, a version split, and ASR, MOS or capture drops moved against a member's own baseline. Needs `[fleet] center_file` |
 | [`fleet_inventory`](mcp-tools-server.md#fleet_inventory) | [server](mcp-tools-server.md) | What this process is, for a fleet controller: build, binary SHA-256, signature state, configuration digests, privilege, uptime and counters |
+| [`fleet_traffic`](mcp-tools-server.md#fleet_traffic) | [server](mcp-tools-server.md) | **Connects.** The fleet center's traffic totals from its members' rollups, grouped by member, time, next hop, domain, response class or codec. Needs `[fleet] center_file` |
 | [`generate_fail2ban_rule`](mcp-tools-security.md#generate_fail2ban_rule) | [security](mcp-tools-security.md) | A fail2ban filter and jail derived from ONE recorded finding, with that finding attached as the evidence |
 | [`generate_repro`](mcp-tools-signaling.md#generate_repro) | [signaling](mcp-tools-signaling.md) | A SIPp scenario replaying one call, with the hypothesis as an input: `pin` holds the suspected cause fixed, `vary` regenerates identity |
 | [`generate_wireshark_filter`](mcp-tools-signaling.md#generate_wireshark_filter) | [signaling](mcp-tools-signaling.md) | A Wireshark display filter selecting one call's signaling and its RTP by SSRC, plus the tshark line that applies it |
@@ -456,7 +458,7 @@ When `source_exhausted` is `false`, `total_matched` counts only what had
 loaded. Repeat the call, or poll `capture_status` until `source_exhausted`
 reads `true`, before treating a count as final.
 
-Twenty-four tools are the exception, because their answer cannot move with
+Twenty-six tools are the exception, because their answer cannot move with
 the load. How much of the capture sipnab has read says nothing about what
 their sources hold:
 - Fifteen read something other than the capture store:
@@ -475,11 +477,12 @@ their sources hold:
     file root;
   - `relay_stats_polled`, which reads the relay's counters as this run's own
     poll obtained them.
-- The other nine ask another process:
+- The other eleven ask another process:
   - `query_relay` and `relay_stats` put the question to the media relay;
   - `tfps_status`, `tfps_banned`, `tfps_dropped`, `tfps_labels`, `tfps_ban`
     and `tfps_unban` put it to the toll-fraud prevention peer;
-  - `fetch_vcon` puts it to the operator's vCon store.
+  - `fetch_vcon` puts it to the operator's vCon store;
+  - `fleet_traffic` and `fleet_alerts` put it to the fleet center.
 
 The tools that answer with a rendered document have no object to put a field
 in. These are `render_ladder`, and `get_capture_report` / `get_dialog_report`

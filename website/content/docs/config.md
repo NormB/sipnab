@@ -1348,6 +1348,8 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `call_push` | string | `exceptions` with a `spool_key_file`, else `none` | Which ended calls the member pushes to the center: `exceptions` (a call that failed, lost quality or raised a finding), `all` or `none`. `exceptions` and `all` need `spool_key_file`. See [Push call records to the center](@/docs/fleet.md#push-call-records-to-the-center) |
 | `exception_max_per_sec` | integer | `10` (`DEFAULT_EXCEPTION_MAX_PER_SEC`) | The most exception records pushed a second, 1 to 10000 (`MAX_EXCEPTION_MAX_PER_SEC`). The member counts what the cap refused |
 | `spool_key_file` | string | -- | The key that seals call records while they wait in the spool, in a file only this user can read. Create it with `sipnab fleet keygen --out FILE` |
+| `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](@/docs/fleet.md#send-rollups-and-watch-the-fleet-s-traffic) |
+| `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center; without it they fail with `no fleet center`. Needs no `report_url` |
 
 ```toml
 [fleet]
@@ -1359,6 +1361,7 @@ heartbeat_secs = 30
 spool_key_file = "/etc/sipnab/fleet/spool.key"
 call_push = "exceptions"
 exception_max_per_sec = 10
+rollup_secs = 60
 ```
 
 ### `[g729]`

@@ -8,6 +8,23 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **Fleet members send the center a rollup of their ended calls each interval.**
+  - Effect: one rollup per `[fleet] rollup_secs` (default 60, `0` sends none) counts calls by next hop, To domain, response class and codec.
+  - Effect: its ASR, NER, ACD, setup-time and MOS bins sum across members; it holds no number, URI or Call-ID.
+  - Effect: the center keeps rollups `--rollups-retention-days` (default 15); `sipnab fleet verify --class rollups` checks their files.
+  - Limit: an older center refuses a rollup with `400`; upgrade the center before the members.
+  - Docs: [Send rollups and watch the fleet's traffic](docs/fleet.md#send-rollups-and-watch-the-fleets-traffic)
+- **A fleet center answers for its members' traffic and runs alert rules over their rollups.**
+  - Effect: `GET /v1/fleet/traffic`, `sipnab fleet traffic` and the MCP tool `fleet_traffic` sum a window, grouped by member, time, next hop, domain, class or codec.
+  - Effect: `GET /v1/fleet/alerts`, `sipnab fleet alerts` and the MCP tool `fleet_alerts` report silent members, a version split, and ASR, MOS or drop changes.
+  - Effect: `sipnab fleet alerts` exits `1` when a rule fired, so a monitoring check can run it.
+  - Do: the routes need an `inventory` token and a `fleet-store` build; the MCP tools need `[fleet] center_file`.
+  - Docs: [Send rollups and watch the fleet's traffic](docs/fleet.md#send-rollups-and-watch-the-fleets-traffic)
+
 ## [0.5.298] - 2026-12-17
 
 ### Added

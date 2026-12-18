@@ -95,6 +95,8 @@ fn nothing_enabled_spawns_nothing() -> Result<(), TestError> {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -160,6 +162,8 @@ fn selection_gates_configured_servers() -> Result<(), TestError> {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -226,6 +230,8 @@ fn invalid_api_addr_is_an_error() -> Result<(), TestError> {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -290,6 +296,8 @@ fn api_on_ephemeral_port_starts_servers_thread() -> Result<(), TestError> {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -363,6 +371,8 @@ fn api_port_in_use_is_a_startup_error() -> Result<(), TestError> {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -435,6 +445,8 @@ fn api_non_loopback_without_auth_is_a_startup_error() -> Result<(), TestError> {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -513,6 +525,8 @@ fn an_unreadable_api_tls_file_is_a_startup_error_naming_it() -> Result<(), TestE
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -586,6 +600,8 @@ fn mcp_http_transport_without_feature_is_a_startup_error() -> Result<(), TestErr
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -658,6 +674,8 @@ fn invalid_mcp_bind_is_a_startup_error() -> Result<(), TestError> {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -790,6 +808,8 @@ fn metrics_non_loopback_without_auth_is_a_startup_error() -> Result<(), TestErro
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -861,6 +881,8 @@ fn metrics_on_loopback_ephemeral_port_starts() -> Result<(), TestError> {
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },
@@ -929,6 +951,8 @@ fn start_mcp_http(bind: &str) -> anyhow::Result<Option<servers::ServerHandles>> 
             vcon_spools: Vec::new(),
             #[cfg(feature = "api")]
             fleet_member: None,
+            #[cfg(feature = "api")]
+            fleet_center: None,
             vcon_fetch: Default::default(),
             live_audio: Vec::new(),
         },

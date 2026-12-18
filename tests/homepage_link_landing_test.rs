@@ -87,7 +87,7 @@ const LANDINGS: &[Landing] = &[
     ),
     (
         "@/docs/mcp-tools.md",
-        "80 MCP tools",
+        "82 MCP tools",
         &["tool", "lint", "evidence", "correlat"],
     ),
     // Trust.

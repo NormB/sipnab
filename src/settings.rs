@@ -1031,6 +1031,8 @@ pub const FILE_ONLY: &[(&str, &str, FileOnly)] = &[
     ("fleet", "call_push", FileOnly::Tuning),
     ("fleet", "exception_max_per_sec", FileOnly::Tuning),
     ("fleet", "spool_key_file", FileOnly::Tuning),
+    ("fleet", "rollup_secs", FileOnly::Tuning),
+    ("fleet", "center_file", FileOnly::Tuning),
     ("media", "codec_ie", FileOnly::Table),
     ("media", "listening_context", FileOnly::Tuning),
     ("crash", "reports", FileOnly::Tuning),

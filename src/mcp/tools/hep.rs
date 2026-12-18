@@ -40,9 +40,8 @@ use serde::Deserialize;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct HepSendersParams {
-    /// The most rows each list (senders, refused sources) may carry.
-    /// Omitted or 0, 50: the default page. At most --mcp-max-rows. The totals
-    /// always count everything.
+    /// Most rows per list. Omitted or 0, 50: the default page. At most
+    /// --mcp-max-rows.
     #[serde(default)]
     pub limit: Option<u32>,
 }
@@ -75,19 +74,13 @@ impl SipnabMcp {
     #[tool(
         name = "hep_senders",
         description = "Returns the HEP listener's sender roster: each sender \
-                       keyed by the capture id it claims and the address it \
-                       sent from, with its admitted packet count, first and \
-                       last time heard, idle seconds and whether it has been \
-                       silent for the --hep-silence-warn threshold; the \
-                       addresses the listener refused, with counts by reason; \
-                       refusal totals by reason; and the authentication mode \
-                       the listener admits packets under. The capture id is \
-                       the sender's \
-                       claim, never proven, and each row says so in identity. \
-                       A run with no HEP listener returns listening false and \
-                       a note. Every value is sipnab's own count, a claimed \
-                       id, an address or a time; no packet payload is in it. \
-                       Same fields and values as GET /v1/hep/senders, plus \
+                       by claimed capture id and address, with packets, first \
+                       and last heard, idle seconds and silence past \
+                       --hep-silence-warn; refused addresses and refusal \
+                       totals by reason; and the authentication mode. The \
+                       capture id is a claim, never proven. No listener: \
+                       listening false and a note. No packet payload. Same \
+                       fields and values as GET /v1/hep/senders, plus \
                        source_exhausted and source_stopped_early.",
         output_schema = schema_for_output::<crate::output::model::HepSendersReport>(),
         annotations(read_only_hint = true, open_world_hint = false)

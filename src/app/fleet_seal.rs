@@ -237,6 +237,8 @@ pub enum Kind {
     Calls,
     /// A Parquet file of heartbeats in the center's history store.
     Members,
+    /// A Parquet file of rollups in the center's history store.
+    Rollups,
 }
 
 impl Kind {
@@ -248,6 +250,7 @@ impl Kind {
             Self::Spool => 3,
             Self::Calls => 4,
             Self::Members => 5,
+            Self::Rollups => 6,
         }
     }
 
@@ -259,6 +262,7 @@ impl Kind {
             Self::Spool => "spool",
             Self::Calls => "calls",
             Self::Members => "members",
+            Self::Rollups => "rollups",
         }
     }
 
@@ -270,6 +274,7 @@ impl Kind {
             3 => Some(Self::Spool),
             4 => Some(Self::Calls),
             5 => Some(Self::Members),
+            6 => Some(Self::Rollups),
             _ => None,
         }
     }

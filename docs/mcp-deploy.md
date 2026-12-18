@@ -2228,7 +2228,7 @@ Check what a client sees with `tools/list`. Against
 
 | `--mcp-tools` | Tools listed |
 |---|---|
-| not given | 80 |
+| not given | 82 |
 | `core` | 9 |
 | `core,vcon` | 16 |
 

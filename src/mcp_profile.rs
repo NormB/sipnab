@@ -173,7 +173,9 @@ pub const BUNDLES: &[(&str, &[&str])] = &[
         "server",
         &[
             "capture_health",
+            "fleet_alerts",
             "fleet_inventory",
+            "fleet_traffic",
             "hep_senders",
             "runtime_stats",
             "server_capabilities",

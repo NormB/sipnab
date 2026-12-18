@@ -382,6 +382,8 @@ mod before_the_launch {
                 "fleet keygen",
                 "fleet serve",
                 "fleet verify",
+                "fleet traffic",
+                "fleet alerts",
             ],
         ),
         // A subcommand word after an option the subcommand does not take:
@@ -569,7 +571,14 @@ mod before_the_launch {
                 "src/cli/fleet_args.rs",
                 "pub enum FleetCommand {",
                 "fleet",
-                vec!["Inventory", "Keygen", "Serve", "Verify"],
+                vec![
+                    "Inventory",
+                    "Keygen",
+                    "Serve",
+                    "Verify",
+                    "Traffic",
+                    "Alerts",
+                ],
             ),
             (
                 "src/cli/g729_args.rs",
@@ -774,7 +783,7 @@ mod before_the_launch {
 
     /// For each row that drops in `early_exit::confine`: the file that carries
     /// out its plan and the text that names the row there.
-    const CONFINE_SITES: [(&str, &str, &str); 15] = [
+    const CONFINE_SITES: [(&str, &str, &str); 17] = [
         (
             "--show-frame",
             "src/app/bootstrap.rs",
@@ -817,6 +826,16 @@ mod before_the_launch {
             "confine(\"fleet inventory\"",
         ),
         ("fleet verify", "src/app/fleet.rs", "\"fleet verify\","),
+        (
+            "fleet traffic",
+            "src/app/fleet_query.rs",
+            "with_center(&flags.center, \"fleet traffic\"",
+        ),
+        (
+            "fleet alerts",
+            "src/app/fleet_query.rs",
+            "with_center(&flags.center, \"fleet alerts\"",
+        ),
         (
             "--vcon-forward",
             "src/app/bootstrap.rs",
