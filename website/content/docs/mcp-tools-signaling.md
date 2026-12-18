@@ -1200,7 +1200,7 @@ not `null`.
 This report bundles what [`triage_call`](@/docs/mcp-tools-core.md#triage-call),
 [`get_sdp_timeline`](#get-sdp-timeline) and [`rtp_stats`](@/docs/mcp-tools-core.md#rtp-stats) answer
 separately, so one call replaces three when you already know which call to read.
-Its `streams` rows carry `mos` and `mos_grounded` as `rtp_stats` does; ask
+Its `streams` rows carry `mos` and `mos_grounded` as `rtp_stats` does. Ask
 `rtp_stats` for `round_trip_note` and the capture-wide sweep.
 
 Unlike the summary rows elsewhere, `from` and `to` here arrive **unfenced**.
