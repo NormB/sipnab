@@ -2173,6 +2173,30 @@ refused: relay (rtpengine at 192.0.2.11:22222) for call gone-1@192.0.2.21: Unkno
 This example writes the harness relay's address as `192.0.2.11` and its
 clients' as `192.0.2.21`.
 
+To print only the calls with a silent direction, add
+`--relay-sessions-problems-only`. The run still asks about every held call
+up to the cap:
+
+```bash
+sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-problems-only --json 2>/dev/null
+```
+
+To keep the verdicts you name, use `--relay-sessions-verdict`:
+
+```bash
+sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-verdict stalled 2>/dev/null
+```
+
+Both apply when you give both. This keeps only the directions that never
+received media:
+
+```bash
+sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-problems-only --relay-sessions-verdict never_received 2>/dev/null
+```
+
+[Ask only for the calls with a problem](@/docs/relay-statistics.md#ask-only-for-the-calls-with-a-problem)
+explains the answer.
+
 ## Dialog
 
 | Flag | Value | Default | Since | Description |
