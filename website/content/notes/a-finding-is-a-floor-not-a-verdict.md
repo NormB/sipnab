@@ -1,7 +1,7 @@
 +++
 title = "Check five things before you act on a sipnab finding"
 date = 2026-09-01
-updated = 2026-10-11
+updated = 2026-12-18
 description = "Five checks, with the command and the field for each, that tell you whether a sipnab finding describes the whole capture and whether it describes a fault."
 
 [extra]
@@ -161,6 +161,7 @@ printf '%s\n' \
   "capture_quality": {
     "degraded": false,
     "ice_role_conflicts": 0,
+    "incomplete_ip_datagrams": 0,
     "interface_dropped_packets": 0,
     "invalid_timestamps": 0,
     "kernel_dropped_packets": 0,
@@ -181,7 +182,10 @@ Read `dialog_count: 0` next to `unanalysed_sip_messages: 10` this way:
 The `capture_quality` block counts packets the capture lost or could not use.
 Examples are `kernel_dropped_packets` and `undecodable_frames`.
 [How sipnab reports what a capture missed](@/notes/a-total-that-cannot-say-what-it-missed.md)
-explains each counter.
+explains the six loss counters in this block. The four NAT counters
+(`ice_role_conflicts`, `lapsed_turn_allocation_streams`,
+`lapsed_turn_allocations`, `unanswered_nat_requests`) count network faults,
+not capture loss.
 
 ## Check that a detector was running
 
@@ -205,11 +209,18 @@ printf '%s\n' \
 ```json
 {
   "armed_kinds": [],
+  "capture_identity": {
+    "dialog_generation": 26,
+    "instance": "3c59aa18f262255b43d43a-2",
+    "node": "lab",
+    "stream_generation": 0
+  },
   "detection_armed": false,
   "findings": [],
   "note": "No detection rule is armed on this server, so no finding could have been recorded. An empty findings list here means nothing was watching, NOT that the traffic was clean. Arm a detector with --kill-scanner, --fraud-detect, --digest-leak or --reg-flood and re-run the capture.",
   "observation_gaps": [],
   "returned": 0,
+  "scanner_response": "off",
   "schema_version": 1,
   "source_exhausted": true,
   "source_stopped_early": false,
@@ -232,7 +243,7 @@ printf '%s\n' \
 ```
 
 ```json
-{"armed_kinds":["scanner"],"detection_armed":true,"observation_gaps":[],"returned":0,"schema_version":1,"source_exhausted":true,"source_stopped_early":false,"total_matched":0,"truncated":false}
+{"armed_kinds":["scanner"],"capture_identity":{"dialog_generation":26,"instance":"3c5b0118f262256fe7b86d-2","node":"lab","stream_generation":0},"detection_armed":true,"observation_gaps":[],"returned":0,"scanner_response":"not_answering","schema_version":1,"source_exhausted":true,"source_stopped_early":false,"total_matched":0,"truncated":false}
 ```
 
 Only this second answer supports the statement "the scanner detector found

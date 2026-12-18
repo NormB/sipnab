@@ -63,9 +63,9 @@ Every block on this page ran as written, in order, on 2026-10-12.
 
 | Software | Version |
 |---|---|
-| FreeSWITCH | 1.11.3, the current release, built from the release archive on `files.freeswitch.org` |
-| sofia-sip (FreeSWITCH's SIP stack) | 1.13.18, built from the `v1.13.18` tag of `github.com/freeswitch/sofia-sip` |
-| spandsp (FreeSWITCH's signal-processing library) | 3.1.1, built from the `v3.1.1` tag of `github.com/freeswitch/spandsp` |
+| FreeSWITCH | 1.11.3, the current release when tested (2026-10-12), built from the release archive on `files.freeswitch.org`. FreeSWITCH has released 1.11.4 and 1.11.5 since; the runs on this page used 1.11.3. |
+| sofia-sip (FreeSWITCH's SIP stack) | 1.13.18, built from the `v1.13.18` tag of `github.com/freeswitch/sofia-sip` (the latest tag on 2026-12-18 is `v1.13.20`) |
+| spandsp (FreeSWITCH's signal-processing library) | 3.1.1, built from the `v3.1.1` tag of `github.com/freeswitch/spandsp` (the latest tag on 2026-12-18 is `v3.1.2`) |
 | SIPp (for the test call) | the distribution's `sip-tester`: 3.7.3 on Debian 13, 3.7.2 on Ubuntu 24.04 |
 
 The examples use `192.0.2.10` as the machine's address. Replace it with yours
@@ -182,11 +182,15 @@ server.
 
 FreeSWITCH runs as its own user.
 
-- This unit is the one in the FreeSWITCH source tree,
-  `debian/freeswitch-systemd.freeswitch.service`, with the paths of this
-  build.
+- This unit starts from the one in the FreeSWITCH source tree,
+  `debian/freeswitch-systemd.freeswitch.service`. It uses the paths of this
+  build and puts `-nonat` on the command line. It leaves out that unit's
+  environment variables and file, its `ExecStartPre` ownership fix (the
+  `chown` below does that once), its extra `Requires=` line and its
+  `NoNewPrivileges=false`.
 - FreeSWITCH starts as root.
-  - It raises its own scheduling priority.
+  - It raises its own scheduling priority: with no `-rp`, `-lp` or `-np`
+    flag, 1.11.3 calls `set_auto_priority()`, which sets real-time priority.
   - Then it drops to the `freeswitch` user.
 - `-ncwait` makes `systemctl start` wait until FreeSWITCH is ready to take
   commands:

@@ -17,9 +17,9 @@ This page covers four things:
 
 ## Features
 
-`Cargo.toml`'s `[features]` table has fourteen entries.
+`Cargo.toml`'s `[features]` table has nineteen entries.
 
-- The thirteen named features below.
+- The eighteen named features below.
 - Plus `default`, which is `native, tui, audio, metrics`.
 
 `full` is everything except `wasm` and `bpf`.
@@ -32,8 +32,9 @@ That is not the whole story of what ships.
 
 The RELEASE has both.
 
-- `release.yml` builds the four `*-linux-gnu` matrix
-  entries with `--features full,bpf`.
+- `release.yml` builds the two full `*-linux-gnu` matrix
+  entries with `--features full,bpf`, and the two gnu `-noaudio` entries with
+  the no-audio set plus `bpf`.
 - It installs the two tools.
 - It sets `SIPNAB_BPF_REQUIRED=1`.
   - So a runner missing either tool fails the build.
@@ -74,7 +75,11 @@ On those binaries `--uprobe-backend bpf` still refuses.
 | `mcp-http` | `mcp` + `api` | Streamable-HTTP MCP transport; depends on `api` so both share one axum stack rather than duplicating it. |
 | `plugins` | `native` | The `wasmi` WASM plugin host. **Non-default on purpose** — someone who does not want an interpreter inside their capture tool does not get one. See [`../design/wasm-plugin-api.md`](https://github.com/NormB/sipnab/blob/main/docs/design/wasm-plugin-api.md), which measures the cost at +1.56 MB and 15 crates. |
 | `wasm` | — | The browser analyzer bindings. Lib-only: its test and bin targets are meaningless on the host. |
-| `vcon` | `native` | vCon export: one observed dialog as an unsigned OBSERVER conversation container. **Non-default on purpose** — the stock build gains no conversation-container writer at all. It sits INSIDE `full`, so the pre-commit hook's `cargo test --features full` covers it. sipnab writes the container as an observer: nothing signed, a party `name` only from a `From` or `To` display name and never vouched for, and no `url` — retained audio travels INLINE as base64url or not at all, under a measured size budget the emitter refuses out loud. |
+| `vcon` | `native` | vCon export: one observed dialog as an unsigned OBSERVER conversation container. **Non-default on purpose** — the stock build gains no conversation-container writer at all. It sits INSIDE `full`, so the pre-commit hook's `cargo test --features full` covers it. sipnab writes the container as an observer: nothing signed, a party `name` only from a `From` or `To` display name and never vouched for, and no `url` sipnab vouches for — retained audio travels inline as base64url, under a measured size budget the emitter refuses out loud, or, under a rule with `audio = "url"`, as a file beside the container named by `url` with its `content_hash`, or not at all. |
+| `archive` | `native` | Password-protected capture archives (ZIP and 7z), opened in memory with a password the operator supplies. In `full`. |
+| `opus` | `vcon` | Ogg Opus recordings in vCon containers (`audio_format = "opus"`), from vendored libopus built with cmake. In `full`; not in the musl builds or the gnu `-noaudio` packages. |
+| `g729` | `native` | G.729 decoding for audio export, the live audio route and amplitude measurement; `sipnab g729 install` installs the codebook tables. Pure Rust, so in `full` and in every release binary, musl included. |
+| `fleet-store` | `api` | The fleet center's Parquet history store behind `GET /v1/fleet/calls`. In `full`; not in the musl builds or the `-noaudio` packages. |
 | `bpf` | `native` | The eBPF uprobe backend — the only one that can report the peer address a TLS session went out to, because it pairs each write with its `tcp_sendmsg`. **Outside `full`**: the kernel half needs nightly and `bpf-linker`. Shipped on the four `*-linux-gnu` release artifacts, not on musl or macOS. |
 | `full` | everything but `wasm` and `bpf` | What the pre-commit hook and most local testing use. The released gnu binaries add `bpf` on top. |
 
@@ -375,14 +380,16 @@ It is deliberately **not** in the pre-push hook.
 - And the claim that one exists is what stops someone adding a real check later.
 - A test asserts it stays out.
 
-The two `--skip` flags are technical rather than preferences.
+The three `--skip` flags are technical rather than preferences.
 
 - `cli_goldens` spawns the instrumented binary as 13 parallel child processes.
   They collide on the llvm-cov merge-pool `.profraw`.
 - `wasm_plugin_` shells out to a wasm32 build.
   wasm32 ships no `profiler_builtins`, so the nested build fails `E0463`.
+- `every_example_runs_as_its_comment_documents` runs the built example programs.
+  `cargo llvm-cov` does not build examples, so it could only report "not built".
 
-Both run in full under the plain `cargo test`.
+All three run in full under the plain `cargo test`.
 So the run loses only their coverage contribution.
 That is why this total falls short of the whole suite by design.
 
@@ -591,14 +598,15 @@ Their contents are worth spelling out.
   The pre-commit hook runs `scripts/tests` on every commit except a release-only one, whatever the commit stages: those tests read documentation pages and workflows too.
 - **`check-formal`**: replays every trace of the TLA+ model through the dialog tracker.
 - **`features`** (tier 2): `cargo clippy --no-default-features --features X --tests
-  -- -D warnings` across twenty-one feature sets.
+  -- -D warnings` across twenty-two feature sets.
   - [`.github/feature-combos.txt`](https://github.com/NormB/sipnab/blob/main/.github/feature-combos.txt) lists the sets, the tests that run beside them, what each needs from the machine, and which sets the pre-push hook lints as well (`hook`).
   - The sets: each of `native`, `tls`, `api`, `mcp`, `hep`,
     `metrics`, then `tls,api`, `native,tui,audio`, the default features
     `native,tui,audio,metrics`, `native,tui,tls,hep,api`,
     `native,hep,api,mcp,mcp-http`, each of `bpf`, `vcon`, `opus`, `audio`,
-    `plugins`, `archive` and `g729`, the two reduced sets the release
-    publishes, and `wasm`.
+    `plugins`, `archive` and `g729`, the three reduced sets of the release
+    builds (the third is what the `-noaudio` packages carried up to
+    0.5.251), and `wasm`.
   - Two groups build them one after another, through [`scripts/check-feature-matrix.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-feature-matrix.py) `--group I --pool P`.
     Until 2026-11-03 each set was a hosted job of its own, and those 21 jobs queued for the account's 20 concurrent hosted jobs: on pull request #626's runs they queued up to 29 minutes.
     - The groups run on the two aarch64 runners labeled `overflow`, whose services run at CPUWeight=1, IOWeight=1 and Nice=19, so they use only the CPU and I/O the local gates leave idle.
@@ -687,7 +695,7 @@ The `test` job runs the Linux suite on three runners at once.
   - Its shards do not upload their outputs: the published test count describes the Linux suite.
   - [`tests/support/macos_suite.rs`](https://github.com/NormB/sipnab/blob/main/tests/support/macos_suite.rs) holds the layout, and its cap stays at 45 minutes.
 - Each Linux shard uploads its output, a manifest of what it ran and the YANG exports.
-- `test-results` runs once both pass.
+- `test-results` runs once all three shards pass.
   - `parallel-tests.py merge` refuses the set unless every shard reported exactly once and every target ran in exactly one shard.
   - It writes the outputs in shard order as one `test-output.txt`.
     The published test count is a sum over every binary's `test result` line, so it equals the count of the same suite run in one job.
@@ -707,7 +715,7 @@ Its run ends as failed although no test ran red.
 On 2026-11-12 that happened six times on the hosted macOS runners.
 Main's CI turned red three times, and a release waited 43 minutes for a person to re-run one build job.
 
-[`.github/workflows/rerun-not-acquired.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/rerun-not-acquired.yml) starts when a `CI` or `Release` run completes without success.
+[`.github/workflows/rerun-not-acquired.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/rerun-not-acquired.yml) starts when a `CI`, `CI extended`, `CI full` or `Release` run completes without success.
 The script looks into a run that concluded `failure` or `"cancelled"`, and leaves every other conclusion.
 It runs [`scripts/rerun-not-acquired.py`](https://github.com/NormB/sipnab/blob/main/scripts/rerun-not-acquired.py) from `main`, which reads the jobs of that attempt and their annotations.
 The script re-runs the run's failed jobs when every job of the attempt is in one of these states:
@@ -745,7 +753,7 @@ The script leaves these cases for a person:
 - A self-hosted runner that did not take a job.
   Its annotation has another message.
 - A run past the limit.
-- A workflow other than `CI` and `Release`.
+- A workflow other than those four.
 
 The workflow's one job holds `actions: write` and no other permission.
 GitHub runs the workflow file of the default branch for a `workflow_run` event, and the checkout names no ref.
@@ -838,12 +846,11 @@ python3 scripts/build-third-party-notices.py
 **Read the failure signature before you believe the job names.**
 
 - Exactly the jobs that *execute* the suite fail:
-  - `check` on both platforms
+  - the `test` shards (GitHub then skips `test-results`)
   - `coverage`
-  - the single `features` combination that runs `cargo test`
-- Every check-only `features` combination stays green.
+  - the `features` group that runs the suite
+- Every check-only `features` set stays green, and so does `check`.
 - A real compile break fails those too.
-- `check` runs the tests, and its name reads like "compiles".
 
 On 2026-08-02 this presented as three pull requests each failing five jobs.
 
@@ -864,7 +871,7 @@ Branch protection sets `required_status_checks.strict: true`.
 - So a green pull request shows `BEHIND` whenever `main` moves.
 - Arm auto-merge per pull request rather than racing a manual rebase against your own pushes.
 
-**`install-sh` and `deb-package` are in that list.**
+**The installer and `.deb` steps of the `scripts` job are in that list.**
 
 - They run on every push:
   - the installer test suite plus shellcheck
@@ -979,8 +986,8 @@ During a download outage:
 
 Activate once per clone: `git config core.hooksPath .githooks`.
 
-[`pre-commit`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-commit) runs thirteen numbered gates,
-starting at 0, in order:
+[`pre-commit`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-commit) runs seventeen named steps, in
+order, and two more only when they apply:
 
 - [`scripts/check-rustfmt.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-rustfmt.sh), the pinned nightly rustfmt over every `.rs` file
 - codespell over the paths CI gives it
@@ -998,21 +1005,26 @@ starting at 0, in order:
     suite took a mean of 590 to 671 seconds of every commit in the step logs
     of three worktrees, so the hook left it to CI. The script tests (351 to
     622 seconds) and Vale (60 to 69 seconds) left the hook the same day.
-- the `sipnab-bpf-types` crate's own tests and doctests (gate 2b)
-  - Gate 2 tests the sipnab package only.
+- the `sipnab-bpf-types` crate's own tests and doctests
+  - The source gates test the sipnab package only.
+- the `sipnab-message-check` crate's tests, the binary `commit-msg` runs
 - a generated file staged with the inputs it derives from
 - every feature declaring what its own modules import
 - the privilege-drop path still dropping privileges
+- the lockfile of the fuzz crates matching `Cargo.lock`
 - WASM exports in sync with the site's JS
+- the backlog status table, only when `docs/design/backlog.local.md` exists
+- every RFC citation linked ([`scripts/rfc-links.py`](https://github.com/NormB/sipnab/blob/main/scripts/rfc-links.py))
 - `CHANGELOG.md` as the base has it, after a merge
   ([After a merge of main](#after-a-merge-of-main))
-- the homepage test count still generated, not written into the template,
-  plus the site version matching `Cargo.toml`
+- the Python client tests, only when the commit stages `clients/python/`
+- the homepage test count still generated, not written into the template
+- the site version matching `Cargo.toml`
 - no TODO stubs
 - an advisory notice when a commit touches a file `docs/internals/` cites without
   touching `docs/internals/` itself
 
-Gate 0 is first because it is the cheapest check in either hook (~1.4s
+The `Formatting` step is first because it is the cheapest check in either hook (~1.4s
 against clippy's minutes).
 
 A release-only commit runs a smaller set.
@@ -1021,7 +1033,7 @@ A release-only commit runs a smaller set.
   forward and every changed line is the version, a Since cell of the CLI reference or the
   one CHANGELOG heading. [`test_release_only.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_release_only.py)
   replays the real 0.5.238 and 0.5.237 release commits against it.
-- The hook then skips clippy, the source gates and gate 2b, and runs the release test
+- The hook then skips clippy, the source gates and the two crate test steps, and runs the release test
   targets that `release-only.py tests` prints in their place.
 - The pre-push hook skips its tree gate (formatting) for a push of such commits, as it does
   for a proven tag push, and skips the corpus gate.
@@ -1036,7 +1048,7 @@ A release-only commit runs a smaller set.
 - What it cannot do is catch the slip early.
   A formatting-only failure discovered at push time costs a whole commit-and-push cycle to undo.
 
-Gate 0b, codespell, is here for that same reason.
+The `Codespell` step comes second for that same reason.
 
 - The prose gates once ran only in `pre-push`.
 - So work that satisfied every gate here met them at the push, with the commit already made.
@@ -1103,15 +1115,15 @@ gate every commit, from any worktree.
   - what `pr-text.yml` checks again in CI
   - how to check a pull request description the same way
 
-Two of the thirteen cannot fail the commit.
+Two of the steps cannot fail the commit.
 
-- Gate 6 prints `WARN: N TODO/FIXME comments` and falls through.
+- The `No TODO stubs` step prints `WARN: N TODO/FIXME comments` and falls through.
   It is a count, not a veto.
-- Gate 8 prints `REVIEW` and a list and returns zero.
+- The `Developer-docs coupling` step prints `REVIEW` and a list and returns zero.
   It is a reminder to check the developer pages still read true, not a claim that they don't.
 
-The gate that *does* fail is [`dev_docs_drift_test`](https://github.com/NormB/sipnab/blob/main/tests/dev_docs_drift_test.rs), one of gate 2's source gates.
-It is broader than dead links: twenty-six tests, covering:
+The gate that *does* fail is [`dev_docs_drift_test`](https://github.com/NormB/sipnab/blob/main/tests/dev_docs_drift_test.rs), one of the source gates.
+It is broader than dead links: thirty-four tests, covering:
 
 - cited paths that no longer exist
 - a `()`-suffixed symbol in link text with no matching `fn` left in the workspace
@@ -1127,8 +1139,8 @@ That is still a human's job.
 
 A failing gate names what failed.
 
-- Gate 1 prints every clippy diagnostic with its file and line.
-- Gate 2 prints, in order:
+- The clippy step prints every clippy diagnostic with its file and line.
+- The source gates step prints, in order:
   - the name of each failing test
   - the panic location and assertion message for the first three
   - the `test result: FAILED` summary
@@ -1139,8 +1151,8 @@ Both gates write the whole capture to a log and print that path.
 - The logs are `.git/sipnab-pre-commit-clippy.log` or
   `.git/sipnab-pre-commit-source-gates.log`.
 - Both cap what reaches the terminal at twenty diagnostic lines and twelve lines of panic.
-- When the source gates fail to compile, gate 2 prints the compile errors instead.
-- When it dies without naming a test at all, gate 2 prints the last twenty lines rather than nothing.
+- When the source gates fail to compile, the step prints the compile errors instead.
+- When it dies without naming a test at all, the step prints the last twenty lines rather than nothing.
 - A passing run still prints one line per gate.
 
 Both gates capture their tool's output rather than let it stream.
@@ -1159,7 +1171,7 @@ The naming above prevents that.
 The homepage's automated-test count is not in the template.
 
 - It used to be: a number in [`website/templates/index.html`](https://github.com/NormB/sipnab/blob/main/website/templates/index.html)
-  that gate 5 held to the run.
+  that a pre-commit step held to the run.
 - So every pull request that added a test edited the same line.
 - Any two such pull requests conflicted on it.
 
@@ -1185,14 +1197,14 @@ The script is the one counting rule.
 - It sums the `passed` figure of every line that starts with `test result`.
 - It refuses a run with a `FAILED` binary, with no result line, or with a total of zero.
 
-Gate 5 checks the mechanism:
+The `Homepage test count generated` step checks the mechanism:
 
 - the template still loads the file
 - no literal count has come back
 
 Whether the script still counts a run is CI's to check: the `test-results`
-step above fails on a run it cannot count. Gate 5 read gate 2's run for that
-until gate 2 stopped running the suite (2026-12-02).
+step above fails on a run it cannot count. The pre-commit hook read its own
+suite run for that until it stopped running the suite (2026-12-02).
 
 The data file is in `.gitignore`.
 Adding a test needs no edit to the site.
@@ -1209,7 +1221,8 @@ The matrix has moved twice.
     [`.github/workflows/ci.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/ci.yml), so the two cannot drift.
 - From 2026-09-29 to 2026-10-27 the Features job ran on the project's aarch64 self-hosted runners.
   - The hook stopped repeating it on every push then, and still does not.
-- Since 2026-10-27 it runs on GitHub's `ubuntu-24.04-arm`, as described below.
+- From 2026-10-27 it ran on GitHub's `ubuntu-24.04-arm`.
+- Since 2026-11-03 it runs in two groups on the `overflow` self-hosted runners (tier 2, `ci-extended.yml`), as described above.
 - The script still runs it by hand.
 - Until 2026-12-02 pre-push checked the reduced combinations and linted the
   rows described below. It left them to CI's Features job that day; the row
@@ -1783,7 +1796,7 @@ A directory the process cannot read counts as unreadable, not as empty.
 - A corpus test over zero files passes while proving nothing.
 
 **Naming what failed.** This gate captures cargo's output rather than letting it stream.
-So it follows the same discipline as pre-commit gates 1 and 2:
+So it follows the same discipline as the pre-commit clippy and source gates steps:
 
 - It prints the binary and test name for each failure.
 - It prints the panic location and assertion message for the first three.
@@ -1891,13 +1904,13 @@ That job installs the pinned nightly rustfmt as well as the stable toolchain, be
 
 ## The toolchain
 
-**Rust 1.99.0**, pinned across six files and enforced in none of them
+**Rust 1.99.0**, pinned across nine files and enforced in none of them
 locally:
 
 | Location | Form |
 |---|---|
 | [`.github/actions/rust-toolchain`](https://github.com/NormB/sipnab/blob/main/.github/actions/rust-toolchain/action.yml), which every workflow uses | `default: '1.99.0'` of the `toolchain` input |
-| `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-bpf-types/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
+| `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-bpf-types/Cargo.toml), [`crates/g729/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/g729/Cargo.toml), [`crates/sipnab-message-check/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/crates/sipnab-message-check/Cargo.toml), [`clients/rust/Cargo.toml`](https://github.com/NormB/sipnab/blob/main/clients/rust/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
 | `Dockerfile`, [`harness/sipnab/Dockerfile`](https://github.com/NormB/sipnab/blob/main/harness/sipnab/Dockerfile) | `FROM rust:1.99-slim-trixie@sha256:<digest>` |
 
 - `rust_toolchain_pins_agree` reads the action's default, and any `toolchain: X.Y.Z` a workflow step passes, and requires one version.
@@ -2194,7 +2207,7 @@ The backlog records that decision under GATE2.
 
 `required_linear_history` is off, and that one is correct.
 
-- `main` carries 176 merge commits.
+- `main` carries over a thousand merge commits (1,040 on 2026-12-18).
 - Merging feature branches is how this repository works.
 - So the rule never described it.
 
@@ -2653,7 +2666,7 @@ sequenceDiagram
 
     Dev-&gt;&gt;Dev: land the release PR once its head is green
     Dev-&gt;&gt;Rel: git push origin v0.5.x (pre-push accepts the same-tree PR head)
-    Rel-&gt;&gt;Rel: build matrix (8 targets, bookworm for gnu)
+    Rel-&gt;&gt;Rel: build matrix (7 builds, bookworm for gnu)
     Rel-&gt;&gt;Gate: readelf -V each gnu binary
     Gate--&gt;&gt;Rel: max GLIBC symbol &lt;= 2.36 or fail
     Rel-&gt;&gt;GH: SHA256SUMS.txt + attest-build-provenance
@@ -3065,7 +3078,7 @@ The release runs only on a tag.
 The macOS half of the split runs on no other job there.
 So a break in it would first show on a tag that is already public.
 
-The `symbol-split` job in `ci.yml` closes that gap for Linux on every push and every pull request.
+The `symbol-split` job in `ci-full.yml` closes that gap for Linux on every push to `main`, nightly, on a manual run and on a release pull request.
 `symbol-split-macos` closes it for macOS on every push to `main`, nightly and on a manual run, not on a pull request
 ([The macOS jobs](#the-macos-jobs)).
 
@@ -3483,12 +3496,10 @@ sequenceDiagram
     participant Agg as ci-success
 
     Dev-&gt;&gt;PC: git commit
-    PC--&gt;&gt;Dev: clippy, tests, unwrap scan, wasm sync, versions, TODOs
+    PC--&gt;&gt;Dev: fmt, codespell, clippy, source gates, crate tests, generated files, wasm sync, RFC links, versions, TODOs
     Dev-&gt;&gt;PP: git push
-    PP--&gt;&gt;Dev: fmt, clippy --workspace --all-features, cargo doc, fuzz check
+    PP--&gt;&gt;Dev: signatures, message identity, rustfmt, release-delivery tests, yanked crates, tag gates, corpus
     Dev-&gt;&gt;CI: push lands
-    CI-&gt;&gt;Agg: check, features, audit, fuzz-check
-    CI-&gt;&gt;CI: install-sh, deb-package
-    Note over CI,Agg: install-sh and deb-package run but are NOT required
+    CI-&gt;&gt;Agg: check, check-python, check-formal, test, test-results, scripts, pre-push-scenarios, audit, fuzz-check, code-scanning-clean
     Agg--&gt;&gt;Dev: green or a named failed job
 </pre>

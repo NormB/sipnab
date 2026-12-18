@@ -1,7 +1,7 @@
 +++
 title = "How sipnab reports what a capture missed"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "The counters that say which packets a capture lost or could not use, the markers a partial run adds to its output, and the record that ties an output back to the command that produced it."
 
 [extra]
@@ -32,13 +32,13 @@ that consume that output.
 
 ## What it does
 
-### Five separate loss counters
+### Seven separate loss counters
 
 Each counter has a different cause and a different remedy. So sipnab keeps them
 apart instead of adding them together.
 
 MCP is the Model Context Protocol, the interface an AI agent uses to call
-sipnab's tools. Over MCP, the first four are in the `capture_quality` block of
+sipnab's tools. Over MCP, the first six are in the `capture_quality` block of
 `capture_status`.
 
 | Counter | What it counts | What to do |
@@ -47,6 +47,8 @@ sipnab's tools. Over MCP, the first four are in the `capture_quality` block of
 | `interface_dropped_packets` | Packets the network card or its driver discarded before the capture library saw them. | Look at the network card, its driver or the mirror port. A bigger buffer does not recover these. |
 | `invalid_timestamps` | Packets whose recorded time was unusable, so sipnab stamped them with the current clock. | Nothing is missing, but every timing figure from the run (setup delay, jitter, call quality score, duration) rests on a substituted clock. |
 | `undecodable_frames` | Frames that arrived intact but that no sipnab decoder could read. | Separates "this capture holds no SIP" from "sipnab could not read this capture", which both show zero dialogs. |
+| `snapped_frames` | Frames the capture's own `--snaplen` cut short. | Raise `--snaplen` if you need RTP payload, audio export or a faithful re-emit. |
+| `incomplete_ip_datagrams` | IP datagrams whose first fragment arrived and whose later fragments never did. A SIP message in one is missing. | Fix a capture filter that tests ports: it passes only the first fragment. |
 | `unanalysed_sip_messages` | SIP whose source and destination ports are both outside `--portrange`. | Widen `--portrange` to the ports named in `unanalysed_busiest_ports`. |
 
 `capture_quality.degraded` is `true` when any of the first three counters is
@@ -106,9 +108,10 @@ pipe does not see the exit status.
 
 ### A record of the command
 
-`--run-provenance-file FILE` appends one JSON line to `FILE` at startup. It
-does this before sipnab loads its configuration or opens a capture device. The
-record holds:
+`--run-provenance-file FILE` appends one JSON line to `FILE` at startup.
+sipnab writes it after reading its configuration file, but before that
+configuration takes effect and before it opens a capture device. The record
+holds:
 
 - the command-line arguments,
 - the working directory,
@@ -160,9 +163,9 @@ sipnab -N -q -I cut.pcap --report --no-cli-print
 ```
 
 ```text
-2026-10-16T11:50:34.866269Z ERROR sipnab::capture::file: Error reading pcap file 'cut.pcap': truncated dump file; tried to read 214 captured bytes, only got 178
-2026-10-16T11:50:34.866304Z ERROR sipnab::capture::file: Stopped reading 'cut.pcap' early: Error reading pcap file: truncated dump file; tried to read 214 captured bytes, only got 178. Continuing with the rest of the set.
-2026-10-16T11:50:34.866317Z  WARN sipnab::capture::file: Read 124 packets: 0 of 1 file(s) read in full, 1 stopped early
+2026-12-18T15:17:59.864714Z ERROR sipnab::capture::file: Error reading pcap file 'cut.pcap': truncated dump file; tried to read 214 captured bytes, only got 178
+2026-12-18T15:17:59.864751Z ERROR sipnab::capture::file: Stopped reading 'cut.pcap' early: Error reading pcap file: truncated dump file; tried to read 214 captured bytes, only got 178. Continuing with the rest of the set.
+2026-12-18T15:17:59.864767Z  WARN sipnab::capture::file: Read 124 packets: 0 of 1 file(s) read in full, 1 stopped early
 Call-ID                          From           To             State        Code   Duration   Msgs   PDD      Tags            
 -------------------------------------------------------------------------------------------------------------------------
 1-1966@10.0.2.20                 sipp           test           InCall       200    0s         4      -        -               
@@ -174,9 +177,12 @@ SSRC         PT   Codec    Clock  Source                Destination           Pk
 
 INCOMPLETE RUN — this report does not describe the whole capture:
   - 1 of 1 capture file(s) was not read to the end; every report from this run rests on a partial read
+Stopped reading 'cut.pcap' early: Error reading pcap file: truncated dump file; tried to read 214 captured bytes, only got 178. Continuing with the rest of the set.
+Run incomplete: 1 of 1 capture file(s) was not read to the end; every report from this run rests on a partial read.
 ```
 
-The first three lines go to standard error.
+The first three lines and the last two go to standard error. The run exits
+with status 1. Every output on this page is from sipnab 0.5.299.
 
 ## Record which command produced a result
 
@@ -189,7 +195,7 @@ jq -c '{seq, record, argv, version, instance: .capture.instance}' runs.jsonl
 ```
 
 ```json
-{"seq":1,"record":"run","argv":["sipnab","-N","-q","--node-name","lab","-I","tests/pcap-samples/sip-register.pcap","--analyze","--no-cli-print","--run-provenance-file","runs.jsonl"],"version":"0.5.222 (16f7b0ea) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,wasm,plugins,bpf,vcon,opus,archive,g729","instance":"11ad5f18df001f28e1fb07-1"}
+{"seq":1,"record":"run","argv":["sipnab","-N","-q","--node-name","lab","-I","tests/pcap-samples/sip-register.pcap","--analyze","--no-cli-print","--run-provenance-file","runs.jsonl"],"version":"0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store","instance":"3c201218f2621e8cd345db-1"}
 ```
 
 The record also carries `ts`, `started`, `cwd`, `uid`, `user`, `pid` and
@@ -202,7 +208,7 @@ sipnab -N -q -I tests/pcap-samples/sip-register.pcap --analyze --no-cli-print --
 ```
 
 ```text
-2026-10-16T11:47:59.219735Z ERROR sipnab: --run-provenance-file missing-dir/runs.jsonl: No such file or directory (os error 2). sipnab refuses to run without the provenance record it was asked for -- a missing record would otherwise be indistinguishable from a run nobody asked to record
+--run-provenance-file missing-dir/runs.jsonl: No such file or directory (os error 2). sipnab refuses to run without the provenance record it was asked for -- a missing record would otherwise be indistinguishable from a run nobody asked to record
 ```
 
 ## Limits

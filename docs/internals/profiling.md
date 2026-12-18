@@ -61,7 +61,7 @@ That reads like "perf is not installed". It is.
 
 ```sh
 # Run all of these, in order.
-PERF=/usr/lib/linux-tools/6.8.0-136-generic/perf
+PERF=/usr/lib/linux-tools/6.8.0-155-generic/perf
 $PERF --version        # perf version 6.8.12
 ```
 
@@ -76,7 +76,7 @@ Use that path directly.
 
 ```sh
 # Run all of these, in order.
-PERF=/usr/lib/linux-tools/6.8.0-136-generic/perf
+PERF=/usr/lib/linux-tools/6.8.0-155-generic/perf
 $PERF record --call-graph dwarf -F 999 -o p.data -- \
   target/profiling/sipnab -N -I corpus.pcap --cores 2 --report --no-cli-print
 ```
@@ -170,8 +170,8 @@ That is nothing until it happens 535,000 times on the one thread everything else
 | `dhat` / `heaptrack` / `bytehound` | Heap allocation sites, peak usage, leaks | When the allocator is hot — which, given the finding above, is the likely next question |
 | `coz` (`coz-rs`) | Causal profiling: predicts the end-to-end speedup from optimizing a given function | When a pipeline has several hot spots and you need to know which one actually gates throughput |
 
-The reference host carries `coz` and its `libcoz.so` runtime. It does not
-carry valgrind (checked 2026-08-23).
+The reference host carries `coz` and its `libcoz.so` runtime, and valgrind
+3.22.0 (checked 2026-12-18).
 
 **`coz` deserves a note.**
 
@@ -413,7 +413,9 @@ regression**: 2.32M against 0.5.47's 2.02M.
   - a stream's `first_frame`,
   - a finding's `frame_ref`.
 - That is about 35,000 of 535,000 frames on this corpus.
-- PERF1 in [`docs/design/backlog.md`](../design/backlog.md) closed that on 2026-08-28.
+- PERF1, an entry of [`docs/design/backlog.md`](../design/backlog.md), closed that on 2026-08-28.
+  That file has been a stub since 2026-09-17; the entry is in its history
+  (`git show 75c01a974^:docs/design/backlog.md`).
   It records the measurement it closed on:
   - two release builds off one tree differing only in this change,
   - same harness and corpus,
@@ -429,7 +431,7 @@ regression**: 2.32M against 0.5.47's 2.02M.
   measures 2.05M at two cores against 0.5.83's 2.33M.
 - So roughly 12% of the original regression was never the digest at all.
   It remains unidentified.
-- The same PERF1 entry carries that residue, together with:
+- The same PERF1 entry recorded that residue, together with:
   - the two obvious fixes,
   - the tests that already reject each.
 

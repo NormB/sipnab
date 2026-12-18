@@ -219,12 +219,26 @@ These count events since the process started and only ever climb:
   - `sipnab_capture_kernel_dropped_packets_total`
   - `sipnab_capture_interface_dropped_packets_total`
   - `sipnab_capture_invalid_timestamps_total`
+- the HEP listener and exporter counters:
+  - `sipnab_hep_datagrams_received_total`
+  - `sipnab_hep_datagrams_refused_total`
+  - `sipnab_hep_export_packets_total`
+  - `sipnab_hep_export_failures_total`
+  - `sipnab_hep_export_queued_total`
+  - `sipnab_hep_export_replayed_total`
+  - `sipnab_hep_export_reconnects_total`
+  - `sipnab_hep_export_dropped_total`
+- the two E_SIPNAB_TH_MAP counters:
+  - `sipnab_th_mapping_events_total`
+  - `sipnab_th_mappings_expired_total`
+- `sipnab_security_alerts_total`
+- the `_count`, `_sum` and `_bucket` series of `sipnab_mcp_tool_duration_seconds`
 
 So `rate()` and `increase()` over them mean what they say.
 
-The rest describe what sipnab tracks right now: dialogs, messages, responses,
-streams, diagnosis findings, and the four NAT gauges. Every one of them falls
-as well as rises:
+The dialog, message, response, stream and diagnosis families and the four NAT
+gauges describe what sipnab tracks right now. Every one of them falls as well
+as rises:
 
 - dialogs and streams age out of their stores,
 - a late STUN answer clears an unanswered request,

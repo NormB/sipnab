@@ -5986,7 +5986,7 @@ fn device_default_is_documented_per_platform() -> Result<(), TestError> {
 /// parameter name and reported 41 of 204 — wrong and flattering, because `m`,
 /// `code`, `alg` and `count` all occur in unrelated code. A substring match is
 /// not evidence of parsing. The page now claims only what could be traced to a
-/// real extraction site, and this test holds those three to their accessors:
+/// real extraction site, and this test holds those five to their accessors:
 /// if `top_via_branch` or `from_tag` were removed, the claim becomes false and
 /// the build fails rather than the docs quietly overstating.
 #[test]
@@ -5999,12 +5999,15 @@ fn sip_parameter_claims_match_the_parser() -> Result<(), TestError> {
     // tell a registration from a de-registration, which is what made
     // `DialogState::Expired` reachable.
     let sip_mod = std::fs::read_to_string(repo.join("src/sip/mod.rs"))?;
+    let termination = std::fs::read_to_string(repo.join("src/sip/termination.rs"))?;
 
     // (parameter, the accessor that justifies the claim, where it lives)
     for (param, accessor, source) in [
         ("branch", "fn top_via_branch", &msg),
         ("tag", "fn from_tag", &msg),
         ("expires", "fn registration_expiry", &sip_mod),
+        ("cause", "fn parse_reason_value", &termination),
+        ("text", "fn parse_reason_value", &termination),
     ] {
         assert!(
             source.contains(accessor),
