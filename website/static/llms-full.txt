@@ -19877,10 +19877,12 @@ sipnab -I tests/pcap-samples/sip-problem-call.pcap
 ```
 
 ```text
-  # ▲    Method    From  To    Source              Destination         State      Msgs +Prev    PDD
-> [ ] 1  INVITE    alice bob   192.0.2.10          192.0.2.20          Completed  7    +0.000s  850ms
-  [ ] 2  INVITE    carol dave  192.0.2.30          192.0.2.40          FAILED ⚠   4    +3.000s
-  [ ] 3  INVITE    erin  frank 198.51.100.30       198.51.100.40       FAILED ⚠   4    +3.000s
+  # ▲    Method    From  To     Source             Destination        State      Msgs +Prev    PDD    Duration
+  [ ] 1  INVITE    alice bob    192.0.2.10         192.0.2.20         Completed  7    +0.000s  850ms  20.0s
+  [ ] 2  INVITE    carol dave   192.0.2.30         192.0.2.40         FAILED ⚠   4    +3.000s         1.8s
+  [ ] 3  INVITE    erin  frank  198.51.100.30      198.51.100.40      FAILED ⚠   4    +3.000s         1.8s
+  [ ] 4  INVITE    grace heidi  203.0.113.30       203.0.113.40       FAILED ⚠   4    +3.000s         1.8s
+> [ ] 5  INVITE    ivan  judy   192.0.2.50         192.0.2.60         FAILED ⚠   4    +3.000s         1.8s
 ```
 
 - `⚠` beside the state marks a call with a diagnosis.
@@ -19938,6 +19940,7 @@ Star the answered call and the busy one, then press `c`:
 │  Methods       A: ACK,BYE,INVITE              B: ACK,INVITE  (differs)                                     │
 │                                                                                                            │
 │  Differences: state, final status, message count, methods                                                  │
+│                                                                                                            │
 │  B hints:                                                                                                  │
 │    - Call failed: 486 Busy Here.                                                                           │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -20083,7 +20086,8 @@ In the Save dialog, `Tab` cycles the format:
 - Markdown,
 - WAV,
 - SIPp XML,
-- RTP JSON.
+- RTP JSON,
+- NOTES (your operator notes, the file `--notes` resumes from).
 
 `Enter` writes the file. `Shift+Tab` or `Up` / `Down` cycle the same list. With
 nothing selected, it saves everything.
@@ -20239,12 +20243,13 @@ by default.
 has the fix.
 
 **A key does something other than this page says.** `F1` lists the keys of
-the view you are in, and [Keybindings](keybindings.md) lists every view's.
+every view: read the section for the view you are in.
+[Keybindings](keybindings.md) lists every view's keys too.
 
 ## Where to go next
 
-- `F1` (or `?`) opens context help in any view. It is the fastest way to see
-  what a view can do without leaving it.
+- `F1` (or `?`, except in the Relay statistics view) opens the key reference
+  for every view. Closing it returns to the Call List.
 - [Keybindings](keybindings.md) -- the complete per-view reference, plus
   an annotated visual tour of every screen.
 - [Theme Guide](theme-guide.md) -- recolor the TUI to taste.
@@ -20315,10 +20320,9 @@ Annotated screenshots of every view are in the [TUI visual tour](#tui-views) at 
 | Ctrl+L | Clear calls — Call List only, same as F5 there. During a live capture it asks first: see [Clear confirmation](#clear-confirmation) |
 | v | Show version (with git commit) in the status line |
 | n | Cycle name resolution (Off / Static / DNS) |
-| N | Name the selected address (map IP → host/FQDN) |
 | F | Show the filter the F7 dialog built as a summary or in full on status line 3 **(configurable: `filter_detail`)** |
 | F12 | Toggle mouse capture — off enables the terminal's native drag-to-select (wheel scrolling pauses until re-enabled) |
-| Mouse wheel | Scroll (every view: lists move the selection, text views scroll) |
+| Mouse wheel | Scroll: lists move the selection, text views scroll. The call timeline, packet loss map and capture filter editor ignore it, as does any open popup |
 
 ### Quit confirmation
 
@@ -20682,7 +20686,7 @@ Open with `D` from the Call List or RTP Streams view.
 |-----|--------|
 | Up / k, Down / j | Select stream (worst first) |
 | PgUp / PgDn | Page through streams |
-| Home / End | Jump to best/worst |
+| Home / End | Jump to worst/best |
 | Enter | Open stream detail for the selection |
 | L | Open the packet loss map (RTP loss pattern) for the selection |
 | Esc / q / D | Close (returns to the opening view) |
@@ -20968,9 +20972,10 @@ shows the view against a live relay.
 | Up / k, Down / j | Scroll; in the sessions list, move the cursor |
 | Enter | In the sessions list, open the call under the cursor: its directions and the relay's counters per socket |
 | a | In the sessions views, ask the relay about every held call once (up to `--relay-holdings-max`, 32 by default) |
+| p | In the sessions list, show only the calls with a direction `never_received` or `stalled`; press again for every call |
 | PgUp / PgDn | Page scroll |
 | Home / End | Jump to top/bottom |
-| Esc / S | Close; from one call of the sessions view, Esc returns to the list |
+| Esc / S / q | Close; from one call of the sessions view, Esc returns to the list |
 
 The sessions view refreshes the relay's call list and the call under the
 cursor every `--relay-stats-interval` seconds, or every 2 s without it, and
@@ -20995,14 +21000,14 @@ The help text can run past the screen, so it scrolls.
 |-----|--------|
 | Esc | Cancel and close |
 | Enter | Save to the specified path |
-| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON) |
+| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON -> NOTES) |
 | Shift+Tab / Up | Cycle format backward |
 | Left / Right | Move cursor in filename |
 | Home / End | Jump to start/end of filename |
 | Backspace | Delete character before cursor |
 | (any char) | Insert character |
 
-Save formats: **PCAP**, **PCAP-NG**, **TXT**, **JSON**, **NDJSON**, **CSV**, **Mermaid/HTML**, **Markdown**, **WAV**, **SIPp XML**, **RTP JSON**
+Save formats: **PCAP**, **PCAP-NG**, **TXT**, **JSON**, **NDJSON**, **CSV**, **Mermaid/HTML**, **Markdown**, **WAV**, **SIPp XML**, **RTP JSON**, **NOTES**
 
 **sipnab writes a CSV cell that a spreadsheet would run as a formula as text.**
 
@@ -21366,7 +21371,7 @@ sipnab draws into.
 <pre class="terminal-body"><span class="t-header"> Live capture: eth0    Dialogs: 47 shown of 47    Sort: # ▲    Autoscroll: on</span>
 <span class="t-muted"> Capture filter (BPF): port 5060</span>
 <span class="t-muted"> View filter: none</span>
-<span class="t-muted">  #  Method     From           To             Src IP         Dst IP         State        Msgs  +Prev       PDD</span>
+<span class="t-muted">  #  Method     From           To             Source         Destination    State        Msgs  +Prev       PDD</span>
 <span class="t-selected">▸</span><span class="t-accent"> 1  INVITE     alice          bob            192.0.2.1      192.0.2.2      </span><span class="t-good">InCall</span><span class="t-accent">         12  +0.000s     847ms</span>
   <span class="t-accent">2  INVITE     charlie        dave           192.0.2.3      192.0.2.4      </span><span class="t-warn">Ringing</span><span class="t-accent">         6  +1.234s     --</span>
   <span class="t-accent">3  REGISTER   admin          --             192.0.2.5      192.0.2.1      </span><span class="t-good">Registered</span><span class="t-accent">      4  +0.012s     --</span>
@@ -47866,7 +47871,7 @@ No parameters. Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.c
   "active_dialog_count": 1,        // any non-terminal state
   "ami_cleartext": [],             // see "ami_cleartext" below
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "11dc6818df00304129ea0e-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -47939,8 +47944,8 @@ reports `unknown` rather than a guess.
 changed. Compare it across calls: a higher generation on the same instance means
 the capture grew, and a different instance means `open_capture` loaded a
 different file and every cursor you hold is void. The same object appears on
-`capture_status`, `list_dialogs`, `find_problems`, `tail_dialogs`, `find_correlated`,
-`save_findings`, `open_capture` and the capture-wide `rtp_stats` sweep. `node` names
+every answer of the tools on this page except per-call `rtp_stats`, and on
+`tail_dialogs`, `find_correlated`, `save_findings` and `open_capture`. `node` names
 the box that answered, which decides whose capture a fact came from once an agent
 holds several servers at once.
 
@@ -48242,7 +48247,7 @@ and `updated_at` only when sipnab read an older-stamped message after a newer
 one, as on an `-I` set whose files overlap in time: see
 [Which dialog time to read](output-formats.md#which-dialog-time-to-read-updated_at-or-latest_message_at).
 
-Two more keys appear when sipnab knows them, and are **left out rather than sent
+Three more keys appear when sipnab knows them, and are **left out rather than sent
 as null** when it does not, so an absent key means "not known here":
 
 - `final_status_code` — the final response the call reached. `state` collapses
@@ -48317,6 +48322,8 @@ which holds 1334 dialogs. `limit: 2` therefore reports 2 of 1334 — and says so
   "truncated": true,
   "truncated_by": "rows",
   "next_cursor": "2016-11-17T21:52:35.403349Z|call-2-synth@192.0.2.10",
+  "source_exhausted": true,
+  "source_stopped_early": false,
   "capture_identity": {
     "node": "capture-01",
     "instance": "1ae7318cb5c11b1a306dd-1",
@@ -48370,8 +48377,8 @@ fetching pages and counting rows.
 | `top_n?` | integer? | Bounded by `--mcp-max-rows`, the same setting that bounds dialog rows. `other_count` counts the groups past it. | The same default as any row limit. |
 
 **Returns** `group_by` (echoed), `buckets` (each `{ value, count }`, largest
-first), `other_count`, `distinct_values`, `total_matched`, `capture_identity`
-and `schema_version`.
+first), `other_count`, `distinct_values`, `total_matched`, `source_exhausted`,
+`source_stopped_early`, `capture_identity` and `schema_version`.
 
 The example runs against [`tests/pcap-samples/sipp-branch-scenario.pcapng`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sipp-branch-scenario.pcapng),
 whose 1334 dialogs land in two states, with `top_n: 1` asking for only the
@@ -48386,6 +48393,8 @@ larger one:
   "other_count": 127,
   "distinct_values": 2,
   "total_matched": 1334,
+  "source_exhausted": true,
+  "source_stopped_early": false,
   "capture_identity": {
     "node": "capture-01",
     "instance": "f078218d2bfca5995cf37-2",
@@ -48524,7 +48533,8 @@ a bare array, plus the provenance note as a second content block:
 | `schema_version` | u32 | `1` for this shape. |
 | `capture_identity` | object | Which capture answered. A changed `instance` voids the cursor. |
 
-`snippet` holds the whole raw message, fenced, and stops at 4 KB. Pass `call_id`
+`snippet` holds the whole raw message, fenced, and stops at
+`--mcp-max-body-bytes` (4096 bytes unless the operator changed it). Pass `call_id`
 and `message_index` straight to [`get_message`](mcp-tools-signaling.md#get_message) for the parsed
 form.
 
@@ -48648,7 +48658,7 @@ returned by [`list_dialogs`](#list_dialogs). An unknown one fails with
     "source_header": "Reason"
   },
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -48753,7 +48763,7 @@ The example runs against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github
 // get_dialog { "call_id": "1-1966@10.0.2.20", "max_messages": 1 }
 {
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "14608218e1f875411a76dc-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -49182,6 +49192,8 @@ have no Call-ID.
 | `truncated` | bool | `true` when matches remain after this page. |
 | `truncated_by` | string? | `rows` when the row limit cut the page, `bytes` when the byte budget did. Absent when neither bound cut the page. |
 | `next_cursor` | string? | Pass back to continue. `null` on the final page. |
+| `source_exhausted` | bool | `true` once sipnab has read the capture source to its end. |
+| `source_stopped_early` | bool | `true` when a source's read ended before the source did. |
 | `capture_identity` | object | Which capture answered — see [`capture_status`](#capture_status). A changed `instance` voids every cursor you hold. |
 | `schema_version` | u32 | `1` for this shape. |
 
@@ -49221,6 +49233,7 @@ carries four streams — two PCMU, two G722 — and no dialogs at all:
       "packets": 151,
       "payload_type": 0,
       "quality_intervals": [],
+      "r_factor": 90.79353100045722,
       "round_trip_note": "Not measured. No endpoint reported a round trip for this stream, so latency is unknown rather than good — a stream with clean jitter and no loss can still be unusable on delay alone (ITU-T G.114).",
       "schema_version": 1,
       "src": "127.0.0.1:5094",
@@ -49233,6 +49246,8 @@ carries four streams — two PCMU, two G722 — and no dialogs at all:
   "truncated": true,
   "truncated_by": "rows",
   "next_cursor": "2026-07-08T18:35:27.407583Z|0x0e330af3@127.0.0.1:5094>127.0.0.1:5084",
+  "source_exhausted": true,
+  "source_stopped_early": false,
   "capture_identity": {
     "node": "capture-01",
     "instance": "22fa418cb5c799c57abef-1",
@@ -49242,8 +49257,7 @@ carries four streams — two PCMU, two G722 — and no dialogs at all:
 }
 ```
 
-The sweep adds `frame`, `capture_identity` and the page fields the per-call mode
-omits.
+The sweep adds `capture_identity` and the page fields the per-call mode omits.
 
 **`orphaned` means "no dialog claims this stream", and nothing else.** It is
 `true` exactly when `associated_dialog` is absent, from the stream's first
@@ -74926,7 +74940,7 @@ or later.
   ```
 
   Ubuntu 24.04's kernel has it. Check yours: a Debian 13 virtualization-host
-  kernel checked for this page did not list it. Without it, `--sandbox
+  kernel checked for this page in December 2026 did not list it. Without it, `--sandbox
   best-effort` captures unconfined and says so, and `--sandbox required`
   refuses to start.
 - **For the filter, 0.5.291 or later.** 0.5.290 and earlier refuse
@@ -74940,7 +74954,7 @@ or later.
 
 | Control | Blocks after startup | Does not block |
 |---|---|---|
-| `--sandbox` | Opening, creating or removing any file outside the paths the run names: its `-I` inputs, the directory of `-O`, `--keylog`, `--tls-key`, the allowlist, the crash-report directory. Running another program | Sockets of any kind, files already open, the capture thread's own opens before the sandbox installs |
+| `--sandbox` | Opening, creating or removing any file outside the paths the run names: its `-I` inputs and the directory it unpacked their archives into, the directory of `-O`, `--mcp-file-root`, `--keylog`, `--tls-key`, the allowlist, the crash-report directory. Running another program | Sockets of any kind, files already open, the capture thread's own opens before the sandbox installs |
 | `--seccomp enforce` | Every system call not in the list: the kernel kills the process with `SIGSYS` | Anything a listed call can do |
 
 Features that open files the sandbox does not name fail under it. Measured
@@ -74950,8 +74964,9 @@ on Linux 6.8 with Landlock ABI 4:
   vCon directory 'spool': Permission denied (os error 13). Nothing was
   exported.`
 - `--evidence-out`: `--evidence-out out/ev: Permission denied (os error 13)`.
-- `--alert-exec` commands cannot start, because the ruleset grants no file
-  the right to run. This one comes from reading the code: nobody ran it.
+- `--alert-exec` commands cannot start, because the ruleset a run installs
+  grants no file the right to run. This one comes from reading the code:
+  nobody ran it.
 
 Leave `--sandbox` off on a run that needs one of them.
 
@@ -75022,7 +75037,7 @@ lacks one of the binary's features.
 The image runs as the user `sipnab`. The default seccomp profile of Docker
 lets sipnab install both controls. A live capture names no file, and sipnab
 refuses a sandbox that grants nothing, so give the run a writable output directory
-owned by uid 999:
+owned by uid 999, the uid of `sipnab` in the 0.5.286 and 0.5.299 images:
 
 ```sh
 # Run all of these, in order.
@@ -98109,7 +98124,7 @@ The distinction matters when reasoning about blocking.
 
 Each accepted scrape runs on a short-lived `metrics-conn` thread.
 
-- A `ConnGate` bounds those to 16 in flight.
+- A `ConnGate` bounds those to `--metrics-max-conn` in flight (16 by default).
 - Beyond that, new connections get an immediate `503` rather
   than a thread (SN-02, CWE-770).
 - [`start_metrics_server()`](../../src/output/prometheus_server.rs) spawns the
@@ -98118,7 +98133,7 @@ Each accepted scrape runs on a short-lived `metrics-conn` thread.
 
 ## Named threads
 
-Every long-lived thread and its spawn site.
+Every thread sipnab names, and its spawn site, plus the unnamed ones.
 A name in a backtrace maps straight back to a row here.
 
 **Modes** is the column to trust when asking "does this run headless?"
@@ -98130,21 +98145,37 @@ A name in a backtrace maps straight back to a row here.
 | Thread name | Modes | Spawned by | Role |
 |---|---|---|---|
 | `capture-<device>` | both | [`capture/native.rs`](../../src/capture/native.rs) | One per live device: pcap loop producing `Packet`s. |
+| `capture-<device>-<n>` | both | [`capture/live.rs`](../../src/capture/live.rs) | `--cores N` on a live device where the kernel takes `PACKET_FANOUT`: one thread per fan-out socket, numbered from 0, started by `capture-<device>`. Processing stays on one thread. |
 | `capture-stop:<device>` | both | [`capture/breaker.rs`](../../src/capture/breaker.rs) | Beside each live capture: calls `pcap_breakloop` when a stop is due, for reads that never return by themselves (libpcap's netmap module on a silent link). Joined when its capture ends. |
 | `capture-file` | both | [`capture/native.rs`](../../src/capture/native.rs) | Offline pcap reader feeding the same channel as live capture. |
 | `capture-hep` | both | [`capture/native.rs`](../../src/capture/native.rs) | HEP/EEP receiver on the transport `--hep-listen-transport` names; packets carry asserted addresses and carry a flag HEP-origin. On `udp` this thread reads the datagrams itself. On `tcp` and `tls` it is the accept loop, and the reading happens in the per-connection threads below. |
 | (unnamed per-connection readers) | both | [`capture/hep.rs`](../../src/capture/hep.rs) | One scoped thread per accepted HEP stream connection under `--hep-listen-transport tcp` or `tls`, up to `HEP_MAX_STREAM_CONNECTIONS`, so the listener serves several agents at once and one silent peer cannot stall the rest. Scoped, so no reader outlives the listener; each polls the stop flag on its read timeout, which is what bounds the scope's join. A TLS connection completes its handshake here rather than in the accept loop, for the same reason. |
 | `capture-multi` | both | [`capture/native.rs`](../../src/capture/native.rs) | Supervisor for a multi-device capture set. |
+| `capture-uprobe` | both | [`capture/native.rs`](../../src/capture/native.rs) | `--uprobe-tls`: reads SIP plaintext out of a process's TLS library through kernel uprobes. |
+| `capture-composite` | both | [`capture/native.rs`](../../src/capture/native.rs) | A live device and a HEP listener in one run (`-d` with `-L`): starts both members, which feed one channel. |
+| `hep-send` | both | [`capture/hep_delivery.rs`](../../src/capture/hep_delivery.rs) | `--hep-send`: the bounded store-and-forward queue between the capture and the collector, so a stalled collector never stalls the capture. |
 | `tui-processor` | TUI | [`app/tui_mode.rs`](../../src/app/tui_mode.rs) | The single store writer in TUI mode: drains the channel and runs the pipeline. |
 | (unnamed workers) | batch | [`parallel.rs`](../../src/parallel.rs) | `--cores N` reconstruction workers, spawned with bare `thread::spawn` — they own thread-local stores, so they show as unnamed in a backtrace. |
 | (unnamed per-file readers) | batch | [`parallel.rs`](../../src/parallel.rs) | `--cores N` over a **multi-file** `-I` set: one scoped thread per reader, each reading whole files and handing per-shard batches to the dispatcher, which releases them to the workers in file order. A single-file `-I` has one file and therefore one reader, so it gets none of these — the calling thread reads it, exactly as before. |
 | `servers` | both | [`app/servers.rs`](../../src/app/servers.rs) | One current-thread tokio runtime hosting api, mcp and mcp-http as `JoinSet` tasks. |
 | `metrics-server` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | Raw TCP accept loop for Prometheus scrapes. |
-| `metrics-conn` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | One short-lived thread per accepted scrape, capped at 16 concurrent. |
+| `metrics-conn` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | One short-lived thread per accepted scrape, capped at `--metrics-max-conn` concurrent (16 by default). |
+| `fleet-member` | both | [`app/fleet_member.rs`](../../src/app/fleet_member.rs) | Sends this run's heartbeat to a fleet center (`sipnab fleet serve`) through its spool, started from the `servers` setup. |
+| `actions-watch` | both | [`security/actions/service.rs`](../../src/security/actions/service.rs) | Checks the actions journal against TFPS every 60 s, so it notices a ban TFPS dropped early and records it in the journal. |
+| `mcp-pcap-load` | both | [`mcp/load.rs`](../../src/mcp/load.rs) | MCP `open_capture`: loads the new file into both stores. |
+| `mcp-tls-capture` | both | [`mcp/tls_capture.rs`](../../src/mcp/tls_capture.rs) | MCP `start_tls_capture`: installs the uprobes, writes both stores, and removes the probes before it exits. |
+| `mcp-sweep` | both | [`mcp/sweep.rs`](../../src/mcp/sweep.rs) | One `find_in_captures` job: reads each candidate file into a scratch store, leaving the open capture untouched. |
 | `sipnab-dns` | both | [`names.rs`](../../src/names.rs) | Reverse-DNS resolver draining an `std::sync::mpsc` queue so the render path never blocks on a lookup. Starts only when the run turns reverse DNS on. |
 | `scanner-kill-fwd`, `scanner-kill-rx` | batch | [`process_isolation.rs`](../../src/process_isolation.rs) | The parent's half of the scanner-kill worker, which is a process of its own: `-fwd` writes queued kill requests into the worker's request pipe (the one write that can block, so it is never the capture thread's), `-rx` reads its outcomes into the tally. The worker process runs the decision loop on its main thread between two pumps, `kill-worker-in` and `kill-worker-out`; it is the only process that answers an address the capture supplied, and the process parsing captured traffic holds none of its send sockets. `--kill-scanner` has no TUI path. |
+| `kill-worker-in`, `kill-worker-out` | batch | [`process_isolation/worker_process.rs`](../../src/process_isolation/worker_process.rs) | The two pumps of the scanner-kill worker process, described in the row above. They run in that process, not in the one that reads the capture. |
+| `rtpengine-poll` | batch | [`app/relay_poller.rs`](../../src/app/relay_poller.rs) | Fetches the relay's statistics every interval and prints them marked as a poll. Joined when the capture ends. |
+| `relay-ask` | both | [`relay/fan_out.rs`](../../src/relay/fan_out.rs) | Short-lived: one per relay when a question goes to several relays at once, so one slow relay does not hold up the others. |
+| `vcon-enrich` | batch | [`app/vcon_enrich.rs`](../../src/app/vcon_enrich.rs) | The one worker that enriches finished vCons in arrival order, so a slow service holds up enrichment and never the capture. |
+| `disk-floor` | both | [`disk_floor.rs`](../../src/disk_floor.rs) | `--min-free-disk`: checks free space for the rest of the run and asks for the stop below the floor. |
 | `rtpengine-reconcile` | both | [`app/relay_reconciler.rs`](../../src/app/relay_reconciler.rs) | Asks an rtpengine relay which calls it holds, over the relay's read-only `list` and `query`, so a stream the signaling does not explain still gets a Call-ID. Starts only when `--rtpengine-control` names a relay on a live run, and keeps the round trip off the packet path. |
 | `pcap-load` | TUI | [`tui/controllers/file_open.rs`](../../src/tui/controllers/file_open.rs) | Loads a pcap chosen from inside the TUI, writing the live stores. |
+| `relay-stats-ask`, `relay-sessions` | TUI | [`tui/relay_stats.rs`](../../src/tui/relay_stats.rs), [`tui/relay_sessions.rs`](../../src/tui/relay_sessions.rs) | Short-lived: ask the relay for the Relay statistics view, so a slow relay never freezes the UI. |
+| `tfps-observe-ask` | TUI | [`tui/tfps_observe.rs`](../../src/tui/tfps_observe.rs) | Short-lived: asks TFPS for the TFPS observe view off the render thread. |
 | `clipboard` | TUI | [`tui/clipboard.rs`](../../src/tui/clipboard.rs) | Holds the X11/Wayland selection alive after a copy without stalling the UI. |
 | `crash-probe` | tests | [`crash.rs`](../../src/crash.rs) | **Not a production thread.** Only `mod tests` spawns this name, to prove the panic hook records a thread name. It appears in no shipped backtrace. This row exists so the next reader who greps the name does not re-add it as one. |
 
@@ -98225,10 +98256,11 @@ The privilege drop signals every other thread of the process.
   - The calling thread sends each other thread signal 33, and each one makes the same call.
 - A thread that waits in a call with a time limit at that moment gets `EINTR`.
   - Examples: `poll`, and a socket read with a receive timeout.
-  - Measured on a development host: a `poll` with a 3 s limit returned `EINTR` after 0.30 s,
-    when another thread called `setgid`.
+  - Measured on 2026-12-18 (Ubuntu 24.04's glibc, Linux 6.8, aarch64) with a two-thread C program:
+    a `poll` with a 3 s limit returned `EINTR` after 0.29 s,
+    the moment another thread called `setgid`.
 - A read with no time limit starts again.
-  - In the same measurement a `read` on an empty pipe returned its byte, not an error.
+  - In the same measurement a `read` on an empty pipe, written after the `setgid`, returned its byte, not an error.
 
 Four calls make a drop.
 
@@ -98302,7 +98334,9 @@ A command that ends before `bootstrap::launch` does not reach the capture run's 
 Opening a pcap from inside the TUI spawns a second writer.
 
 - The `pcap-load` worker writes the same stores the render thread is reading.
-- That is why every render-side access is `try_read()` and never `read()`.
+- That is why the main render pass uses `try_read()` and skips a frame on contention.
+- A few paths on the UI thread still take a brief blocking `read()`: the
+  clear-confirmation popup and the row lookups for key and wheel handling.
 
 ```mermaid
 sequenceDiagram
@@ -98392,8 +98426,10 @@ dispatcher + N workers.
     - That was a third lock deep in the hot path, with a `posix_spawn` beside it.
   - The full rule and what would re-create that edge are
     in [Invariants, "Dialog before stream, then alerts — one consistent order"](invariants.md#dialog-before-stream-then-alerts--one-consistent-order).
-- **The TUI never blocks:** all render-side store access is `try_read()`.
+- **The main render pass does not block:** it reads the stores with `try_read()`.
   - On contention the frame renders with the previous data.
+  - The exceptions are brief blocking reads on the UI thread: the
+    clear-confirmation popup and the row lookups for key and wheel handling.
   - Counts may be one frame stale. This is deliberate.
   - An adaptive 10 fps active / 2 fps idle tick bounds staleness.
 - **Pause** is an `AtomicBool` checked by the processing thread. No lock.
@@ -98406,7 +98442,7 @@ dispatcher + N workers.
 |---|---|
 | capture → processing | [`capture::channel`](../../src/capture/channel.rs) — a count-capped permit pool over an unbounded crossbeam channel, so idle memory returns to ~0 while backpressure still blocks the sender. A live source pays one channel item per packet (the kill path reacts to single packets); a file source sends batches of 128 through the same channel, one item per batch, with the slot pool divided to keep the same in-flight packet cap |
 | batch main loop | the same [`capture::channel`](../../src/capture/channel.rs) wrapper, not a bare bounded channel: [`batch.rs`](../../src/app/batch.rs) receives on a `capture::channel::PacketRx` exactly as the TUI processor does |
-| `--cores` reader → workers, file input | crossbeam `bounded::<Vec<Packet>>(64)` carrying batches of 128 ([`run_offline_parallel_file()`](../../src/parallel.rs)) — same ~8192 in-flight packet cap, one channel hop per 128 packets instead of per packet |
+| `--cores` reader → workers, file input | crossbeam `bounded::<Vec<Delivery>>(64)` carrying batches of 128 ([`run_offline_parallel_set()`](../../src/parallel.rs)) — same ~8192 in-flight packet cap, one channel hop per 128 packets instead of per packet |
 | `--cores` per-file reader → dispatcher, multi-file input | crossbeam `bounded` carrying one batch per item ([`shard_set_parallel()`](../../src/parallel.rs)). The queue depth is not the bound that matters: `READ_AHEAD_BYTES` caps in **bytes** how far a LATER file's reader may run ahead of the file the dispatcher holds, because a batch is 128 packets of any size and the default snaplen is 65535 |
 | scanner-kill request / response | crossbeam `bounded(256)` from the capture thread to `scanner-kill-fwd`, then pipes to and from the worker process, then `bounded(256)` for the outcome stream ([`process_isolation.rs`](../../src/process_isolation.rs)) |
 | packet path → rtpengine reconciler | `std::sync::mpsc::sync_channel(1024)` ([`orphan_channel()`](../../src/relay/reconcile.rs)) — the capture path offers a relay-side socket and never waits on it: a full queue drops the offer and counts it, because stalling packet processing on a relay round trip is the trade `--rtpengine-control` exists to avoid |
@@ -100127,7 +100163,7 @@ Everything here is `tracefs` and `perf_event_open`.
 - The write is whatever length the application passed.
 - Those two disagree constantly.
 
-The disagreement is not benign. Measured on a live OpenSIPS:
+The disagreement is not benign. Measured on a live OpenSIPS in August 2026:
 
 - A 512-byte fetch ran against a 128-byte SIP message.
 - It returned the message followed by **384 bytes of
@@ -100202,7 +100238,7 @@ The wipe uses `write_volatile`.
   - An offset computed from one is wrong for the other.
 
 The container case is the one that captures nothing while looking healthy.
-Measured on the development host, three distinct files share the path
+Measured on the development host in August 2026, three distinct files shared the path
 `/usr/lib/aarch64-linux-gnu/libssl.so.3`:
 
 | inode | mapped by |
@@ -100268,7 +100304,7 @@ sipnab_<pid>_l<slot>_b<band>
 - Declared the other way round, a clean shutdown leaves every probe attached to
   a production library.
   - A measurement showed this; it is not a theory.
-  - The first end-to-end run leaked four probes exactly that way.
+  - The first end-to-end run, in August 2026, leaked four probes exactly that way.
 
 **Never enable through tracefs.**
 
@@ -100437,11 +100473,13 @@ Nothing can fake the kernel's own record layout.
 
 Everything above runs without privilege. Loading an eBPF program does not.
 
-That asymmetry is not a detail. Through four releases:
+That asymmetry is not a detail. Until 0.5.162 fixed it, as that release's
+CHANGELOG entry records:
 
 - the object built on every run;
 - the suite stayed green;
-- the verifier rejected the program on every kernel that had it.
+- every release artifact that shipped the program failed to load it: the
+  verifier rejected it.
 
 Building had cover. Loading, attaching and reading had none.
 Those are where the failures live.
@@ -100482,7 +100520,7 @@ The judging half is a separate mode (`--classify`), so a test can drive it.
 - It uses the real message from a real attach.
 - It uses the real refusal from the release that failed.
 - A run that prints neither counts as no verdict rather than as a pass.
-  - The four broken releases turned on that distinction.
+  - The releases before that fix turned on that distinction.
 
 Each successful run gets a row here.
 
@@ -103836,6 +103874,11 @@ two size rules skip them rather than invent a threshold.
 
 ## What the corpus can and cannot vouch for
 
+The corpus is a local directory of captures that is not in the repository.
+[`tests/corpus_lint_test.rs`](../../tests/corpus_lint_test.rs) reads it when
+`SIPNAB_CORPUS` names it. The counts on this page come from those runs, made
+between 2026-08-02 and 2026-08-28, and a checkout cannot repeat them.
+
 Three of the syntactic rules report zero against the local corpus. The zeros do
 not all mean the same thing.
 
@@ -103995,7 +104038,7 @@ It fired on 2,182 dialogs of the validation corpus. 2,160 of them were `SUBSCRIB
 
 ## What the corpus says about the nine newest rules
 
-Measured against the local validation corpus:
+Measured on 2026-08-28 against the local validation corpus:
 
 - 62 readable captures,
 - 39,239 dialogs,
@@ -104084,7 +104127,7 @@ The widely held belief is that [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733
 - [section 2.5.1.1](https://www.rfc-editor.org/rfc/rfc4733.html#section-2.5.1.1) says negotiation happens "by out-of-band means, using SDP,
   for example".
 - It never says what an omitted `telephone-event` means.
-- The only sender-side obligation in it is about the `events` parameter.
+- Its only sender-side obligation about negotiation concerns the `events` parameter.
 
 <!-- The paragraph below quotes [RFC 3264 section 7](https://www.rfc-editor.org/rfc/rfc3264.html#section-7) verbatim. Rewording "that were
      listed in the initial offer" to satisfy the passive-voice rule would
@@ -104127,8 +104170,11 @@ SDP." Nothing about attributes.
 
 <!-- vale Google.Passive = YES -->
 
-The attribute sentence is in [RFC 3264 section 8.2](https://www.rfc-editor.org/rfc/rfc3264.html#section-8.2): "the answer MAY omit all attributes present
-previously, and MAY list just a single media format."
+The attribute sentence is in [RFC 3264 section 8.2](https://www.rfc-editor.org/rfc/rfc3264.html#section-8.2), and it covers a stream the
+offer removed at port zero: "Like the offer, the answer MAY omit all attributes
+present previously, and MAY list just a single media format from amongst those
+in the offer." RFC 3264 says nothing about the attributes of a stream the
+answer rejects. The rule applies the section 8.2 MAY to that case by analogy.
 
 - That is a **MAY**, so keeping them is legal.
 - The rule reports at `notice` under `interop`.

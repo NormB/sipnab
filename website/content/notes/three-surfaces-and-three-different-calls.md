@@ -1,7 +1,7 @@
 +++
 title = "Open the sipnab.com sample call in the browser and in the terminal"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "Load the sample call on the sipnab.com analyze page, then open the same capture with sipnab on your own machine: list its dialogs, open it in the terminal interface, and print the report for its one call."
 
 [extra]
@@ -47,7 +47,7 @@ the file instead, replace the path with `sample-call.pcap`.
 ## List what it contains
 
 ```bash
-sipnab -N -I website/static/demos/sample-call.pcap --report --no-cli-print
+sipnab -N -q -I website/static/demos/sample-call.pcap --report --no-cli-print
 ```
 
 ```text
@@ -79,12 +79,12 @@ sipnab -I website/static/demos/sample-call.pcap
 ```
 
 The call list opens with the same seven dialogs. Select a row and press Enter
-to see its message flow. Press F1 for the keys, and Esc to quit.
+to see its message flow. Press F1 for the keys, and Esc, then Enter, to quit.
 
 ## Print the report for the call
 
 ```bash
-sipnab -N -I website/static/demos/sample-call.pcap --call-report call-2c9d47@192.0.2.10 --no-cli-print
+sipnab -N -q -I website/static/demos/sample-call.pcap --call-report call-2c9d47@192.0.2.10 --no-cli-print
 ```
 
 ```text
@@ -104,7 +104,7 @@ Timing:
   Retransmits: 0
 
 SIP Transactions:
-  INVITE -> 100 (6ms) -> 180 (180ms) -> 200 (2420ms)
+  INVITE (SDP) -> 100 (6ms) -> 180 (180ms) -> 200 (SDP) (2420ms)
   ACK
   BYE -> 200 (8468ms)
 
