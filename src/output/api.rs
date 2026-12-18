@@ -6251,6 +6251,9 @@ enum RelayAsk {
         dialogs: Arc<RwLock<DialogStore>>,
         /// The most held calls the ask covers, from [`relay_cap`].
         cap: crate::relay::scan_cap::ScanCap,
+        /// The verdicts to keep, from `problems_only` and `verdict`; `None`
+        /// keeps every direction.
+        keep: Option<Vec<crate::output::query::relay_sessions::MediaVerdict>>,
     },
 }
 
@@ -6562,6 +6565,7 @@ fn relay_rest_answer_with(
             scan,
             dialogs,
             cap,
+            keep,
         } => {
             use crate::output::query::relay_sessions::{
                 Routed, SessionsAsk, relay_sessions_routed,
@@ -6582,13 +6586,24 @@ fn relay_rest_answer_with(
                 &ended,
                 &chrono::Utc::now,
             );
-            let ss = stream_store.read();
-            let counts = crate::output::query::relay_capture::counts_in(&ss);
-            snapshot.attach_rates(
-                &mut rq.rates.lock(),
-                Some(&counts),
-                crate::relay::rate::monotonic_now(),
-            );
+            {
+                let ss = stream_store.read();
+                let counts = crate::output::query::relay_capture::counts_in(&ss);
+                snapshot.attach_capture(
+                    &mut rq.rates.lock(),
+                    Some(&counts),
+                    crate::relay::rate::monotonic_now(),
+                );
+            }
+            {
+                let dialogs = dialogs.read();
+                snapshot.attach_sip(&|c: &str| {
+                    crate::output::query::relay_join::sip_parties(&dialogs, c)
+                });
+            }
+            if let Some(keep) = keep {
+                snapshot.apply_filter(keep);
+            }
             snapshot.body()
         }
         // The answer `--relay-holdings` prints too.
@@ -6952,6 +6967,13 @@ pub struct RelaySessionsParams {
     /// it is lowered to 1024 and the answer says so in `cap_clamped`; 0 is a
     /// 400.
     pub max_calls: Option<u32>,
+    /// `true` to keep only the directions `never_received` or `stalled`, and
+    /// the calls that have one.
+    pub problems_only: Option<bool>,
+    /// Keep only directions with these verdicts, comma-separated:
+    /// `never_received`, `stalled`, `flowing`, `not_reported`. With
+    /// `problems_only`, both apply. An unknown word is a 400.
+    pub verdict: Option<String>,
 }
 
 /// `GET /v1/relay/sessions` — what the live relay holds and whether media
@@ -6963,12 +6985,14 @@ pub struct RelaySessionsParams {
 ///   dialog store).
 /// * `addr` — Client socket address used for rate limiting.
 /// * `headers` — Request headers (auth).
-/// * `params` — an optional `call_id` and `scan`.
+/// * `params` — an optional `call_id`, `scan`, `max_calls`, `problems_only`
+///   and `verdict`.
 ///
 /// # Returns
 ///
 /// 200 with `outcome: ok` and the snapshot, or an ST-S4 classification; 400
-/// for `max_calls=0`; 401/503 from the guard.
+/// for `max_calls=0` or a `verdict` that keeps nothing; 401/503 from the
+/// guard.
 ///
 /// # Side effects
 ///
@@ -6979,12 +7003,12 @@ pub struct RelaySessionsParams {
     path = "/v1/relay/sessions",
     tag = "relay",
     summary = "What the relay holds, and whether media reaches it",
-    description = "Asks the configured relay for its held calls (`list`), then `query` for `call_id` and, with `scan=true`, for every held call up to the cap, `call_id` included: `max_calls`, or `--relay-holdings-max`, or 32. A cap above 1024 is lowered to 1024 and `cap_clamped` names the number asked for and the ceiling; `max_calls=0` is a 400 and sends nothing. For each party's RTP socket it returns a verdict from the relay's own counters and clock: `never_received` (0 packets in and the socket never `confirmed`), `stalled` (its `last packet` more than 2 s behind the newest in the same reply), `flowing`, or `not_reported`. A call with an early media branch has its sockets shown and no verdict. Calls listed and not queried are named in `not_queried`; `truncated` is true when `list` returned as many as asked for. Every value is `relay_reported`, and an absent value is absent, never 0. This TRANSMITS, so it is off unless `--api-allow-relay-query` is set on a live source, and answers `not_permitted`/`not_configured` otherwise. The same snapshot `--relay-sessions --json` prints and the MCP `query_relay` tool returns with `sessions: true`. `outcome` is `ok` or one of five classifications; a refusal is content, not a 4xx.",
+    description = "Asks the configured relay for its held calls (`list`), then `query` for `call_id` and, with `scan=true`, for every held call up to the cap, `call_id` included: `max_calls`, or `--relay-holdings-max`, or 32. A cap above 1024 is lowered to 1024 and `cap_clamped` names the number asked for and the ceiling; `max_calls=0` is a 400 and sends nothing. For each party's RTP socket it returns a verdict from the relay's own counters and clock: `never_received` (0 packets in and the socket never `confirmed`), `stalled` (its `last packet` more than 2 s behind the newest in the same reply), `flowing`, or `not_reported`. A call with an early media branch has its sockets shown and no verdict. Calls listed and not queried are named in `not_queried`; `truncated` is true when `list` returned as many as asked for. Each direction names its SIP `party` and `user`, what this server captured on the socket (`captured`), and `agreement` (`both_counted`, `relay_only`, `capture_only`, `neither`). `problems_only=true` keeps the directions `never_received` or `stalled` and the calls that have one, and `verdict` keeps the verdicts named, comma-separated; a kept call has no sockets, and `filter` counts what was left out. Every value is `relay_reported`, and an absent value is absent, never 0. This TRANSMITS, so it is off unless `--api-allow-relay-query` is set on a live source, and answers `not_permitted`/`not_configured` otherwise. The same snapshot `--relay-sessions --json` prints and the MCP `query_relay` tool returns with `sessions: true`. `outcome` is `ok` or one of five classifications; a refusal is content, not a 4xx.",
     params(RelaySessionsParams),
     security(("bearer" = [])),
     responses(
         (status = 200, description = "outcome=ok with the snapshot, or a classification.", body = schema::RelaySessionsResponse),
-        (status = 400, description = "`max_calls` is 0. Nothing was sent.", body = schema::ProblemJson, content_type = "application/problem+json"),
+        (status = 400, description = "`max_calls` is 0, or `verdict` names no verdict or nothing `problems_only` keeps. Nothing was sent.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 401, description = "No bearer credential, or one this server does not accept.", body = schema::ProblemJson, content_type = "application/problem+json"),
         (status = 503, description = "Over the per-source-IP rate limit of 100 requests per second.", body = schema::ProblemJson, content_type = "application/problem+json"),
     )
@@ -6999,11 +7023,17 @@ async fn get_relay_sessions(
     let rq = state.relay_query.clone();
     let ss = Arc::clone(&state.stream_store);
     let cap = relay_cap(params.max_calls, &rq)?;
+    let keep = crate::output::query::relay_join::verdict_filter(
+        params.problems_only == Some(true),
+        params.verdict.as_deref(),
+    )
+    .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
     let ask = RelayAsk::Sessions {
         call_id: params.call_id,
         scan: params.scan.unwrap_or(false),
         dialogs: Arc::clone(&state.dialog_store),
         cap,
+        keep,
     };
     let body = tokio::task::spawn_blocking(move || relay_rest_answer(&rq, &ask, &ss))
         .await
@@ -8131,6 +8161,9 @@ pub mod schema {
         pub stall_seconds: Option<i64>,
         /// What every reader should know about these verdicts.
         pub notes: Option<Vec<String>>,
+        /// Present on a `problems_only` or `verdict` ask: the verdicts kept
+        /// and how many calls were left out.
+        pub filter: Option<crate::output::query::relay_sessions::SessionsFilter>,
     }
 
     /// `GET /v1/relay/...` — one envelope for every relay route (ST5): the four
@@ -11926,6 +11959,7 @@ mod tests {
                 scan: false,
                 dialogs: Arc::clone(&dialogs),
                 cap: crate::relay::scan_cap::scan_cap(None, None)?,
+                keep: None,
             },
             &empty_streams(),
             Some(&dialogs),
@@ -18491,6 +18525,145 @@ mod tests {
             ..RelayRestConfig::default()
         };
         Ok(build_router(state))
+    }
+
+    /// A relay holding one call whose callee's media never arrived, beside
+    /// a server whose dialog store saw that call answered.
+    struct OneWayRelay;
+
+    impl crate::relay::reconcile::ReadOnlyRelay for OneWayRelay {
+        fn list(
+            &self,
+            _: &crate::security::transmit_guard::TransmitPermit,
+            _: u32,
+        ) -> anyhow::Result<ControlReply> {
+            Ok(ControlReply::Calls(crate::relay::types::Enumeration {
+                call_ids: vec![
+                    "one-way@example.invalid".to_string(),
+                    "two-way@example.invalid".to_string(),
+                ],
+                truncated: false,
+            }))
+        }
+        fn query(
+            &self,
+            _: &crate::security::transmit_guard::TransmitPermit,
+            call_id: &str,
+        ) -> anyhow::Result<ControlReply> {
+            use crate::output::query::relay_join::fixtures::{one_way, two_way};
+            Ok(ControlReply::Call(if call_id.starts_with("one-way") {
+                one_way(call_id)
+            } else {
+                two_way(call_id)
+            }))
+        }
+        fn statistics(
+            &self,
+            _: &crate::security::transmit_guard::TransmitPermit,
+        ) -> anyhow::Result<ControlReply> {
+            anyhow::bail!("never asked")
+        }
+        fn describe(&self) -> String {
+            "one-way relay at 192.0.2.11:22222".to_string()
+        }
+    }
+
+    fn one_way_router() -> Result<axum::Router, TestError> {
+        let mut state = make_state();
+        *state.dialog_store.write() =
+            crate::output::query::relay_join::fixtures::answered_dialogs(&[
+                "one-way@example.invalid",
+                "two-way@example.invalid",
+            ])?;
+        state.relay_query = RelayRestConfig {
+            relay: Some(Arc::new(OneWayRelay)
+                as Arc<dyn crate::relay::reconcile::ReadOnlyRelay + Send + Sync>),
+            permit: Some(live_permit()?),
+            ..RelayRestConfig::default()
+        };
+        Ok(build_router(state))
+    }
+
+    /// `problems_only=true` returns the one-way call's silent direction
+    /// alone, named as the callee with its SIP user, and says what it left
+    /// out.
+    #[tokio::test]
+    async fn success_rest_problems_only_names_the_silent_party() -> Result<(), TestError> {
+        let (status, v) = cap_get(
+            one_way_router()?,
+            "/v1/relay/sessions?scan=true&problems_only=true",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        let calls = v["calls"].as_array().ok_or("calls")?;
+        assert_eq!(calls.len(), 1, "{v}");
+        assert_eq!(calls[0]["call_id"], "one-way@example.invalid", "{v}");
+        let d = &calls[0]["directions"];
+        assert_eq!(d.as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(d[0]["party"], "callee", "{v}");
+        assert_eq!(d[0]["user"], "bob", "{v}");
+        assert_eq!(d[0]["verdict"], "never_received", "{v}");
+        assert_eq!(
+            d[0]["agreement"], "neither",
+            "the server captured no media: {v}"
+        );
+        assert_eq!(v["filter"]["calls_left_out"], 1, "{v}");
+        Ok(())
+    }
+
+    /// Without a filter every direction is named, the caller too.
+    #[tokio::test]
+    async fn success_rest_every_direction_carries_its_party() -> Result<(), TestError> {
+        let (_, v) = cap_get(one_way_router()?, "/v1/relay/sessions?scan=true").await?;
+        assert!(v.get("filter").is_none(), "{v}");
+        let parties: Vec<&str> = v["calls"]
+            .as_array()
+            .ok_or("calls")?
+            .iter()
+            .flat_map(|c| c["directions"].as_array().into_iter().flatten())
+            .filter_map(|d| d["party"].as_str())
+            .collect();
+        assert_eq!(parties, ["caller", "callee", "caller", "callee"], "{v}");
+        Ok(())
+    }
+
+    /// An unknown verdict word is a 400 naming the accepted words, and
+    /// nothing is sent.
+    #[tokio::test]
+    async fn failure_rest_an_unknown_verdict_is_a_400_and_sends_nothing() -> Result<(), TestError> {
+        let relay = CapRelay::new(3);
+        let (status, v) = cap_get(
+            cap_router(&relay, None)?,
+            "/v1/relay/sessions?scan=true&verdict=silent",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+        assert!(v.to_string().contains("never_received"), "{v}");
+        assert_eq!(
+            relay.lists_and_queries()?,
+            (Vec::new(), 0),
+            "rest an unknown verdict is a 400 and sends nothing"
+        );
+        Ok(())
+    }
+
+    /// `problems_only` with a `verdict` naming no problem leaves nothing to
+    /// keep: a 400, not an empty answer.
+    #[tokio::test]
+    async fn failure_rest_problems_only_with_only_flowing_is_a_400() -> Result<(), TestError> {
+        let relay = CapRelay::new(3);
+        let (status, v) = cap_get(
+            cap_router(&relay, None)?,
+            "/v1/relay/sessions?problems_only=true&verdict=flowing",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+        assert_eq!(
+            relay.lists_and_queries()?,
+            (Vec::new(), 0),
+            "a filter pair that keeps nothing sends nothing"
+        );
+        Ok(())
     }
 
     /// The second sessions request reports the rate since the first, from

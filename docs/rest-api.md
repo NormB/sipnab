@@ -5869,6 +5869,17 @@ What the live relay holds, and whether media reaches it each way.
 - `sip_dialog` is `ended` for a call whose SIP dialog this server saw end,
   else `not_seen_ended`: the relay keeps a deleted call for its delete delay,
   30 s by default, and does not mark it.
+- Each direction names its SIP `party` (`caller`, `callee`,
+  `not_in_dialog`, `dialog_not_seen`) and `user`, what this server's
+  capture saw sent to the socket (`captured`), and `agreement`:
+  `both_counted`, `relay_only`, `capture_only` or `neither`. Each call
+  carries its `sip_state`.
+- `?problems_only=true` keeps the directions `never_received` or `stalled`
+  and the calls that have one; `?verdict=<words>` keeps the verdicts named,
+  comma-separated. A kept call has no socket table, and `filter` counts what
+  the answer left out. An unknown word, or a pair that keeps nothing, is a 400 and
+  sends nothing. See
+  [Ask only for the calls with a problem](relay-statistics.md#ask-only-for-the-calls-with-a-problem).
 - Every value is `relay_reported`. A value the relay did not report is
   absent, never 0.
 

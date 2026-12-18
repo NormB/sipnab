@@ -102,6 +102,26 @@ pub struct GateArgs {
         requires = "relay_sessions"
     )]
     pub relay_sessions_call: Option<String>,
+
+    /// With `--relay-sessions`, keep only the directions `never_received` or
+    /// `stalled` and the calls that have one; the other answered calls and
+    /// the calls not queried are counted, not named. REST's
+    /// `problems_only=true`.
+    #[arg(help_heading = "Queries", long, requires = "relay_sessions")]
+    pub relay_sessions_problems_only: bool,
+
+    /// With `--relay-sessions`, keep only directions with these verdicts,
+    /// comma-separated. With `--relay-sessions-problems-only`, both apply.
+    /// REST's `verdict`.
+    #[arg(
+        help_heading = "Queries",
+        long,
+        value_name = "VERDICT",
+        value_delimiter = ',',
+        value_parser = ["never_received", "stalled", "flowing", "not_reported"],
+        requires = "relay_sessions"
+    )]
+    pub relay_sessions_verdict: Option<Vec<String>>,
 }
 
 /// Read and check an `--expect` suite file while the command line is

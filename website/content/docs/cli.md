@@ -1231,6 +1231,8 @@ out the end-of-run summary on stderr.
 | `--relay-holdings-max` | `<CALLS>` | `32` | 0.5.231 | The most held calls one relay ask covers: the Call-IDs `--relay-holdings` asks for, the held calls `--relay-sessions` and the TUI sessions view query, and the default of REST and MCP asks that name no `max_calls`. When the relay returns that many it may hold more, and the answer says so (`truncated` under `--json`). Above 1024 every surface asks for 1024 instead, and the answer says so (`cap_clamped`). A `list` above 32 travels over TCP and needs rtpengine's `listen-tcp-ng`. Needs `--rtpengine-control`; `0` exits 2. How-to: [Choose how many held calls one ask covers](@/docs/relay-statistics.md#choose-how-many-held-calls-one-ask-covers) |
 | `--relay-sessions` | -- | | 0.5.234 | Ask the relay named by `--rtpengine-control` which calls it holds and, for each, whether media reaches it each way; print the answer and exit. Sends one `list`, then one `query` per held call up to `--relay-holdings-max`. Each party's RTP socket gets a verdict from the relay's own counters and clock: `never_received`, `stalled` (no packet for more than 2 s while another socket of the call received one), `flowing` or `not_reported`. A call with an early media branch shows its counters with no verdict. Every value is `relay_reported`. Needs a live source (`-d` or `-L`): on `-I` it asks nothing and exits 2. Exits 0 with the answer and 1 when the relay did not answer its `list`. `--json` prints the body of `GET /v1/relay/sessions?scan=true`. With `--relay-stats-interval N` it asks twice, `N` seconds apart, and prints the second answer with each RTP socket's rate in packets per second and kbit/s (UDP payload, RTP header included); how-to: [Read the rate media arrives at](@/docs/relay-statistics.md#read-the-rate-media-arrives-at). See [Ask the relay whether media reaches it](#ask-the-relay-whether-media-reaches-it). Feature: `native`. How-to: [See whether media reaches the relay](@/docs/relay-statistics.md#see-whether-media-reaches-the-relay) |
 | `--relay-sessions-call` | `<CALL-ID>` | | 0.5.234 | With `--relay-sessions`, ask about this Call-ID only: one `list` and one `query`, without querying the other held calls. REST's `call_id`. Needs `--relay-sessions` |
+| `--relay-sessions-problems-only` | -- | | Unreleased | With `--relay-sessions`, keep only the directions `never_received` or `stalled` and the calls that have one; `filter` counts the other answered calls and the calls not queried, and names none of them. It asks the relay the same requests. REST's `problems_only=true`. Needs `--relay-sessions`. How-to: [Ask only for the calls with a problem](@/docs/relay-statistics.md#ask-only-for-the-calls-with-a-problem) |
+| `--relay-sessions-verdict` | `<VERDICT>` | | Unreleased | With `--relay-sessions`, keep only directions with these verdicts, comma-separated: `never_received`, `stalled`, `flowing`, `not_reported`. With `--relay-sessions-problems-only`, both apply, and a pair that keeps nothing exits 2. REST's `verdict`. Needs `--relay-sessions` |
 | `--top` | `<N>` | `50` | 0.5.230 | How many rows `--count-by`, `--rates-by` or `--talkers` keeps, or `--compare-captures` keeps per dimension, or how many recent dialogs `--endpoint-ip` or `--endpoint-user` lists. One line sums or counts the rest, as `other_count` or `truncated` does under `--json`. Needs one of those flags; `0` exits 2 |
 
 ### Call volume over time
@@ -2170,6 +2172,30 @@ refused: relay (rtpengine at 192.0.2.11:22222) for call gone-1@192.0.2.21: Unkno
 
 This example writes the harness relay's address as `192.0.2.11` and its
 clients' as `192.0.2.21`.
+
+To print only the calls with a silent direction, add
+`--relay-sessions-problems-only`. The run still asks about every held call
+up to the cap:
+
+```bash
+sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-problems-only --json 2>/dev/null
+```
+
+To keep the verdicts you name, use `--relay-sessions-verdict`:
+
+```bash
+sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-verdict stalled 2>/dev/null
+```
+
+Both apply when you give both. This keeps only the directions that never
+received media:
+
+```bash
+sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.11:22222 --relay-sessions --relay-sessions-problems-only --relay-sessions-verdict never_received 2>/dev/null
+```
+
+[Ask only for the calls with a problem](@/docs/relay-statistics.md#ask-only-for-the-calls-with-a-problem)
+explains the answer.
 
 ## Dialog
 

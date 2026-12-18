@@ -1518,6 +1518,10 @@ pub struct QueryRelayParams {
     pub sessions: Option<bool>,
     /// With `sessions`, query every held call, up to `max_calls`.
     pub scan: Option<bool>,
+    /// With `sessions`, keep only never_received or stalled directions.
+    pub problems_only: Option<bool>,
+    /// With `sessions`, keep only these verdicts, comma-separated.
+    pub verdict: Option<String>,
 }
 
 /// One relay-side port, as the relay describes it.
@@ -1783,6 +1787,13 @@ impl SipnabMcp {
             Routed, SessionsAsk, relay_sessions_routed, sip_saw_end,
         };
         let cap = mcp_cap(params.max_calls, access)?;
+        let keep = crate::output::query::relay_join::verdict_filter(
+            params.problems_only == Some(true),
+            params.verdict.as_deref(),
+        )
+        .map_err(|e| {
+            crate::mcp::errors::refuse_param(crate::mcp::errors::Reason::InvalidValue, "verdict", e)
+        })?;
         let ask = SessionsAsk::capped(params.call_id.as_deref(), params.scan == Some(true), cap);
         let dialogs = std::sync::Arc::clone(&self.dialog_store);
         let ended = move |c: &str| sip_saw_end(&dialogs.read(), c);
@@ -1805,11 +1816,28 @@ impl SipnabMcp {
         {
             let ss = self.stream_store.read();
             let counts = crate::output::query::relay_capture::counts_in(&ss);
-            snapshot.attach_rates(
+            snapshot.attach_capture(
                 &mut access.rates.lock(),
                 Some(&counts),
                 crate::relay::rate::monotonic_now(),
             );
+        }
+        {
+            let dialogs = self.dialog_store.read();
+            snapshot
+                .attach_sip(&|c: &str| crate::output::query::relay_join::sip_parties(&dialogs, c));
+        }
+        if let Some(keep) = &keep {
+            snapshot.apply_filter(keep);
+        }
+        // A SIP user is capture-derived free text: fenced here as every MCP
+        // dialog answer fences `from_user` and `to_user`.
+        for d in snapshot
+            .calls
+            .iter_mut()
+            .flat_map(|c| c.directions.iter_mut())
+        {
+            d.user = d.user.as_deref().map(crate::mcp::shape::fence_field);
         }
         RelayAnswer::from_sessions(access.addr, snapshot)
     }
@@ -4657,6 +4685,103 @@ mod relay_handler_tests {
         Ok(())
     }
 
+    /// A server whose dialog store saw `one-way@example.invalid` answered,
+    /// asking a relay that holds it with the callee's media never arriving.
+    fn one_way_server() -> Result<(SipnabMcp, Arc<RelayDouble>), TestError> {
+        let id = "one-way@example.invalid";
+        let relay = Arc::new(RelayDouble {
+            list: Some(ControlReply::Calls(Enumeration {
+                call_ids: vec![id.to_string()],
+                truncated: false,
+            })),
+            query: Some(ControlReply::Call(
+                crate::output::query::relay_join::fixtures::one_way(id),
+            )),
+            ..Default::default()
+        });
+        let dialogs = crate::output::query::relay_join::fixtures::answered_dialogs(&[id])?;
+        Ok((
+            asking(server(dialogs, StreamStore::new(16)), &relay)?,
+            relay,
+        ))
+    }
+
+    /// `problems_only` answers with the silent direction alone, named as the
+    /// callee, its SIP user fenced as every MCP dialog answer fences it.
+    #[tokio::test]
+    async fn problems_only_names_the_silent_party_and_fences_its_user() -> Result<(), TestError> {
+        let (s, _) = one_way_server()?;
+        let v = payload(
+            &s.query_relay(Parameters(QueryRelayParams {
+                sessions: Some(true),
+                scan: Some(true),
+                problems_only: Some(true),
+                ..Default::default()
+            }))
+            .await
+            .map_err(|e| format!("answered: {e:?}"))?,
+        )?;
+        let d = &v["sessions"]["calls"][0]["directions"];
+        assert_eq!(d.as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(d[0]["party"], "callee", "{v}");
+        assert_eq!(d[0]["verdict"], "never_received", "{v}");
+        let user = d[0]["user"].as_str().ok_or("a user")?;
+        assert!(user.contains("bob") && user != "bob", "fenced: {user}");
+        assert_eq!(
+            v["sessions"]["filter"]["verdicts"],
+            serde_json::json!(["never_received", "stalled"]),
+            "{v}"
+        );
+        assert!(
+            v["sessions"]["calls"][0]["tags"]
+                .as_array()
+                .is_some_and(Vec::is_empty),
+            "the compact answer carries no sockets: {v}"
+        );
+        Ok(())
+    }
+
+    /// `verdict` keeps the directions it names, here the caller's flowing
+    /// one.
+    #[tokio::test]
+    async fn a_verdict_keeps_the_directions_it_names() -> Result<(), TestError> {
+        let (s, _) = one_way_server()?;
+        let v = payload(
+            &s.query_relay(Parameters(QueryRelayParams {
+                sessions: Some(true),
+                verdict: Some("flowing".to_string()),
+                call_id: Some("one-way@example.invalid".to_string()),
+                ..Default::default()
+            }))
+            .await
+            .map_err(|e| format!("answered: {e:?}"))?,
+        )?;
+        let d = &v["sessions"]["calls"][0]["directions"];
+        assert_eq!(d.as_array().map(Vec::len), Some(1), "{v}");
+        assert_eq!(d[0]["party"], "caller", "{v}");
+        Ok(())
+    }
+
+    /// An unknown verdict word is `invalid_params` naming the accepted
+    /// words, and nothing is sent.
+    #[tokio::test]
+    async fn an_unknown_verdict_is_refused_before_anything_is_sent() -> Result<(), TestError> {
+        let (s, relay) = one_way_server()?;
+        let e = s
+            .query_relay(Parameters(QueryRelayParams {
+                sessions: Some(true),
+                verdict: Some("silent".to_string()),
+                ..Default::default()
+            }))
+            .await
+            .err()
+            .ok_or("refused")?;
+        assert_eq!(e.code, rmcp::model::ErrorCode::INVALID_PARAMS, "{e:?}");
+        assert!(e.message.contains("never_received"), "{e:?}");
+        assert!(relay.asked().is_empty(), "{:?}", relay.asked());
+        Ok(())
+    }
+
     /// `max_calls` reaches the relay as its own `list` argument.
     #[tokio::test]
     async fn max_calls_is_passed_to_the_relay_unchanged() -> Result<(), TestError> {
@@ -4981,6 +5106,7 @@ mod relay_handler_tests {
             scan: Some(true),
             call_id: Some("held-0003@example.invalid".to_string()),
             max_calls: Some(2),
+            ..QueryRelayParams::default()
         };
         ask_relay(&relay, None, params)
             .await?
@@ -6309,6 +6435,7 @@ mod sessions_answer_tests {
             stall_seconds: 2,
             notes: Vec::new(),
             engines: None,
+            filter: None,
         }
     }
 

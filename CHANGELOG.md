@@ -12,6 +12,12 @@ entry that carries them.
 
 ### Added
 
+- **The relay sessions answer names caller and callee, and sets the capture beside the relay.**
+  - Effect: Each direction carries `party`, the SIP `user`, what the capture saw, and `agreement`: `both_counted`, `relay_only`, `capture_only` or `neither`.
+  - Do: Add `problems_only=true` or `verdict=` (REST, MCP), or `--relay-sessions-problems-only` or `--relay-sessions-verdict` (CLI); `p` in the TUI list.
+  - Limit: `--relay-sessions` reads no SIP or media, so its directions carry no party or capture.
+  - Docs: [Ask only for the calls with a problem](docs/relay-statistics.md#ask-only-for-the-calls-with-a-problem)
+  - Credit: Requested by Giovanni Maruzzelli ([@gmaruzz](https://github.com/gmaruzz)); inspired by irontec/sngrep#581, no sngrep code.
 - **Fleet members send the center a rollup of their ended calls each interval.**
   - Effect: one rollup per `[fleet] rollup_secs` (default 60, `0` sends none) counts calls by next hop, To domain, response class and codec.
   - Effect: its ASR, NER, ACD, setup-time and MOS bins sum across members; it holds no number, URI or Call-ID.

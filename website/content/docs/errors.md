@@ -4579,6 +4579,14 @@ A `--relay-holdings` or `--relay-sessions` run received a cap of 0 that did not 
 
 **Exit code:** 1.
 
+### `--relay-sessions-verdict: {e}`
+
+A `--relay-sessions` run gave `--relay-sessions-problems-only` with a `--relay-sessions-verdict` that names neither `never_received` nor `stalled`, so the two filters together keep nothing. `{e}` says so. sipnab asked the relay nothing.
+
+**What to do:** Drop one of the two flags, or add `never_received` or `stalled` to `--relay-sessions-verdict`.
+
+**Exit code:** 2.
+
 ### `{uuid:?} is not a uuid`
 
 The value you gave `--vcon-fetch` is not a `uuid`, so sipnab requested nothing for it.

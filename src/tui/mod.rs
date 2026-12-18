@@ -1206,12 +1206,16 @@ impl App {
         // The store is read only while a snapshot is in flight: a landed one
         // samples the capture once, for its capture rate.
         if self.relay_sessions.pending() {
+            // Dialogs before streams, the order every reader takes them in.
+            let dialogs = self.dialog_store.read();
             let ss = self.stream_store.read();
             let counts = crate::output::query::relay_capture::counts_in(&ss);
+            let sip = |c: &str| crate::output::query::relay_join::sip_parties(&dialogs, c);
             self.relay_sessions.absorb_rated(
                 now,
                 crate::relay::rate::monotonic_now(),
                 Some(&counts),
+                Some(&sip),
             );
         }
         let access = match &self.relay_query {
