@@ -97014,7 +97014,7 @@ None of them builds anything, so none of them goes through heavy-run.
 - `gh` has a login with write access to the releases and the workflows of `NormB/sipnab`.
 - `ssh <user>@<host>` to the x86_64 OpenSIPS VM works without a password prompt (`BatchMode`), and `sudo` there needs no password.
   That VM has kernel BTF.
-- The services the upgrade must not restart are active on that VM: `opensips`, `vcon-server` and `tfps` by default.
+- The services the upgrade must not restart are active on that VM: `opensips` and `tfps` by default.
 - `git` on this machine signs with an SSH key GitHub lists as a signing key (`gpg.format=ssh`, with `allowedSignersFile` set so `git verify-commit` works), and can push to `NormB/homebrew-tap`.
 
 **Steps.** From a checkout of `main`:

@@ -502,7 +502,7 @@ def main(argv=None, runner=None) -> int:
             # No default: the VM and its account are the operator's, and this
             # repository is public.
             s.add_argument("--host", required=True)
-            s.add_argument("--units", default="opensips,vcon-server,tfps")
+            s.add_argument("--units", default="opensips,tfps")
     try:
         args = p.parse_args(argv)
     except SystemExit:
