@@ -6289,6 +6289,22 @@ characters, or holds another character, after the line number.
 
 **What to do:** Choose a stream id of letters, digits, `.`, `_` and `-`.
 
+### `{name} holds {} values; at most {MAX_KEY_VALUES}`
+
+The center's answer to a call record whose `keys` list `{name}` holds more
+than 16 values, after the line number and `keys:`.
+
+**What to do:** Send call records from a sipnab member, which keeps 16
+values of a list and counts the rest in `left_out`.
+
+### `{name} holds a value that is empty or over {MAX_KEY_BYTES} bytes`
+
+The center's answer to a call record whose `keys` list `{name}` holds an
+empty value or one longer than 256 bytes, after the line number and `keys:`.
+
+**What to do:** Send call records from a sipnab member, which leaves such a
+value out whole.
+
 ### `heartbeat_secs {} is outside {MIN_HEARTBEAT_SECS} to {MAX_HEARTBEAT_SECS}`
 
 The center's answer to a record whose interval is under 1 second or over

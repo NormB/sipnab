@@ -372,6 +372,20 @@ fn a_pushed_record_equals_the_members_rest_answer_and_survives_a_killed_center()
         exc[0]["selected_by"], "failed",
         "a pushed record equals the members rest answer and survives a killed center"
     );
+    assert_eq!(
+        (
+            &exc[0]["keys"]["via_branches"],
+            &exc[0]["keys"]["hop"]["src"],
+            &exc[0]["keys"]["hop"]["dst_port"]
+        ),
+        (
+            &serde_json::json!(["z9hG4bKbusy-0@192.0.2.10"]),
+            &serde_json::json!("192.0.2.10"),
+            &serde_json::json!(5060)
+        ),
+        "the record carries the call's keys beside it: {}",
+        exc[0]["keys"]
+    );
     assert_eq!(both.len(), 2, "{stored:?}");
     for (who, records) in [(&exceptions, &exc), (&all, &both)] {
         for record in records {

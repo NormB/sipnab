@@ -662,6 +662,7 @@ mod with_the_store {
             sent_at: now - chrono::TimeDelta::days(days_ago),
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("call-{seq}@example.com")}),
+            keys: None,
         };
         let store = history(dir.path())?;
         store.file(&[row(40, 1), row(10, 2), row(3, 3), row(2, 4), row(0, 5)])?;
@@ -703,6 +704,7 @@ mod with_the_store {
             sent_at: at,
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("call-{seq}@example.com")}),
+            keys: None,
         }
     }
 
@@ -825,7 +827,7 @@ mod with_the_store {
         };
         let codecs = codecs_of(dir.path(), new)?;
         assert!(
-            codecs.len() == 8 && codecs.iter().all(|c| matches!(c, Compression::ZSTD(_))),
+            codecs.len() == 9 && codecs.iter().all(|c| matches!(c, Compression::ZSTD(_))),
             "success every column of the file the center wrote is zstd: {codecs:?}"
         );
         assert_eq!(

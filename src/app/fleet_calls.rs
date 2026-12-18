@@ -334,6 +334,8 @@ pub struct Selected {
     pub selected_by: &'static str,
     /// The dialog in full ([`crate::output::api::dialog_answer`]).
     pub call: serde_json::Value,
+    /// The identifiers the center joins the call's other legs by.
+    pub keys: super::fleet_correlate::CallKeys,
 }
 
 /// What a member has done with its ended calls since it started.
@@ -443,7 +445,12 @@ impl CallPusher {
             match serde_json::from_str(&answer) {
                 Ok(call) => {
                     self.counts.selected = self.counts.selected.saturating_add(1);
-                    out.push(Selected { selected_by, call });
+                    let keys = super::fleet_correlate::CallKeys::of(dialog, dialogs.xcid_headers());
+                    out.push(Selected {
+                        selected_by,
+                        call,
+                        keys,
+                    });
                 }
                 Err(_) => self.counts.left_out = self.counts.left_out.saturating_add(1),
             }
@@ -452,7 +459,8 @@ impl CallPusher {
     }
 }
 
-/// One call record as the line the center reads, newline included.
+/// One call record as the line the center reads, newline included. `keys`
+/// is left out when `None`, as a member of an earlier release sends it.
 #[must_use]
 pub fn call_line(
     stream: &str,
@@ -460,8 +468,9 @@ pub fn call_line(
     sent_at: DateTime<Utc>,
     selected_by: &str,
     call: &serde_json::Value,
+    keys: Option<&super::fleet_correlate::CallKeys>,
 ) -> String {
-    let mut line = serde_json::json!({
+    let mut record = serde_json::json!({
         "schema_version": super::fleet_center::RECORD_SCHEMA_VERSION,
         "kind": KIND_CALL,
         "stream": stream,
@@ -469,8 +478,14 @@ pub fn call_line(
         "sent_at": sent_at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
         "selected_by": selected_by,
         "call": call,
-    })
-    .to_string();
+    });
+    if let (Some(keys), Some(object)) = (keys, record.as_object_mut()) {
+        object.insert(
+            "keys".to_string(),
+            serde_json::to_value(keys).unwrap_or(serde_json::Value::Null),
+        );
+    }
+    let mut line = record.to_string();
     line.push('\n');
     line
 }
@@ -899,7 +914,7 @@ mod tests {
     #[test]
     fn success_a_call_line_is_one_json_line_with_the_envelope_and_the_call() -> TestResult {
         let call = serde_json::json!({"call_id": "a@example.com", "state": "Failed"});
-        let line = call_line("s-1", 7, at(0), "failed", &call);
+        let line = call_line("s-1", 7, at(0), "failed", &call, None);
         assert!(
             line.ends_with('\n') && line.matches('\n').count() == 1,
             "{line:?}"
@@ -919,7 +934,7 @@ mod tests {
     #[test]
     fn edge_a_call_whose_text_holds_a_line_break_is_still_one_line() {
         let call = serde_json::json!({"reason": "first\nsecond\r\nthird"});
-        let line = call_line("s-1", 1, at(0), "all", &call);
+        let line = call_line("s-1", 1, at(0), "all", &call, None);
         assert_eq!(line.matches('\n').count(), 1, "{line:?}");
         assert!(line.len() > 60 && line.ends_with("}\n"), "{line:?}");
     }
@@ -1047,6 +1062,7 @@ mod tests {
                 at(0),
                 "all",
                 &serde_json::json!({"from": from}),
+                None,
             )
         })
         .collect()
@@ -1429,6 +1445,33 @@ mod tests {
             pusher.counts().selected,
             1,
             "success a failed call is selected with the answer the rest api gives"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_selected_call_carries_the_keys_of_its_dialog_and_sends_them() -> TestResult {
+        let dialogs = store(&[("busy@example.com", End::Busy)]);
+        let mut pusher = CallPusher::new(CallPush::Exceptions, 10);
+        let got = look(&mut pusher, &dialogs);
+        let dialog = dialogs.get("busy@example.com").ok_or("the dialog")?;
+        let want = super::super::fleet_correlate::CallKeys::of(dialog, dialogs.xcid_headers());
+        assert_eq!(
+            got.first().map(|s| &s.keys),
+            Some(&want),
+            "the dialog's keys"
+        );
+        assert_eq!(
+            want.via_branches,
+            ["z9hG4bK1"],
+            "the INVITE's branch is a key"
+        );
+        let line = call_line("s-1", 1, at(0), "failed", &got[0].call, Some(&got[0].keys));
+        let sent: serde_json::Value = serde_json::from_str(&line)?;
+        assert_eq!(
+            sent["keys"],
+            serde_json::to_value(&want)?,
+            "the line sends the keys beside the call"
         );
         Ok(())
     }

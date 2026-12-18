@@ -461,7 +461,14 @@ pub fn spool_calls(
         .iter()
         .zip(first..)
         .map(|(call, seq)| {
-            super::fleet_calls::call_line(&stream.stream, seq, now, call.selected_by, &call.call)
+            super::fleet_calls::call_line(
+                &stream.stream,
+                seq,
+                now,
+                call.selected_by,
+                &call.call,
+                Some(&call.keys),
+            )
         })
         .collect();
     let (batches, left_out) =
@@ -2783,6 +2790,7 @@ mod behavior_tests {
                     "call_id": format!("call-{i}@example.com"),
                     "from": "sip:+12025550101@example.com",
                 }),
+                keys: crate::app::fleet_correlate::CallKeys::bare(chrono::DateTime::UNIX_EPOCH),
             })
             .collect()
     }

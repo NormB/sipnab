@@ -1421,12 +1421,11 @@ impl DialogStore {
         self
     }
 
-    /// The correlation header names this store follows, for tests that check
-    /// an entry point built the store from the configuration. Only the TUI's
-    /// store builder has no other way to show it, so no-`tui` test builds do
-    /// not see it as dead code.
-    #[cfg(all(test, feature = "tui"))]
-    pub(crate) fn xcid_headers(&self) -> &[String] {
+    /// The correlation header names this store follows (`[sip]
+    /// xcid_headers`): what a fleet member reads a call's correlation keys
+    /// with, and what tests check an entry point built the store from.
+    #[must_use]
+    pub fn xcid_headers(&self) -> &[String] {
         &self.xcid_headers
     }
 
@@ -3894,7 +3893,7 @@ thread_local! {
 /// Every RFC 8866 origin tuple `dialog` carried, read from each message's SDP
 /// by `SipMessage::sdp`, so a multipart body's SDP part counts and a body of
 /// another type does not. A malformed origin line contributes nothing.
-fn dialog_origin_keys(
+pub(crate) fn dialog_origin_keys(
     dialog: &SipDialog,
 ) -> std::collections::HashSet<crate::sip::sdp::SdpOriginKey> {
     #[cfg(test)]
@@ -3910,7 +3909,7 @@ fn dialog_origin_keys(
 
 /// Extract the `branch=` parameter value from a Via header value
 /// `via_header`; returns `None` when no `branch=` parameter is present.
-fn extract_via_branch(via_header: &str) -> Option<&str> {
+pub(crate) fn extract_via_branch(via_header: &str) -> Option<&str> {
     via_header
         .split(';')
         .find_map(|param| param.trim().strip_prefix("branch="))

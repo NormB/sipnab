@@ -783,6 +783,17 @@ acknowledges it.
   first, a delivery of call records like a heartbeat.
 - A record's `sent_at` and its `call` are the member's claim. The member's
   name comes from its token, which the center verified.
+- Beside `call`, a record carries `keys`: the identifiers that can tie the
+  call to its other legs on other members. They are the `Session-ID` UUIDs,
+  the values of the `[sip] xcid_headers`, the `P-Charging-Vector`
+  `icid-value` and `related-icid`, the SDP origins and the INVITE Via
+  branches, with the times of the first and last message and the first
+  message's addresses. Each list holds at most 16 values (`MAX_KEY_VALUES`)
+  of at most 256 bytes (`MAX_KEY_BYTES`). The member leaves a longer value
+  out whole and counts it in `left_out`. The center refuses a record over
+  either bound with `400`. `GET /v1/fleet/calls` returns `keys` with the
+  record. A record from a member of release 0.5.299 or earlier has no
+  `keys`, and a center of those releases ignores them.
 
 **Troubleshoot.**
 
@@ -1861,6 +1872,9 @@ store key, and what to do with the files release 0.5.249 wrote.
 zstd at level 1 compresses each of its columns. Releases 0.5.249 to 0.5.253
 wrote the files without compression, and this release reads those in place:
 see [Upgrade a center to compressed history files](#upgrade-a-center-to-compressed-history-files).
+A call record file has a column `keys`, the record's `keys` or `null`.
+Files of release 0.5.299 or earlier have no such column, and this release
+reads them as rows without keys.
 The column `member` is the member's id. The rows are in
 order of member and then of receive time. A row group ends where the member
 changes once it holds 128 rows, and at 10,000 rows at the latest, and each
@@ -2043,8 +2057,9 @@ first one that fails:
 1. It reads the file.
 2. It opens the sealed layer under a key you gave. The layer must hold every
    record whole and name the path the file is at.
-3. It reads the Parquet footer. The schema must be the one this build reads,
-   and this build must read the codec of every column.
+3. It reads the Parquet footer. The schema must be one this build reads
+   (for call records, with or without the `keys` column), and this build
+   must read the codec of every column.
 4. It builds every row: each JSON value, send time and text must parse.
 5. It compares the rows with the path. Every row's receive time must be on
    the UTC day of the `date=` directory. The earliest and the latest receive

@@ -131,6 +131,10 @@ pub trait Row: Clone + Sized {
     /// The Parquet schema of the class's files. The first column is the
     /// receive time in nanoseconds since 1970.
     const SCHEMA: &'static str;
+    /// The schemas of the class's files that earlier releases wrote, which
+    /// this build still reads. Each is [`Self::SCHEMA`] without columns at
+    /// its end.
+    const EARLIER_SCHEMAS: &'static [&'static str] = &[];
     /// What a row is called in a message.
     const NOUN: &'static str;
     /// The name of the column that carries a filter for a point question,
@@ -193,7 +197,8 @@ pub const MAX_LIMIT: usize = 1000;
 /// The longest `call_id` a question may carry, in bytes.
 pub const MAX_CALL_ID_BYTES: usize = 1024;
 
-/// The Parquet schema of a call record file.
+/// The Parquet schema of a call record file. `keys` is the JSON of the
+/// call's [`super::fleet_correlate::CallKeys`], or `null`.
 const CALLS_SCHEMA: &str = "message call {
     required int64 received_at (TIMESTAMP(NANOS,true));
     required binary member (STRING);
@@ -203,7 +208,24 @@ const CALLS_SCHEMA: &str = "message call {
     required binary selected_by (STRING);
     required binary call_id (STRING);
     required binary call (JSON);
+    required binary keys (JSON);
 }";
+
+/// The Parquet schema of a call record file up to release 0.5.299, before
+/// the `keys` column.
+const CALLS_SCHEMA_0_5_299: &str = "message call {
+    required int64 received_at (TIMESTAMP(NANOS,true));
+    required binary member (STRING);
+    required binary stream (STRING);
+    required int64 seq (INTEGER(64,false));
+    required binary sent_at (STRING);
+    required binary selected_by (STRING);
+    required binary call_id (STRING);
+    required binary call (JSON);
+}";
+
+/// The place of the `keys` column in [`CALLS_SCHEMA`].
+const COL_KEYS: usize = 8;
 
 /// The Parquet schema of a heartbeat file.
 const MEMBERS_SCHEMA: &str = "message heartbeat {
@@ -320,6 +342,7 @@ impl Row for IntakeRecord {
     const CLASS: &'static str = CLASS_CALLS;
     const KIND: Kind = Kind::Calls;
     const SCHEMA: &'static str = CALLS_SCHEMA;
+    const EARLIER_SCHEMAS: &'static [&'static str] = &[CALLS_SCHEMA_0_5_299];
     const NOUN: &'static str = "call record";
     const FILTER_COLUMN: Option<&'static str> = Some("call_id");
 
@@ -355,6 +378,10 @@ impl Row for IntakeRecord {
             .iter()
             .map(|row| serde_json::to_vec(&row.call).map_err(|e| e.to_string()))
             .collect::<Result<Vec<Vec<u8>>, String>>()?;
+        let keys = rows
+            .iter()
+            .map(|row| serde_json::to_vec(&row.keys).map_err(|e| e.to_string()))
+            .collect::<Result<Vec<Vec<u8>>, String>>()?;
         Ok(vec![
             received_column(rows)?,
             text_column(rows, |row| row.member.clone().into_bytes()),
@@ -364,6 +391,7 @@ impl Row for IntakeRecord {
             text_column(rows, |row| row.selected_by.clone().into_bytes()),
             text_column(rows, |row| call_id_of(row).as_bytes().to_vec()),
             Column::Texts(calls),
+            Column::Texts(keys),
         ])
     }
 
@@ -375,11 +403,21 @@ impl Row for IntakeRecord {
         let sent = texts(columns, 4)?;
         let selected = texts(columns, 5)?;
         let calls = texts(columns, 7)?;
+        // A file of release 0.5.299 or earlier has no keys column.
+        let keys = (columns.len() > COL_KEYS)
+            .then(|| texts(columns, COL_KEYS))
+            .transpose()?;
         rows.iter()
             .map(|&row| {
                 let call = serde_json::from_slice(bytes_at(calls, row)?).map_err(|e| {
                     format!("parquet: row {} has a call that is not JSON: {e}", row + 1)
                 })?;
+                let keys = match keys {
+                    Some(keys) => serde_json::from_slice(bytes_at(keys, row)?).map_err(|e| {
+                        format!("parquet: row {} has keys that are not keys: {e}", row + 1)
+                    })?,
+                    None => None,
+                };
                 Ok(Self {
                     kind: super::fleet_intake::IntakeKind::Call,
                     member: text(members, row)?,
@@ -389,6 +427,7 @@ impl Row for IntakeRecord {
                     sent_at: sent_time(sent, row)?,
                     selected_by: text(selected, row)?,
                     call,
+                    keys,
                 })
             })
             .collect()
@@ -488,6 +527,7 @@ impl Row for RollupRow {
                     sent_at: sent_time(sent, row)?,
                     selected_by: super::fleet_rollups::KIND_ROLLUP.to_string(),
                     call,
+                    keys: None,
                 }))
             })
             .collect()
@@ -1136,9 +1176,10 @@ fn encode_grouped<R: Row>(rows: &[R], per_group: usize) -> Result<Vec<u8>, Strin
     encode_cut(rows, per_group, per_group, codec()?)
 }
 
-/// [`encode`] without a codec: the file releases 0.5.249 to 0.5.253 wrote
-/// for `rows`. Tests build the files of those releases with it; no build
-/// writes them.
+/// [`encode`] without a codec, in the class's first schema
+/// ([`Row::EARLIER_SCHEMAS`], else [`Row::SCHEMA`]): the file releases
+/// 0.5.249 to 0.5.253 wrote for `rows`. Tests build the files of those
+/// releases with it; no build writes them.
 ///
 /// Public and hidden, as the test helpers of `tui/test_api.rs` are: the
 /// integration suite (`tests/fleet_history_test.rs`) is another crate and
@@ -1150,11 +1191,18 @@ fn encode_grouped<R: Row>(rows: &[R], per_group: usize) -> Result<Vec<u8>, Strin
 /// As [`encode`].
 #[doc(hidden)]
 pub fn encode_uncompressed<R: Row>(rows: &[R]) -> Result<Vec<u8>, String> {
-    encode_cut(
+    let schema = R::EARLIER_SCHEMAS.first().copied().unwrap_or(R::SCHEMA);
+    let width = parquet::schema::parser::parse_message_type(schema)
+        .map_err(parquet_error)?
+        .get_fields()
+        .len();
+    encode_schema(
         rows,
+        schema,
         GROUP_ROWS,
         ROWS_PER_GROUP,
         parquet::basic::Compression::UNCOMPRESSED,
+        &|_, columns| columns.truncate(width),
     )
 }
 
@@ -1263,13 +1311,26 @@ pub(crate) fn encode_with<R: Row>(
     codec: parquet::basic::Compression,
     edit: &dyn Fn(usize, &mut Vec<Column>),
 ) -> Result<Vec<u8>, String> {
+    encode_schema(rows, R::SCHEMA, least, most, codec, edit)
+}
+
+/// [`encode_with`] in the Parquet schema `schema`, which `edit` makes the
+/// columns of a row group fit.
+fn encode_schema<R: Row>(
+    rows: &[R],
+    schema: &str,
+    least: usize,
+    most: usize,
+    codec: parquet::basic::Compression,
+    edit: &dyn Fn(usize, &mut Vec<Column>),
+) -> Result<Vec<u8>, String> {
     use parquet::file::properties::{EnabledStatistics, WriterProperties};
     use parquet::file::writer::SerializedFileWriter;
     use parquet::schema::types::ColumnPath;
     if rows.is_empty() {
         return Err("no rows: a file holds at least one".to_string());
     }
-    let schema = parquet::schema::parser::parse_message_type(R::SCHEMA).map_err(parquet_error)?;
+    let schema = parquet::schema::parser::parse_message_type(schema).map_err(parquet_error)?;
     let mut properties = WriterProperties::builder()
         .set_created_by("sipnab".to_string())
         .set_statistics_enabled(EnabledStatistics::Chunk)
@@ -1400,7 +1461,10 @@ fn decode_by<R: Row>(
         .map_err(parquet_error)?;
     let expected = parquet::schema::parser::parse_message_type(R::SCHEMA).map_err(parquet_error)?;
     let found = reader.metadata().file_metadata().schema();
-    if *found != expected {
+    let earlier = R::EARLIER_SCHEMAS.iter().any(|schema| {
+        parquet::schema::parser::parse_message_type(schema).is_ok_and(|schema| *found == schema)
+    });
+    if *found != expected && !earlier {
         return Err(format!(
             "parquet: the file's schema is not the {} schema this build reads",
             R::NOUN
@@ -2783,6 +2847,7 @@ mod store_tests {
                 "call_id": format!("call-{seq}@example.com"),
                 "from": "sip:+12025550101@example.com",
             }),
+            keys: None,
         }
     }
 
@@ -3615,6 +3680,7 @@ mod tests {
                 "from": "sip:+12025550101@example.com",
                 "to": "sip:+12025550102@example.com",
             }),
+            keys: None,
         }
     }
 
@@ -4750,6 +4816,7 @@ mod members_tests {
             sent_at: at_ms(ms - 250),
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("call-{seq}@example.com")}),
+            keys: None,
         }
     }
 
@@ -5660,6 +5727,7 @@ mod codec_tests {
                     "stream_generation": 2,
                 },
             }),
+            keys: None,
         }
     }
 
@@ -5912,6 +5980,59 @@ mod codec_tests {
 
     // ----- success -----
 
+    /// `rows`, each with keys that name the Session-ID UUID `call-<seq>`.
+    fn keyed(rows: Vec<IntakeRecord>) -> Vec<IntakeRecord> {
+        rows.into_iter()
+            .map(|mut row| {
+                let mut keys = crate::app::fleet_correlate::CallKeys::bare(row.sent_at);
+                keys.session_ids = vec![format!("call-{}", row.seq)];
+                row.keys = Some(keys);
+                row
+            })
+            .collect()
+    }
+
+    #[test]
+    fn success_a_call_row_reads_back_with_its_keys() -> TestResult {
+        let rows = keyed(calls(2, 3));
+        let read = decode::<IntakeRecord>(encode(&rows)?, &every())?;
+        assert_eq!(
+            read.rows, rows,
+            "every row, keys included, reads back as filed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_calls_file_of_release_0_5_299_reads_without_keys() -> TestResult {
+        let rows = calls(1, 3);
+        let file = encode_uncompressed(&rows)?;
+        assert_eq!(codecs_of(&file)?.len(), 8, "the file has no keys column");
+        let read = decode::<IntakeRecord>(file, &every())?;
+        assert_eq!(read.rows, rows, "its rows read back, with no keys");
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_keys_value_that_is_not_keys_refuses_the_file() -> TestResult {
+        let rows = keyed(calls(1, 2));
+        let file = encode_with(
+            &rows,
+            GROUP_ROWS,
+            ROWS_PER_GROUP,
+            codec()?,
+            &|_, columns| {
+                columns[COL_KEYS] = Column::Texts(vec![b"{\"x\":1}".to_vec(); 2]);
+            },
+        )?;
+        let why = refusal(file)?;
+        assert!(
+            why.starts_with("parquet: row 1 has keys that are not keys"),
+            "the row is named: {why}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn success_the_codec_is_zstd_at_level_1() -> TestResult {
         let level = parquet::basic::ZstdLevel::try_new(1)?;
@@ -5928,8 +6049,8 @@ mod codec_tests {
         let codecs = codecs_of(&encode(&calls(1, 5))?)?;
         assert_eq!(
             codecs,
-            vec![codec()?; 8],
-            "success the eight columns of a call record file are zstd"
+            vec![codec()?; 9],
+            "success the nine columns of a call record file are zstd"
         );
         Ok(())
     }
@@ -5950,8 +6071,8 @@ mod codec_tests {
         let file = encode_grouped(&calls(1, 10), 3)?;
         assert_eq!(
             (group_rows_of(&file)?, codecs_of(&file)?),
-            (vec![3, 3, 3, 1], vec![codec()?; 32]),
-            "success each of four row groups has its eight columns in zstd"
+            (vec![3, 3, 3, 1], vec![codec()?; 36]),
+            "success each of four row groups has its nine columns in zstd"
         );
         Ok(())
     }
@@ -6053,8 +6174,8 @@ mod codec_tests {
         let codecs = codecs_of(&only_file::<IntakeRecord>(&history)?)?;
         assert_eq!(
             codecs,
-            vec![codec()?; 16],
-            "success the eight columns of both row groups of the file a filing wrote are zstd"
+            vec![codec()?; 18],
+            "success the nine columns of both row groups of the file a filing wrote are zstd"
         );
         let answer = ask::<IntakeRecord>(&history, &every())?;
         assert_eq!(
@@ -6490,7 +6611,7 @@ mod codec_tests {
         let file = encode(std::slice::from_ref(&row))?;
         assert_eq!(
             codecs_of(&file)?,
-            vec![codec()?; 8],
+            vec![codec()?; 9],
             "edge a file of one row is zstd"
         );
         let read = decode::<IntakeRecord>(file, &every())?;
@@ -6525,7 +6646,7 @@ mod codec_tests {
         let file = encode(&rows)?;
         assert_eq!(
             (group_rows_of(&file)?, codecs_of(&file)?),
-            (vec![10_000, 1], vec![codec()?; 16]),
+            (vec![10_000, 1], vec![codec()?; 18]),
             "edge 10,001 rows of one member are a full row group and a group of one, both zstd"
         );
         let read = decode::<IntakeRecord>(file, &Query::all())?;
@@ -6759,7 +6880,7 @@ mod codec_tests {
             let parquet = unseal(&file.rel, &sealed, &history.keys, Kind::Calls)?;
             assert_eq!(
                 codecs_of(&parquet)?,
-                vec![codec()?; 8],
+                vec![codec()?; 9],
                 "edge {} is zstd",
                 file.rel
             );
@@ -6910,6 +7031,7 @@ mod wanted_tests {
                 "state": "Failed",
                 "final_status_code": 486,
             }),
+            keys: None,
         }
     }
 
@@ -8326,6 +8448,7 @@ mod layout_tests {
             sent_at: at_ms(ms - 250),
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("call-{seq}@example.com")}),
+            keys: None,
         }
     }
 
@@ -10491,6 +10614,7 @@ mod stop_tests {
             sent_at: at_ms(ms - 250),
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("call-{seq}@example.com")}),
+            keys: None,
         }
     }
 
