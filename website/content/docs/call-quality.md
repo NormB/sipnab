@@ -39,7 +39,7 @@ The examples read
 a public capture of one call with a lossy stream, and
 [`tests/fixtures/rtcp-xr-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/rtcp-xr-call.pcap),
 a generated call whose far end sends RTCP. The output came from sipnab
-0.5.232.
+0.5.232, and the 0.5.299 release printed the same on 2026-12-18.
 
 ## Read each stream's score
 
@@ -451,7 +451,8 @@ Troubleshoot:
   `dst` and `session` need `ssrc`.
 - `No stream on this call carries a codec that decodes to WAV`, or
   `No audio payload retained`: the stream has nothing sipnab can decode. REST
-  answers `422`; MCP answers `internal_error` (-32603) with the same reason.
+  answers `422`; MCP answers `internal_error` (-32603) with the same reason,
+  after `writing <path>:`.
   Another stream is never written in its place.
 
 ## Check that it worked

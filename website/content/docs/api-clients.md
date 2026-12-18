@@ -142,8 +142,10 @@ sipnab -N -I capture.pcap --filter "state == 'Failed'" --json \
 ```
 
 To handle errors in a script, branch on the status code.
-The server returns 503, not 429, when a rate limit or the connection cap turns
-the request away:
+The server returns 503, not 429, when the per-peer rate limiter or the
+in-flight request cap turns the request away. (The security-action routes,
+such as a TFPS ban, answer 429 with `Retry-After` when their own throttle
+refuses.)
 
 ```bash
 # Run all of these, in order.
@@ -221,7 +223,8 @@ class SipnabClient:
 
         The REST API supports filtering by `state` (exact match against
         DialogState e.g. 'Failed', 'Completed', 'InCall') and `from` (regex).
-        For full DSL filtering use the MCP server's list_dialogs tool.
+        For full DSL filtering pass `filter` (any `--filter` expression or
+        alias) to /v1/dialogs: self._get("/v1/dialogs", filter="problems").
         """
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if state:
@@ -840,7 +843,7 @@ scrape_configs:
     scrape_interval: 15s
 ```
 
-> **Tip:** The metrics endpoint is lightweight. It is suitable for 5-15 second scrape intervals.
+> **Tip:** A scrape is small next to a 15-second interval. On 2026-12-18, sipnab 0.5.299 serving a 535,000-packet capture of 5,000 calls answered five `/metrics` scrapes of 8,735 bytes in 5 to 119 ms each, on a busy 14-core aarch64 host.
 > The repo ships a sample Grafana dashboard JSON. The repository includes it at [`contrib/grafana/sipnab-dashboard.json`](https://github.com/NormB/sipnab/blob/main/contrib/grafana/sipnab-dashboard.json).
 
 ### Paginate through all dialogs (Python)

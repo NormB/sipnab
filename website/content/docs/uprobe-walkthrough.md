@@ -69,8 +69,10 @@ operational terms.
   - Scanner-kill and every other response path stays shut for uprobe captures.
   - No flag opens it, because sipnab never observed a peer to answer to.
 - **Least privilege.**
-  - Prefer `CAP_SYS_ADMIN` + `CAP_PERFMON` (and `CAP_BPF` for the eBPF
-    backend) over blanket root.
+  - Attaching needs root. `CAP_SYS_ADMIN` + `CAP_PERFMON` alone are refused
+    where `tracefs` is root's alone (mode `0700`, as on the test host): sipnab
+    0.5.299 refused such a run on 2026-12-18, on Linux 6.8.
+  - sipnab drops to `--user` once the probes are attached.
   - Run the capture for as long as you need it rather than leaving it
     attached.
 
@@ -198,20 +200,28 @@ sudo sipnab --uprobe-list
 ### Capture
 
 ```bash
-sudo sipnab -N --uprobe-tls
+sudo sipnab -N --uprobe-tls --portrange 0-65535
 ```
+
+A message from a uprobe has port 0, so `--portrange 0-65535` keeps it. Under
+the default range, 5060-5061, sipnab counts it as SIP outside `--portrange`
+and analyzes nothing.
 
 sipnab probes every TLS library it finds, because a host commonly runs more
 than one. Narrow it if only one stack is yours to read:
 
 ```bash
-sudo sipnab -N --uprobe-tls --uprobe-flavor openssl
+sudo sipnab -N --uprobe-tls --uprobe-flavor openssl --portrange 0-65535
 ```
 
 ### Read the output, and know what is missing
 
+The first line of a run of sipnab 0.5.299 on 2026-12-18, while a Python
+client sent a `REGISTER` over TLS (Python writes with `SSL_write_ex`, so the
+run added `--uprobe-symbol SSL_write_ex`):
+
 ```text
-12:57:47.360 0.0.0.0:0 -> 0.0.0.0:0 REGISTER TCP origin=uprobe
+14:42:20.181 0.0.0.0:0 -> 0.0.0.0:0 REGISTER TCP origin=uprobe
 ```
 
 Dialogs carry **no addresses and port 0**, labeled `uprobe:<comm>/<pid>`.
@@ -330,6 +340,12 @@ Linux glibc builds.
 sudo sipnab -N --uprobe-tls --uprobe-backend bpf --portrange 0-65535
 ```
 
+The lines below are from the run recorded when this section was written, on
+2026-08-16, around sipnab 0.5.103. A current release prints each message in
+the format the tracefs section shows, with these addresses in place of
+`0.0.0.0:0`. The `bpf` backend has not been re-run since: it needs a kernel
+with BTF.
+
 ```text
 200 OK     127.0.0.1:15061 -> 127.0.0.1:36160  TCP  uprobe:python3/349147#0
 REGISTER   127.0.0.1:36160 -> 127.0.0.1:15061  TCP  uprobe:python3/349147#1
@@ -388,7 +404,12 @@ probes to every process on the host that maps the library.
 
 Probes are kernel state that outlives the process which created them.
 
-- sipnab removes its own on exit.
+- sipnab removes its own on exit, when it still has the rights to.
+- Once it has dropped privileges, it cannot: on 2026-12-18, sipnab 0.5.299
+  dropped to `nobody` after attaching. On exit it logged
+  `failed to remove uprobe(s)`, the name of each probe, and
+  `Permission denied (os error 13)`.
+  Run with `--no-priv-drop`, or remove them by hand as below.
 - Confirm with:
 
 ```bash
@@ -413,12 +434,12 @@ when sipnab exits.
 
 | What you see | What it means | What to do |
 |---|---|---|
-| `Permission denied attaching TLS probes (--uprobe-tls).`, exit 1, from `sipnab -N --uprobe-tls` | sipnab was not root when it attached | Run it with `sudo`, as the message says. `sipnab --setup-caps` grants the rights for a capture on an interface; attaching a probe needs root, as [Root, at the moment sipnab attaches a probe](#root-at-the-moment-sipnab-attaches-a-probe) says. Releases through 0.5.245 printed `Permission denied on 'capture source'.` and named `sipnab --setup-caps` here |
+| `Permission denied attaching TLS probes (--uprobe-tls).`, exit 1, from `sipnab -N --uprobe-tls` | sipnab was not root when it attached | Run it with `sudo`, as the message says. `sipnab --setup-caps` grants the rights for a capture on an interface; attaching a probe needs root, as [Root, at the moment sipnab attaches a probe](#root-at-the-moment-sipnab-attaches-a-probe) says. Releases through 0.5.246 printed `Permission denied on 'capture source'.` and named `sipnab --setup-caps` here |
 | `--uprobe-list` finds no TLS library | Unprivileged, so `/proc/<pid>/maps` opens only for your own processes | Re-run as root before concluding the host uses no TLS |
 | `no kernel programs` from a binary you built | `--features bpf` compiled the loader, and the inner nightly build found no `bpf-linker` | Rebuild on a host carrying `bpf-linker`, with `SIPNAB_BPF_REQUIRED=1` so the gap fails the build |
 | Capture attaches, reports 0 messages | Almost always the wrong symbol | `nm -D --undefined-only <binary> \| grep -i ssl_write`, then `--uprobe-symbol` |
 | `the BPF backend needs this kernel's BTF to locate the socket addresses, and could not read it: <error>. The tracefs backend works without BTF but cannot report addresses`, where `<error>` is the reason the read failed | No `CONFIG_DEBUG_INFO_BTF` | Use `--uprobe-backend tracefs`; no privilege fixes this |
-| `no kernel programs: built on a machine without bpf-linker` | The binary carries the feature but not the programs | Rebuild where `cargo install bpf-linker` has run, or use `tracefs` |
+| `no kernel programs: it was built on a machine without bpf-linker` | The binary carries the feature but not the programs | Rebuild where `cargo install bpf-linker` has run, or use `tracefs` |
 | Addresses are `0.0.0.0:0` on the eBPF backend | The write and its send did not pair on one thread | Expected, and honest — sipnab never guesses a peer |
 | Messages missing under load | The kernel dropped records the reader could not keep up with | sipnab reports the count on exit, so the loss is visible rather than hidden |
 | A container's traffic is missing | The path in `maps` names a different file in sipnab's namespace | Handled automatically by inode; if naming a library by hand, use the `/proc/<pid>/root/<path>` form, such as `/proc/4242/root/usr/lib/x86_64-linux-gnu/libssl.so.3` |

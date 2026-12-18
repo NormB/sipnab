@@ -964,13 +964,6 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/examples.md",
         ],
     ),
-    // Not a flag: the tail of a real base64url `content_hash` in the
-    // container docs/vcon.md shows in full. The digest happens to hold two
-    // hyphens in a row, and the text after them reads like a long flag.
-    (
-        "zsLkac2IZWwJw3N-OOF0St7v9OypVrWg",
-        &["docs/vcon.md", "website/content/docs/vcon.md"],
-    ),
     // More of the example programs' own options, which the runnable-examples
     // page shows in the commands that try each program: `leg_correlate.py`
     // takes `--key-file`, `--proxy` and `--relay`, and `customer_export.py`

@@ -30,7 +30,7 @@ sipnab runs `tfps_ctl`, TFPS's own command, and reads its answers:
 | `POST /v1/tfps/ban` | `tfps_ban` | `tfps_ctl ban` | the block map and `/etc/tfps/config.json`, once `--allow-action` turns it on |
 | `POST /v1/tfps/unban` | `tfps_unban` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
 | `POST /v1/actions/revert` | `actions_revert` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
-| `GET /v1/tfps/dropped` | `tfps_dropped` | nothing yet | a TFPS release that reports its kernel drops; none does yet, so this answers `502` |
+| `GET /v1/tfps/dropped` | `tfps_dropped` | `tfps_ctl dropped` | a TFPS that reports its kernel drops in the form sipnab reads. No TFPS release has `dropped`, and the `dropped` that TFPS master gained on 2026-12-07 names its members differently, so this answers `502` |
 
 The [REST API reference](rest-api.md) gives every request and response.
 
@@ -246,7 +246,7 @@ What you see:
 
 The API key alone cannot ban. Try the ban with `$KEY` and it answers `401`.
 
-**A ban belongs to the token that placed it.** Since sipnab 0.5.231, another
+**A ban belongs to the token that placed it.** Since sipnab 0.5.228, another
 `actions` token cannot lift it. Mint each operator their own token, so the
 journal and the refusals name a person:
 
@@ -453,9 +453,11 @@ The `curl` commands from the same-machine section work unchanged.
   [Check that TFPS answers in JSON](#check-that-tfps-answers-in-json) says.
   - TFPS may have applied the ban anyway: `sudo tfps_ctl banned --json` lists
     the address.
-  - In 0.5.232 sipnab records no such ban, not even as in doubt. So its
-    unban answers `409`, `sipnab holds no ban on this address`, and
-    `--revert-actions` does not lift it. A fix is in progress.
+  - In 0.5.232 and earlier, sipnab recorded no such ban, so its unban
+    answered `409`, `sipnab holds no ban on this address`, and
+    `--revert-actions` did not lift it. From 0.5.233 sipnab holds the ban in
+    doubt: see the entry on `answered something this sipnab cannot read`
+    below.
   - Lift it on the TFPS host: `sudo tfps_ctl unban 198.51.100.20 --json`.
 - **An unban answers `403` with `this ban was placed by token:<id>; only that
   caller, or a token with the admin scope, may lift it`.** Another token
@@ -466,8 +468,10 @@ The `curl` commands from the same-machine section work unchanged.
   a minute. Wait the seconds it names.
 - **sipnab refuses an MCP `tfps_ban` call with `reason` `scope_refused`.** The
   HTTP token has the `full` scope. Mint one with `--token-scope actions`.
-- **`/v1/tfps/dropped` answers `502`.** Expected: no TFPS build has `dropped`
-  yet.
+- **`/v1/tfps/dropped` answers `502`.** Expected: no TFPS release has
+  `dropped`, and the one on TFPS master since 2026-12-07 answers in a form
+  this sipnab does not read (it counts drops in `drops`, where sipnab reads
+  `dropped`).
 - **A ban answers `502` with `answered something this sipnab cannot read`.**
   - sipnab reads the JSON of
     [`e7ee57a`](https://github.com/sippulse/tfps/commit/e7ee57a) and later,

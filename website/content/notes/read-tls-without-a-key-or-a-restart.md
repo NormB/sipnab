@@ -167,7 +167,7 @@ sipnab --version
    Example output from a build that carries the `bpf` feature:
 
 ```text
-sipnab 0.5.222 (16f7b0ea) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,wasm,plugins,bpf,vcon,opus,archive,g729
+sipnab 0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
 ```
 

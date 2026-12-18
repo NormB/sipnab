@@ -25,8 +25,10 @@ This guide starts where the vCon server guide ends, with vcon-server running.
 
 With Kamailio, this is how a vCon server gets vCons at all.
 
-- Kamailio has no SIPREC module to record with, as
-  [the vCon server guide](vcon-server.md#with-kamailio-a-gap) explains.
+- No released Kamailio (6.1 and earlier) has a SIPREC module to record with,
+  as [the vCon server guide](vcon-server.md#with-kamailio-a-gap) explains. A
+  `siprec` module reached Kamailio's development branch on 2026-12-02 and is
+  in no release yet.
 - [With Kamailio](#with-kamailio) says what changes.
 
 ## Before you start
@@ -277,7 +279,7 @@ What the forwarder does with each file:
 | The server answers | The forwarder |
 |---|---|
 | `2xx` | deletes the file, unless sipnab replaced it during the send, in which case it sends the new one on the next pass |
-| `401`, `403` or `404` | stops: the key or the list name is wrong, and retrying would not help |
+| `401`, `403` or `404` | exits with status 1 and prints `vcon_forward: <url> answered 403 for ingress list 'sipnab': check the key and the list name`: the key or the list name is wrong. The unit above has `Restart=on-failure`, so systemd starts it again 10 seconds later, and it repeats every 10 s until the key or list name is fixed |
 | another `4xx` | moves the file to `rejected/` in the directory, for a person to read |
 | `5xx`, or no answer | keeps the file and tries again five seconds later |
 

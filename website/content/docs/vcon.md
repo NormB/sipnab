@@ -119,7 +119,7 @@ sipnab --version
 ```
 
 ```text
-sipnab 0.5.222 (7f9ffaa7) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,wasm,plugins,bpf,vcon,opus,archive,g729
+sipnab 0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -879,7 +879,10 @@ classifies the extension as Compatible.
 This is the Analysis Object that a `[[vcon.enrich]]` with
 `send = ["signaling", "audio"]` added to the container of the call
 `1-1966@10.0.2.20` in [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap), when the
-service answered with the transcript above:
+service answered with the transcript above. It ran with sipnab 0.5.299 from
+the top of a sipnab checkout, so the SIP trace names the capture by that
+relative path; read from another path, that attachment's `content_hash`
+differs:
 
 ```json
 {
@@ -891,35 +894,30 @@ service answered with the transcript above:
   "encoding": "none",
   "body": "Hello, this is support. How can I help you today?",
   "provenance": {
-    "generated_at": "2026-10-18T15:36:48Z",
+    "generated_at": "2026-12-18T14:27:40Z",
     "inputs": [
       {
-        "content_hash": "sha512-72su7_V93PDtibTVOXeZnwupbZfBdcQCauDjZWRyLk4rseN2Lg5t--zsLkac2IZWwJw3N-OOF0St7v9OypVrWg",
+        "content_hash": "sha512-PJmKaJPPN945M1djjbrP7WrAwAWUphPIwIqwWVDrskNy1CstWfqkDpy3ChJbXSkiVYUqLwpJXfBgXlfp97PZIQ",
         "element": "dialog",
         "index": 0
       },
       {
-        "content_hash": "sha512-MPuR_8BFU4J7F2w77Bnlw-jZwZjCWn-iNVMtKfDo8EwzQN7drK8jM3X0yUFLg1xqPpkeFst5-rG3m2lV_3odhQ",
+        "content_hash": "sha512-1CPROso8XniX_LzVZpxpRUL8zcLDey3tQ7kv6usqH5LnE5wr2I8qKWMTXtaTQJi2pTxQYy0Kqu0OXoZ5Y9pJZQ",
         "element": "attachment",
         "index": 0
       },
       {
-        "content_hash": "sha512-9hANi8Xs83rsCMuffVecyWwrw6pgO_sZSCwSrIKx0bFV9vufLSzDJd7yo0n15P-4sxHhhVWBma11bpn2oayLNw",
+        "content_hash": "sha512-tQiPUv2-m6wkom7TkAbjRI0JRarBtjpZFuKTvzLm7duQE1Qr7Ms6SnwJfBmXOKmda5o7h0oIFMXsQyhyW4xvlA",
         "element": "attachment",
         "index": 1
       },
       {
-        "content_hash": "sha512-oWSbxXIhzSQqPPozI6KvsedvnZj8xZHdK159dXki_UeVAva65O7lpKXMC0YK3_OjS1TGPZ5BlrQ3apgTzKUMMA",
+        "content_hash": "sha512-1pF7RF4_Bf3YELFK6z4BBO1TDahy6W6w17g-Hj8Z_0VXWApji2B62FlROfPN9kOzO-h7LF1t6NS_HMY0BI2Eog",
         "element": "attachment",
         "index": 2
       },
       {
-        "content_hash": "sha512-1pF7RF4_Bf3YELFK6z4BBO1TDahy6W6w17g-Hj8Z_0VXWApji2B62FlROfPN9kOzO-h7LF1t6NS_HMY0BI2Eog",
-        "element": "attachment",
-        "index": 3
-      },
-      {
-        "content_hash": "sha512-8xfyQC1Yq0vlj4DXZwOwHLa-carJDZ1H8mJ5IfjtjFLz_RiKdTX7AdCkB974N0hur1JJpUuH_0E8F4knNFM4vg",
+        "content_hash": "sha512-A9l8laGYW77Oble2i-t3fvK8TccTl3DSqo5G_-BLZGYLMZpb_2kKoqWWd-AW8AEaKUCOFbmyMCDDRWrV5MBOig",
         "element": "dialog",
         "index": 0
       }
@@ -1178,6 +1176,8 @@ call 1-1968@10.0.2.20 InCall
 - `curl -s 127.0.0.1:18080/v1/persistence` answers
   `{"authorized":true,"enabled":true}`: the rule may write.
 
+These results are from sipnab 0.5.299 with `tcpreplay` 4.4.4, on 2026-12-18.
+
 Stop both by the process IDs the commands recorded: `kill -INT "$SIPNAB_PID"` and `kill "$LISTEN_PID"`. `sudo` passes the interrupt on to sipnab, which stops the capture and exits.
 
 **When it does not work.**
@@ -1338,6 +1338,7 @@ import array, json, socket, struct, wave
 
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.bind(("127.0.0.1", 40000))
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)  # a file read arrives at ten times real time
 legs, calls = {}, set()
 while True:
     data, _ = sock.recvfrom(65535)
@@ -1404,6 +1405,9 @@ leg 9c456a82: 132480 samples
   `skipped` or `withheld`, with its `reason`, as in the G.729 example above.
 - `OSError: [Errno 98] Address already in use` from the receiver: another
   program holds the port. Pick another and change `live_rtp` to match.
+- Fewer samples than the call's length: the receiver's socket buffer
+  overflowed while a file was read at ten times real time. Raise `SO_RCVBUF`
+  as the receiver does, or read a live capture.
 
 ### Follow a call while it is in progress
 
@@ -1604,7 +1608,7 @@ beside the container as its own JWE:
     operation.
   - Signing is not affected: an RSA `sign_key` signs `RS256` through the
     `aws-lc-rs` crate. An EC P-256 `sign_key` signs `ES256`; see the note on
-    section 5.2.2 above.
+    section 6.2.2 above.
   - sipnab's only other `rsa` private-key use is `--tls-key`, in
     [`src/capture/rsa_key.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/rsa_key.rs).
 - sipnab does not check who issued either certificate or when it expires.
@@ -1870,14 +1874,14 @@ INFO sipnab::app::bootstrap: --vcon-resign: wrote 'archived.vcon.json'
 - sipnab verifies every signed layer of the input. With `--vcon-signer-ca` or
   `--vcon-signer-sha256`, it also checks the outermost signer.
 - The outermost signing certificate must be within its validity period now.
-  Section 5.2.3 re-signs before it expires, so sipnab refuses an expired one.
+  Section 6.2.3 re-signs before it expires, so sipnab refuses an expired one.
 - The new JWS carries the input byte for byte as its payload. Its signature
   `header` carries the new signer's `x5c` and the vCon's uuid.
 - The new key signs `RS256` (RSA) or `ES256` (EC P-256). An EC key logs a
   warning: core-05 section 6.2.2 recommends `RS256`
   ([Which key to choose](#which-key-to-choose)).
 - sipnab writes the result mode `0600`, and never replaces a file that exists.
-- It refuses an unsigned or encrypted input: section 5.2.3 re-signs the signed
+- It refuses an unsigned or encrypted input: section 6.2.3 re-signs the signed
   form.
 
 Every reader walks the nesting, `-I` among them, up to 16 signed layers, and
@@ -2236,6 +2240,8 @@ As it stops, it says how many packets the file left out:
 
 `sipnab -N -I live.pcap --report` lists no dialog: the call's seven SIP
 messages arrived while writing was off.
+
+Every result above is from a run of sipnab 0.5.299 on 2026-12-18.
 
 **When it does not work.**
 
@@ -3260,9 +3266,11 @@ The [library page](@/docs/library.md) covers reading a capture into a `DialogSto
 jq . call.json
 ```
 
-The output below is that file in full, from a build of `main` after 0.5.295,
-which still reports that version. The `uuid` and `created_at` differ on every
-run, and the version is your build's.
+The output below is that file in full, from the 0.5.299 release. The
+`created_at` differs on every run. The `uuid` is the same on every run of one
+capture: it derives from the node name, the Call-ID and the capture file's
+absolute path, so yours matches the one below only when all three do. The
+version is your build's.
 
 **Reading `body`.** Every attachment and analysis `body`
 below declares `"encoding": "json"`.
@@ -3279,8 +3287,8 @@ below declares `"encoding": "json"`.
 ```json
 {
   "vcon": "0.5.0",
-  "uuid": "018bcfe5-6800-8243-bd27-5c635b6399a4",
-  "created_at": "2026-12-16T12:11:24.861832094+00:00",
+  "uuid": "018bcfe5-6800-80e8-a4cf-3f4a3333c813",
+  "created_at": "2026-12-18T14:28:20.931356410+00:00",
   "subject": "SIP call test-call-1@192.0.2.1",
   "extensions": [
     "sip-signaling",
@@ -3314,7 +3322,7 @@ below declares `"encoding": "json"`.
     {
       "validation": "none",
       "role": "observer",
-      "sip_user_agent": "sipnab/0.5.295 (observer; node capture-01)"
+      "sip_user_agent": "sipnab/0.5.299 (observer; node capture-01)"
     }
   ],
   "events": [
@@ -3739,10 +3747,10 @@ below declares `"encoding": "json"`.
         "media_note": "No RTP streams to export",
         "messages_evicted": 0,
         "node": "capture-01",
-        "note": "Produced by sipnab 0.5.295 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+        "note": "Produced by sipnab 0.5.299 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
         "sip_discarded_by_port_gate": 0,
         "sip_discarded_by_websocket_gate": 0,
-        "sipnab_version": "0.5.295",
+        "sipnab_version": "0.5.299",
         "streams_rotated": 0,
         "undecodable_frames": 0
       }
@@ -3753,7 +3761,7 @@ below declares `"encoding": "json"`.
       "type": "report",
       "dialog": 0,
       "vendor": "sipnab",
-      "product": "sipnab 0.5.295 (passive observer; not a recording system)",
+      "product": "sipnab 0.5.299 (passive observer; not a recording system)",
       "schema": "sipnab-dialog-diagnosis/1",
       "mediatype": "application/json",
       "encoding": "json",
@@ -3771,10 +3779,10 @@ below declares `"encoding": "json"`.
           "media_note": "No RTP streams to export",
           "messages_evicted": 0,
           "node": "capture-01",
-          "note": "Produced by sipnab 0.5.295 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+          "note": "Produced by sipnab 0.5.299 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 7 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
           "sip_discarded_by_port_gate": 0,
           "sip_discarded_by_websocket_gate": 0,
-          "sipnab_version": "0.5.295",
+          "sipnab_version": "0.5.299",
           "streams_rotated": 0,
           "undecodable_frames": 0
         },
@@ -4255,10 +4263,10 @@ jq '.attachments[] | select(.purpose == "sipnab-capture-completeness")' lost.jso
     "media_note": "No RTP streams to export",
     "messages_evicted": 0,
     "node": "capture-01",
-    "note": "Produced by sipnab 0.5.222 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 4269 frame(s) for this capture. The call had not ended when this container was written: sipnab had seen no BYE, CANCEL or final failure for it, so the trace and any media end where this container was written, not where the call ended. — INCOMPLETE: 164 frame(s) reached the parser and produced nothing (not IP (EtherType not recorded) (164)), so any count in this container is a floor. — INCOMPLETE: the capture analysis ranked 1 blind spot(s): undecodable_frames (164 frame).",
+    "note": "Produced by sipnab 0.5.299 on node capture-01. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 4269 frame(s) for this capture. The call had not ended when this container was written: sipnab had seen no BYE, CANCEL or final failure for it, so the trace and any media end where this container was written, not where the call ended. — INCOMPLETE: 164 frame(s) reached the parser and produced nothing (not IP (EtherType not recorded) (164)), so any count in this container is a floor. — INCOMPLETE: the capture analysis ranked 1 blind spot(s): undecodable_frames (164 frame).",
     "sip_discarded_by_port_gate": 0,
     "sip_discarded_by_websocket_gate": 0,
-    "sipnab_version": "0.5.222",
+    "sipnab_version": "0.5.299",
     "streams_rotated": 0,
     "undecodable_frames": 164
   }
@@ -4512,6 +4520,8 @@ sipnab -N -I sip-rtp-g711.pcap --export-vcon 1-1966@10.0.2.20 --vcon-out call.vc
 ```
 
 It prints nothing and exits 0. It leaves `call.vcon.json` beside the capture.
+The output below is from the 0.5.299 release. The container's `uuid` depends
+on the capture file's absolute path, so the one in your evidence line differs.
 
 ### Analyze it
 
@@ -4527,7 +4537,7 @@ THIS ANALYSIS IS INCOMPLETE — sipnab did not read all of this capture. The fin
 1. [BLIND] Rebuilt from a stored vCon — 1 container(s)
    These dialogs were rebuilt from stored vCon containers, not read from packets. A vCon holds no RTP, so no media statistic here was computed, and whatever its producer did not store is absent. The evidence names each container, what it lacks, and the producer's own caveat.
    Evidence:
-     - call.vcon.json, vcon 0158a120-0392-8c69-93aa-0ad4f722aed4 | messages=6 | 6 SIP message(s) rebuilt from this container. Not recomputed or not stored: media: a vCon carries no RTP, so no stream, MOS, jitter or loss was computed from it; the producer's analysis holds 1 media_quality row(s), its own numbers, not recomputed; request-URI: not stored for 3 request(s), which carry sip:request-uri-not-stored.invalid; header order: the trace keys headers by name, so their order across names is the container's, not the wire's, and headers the producer did not store (credential headers, when sipnab produced it) are absent. The producer's caveat: Produced by sipnab 0.5.222 on node tap-a. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 852 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.
+     - call.vcon.json, vcon 0158a120-0392-8c60-bfe6-a29cb6f5faf8 | messages=6 | 6 SIP message(s) rebuilt from this container. Not recomputed or not stored: media: a vCon carries no RTP, so no stream, MOS, jitter or loss was computed from it; the producer's analysis holds 1 media_quality row(s), its own numbers, not recomputed; request-URI: not stored for 3 request(s), which carry sip:request-uri-not-stored.invalid; header order: the trace keys headers by name, so their order across names is the container's, not the wire's, and headers the producer did not store (credential headers, when sipnab produced it) are absent. The producer's caveat: Produced by sipnab 0.5.299 on node tap-a. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 852 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.
 ```
 
 The first finding is `rebuilt_from_vcon`. It is a `blind` finding.
@@ -4718,7 +4728,8 @@ Every reader opens each one with the same step: `-I`, `analyze_vcon`,
     `events` at the top level.
   - `sessions` and `events` are the two markers that section 6.4 of
     draft-ietf-vcon-vcon-core-05 adds to the four of core-04. sipnab writes
-    neither.
+    `sessions` in every `0.5.0` container, and `events` when the capture
+    shows one; it writes neither under `[vcon] syntax = "0.4.0"`.
 - The gzip format ([section 7.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-7.2)):
   - sipnab knows it by the gzip magic bytes `1f 8b`, under any file name.
   - It inflates it, up to 64 MiB, and reads the form inside.
@@ -4832,9 +4843,8 @@ A signature's `header` may carry the `uuid` of the vCon in the payload, so
 that a store can file the container without verifying it. The signature does
 not cover that header.
 [draft-ietf-vcon-vcon-core-05 section 6.2.2](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-6.2.2)
-says a reader should compare the two once the signature verifies, and
-section 6.2.2 of draft-ietf-vcon-vcon-core-05 says the same. sipnab compares
-them:
+says a reader should compare the two once the signature verifies. sipnab
+compares them:
 
 - Each signature's `uuid`, when it has one, must be the `uuid` of the vCon in
   the payload. The case of the hex digits does not count.

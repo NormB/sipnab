@@ -346,8 +346,9 @@ INFO serve_inner: mcp_audit: tool=server_capabilities id=2 caller="192.0.2.10:54
 ## Troubleshooting
 
 The commands and outputs on this page ran on 2026-11-07 against sipnab built
-from this change, OpenSSL 3.0.13 and curl 8.5.0. The test ran on loopback, and
-this page writes the client address as `192.0.2.10`.
+from the change that added client certificates, and again on 2026-12-18
+against the 0.5.299 release, both with OpenSSL 3.0.13 and curl 8.5.0. The
+test ran on loopback, and this page writes the client address as `192.0.2.10`.
 
 ### sipnab refuses the client at the handshake
 
@@ -359,14 +360,14 @@ warn. Each pair below is one cause:
 | No certificate sent | `tlsv13 alert certificate required` | `peer sent no certificates` |
 | Issued by another CA | `tlsv1 alert unknown ca` | `invalid peer certificate: UnknownIssuer` |
 | Expired | `sslv3 alert certificate expired` | `invalid peer certificate: certificate expired: verification time 1794071703 (UNIX), but certificate is not valid after 1609459200 (184612503 seconds ago)` |
-| Not valid yet | `sslv3 alert certificate expired` | `invalid peer certificate: certificate not valid yet: verification time {now} (UNIX), but certificate is not valid before {not_before} ({seconds} seconds in future)` |
+| Not valid yet | `sslv3 alert certificate expired` | `invalid peer certificate: certificate not valid yet: verification time 1797603962 (UNIX), but certificate is not valid before 1893456000 (95852038 seconds in future)` |
 | Made for a server: extended key usage `serverAuth` only | `sslv3 alert unsupported certificate` | `invalid peer certificate: certificate does not allow extended key usage for client authentication, allows server authentication` |
 
 Each log line starts `API TLS: refused the TLS handshake with <address>:`
-(or `MCP TLS:`). In the not-yet-valid row, `{now}` and `{not_before}` are
-UNIX times and `{seconds}` the difference between them. That row quotes the
-rustls 0.23.46 source and checked by sipnab's tests: OpenSSL 3.0
-cannot issue such a certificate for a live run.
+(or `MCP TLS:`). The not-yet-valid row ran on 2026-12-18 with sipnab
+0.5.299, against a certificate whose validity starts in 2030.
+`openssl ca -startdate 20300101000000Z` issues such a certificate;
+`openssl x509 -req` cannot set a start date.
 
 - **No certificate sent**: give the client `--cert` and `--key`, or use
   `optional` while you roll certificates out.

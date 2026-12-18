@@ -50,15 +50,17 @@ Both layers earn their place.
 ## Bounds a caller can meet
 
 Two ceilings bound what a sniffed datagram can make the decoder do.
-Both refuse rather than truncate.
 
-- The decoder drops a control message that exceeds either.
-- The reason: a half-read command names a call from whatever sat in the position it stopped at.
+- A datagram over `MAX_DATAGRAM`, or a cookie or verb over `MAX_TOKEN`, is
+  dropped unread.
+- An argument over `MAX_TOKEN` ends the argument list: the arguments before it
+  are kept, it and everything after it are discarded, and the command is
+  still decoded when the arguments kept satisfy the verb's argument count.
 
 | Constant | Value | What it bounds |
 |---|---:|---|
 | `MAX_DATAGRAM` | 8192 | Longest control datagram the decoder examines. It drops anything larger unread. |
-| `MAX_TOKEN` | 512 | Longest single token — a cookie, a verb, an argument. rtpproxy's own buffers are far smaller; this exists so an unterminated token cannot make the decoder allocate. |
+| `MAX_TOKEN` | 512 | Longest cookie or verb token the decoder accepts, and the length at which it stops reading arguments. rtpproxy's own buffers are far smaller. |
 
 A text protocol has denial-of-service shapes that a length-prefixed binary one does not.
 So these stay fixed rather than following the input.
@@ -93,5 +95,6 @@ So these stay fixed rather than following the input.
 
 - Attributing one as an ordinary participant invents somebody the call never had.
 - So the two are separate at the type level rather than in a caller's memory.
-- They also stay out of the unattributed-media tally.
-  The recording spool owns that tally.
+- They also stay out of the unattributed-media tally, which counts only
+  commands that open an ordinary leg (`Stream::Ordinary` in
+  [`src/relay/rtpproxy.rs`](https://github.com/NormB/sipnab/blob/main/src/relay/rtpproxy.rs)).
