@@ -1,7 +1,7 @@
 {
   "capture_identity": {
-    "dialog_generation": 64,
-    "instance": "3990fa18d04ed7cf971eae-2",
+    "dialog_generation": 65,
+    "instance": "305bf518f25fd4c8684676-2",
     "node": "sbc-edge-1",
     "stream_generation": 2
   },
@@ -10,19 +10,22 @@
     {
       "call_id": "b2bua-leg-synth@203.0.113.101:5060",
       "identifier_match": false,
+      "method": "timing",
       "observed_gap_ms": 3,
       "score": 50,
-      "strategy": "timing_heuristic"
+      "strategy": "timing_heuristic",
+      "th_callid": null
     }
   ],
   "schema_version": 1,
   "source_call_id": "b2bua-caller-synth@203.0.113.1",
   "source_exhausted": true,
   "source_stopped_early": false,
+  "th_callid": null,
   "timing_clock": {
     "available": true,
     "est_error_us": 0,
-    "max_error_us": 524000,
+    "max_error_us": 559000,
     "synchronized": true
   },
   "total_matched": 1

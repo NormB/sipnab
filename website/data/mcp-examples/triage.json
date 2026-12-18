@@ -1,5 +1,11 @@
 {
   "call_id": "busy-3a2b1c@192.0.2.30",
+  "capture_identity": {
+    "dialog_generation": 26,
+    "instance": "305a6818f25fd49e1f53fb-2",
+    "node": "sbc-edge-1",
+    "stream_generation": 0
+  },
   "final_status_code": 486,
   "media": {
     "hints": [],

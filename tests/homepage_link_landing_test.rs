@@ -352,7 +352,7 @@ const LANDINGS: &[Landing] = &[
     ),
     (
         "@/docs/cli.md#output",
-        "Pseudonymized vCons",
+        "Redacted vCons",
         &["pseudonym", "reverse"],
     ),
     (
