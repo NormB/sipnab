@@ -76,6 +76,9 @@ pub struct MemberPlan {
     pub spool_max_files: u64,
     /// How the member pushes its ended calls; `None` when it pushes none.
     pub calls: Option<CallPlan>,
+    /// `[fleet] rollup_secs`: the seconds of a rollup interval; 0 when the
+    /// member sends no rollup.
+    pub rollup_secs: u64,
 }
 
 /// How a member pushes its ended calls.
@@ -157,6 +160,7 @@ impl MemberPlan {
             ("report_ca_file", &keys.report_ca_file),
             ("spool_dir", &keys.spool_dir),
             ("spool_key_file", &keys.spool_key_file),
+            ("center_file", &keys.center_file),
         ];
         for (key, path) in written {
             if path.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
@@ -177,6 +181,7 @@ impl MemberPlan {
         if spool_max_files == 0 {
             return Err("[fleet] spool_max_files must be 1 or more".to_string());
         }
+        let rollup_secs = rollup_secs(keys)?;
         let calls = call_plan(keys)?;
         let (url, url_from) = match (&args.fleet_report_url, &keys.report_url) {
             (Some(url), _) => (url.clone(), "--fleet-report-url"),
@@ -225,8 +230,26 @@ impl MemberPlan {
             heartbeat_secs,
             spool_max_files,
             calls,
+            rollup_secs,
         }))
     }
+}
+
+/// The rollup interval `[fleet] rollup_secs` asks for:
+/// [`super::fleet_rollups::DEFAULT_ROLLUP_SECS`] when unset, 0 for none.
+///
+/// # Errors
+///
+/// The value is past [`super::fleet_rollups::MAX_ROLLUP_SECS`].
+pub fn rollup_secs(keys: &crate::config::FleetConfig) -> Result<u64, String> {
+    use super::fleet_rollups::{DEFAULT_ROLLUP_SECS, MAX_ROLLUP_SECS};
+    let secs = keys.rollup_secs.unwrap_or(DEFAULT_ROLLUP_SECS);
+    if secs > MAX_ROLLUP_SECS {
+        return Err(format!(
+            "[fleet] rollup_secs {secs} is outside 0 to {MAX_ROLLUP_SECS}; 0 sends no rollup"
+        ));
+    }
+    Ok(secs)
 }
 
 /// The TLS client configuration for the center.
@@ -528,6 +551,28 @@ enum Pass {
 /// member for hours.
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(300);
 
+/// Write `rollup` as the next record of `stream` into `spool`, sent at
+/// `now`, then hold the spool to `max` files. Returns how many old ones the
+/// cap removed. A rollup holds counts and no call's numbers, so it waits in
+/// clear, as a heartbeat does.
+///
+/// # Errors
+///
+/// The position, the file or the cap cannot be written.
+pub fn spool_rollup(
+    spool: &Path,
+    stream: &mut SpoolStream,
+    rollup: &super::fleet_rollups::Rollup,
+    now: DateTime<Utc>,
+    max: u64,
+) -> Result<usize, String> {
+    let seq = stream.take(spool).map_err(|e| e.to_string())?;
+    let line = super::fleet_rollups::rollup_line(&stream.stream, seq, now, rollup);
+    super::spool::write_atomically(&spool.join(file_name(seq)), line.as_bytes())
+        .map_err(|e| e.to_string())?;
+    enforce_cap(spool, max).map_err(|e| e.to_string())
+}
+
 /// What the center answered a delivery.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Reply {
@@ -582,22 +627,25 @@ fn run(plan: &MemberPlan, sources: &Sources) {
     let interval = Duration::from_secs(plan.heartbeat_secs);
     let mut next_beat = Instant::now();
     let mut delivery = Delivery::new(plan.heartbeat_secs);
+    let mut rollups = (plan.rollup_secs > 0).then(|| RollupState {
+        roller: super::fleet_rollups::Roller::new(plan.rollup_secs, Utc::now(), drops(sources)),
+        next_look: Instant::now(),
+    });
     loop {
         let now = Instant::now();
+        if let Some(state) = rollups.as_mut()
+            && now >= state.next_look
+        {
+            state.next_look = now + CALL_LOOK;
+            let wrote = roll(plan, sources, &mut stream, &mut state.roller);
+            delivery.after_spooled(wrote.map(u64::from), now, "a rollup was");
+        }
         if let Some(state) = calls.as_mut()
             && now >= state.next_look
         {
             state.next_look = now + CALL_LOOK;
-            match push_calls(plan, sources, &mut stream, state) {
-                // New records go out now, unless the center is being waited for.
-                Ok(spooled) if spooled > 0 && delivery.waiting.is_none() => {
-                    delivery.next_try = now;
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::warn!("fleet member: call records were not written to the spool: {e}");
-                }
-            }
+            let spooled = push_calls(plan, sources, &mut stream, state);
+            delivery.after_spooled(spooled, now, "call records were");
         }
         if now >= next_beat {
             next_beat = now + interval;
@@ -612,9 +660,52 @@ fn run(plan: &MemberPlan, sources: &Sources) {
             delivery.after(pass, now, next_beat);
         }
         let look = calls.as_ref().map_or(next_beat, |state| state.next_look);
-        let until = next_beat.min(delivery.next_try).min(look);
+        let roll_look = rollups.as_ref().map_or(next_beat, |state| state.next_look);
+        let until = next_beat.min(delivery.next_try).min(look).min(roll_look);
         std::thread::sleep(until.saturating_duration_since(Instant::now()));
     }
+}
+
+/// A member's rollups while it runs.
+struct RollupState {
+    /// The open interval.
+    roller: super::fleet_rollups::Roller,
+    /// When the dialogs are next looked at.
+    next_look: Instant,
+}
+
+/// The capture's drop counter of this run
+/// ([`super::fleet_rollups::drops_total`]).
+fn drops(sources: &Sources) -> u64 {
+    super::fleet_rollups::drops_total(sources.meter.as_ref(), &sources.interfaces)
+}
+
+/// One look for the rollup: the ended calls are counted, and when the
+/// interval has ended its rollup is written to the spool. Returns whether
+/// one was written.
+fn roll(
+    plan: &MemberPlan,
+    sources: &Sources,
+    stream: &mut SpoolStream,
+    roller: &mut super::fleet_rollups::Roller,
+) -> Result<bool, String> {
+    let now = Utc::now();
+    {
+        // Dialogs, then streams: the order the REST API takes them in.
+        let dialogs = sources.dialogs.read();
+        let streams = sources.streams.read();
+        roller.look(&dialogs, &streams, now, CALL_SETTLE);
+    }
+    roller.note_drops(drops(sources));
+    if !roller.is_due(now) {
+        return Ok(false);
+    }
+    let Some(rollup) = roller.close(now) else {
+        return Ok(false);
+    };
+    let dropped = spool_rollup(&plan.spool, stream, &rollup, now, plan.spool_max_files)?;
+    warn_capped(plan, dropped);
+    Ok(true)
 }
 
 /// One look at the run's dialogs: the ended calls the rule selects are
@@ -681,8 +772,12 @@ struct Ready {
 fn start(plan: &MemberPlan) -> Option<Ready> {
     match prepare(plan) {
         Ok(ready) => {
+            let rollups = match plan.rollup_secs {
+                0 => "off".to_string(),
+                secs => format!("every {secs} s"),
+            };
             tracing::info!(
-                "fleet member reporting to {} every {} s, spool '{}', call records: {}",
+                "fleet member reporting to {} every {} s, spool '{}', call records: {}, rollups: {rollups}",
                 plan.url,
                 plan.heartbeat_secs,
                 plan.spool.display(),
@@ -718,6 +813,17 @@ impl Delivery {
             attempts: 0,
             waiting: None,
             cap_secs,
+        }
+    }
+
+    /// After a look wrote `spooled` deliveries to the spool at `now`: new
+    /// ones go out at once, unless the center is being waited for. A write
+    /// that failed is logged as `what` not written.
+    fn after_spooled(&mut self, spooled: Result<u64, String>, now: Instant, what: &str) {
+        match spooled {
+            Ok(n) if n > 0 && self.waiting.is_none() => self.next_try = now,
+            Ok(_) => {}
+            Err(e) => tracing::warn!("fleet member: {what} not written to the spool: {e}"),
         }
     }
 

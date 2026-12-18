@@ -3356,11 +3356,12 @@ It exits `0` when every instance answered and there is no finding, `1` when an i
 - `--allowed-host <HOST>`: a `Host` value to serve beyond the loopback names and the bound address, such as the name members use for the center (repeatable). `*` turns the check off.
 - `--rate-limit-per-peer <N>`: requests per second one address may make before it gets `503`. `0` turns the limit off. Default `100`.
 - `--calls-retention-days <DAYS>`: days of call records the history store keeps, 1 to 548. Default `90`. The center removes the days past it at start and every minute. A build without the history store does not use it.
+- `--rollups-retention-days <DAYS>`: days of rollups the history store keeps, 1 to 400. Default `15`. The center removes the days past it at start and every minute, apart from the call records' `--calls-retention-days`. A build without the history store does not use it.
 - `--calls-flush-secs <SECS>`: seconds between two filings of the acknowledged call records and heartbeats into the history store, 1 to 3600. Default `60`. Each filing writes one file for each class and day, whatever the number of members, so `60` is at most 1,440 files a day in each class. One question opens at most 4,096 files: about 2.8 days at `60`, 28 days at `600`. A build without the history store does not use it.
 - `--user <USER>`: started as root, read the key files and bind the listener, then serve as this user. Default `nobody`. The store, its directory and the history beside it must be this user's, or the center refuses to start ([Run the center as a service](@/docs/fleet.md#run-the-center-as-a-service)). Since 0.5.256.
 - `--no-priv-drop`: started as root, stay root. One warning line says so. Since 0.5.256.
 
-A build whose `--version` lists `fleet-store` has the history store: it keeps the call records members push and every heartbeat in sealed Parquet files under `<store>.parquet`, answers `GET /v1/fleet/calls` to a `full` token and `GET /v1/fleet/members/{id}/history` to an `inventory` token, and rebuilds its member list from the heartbeats when it starts without its store file. A build without it logs `this build has no history store` at start, and those routes answer `501`. [Keep call history at the center](@/docs/fleet.md#keep-call-history-at-the-center) and [Keep heartbeat history at the center](@/docs/fleet.md#keep-heartbeat-history-at-the-center) are the how-tos.
+A build whose `--version` lists `fleet-store` has the history store: it keeps the call records members push and every heartbeat in sealed Parquet files under `<store>.parquet`, answers `GET /v1/fleet/calls` to a `full` token and `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts` to an `inventory` token, and rebuilds its member list from the heartbeats when it starts without its store file. A build without it logs `this build has no history store` at start, and those routes answer `501`. [Keep call history at the center](@/docs/fleet.md#keep-call-history-at-the-center) and [Keep heartbeat history at the center](@/docs/fleet.md#keep-heartbeat-history-at-the-center) are the how-tos.
 
 It exits `0` once stopped, and `2` when it refuses an argument, the signing key, the store or the listener.
 
@@ -3369,13 +3370,36 @@ It exits `0` once stopped, and `2` when it refuses an argument, the signing key,
 - `--store <FILE>`: the center's store file. The command reads the history directory beside it, `<store>.parquet`, and does not read the store file.
 - `--store-key-file <FILE>`: the key the center encrypts the store under, readable by this user only. Required.
 - `--store-old-key-file <FILE>`: an earlier `--store-key-file` that some history files are still under (repeatable).
-- `--class <calls|members>`: read one class only, call records or heartbeats. Default: both.
+- `--class <calls|members|rollups>`: read one class only: call records, heartbeats or rollups. Default: all three.
 - `--from <DATE>` and `--to <DATE>`: the first and the last UTC day to read, `YYYY-MM-DD`. Both days belong to the window. Default: every day.
 - `--json`: print the report as one JSON document, with `started_at`, `version`, `result`, the counts of each class and the refused files.
 - `--user <USER>`: started as root, read the key files, then list and read the history files as this user. Default `nobody`. This user must read `<store>.parquet` and everything in it, or the command refuses before it reads a history file.
 - `--no-priv-drop`: started as root, stay root. One warning line says so.
 
 It exits `0` when it refuses no file, `1` when it refuses at least one, and `2` when the pass cannot run: it refuses an argument or a key file, it cannot read a directory of the store, the user a run started as root drops to cannot read the store, there is no `<store>.parquet` directory beside `--store`, or the build has no history store.
+
+`sipnab fleet traffic` asks a fleet center for its members' traffic over a window, summed from the rollups they send (`GET /v1/fleet/traffic`): calls, ASR, NER, ACD, setup time, MOS and loss, in one total or grouped. It opens no capture. [Send rollups and watch the fleet's traffic](@/docs/fleet.md#send-rollups-and-watch-the-fleet-s-traffic) is the how-to.
+
+- `--center <FILE>`: the center file, a hosts file with one `[[host]]`, the center, whose `token_file` holds a token of scope `inventory`. Required.
+- `--from <TIME>` and `--to <TIME>`: the window, RFC 3339; a rollup is in it by the start of its interval. Default: the hour before now. At most 31 days.
+- `--member <ID>`: one member's rollups only.
+- `--group-by <DIMS>`: group by these, comma-separated: `member`, `time`, `next_hop`, `to_domain`, `response_class`, `codec`. Default: one total.
+- `--step-secs <SECS>`: the width of a `time` group, 60 to 86400. Default `3600`.
+- `--limit <N>`: the most groups shown, the most calls first, 1 to 1000; one `(other)` line sums the rest. Default `100`.
+- `--json`: print the center's answer as it came instead of a table.
+- `--timeout <SECS>`: seconds to wait for the center to connect and answer, 1 to 300. Default `30`.
+- `--tls-profile <hybrid|cnsa2>`: the TLS profile of the connection to the center, as for `sipnab fleet inventory`. Default `hybrid`.
+- `--user <USER>`: started as root, read the center file and its token file, then ask the center as this user. Default `nobody`.
+- `--no-priv-drop`: started as root, stay root. One warning line says so.
+
+It exits `0` when the center answered whole, `1` when it left a file of rollups unread, refused the question or did not answer, and `2` when it cannot use the center file.
+
+`sipnab fleet alerts` asks a fleet center what its alert rules find now (`GET /v1/fleet/alerts`): `member_silent`, `version_split`, `asr_drop`, `mos_drop` and `drops_rising`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and:
+
+- `--recent-mins <MINS>`: the recent window, ending now, 1 to 1440 minutes. Default `15`.
+- `--baseline-hours <HOURS>`: the baseline window before it, 1 to 168 hours. Default `6`.
+
+It exits `0` when no rule fired, `1` when one fired or the center left a file unread, refused the question or did not answer, and `2` when it cannot use the center file.
 
 ## G.729 tables (`sipnab g729`)
 

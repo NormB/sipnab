@@ -108,6 +108,19 @@ pub struct CallRecord {
     pub call: serde_json::Value,
 }
 
+/// One rollup, as a member sent it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RollupRecord {
+    /// See [`Heartbeat::stream`].
+    pub stream: String,
+    /// See [`Heartbeat::seq`].
+    pub seq: u64,
+    /// See [`Heartbeat::sent_at`].
+    pub sent_at: DateTime<Utc>,
+    /// The rollup, checked ([`super::fleet_rollups::Rollup::check`]).
+    pub rollup: super::fleet_rollups::Rollup,
+}
+
 /// One record of an ingest body.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Record {
@@ -115,6 +128,8 @@ pub enum Record {
     Heartbeat(Heartbeat),
     /// A call record.
     Call(CallRecord),
+    /// A rollup.
+    Rollup(RollupRecord),
 }
 
 impl Record {
@@ -123,7 +138,7 @@ impl Record {
     pub fn heartbeat(&self) -> Option<&Heartbeat> {
         match self {
             Self::Heartbeat(hb) => Some(hb),
-            Self::Call(_) => None,
+            Self::Call(_) | Self::Rollup(_) => None,
         }
     }
 
@@ -131,8 +146,17 @@ impl Record {
     #[must_use]
     pub fn call(&self) -> Option<&CallRecord> {
         match self {
-            Self::Heartbeat(_) => None,
             Self::Call(call) => Some(call),
+            Self::Heartbeat(_) | Self::Rollup(_) => None,
+        }
+    }
+
+    /// The rollup, when the record is one.
+    #[must_use]
+    pub fn rollup(&self) -> Option<&RollupRecord> {
+        match self {
+            Self::Rollup(rollup) => Some(rollup),
+            Self::Heartbeat(_) | Self::Call(_) => None,
         }
     }
 }
@@ -160,6 +184,8 @@ struct WireRecord {
     selected_by: Option<String>,
     /// See [`CallRecord::call`]. A call record carries it.
     call: Option<serde_json::Value>,
+    /// See [`RollupRecord::rollup`]. A rollup carries it.
+    rollup: Option<super::fleet_rollups::Rollup>,
 }
 
 /// Parse an ingest body: one JSON record per line, blank lines ignored.
@@ -210,25 +236,29 @@ pub(crate) fn parse_heartbeats(body: &[u8]) -> Result<Vec<Heartbeat>, String> {
         .map(|record| match record {
             Record::Heartbeat(hb) => Ok(hb),
             Record::Call(_) => Err("a call record".to_string()),
+            Record::Rollup(_) => Err("a rollup".to_string()),
         })
         .collect()
 }
 
-/// `record` as a heartbeat or a call record, or why it is neither. The
-/// rules of a record's position are the same for both kinds.
+/// `record` as a heartbeat, a call record or a rollup, or why it is none of
+/// them. The rules of a record's position are the same for every kind.
 fn record(record: WireRecord) -> Result<Record, String> {
+    use super::fleet_calls::KIND_CALL;
+    use super::fleet_rollups::KIND_ROLLUP;
     if record.schema_version != RECORD_SCHEMA_VERSION {
         return Err(format!(
             "schema_version {}; this center reads {RECORD_SCHEMA_VERSION}",
             record.schema_version
         ));
     }
-    let is_call = record.kind == super::fleet_calls::KIND_CALL;
-    if !is_call && record.kind != KIND_HEARTBEAT {
+    let is_call = record.kind == KIND_CALL;
+    let is_rollup = record.kind == KIND_ROLLUP;
+    if !is_call && !is_rollup && record.kind != KIND_HEARTBEAT {
         return Err(format!(
-            "kind {:?}; this center accepts {KIND_HEARTBEAT:?} and {:?}",
+            "kind {:?}; this center accepts {KIND_HEARTBEAT:?}, {KIND_CALL:?} and \
+             {KIND_ROLLUP:?}",
             cut(&record.kind),
-            super::fleet_calls::KIND_CALL
         ));
     }
     if !is_valid_id(&record.stream) {
@@ -242,6 +272,16 @@ fn record(record: WireRecord) -> Result<Record, String> {
     let sent_at = DateTime::parse_from_rfc3339(&record.sent_at)
         .map_err(|_| format!("sent_at {:?} is not an RFC 3339 time", cut(&record.sent_at)))?
         .with_timezone(&Utc);
+    if is_rollup {
+        let rollup = record.rollup.ok_or("a rollup needs rollup")?;
+        rollup.check().map_err(|e| format!("rollup: {e}"))?;
+        return Ok(Record::Rollup(RollupRecord {
+            stream: record.stream,
+            seq: record.seq,
+            sent_at,
+            rollup,
+        }));
+    }
     if is_call {
         let selected_by = record
             .selected_by
@@ -335,17 +375,19 @@ pub fn admits_at(prev: Option<&Cursor>, stream: &str, seq: u64, sent_at: DateTim
     }
 }
 
-/// A member's record after a call record at the given stream, position and
-/// send time: its position moves and
-/// its count of call records grows. What its heartbeats said stays: when it
-/// was last heard, from where, and its inventory. A member the center has
-/// no heartbeat from gets a record with none, received at `now` from `peer`.
+/// A member's record after a call record or a rollup at the given stream,
+/// position and send time: its position moves and, for a call record
+/// (`is_call`), its count of call records grows. What its heartbeats said
+/// stays: when it was last heard, from where, and its inventory. A member
+/// the center has no heartbeat from gets a record with none, received at
+/// `now` from `peer`.
 fn after_call(
     current: Option<MemberRecord>,
     member: &str,
     peer: &str,
     now: DateTime<Utc>,
     (stream, seq, sent_at): (&str, u64, DateTime<Utc>),
+    is_call: bool,
 ) -> MemberRecord {
     let cursor = Cursor {
         stream: stream.to_string(),
@@ -364,7 +406,9 @@ fn after_call(
         calls: None,
     });
     record.cursor = cursor;
-    record.call_records = record.call_records.saturating_add(1);
+    if is_call {
+        record.call_records = record.call_records.saturating_add(1);
+    }
     record
 }
 
@@ -437,6 +481,9 @@ pub struct Plan {
     pub record: Option<MemberRecord>,
     /// The call records that are new, in order: what the intake appends.
     pub calls: Vec<CallRecord>,
+    /// The rollups that are new, in order: what the intake appends after
+    /// the call records.
+    pub rollups: Vec<RollupRecord>,
     /// The member's record as it stood at each heartbeat the request
     /// added, in order: the rows the history store keeps.
     pub heartbeats: Vec<MemberRecord>,
@@ -620,6 +667,7 @@ impl Registry {
         let mut accepted = 0;
         let mut duplicate = 0;
         let mut calls = Vec::new();
+        let mut rollups = Vec::new();
         let mut heartbeats = Vec::new();
         for record in batch {
             let prev = current.as_ref().map(|r| &r.cursor);
@@ -628,8 +676,17 @@ impl Registry {
                 Record::Call(call) if admits_at(prev, &call.stream, call.seq, call.sent_at) => {
                     accepted += 1;
                     let position = (call.stream.as_str(), call.seq, call.sent_at);
-                    current = Some(after_call(current, member, peer, now, position));
+                    current = Some(after_call(current, member, peer, now, position, true));
                     calls.push(call.clone());
+                    continue;
+                }
+                Record::Rollup(rollup)
+                    if admits_at(prev, &rollup.stream, rollup.seq, rollup.sent_at) =>
+                {
+                    accepted += 1;
+                    let position = (rollup.stream.as_str(), rollup.seq, rollup.sent_at);
+                    current = Some(after_call(current, member, peer, now, position, false));
+                    rollups.push(rollup.clone());
                     continue;
                 }
                 _ => {
@@ -663,6 +720,7 @@ impl Registry {
             duplicate,
             record: if accepted > 0 { current } else { None },
             calls,
+            rollups,
             heartbeats,
         }
     }
@@ -680,20 +738,21 @@ impl Registry {
         later
     }
 
-    /// Note a call record the intake holds for `member`, received at
-    /// `received_at`: when the member's position is before it, the position
-    /// moves to it and the record is counted. Used when the center starts
-    /// ([`super::fleet_intake::replay`]).
+    /// Note a call record (`is_call`) or a rollup the intake holds for
+    /// `member`, received at `received_at`: when the member's position is
+    /// before it, the position moves to it and a call record is counted.
+    /// Used when the center starts ([`super::fleet_intake::replay`]).
     pub fn note_stored_call(
         &mut self,
         member: &str,
         received_at: DateTime<Utc>,
         position: (&str, u64, DateTime<Utc>),
+        is_call: bool,
     ) {
         let current = self.members.get(member).cloned();
         let (stream, seq, sent_at) = position;
         if admits_at(current.as_ref().map(|r| &r.cursor), stream, seq, sent_at) {
-            let record = after_call(current, member, "", received_at, position);
+            let record = after_call(current, member, "", received_at, position, is_call);
             self.members.insert(member.to_string(), record);
         }
     }
@@ -1158,6 +1217,9 @@ pub struct ServeArgs {
     /// `--calls-retention-days`: the days of call records the history
     /// store keeps.
     pub calls_retention_days: u32,
+    /// `--rollups-retention-days`: the days of rollups the history store
+    /// keeps.
+    pub rollups_retention_days: u32,
     /// `--calls-flush-secs`: how often the intake is filed into the
     /// history store.
     pub calls_flush_secs: u64,
@@ -1436,10 +1498,10 @@ impl Center {
     }
 
     /// Take `batch` from `member` at `peer`, received at `now`: the new
-    /// call records go to the intake and the member's record to the store,
-    /// each on disk before this returns, and then the registry holds what
-    /// the files hold. Returns the records accepted, the duplicates, and
-    /// the call records stored.
+    /// call records and rollups go to the intake and the member's record to
+    /// the store, each on disk before this returns, and then the registry
+    /// holds what the files hold. Returns the records accepted, the
+    /// duplicates, the call records stored and the rollups stored.
     ///
     /// # Errors
     ///
@@ -1456,14 +1518,21 @@ impl Center {
         peer: &str,
         now: DateTime<Utc>,
         batch: &[Record],
-    ) -> std::io::Result<(usize, usize, usize)> {
+    ) -> std::io::Result<(usize, usize, usize, usize)> {
         let mut plan = self.registry.plan_records(member, peer, now, batch);
         // The intake first: a record it holds is a duplicate after a
         // restart whether or not the store got the position.
-        let calls: Vec<super::fleet_intake::IntakeRecord> = std::mem::take(&mut plan.calls)
+        let rollups = std::mem::take(&mut plan.rollups);
+        let mut calls: Vec<super::fleet_intake::IntakeRecord> = std::mem::take(&mut plan.calls)
             .into_iter()
             .map(|call| super::fleet_intake::IntakeRecord::new(member, now, call))
             .collect();
+        let call_count = calls.len();
+        calls.extend(
+            rollups
+                .iter()
+                .map(|rollup| super::fleet_intake::IntakeRecord::rollup(member, now, rollup)),
+        );
         self.intake.append(&calls)?;
         let sizes = match self.store.append_all(&store_lines(&plan)) {
             Ok(sizes) => sizes,
@@ -1476,7 +1545,7 @@ impl Center {
                 return Err(e);
             }
         };
-        let counts = (plan.accepted, plan.duplicate, calls.len());
+        let counts = (plan.accepted, plan.duplicate, call_count, rollups.len());
         if HAS_HISTORY_STORE {
             // The store file holds each heartbeat's row first, in order.
             for (row, bytes) in std::mem::take(&mut plan.heartbeats).into_iter().zip(sizes) {
@@ -1547,7 +1616,18 @@ impl CallsTaken {
         step(FilingStep::Taken);
         let snapshot = self.snapshot?;
         let (first, count) = (snapshot.first(), snapshot.count());
-        let filed = self.history.file(&snapshot.rows()?)?;
+        // Call records and rollups go to their own classes. A filing that
+        // fails part way leaves both in the intake; the next filing leaves
+        // out the rows a file already holds.
+        let (calls, rollups): (Vec<_>, Vec<_>) = snapshot
+            .rows()?
+            .into_iter()
+            .partition(|row| row.kind.is_call());
+        let rollups: Vec<super::fleet_history::RollupRow> = rollups
+            .into_iter()
+            .map(super::fleet_history::RollupRow)
+            .collect();
+        let filed = self.history.file(&calls)?.and(self.history.file(&rollups)?);
         #[cfg(test)]
         step(FilingStep::Written);
         Ok(CallsWritten {
@@ -1574,6 +1654,8 @@ struct CenterState {
     retention_hours: u64,
     /// `--calls-retention-days`.
     calls_retention_days: u32,
+    /// `--rollups-retention-days`.
+    rollups_retention_days: u32,
     /// `--calls-flush-secs`. A build without the history store files
     /// nothing and does not read it.
     #[cfg(feature = "fleet-store")]
@@ -1732,6 +1814,7 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         missed: args.silent_after_missed,
         retention_hours: args.retention_hours,
         calls_retention_days: args.calls_retention_days,
+        rollups_retention_days: args.rollups_retention_days,
         #[cfg(feature = "fleet-store")]
         calls_flush_secs: args.calls_flush_secs,
     };
@@ -1770,6 +1853,8 @@ struct Opening {
     retention_hours: u64,
     /// `--calls-retention-days`.
     calls_retention_days: u32,
+    /// `--rollups-retention-days`.
+    rollups_retention_days: u32,
     /// `--calls-flush-secs`.
     #[cfg(feature = "fleet-store")]
     calls_flush_secs: u64,
@@ -1806,6 +1891,7 @@ fn open_center(
     start_history(
         &center,
         opening.calls_retention_days,
+        opening.rollups_retention_days,
         opening.retention_hours,
     );
     {
@@ -1829,6 +1915,7 @@ fn open_center(
         missed: opening.missed,
         retention_hours: opening.retention_hours,
         calls_retention_days: opening.calls_retention_days,
+        rollups_retention_days: opening.rollups_retention_days,
         #[cfg(feature = "fleet-store")]
         calls_flush: std::time::Duration::from_secs(opening.calls_flush_secs),
         #[cfg(feature = "fleet-store")]
@@ -1838,25 +1925,37 @@ fn open_center(
 
 /// As the center starts: file what the intake and the store file held
 /// when it last stopped and remove the days past `retention_days` of call
-/// records and `retention_hours` of heartbeats, logging each. A build
-/// without the history store says so instead, once.
-fn start_history(center: &parking_lot::Mutex<Center>, retention_days: u32, retention_hours: u64) {
+/// records, `rollup_days` of rollups and `retention_hours` of heartbeats,
+/// logging each. A build without the history store says so instead, once.
+fn start_history(
+    center: &parking_lot::Mutex<Center>,
+    retention_days: u32,
+    rollup_days: u32,
+    retention_hours: u64,
+) {
     #[cfg(feature = "fleet-store")]
     {
         tracing::info!(
             "fleet center history store '{}': call records are kept {retention_days} day(s), \
-             heartbeats {retention_hours} hour(s)",
+             rollups {rollup_days} day(s), heartbeats {retention_hours} hour(s)",
             center.lock().history.dir().display()
         );
         // Nothing else files yet: the gate is this function's own.
         let gate = parking_lot::Mutex::new(());
         file_and_log(center, &gate);
-        expire_history(center, &gate, Utc::now(), retention_days, retention_hours);
+        expire_history(
+            center,
+            &gate,
+            Utc::now(),
+            retention_days,
+            rollup_days,
+            retention_hours,
+        );
         file_heartbeats_and_log(center, &gate);
     }
     #[cfg(not(feature = "fleet-store"))]
     {
-        let _ = (center, retention_days, retention_hours);
+        let _ = (center, retention_days, rollup_days, retention_hours);
         tracing::warn!("fleet center: {NO_HISTORY_STORE}");
     }
 }
@@ -2015,22 +2114,25 @@ fn move_past_filed_calls(
 fn file_and_log(center: &parking_lot::Mutex<Center>, gate: &parking_lot::Mutex<()>) {
     match Center::file_calls(center, gate) {
         Ok(filed) if filed.rows > 0 || filed.already > 0 => tracing::info!(
-            "fleet center: filed {} call record(s) in {} file(s) of the history store; {} \
-             were in it already",
+            "fleet center: filed {} call record(s) and rollup(s) in {} file(s) of the history \
+             store; {} were in it already",
             filed.rows,
             filed.files,
             filed.already
         ),
         Ok(_) => {}
         Err(e) => tracing::warn!(
-            "fleet center: the call records were not filed and stay in the intake: {e}"
+            "fleet center: the call records and rollups were not filed and stay in the intake: \
+             {e}"
         ),
     }
 }
 
-/// Remove the days of call records past `retention_days` and the days of
-/// heartbeats past `retention_hours` at `now` from the history store of
-/// the center behind `center`, and log what went and what was left.
+/// Remove the days of call records past `retention_days`, the days of
+/// rollups past `rollup_days` and the days of heartbeats past
+/// `retention_hours` at `now` from the history store of the center behind
+/// `center`, and log what went and what was left. Each class goes at its
+/// own retention and no other's.
 ///
 /// The center's lock is held only to take the history store, not while
 /// the days are removed. `gate` is held throughout, so no filing writes a
@@ -2041,14 +2143,18 @@ fn expire_history(
     gate: &parking_lot::Mutex<()>,
     now: DateTime<Utc>,
     retention_days: u32,
+    rollup_days: u32,
     retention_hours: u64,
 ) {
-    use super::fleet_history::{CLASS_CALLS, CLASS_MEMBERS, oldest_kept_at};
+    use super::fleet_history::{CLASS_CALLS, CLASS_MEMBERS, CLASS_ROLLUPS, oldest_kept_at};
     let _no_filing = gate.lock();
     let history = center.lock().history.clone();
     let calls = history.expire(CLASS_CALLS, now.date_naive(), retention_days);
     let past = format!("--calls-retention-days {retention_days}");
     log_expired(calls, "call records", &past);
+    let rollups = history.expire(CLASS_ROLLUPS, now.date_naive(), rollup_days);
+    let past = format!("--rollups-retention-days {rollup_days}");
+    log_expired(rollups, "rollups", &past);
     let oldest = oldest_kept_at(now, retention(retention_hours));
     let heartbeats = history.expire_before(CLASS_MEMBERS, oldest);
     let past = format!("--retention-hours {retention_hours}");
@@ -2369,6 +2475,8 @@ fn router(state: CenterState) -> axum::Router {
         .route("/v1/fleet/members", get(members))
         .route("/v1/fleet/members/{id}/history", get(member_history))
         .route("/v1/fleet/calls", get(calls))
+        .route("/v1/fleet/traffic", get(traffic))
+        .route("/v1/fleet/alerts", get(alerts))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_INGEST_BYTES))
         .with_state(state)
 }
@@ -2423,7 +2531,7 @@ async fn ingest(
     let done = tokio::task::spawn_blocking(move || center.lock().take(&who, &peer, now, &batch))
         .await
         .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?;
-    let (accepted, duplicate, calls) = done.map_err(|e| {
+    let (accepted, duplicate, calls, rollups) = done.map_err(|e| {
         tracing::error!("fleet center: the store could not be written: {e}");
         Problem::detailed(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -2435,6 +2543,7 @@ async fn ingest(
         "accepted": accepted,
         "duplicate": duplicate,
         "calls": calls,
+        "rollups": rollups,
     })))
 }
 
@@ -2459,6 +2568,7 @@ async fn members(
     report["history"] = serde_json::json!({
         "available": HAS_HISTORY_STORE,
         "retention_days": state.calls_retention_days,
+        "rollups_retention_days": state.rollups_retention_days,
         "files_written": center.filing.files_written,
         "rows_filed": center.filing.rows_filed,
         "failed_filings": center.filing.failed,
@@ -2601,13 +2711,259 @@ async fn calls(
         let files = files.map_err(unreadable)?;
         let waiting = waiting.map_err(unreadable)?;
         let answer = tokio::task::spawn_blocking(move || {
-            waiting
-                .rows()
-                .map(|waiting| history.answer(&query, &files, waiting).json())
+            waiting.rows().map(|waiting| {
+                let calls = waiting
+                    .into_iter()
+                    .filter(|row| row.kind.is_call())
+                    .collect();
+                history.answer(&query, &files, calls).json()
+            })
         })
         .await
         .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?
         .map_err(unreadable)?;
+        Ok(axum::Json(answer))
+    }
+}
+
+/// How long before a question's window the rollups that may answer it are
+/// looked for: a rollup is received after its interval starts, unless the
+/// member's clock is ahead of the center's by up to this much.
+#[cfg(feature = "fleet-store")]
+const ROLLUP_SKEW: chrono::TimeDelta = chrono::TimeDelta::hours(1);
+
+/// The rollups the center holds of the intervals that start at `from` or
+/// later, each once, with its member, and what reading the files found.
+///
+/// What the intake holds and the list of files are taken under the lock as
+/// one step; the files are read on a thread that may block. A rollup both
+/// in a file and still in the intake, during a filing, is counted once.
+#[cfg(feature = "fleet-store")]
+async fn rollups_since(
+    state: &CenterState,
+    member: Option<String>,
+    from: DateTime<Utc>,
+) -> Result<
+    (
+        Vec<(String, super::fleet_rollups::Rollup)>,
+        super::fleet_history::Scanned,
+    ),
+    crate::output::api::Problem,
+> {
+    use super::fleet_history::{CLASS_ROLLUPS, MAX_FILES_PER_QUESTION, Query, RollupRow};
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    let query = Query {
+        member,
+        from: Some(from - ROLLUP_SKEW),
+        ..Query::all()
+    };
+    let (history, files, waiting) = {
+        let center = state.center.lock();
+        let waiting = center.intake.snapshot();
+        let files = center.history.list(CLASS_ROLLUPS, &query);
+        (center.history.clone(), files, waiting)
+    };
+    let unreadable = |e: String| {
+        tracing::error!("fleet center: the rollups could not be read: {e}");
+        Problem::detailed(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the center could not read its rollups; its log names the file",
+        )
+    };
+    let files = files.map_err(unreadable)?;
+    let waiting = waiting.map_err(unreadable)?;
+    tokio::task::spawn_blocking(move || {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        let mut take = |row: RollupRow| {
+            let identity = (
+                row.0.member.clone(),
+                row.0.stream.clone(),
+                row.0.seq,
+                row.0.sent_at,
+            );
+            if let Some(rollup) = row.rollup()
+                && query.wants_row(&row)
+                && seen.insert(identity)
+            {
+                out.push((row.0.member, rollup));
+            }
+        };
+        for row in waiting.rows()? {
+            if !row.kind.is_call() {
+                take(RollupRow(row));
+            }
+        }
+        let scanned = history.scan(&files, &query, MAX_FILES_PER_QUESTION, &mut take);
+        Ok((out, scanned))
+    })
+    .await
+    .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?
+    .map_err(unreadable)
+}
+
+/// What a scan of the rollups adds to an answer: whether every file was
+/// read, and the files refused and left unread.
+#[cfg(feature = "fleet-store")]
+fn scan_json(answer: &mut serde_json::Value, scanned: &super::fleet_history::Scanned) {
+    let refused: Vec<serde_json::Value> = scanned
+        .refused
+        .iter()
+        .map(|(file, reason)| serde_json::json!({"file": file, "reason": reason}))
+        .collect();
+    answer["complete"] = serde_json::json!(scanned.complete());
+    answer["refused"] = serde_json::Value::Array(refused);
+    answer["files_read"] = serde_json::json!(scanned.files_read);
+    answer["files_not_read"] = serde_json::json!(scanned.files_not_read);
+}
+
+/// The query string of `uri` as pairs.
+fn query_pairs(
+    uri: &axum::http::Uri,
+) -> Result<Vec<(String, String)>, crate::output::api::Problem> {
+    axum::extract::Query::try_from_uri(uri)
+        .map(|axum::extract::Query(pairs)| pairs)
+        .map_err(|e| {
+            crate::output::api::Problem::detailed(
+                axum::http::StatusCode::BAD_REQUEST,
+                e.to_string(),
+            )
+        })
+}
+
+/// `GET /v1/fleet/traffic`: the members' rollups of a window, grouped.
+/// Needs scope `inventory` (or `full`, `actions`, `admin`): a rollup holds
+/// counts by next hop, domain, response class and codec, and no number or
+/// address of a caller.
+///
+/// Parameters ([`super::fleet_rollups::TrafficQuery`]): `from` (included)
+/// and `to` (not included) as RFC 3339 times of the intervals' starts, the
+/// last hour when absent; `member`; `group_by`, a comma-separated list of
+/// `member`, `time`, `next_hop`, `to_domain`, `response_class` and `codec`;
+/// `step_secs`, the width of a `time` group; and `limit`, the most groups.
+/// `400` names a parameter that is refused. The answer holds the `total`,
+/// the `groups`, the most calls first, and `other`, the groups past the
+/// limit summed; `complete` is `false` when a file could not be read.
+///
+/// A build without the history store answers `501` with
+/// [`NO_HISTORY_STORE`].
+async fn traffic(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    limit(&state, peer.ip())?;
+    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
+    let query = super::fleet_rollups::TrafficQuery::parse(&query_pairs(&uri)?, Utc::now())
+        .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+    #[cfg(not(feature = "fleet-store"))]
+    {
+        let _ = query;
+        Err(Problem::detailed(
+            StatusCode::NOT_IMPLEMENTED,
+            NO_HISTORY_STORE,
+        ))
+    }
+    #[cfg(feature = "fleet-store")]
+    {
+        let (rollups, scanned) = rollups_since(&state, query.member.clone(), query.from).await?;
+        let mut traffic = super::fleet_rollups::Traffic::default();
+        for (member, rollup) in &rollups {
+            traffic.add(&query, member, rollup);
+        }
+        let mut answer = traffic.json(&query);
+        scan_json(&mut answer, &scanned);
+        Ok(axum::Json(answer))
+    }
+}
+
+/// `GET /v1/fleet/alerts`: what the alert rules find now
+/// ([`super::fleet_rollups::alerts`]): members silent, members on more
+/// than one version, and members whose ASR, median MOS or capture drops
+/// moved against their own baseline. Needs scope `inventory` (or `full`,
+/// `actions`, `admin`).
+///
+/// Parameters ([`super::fleet_rollups::AlertQuery`]): `recent_mins`, the
+/// window that ends now (15 when absent), and `baseline_hours`, the window
+/// before it (6 when absent). The answer holds the `alerts`, their
+/// `count`, and `complete`: `false` when a file of rollups could not be
+/// read.
+///
+/// A build without the history store answers `501` with
+/// [`NO_HISTORY_STORE`].
+async fn alerts(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    limit(&state, peer.ip())?;
+    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
+    let query = super::fleet_rollups::AlertQuery::parse(&query_pairs(&uri)?)
+        .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+    #[cfg(not(feature = "fleet-store"))]
+    {
+        let _ = query;
+        Err(Problem::detailed(
+            StatusCode::NOT_IMPLEMENTED,
+            NO_HISTORY_STORE,
+        ))
+    }
+    #[cfg(feature = "fleet-store")]
+    {
+        use super::fleet_rollups::{AlertInput, MemberFacts, Window, alerts};
+        let now = Utc::now();
+        let (recent_start, baseline_start) = query.starts(now);
+        let members: Vec<MemberFacts> = {
+            let center = state.center.lock();
+            center
+                .registry
+                .records()
+                .into_iter()
+                .map(|r| MemberFacts {
+                    member: r.member.clone(),
+                    silent: is_silent(now, r.received_at, r.heartbeat_secs, state.missed),
+                    version: r.inventory["build"]["version"].as_str().map(str::to_string),
+                })
+                .collect()
+        };
+        let (rollups, scanned) = rollups_since(&state, None, baseline_start).await?;
+        let mut input = AlertInput {
+            members,
+            recent_secs: query.recent_mins * 60,
+            baseline_secs: query.baseline_hours * 3600,
+            ..AlertInput::default()
+        };
+        for (member, rollup) in &rollups {
+            let window = if rollup.start >= recent_start {
+                &mut input.recent
+            } else if rollup.start >= baseline_start {
+                &mut input.baseline
+            } else {
+                continue;
+            };
+            window
+                .entry(member.clone())
+                .or_insert_with(Window::default)
+                .add(rollup);
+        }
+        let fired = alerts(&input);
+        let secs = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let mut answer = serde_json::json!({
+            "schema_version": 1,
+            "now": secs(now),
+            "recent_from": secs(recent_start),
+            "baseline_from": secs(baseline_start),
+            "count": fired.len(),
+            "alerts": fired,
+        });
+        scan_json(&mut answer, &scanned);
         Ok(axum::Json(answer))
     }
 }
@@ -2690,6 +3046,7 @@ fn upkeep_pass(
             &state.filing,
             now,
             state.calls_retention_days,
+            state.rollups_retention_days,
             state.retention_hours,
         );
         let mut center = state.center.lock();
@@ -2847,7 +3204,7 @@ mod tests {
         };
         let cases: Vec<(String, &str)> = vec![
             ("not json".to_string(), "line 2"),
-            (with("kind", serde_json::json!("rollup"))?, "kind"),
+            (with("kind", serde_json::json!("summary"))?, "kind"),
             (
                 with("schema_version", serde_json::json!(2))?,
                 "schema_version",
@@ -3782,6 +4139,7 @@ mod behavior_tests {
             missed: 3,
             retention_hours: 72,
             calls_retention_days: 90,
+            rollups_retention_days: 15,
             #[cfg(feature = "fleet-store")]
             calls_flush: std::time::Duration::from_secs(60),
             #[cfg(feature = "fleet-store")]
@@ -5041,12 +5399,12 @@ mod behavior_tests {
     }
 
     #[test]
-    fn failure_a_record_of_an_unknown_kind_names_the_two_the_center_reads() {
-        let body = record(serde_json::json!({"kind": "rollup"}));
+    fn failure_a_record_of_an_unknown_kind_names_the_kinds_the_center_reads() {
+        let body = record(serde_json::json!({"kind": "summary"}));
         assert_eq!(
             refusal(&body),
-            "line 1: kind \"rollup\"; this center accepts \"heartbeat\" and \"call\"",
-            "failure a record of an unknown kind names the two the center reads"
+            "line 1: kind \"summary\"; this center accepts \"heartbeat\", \"call\" and \"rollup\"",
+            "failure a record of an unknown kind names the kinds the center reads"
         );
     }
 
@@ -5365,7 +5723,7 @@ mod behavior_tests {
         let got = center.take("edge-a", "192.0.2.7", t("2026-11-07T12:00:07Z")?, &batch)?;
         assert_eq!(
             got,
-            (3, 0, 2),
+            (3, 0, 2, 0),
             "success taken call records are in the intake before the answer"
         );
         assert_eq!(
@@ -5387,12 +5745,12 @@ mod behavior_tests {
         let now = t("2026-11-07T12:00:07Z")?;
         assert_eq!(
             center.take("edge-a", "192.0.2.7", now, &batch)?,
-            (2, 0, 2),
+            (2, 0, 2, 0),
             "failure a replayed batch of call records is not stored twice"
         );
         assert_eq!(
             center.take("edge-a", "192.0.2.7", now, &batch)?,
-            (0, 2, 0),
+            (0, 2, 0, 0),
             "failure a replayed batch of call records is not stored twice"
         );
         assert_eq!(
@@ -5414,7 +5772,7 @@ mod behavior_tests {
         let mut again = center_at(dir.path(), "2026-11-07T12:01:00Z")?;
         assert_eq!(
             again.take("edge-a", "192.0.2.7", now, &batch)?,
-            (0, 1, 0),
+            (0, 1, 0, 0),
             "failure a replay after a restart is not stored twice"
         );
         assert_eq!(
@@ -5449,7 +5807,7 @@ mod behavior_tests {
         );
         assert_eq!(
             again.take("edge-a", "192.0.2.7", now, &batch)?,
-            (0, 1, 0),
+            (0, 1, 0, 0),
             "edge a record stored before a crash noted its position is still a duplicate"
         );
         assert_eq!(
@@ -5643,7 +6001,7 @@ mod behavior_tests {
         let mut again = center_at(dir.path(), "2026-11-07T12:01:00Z")?;
         assert_eq!(
             again.take("edge-a", "192.0.2.7", now, &batch)?,
-            (1, 0, 1),
+            (1, 0, 1, 0),
             "the same record is new: neither file held it"
         );
         Ok(())
@@ -5704,7 +6062,7 @@ mod behavior_tests {
         let (mut center, batch) = center_after_a_store_failure(dir.path(), 3)?;
         assert_eq!(
             center.take("edge-a", "192.0.2.7", t("2026-11-07T12:00:09Z")?, &batch)?,
-            (0, 3, 0),
+            (0, 3, 0, 0),
             "success the next try after a store failure is acknowledged as duplicates"
         );
         assert_eq!(intake_ids(dir.path())?.len(), 3, "each record is held once");
@@ -5719,14 +6077,14 @@ mod behavior_tests {
         batch.push(call_at(3, "2026-11-07T12:00:06Z")?);
         assert_eq!(
             center.take("edge-a", "192.0.2.7", t("2026-11-07T12:00:09Z")?, &batch)?,
-            (1, 2, 1),
+            (1, 2, 1, 0),
             "the third record is new"
         );
         drop(center);
         let mut again = center_at(dir.path(), "2026-11-07T12:01:00Z")?;
         assert_eq!(
             again.take("edge-a", "192.0.2.7", t("2026-11-07T12:01:01Z")?, &batch)?,
-            (0, 3, 0),
+            (0, 3, 0, 0),
             "success a record after the ones the intake took is new and the store reopens"
         );
         assert_eq!(intake_ids(dir.path())?.len(), 3, "each record is held once");
@@ -5742,7 +6100,7 @@ mod behavior_tests {
         let mut again = center_at(dir.path(), "2026-11-07T12:01:00Z")?;
         assert_eq!(
             again.take("edge-a", "192.0.2.7", t("2026-11-07T12:01:01Z")?, &batch)?,
-            (0, 2, 0),
+            (0, 2, 0, 0),
             "the records the intake holds are duplicates after the start"
         );
         assert_eq!(
@@ -5785,7 +6143,7 @@ mod behavior_tests {
         center.intake.log_mut().open_with(real());
         assert_eq!(
             center.take("edge-a", "192.0.2.7", now, &batch)?,
-            (1, 0, 1),
+            (1, 0, 1, 0),
             "failure an intake failure still leaves the position where it was"
         );
         assert_eq!(intake_ids(dir.path())?.len(), 1, "the record is held once");
@@ -5950,7 +6308,7 @@ mod behavior_tests {
             "success the records waited in the intake over the stop"
         );
         let shared = parking_lot::Mutex::new(center);
-        start_history(&shared, 90, 72);
+        start_history(&shared, 90, 15, 72);
         let center = shared.into_inner();
         assert_eq!(center.intake.records(), 0, "success the start filed them");
         assert_eq!(
@@ -7115,13 +7473,27 @@ mod heartbeat_rows_tests {
             filed?;
             let now = t("2026-11-11T12:00:00Z")?;
             let (shared, gate) = (parking_lot::Mutex::new(center), parking_lot::Mutex::new(()));
-            expire_history(&shared, &gate, now + chrono::Duration::hours(83), 90, 72);
+            expire_history(
+                &shared,
+                &gate,
+                now + chrono::Duration::hours(83),
+                90,
+                15,
+                72,
+            );
             assert_eq!(
                 filed_counts(&shared.lock())?,
                 [1],
                 "success 83 hours later the 11th still holds an hour within 72: the day stays"
             );
-            expire_history(&shared, &gate, now + chrono::Duration::hours(84), 90, 72);
+            expire_history(
+                &shared,
+                &gate,
+                now + chrono::Duration::hours(84),
+                90,
+                15,
+                72,
+            );
             let center = shared.into_inner();
             assert_eq!(
                 filed_counts(&center)?,
@@ -8107,7 +8479,7 @@ mod filing_lock_tests {
         let retention = {
             let st = st.clone();
             std::thread::spawn(move || {
-                expire_history(&st.center, &st.filing, Utc::now(), 90, 72);
+                expire_history(&st.center, &st.filing, Utc::now(), 90, 15, 72);
             })
         };
         assert!(
@@ -8134,7 +8506,7 @@ mod filing_lock_tests {
         let retention = {
             let st = st.clone();
             std::thread::spawn(move || {
-                expire_history(&st.center, &st.filing, Utc::now(), 90, 72);
+                expire_history(&st.center, &st.filing, Utc::now(), 90, 15, 72);
                 let _ = done.send(());
             })
         };
@@ -8829,6 +9201,7 @@ mod rebuild_window_tests {
             let store = lost_store_file(dir.path())?;
             let history = crate::app::fleet_history::History::open(&store, test_keys(1))?;
             history.file(&[crate::app::fleet_intake::IntakeRecord {
+                kind: crate::app::fleet_intake::IntakeKind::Call,
                 member: "edge-a".to_string(),
                 received_at: at(300)?,
                 stream: "s".to_string(),
@@ -8920,6 +9293,247 @@ mod dir_sync_tests {
             1,
             "only the store, no staged file"
         );
+        Ok(())
+    }
+}
+
+/// Rollups at the center: `POST /v1/fleet/ingest` takes them without
+/// counting them as call records, and `GET /v1/fleet/traffic` and
+/// `GET /v1/fleet/alerts` answer from them, before and after filing.
+#[cfg(all(test, feature = "fleet-store"))]
+mod rollup_route_tests {
+    use super::behavior_tests::{TestError, bearer, call, member, operator, state};
+    use super::*;
+    use crate::app::fleet_rollups::{
+        Bucket, BucketKey, Counts, Rollup, interval_start, rollup_line,
+    };
+
+    /// A rollup of the minute before now: `calls` calls to `hop`, `answered`
+    /// of them answered.
+    fn rollup(hop: &str, calls: u64, answered: u64) -> Rollup {
+        Rollup {
+            start: interval_start(Utc::now(), 60) - chrono::Duration::seconds(60),
+            secs: 60,
+            capture_drops: 0,
+            buckets: vec![Bucket {
+                key: BucketKey {
+                    next_hop: hop.to_string(),
+                    to_domain: "example.net".to_string(),
+                    response_class: "2xx".to_string(),
+                    codec: "PCMA".to_string(),
+                },
+                counts: Counts {
+                    calls,
+                    answered,
+                    ner_ok: calls,
+                    ..Counts::default()
+                },
+            }],
+        }
+    }
+
+    /// Post `body` as `member_id`: status and JSON answer.
+    async fn post(
+        st: &CenterState,
+        member_id: &str,
+        body: String,
+    ) -> Result<(u16, serde_json::Value), TestError> {
+        let (status, text) = call(
+            st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member(member_id))),
+            (body + "\n").into_bytes(),
+        )
+        .await?;
+        Ok((status, serde_json::from_str(&text).unwrap_or_default()))
+    }
+
+    /// `GET path` with an `inventory` token: status and JSON answer.
+    async fn get(st: &CenterState, path: &str) -> Result<(u16, serde_json::Value), TestError> {
+        let (status, text) = call(
+            st,
+            "GET",
+            path,
+            Some(&operator(crate::auth::SCOPE_INVENTORY)),
+            Vec::new(),
+        )
+        .await?;
+        Ok((status, serde_json::from_str(&text).unwrap_or_default()))
+    }
+
+    #[tokio::test]
+    async fn success_a_rollup_is_taken_and_is_not_a_call_record() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let line = rollup_line("s", 1, Utc::now(), &rollup("192.0.2.20", 4, 3));
+        let (status, answer) = post(&st, "edge-a", line).await?;
+        assert_eq!(
+            (status, &answer["rollups"], &answer["calls"]),
+            (200, &serde_json::json!(1), &serde_json::json!(0)),
+            "success one rollup, no call record: {answer}"
+        );
+        let (_, text) = call(
+            &st,
+            "GET",
+            "/v1/fleet/calls",
+            Some(&operator(crate::auth::SCOPE_FULL)),
+            Vec::new(),
+        )
+        .await?;
+        let calls: serde_json::Value = serde_json::from_str(&text)?;
+        assert_eq!(
+            calls["count"], 0,
+            "success the calls route lists no rollup: {calls}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn success_traffic_sums_the_members_rollups() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        post(
+            &st,
+            "edge-a",
+            rollup_line("s", 1, Utc::now(), &rollup("192.0.2.20", 4, 3)),
+        )
+        .await?;
+        post(
+            &st,
+            "edge-b",
+            rollup_line("s", 1, Utc::now(), &rollup("192.0.2.21", 6, 3)),
+        )
+        .await?;
+        let (status, answer) = get(&st, "/v1/fleet/traffic?group_by=member").await?;
+        assert_eq!(status, 200, "success the route answers: {answer}");
+        assert_eq!(
+            answer["total"]["calls"], 10,
+            "success both members: {answer}"
+        );
+        assert_eq!(
+            answer["total"]["answered"], 6,
+            "success answered summed: {answer}"
+        );
+        assert_eq!(answer["members"], 2, "success two members: {answer}");
+        let (_, one) = get(&st, "/v1/fleet/traffic?member=edge-b").await?;
+        assert_eq!(one["total"]["calls"], 6, "success one member's: {one}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn success_filed_rollups_answer_as_waiting_ones_did() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        post(
+            &st,
+            "edge-a",
+            rollup_line("s", 1, Utc::now(), &rollup("192.0.2.20", 4, 3)),
+        )
+        .await?;
+        let (_, before) = get(&st, "/v1/fleet/traffic?group_by=next_hop").await?;
+        start_history(&st.center, 90, 15, 72);
+        assert_eq!(
+            st.center.lock().intake.records(),
+            0,
+            "success the start filed it"
+        );
+        let (_, after) = get(&st, "/v1/fleet/traffic?group_by=next_hop").await?;
+        assert_eq!(after["total"], before["total"], "success the same total");
+        assert_eq!(after["groups"], before["groups"], "success the same groups");
+        assert_eq!(
+            after["files_read"], 1,
+            "success read from one file: {after}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn edge_a_rollup_sent_again_is_a_duplicate() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let line = rollup_line("s", 1, Utc::now(), &rollup("192.0.2.20", 4, 3));
+        post(&st, "edge-a", line.clone()).await?;
+        let (_, again) = post(&st, "edge-a", line).await?;
+        assert_eq!(
+            (&again["duplicate"], &again["rollups"]),
+            (&serde_json::json!(1), &serde_json::json!(0)),
+            "edge not stored twice: {again}"
+        );
+        let (_, answer) = get(&st, "/v1/fleet/traffic").await?;
+        assert_eq!(answer["total"]["calls"], 4, "edge counted once: {answer}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn edge_no_rollup_is_an_empty_total_and_no_alert() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let (status, traffic) = get(&st, "/v1/fleet/traffic").await?;
+        assert_eq!(
+            (status, &traffic["total"]["calls"]),
+            (200, &serde_json::json!(0)),
+            "edge an empty total: {traffic}"
+        );
+        let (status, alerts) = get(&st, "/v1/fleet/alerts").await?;
+        assert_eq!(
+            (status, &alerts["count"]),
+            (200, &serde_json::json!(0)),
+            "edge no alert: {alerts}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failure_a_rollup_that_fails_its_checks_refuses_the_batch() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let mut bad = rollup("192.0.2.20", 4, 3);
+        bad.secs = 7200;
+        let (status, answer) = post(&st, "edge-a", rollup_line("s", 1, Utc::now(), &bad)).await?;
+        assert_eq!(status, 400, "failure refused: {answer}");
+        let (_, traffic) = get(&st, "/v1/fleet/traffic").await?;
+        assert_eq!(
+            traffic["total"]["calls"], 0,
+            "failure nothing stored: {traffic}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failure_a_bad_parameter_is_400() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        for path in [
+            "/v1/fleet/traffic?group_by=caller",
+            "/v1/fleet/traffic?limit=0",
+            "/v1/fleet/traffic?from=yesterday",
+            "/v1/fleet/alerts?recent_mins=0",
+            "/v1/fleet/alerts?baseline_hours=169",
+        ] {
+            let (status, _) = get(&st, path).await?;
+            assert_eq!(status, 400, "failure {path} is refused");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failure_the_routes_need_an_inventory_token() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        for path in ["/v1/fleet/traffic", "/v1/fleet/alerts"] {
+            let (none, _) = call(&st, "GET", path, None, Vec::new()).await?;
+            assert_eq!(none, 401, "failure {path} without a token");
+            let (as_member, _) = call(
+                &st,
+                "GET",
+                path,
+                Some(&bearer(&member("edge-a"))),
+                Vec::new(),
+            )
+            .await?;
+            assert_eq!(as_member, 401, "failure {path} with a member's token");
+        }
         Ok(())
     }
 }

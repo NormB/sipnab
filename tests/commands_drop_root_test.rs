@@ -1001,7 +1001,8 @@ mod verify {
 
     /// The summary of a store that holds no file.
     const NO_FILES: &str = "calls: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n\
-                            members: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n";
+                            members: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n\
+                            rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n";
 
     /// A store key file only root can read, and beside `store` a history
     /// directory with one day in it, this user's and open to every user.

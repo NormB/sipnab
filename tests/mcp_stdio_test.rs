@@ -817,13 +817,21 @@ fn stdio_mcp_full_tool_set_and_remaining_tools() -> Result<(), TestError> {
         expected.push("hep_senders");
         expected.push("th_mappings");
     }
+    // The fleet center's views exist only where the fleet modules do.
+    if cfg!(feature = "api") {
+        expected.push("fleet_alerts");
+        expected.push("fleet_traffic");
+    }
     expected.sort();
     assert_eq!(names, expected, "MCP tool set drifted");
     // 69 -> 70: `fleet_inventory` (#635), in every build with the MCP server.
     // `th_mappings` (#636) is the second tool behind `hep`.
     // 71 -> 72: `list_named_filters`, in every build with the MCP server.
-    let want =
-        72 + if cfg!(feature = "vcon") { 6 } else { 0 } + 2 * usize::from(cfg!(feature = "hep"));
+    // `fleet_traffic` and `fleet_alerts` are the two behind `api`.
+    let want = 72
+        + if cfg!(feature = "vcon") { 6 } else { 0 }
+        + 2 * usize::from(cfg!(feature = "hep"))
+        + 2 * usize::from(cfg!(feature = "api"));
     assert_eq!(names.len(), want, "expected exactly {want} MCP tools");
 
     // Wait for the replay to be read to its end. Until then the store-reading

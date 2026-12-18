@@ -654,6 +654,7 @@ mod with_the_store {
         let dir = tempfile::tempdir()?;
         let now = chrono::Utc::now();
         let row = |days_ago: i64, seq: u64| IntakeRecord {
+            kind: sipnab::app::fleet_intake::IntakeKind::Call,
             member: "edge-a".to_string(),
             received_at: now - chrono::TimeDelta::days(days_ago),
             stream: "s".to_string(),
@@ -694,6 +695,7 @@ mod with_the_store {
     /// The call record at `seq` of `member`, received at `at`.
     fn row_at(member: &str, at: chrono::DateTime<chrono::Utc>, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: sipnab::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at,
             stream: "s".to_string(),
@@ -808,7 +810,7 @@ mod with_the_store {
         assert!(
             c.early
                 .iter()
-                .any(|l| l.contains("filed 3 call record(s) in 1 file(s)")),
+                .any(|l| l.contains("filed 3 call record(s) and rollup(s) in 1 file(s)")),
             "success the start files the three pushed records: {:?}",
             c.early
         );
@@ -866,7 +868,7 @@ mod with_the_store {
         assert!(
             c.early
                 .iter()
-                .any(|l| l.contains("filed 6 call record(s) in 1 file(s)")),
+                .any(|l| l.contains("filed 6 call record(s) and rollup(s) in 1 file(s)")),
             "success three members' records of one filing are one file: {:?}",
             c.early
         );
@@ -1002,10 +1004,10 @@ mod with_the_store {
         drop(c);
         let c = center(dir.path(), &["--calls-flush-secs", "3600"])?;
         assert!(
-            c.early
-                .iter()
-                .any(|l| l.contains("filed 2 call record(s) in 1 file(s)")
-                    && l.contains("2 were in it already")),
+            c.early.iter().any(
+                |l| l.contains("filed 2 call record(s) and rollup(s) in 1 file(s)")
+                    && l.contains("2 were in it already")
+            ),
             "edge the start files the two rows no file holds and leaves the two an old file \
              holds: {:?}",
             c.early
@@ -1213,6 +1215,9 @@ mod with_the_store {
     /// heartbeat.
     const NO_MEMBERS: &str = "members: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n";
 
+    /// The summary line of class `rollups` in a store that holds no rollup.
+    const NO_ROLLUPS: &str = "rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n";
+
     /// What a reader of the store says of a FIFO under a history file's
     /// name.
     const NOT_A_FILE: &str = "is a pipe or FIFO, not a file of the history store";
@@ -1220,7 +1225,7 @@ mod with_the_store {
     /// The summary of a store whose one file of call records holds two
     /// rows and is clean.
     fn two_rows_clean() -> String {
-        format!("calls: 1 files, 1 clean, 0 refused, 0 gone, 2 rows\n{NO_MEMBERS}")
+        format!("calls: 1 files, 1 clean, 0 refused, 0 gone, 2 rows\n{NO_MEMBERS}{NO_ROLLUPS}")
     }
 
     /// A running center in `dir` that filed two call records into one
@@ -1397,10 +1402,11 @@ mod with_the_store {
         );
         let lines: Vec<&str> = out.lines().collect();
         assert!(
-            matches!(lines.as_slice(), [refused, calls, members]
+            matches!(lines.as_slice(), [refused, calls, members, rollups]
                 if refused.starts_with(&format!("refused: {rel}: "))
                     && *calls == "calls: 1 files, 0 clean, 1 refused, 0 gone, 0 rows"
-                    && NO_MEMBERS.trim_end() == *members),
+                    && NO_MEMBERS.trim_end() == *members
+                    && NO_ROLLUPS.trim_end() == *rollups),
             "failure one line names the file and its reason, then one line for each class: {out}"
         );
         let (code, out, _) = verify(dir.path(), &["--json"])?;

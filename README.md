@@ -413,8 +413,8 @@ Next:
   - A capture started as root drops to `--user` after opening its devices.
   - It can confine itself with a Landlock sandbox (`--sandbox`) and a seccomp
     allowlist (`--seccomp`).
-- **MCP server.** 80 tools over stdio or HTTP.
-  - 67 only read.
+- **MCP server.** 82 tools over stdio or HTTP.
+  - 69 only read.
   - The 13 that write each say what they change.
   - File writes stay inside `--mcp-file-root`.
   - These stay off until you enable them:

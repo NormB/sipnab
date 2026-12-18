@@ -85,6 +85,8 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "call_push",
             "exception_max_per_sec",
             "spool_key_file",
+            "rollup_secs",
+            "center_file",
         ]
         .as_slice(),
     );
@@ -674,6 +676,12 @@ pub struct FleetConfig {
     /// spool, readable by this user only (`sipnab fleet keygen`). Call
     /// records are pushed only when it is set.
     pub spool_key_file: Option<PathBuf>,
+    /// Seconds of one rollup interval, 0 to 3600; 0 sends no rollup.
+    /// Default 60.
+    pub rollup_secs: Option<u64>,
+    /// A center file (a hosts file with one `[[host]]`, the center) the MCP
+    /// tools `fleet_traffic` and `fleet_alerts` ask.
+    pub center_file: Option<PathBuf>,
 }
 
 /// `[relay]`: the engines sipnab may ask about a call, chosen from the call's

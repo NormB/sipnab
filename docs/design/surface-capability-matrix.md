@@ -644,6 +644,17 @@ Which build, binary and configuration is this process running, as one record a f
 | REST | `/v1/inventory` |
 | MCP | `fleet_inventory` |
 
+### Fleet traffic and alerts
+
+How is the whole fleet's traffic doing, from the rollups every member sends its fleet center, and which alert rules fire now?
+
+| Surface | Detail |
+|---|---|
+| CLI | decision: the subcommands `sipnab fleet traffic` and `sipnab fleet alerts` ask the center; a capture run's flags have nothing to add, because the answer is the center's, not this process's |
+| TUI | decision: the TUI is bound to one instance's capture, and the fleet's answer lives at the center |
+| REST | decision: the routes are the fleet center's `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, served by `sipnab fleet serve`, not this process's API |
+| MCP | `fleet_traffic` and `fleet_alerts` |
+
 ### Remote lifecycle stop
 
 Stop this process, or remove the uprobes, from a caller with no OS signal.

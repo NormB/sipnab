@@ -5173,9 +5173,13 @@ fn mcp_tool_table_lists_every_registered_tool() -> Result<(), TestError> {
     // the `[filters]` table the run read at startup. It reads and changes
     // nothing else, so the split moves to 67 read-only of 80 and the thirteen
     // write-capable tools are unchanged.
+    // 80 -> 82 by `fleet_traffic` and `fleet_alerts` (src/mcp/tools/fleet.rs),
+    // which ask the fleet center `[fleet] center_file` names for its members'
+    // traffic and alerts. They read and change nothing, so the split moves to
+    // 69 read-only of 82 and the thirteen write-capable tools are unchanged.
     assert_eq!(
         registered.len(),
-        80,
+        82,
         "found only {} #[tool(name = ...)] entries under src/mcp/ — the \
          attribute shape changed and this test is no longer reading the \
          registry: {registered:?}",
@@ -6375,7 +6379,7 @@ const EXCUSED_TOOL_COUNTS: &[(&str, &str)] = &[
         "a quoted past wording, in the note that records its correction",
     ),
     (
-        "Twenty-four tools are the exception",
+        "Twenty-six tools are the exception",
         "a subset: the tools whose answer cannot move with the load",
     ),
     (

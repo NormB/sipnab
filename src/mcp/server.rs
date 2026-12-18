@@ -61,6 +61,10 @@ pub struct SipnabMcp {
     /// while `ps_drop` rising alone is sipnab's read loop falling behind, and
     /// the two have opposite remedies.
     pub capture_interfaces: Vec<String>,
+    /// The fleet center `fleet_traffic` and `fleet_alerts` ask, from
+    /// `[fleet] center_file`; `None` when none is named.
+    #[cfg(feature = "api")]
+    pub fleet_center: Option<Arc<crate::app::fleet_query::CenterClient>>,
     /// When this server started, for the uptime `runtime_stats` reports.
     pub started_at: std::time::Instant,
     /// Recent raw frames, when `--mcp-evidence-ring` asked for them.
@@ -384,6 +388,8 @@ impl SipnabMcp {
         let router = router + Self::vcon_router();
         #[cfg(feature = "hep")]
         let router = router + Self::hep_router();
+        #[cfg(feature = "api")]
+        let router = router + Self::fleet_router();
 
         // Every advertised schema, made portable in one place. `schemars`
         // renders `Option<T>` as `"type": ["T","null"]`, which several MCP
@@ -406,6 +412,8 @@ impl SipnabMcp {
             stream_store,
             alert_engine: None,
             capture_interfaces: Vec::new(),
+            #[cfg(feature = "api")]
+            fleet_center: None,
             evidence_ring: None,
             capture_meter: None,
             started_at: std::time::Instant::now(),
@@ -482,6 +490,18 @@ impl SipnabMcp {
         ring: Option<Arc<RwLock<crate::capture::evidence_ring::EvidenceRing>>>,
     ) -> Self {
         self.evidence_ring = ring;
+        self
+    }
+
+    /// Hand this server the fleet center `fleet_traffic` and `fleet_alerts`
+    /// ask, read from `[fleet] center_file`.
+    #[must_use]
+    #[cfg(feature = "api")]
+    pub fn with_fleet_center(
+        mut self,
+        center: Option<Arc<crate::app::fleet_query::CenterClient>>,
+    ) -> Self {
+        self.fleet_center = center;
         self
     }
 
@@ -6986,17 +7006,14 @@ impl SipnabMcp {
     /// server-side opt-ins the operator turned on.
     #[tool(
         name = "server_capabilities",
-        description = "Returns the sipnab version, which optional features this \
-                       binary was compiled with (tls, hep, plugins, ...), \
-                       which server-side opt-ins are on (--mcp-file-root, \
+        description = "Returns the sipnab version, compiled features (tls, hep, \
+                       plugins, ...), server opt-ins on (--mcp-file-root, \
                        --mcp-allow-shutdown, --mcp-allow-open-capture, relay \
-                       queries, actions), the response limits, the loaded tools \
-                       and bundles, the prompt and resource-template names, and \
-                       the libpcap this process runs with the alternate capture \
-                       backends (netmap, dpdk, ...) its banner names. Call \
-                       this before asking for decryption, HEP, a file export or \
-                       a capture swap: a build or a server without them fails \
-                       confusingly otherwise.",
+                       queries, actions), response limits, loaded tools and \
+                       bundles, prompt and resource-template names, and the \
+                       libpcap with any alternate capture backends. Call it \
+                       before asking for decryption, HEP, a file export or a \
+                       capture swap.",
         output_schema = schema_for_output::<CapabilitiesResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -9283,9 +9300,8 @@ impl SipnabMcp {
         description = "Stops this sipnab process. DESTRUCTIVE. Requires \
                        --mcp-allow-shutdown on the server. Defaults to a DRY \
                        RUN that only reports what would happen; pass \
-                       dry_run=false to actually stop. Where the client \
-                       supports elicitation, a real stop also asks the person \
-                       driving it to confirm, and a declined confirmation \
+                       dry_run=false to actually stop. A client with \
+                       elicitation also asks the person to confirm; a decline \
                        stops nothing. Refuses to discard an unsaved live \
                        capture unless save_to is given or \
                        discard_unsaved=true.",
@@ -9487,24 +9503,17 @@ impl SipnabMcp {
     #[tool(
         name = "runtime_stats",
         description = "Returns what sipnab is doing and what it is costing the \
-                       host: its own resident set size, virtual size, threads, \
-                       open descriptors and CPU seconds; the host's memory and \
-                       CPU totals with the basis they came from (host or \
-                       cgroup, named because a percentage against the wrong \
-                       denominator will be believed); sipnab's share of them \
-                       and whether that share is load-bearing; per-interface \
-                       counters read from the interface itself rather than \
-                       from the capture handle, which is the pair that \
-                       separates a NIC that cannot keep up from a read loop \
-                       that cannot; dialog and stream occupancy against the \
-                       caps they evict against; and the capture-path totals. \
-                       Every one of those answers instantly. Send optional \
-                       sample_seconds to also get rates -- packets, calls, and \
-                       calls split by the method that opened them, per second \
-                       -- read across a window of that length, which costs a \
-                       wait of exactly that long; the reply carries the window \
-                       actually applied. Starts no capture. An absent field \
-                       means not readable here, never zero.",
+                       host: its RSS, virtual size, threads, descriptors and \
+                       CPU seconds; the host's memory and \
+                       CPU totals with their basis (host or cgroup); sipnab's \
+                       share of them and whether it is load-bearing; \
+                       per-interface counters read from the interface itself; \
+                       dialog and stream occupancy against their caps; and the \
+                       capture-path totals. Optional sample_seconds adds rates \
+                       (packets, calls, calls by method, per second) over a \
+                       window that long, after a wait that long; the reply \
+                       carries the window applied. Starts no capture. An \
+                       absent field means not readable here, never zero.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn runtime_stats(
@@ -9578,18 +9587,14 @@ impl SipnabMcp {
     /// packet content at all.
     #[tool(
         name = "capture_health",
-        description = "Returns capture-path counters read twice, once at the \
-                       call and once after the sampling window: packets, \
-                       kernel drops, interface drops, invalid timestamps and \
-                       undecodable frames, as run totals and as deltas across \
-                       the window, plus the undecoded fraction, the \
-                       per-reason breakdown of frames no decoder here could \
-                       read with the DLT, EtherType or IP protocol each one \
-                       carries, the dialogs and streams held, and whether a \
-                       live capture, a file replay or nothing at all is \
-                       attached. Starts no capture. Every value is a number: \
-                       the response type carries no text from any packet. \
-                       sample_seconds is clamped to 30 and zero is refused.",
+        description = "Returns capture-path counters read at the call and after \
+                       the window: packets, kernel and interface drops, invalid \
+                       timestamps and undecodable frames, as totals and deltas; \
+                       the undecoded fraction and its breakdown by reason, \
+                       with DLT, EtherType or IP protocol; dialogs and streams \
+                       held; and what is attached. Starts no capture. Numbers \
+                       only, no packet text. sample_seconds is clamped to 30; \
+                       zero is refused.",
         output_schema = schema_for_output::<CaptureHealth>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -9914,10 +9919,9 @@ pub(crate) fn action_caller_is_admin(extensions: &rmcp::model::Extensions) -> bo
 #[schemars(crate = "rmcp::schemars")]
 pub struct RuntimeStatsParams {
     /// Seconds to sample for rates. Omit for cumulative counters only.
-    ///
-    /// Rates cost a wait, so they are opt-in — and the answer reports the
-    /// window that was actually applied, not the one requested, because a rate
-    /// over a shorter window than the sample has no population behind it.
+    // Rates cost a wait, so they are opt-in, and the answer reports the
+    // window actually applied, not the one requested: a rate over a shorter
+    // window than the sample has no population behind it.
     pub sample_seconds: Option<u32>,
 }
 

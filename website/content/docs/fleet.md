@@ -732,7 +732,7 @@ that the callee answered and that then ended.
    The member's start line names the rule:
 
    ```text
-   INFO sipnab::app::fleet_member: fleet member reporting to http://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: exceptions
+   INFO sipnab::app::fleet_member: fleet member reporting to http://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: exceptions, rollups: every 60 s
    ```
 
 The member looks at its dialogs every 5 seconds. It sends a call once the
@@ -817,6 +817,204 @@ acknowledges it.
 - **The center logs `call record(s) past --retention-hours`.** The intake
   removed its oldest records, by age or because it held 64 MiB. Lower the
   members' cap, or shorten `--retention-hours`.
+
+### Send rollups and watch the fleet's traffic
+
+**Purpose.** Each member sends the center one rollup per interval: the
+calls that ended in it, counted by next hop, To domain, response class and
+codec, with their answer rate, setup time, MOS, loss and findings. The
+center sums the rollups of every member, so an operator asks one place how
+the whole fleet's traffic is doing, and which member moved against its own
+past, without asking any member. A rollup holds counts only: no number, URI
+or Call-ID.
+
+The outputs below come from a run on 2026-12-18 on one host, with a
+development build after 0.5.298: a center on `127.0.0.1:18444` with the
+history store, `edge-a` reading
+[`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
+and `edge-b` reading
+[`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap).
+
+#### Before you start sending rollups
+
+- **A center with the history store.** A build with the `fleet-store`
+  feature, which the release builds carry. A center without it takes
+  rollups, and its traffic and alert routes answer `501`. Upgrade the
+  center before the members: an older center refuses a rollup with `400`,
+  and the member moves that delivery to `failed/` in its spool.
+- **A fleet member that already reports heartbeats**, as
+  [Make an instance a fleet member](#make-an-instance-a-fleet-member) sets up.
+  A member of this release sends rollups by default. It needs no spool key:
+  a rollup holds no personal data, and waits in the spool in clear, like a
+  heartbeat.
+- **A token of scope `inventory`** for the operator who reads the traffic,
+  as step 2 of [Run a fleet center](#run-a-fleet-center) mints.
+- **Other systems.** Nothing changes on OpenSIPS, Kamailio, Homer or any HEP
+  collector. The member uses the connection to the center that its
+  heartbeats already use.
+
+#### Steps to send rollups
+
+1. **[member]** Choose the interval, or keep the default of 60 seconds.
+   `rollup_secs = 0` sends none; at most 3600:
+
+   ```toml
+   [fleet]
+   rollup_secs = 60
+   ```
+
+   The member's start line names it:
+
+   ```text
+   INFO sipnab::app::fleet_member: fleet member reporting to http://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: none, rollups: every 60 s
+   ```
+
+2. **[center]** Choose how long the center keeps rollups:
+   `--rollups-retention-days` on `sipnab fleet serve`, default 15, from 1 to
+   400. Call records keep `--calls-retention-days`; each class goes at its
+   own age.
+
+3. **[operator]** Write a center file: a hosts file with one `[[host]]`, the
+   center, and the `inventory` token's file:
+
+   ```toml
+   [[host]]
+   name = "center"
+   url = "https://center.example.net:8444"
+   token_file = "/etc/sipnab/fleet-reader.token"
+   ```
+
+4. **[operator]** Ask for the traffic. `--group-by` takes `member`, `time`,
+   `next_hop`, `to_domain`, `response_class` and `codec`, comma-separated:
+
+   ```bash
+   sipnab fleet traffic --center /etc/sipnab/center.toml --group-by member,response_class
+   ```
+
+   ```text
+   Traffic from 2026-12-17T23:24:05Z to 2026-12-18T00:24:05Z: 2 member(s), 2 rollup(s), 0 capture drop(s)
+   member   response_class  calls  asr    ner    acd_s   setup_p50_ms  mos_p50  loss_pct
+   edge-b   4xx             2      0.0    0.5    -       -             -        -
+   edge-a   2xx             1      1.0    1.0    8.499   100           4.4      0.0
+   edge-b   2xx             1      1.0    1.0    17.91   3000          -        -
+   edge-b   5xx             1      0.0    0.0    -       -             -        -
+   edge-b   6xx             1      0.0    1.0    -       -             -        -
+   (total)                  6      0.333  0.667  13.205  100           4.4      0.0
+   ```
+
+   - The window is the last hour unless `--from` and `--to` name another,
+     at most 31 days. A rollup is in it by the start of its interval, on
+     the member's clock.
+   - `--member` keeps one member. `--step-secs` (default 3600, `DEFAULT_STEP_SECS`) is the
+     width of a `time` group. `--limit` (default 100, `DEFAULT_GROUPS`; at most 1000) keeps
+     the groups with the most calls and sums the rest into one `(other)`
+     line.
+   - `--json` prints the center's answer, `GET /v1/fleet/traffic`, as it
+     came.
+
+5. **[operator]** Ask what the alert rules find now:
+
+   ```bash
+   sipnab fleet alerts --center /etc/sipnab/center.toml
+   ```
+
+   ```text
+   Alerts at 2026-12-18T00:24:05Z: 0
+   ```
+
+   The command exits `1` when a rule fired, so a cron job or a monitoring
+   check can run it. `--recent-mins` (default 15, `DEFAULT_RECENT_MINS`) is
+   the window that ends now, and `--baseline-hours` (default 6,
+   `DEFAULT_BASELINE_HOURS`) the window before it:
+
+   | Rule | Fires when |
+   |---|---|
+   | `member_silent` | The center counts the member silent, as `GET /v1/fleet/members` does |
+   | `version_split` | The members' heartbeats claim more than one version |
+   | `asr_drop` | The member's recent ASR is more than 0.10 below its baseline's, with at least 20 recent (`MIN_RECENT_CALLS`) and 100 baseline (`MIN_BASELINE_CALLS`) calls |
+   | `mos_drop` | Its recent median MOS is more than 0.3 below its baseline's, with at least 20 recent and 100 baseline scored calls |
+   | `drops_rising` | Its recent capture drops a second are at least twice its baseline's, with at least 100 recent drops (`MIN_RECENT_DROPS`) |
+
+6. **[MCP client]** To ask over MCP, name the center file in the
+   configuration of the sipnab that serves MCP, and restart it. The tools
+   `fleet_traffic` and `fleet_alerts` return the center's answers:
+
+   ```toml
+   [fleet]
+   center_file = "/etc/sipnab/center.toml"
+   ```
+
+#### Verify the rollups arrive
+
+- **[center]** `GET /v1/fleet/traffic` counts the rollups it read, and
+  `complete` is `true` when it read every file of rollups:
+
+  ```bash
+  curl -s -H "Authorization: Bearer $(cat /etc/sipnab/fleet-reader.token)" \
+    "https://center.example.net:8444/v1/fleet/traffic?group_by=member" \
+    | jq -c '{members, rollups, complete, total: .total.calls}'
+  ```
+
+  ```text
+  {"members":2,"rollups":2,"complete":true,"total":6}
+  ```
+
+- **[center]** Its log counts what it filed. Call records and rollups go into
+  the history store together:
+
+  ```text
+  INFO sipnab::app::fleet_center: fleet center: filed 2 call record(s) and rollup(s) in 1 file(s) of the history store; 0 were in it already
+  ```
+
+- **[member]** The rollups equal the member's own count. The calls of
+  `GET /v1/aggregate?by=response_code` on the member, by class, equal its
+  groups of `--group-by member,response_class`.
+
+#### What rollups cover and what they do not
+
+- A member counts each `INVITE` dialog once, when it has ended and stood
+  unchanged for 5 seconds, in the interval it settled in. An interval
+  with no call and no capture drop sends nothing.
+- One rollup holds at most 100 buckets (`MAX_BUCKETS`). One bucket whose values
+  are all `(other)` sums the calls past them. The member cuts a value longer
+  than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.
+- Setup time and MOS count in fixed bins, so the rollups of many
+  members and intervals sum without loss. A percentile is the upper bound of
+  its bin. A setup time past 60 seconds counts in `over_max`.
+- Size, measured: a rollup of the two buckets in
+  `a_rollups_bytes_per_member_per_day_are_measured`
+  ([`tests/fleet_rollups_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/fleet_rollups_test.rs)) is 640 bytes of JSON. At one rollup a
+  minute that is 921,600 bytes per member per day, and 1.84 GB a day for
+  2,000 members, about 21 kB a second at the center. The largest rollup, 100
+  full buckets and `(other)`, is 132,197 bytes
+  (`edge_the_largest_rollup_line_is_measured`): 190 MB per member per day.
+- The center keeps the rollups at the members' interval for
+  `--rollups-retention-days`. It does not yet sum them into hourly rollups
+  for a longer keep.
+- The `intake.call_records` of `GET /v1/fleet/members` counts the rollups
+  that wait in the intake for filing too.
+- No Prometheus series, TUI view or configuration-drift rule reads the
+  rollups yet.
+
+#### Troubleshoot rollups
+
+- **`total.calls` stays at 0.** Check the member's start line: it says
+  `rollups: off` when `[fleet] rollup_secs = 0`. A member sends a rollup only
+  after its interval ends and its calls have settled, up to a minute and 10
+  seconds at the default interval.
+- **`answered 501`** from `sipnab fleet traffic` or `sipnab fleet alerts`.
+  The center has no history store. Run a build with the `fleet-store`
+  feature.
+- **`answered 401`.** The center file's token is not of scope `inventory`,
+  `full`, `actions` or `admin`, or another key minted it. Mint one
+  with the center's key.
+- **`names 2 [[host]] tables; it names the one center`.** A center file
+  names exactly one host, the center. Remove the others.
+- **The MCP tools answer `no fleet center`.** The sipnab that serves MCP has
+  no `[fleet] center_file`. Set it and restart.
+- **`complete` is `false`.** The center could not read a file of rollups.
+  `refused` names it and why. [Verify the history store](#verify-the-history-store)
+  with `--class rollups` checks every file.
 
 ### Step 3: send a heartbeat by hand
 
@@ -1385,7 +1583,7 @@ answer with this page.
 - **[center]** The center logs each filing:
 
   ```text
-  INFO sipnab::app::fleet_center: fleet center: filed 2 call record(s) in 1 file(s) of the history store; 0 were in it already
+  INFO sipnab::app::fleet_center: fleet center: filed 2 call record(s) and rollup(s) in 1 file(s) of the history store; 0 were in it already
   ```
 
 - **[center]** The files are under class and day: one file for each filing,
@@ -1465,7 +1663,7 @@ answer with this page.
 - **`"complete": false` and `files_not_read` above 0.** The question ruled
   in more files than one question opens. Ask again with `member`, `from` and
   `to`, for a part of the time at a time.
-- **The center logs `the call records were not filed and stay in the
+- **The center logs `the call records and rollups were not filed and stay in the
   intake`.** The line ends with the cause: a directory the center cannot
   write, a full disk, or a file of the same day that it cannot read. The
   records wait in the intake, and the center tries again after
@@ -1619,7 +1817,7 @@ shows it once.
 **A stop during a filing.** A center that stops between step 2 and step 3
 leaves the records in the files and in the intake. The next filing, at the
 next start, finds them in the files and files none of them twice. The line
-`filed 0 call record(s) in 0 file(s) of the history store; N were in it
+`filed 0 call record(s) and rollup(s) in 0 file(s) of the history store; N were in it
 already` reports that.
 
 **Why a filing reads the intake safely while pushes arrive.** A push adds
@@ -1826,7 +2024,7 @@ center that runs out of them cannot file.
 
 **Troubleshoot.**
 
-- **The center logs `the call records were not filed and stay in the
+- **The center logs `the call records and rollups were not filed and stay in the
   intake` with `No space left on device` while `df -h` shows free space.**
   The file system has no free inode. Do step 3. The records wait in the
   intake, at most 64 MiB of them, and the center files them when it can.
@@ -1894,16 +2092,18 @@ either.
    ```text
    calls: 20 files, 20 clean, 0 refused, 0 gone, 1080000 rows
    members: 1440 files, 1440 clean, 0 refused, 0 gone, 2880000 rows
+   rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows
    ```
 
-   The command prints one line for each class when it ends. `files` is the
+   The command prints one line for each class when it ends: call records,
+   heartbeats and [rollups](#send-rollups-and-watch-the-fleet-s-traffic). `files` is the
    number of files it listed, and `rows` is the number of rows in the clean
    files. The outputs on this page are from a test store of synthetic rows
    for one day: 20 filings of 54,000 call records and one filing a minute
    of 2,000 members' heartbeats.
 
-2. **[center]** To read less, name a class or a window of UTC days. Both
-   days belong to the window:
+2. **[center]** To read less, name a class (`calls`, `members` or
+   `rollups`) or a window of UTC days. Both days belong to the window:
 
    ```bash
    sipnab fleet verify --store /var/lib/sipnab/center.store \

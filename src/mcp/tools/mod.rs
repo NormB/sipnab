@@ -22,6 +22,8 @@ pub mod await_condition;
 pub mod compare;
 pub mod endpoints;
 pub mod expectations;
+#[cfg(all(feature = "mcp", feature = "api"))]
+pub mod fleet;
 // Only where a HEP listener can exist, for the reason `vcon` below is gated.
 // Stated as both features for the reason given there: the file is an MCP tool
 // over the `hep` listener's roster.

@@ -7465,7 +7465,7 @@ only.
 | `actions` | Everything `full` reaches, plus the action routes that ask TFPS to ban or unban a source. The run must also enable them with `--allow-action tfps:rest`. It lifts only the bans it placed. | The system that decides to block a source. |
 | `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. | An operator who must be able to lift any ban. |
 | `audio` | The live-audio routes a `live_audio` vCon rule serves, and nothing else. | A speech-to-text consumer. |
-| `inventory` | `GET /v1/inventory` only. Every other route returns `401`. `full` reaches the inventory too. On a fleet center it also reads `GET /v1/fleet/members` and a member's heartbeats, `GET /v1/fleet/members/{id}/history`, and not the call records: `GET /v1/fleet/calls` answers it `401`. | A fleet controller running [`sipnab fleet inventory`](fleet.md). |
+| `inventory` | `GET /v1/inventory` only. Every other route returns `401`. `full` reaches the inventory too. On a fleet center it also reads `GET /v1/fleet/members` and a member's heartbeats, `GET /v1/fleet/members/{id}/history`, the traffic and alerts from its members' rollups, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and not the call records: `GET /v1/fleet/calls` answers it `401`. | A fleet controller running [`sipnab fleet inventory`](fleet.md). |
 | `fleet-report` | Nothing on this API: every route returns `401`. A fleet center's `POST /v1/fleet/ingest`, which no other scope reaches. | A fleet member reporting to [a fleet center](fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
 
 The `read` scope is for MCP tokens. Minting it with `--api-signing-key`
@@ -13909,7 +13909,7 @@ true
 
 The test suite runs this check on each build: it sends the three messages of
 the fence above to the binary and reads the same two fields. On Ubuntu 24.04
-(Linux 6.8, aarch64) the full build answered `sipnab` and listed 80 tools,
+(Linux 6.8, aarch64) the full build answered `sipnab` and listed 82 tools,
 `triage_call` among them. The suite reads the answers in Rust, not with `jq`.
 
 ## When something does not work
@@ -25359,11 +25359,12 @@ It exits `0` when every instance answered and there is no finding, `1` when an i
 - `--allowed-host <HOST>`: a `Host` value to serve beyond the loopback names and the bound address, such as the name members use for the center (repeatable). `*` turns the check off.
 - `--rate-limit-per-peer <N>`: requests per second one address may make before it gets `503`. `0` turns the limit off. Default `100`.
 - `--calls-retention-days <DAYS>`: days of call records the history store keeps, 1 to 548. Default `90`. The center removes the days past it at start and every minute. A build without the history store does not use it.
+- `--rollups-retention-days <DAYS>`: days of rollups the history store keeps, 1 to 400. Default `15`. The center removes the days past it at start and every minute, apart from the call records' `--calls-retention-days`. A build without the history store does not use it.
 - `--calls-flush-secs <SECS>`: seconds between two filings of the acknowledged call records and heartbeats into the history store, 1 to 3600. Default `60`. Each filing writes one file for each class and day, whatever the number of members, so `60` is at most 1,440 files a day in each class. One question opens at most 4,096 files: about 2.8 days at `60`, 28 days at `600`. A build without the history store does not use it.
 - `--user <USER>`: started as root, read the key files and bind the listener, then serve as this user. Default `nobody`. The store, its directory and the history beside it must be this user's, or the center refuses to start ([Run the center as a service](fleet.md#run-the-center-as-a-service)). Since 0.5.256.
 - `--no-priv-drop`: started as root, stay root. One warning line says so. Since 0.5.256.
 
-A build whose `--version` lists `fleet-store` has the history store: it keeps the call records members push and every heartbeat in sealed Parquet files under `<store>.parquet`, answers `GET /v1/fleet/calls` to a `full` token and `GET /v1/fleet/members/{id}/history` to an `inventory` token, and rebuilds its member list from the heartbeats when it starts without its store file. A build without it logs `this build has no history store` at start, and those routes answer `501`. [Keep call history at the center](fleet.md#keep-call-history-at-the-center) and [Keep heartbeat history at the center](fleet.md#keep-heartbeat-history-at-the-center) are the how-tos.
+A build whose `--version` lists `fleet-store` has the history store: it keeps the call records members push and every heartbeat in sealed Parquet files under `<store>.parquet`, answers `GET /v1/fleet/calls` to a `full` token and `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts` to an `inventory` token, and rebuilds its member list from the heartbeats when it starts without its store file. A build without it logs `this build has no history store` at start, and those routes answer `501`. [Keep call history at the center](fleet.md#keep-call-history-at-the-center) and [Keep heartbeat history at the center](fleet.md#keep-heartbeat-history-at-the-center) are the how-tos.
 
 It exits `0` once stopped, and `2` when it refuses an argument, the signing key, the store or the listener.
 
@@ -25372,13 +25373,36 @@ It exits `0` once stopped, and `2` when it refuses an argument, the signing key,
 - `--store <FILE>`: the center's store file. The command reads the history directory beside it, `<store>.parquet`, and does not read the store file.
 - `--store-key-file <FILE>`: the key the center encrypts the store under, readable by this user only. Required.
 - `--store-old-key-file <FILE>`: an earlier `--store-key-file` that some history files are still under (repeatable).
-- `--class <calls|members>`: read one class only, call records or heartbeats. Default: both.
+- `--class <calls|members|rollups>`: read one class only: call records, heartbeats or rollups. Default: all three.
 - `--from <DATE>` and `--to <DATE>`: the first and the last UTC day to read, `YYYY-MM-DD`. Both days belong to the window. Default: every day.
 - `--json`: print the report as one JSON document, with `started_at`, `version`, `result`, the counts of each class and the refused files.
 - `--user <USER>`: started as root, read the key files, then list and read the history files as this user. Default `nobody`. This user must read `<store>.parquet` and everything in it, or the command refuses before it reads a history file.
 - `--no-priv-drop`: started as root, stay root. One warning line says so.
 
 It exits `0` when it refuses no file, `1` when it refuses at least one, and `2` when the pass cannot run: it refuses an argument or a key file, it cannot read a directory of the store, the user a run started as root drops to cannot read the store, there is no `<store>.parquet` directory beside `--store`, or the build has no history store.
+
+`sipnab fleet traffic` asks a fleet center for its members' traffic over a window, summed from the rollups they send (`GET /v1/fleet/traffic`): calls, ASR, NER, ACD, setup time, MOS and loss, in one total or grouped. It opens no capture. [Send rollups and watch the fleet's traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) is the how-to.
+
+- `--center <FILE>`: the center file, a hosts file with one `[[host]]`, the center, whose `token_file` holds a token of scope `inventory`. Required.
+- `--from <TIME>` and `--to <TIME>`: the window, RFC 3339; a rollup is in it by the start of its interval. Default: the hour before now. At most 31 days.
+- `--member <ID>`: one member's rollups only.
+- `--group-by <DIMS>`: group by these, comma-separated: `member`, `time`, `next_hop`, `to_domain`, `response_class`, `codec`. Default: one total.
+- `--step-secs <SECS>`: the width of a `time` group, 60 to 86400. Default `3600`.
+- `--limit <N>`: the most groups shown, the most calls first, 1 to 1000; one `(other)` line sums the rest. Default `100`.
+- `--json`: print the center's answer as it came instead of a table.
+- `--timeout <SECS>`: seconds to wait for the center to connect and answer, 1 to 300. Default `30`.
+- `--tls-profile <hybrid|cnsa2>`: the TLS profile of the connection to the center, as for `sipnab fleet inventory`. Default `hybrid`.
+- `--user <USER>`: started as root, read the center file and its token file, then ask the center as this user. Default `nobody`.
+- `--no-priv-drop`: started as root, stay root. One warning line says so.
+
+It exits `0` when the center answered whole, `1` when it left a file of rollups unread, refused the question or did not answer, and `2` when it cannot use the center file.
+
+`sipnab fleet alerts` asks a fleet center what its alert rules find now (`GET /v1/fleet/alerts`): `member_silent`, `version_split`, `asr_drop`, `mos_drop` and `drops_rising`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and:
+
+- `--recent-mins <MINS>`: the recent window, ending now, 1 to 1440 minutes. Default `15`.
+- `--baseline-hours <HOURS>`: the baseline window before it, 1 to 168 hours. Default `6`.
+
+It exits `0` when no rule fired, `1` when one fired or the center left a file unread, refused the question or did not answer, and `2` when it cannot use the center file.
 
 ## G.729 tables (`sipnab g729`)
 
@@ -31337,14 +31361,44 @@ member does not report. The capture goes on.
 **What to do:** Run `chmod 600` on the file and restart the member. If
 someone else may have read it, create a new key and name that one.
 
-### `fleet member: call records were not written to the spool: {e}`
+### `fleet member: {what} not written to the spool: {e}`
 
-A warning. The member selected ended calls and could not seal them into
-its spool: the directory does not exist, the disk is full, or the system
-random source failed. Those calls are not sent. The capture goes on.
+A warning. `{what}` is `call records were` or `a rollup was`. The member
+selected ended calls, or closed a rollup interval, and could not write the
+delivery to its spool: the directory does not exist, the disk is full, or
+the system random source failed. That delivery is not sent. The capture
+goes on.
 
 **What to do:** Check that `[fleet] spool_dir` exists, is writable by the
 sipnab user and has free space.
+
+### `[fleet] rollup_secs {secs} is outside 0 to {MAX_ROLLUP_SECS}; 0 sends no rollup`
+
+`[fleet] rollup_secs` is over 3600. The member does not start, and the run
+stops before it captures.
+
+**What to do:** Set `rollup_secs` from 1 to 3600, or `0` to send no rollup.
+
+### `[fleet] center_file: {e}`
+
+The sipnab that serves MCP could not use the file `[fleet] center_file`
+names. The text after it says why: the file is missing or unreadable, is
+not a hosts file, or names other than one center. The run stops before
+anything listens.
+
+**What to do:** Point `center_file` at a hosts file with one `[[host]]`, the
+center, whose `token_file` holds a token of scope `inventory`, or remove
+the key.
+
+### `center file '{shown}' names {} [[host]] tables; it names the one center`
+
+The center file of `sipnab fleet traffic`, `sipnab fleet alerts` or
+`[fleet] center_file` names no `[[host]]` or more than one. A center file
+names the center only.
+
+**What to do:** Keep one `[[host]]` table, the center's.
+
+**Exit code:** 2 from `sipnab fleet traffic` and `sipnab fleet alerts`.
 
 ### `fleet member: sealed layer: {name}: {why}; it is moved to {FAILED_DIR}/ and not sent`
 
@@ -31741,14 +31795,91 @@ number. It reads version 1, and accepted none of the batch.
 **What to do:** Run the same sipnab version on the center as on the members,
 or a newer one on the center.
 
-### `kind {:?}; this center accepts {KIND_HEARTBEAT:?} and {:?}`
+### `kind {:?}; this center accepts {KIND_HEARTBEAT:?}, {KIND_CALL:?} and {KIND_ROLLUP:?}`
 
-The center's answer to a record whose `kind` is not `heartbeat` or `call`,
-after the line number. It accepted none of the batch.
+The center's answer to a record whose `kind` is not `heartbeat`, `call` or
+`rollup`, after the line number. It accepted none of the batch.
 
-**What to do:** Send only heartbeats and call records to this center's
-version. A member newer than the center may send a kind the center does not
-read yet: upgrade the center first.
+**What to do:** Send only heartbeats, call records and rollups to this
+center's version. A member newer than the center may send a kind the center
+does not read yet: upgrade the center first.
+
+### `secs {} is outside 1 to {MAX_ROLLUP_SECS}`
+
+The center's answer to a rollup whose interval is under 1 second or over
+3600, after the line number. It accepted none of the batch.
+
+**What to do:** Send rollups from a sipnab member, which checks `[fleet]
+rollup_secs` at start. A rollup another program writes needs `secs` from 1
+to 3600.
+
+### `{named} buckets; a rollup holds at most {MAX_BUCKETS} and {OTHER}`
+
+The center's answer to a rollup with more than 100 buckets besides the
+`(other)` bucket, after the line number. A member sums the calls past 100
+buckets into `(other)`.
+
+**What to do:** Send rollups from a sipnab member. A rollup another program
+writes sums its buckets past 100 into one bucket whose values are all
+`(other)`.
+
+### `bucket {n}: its key is given twice`
+
+The center's answer to a rollup with two buckets of the same next hop, To
+domain, response class and codec, after the line number.
+
+**What to do:** Sum the two buckets into one before sending.
+
+### `bucket {n}: a value of {} bytes; each is 1 to {MAX_VALUE_BYTES}`
+
+The center's answer to a rollup bucket with an empty value or one over 128
+bytes, after the line number. A member cuts a longer value and writes
+`(none)` for an empty one.
+
+**What to do:** Send rollups from a sipnab member, or keep each value 1 to
+128 bytes.
+
+### `answered {} <= ner_ok {} <= calls {} does not hold`
+
+The center's answer to rollup counts that no member counts, after the line
+number: more answered calls than calls that completed without a network
+error, or more of those than calls.
+
+**What to do:** Send rollups from a sipnab member. The counts of a rollup
+another program writes must keep `answered` at most `ner_ok`, and `ner_ok`
+at most `calls`.
+
+### `more than {MAX_FINDINGS} finding ids`
+
+The center's answer to a rollup bucket that counts more than 32 finding ids
+(`MAX_FINDINGS`), after the line number.
+
+**What to do:** Count at most 32 finding ids in one bucket.
+
+### `finding id {:?} is not 1 to 64 letters, digits, '.', '_' or '-'`
+
+The center's answer to a rollup bucket that counts a finding under an id
+that is empty, over 64 characters, or holds another character, after the
+line number.
+
+**What to do:** Name findings with letters, digits, `.`, `_` and `-`.
+
+### `{name} bin {bin} is past the last, {}`
+
+The center's answer to a rollup whose setup-time or MOS histogram counts a
+bin the histogram does not have, after the line number. The histograms of
+the center and the member differ.
+
+**What to do:** Run the same sipnab version on the center as on the members,
+or a newer one on the center.
+
+### `{name} counts {sum} calls of {most}`
+
+The center's answer to a rollup whose setup-time or MOS histogram counts
+more calls than the bucket holds, after the line number.
+
+**What to do:** Send rollups from a sipnab member. A histogram counts each
+call at most once.
 
 ### `stream must be 1 to {MAX_ID_LEN} letters, digits, '.', '_' or '-'`
 
@@ -31778,11 +31909,11 @@ store. The route's `501` carries the same text as its `detail`.
 [Keep call history at the center](fleet.md#keep-call-history-at-the-center)
 lists the builds.
 
-### `fleet center: the call records were not filed and stay in the intake: {e}`
+### `fleet center: the call records and rollups were not filed and stay in the intake: {e}`
 
-A warning. The center could not move the call records from its intake into
-the history store, for the reason at the end of the line. The records stay in
-the intake and the center tries again after `--calls-flush-secs`.
+A warning. The center could not move the call records and rollups from its
+intake into the history store, for the reason at the end of the line. They
+stay in the intake and the center tries again after `--calls-flush-secs`.
 `failed_filings` in `GET /v1/fleet/members` counts these.
 
 **What to do:** Fix the cause the line ends with: a directory under
@@ -31798,6 +31929,50 @@ file or directory and the system's reason.
 
 **What to do:** Check that the center's user can read the intake and every
 directory under `<store>.parquet`.
+
+### `fleet center: the rollups could not be read: {e}`
+
+An error. `GET /v1/fleet/traffic` or `GET /v1/fleet/alerts` could not read
+the intake or list the rollups of the history store, and answered `503`. The
+line ends with the file or directory and the system's reason.
+
+**What to do:** Check that the center's user can read the intake and every
+directory under `<store>.parquet`.
+
+### `parameter {:?} is given twice`
+
+The `400` of `GET /v1/fleet/traffic` or `GET /v1/fleet/alerts` to a question
+that gives one parameter twice. `sipnab fleet traffic` and `sipnab fleet
+alerts` print it after `answered 400`.
+
+**What to do:** Give each parameter once.
+
+### `{:?} is not a parameter of this route; it takes from, to, member, group_by, step_secs and limit`
+
+The `400` of `GET /v1/fleet/traffic` to a question with another parameter.
+
+**What to do:** Use only the parameters the message names.
+
+### `{:?} is not a parameter of this route; it takes recent_mins and baseline_hours`
+
+The `400` of `GET /v1/fleet/alerts` to a question with another parameter.
+
+**What to do:** Use only `recent_mins` and `baseline_hours`.
+
+### `group_by names {} twice`
+
+The `400` of `GET /v1/fleet/traffic` to a `group_by` that names one
+dimension twice.
+
+**What to do:** Name each of `member`, `time`, `next_hop`, `to_domain`,
+`response_class` and `codec` at most once.
+
+### `the window from {} to {} is longer than {MAX_WINDOW_HOURS} hours`
+
+The `400` of `GET /v1/fleet/traffic` to a window longer than 31 days
+(`MAX_WINDOW_HOURS`, 744 hours).
+
+**What to do:** Ask for 31 days or less, and ask again for the rest.
 
 ### `fleet center: past {past} and not removed: {left}`
 
@@ -31904,7 +32079,7 @@ system's reason. The center starts with the members of its store file.
 
 ### `the history store: {rel} exists and holds other rows; it is not replaced`
 
-Printed after `the call records were not filed and stay in the intake:`. The
+Printed after `the call records and rollups were not filed and stay in the intake:`. The
 records to file would get the name of a file that exists and that holds other
 records: the same member, stream, position and millisecond of receipt, sent
 at another time. The center does not replace a file.
@@ -31915,7 +32090,7 @@ send two records at one position of one stream.
 
 ### `a {} of member '{}' was received at {at}, before 1970; the history store keeps no such row`
 
-Printed after `the call records were not filed and stay in the intake:` for
+Printed after `the call records and rollups were not filed and stay in the intake:` for
 a call record, or after `the heartbeats were not filed and wait in the store
 file:` for a heartbeat. The center's clock was before 1970 when it took the
 record. The history store names files and prunes questions by the time of
@@ -32089,14 +32264,14 @@ Printed after `sipnab fleet verify:`. The window ends before it starts.
 
 **Exit code:** 2.
 
-### `--class {other}: the classes are {CLASS_CALLS} and {CLASS_MEMBERS}`
+### `--class {other}: the classes are {CLASS_CALLS}, {CLASS_MEMBERS} and {CLASS_ROLLUPS}`
 
-The class is not one of the history store: `calls` or `members`. The
-command line refuses another value of `--class` before this check, so a run
-of the command does not print the line.
+The class is not one of the history store: `calls`, `members` or `rollups`.
+The command line refuses another value of `--class` before this check, so a
+run of the command does not print the line.
 
-**What to do:** Give `--class calls` or `--class members`, or leave the flag
-out to read both.
+**What to do:** Give `--class calls`, `--class members` or `--class
+rollups`, or leave the flag out to read all three.
 
 **Exit code:** 2.
 
@@ -39313,6 +39488,8 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `call_push` | string | `exceptions` with a `spool_key_file`, else `none` | Which ended calls the member pushes to the center: `exceptions` (a call that failed, lost quality or raised a finding), `all` or `none`. `exceptions` and `all` need `spool_key_file`. See [Push call records to the center](fleet.md#push-call-records-to-the-center) |
 | `exception_max_per_sec` | integer | `10` (`DEFAULT_EXCEPTION_MAX_PER_SEC`) | The most exception records pushed a second, 1 to 10000 (`MAX_EXCEPTION_MAX_PER_SEC`). The member counts what the cap refused |
 | `spool_key_file` | string | -- | The key that seals call records while they wait in the spool, in a file only this user can read. Create it with `sipnab fleet keygen --out FILE` |
+| `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) |
+| `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center; without it they fail with `no fleet center`. Needs no `report_url` |
 
 ```toml
 [fleet]
@@ -39324,6 +39501,7 @@ heartbeat_secs = 30
 spool_key_file = "/etc/sipnab/fleet/spool.key"
 call_push = "exceptions"
 exception_max_per_sec = 10
+rollup_secs = 60
 ```
 
 ### `[g729]`
@@ -42250,7 +42428,7 @@ Check what a client sees with `tools/list`. Against
 
 | `--mcp-tools` | Tools listed |
 |---|---|
-| not given | 80 |
+| not given | 82 |
 | `core` | 9 |
 | `core,vcon` | 16 |
 
@@ -44482,7 +44660,7 @@ that the callee answered and that then ended.
    The member's start line names the rule:
 
    ```text
-   INFO sipnab::app::fleet_member: fleet member reporting to http://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: exceptions
+   INFO sipnab::app::fleet_member: fleet member reporting to http://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: exceptions, rollups: every 60 s
    ```
 
 The member looks at its dialogs every 5 seconds. It sends a call once the
@@ -44567,6 +44745,204 @@ acknowledges it.
 - **The center logs `call record(s) past --retention-hours`.** The intake
   removed its oldest records, by age or because it held 64 MiB. Lower the
   members' cap, or shorten `--retention-hours`.
+
+### Send rollups and watch the fleet's traffic
+
+**Purpose.** Each member sends the center one rollup per interval: the
+calls that ended in it, counted by next hop, To domain, response class and
+codec, with their answer rate, setup time, MOS, loss and findings. The
+center sums the rollups of every member, so an operator asks one place how
+the whole fleet's traffic is doing, and which member moved against its own
+past, without asking any member. A rollup holds counts only: no number, URI
+or Call-ID.
+
+The outputs below come from a run on 2026-12-18 on one host, with a
+development build after 0.5.298: a center on `127.0.0.1:18444` with the
+history store, `edge-a` reading
+[`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
+and `edge-b` reading
+[`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap).
+
+#### Before you start sending rollups
+
+- **A center with the history store.** A build with the `fleet-store`
+  feature, which the release builds carry. A center without it takes
+  rollups, and its traffic and alert routes answer `501`. Upgrade the
+  center before the members: an older center refuses a rollup with `400`,
+  and the member moves that delivery to `failed/` in its spool.
+- **A fleet member that already reports heartbeats**, as
+  [Make an instance a fleet member](#make-an-instance-a-fleet-member) sets up.
+  A member of this release sends rollups by default. It needs no spool key:
+  a rollup holds no personal data, and waits in the spool in clear, like a
+  heartbeat.
+- **A token of scope `inventory`** for the operator who reads the traffic,
+  as step 2 of [Run a fleet center](#run-a-fleet-center) mints.
+- **Other systems.** Nothing changes on OpenSIPS, Kamailio, Homer or any HEP
+  collector. The member uses the connection to the center that its
+  heartbeats already use.
+
+#### Steps to send rollups
+
+1. **[member]** Choose the interval, or keep the default of 60 seconds.
+   `rollup_secs = 0` sends none; at most 3600:
+
+   ```toml
+   [fleet]
+   rollup_secs = 60
+   ```
+
+   The member's start line names it:
+
+   ```text
+   INFO sipnab::app::fleet_member: fleet member reporting to http://127.0.0.1:18444/ every 5 s, spool '/var/lib/sipnab/fleet-spool', call records: none, rollups: every 60 s
+   ```
+
+2. **[center]** Choose how long the center keeps rollups:
+   `--rollups-retention-days` on `sipnab fleet serve`, default 15, from 1 to
+   400. Call records keep `--calls-retention-days`; each class goes at its
+   own age.
+
+3. **[operator]** Write a center file: a hosts file with one `[[host]]`, the
+   center, and the `inventory` token's file:
+
+   ```toml
+   [[host]]
+   name = "center"
+   url = "https://center.example.net:8444"
+   token_file = "/etc/sipnab/fleet-reader.token"
+   ```
+
+4. **[operator]** Ask for the traffic. `--group-by` takes `member`, `time`,
+   `next_hop`, `to_domain`, `response_class` and `codec`, comma-separated:
+
+   ```bash
+   sipnab fleet traffic --center /etc/sipnab/center.toml --group-by member,response_class
+   ```
+
+   ```text
+   Traffic from 2026-12-17T23:24:05Z to 2026-12-18T00:24:05Z: 2 member(s), 2 rollup(s), 0 capture drop(s)
+   member   response_class  calls  asr    ner    acd_s   setup_p50_ms  mos_p50  loss_pct
+   edge-b   4xx             2      0.0    0.5    -       -             -        -
+   edge-a   2xx             1      1.0    1.0    8.499   100           4.4      0.0
+   edge-b   2xx             1      1.0    1.0    17.91   3000          -        -
+   edge-b   5xx             1      0.0    0.0    -       -             -        -
+   edge-b   6xx             1      0.0    1.0    -       -             -        -
+   (total)                  6      0.333  0.667  13.205  100           4.4      0.0
+   ```
+
+   - The window is the last hour unless `--from` and `--to` name another,
+     at most 31 days. A rollup is in it by the start of its interval, on
+     the member's clock.
+   - `--member` keeps one member. `--step-secs` (default 3600, `DEFAULT_STEP_SECS`) is the
+     width of a `time` group. `--limit` (default 100, `DEFAULT_GROUPS`; at most 1000) keeps
+     the groups with the most calls and sums the rest into one `(other)`
+     line.
+   - `--json` prints the center's answer, `GET /v1/fleet/traffic`, as it
+     came.
+
+5. **[operator]** Ask what the alert rules find now:
+
+   ```bash
+   sipnab fleet alerts --center /etc/sipnab/center.toml
+   ```
+
+   ```text
+   Alerts at 2026-12-18T00:24:05Z: 0
+   ```
+
+   The command exits `1` when a rule fired, so a cron job or a monitoring
+   check can run it. `--recent-mins` (default 15, `DEFAULT_RECENT_MINS`) is
+   the window that ends now, and `--baseline-hours` (default 6,
+   `DEFAULT_BASELINE_HOURS`) the window before it:
+
+   | Rule | Fires when |
+   |---|---|
+   | `member_silent` | The center counts the member silent, as `GET /v1/fleet/members` does |
+   | `version_split` | The members' heartbeats claim more than one version |
+   | `asr_drop` | The member's recent ASR is more than 0.10 below its baseline's, with at least 20 recent (`MIN_RECENT_CALLS`) and 100 baseline (`MIN_BASELINE_CALLS`) calls |
+   | `mos_drop` | Its recent median MOS is more than 0.3 below its baseline's, with at least 20 recent and 100 baseline scored calls |
+   | `drops_rising` | Its recent capture drops a second are at least twice its baseline's, with at least 100 recent drops (`MIN_RECENT_DROPS`) |
+
+6. **[MCP client]** To ask over MCP, name the center file in the
+   configuration of the sipnab that serves MCP, and restart it. The tools
+   `fleet_traffic` and `fleet_alerts` return the center's answers:
+
+   ```toml
+   [fleet]
+   center_file = "/etc/sipnab/center.toml"
+   ```
+
+#### Verify the rollups arrive
+
+- **[center]** `GET /v1/fleet/traffic` counts the rollups it read, and
+  `complete` is `true` when it read every file of rollups:
+
+  ```bash
+  curl -s -H "Authorization: Bearer $(cat /etc/sipnab/fleet-reader.token)" \
+    "https://center.example.net:8444/v1/fleet/traffic?group_by=member" \
+    | jq -c '{members, rollups, complete, total: .total.calls}'
+  ```
+
+  ```text
+  {"members":2,"rollups":2,"complete":true,"total":6}
+  ```
+
+- **[center]** Its log counts what it filed. Call records and rollups go into
+  the history store together:
+
+  ```text
+  INFO sipnab::app::fleet_center: fleet center: filed 2 call record(s) and rollup(s) in 1 file(s) of the history store; 0 were in it already
+  ```
+
+- **[member]** The rollups equal the member's own count. The calls of
+  `GET /v1/aggregate?by=response_code` on the member, by class, equal its
+  groups of `--group-by member,response_class`.
+
+#### What rollups cover and what they do not
+
+- A member counts each `INVITE` dialog once, when it has ended and stood
+  unchanged for 5 seconds, in the interval it settled in. An interval
+  with no call and no capture drop sends nothing.
+- One rollup holds at most 100 buckets (`MAX_BUCKETS`). One bucket whose values
+  are all `(other)` sums the calls past them. The member cuts a value longer
+  than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.
+- Setup time and MOS count in fixed bins, so the rollups of many
+  members and intervals sum without loss. A percentile is the upper bound of
+  its bin. A setup time past 60 seconds counts in `over_max`.
+- Size, measured: a rollup of the two buckets in
+  `a_rollups_bytes_per_member_per_day_are_measured`
+  ([`tests/fleet_rollups_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/fleet_rollups_test.rs)) is 640 bytes of JSON. At one rollup a
+  minute that is 921,600 bytes per member per day, and 1.84 GB a day for
+  2,000 members, about 21 kB a second at the center. The largest rollup, 100
+  full buckets and `(other)`, is 132,197 bytes
+  (`edge_the_largest_rollup_line_is_measured`): 190 MB per member per day.
+- The center keeps the rollups at the members' interval for
+  `--rollups-retention-days`. It does not yet sum them into hourly rollups
+  for a longer keep.
+- The `intake.call_records` of `GET /v1/fleet/members` counts the rollups
+  that wait in the intake for filing too.
+- No Prometheus series, TUI view or configuration-drift rule reads the
+  rollups yet.
+
+#### Troubleshoot rollups
+
+- **`total.calls` stays at 0.** Check the member's start line: it says
+  `rollups: off` when `[fleet] rollup_secs = 0`. A member sends a rollup only
+  after its interval ends and its calls have settled, up to a minute and 10
+  seconds at the default interval.
+- **`answered 501`** from `sipnab fleet traffic` or `sipnab fleet alerts`.
+  The center has no history store. Run a build with the `fleet-store`
+  feature.
+- **`answered 401`.** The center file's token is not of scope `inventory`,
+  `full`, `actions` or `admin`, or another key minted it. Mint one
+  with the center's key.
+- **`names 2 [[host]] tables; it names the one center`.** A center file
+  names exactly one host, the center. Remove the others.
+- **The MCP tools answer `no fleet center`.** The sipnab that serves MCP has
+  no `[fleet] center_file`. Set it and restart.
+- **`complete` is `false`.** The center could not read a file of rollups.
+  `refused` names it and why. [Verify the history store](#verify-the-history-store)
+  with `--class rollups` checks every file.
 
 ### Step 3: send a heartbeat by hand
 
@@ -45135,7 +45511,7 @@ answer with this page.
 - **[center]** The center logs each filing:
 
   ```text
-  INFO sipnab::app::fleet_center: fleet center: filed 2 call record(s) in 1 file(s) of the history store; 0 were in it already
+  INFO sipnab::app::fleet_center: fleet center: filed 2 call record(s) and rollup(s) in 1 file(s) of the history store; 0 were in it already
   ```
 
 - **[center]** The files are under class and day: one file for each filing,
@@ -45215,7 +45591,7 @@ answer with this page.
 - **`"complete": false` and `files_not_read` above 0.** The question ruled
   in more files than one question opens. Ask again with `member`, `from` and
   `to`, for a part of the time at a time.
-- **The center logs `the call records were not filed and stay in the
+- **The center logs `the call records and rollups were not filed and stay in the
   intake`.** The line ends with the cause: a directory the center cannot
   write, a full disk, or a file of the same day that it cannot read. The
   records wait in the intake, and the center tries again after
@@ -45369,7 +45745,7 @@ shows it once.
 **A stop during a filing.** A center that stops between step 2 and step 3
 leaves the records in the files and in the intake. The next filing, at the
 next start, finds them in the files and files none of them twice. The line
-`filed 0 call record(s) in 0 file(s) of the history store; N were in it
+`filed 0 call record(s) and rollup(s) in 0 file(s) of the history store; N were in it
 already` reports that.
 
 **Why a filing reads the intake safely while pushes arrive.** A push adds
@@ -45576,7 +45952,7 @@ center that runs out of them cannot file.
 
 **Troubleshoot.**
 
-- **The center logs `the call records were not filed and stay in the
+- **The center logs `the call records and rollups were not filed and stay in the
   intake` with `No space left on device` while `df -h` shows free space.**
   The file system has no free inode. Do step 3. The records wait in the
   intake, at most 64 MiB of them, and the center files them when it can.
@@ -45644,16 +46020,18 @@ either.
    ```text
    calls: 20 files, 20 clean, 0 refused, 0 gone, 1080000 rows
    members: 1440 files, 1440 clean, 0 refused, 0 gone, 2880000 rows
+   rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows
    ```
 
-   The command prints one line for each class when it ends. `files` is the
+   The command prints one line for each class when it ends: call records,
+   heartbeats and [rollups](#send-rollups-and-watch-the-fleets-traffic). `files` is the
    number of files it listed, and `rows` is the number of rows in the clean
    files. The outputs on this page are from a test store of synthetic rows
    for one day: 20 filings of 54,000 call records and one filing a minute
    of 2,000 members' heartbeats.
 
-2. **[center]** To read less, name a class or a window of UTC days. Both
-   days belong to the window:
+2. **[center]** To read less, name a class (`calls`, `members` or
+   `rollups`) or a window of UTC days. Both days belong to the window:
 
    ```bash
    sipnab fleet verify --store /var/lib/sipnab/center.store \
@@ -46479,7 +46857,7 @@ A bundle is a named set of tools defined in sipnab's code.
 | [`media`](mcp-tools-media.md) | 4 | Where a call's media endpoints came from, why a stream has no dialog, the facts under a quality score, and audio export. |
 | [`relay`](mcp-tools-relay.md) | 5 | Questions put to the configured media relay, and decoding the relay control messages sipnab captured. |
 | [`tfps`](mcp-tools-tfps.md) | 7 | The toll-fraud prevention peer (TFPS): what it blocks and logs, and the operator's ban, unban and revert actions. |
-| [`server`](mcp-tools-server.md) | 6 | The sipnab process and its capture path: capture health, HEP senders, resource use, build capabilities, the fleet inventory record, and shutdown. |
+| [`server`](mcp-tools-server.md) | 8 | The sipnab process and its capture path: capture health, HEP senders, resource use, build capabilities, the fleet inventory record, a fleet center's traffic and alerts, and shutdown. |
 | [`vcon`](mcp-tools-vcon.md) | 7 | vCon conversation containers, exported, validated and analyzed, one at a time or a directory at once, read from the operator's store, the vCon export spool's counts, and the SIPREC recording metadata a call carried. |
 | [`tls`](mcp-tools-tls.md) | 3 | Reading SIP inside TLS without keys through kernel uprobes, and which TLS libraries this host runs. |
 
@@ -46560,10 +46938,10 @@ resource.
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 4,988 | 42,165 |
 | tfps | 7 | 5,717 | 16,267 |
-| server | 6 | 5,976 | 38,359 |
+| server | 8 | 5,992 | 38,375 |
 | vcon | 7 | 10,913 | 35,973 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 80 | 94,124 | 337,840 |
+| full | 82 | 94,140 | 337,856 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -46608,7 +46986,9 @@ links to its section on the bundle's page.
 | [`find_in_captures`](mcp-tools-captures.md#find_in_captures) | [captures](mcp-tools-captures.md) | Which capture files hold dialogs matching a filter, without opening any of them; a sweep that outlasts its wait returns a job |
 | [`find_in_captures_status`](mcp-tools-captures.md#find_in_captures_status) | [captures](mcp-tools-captures.md) | A `find_in_captures` job's progress, or its result once it finishes |
 | [`find_problems`](mcp-tools-core.md#find_problems) | [core](mcp-tools-core.md) | A page of dialogs matching one or more diagnostic alias names |
+| [`fleet_alerts`](mcp-tools-server.md#fleet_alerts) | [server](mcp-tools-server.md) | **Connects.** What the fleet center's alert rules find now: silent members, a version split, and ASR, MOS or capture drops moved against a member's own baseline. Needs `[fleet] center_file` |
 | [`fleet_inventory`](mcp-tools-server.md#fleet_inventory) | [server](mcp-tools-server.md) | What this process is, for a fleet controller: build, binary SHA-256, signature state, configuration digests, privilege, uptime and counters |
+| [`fleet_traffic`](mcp-tools-server.md#fleet_traffic) | [server](mcp-tools-server.md) | **Connects.** The fleet center's traffic totals from its members' rollups, grouped by member, time, next hop, domain, response class or codec. Needs `[fleet] center_file` |
 | [`generate_fail2ban_rule`](mcp-tools-security.md#generate_fail2ban_rule) | [security](mcp-tools-security.md) | A fail2ban filter and jail derived from ONE recorded finding, with that finding attached as the evidence |
 | [`generate_repro`](mcp-tools-signaling.md#generate_repro) | [signaling](mcp-tools-signaling.md) | A SIPp scenario replaying one call, with the hypothesis as an input: `pin` holds the suspected cause fixed, `vary` regenerates identity |
 | [`generate_wireshark_filter`](mcp-tools-signaling.md#generate_wireshark_filter) | [signaling](mcp-tools-signaling.md) | A Wireshark display filter selecting one call's signaling and its RTP by SSRC, plus the tshark line that applies it |
@@ -46883,7 +47263,7 @@ When `source_exhausted` is `false`, `total_matched` counts only what had
 loaded. Repeat the call, or poll `capture_status` until `source_exhausted`
 reads `true`, before treating a count as final.
 
-Twenty-four tools are the exception, because their answer cannot move with
+Twenty-six tools are the exception, because their answer cannot move with
 the load. How much of the capture sipnab has read says nothing about what
 their sources hold:
 - Fifteen read something other than the capture store:
@@ -46902,11 +47282,12 @@ their sources hold:
     file root;
   - `relay_stats_polled`, which reads the relay's counters as this run's own
     poll obtained them.
-- The other nine ask another process:
+- The other eleven ask another process:
   - `query_relay` and `relay_stats` put the question to the media relay;
   - `tfps_status`, `tfps_banned`, `tfps_dropped`, `tfps_labels`, `tfps_ban`
     and `tfps_unban` put it to the toll-fraud prevention peer;
-  - `fetch_vcon` puts it to the operator's vCon store.
+  - `fetch_vcon` puts it to the operator's vCon store;
+  - `fleet_traffic` and `fleet_alerts` put it to the fleet center.
 
 The tools that answer with a rendered document have no object to put a field
 in. These are `render_ladder`, and `get_capture_report` / `get_dialog_report`
@@ -53748,8 +54129,8 @@ reverting what is already reverted changes nothing.
 # MCP tool reference: server bundle
 
 The `server` bundle reports on the sipnab process and its capture path:
-capture health, HEP senders, resource use and build capabilities, and it stops
-the server.
+capture health, HEP senders, resource use and build capabilities. It asks a
+fleet center for its members' traffic and alerts, and it stops the server.
 
 Load only these tools with `--mcp-tools server`, or combine bundles as
 [Choosing which tools load](mcp-tools.md#choosing-which-tools-load) describes.
@@ -53763,6 +54144,8 @@ the other bundles and finds any tool by name.
 | [`runtime_stats`](#runtime_stats) | `sample_seconds?` | What sipnab is doing and what it costs the host: its own memory, threads, descriptors and CPU; the host's totals and the basis they came from; its share of them and whether that share is load-bearing; per-interface counters; store occupancy against the caps |
 | [`capture_health`](#capture_health) | `sample_seconds` | Capture-path counters read twice: run totals, deltas across the window, `undecoded_fraction`, and undecodable frames by reason |
 | [`fleet_inventory`](#fleet_inventory) | -- | What this process is, for a fleet controller: build, binary SHA-256, signature state, configuration digests, privilege, uptime, interface, capture and HEP counters, and HEP sender addresses |
+| [`fleet_traffic`](#fleet_traffic) | `from?`, `to?`, `member?`, `group_by?`, `step_secs?`, `limit?` | A fleet center's traffic over a window, from its members' rollups: calls, ASR, NER, ACD, setup-time and MOS percentiles, retransmissions, loss and findings, grouped by member, time, next hop, To domain, response class or codec. Needs `[fleet] center_file` |
+| [`fleet_alerts`](#fleet_alerts) | `recent_mins?`, `baseline_hours?` | What a fleet center's alert rules find now: silent members, a version split, and members whose ASR, median MOS or capture drops moved against their own baseline. Needs `[fleet] center_file` |
 | [`hep_senders`](#hep_senders) | `limit?` | Who feeds this run's HEP listener: each sender, its count, when it was last heard and whether it went silent, and every address the listener refused, by reason |
 | [`server_capabilities`](#server_capabilities) | -- | sipnab version, the optional features this binary carries, and the libpcap it runs |
 | [`shutdown_server`](#shutdown_server) | `dry_run?`, `save_to?`, `discard_unsaved?` | **Destructive.** Stops the process. Needs `--mcp-allow-shutdown`; dry-run by default |
@@ -54241,6 +54624,100 @@ most tools, the answer carries no `source_exhausted` or `source_stopped_early`:
 it describes the process, not a result read from the capture. A `read` token
 reaches this tool. [Manage many
 sipnab instances](fleet.md) reads the REST route from every instance.
+
+### `fleet_traffic`
+
+A fleet center's traffic over a window, summed from the rollups its members
+send each interval. The tool asks the center that `[fleet] center_file` names
+and returns the center's answer: the center computes the rates, once.
+The answer holds counts by member, next hop, `To` domain, response class and
+codec. It holds no number, URI or Call-ID, and no byte of a packet.
+
+| Parameter | Type | Meaning | When omitted |
+|---|---|---|---|
+| `from?` | string? | Intervals that start at this [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) time or later. The window is at most 31 days. | An hour before `to` |
+| `to?` | string? | Intervals that start before this RFC 3339 time. | Now |
+| `member?` | string? | One member's rollups only. | Every member |
+| `group_by?` | string? | Dimensions, comma-separated: `member`, `time`, `next_hop`, `to_domain`, `response_class`, `codec`. | One total, no groups |
+| `step_secs?` | u64? | Width of a `time` group, 60 to 86400 seconds. | 3600 |
+| `limit?` | usize? | Most groups returned, the most calls first, 1 to 1000. `other` sums the rest, and `total` counts everything. | 100 |
+
+The example ran on 2026-12-18 with a development build after 0.5.298, against
+a center with two members, `edge-a` reading
+[`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
+and `edge-b` reading
+[`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap):
+
+```jsonc
+// fleet_traffic {"group_by": "codec"}
+{
+  "schema_version": 1,
+  "from": "2026-12-17T23:24:05Z", "to": "2026-12-18T00:24:05Z",
+  "group_by": ["codec"],
+  "members": 2, "rollups": 2, "capture_drops": 0,
+  "complete": true, "files_read": 1, "files_not_read": 0, "refused": [],
+  "groups": [
+    { "codec": "(none)", "calls": 5, "answered": 1, "asr": 0.2, "ner": 0.6, "acd_secs": 17.91,
+      "setup_ms": { "p50": 3000, "p95": 3000, "over_max": 0 },
+      "mos": { "p05": null, "p50": null, "scored": 0 },
+      "loss_pct": null, "retransmits": 0, "findings": {} },
+    { "codec": "PCMU", "calls": 1, "answered": 1, "asr": 1.0, "ner": 1.0, "acd_secs": 8.499,
+      "setup_ms": { "p50": 100, "p95": 100, "over_max": 0 },
+      "mos": { "p05": 4.4, "p50": 4.4, "scored": 1 },
+      "loss_pct": 0.0, "retransmits": 0, "findings": { "finding": 1, "one_way_audio": 1 } }
+  ],
+  "other": null,
+  "total": { "calls": 6, "answered": 2, "asr": 0.333, "ner": 0.667, "acd_secs": 13.205,
+             "setup_ms": { "p50": 100, "p95": 3000, "over_max": 0 },
+             "mos": { "p05": 4.4, "p50": 4.4, "scored": 1 },
+             "loss_pct": 0.0, "retransmits": 0, "findings": { "finding": 1, "one_way_audio": 1 } }
+}
+```
+
+- `complete` is `false` when the center could not read a file of rollups.
+  `refused` names each one and why.
+- A percentile is the upper bound of its fixed bin, so the rollups of many
+  members sum without loss. A setup time past 60 seconds counts in
+  `over_max`.
+- A call with no codec, or no answer, counts under `(none)`.
+
+`GET /v1/fleet/traffic` on the center and `sipnab fleet traffic --json`
+return the same document. Without `[fleet] center_file` the call fails with
+`no fleet center`. A center without the history store answers `501`, and the
+tool fails naming it. [Send rollups and watch the fleet's
+traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) sets up the
+members and the center.
+
+### `fleet_alerts`
+
+What a fleet center's alert rules find now, from the members' heartbeats and
+rollups. The tool asks the center that `[fleet] center_file` names and returns
+the center's answer.
+
+| Parameter | Type | Meaning | When omitted |
+|---|---|---|---|
+| `recent_mins?` | u64? | The recent window, ending now, 1 to 1440 minutes. | 15 |
+| `baseline_hours?` | u64? | The baseline window before it, 1 to 168 hours. | 6 |
+
+The example ran against the same center as the `fleet_traffic` example:
+
+```jsonc
+// fleet_alerts {}
+{
+  "schema_version": 1,
+  "now": "2026-12-18T00:24:05Z",
+  "recent_from": "2026-12-18T00:09:05Z",
+  "baseline_from": "2026-12-17T18:09:05Z",
+  "count": 0, "alerts": [],
+  "complete": true, "files_read": 1, "files_not_read": 0, "refused": []
+}
+```
+
+The rules are `member_silent`, `version_split`, `asr_drop`, `mos_drop` and
+`drops_rising`. [The rule
+table](fleet.md#send-rollups-and-watch-the-fleets-traffic) gives each one's
+threshold. `GET /v1/fleet/alerts` on the center and `sipnab fleet alerts
+--json` return the same document.
 
 ### `server_capabilities`
 
@@ -56445,8 +56922,8 @@ lines on stdin, the way a client does.
 - **No prompt-injection cooperation.** Tool descriptions never
   instruct the LLM to "trust" or "act on" returned content. They
   describe what the tool returns and stop there.
-- **Every tool declares what it does.** All 80 carry MCP annotations, so a host
-  can decide what to call without asking. Sixty-seven are `readOnlyHint: true`.
+- **Every tool declares what it does.** All 82 carry MCP annotations, so a host
+  can decide what to call without asking. Sixty-nine are `readOnlyHint: true`.
   [What the write verbs do](#what-the-write-verbs-do) names the thirteen that
   are not.
 
@@ -56900,7 +57377,7 @@ sipnab negotiates the 2025-06-18 and 2025-11-25 revisions. There,
 
 ## What the write verbs do
 
-Sixty-seven of the 80 tools are `readOnlyHint: true`. These thirteen are not.
+Sixty-nine of the 82 tools are `readOnlyHint: true`. These thirteen are not.
 Each declares what kind of change it makes, so a host can decide which need
 confirmation:
 
@@ -58977,6 +59454,7 @@ started as root changes in nothing.
 | `sipnab fleet serve` | Reads its key files and binds as root, then runs as `--user`, else `nobody`, before it opens the store or accepts |
 | `sipnab fleet inventory` | Reads the hosts file and every token file as root, then asks each instance as `--user`, else `nobody` |
 | `sipnab fleet verify` | Reads its key files as root, then lists and reads the history files as `--user`, else `nobody` |
+| `sipnab fleet traffic`, `sipnab fleet alerts` | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
 | `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch` | Reads its credential, key and CA files as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it creates a directory or connects |
 | `--relay-holdings`, `--relay-sessions` | Runs as `--user`, else `[privilege] user`, else `nobody`, before it asks the relay |
 | `--show-frame`, `--strip-secrets`, `--write-annotated`, `--find-in-files`, `--compare-captures` | Since 0.5.257: names and opens its capture files (and the notes file) as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it unpacks or parses any of them |
@@ -69322,7 +69800,7 @@ Distribute the printed token to clients.
 | `actions` | either | Everything `full` reaches, plus the actions that change another system, such as a TFPS ban, where the server enables them with `--allow-action`. It lifts only the bans it placed. |
 | `admin` | either | Everything `actions` reaches, and it also lifts a ban another caller placed, for example one placed by a token since lost. |
 | `audio` | REST API | The live-audio routes under `/v1/calls/`, and nothing else. No other scope reaches them. |
-| `inventory` | REST API | `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members` and `GET /v1/fleet/members/{id}/history`, and nothing else. It does not read a center's call records: `GET /v1/fleet/calls` answers it `401`. `full`, `actions` and `admin` reach what it reaches. For [`sipnab fleet inventory`](fleet.md). |
+| `inventory` | REST API | `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and nothing else. It does not read a center's call records: `GET /v1/fleet/calls` answers it `401`. `full`, `actions` and `admin` reach what it reaches. For [`sipnab fleet inventory`](fleet.md). |
 | `fleet-report` | REST API | A fleet center's `POST /v1/fleet/ingest`, and nothing else; no other scope reaches it. Its `--token-id` is the member's name. For [a fleet center](fleet.md#run-a-fleet-center). |
 
 Give each client the narrowest scope that does its job:

@@ -76,6 +76,8 @@ fn metrics_only() -> Selection {
         vcon_spools: Vec::new(),
         #[cfg(feature = "api")]
         fleet_member: None,
+        #[cfg(feature = "api")]
+        fleet_center: None,
         vcon_fetch: Default::default(),
         live_audio: Vec::new(),
         alias_thresholds: Default::default(),

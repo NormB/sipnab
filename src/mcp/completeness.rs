@@ -118,6 +118,7 @@ const COMPLETE_KEY: &str = "complete";
 /// - `list_named_filters` lists the `[filters]` table from the config file.
 /// - `server_capabilities` describes the binary, and `fleet_inventory` the
 ///   process.
+/// - `fleet_traffic` and `fleet_alerts` return the fleet center's answer.
 ///
 /// `mcp_completeness_test.rs` derives the set of store-reading tools from the
 /// source and fails if any of them appears here.
@@ -139,6 +140,11 @@ pub const SOURCE_INDEPENDENT_TOOLS: &[&str] = &[
     // no completeness, and `GET /v1/inventory` returns the same document from
     // the same builder; a stamp here would make the two surfaces differ.
     "fleet_inventory",
+    // Ask the fleet center `[fleet] center_file` names, about the rollups
+    // other members sent it. How much of this server's capture has been read
+    // says nothing about them; the center's own `complete` says what it read.
+    "fleet_alerts",
+    "fleet_traffic",
     // Reads one container from the operator's vCon store. How much of the
     // capture has been read says nothing about what another system holds.
     "fetch_vcon",

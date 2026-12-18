@@ -174,7 +174,7 @@ fn wait_until(
 /// The call records the center whose store is in `dir` holds, oldest
 /// first, read from its files with the store key: those in the intake
 /// and, in a build with the history store, those the center filed, each
-/// once.
+/// once. The rollups the intake also holds are left out.
 fn intake(dir: &Path) -> Result<Vec<serde_json::Value>, TestError> {
     use sipnab::app::fleet_seal::{Keys, Kind, MasterKey, open_log};
     let keys = Keys::new(MasterKey::parse(STORE_KEY)?, Vec::new());
@@ -184,7 +184,8 @@ fn intake(dir: &Path) -> Result<Vec<serde_json::Value>, TestError> {
     {
         log.records
             .iter()
-            .map(|line| Ok(serde_json::from_slice(line)?))
+            .map(|line| Ok(serde_json::from_slice::<serde_json::Value>(line)?))
+            .filter(|row| row.as_ref().map_or(true, |row| row.get("kind").is_none()))
             .collect()
     }
     #[cfg(feature = "fleet-store")]
@@ -194,7 +195,10 @@ fn intake(dir: &Path) -> Result<Vec<serde_json::Value>, TestError> {
             .records
             .iter()
             .map(|line| Ok(serde_json::from_slice(line)?))
-            .collect::<Result<Vec<sipnab::app::fleet_intake::IntakeRecord>, TestError>>()?;
+            .collect::<Result<Vec<sipnab::app::fleet_intake::IntakeRecord>, TestError>>()?
+            .into_iter()
+            .filter(|row| row.kind.is_call())
+            .collect();
         let history = History::reader(&dir.join("center.store"), std::sync::Arc::new(keys));
         let all = Query::all();
         let files = history.list(sipnab::app::fleet_history::CLASS_CALLS, &all)?;

@@ -31,8 +31,8 @@ use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 
 use super::fleet_center::MemberRecord;
 use super::fleet_history::{
-    CLASS_CALLS, CLASS_MEMBERS, FileName, History, IntervalName, Listed, Partition, Query, Row,
-    parse_date_dir, reason,
+    CLASS_CALLS, CLASS_MEMBERS, CLASS_ROLLUPS, CLASSES, FileName, History, IntervalName, Listed,
+    Partition, Query, RollupRow, Row, parse_date_dir, reason,
 };
 use super::fleet_intake::IntakeRecord;
 use super::fleet_seal::Keys;
@@ -49,7 +49,7 @@ pub struct Scope {
 }
 
 impl Scope {
-    /// The scope of `--class`, `--from` and `--to`: both classes when no
+    /// The scope of `--class`, `--from` and `--to`: every class when no
     /// class is named, every day when no day is.
     ///
     /// # Errors
@@ -62,12 +62,14 @@ impl Scope {
         to: Option<NaiveDate>,
     ) -> Result<Self, String> {
         let classes = match class {
-            None => vec![CLASS_CALLS, CLASS_MEMBERS],
+            None => CLASSES.to_vec(),
             Some(CLASS_CALLS) => vec![CLASS_CALLS],
             Some(CLASS_MEMBERS) => vec![CLASS_MEMBERS],
+            Some(CLASS_ROLLUPS) => vec![CLASS_ROLLUPS],
             Some(other) => {
                 return Err(format!(
-                    "--class {other}: the classes are {CLASS_CALLS} and {CLASS_MEMBERS}"
+                    "--class {other}: the classes are {CLASS_CALLS}, {CLASS_MEMBERS} and \
+                     {CLASS_ROLLUPS}"
                 ));
             }
         };
@@ -346,10 +348,10 @@ pub fn check_listed(
     let mut found = ClassReport::new(class);
     for file in listed {
         found.files += 1;
-        let checked = if class == CLASS_CALLS {
-            check_file::<IntakeRecord>(history, &file.rel)
-        } else {
-            check_file::<MemberRecord>(history, &file.rel)
+        let checked = match class {
+            CLASS_CALLS => check_file::<IntakeRecord>(history, &file.rel),
+            CLASS_ROLLUPS => check_file::<RollupRow>(history, &file.rel),
+            _ => check_file::<MemberRecord>(history, &file.rel),
         };
         match checked {
             Checked::Clean(rows) => {
@@ -528,6 +530,7 @@ mod tests {
 
     fn call(member: &str, ms: i64, seq: u64) -> IntakeRecord {
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at_ms(ms),
             stream: "s".to_string(),
@@ -969,8 +972,8 @@ mod tests {
     fn success_no_class_means_both_in_order() -> TestResult {
         assert_eq!(
             everything()?.classes,
-            vec!["calls", "members"],
-            "success both classes are read, call records first"
+            vec!["calls", "members", "rollups"],
+            "success every class is read, call records first"
         );
         Ok(())
     }
@@ -1014,7 +1017,7 @@ mod tests {
             .err()
             .ok_or("the scope was accepted")?;
         assert_eq!(
-            why, "--class store: the classes are calls and members",
+            why, "--class store: the classes are calls, members and rollups",
             "failure the refusal names the classes"
         );
         Ok(())
@@ -1207,7 +1210,8 @@ mod tests {
             report.summary_lines(),
             vec![
                 "calls: 1 files, 1 clean, 0 refused, 0 gone, 20 rows",
-                "members: 1 files, 1 clean, 0 refused, 0 gone, 30 rows"
+                "members: 1 files, 1 clean, 0 refused, 0 gone, 30 rows",
+                "rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows"
             ],
             "success one line for each class in the scope's order"
         );
@@ -1816,8 +1820,12 @@ mod tests {
     #[test]
     fn edge_the_class_names_are_the_directories() {
         assert_eq!(
-            (HistoryClass::Calls.as_str(), HistoryClass::Members.as_str()),
-            (CLASS_CALLS, CLASS_MEMBERS),
+            (
+                HistoryClass::Calls.as_str(),
+                HistoryClass::Members.as_str(),
+                HistoryClass::Rollups.as_str()
+            ),
+            (CLASS_CALLS, CLASS_MEMBERS, CLASS_ROLLUPS),
             "edge --class takes the names of the store's directories"
         );
     }
@@ -1954,7 +1962,8 @@ mod tests {
             (
                 0,
                 "calls: 1 files, 1 clean, 0 refused, 0 gone, 20 rows\n\
-             members: 1 files, 1 clean, 0 refused, 0 gone, 30 rows\n",
+             members: 1 files, 1 clean, 0 refused, 0 gone, 30 rows\n\
+             rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n",
                 ""
             ),
             "success a key file that is gone after the step was read before it"
@@ -2025,7 +2034,8 @@ mod tests {
             (
                 0,
                 "calls: 1 files, 1 clean, 0 refused, 0 gone, 20 rows\n\
-             members: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n",
+             members: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n\
+             rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n",
                 ""
             ),
             "success a class removed in the step was not listed before it"
@@ -2183,7 +2193,8 @@ mod tests {
             (
                 0,
                 "calls: 1 files, 1 clean, 0 refused, 0 gone, 20 rows\n\
-             members: 1 files, 1 clean, 0 refused, 0 gone, 30 rows\n"
+             members: 1 files, 1 clean, 0 refused, 0 gone, 30 rows\n\
+             rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n"
                     .to_string(),
                 String::new()
             ),
@@ -2206,7 +2217,7 @@ mod tests {
                 json["refused"].as_array().map(Vec::len),
                 err.as_str()
             ),
-            (0, Some("clean"), Some(2), Some(0), ""),
+            (0, Some("clean"), Some(3), Some(0), ""),
             "success --json prints the report as one JSON document"
         );
         Ok(())
@@ -2331,7 +2342,8 @@ mod tests {
             (
                 0,
                 "calls: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n\
-             members: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n"
+             members: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n\
+             rollups: 0 files, 0 clean, 0 refused, 0 gone, 0 rows\n"
                     .to_string(),
                 String::new()
             ),

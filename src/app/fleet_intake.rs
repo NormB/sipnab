@@ -25,7 +25,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::fleet_center::{CallRecord, Registry};
+use super::fleet_center::{CallRecord, Registry, RollupRecord};
 use super::fleet_log::AppendLog;
 use super::fleet_seal::{Keys, Kind, SealError};
 
@@ -36,10 +36,33 @@ use super::fleet_seal::{Keys, Kind, SealError};
 /// filling its disk.
 pub const MAX_INTAKE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// One call record as the intake keeps it: what the member sent, and who
-/// sent it when.
+/// What an intake record holds: a call record or a rollup.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntakeKind {
+    /// A call record. An intake an earlier release wrote holds only these,
+    /// and names no kind.
+    #[default]
+    Call,
+    /// A rollup ([`super::fleet_rollups`]).
+    Rollup,
+}
+
+impl IntakeKind {
+    /// Whether this is [`Self::Call`], which a record does not name.
+    #[must_use]
+    pub fn is_call(&self) -> bool {
+        *self == Self::Call
+    }
+}
+
+/// One call record or rollup as the intake keeps it: what the member sent,
+/// and who sent it when.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IntakeRecord {
+    /// A call record or a rollup.
+    #[serde(default, skip_serializing_if = "IntakeKind::is_call")]
+    pub kind: IntakeKind,
     /// The member: its token's id.
     pub member: String,
     /// When the center received the record, on the center's clock.
@@ -50,9 +73,11 @@ pub struct IntakeRecord {
     pub seq: u64,
     /// When the member wrote it, on the member's clock.
     pub sent_at: DateTime<Utc>,
-    /// What selected the call on the member.
+    /// What selected the call on the member; [`super::fleet_rollups::KIND_ROLLUP`]
+    /// for a rollup.
     pub selected_by: String,
-    /// The call: the member's own REST answer for the dialog.
+    /// The call: the member's own REST answer for the dialog. For a
+    /// rollup, the rollup ([`super::fleet_rollups::Rollup`]).
     pub call: serde_json::Value,
 }
 
@@ -61,6 +86,7 @@ impl IntakeRecord {
     #[must_use]
     pub fn new(member: &str, received_at: DateTime<Utc>, call: CallRecord) -> Self {
         Self {
+            kind: IntakeKind::Call,
             member: member.to_string(),
             received_at,
             stream: call.stream,
@@ -69,6 +95,30 @@ impl IntakeRecord {
             selected_by: call.selected_by,
             call: call.call,
         }
+    }
+
+    /// `rollup` from `member`, received at `received_at`.
+    #[must_use]
+    pub fn rollup(member: &str, received_at: DateTime<Utc>, rollup: &RollupRecord) -> Self {
+        Self {
+            kind: IntakeKind::Rollup,
+            member: member.to_string(),
+            received_at,
+            stream: rollup.stream.clone(),
+            seq: rollup.seq,
+            sent_at: rollup.sent_at,
+            selected_by: super::fleet_rollups::KIND_ROLLUP.to_string(),
+            call: serde_json::to_value(&rollup.rollup).unwrap_or(serde_json::Value::Null),
+        }
+    }
+
+    /// The rollup this record holds, when it holds one that reads back.
+    #[must_use]
+    pub fn as_rollup(&self) -> Option<super::fleet_rollups::Rollup> {
+        if self.kind != IntakeKind::Rollup {
+            return None;
+        }
+        serde_json::from_value(self.call.clone()).ok()
     }
 }
 
@@ -516,6 +566,7 @@ pub fn replay(registry: &mut Registry, records: &[IntakeRecord]) {
             &record.member,
             record.received_at,
             (&record.stream, record.seq, record.sent_at),
+            record.kind.is_call(),
         );
     }
 }
@@ -561,6 +612,7 @@ mod tests {
     fn rec(member: &str, seq: u64) -> IntakeRecord {
         let secs = i64::try_from(seq).unwrap_or(0);
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: member.to_string(),
             received_at: at(secs),
             stream: "s".to_string(),
@@ -1460,6 +1512,7 @@ mod filing_tests {
     fn rec(seq: u64) -> IntakeRecord {
         let secs = i64::try_from(seq).unwrap_or(0);
         IntakeRecord {
+            kind: crate::app::fleet_intake::IntakeKind::Call,
             member: "edge-a".to_string(),
             received_at: at(secs),
             stream: "s".to_string(),

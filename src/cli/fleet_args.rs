@@ -85,6 +85,90 @@ pub enum FleetCommand {
     /// when the pass cannot run: an argument or a key file is refused, or
     /// there is no history directory beside `--store`.
     Verify(VerifyFlags),
+    /// Ask a fleet center for its members' traffic over a window, from the
+    /// rollups they send: calls, ASR, NER, ACD, setup time, MOS and loss,
+    /// grouped by member, time, next hop, To domain, response class or
+    /// codec.
+    ///
+    /// Exits 0 when the center answered whole, 1 when it left a file
+    /// unread, refused the question or could not be reached, and 2 when
+    /// the center file cannot be used.
+    Traffic(TrafficFlags),
+    /// Ask a fleet center what its alert rules find now: members silent,
+    /// more than one version, and members whose ASR, median MOS or capture
+    /// drops moved against their own baseline.
+    ///
+    /// Exits 0 when there is no alert, 1 when there is one or the center
+    /// left a file unread, refused the question or could not be reached,
+    /// and 2 when the center file cannot be used.
+    Alerts(AlertFlags),
+}
+
+/// How `sipnab fleet traffic` and `sipnab fleet alerts` reach the center.
+#[derive(clap::Args, Debug)]
+pub struct CenterFlags {
+    /// The center file: a hosts file with one `[[host]]`, the center, whose
+    /// `token_file` holds a token of scope `inventory`.
+    #[arg(long, value_name = "FILE")]
+    pub center: PathBuf,
+    /// Print the center's answer as JSON instead of a table.
+    #[arg(long)]
+    pub json: bool,
+    /// Seconds to wait for the center to connect and answer.
+    #[arg(long, value_name = "SECS", default_value_t = 30,
+          value_parser = clap::value_parser!(u64).range(1..=300))]
+    pub timeout: u64,
+    /// TLS profile of the connection to the center: hybrid (default) or
+    /// cnsa2.
+    #[arg(long, value_name = "PROFILE")]
+    pub tls_profile: Option<crate::config::TlsProfile>,
+    /// The user to run as when started as root.
+    #[command(flatten)]
+    pub run_as: RunAs,
+}
+
+/// The flags of `sipnab fleet traffic`. Each question flag is passed to
+/// the center as given, and the center checks it.
+#[derive(clap::Args, Debug)]
+pub struct TrafficFlags {
+    /// The center.
+    #[command(flatten)]
+    pub center: CenterFlags,
+    /// Intervals that start at this RFC 3339 time or later. Default: an
+    /// hour before `--to`.
+    #[arg(long, value_name = "TIME")]
+    pub from: Option<String>,
+    /// Intervals that start before this RFC 3339 time. Default: now.
+    #[arg(long, value_name = "TIME")]
+    pub to: Option<String>,
+    /// One member's rollups only.
+    #[arg(long, value_name = "ID")]
+    pub member: Option<String>,
+    /// Group by these dimensions, comma-separated: member, time, next_hop,
+    /// to_domain, response_class, codec. Default: one total.
+    #[arg(long, value_name = "DIMS")]
+    pub group_by: Option<String>,
+    /// The width of a `time` group, 60 to 86400 seconds. Default: 3600.
+    #[arg(long, value_name = "SECS")]
+    pub step_secs: Option<u64>,
+    /// The most groups shown, the most calls first; the rest are summed.
+    /// 1 to 1000. Default: 100.
+    #[arg(long, value_name = "N")]
+    pub limit: Option<usize>,
+}
+
+/// The flags of `sipnab fleet alerts`.
+#[derive(clap::Args, Debug)]
+pub struct AlertFlags {
+    /// The center.
+    #[command(flatten)]
+    pub center: CenterFlags,
+    /// The recent window, ending now, 1 to 1440 minutes. Default: 15.
+    #[arg(long, value_name = "MINS")]
+    pub recent_mins: Option<u64>,
+    /// The baseline window before it, 1 to 168 hours. Default: 6.
+    #[arg(long, value_name = "HOURS")]
+    pub baseline_hours: Option<u64>,
 }
 
 /// The flags of `sipnab fleet verify`.
@@ -126,6 +210,8 @@ pub enum HistoryClass {
     Calls,
     /// Heartbeats.
     Members,
+    /// Rollups.
+    Rollups,
 }
 
 impl HistoryClass {
@@ -135,6 +221,7 @@ impl HistoryClass {
         match self {
             Self::Calls => "calls",
             Self::Members => "members",
+            Self::Rollups => "rollups",
         }
     }
 }
@@ -232,6 +319,11 @@ pub struct ServeFlags {
     #[arg(long, value_name = "DAYS", default_value_t = 90,
           value_parser = clap::value_parser!(u32).range(1..=548))]
     pub calls_retention_days: u32,
+    /// Days of rollups the history store keeps. A build without the
+    /// history store has no use for it.
+    #[arg(long, value_name = "DAYS", default_value_t = 15,
+          value_parser = clap::value_parser!(u32).range(1..=400))]
+    pub rollups_retention_days: u32,
     /// Seconds between two filings of the acknowledged call records and
     /// heartbeats into the history store. A build without the history
     /// store has no use for it.

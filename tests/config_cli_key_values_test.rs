@@ -626,6 +626,16 @@ static KEY_SPECS: &[KeySpec] = &[
         KeyKind::Int { lo: 1, hi: 10_000 },
     ),
     ("fleet", "heartbeat_secs", KeyKind::Int { lo: 1, hi: 3600 }),
+    ("fleet", "rollup_secs", KeyKind::Int { lo: 0, hi: 3600 }),
+    (
+        "fleet",
+        "center_file",
+        KeyKind::Literal {
+            accept: &["\"x\"", "\" \"", "\"0\""],
+            reject: &["\"\""],
+            ctx: "",
+        },
+    ),
     (
         "fleet",
         "report_ca_file",
