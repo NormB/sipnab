@@ -1,6 +1,6 @@
 # sipnab
 
-> SIP and RTP capture, analysis and diagnosis. One static binary that reads live traffic, a pcap, or a HEP feed, and reports call flow, RTP quality, NAT and security findings.
+> SIP and RTP capture, analysis and diagnosis. One binary (static musl builds available) that reads live traffic, a pcap, or a HEP feed, and reports call flow, RTP quality, NAT and security findings.
 
 This file indexes the documentation as plain text. `llms-full.txt` beside it carries every page concatenated.
 
@@ -20,7 +20,7 @@ This file indexes the documentation as plain text. `llms-full.txt` beside it car
 - [Look up a key binding](https://sipnab.com/docs/keybindings/): Complete TUI keyboard shortcut reference for all views.
 - [Change the terminal UI colors](https://sipnab.com/docs/theme/): Customize sipnab's TUI colors with 11 semantic color slots and preset themes.
 - [Look up a command-line flag](https://sipnab.com/docs/cli/): Every flag sipnab takes, grouped by job: capture, matching, output, analysis, security, the listeners and MCP.
-- [Look up an error message](https://sipnab.com/docs/errors/): Every message sipnab prints when it refuses a run or stops at startup, with what it means and what to do.
+- [Look up an error message](https://sipnab.com/docs/errors/): The messages sipnab prints when it refuses a run, stops, or warns at startup, with what each means and what to do.
 - [Answer questions about a capture](https://sipnab.com/docs/capture-queries/): Count calls by code, user or codec, read carrier metrics, rank talkers, chart calls over time, compare calls and captures, and find the file that holds a call.
 - [Follow one call across its legs](https://sipnab.com/docs/follow-a-call/): List the other legs of a call through a B2BUA, SBC or PBX, read how sipnab tied each one, and make the tie an exact match.
 - [Fail a build on what a capture shows](https://sipnab.com/docs/expectations/): Write an expectation suite for a capture and fail a CI step when the calls, the answer rate, the conformance or the audio miss it.

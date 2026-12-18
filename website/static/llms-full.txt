@@ -22547,7 +22547,7 @@ sipnab -d eth0,eth1 --multi-device --delta-time
 - `sipnab --mcp -N -I capture.pcap --vcon-key /etc/sipnab/vcon-recipient.key` — serve the MCP tools with a key, so `analyze_vcon` and `validate_vcon` read encrypted containers an agent hands over
 - `sipnab -N -I signed.vcon.json --vcon-signer-ca signing-ca.pem --report` — analyze a signed vCon only when the CA in `signing-ca.pem` issued its signing certificate
 - `sipnab -N -I sealed/ --vcon-key recipient.key --vcon-signer-ca system --json-dialogs` — read a directory of encrypted vCons, each only when a CA in the host's CA bundle issued its signer
-- `openssl x509 -in signer.pem -noout -fingerprint -sha256` — print the fingerprint `--vcon-signer-sha256` takes, from the signing certificate. For the signing certificate in the next example it prints `sha256 Fingerprint=4A:27:CF:DC:D8:87:A5:E5:A9:B5:DE:7E:27:37:C2:48:28:2B:86:44:8A:B3:60:6F:42:99:B2:E2:26:FC:0F:19`; pass the part after `=`. `sha256sum signer.pem` hashes the PEM text and gives a different value
+- `openssl x509 -in signer.pem -noout -fingerprint -sha256` — print the fingerprint `--vcon-signer-sha256` takes, from the signing certificate. It prints a line such as `sha256 Fingerprint=4A:27:CF:DC:D8:87:A5:E5:A9:B5:DE:7E:27:37:C2:48:28:2B:86:44:8A:B3:60:6F:42:99:B2:E2:26:FC:0F:19` (an illustrative value, the one the next example passes); pass the part after `=`. `sha256sum signer.pem` hashes the PEM text and gives a different value
 - `sipnab -N -I signed.vcon.json --vcon-signer-sha256 4A:27:CF:DC:D8:87:A5:E5:A9:B5:DE:7E:27:37:C2:48:28:2B:86:44:8A:B3:60:6F:42:99:B2:E2:26:FC:0F:19 --json-dialogs` — analyze a signed vCon only when one known certificate signed it
 - `sipnab -N -I sealed.vcon.json --vcon-key recipient.key --vcon-signer-ca signing-ca.pem --vcon-signer-sha256 4a27cfdcd887a5e5a9b5de7e2737c248282b86448ab3606f4299b2e226fc0f19 --report` — require both: the signing certificate chains to `signing-ca.pem` and has this fingerprint
 - `sipnab -N -I signed.vcon.json --vcon-x5u-ca system --json-dialogs` — analyze a signed vCon whose signature names its certificate chain only by an `x5u` URL: fetch the chain over HTTPS from a server the host's CA bundle trusts
@@ -23549,9 +23549,7 @@ b2bua-caller-synth@203.0.113.1        root              -       -      -      ye
   or that OpenSIPS named in an `E_SIPNAB_TH_MAP` event), and `guess` when
   only their timing ties them. [Follow one call across its legs](follow-a-call.md)
   shows how to get an identifier match.
-- `Method` says how sipnab made the link: `mapping` (an OpenSIPS
-  topology-hiding leg the OpenSIPS script named in an `E_SIPNAB_TH_MAP`
-  event), `decoded` (an OpenSIPS
+- `Method` says how sipnab made the link: `decoded` (an OpenSIPS
   topology-hiding Call-ID, decoded with the configured secret; see
   [Calls through topology hiding](opensips-sipnab.md#calls-through-topology-hiding)),
   `mapping` (an OpenSIPS `E_SIPNAB_TH_MAP` event named both legs),
@@ -24251,7 +24249,7 @@ explains the answer.
 
 > **`branch` counts transactions, not calls.**
 >
-> - RFC 3261 gives the ACK to a 2xx a new branch ([RFC 3261 section 17.1.1.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-17.1.1.3)). It gives the BYE another.
+> - RFC 3261 gives the ACK to a 2xx a new branch ([RFC 3261 section 8.1.1.7](https://www.rfc-editor.org/rfc/rfc3261.html#section-8.1.1.7)): only CANCEL and the ACK to a non-2xx response reuse the INVITE's branch. It gives the BYE another.
 > - So one ordinary call appears as three or more units.
 > - That is the transaction view working as intended.
 > - Use it when a capture reuses one Call-ID across many transactions, such as
@@ -24446,7 +24444,7 @@ It also refuses a boundary that is not a finite number of 0 or more, such as
 | `--no-fraud-detect` | -- | off | 0.5.204 | Do not run fraud detection even when `[security] fraud_detect = true`. The last of `--fraud-detect` / `--no-fraud-detect` typed wins. Config: `[security] fraud_detect` |
 | `--evidence-out` | `<PATH\|->` | off | 0.5.148 | Publish every security finding that names a source as JSON Lines, for a system that decides what to do with it. `-` is standard output, for a pipe, and `--mcp` refuses it; a path receives one appended line per finding, and sipnab opens it at startup, so a path it cannot write is an error before the first packet. sipnab takes no action on these lines: the system reading them decides. A finding carried by HEP publishes nothing without `--hep-allow-kill`, for the reason `--fail2ban` gives: the inner address is the sender's claim |
 | `--fraud-destination` | `<ISO,...>` | off | 0.5.147 | Destination countries `--fraud-detect` reports an INVITE to, as ISO 3166-1 alpha-2 codes (`DO,VG,MA`). sipnab reads numbers through the common international prefixes (`+`, `00`, `011`) and resolves them by longest calling code, so `+1 809` is `DO`, not `US`; a number with no prefix is domestic and never matches. Every fraud finding also names the resolved destination. Absent: nothing changes. Config: `[security] fraud_destination` |
-| `--business-hours` | `<START-END>` | -- | 0.5.96 | Business hours in whole UTC hours, for example `8-18`, or `22-6` for an overnight window. The off-hours fraud detection reports nothing until you set a window. Needs `--fraud-detect`. Config: `[security] business_hours` |
+| `--business-hours` | `<START-END>` | -- | 0.5.96 | Business hours in whole UTC hours, for example `8-18`, or `22-6` for an overnight window. The off-hours fraud detection reports nothing until you set a window. Has an effect only with `--fraud-detect`; without it sipnab accepts the flag and does nothing with it. Config: `[security] business_hours` |
 | `--fraud-short-call` | `<SECS>` | `3` | 0.5.96 | Measured duration below which `--fraud-detect` counts a completed call as short for wangiri detection. Three seconds is under a normal ring-no-answer on some carriers. Config: `[security] fraud_short_call_secs` |
 | `--fraud-wangiri-calls` | `<N>` | `3` | 0.5.96 | Short calls to one destination prefix before `--fraud-detect` reports wangiri. Config: `[security] fraud_wangiri_calls` |
 | `--fraud-sequential-calls` | `<N>` | `3` | 0.5.96 | Consecutive refused numbers before `--fraud-detect` reports sequential scanning. Config: `[security] fraud_sequential_calls` |
@@ -24670,7 +24668,7 @@ This applies to root runs and to unprivileged runs set up with
 | `--th-mappings` | -- | off | 0.5.233 | At the end of a headless (`-N`) run, print the OpenSIPS topology-hiding mappings the `--hep-listen` listener received in `E_SIPNAB_TH_MAP` events: a line with the event counts, a line with the hidden legs by status (`decoded`, `no_secret`, `undecodable`, `unmatched`, `mapped`, `conflict`), then one row per mapping with its caller-side and callee-side Call-IDs, its state (`conflict`, `pending` or `joined`) and whether sipnab captured each leg, conflicts first. A `pending` row names the leg whose SIP did not arrive. With `--json`, the same as one JSON object on the last line of stdout, the shape `GET /v1/th-mappings` and the MCP `th_mappings` tool return. Refused without `--hep-listen`, where the events arrive. How-to: [Find why a call through topology hiding did not join](rest-api.md#find-why-a-call-through-topology-hiding-did-not-join). Feature: `hep` |
 | `-E`, `--hep-parse` | -- | off | 0.3.0 | Parse incoming HEP packets (enable HEP decoding): sipnab unwraps a HEP datagram on the wire or in a capture file and reads its message with the addresses the HEP chunks carry and the time the HEP packet carries, as `-L` does, not the time sipnab sniffed the wrapper. A HEP packet that carries no time (a HEP v3 packet without a `TS_SEC` chunk, or a HEP v1 packet) keeps the time sipnab sniffed the wrapper; a HEP v2 packet carries its time in its time header. Sniffing a HEP port that no process listens on loses messages from some senders: see the note under [`[capture]` in the configuration reference](config-reference.md#capture). The transport comes from the IP protocol chunk by the same rule `--hep-listen` uses, so a TLS, WS or WSS leg an OpenSIPS or Kamailio tracer sends reads the same from a file as from a socket, see [How `--hep-listen` reads the transport](#how---hep-listen-reads-the-transport). `--portrange` does not apply to the HEP messages it unwraps. It still gates SIP that sipnab captures directly. It applies wherever sipnab reads packets: a headless run, `--cores N`, the TUI's own capture, and a capture opened or re-scanned inside the TUI. `--no-hep-parse` turns it off again when the config file sets `[capture] hep_parse = true`. Config: `[capture] hep_parse`. Feature: `hep` |
 | `--no-hep-parse` | -- | off | 0.5.204 | Do not unwrap HEP found in the capture, even when `[capture] hep_parse = true`. The last of `-E` / `--no-hep-parse` typed wins. Config: `[capture] hep_parse`. Feature: `hep` |
-| `--hep-allow` | `<ADDR>` | -- | 0.3.0 | Allowed source addresses for HEP input (repeatable). Takes CIDR (`192.0.2.0/8`, `2001:db8::/32`) or a **bare address** (`192.0.2.40`), which means that host alone — `/32` for IPv4, `/128` for IPv6. A missing prefix always narrows, never widens: `192.0.2.0` is one host, not `192.0.2.0/8`. sipnab **refuses** a non-loopback `--hep-listen` bind unless you pass either this or `--hep-auth`/`--hep-auth-file`. It is also the only check on an OpenSIPS `E_SIPNAB_TH_MAP` event, which carries no HEP authentication: the listener accepts an event only from an address listed here, and with no list it refuses every event, counted as `event_sender_not_listed`. List the address OpenSIPS sends the event from: `127.0.0.1` when OpenSIPS and sipnab share a machine ([Have OpenSIPS send the mapping](opensips-sipnab.md#have-opensips-send-the-mapping)). Refused without `--hep-listen`, the side it governs, exit `2`; `-E` reads no allowlist. Feature: `hep`. Config: `[hep] allow` |
+| `--hep-allow` | `<ADDR>` | -- | 0.3.0 | Allowed source addresses for HEP input (repeatable). Takes CIDR (`192.0.2.0/24`, `2001:db8::/32`) or a **bare address** (`192.0.2.40`), which means that host alone — `/32` for IPv4, `/128` for IPv6. A missing prefix always narrows, never widens: `192.0.2.0` is one host, not `192.0.2.0/24`. sipnab **refuses** a non-loopback `--hep-listen` bind unless you pass either this or `--hep-auth`/`--hep-auth-file`. It is also the only check on an OpenSIPS `E_SIPNAB_TH_MAP` event, which carries no HEP authentication: the listener accepts an event only from an address listed here, and with no list it refuses every event, counted as `event_sender_not_listed`. List the address OpenSIPS sends the event from: `127.0.0.1` when OpenSIPS and sipnab share a machine ([Have OpenSIPS send the mapping](opensips-sipnab.md#have-opensips-send-the-mapping)). Refused without `--hep-listen`, the side it governs, exit `2`; `-E` reads no allowlist. Feature: `hep`. Config: `[hep] allow` |
 | `--hep-rate-limit` | `<N>` | `50000` | 0.3.0 | Maximum HEP packets per second (global ceiling across all senders); `0` disables the global ceiling, consistent with `off` on the per-peer knob. Refused without `--hep-listen`, the side it governs, exit `2`; a `[limits] hep_rate_limit` on a run without `--hep-listen` gets a startup warning naming it instead, because one config file serves runs with and without a listener. Feature: `hep`. Config: `[limits] hep_rate_limit` |
 | `--hep-rate-limit-per-peer` | `<N\|auto\|off>` | `off` | 0.5.28 | Maximum HEP packets/second from any single source IP: a number, `off` (the default), or `auto`. Adds fairness so one flooding peer cannot exhaust the global `--hep-rate-limit`. `auto` divides the global ceiling evenly across the `--hep-allow` sources (stays off without an allowlist). The listener logs its active limiters at startup. Refused without `--hep-listen`, the side it governs, exit `2`. Feature: `hep` |
 | `--hep-allow-kill` | -- | off | 0.5.28 | Allow scanner-kill to send active responses for packets received via HEP, and admit HEP-carried detections to the `--fail2ban` jail log. **Off by default**: a HEP sender asserts the inner src/dst, so absent `--hep-auth` an attacker could aim the kill at a victim of their choosing, or have the jail ban an address of their choosing. Only enable with authenticated, trusted HEP input. Feature: `hep` |
@@ -25068,7 +25066,7 @@ The law regulates capturing or recording calls: see
 - `sipnab -N -I capture.pcap --mcp --config sipnab.toml --mcp-output-schemas=false` — a host config that turns output schemas on, overridden for one client that does not validate responses
 - `sudo sipnab -N -d eth0 --mcp --mcp-transport http --mcp-tools full` — the default written out, for a service definition that should say what it offers rather than leave it to whatever the next release registers
 - `sipnab -N -I capture.pcap --mcp --quiet --mcp-audit-file /var/log/sipnab-mcp.jsonl` — record every tool call to a file that survives `--quiet`, for the question asked after the fact rather than at the console
-- `sipnab -N -I sat-trunk.pcap --one-way-delay 280` — score MOS for a satellite trunk, where the real one-way delay is 280 ms. Without it sipnab falls back to the trunk's own RTCP and, on a capture carrying none, to an assumed 100 ms that reports roughly a full point too high, because G.107's delay penalty has a knee at 177.3 ms the assumption never crosses
+- `sipnab -N -I sat-trunk.pcap --one-way-delay 280` — score MOS for a satellite trunk, where the real one-way delay is 280 ms. Without it sipnab falls back to the trunk's own RTCP and, on a capture carrying none, to an assumed 100 ms, which scores the call as if it had a terrestrial path's delay, and so too high
 - `sipnab -N -I lan.pcap --one-way-delay 5` — a LAN capture, where assuming 100 ms understates the score. The declared figure also beats any round trip the far end reports or sipnab derives from RTCP, since no packet on the wire can rewrite a config value
 - `sipnab -N -I capture.pcap --mcp --mcp-max-rows 50` — cap every list-style MCP response at fifty rows, for an agent whose context window a thousand-row page would swamp. A caller asking for more gets fifty
 - `sipnab -N -I capture.pcap --mcp --mcp-max-rows 5000` — raise the ceiling above the 1000 default for a batch client that pipes whole pages to a file, where the round trips cost more than the bytes
@@ -25094,7 +25092,7 @@ The law regulates capturing or recording calls: see
 - `sudo sh -c 'ecapture tls -m keylog --keylogfile=/dev/stdout | sipnab -N -d eth0 --keylog-fd 0'` — read SIP over TLS with **no certificate and no restart of the SIP daemon**: an eBPF extractor pulls session secrets out of the running daemon's OpenSSL. It pipes them straight in, so nothing is ever written to disk. sipnab cannot launch the extractor itself, because every child inherits `PR_SET_NO_NEW_PRIVS` and so can never acquire `CAP_BPF`
 - `sudo sipnab -N -d eth0 --keylog-fd 3 --user sipnab 3< /run/sip.keys` — take the secrets on descriptor 3 opened by the shell, then drop to an unprivileged user for the capture itself. The pipe is already open, so nothing has to be reachable from `/run` afterwards
 - `sudo mkfifo -m 600 /run/sip.keys && sudo sipnab -N -d eth0 --keylog /run/sip.keys --keylog-watch` — the same idea through a named pipe rather than a descriptor, for a producer started separately by systemd. sipnab opens the FIFO while still privileged. It does so before it drops to an unprivileged user and can no longer reach `/run`
-- `sudo sipnab -N -d eth0 --keylog /run/sip.keys --keylog-watch --tls-lockon-window 8388608` — read a carrier trunk that has been up for days without restarting it. The record counter is not on the wire, so a capture joining an established connection has to find it. The default reaches about a day of a trunk at ten records a second, and this raises the ceiling to roughly a week
+- `sudo sipnab -N -d eth0 --keylog /run/sip.keys --keylog-watch --tls-lockon-window 8388608` — read a carrier trunk that has been up for days without restarting it. The record counter is not on the wire, so a capture joining an established connection has to find it. The default reaches about a day of a trunk at ten records a second, and this raises the ceiling to about ten days
 - `sipnab -N -I trunk.pcap --keylog keys.log --tls-lockon-window 4096` — narrow the search when reading a capture whose key log holds secrets for many unrelated connections, so a session that can never match gives up sooner instead of spending the run's trial budget
 - `sudo sipnab --uprobe-list` — **run this first.** Report which TLS libraries processes on this host are actually mapping, and exit without installing a single probe. Answers the only question that matters before starting: is the daemon you care about using a library sipnab can read?
 - `sudo sipnab --uprobe-list --uprobe-flavor wolfssl` — the same listing narrowed to one flavor, so the output says what *this* command would probe rather than what merely exists
@@ -25496,13 +25494,13 @@ Both commands take these options:
 |------|-------|---------|-------|-------------|
 | `-f`, `--config` | `<FILE>` | -- | 0.3.0 | Path to configuration file (must exist) |
 | `-F`, `--no-config` | -- | off | 0.3.0 | Skip loading any configuration file |
-| `-D`, `--dump-config` | -- | off | 0.3.0 | Dump effective configuration and exit |
+| `-D`, `--dump-config` | -- | off | 0.3.0 | Print which configuration file sipnab loaded and the keys it sets (after expansion), then exit. Built-in defaults and command-line flags are not shown |
 | `--completions` | `<SHELL>` | -- | 0.5.3 | Print a shell completion script (bash, zsh, fish, elvish, powershell) to stdout and exit |
 
 **Examples**
 
-- `sipnab --config /etc/sipnab/sipnab.toml --dump-config` — dump the effective configuration produced by a specific config file, then exit
-- `sipnab --no-config --dump-config` — dump the built-in defaults, skipping any configuration file, then exit
+- `sipnab --config /etc/sipnab/sipnab.toml --dump-config` — print the keys that config file sets, after expansion, then exit
+- `sipnab --no-config --dump-config` — confirm that sipnab loads no configuration file: it prints the empty section headers and no values, then exits
 - `sudo sipnab -d eth0 --config ~/.config/sipnab/config.toml` — live capture using a per-user configuration file
 - `sipnab -N -I capture.pcap --no-config` — analyze an offline pcap with all configuration files ignored
 - `sipnab --completions bash > sipnab.bash` — print a bash completion script into a file suitable for /etc/bash_completion.d
@@ -25632,7 +25630,7 @@ So a run that could not deliver the whole answer also says so in its output:
 - **`--report`** ends with an `INCOMPLETE RUN` block naming each reason.
 
 ```json
-{"sipnab_run":{"input_complete":false,"reasons":["1 of 1 capture file(s) was not read to the end; every report from this run rests on a partial read"],"files":{"given":1,"read_in_full":0,"stopped_early":1,"skipped":0,"not_reached":0},"plugins":{"requested":0,"loaded":0,"failed":0},"retention":{"messages_dropped":0},"archives":{"cut_short":false},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0}}}
+{"sipnab_run":{"archives":{"cut_short":false},"files":{"given":1,"not_reached":0,"read_in_full":0,"skipped":0,"stopped_early":1},"input_complete":false,"plugins":{"failed":0,"loaded":0,"requested":0},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 capture file(s) was not read to the end; every report from this run rests on a partial read"],"retention":{"messages_dropped":0}}}
 ```
 
 `input_complete` is the same predicate as the exit status. So a script reading
@@ -25683,7 +25681,8 @@ message. The message says why.
 
 ## How to read an entry
 
-Each heading is a message exactly as sipnab's source code writes it.
+Each heading, but one that describes the center's start-up `503`, is a message
+exactly as sipnab's source code writes it.
 
 - A name in braces, such as `{path}`, is a placeholder. sipnab puts a value
   there when it prints the message, such as a file name.
@@ -25724,8 +25723,9 @@ it:
 - The part after the module name (`sipnab::config:`) is the message.
 - `WARN` lines are warnings, and `ERROR` lines are errors the run continues
   past.
-- In the terminal UI, sipnab shows only `ERROR` lines, unless the `SIPNAB_LOG`
-  environment variable sets a level. To see the warnings as well, do one of
+- In the terminal UI, sipnab shows only `ERROR` lines (`WARN` and `ERROR` with
+  `-q`), unless the `SIPNAB_LOG` environment variable sets a level. To see the
+  warnings as well, do one of
   these:
   - run with `-N` (no terminal UI);
   - set `SIPNAB_LOG=info`.
@@ -25858,10 +25858,9 @@ You gave `--lint` with a suppression file (`{name}`, from `--lint-suppress-file`
 `--capture-tunnels` takes a comma-separated list of UDP ports. The generated capture filter takes the traffic on these ports in full. It is for tunnels such as GTP-U or VXLAN.
 
 - `{TUNNEL_PORTS_DEFAULT_LIST}` is the default list, `2152,4789,6081`.
-- sipnab checks each port before it reaches this check.
-- An empty value fails that earlier check first. So a run prints the `Invalid --capture-tunnels port` message instead of this one.
+- sipnab checks for an empty list before it checks each port, so `--capture-tunnels=` (or a list of only commas and spaces) prints this message.
 
-**What to do:** Follow the entry for `Invalid --capture-tunnels port '{text}'`: pass one or more ports, for example `--capture-tunnels=2152,4789`, or remove the flag.
+**What to do:** Pass one or more ports, for example `--capture-tunnels=2152,4789`, give the flag with no value for the default list, or remove the flag.
 
 **Exit code:** 2.
 
@@ -25943,7 +25942,7 @@ A port range must be two port numbers joined by a single `-`, such as `5060-5061
 - The value shown (`{s}`) did not split into exactly two parts at `-`. For example, it is a single port or three numbers.
 - The same parser reads `--portrange`, `[capture] portrange`, `--ws-portrange` and `[capture] ws_ports`.
   - For the first two, the line starts with `Invalid --portrange:` or `Invalid [capture] portrange:`.
-  - For the WebSocket pair, it starts with `invalid config value: --ws-portrange:` or `invalid config value: [capture] ws_ports:`.
+  - For the WebSocket pair, it starts with `Invalid --ws-portrange:` or `invalid config value: [capture] ws_ports:`.
 
 **What to do:** Write the range as `START-END`. For one port, repeat it (`5060-5060`). sipnab accepts a start equal to the end.
 
@@ -26303,14 +26302,11 @@ The `--filter` expression did not parse. `--filter` takes sipnab's dialog filter
 
 ### `Invalid filter pattern: {e}`
 
-A SIP matching pattern did not compile as a regular expression. The patterns come from `-e/--match`, `--from`, `--to`, `--contact`, `--ua`, or the config file's `[filter] from` and `[filter] to`. `{e}` names which pattern failed.
+A SIP matching pattern from `-e/--match`, `--from`, `--to`, `--contact` or `--ua` did not compile as a regular expression. (sipnab refuses a bad `[filter] from` or `[filter] to` earlier, with `[filter] {key}: {problem}`.) `{e}` names which pattern failed.
 
 **What to do:** Correct the named pattern's regular expression syntax, or quote it so the shell passes it unchanged.
 
-**Exit code:**
-
-- 2 when the command line includes any of `--match`, `--from`, `--to`, `--contact` or `--ua`;
-- 1 otherwise (patterns from the config file).
+**Exit code:** 2.
 
 ### `Invalid {name} CIDR '{cidr}': {e}`
 
@@ -26512,7 +26508,7 @@ A port range has a first port larger than the second.
 
 ### `Skipping invalid alert rule '{value}': {e}`
 
-An `--alert` (or `[security] alert`) value containing `:` is not a valid alert rule, and sipnab skipped it. `{value}` is the value, and the text after it is the parser's reason.
+A fallback: sipnab checks the same values at startup and refuses them with `{from}: {e}` before the capture opens, so a run does not normally print this. An `--alert` (or `[security] alert`) value containing `:` is not a valid alert rule, and sipnab skipped it. `{value}` is the value, and the text after it is the parser's reason.
 
 **What to do:** Write the rule as `name:threshold/window`.
 
@@ -26574,7 +26570,7 @@ sipnab reads an alert source that contains no `:` as an alert channel name, and 
 
 ### `Unknown alert channel '{}'. Valid channels: syslog, json, exec. (A value containing ':' is treated as an alert rule.)`
 
-sipnab reads an `--alert` (or `[security] alert`) value without `:` as a channel name, and this one is not `syslog`, `json` or `exec`. sipnab ignored it.
+A fallback: sipnab checks the same values at startup and refuses them with `{from}: Unknown alert channel '{source}': expected one of {}, or a rule written name:threshold/window` before the capture opens, so a run does not normally print this. sipnab reads an `--alert` (or `[security] alert`) value without `:` as a channel name, and this one is not `syslog`, `json` or `exec`. sipnab ignored it.
 
 **What to do:** Use `syslog`, `json` or `exec`, or write an alert rule as `name:threshold/window`.
 
@@ -26787,6 +26783,8 @@ A `[diagnosis]` threshold is 0, negative, infinity or NaN (not-a-number).
 
 **What to do:** Set `view_filter_detail` to `summary` or `full`, or remove the key.
 
+**Exit code:** 1.
+
 ### `[display] sdp_display must be one of none, summary, full (or sngrep, in sngrep mode), got {m:?}`
 
 `[display] sdp_display` names an SDP form the call flow does not have.
@@ -26798,6 +26796,8 @@ A `[diagnosis]` threshold is 0, negative, infinity or NaN (not-a-number).
 - The printed line starts with `invalid config value: `.
 
 **What to do:** Set `sdp_display` to `none`, `summary`, `full` or `sngrep`, in lower case, or remove the key.
+
+**Exit code:** 1.
 
 ### `[display] color_mode must be one of method, call_id, cseq, got {m:?}`
 
@@ -26960,11 +26960,10 @@ The config file parsed as TOML, but a value failed the checks sipnab applies.
   - an unknown kind;
   - an unreadable `hosts_file`;
   - a `${NAME}` that sipnab cannot expand, which also names the file.
-- sipnab uses the same wrapper for a malformed `--ws-portrange` flag value.
 
 **What to do:** Correct the key that the message names to a value it accepts. The message states the accepted values or range.
 
-**Exit code:** 1, and 2 when the value came from `--ws-portrange`.
+**Exit code:** 1.
 
 ### `{key} is empty; give a path, or remove the key for the default`
 
@@ -28248,7 +28247,7 @@ The value given to `--show-frame` is not a frame pointer. `{pointer}` is the val
 
 ### `--notes {}: {e}. sipnab will not start the TUI on it`
 
-The notes file named by `--notes` exists, but sipnab cannot use it. So the terminal UI (TUI) does not start.
+sipnab checks the file at startup and normally refuses it there with `--notes {path}: {refusal}`. This message appears only if the file changed after that check. The notes file named by `--notes` exists, but sipnab cannot use it. So the terminal UI (TUI) does not start.
 
 - `{}` is the path.
 - `{e}` says why:
@@ -28422,7 +28421,7 @@ Writing the per-message output to standard output failed, for a reason other tha
 
 **What to do:** Check that the destination of standard output has space and accepts writes. The destination is a file or disk you redirected it to.
 
-**Exit code:** 1.
+**Exit code:** 1, or 6 when sipnab cannot write standard output.
 
 ### `Writing standard output failed: {e}. The run continues; its per-message output is incomplete, and it exits {code}.`
 
@@ -30165,6 +30164,9 @@ sipnab could not parse the expression given to `--export-vcon-when`. It uses the
 ### `--export-vcon-when needs --export-vcon-dir. Nothing was exported.`
 
 A run that selects calls with `--export-vcon-when` also needs `--export-vcon-dir` to name the directory for the vCon files. You did not give it, so sipnab wrote no vCon file.
+
+- The command-line parser normally refuses this combination first, with `the following required arguments were not provided: --export-vcon-dir <DIR>`, and exit code 2.
+- This check is a second guard.
 
 **What to do:** Add `--export-vcon-dir <DIR>` to the command.
 
@@ -92936,7 +92938,7 @@ Each one exists because the thing it guards silently rotted at least once.
 | [`api_guidelines_test`](../../tests/api_guidelines_test.rs) | A growth-prone public enum loses `#[non_exhaustive]`, or a shared store stops being `Debug`. |
 | [`summary_consistency_test`](../../tests/summary_consistency_test.rs) | Two serializing surfaces disagree about a dialog or stream field. |
 | [`wasm_exports_test`](../../tests/wasm_exports_test.rs) | The WASM binding loses an export the browser analyzer calls. |
-| [`site_journey_test`](../../tests/site_journey_test.rs) / [`mockup_alignment_test`](../../tests/mockup_alignment_test.rs) | A website journey breaks, or a terminal mockup on the site drifts from real output. Also the homepage's advertised numbers: the binary-size ceiling, the glibc floor, the throughput tiles (which must quote a figure that appears on the benchmarks page they link to), and the automated-test count, which the template must read from the file `pages.yml` generates rather than state as a number. It holds the standards cards to a canonical table naming the code symbol behind every item, the field the program emits for every quality metric, and a citation in `docs/` and the built site mirror, one card per standard. It also holds the homepage's four MCP examples to the files [`gen-mcp-examples.sh`](../../demos/gen-mcp-examples.sh) generated, and holds each of those to the claim the surrounding copy makes about it. That covers the second half of `live binary -> website/data/mcp-examples/*.json -> index.html`; `demos/gen-mcp-examples.sh --check` covers the first and needs a built binary, so CI cannot run it. The homepage's voice-stack section must link exactly the guides in the "Your SIP server" and "Add to your voice stack" groups of the docs navigation, so a guide added to one reaches the other. |
+| [`site_journey_test`](../../tests/site_journey_test.rs) / [`mockup_alignment_test`](../../tests/mockup_alignment_test.rs) | A website journey breaks, or a terminal mockup on the site drifts from real output. Also the homepage's advertised numbers: the binary-size ceiling, the glibc floor, the throughput tiles (which must quote a figure that appears on the benchmarks page they link to), and the automated-test count, which the template must read from the file `pages.yml` generates rather than state as a number. It holds the standards cards to a canonical table naming the code symbol behind every item, the field the program emits for every quality metric, and a citation in `docs/` and the built site mirror, one card per standard. It also holds the homepage's four MCP examples to the files [`gen-mcp-examples.sh`](../../demos/gen-mcp-examples.sh) generated, and holds each of those to the claim the surrounding copy makes about it. That covers the second half of `live binary -> website/data/mcp-examples/*.json -> index.html`; `demos/gen-mcp-examples.sh --check` covers the first and needs a built binary, so the Linux leg of CI's Check job runs it against the binary that job builds. The homepage's voice-stack section must link exactly the guides in the "Your SIP server" and "Add to your voice stack" groups of the docs navigation, so a guide added to one reaches the other. |
 | [`config_examples_test`](../../tests/config_examples_test.rs) | A config sample in the docs no longer parses. |
 | [`doc_commands_run_test`](../../tests/doc_commands_run_test.rs) | A command shown in `docs/`, the README or a hand-written page under `website/content/` is one sipnab refuses. It extracts every line that starts with `sipnab` from every shell block, including a fence indented under a list item, through the same CommonMark fence rule as [`scripts/lib_markdown.py`](../../scripts/lib_markdown.py) (it checks the two parsers agree on every page), and RUNS 447 of the 496 against a capture that ships with the repository, several at a time, each in a directory and a home of its own, failing on a usage error rather than on a non-zero exit -- plenty of documented commands exit non-zero for honest reasons. A device or root example runs with a device name that cannot exist substituted for the one the page names, so its flags still parse in full; a server example runs under a shared wall-clock bound, because clap refuses in milliseconds and a process still alive after it necessarily parsed its arguments. Only two kinds never run, and it names both: a shell program rather than one invocation, and a command that would exec something of its own or attach to the kernel. A command matching neither fails the test. It prints its own coverage, because the difference between "352 ran" and "3 ran, 380 skipped" is the difference between a gate and a decoration. |
 | [`examples_run_test`](../../tests/examples_run_test.rs) | A program in `examples/` no longer runs the way its own comment says, or prints something other than the output the comment shows. It runs every `cargo run` command the comments document (12, across all seven programs), except one under `sudo`, and holds `docs/library.md`'s count of the programs to the directory. |

@@ -1727,19 +1727,23 @@ fn published_binary_size_matches_the_enforced_ceiling() -> Result<(), TestError>
 
     // The homepage renders the key itself, so moving the ceiling is one edit.
     let idx = read("website/templates/index.html")?;
+    // MiB, not MB: scripts/check-binary-size.sh enforces ceiling * 1024 * 1024
+    // bytes, and the 0.5.299 musl binary was 26.92 MiB but 28.2 MB.
     let key = "{{ config.extra.binary_size_ceiling_mb }}";
     assert!(
         idx.contains(&format!(
-            r#"data-count="{key}" data-suffix=" MB">{key} MB<"#
+            r#"data-count="{key}" data-suffix=" MiB">{key} MiB<"#
         )),
         "the homepage binary-size tile does not render binary_size_ceiling_mb \
-         from website/config.toml"
+         from website/config.toml in MiB"
     );
     assert!(
-        idx.contains(&format!("Under {key} MB static binary")),
-        "the homepage engineering line does not render binary_size_ceiling_mb"
+        idx.contains(&format!("Under {key} MiB static binary")),
+        "the homepage engineering line does not render binary_size_ceiling_mb in MiB"
     );
-    let typed = regex::Regex::new(r#"data-suffix=" MB">[0-9]+ MB<|Under [0-9]+ MB static"#)?;
+    let typed = regex::Regex::new(
+        r#"data-suffix=" Mi?B">[0-9]+ Mi?B<|Under [0-9]+ Mi?B static|Under \{\{[^}]*\}\} MB "#,
+    )?;
     assert!(
         !typed.is_match(&idx),
         "the homepage types a size ceiling by hand instead of reading \
@@ -1919,10 +1923,15 @@ fn homepage_throughput_tiles_match_the_benchmarks_page() -> Result<(), TestError
          number its own benchmarks page does not support"
     );
 
+    // A build of main just after the tag, not the release artifact: the
+    // baseline's own `_version` says so, and the tile must not claim more.
     assert!(
-        idx.contains(&format!("(measured v{measured})")),
-        "homepage tiles do not say they were measured on v{measured}, the release \
-         the benchmarks page names — an undated throughput claim silently ages"
+        idx.contains(&format!(
+            "(measured v{measured}, on a build of main just past its tag, "
+        )),
+        "homepage tiles do not say they were measured on a build just after \
+         v{measured}, the build the benchmarks page names — an undated \
+         throughput claim silently ages"
     );
     Ok(())
 }
@@ -4907,7 +4916,8 @@ fn download_page_serves_devops_and_source_personas() -> Result<(), TestError> {
 // ---------------------------------------------------------------------------
 
 /// Release/docker workflows keep their sigstore attestation steps and
-/// permissions; the site keeps the verify text and CC BY footer license.
+/// permissions; the site keeps the verify text and the footer names the
+/// repository's license alone.
 #[test]
 fn releases_are_attested_and_site_content_is_licensed() -> Result<(), TestError> {
     // Release artifacts: one attestation pass over everything uploaded.
@@ -4978,15 +4988,22 @@ fn releases_are_attested_and_site_content_is_licensed() -> Result<(), TestError>
         "download verify section must mention `gh attestation verify`"
     );
 
-    // Site footer: copyright + docs content license.
+    // Site footer: copyright + the repository's license. LICENSES/ holds the
+    // MIT and Apache-2.0 texts and nothing else, and the README licenses the
+    // whole repository, docs included, under them; the footer once also
+    // claimed "docs CC BY 4.0", which nothing in the repository granted.
     let footer = base_block("footer")?;
     assert!(
         footer.contains("&copy;"),
         "footer must carry a copyright notice"
     );
     assert!(
-        footer.contains("creativecommons.org/licenses/by/4.0"),
-        "footer must link the docs content license (CC BY 4.0)"
+        footer.contains("#license\">MIT / Apache-2.0</a>"),
+        "footer must link the README's license section as MIT / Apache-2.0"
+    );
+    assert!(
+        !footer.contains("creativecommons.org"),
+        "footer names a Creative Commons license that LICENSES/ does not carry"
     );
     Ok(())
 }
@@ -7377,6 +7394,42 @@ fn no_config_value_in_the_json_ld_block_can_close_the_script_element() -> Result
     Ok(())
 }
 
+/// Every value the JSON-LD block interpolates goes through `json_encode`.
+///
+/// Written inside quotes instead (`"downloadUrl": "{{ config.base_url }}/…"`),
+/// Tera HTML-escapes it, and the live page published
+/// `"https:&#x2F;&#x2F;sipnab.com/download/"`: entities are not decoded inside
+/// a script element, so every structured-data reader saw an invalid URL.
+#[test]
+fn every_json_ld_value_is_json_encoded_not_html_escaped() -> Result<(), TestError> {
+    let tpl = read("website/templates/base.html")?;
+    let start = tpl
+        .find("application/ld+json")
+        .ok_or("base.html must still carry a JSON-LD block")?;
+    let end = tpl[start..]
+        .find("</script>")
+        .map(|i| start + i)
+        .ok_or("the JSON-LD block must be terminated")?;
+    let block = &tpl[start..end];
+    let interpolations = regex::Regex::new(r"\{\{.*?\}\}")?;
+    let mut seen = 0;
+    for m in interpolations.find_iter(block) {
+        seen += 1;
+        assert!(
+            m.as_str().contains("| json_encode | safe"),
+            "JSON-LD interpolation `{}` is not `| json_encode | safe`: Tera \
+             HTML-escapes it, and a URL's slashes reach the page as &#x2F;",
+            m.as_str()
+        );
+    }
+    assert!(
+        seen >= 5,
+        "found {seen} interpolations in the JSON-LD block, expected the five \
+         known ones; the gate must read real expressions"
+    );
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Escaping-bypass journey: a SAST sweep flagged seven expressions in
 // website/templates/ that leave Tera's HTML escaping through `| safe`. None is
@@ -7412,6 +7465,12 @@ fn every_escaping_bypass_in_the_site_templates_is_on_the_reviewed_allowlist()
             "base.html",
             r#""softwareVersion": {{ config.extra.published_version | json_encode | safe }},"#,
             "written by release automation from Cargo.toml, never from a request",
+        ),
+        (
+            "base.html",
+            r#""downloadUrl": {{ get_url(path='@/download.md') | json_encode | safe }},"#,
+            "a build-time get_url() over a literal page path; written inside \
+             quotes without json_encode, Tera escaped its slashes to &#x2F;",
         ),
         (
             "base.html",

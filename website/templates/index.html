@@ -194,7 +194,7 @@
   <div class="comparison-inner">
     <header class="section-head">
       <h2>Check what sipnab supports</h2>
-      <p class="comparison-sub">sipnab runs as one process you start and stop. It has no database, no web interface, no login and no service to keep running, and that is on purpose. If you need dashboards and months of history, use <a href="https://github.com/sipcapture/homer" target="_blank" rel="noopener noreferrer">Homer</a>, and let sipnab feed it over HEP.</p>
+      <p class="comparison-sub">sipnab runs as one process you start and stop. It needs no database and no service of its own to keep running, and its only web page is an optional console on the REST API (<code>--api-console</code>, off by default). That is on purpose. If you need dashboards and months of history, use <a href="https://github.com/sipcapture/homer" target="_blank" rel="noopener noreferrer">Homer</a>, and let sipnab feed it over HEP.</p>
     </header>
     <div class="cap-grid">
       <article class="cap-card cap-card--amber">
@@ -244,7 +244,7 @@
           <li><a class="cap-name" href="{{ get_url(path='@/docs/cookbook.md') }}#detect-weak-digest-authentication-on-a-registrar">Digest and STIR/SHAKEN</a> <span class="cap-text">Flags weak digest authentication and <a href="{{ get_url(path='@/docs/cookbook.md') }}#check-what-a-stir-shaken-identity-header-actually-claims">decodes STIR/SHAKEN PASSporT claims</a>.</span></li>
           <li><a class="cap-name" href="{{ get_url(path='@/docs/cookbook.md') }}#detect-sip-scanners-and-auto-block-via-fail2ban">fail2ban and firewall rules</a> <span class="cap-text">Writes fail2ban output, and prints firewall rules without applying them.</span></li>
           <li><a class="cap-name" href="{{ get_url(path='@/docs/tfps-sipnab.md') }}">TFPS bans</a> <span class="cap-text">Off by default. Every ban it makes is journaled and can be reverted.</span></li>
-          <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#output">Pseudonymized vCons</a> <span class="cap-text">Keyed pseudonyms in exported vCons, with a separate reverse map only the operator can read.</span></li>
+          <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#output">Redacted vCons</a> <span class="cap-text"><code>--redact</code> replaces identities, addresses and hostnames in exported vCons with vCon core-05 references (keyed pseudonyms only under the deprecated 0.4.0 syntax), and <code>--redact-map</code> writes the reverse map to a file only the operator can read.</span></li>
           <li><a class="cap-name" href="{{ get_url(path='@/docs/cli.md') }}#privilege">Hardened process</a> <span class="cap-text">Drops root after opening the capture, and can confine itself with <a href="{{ get_url(path='@/docs/cli.md') }}#security">Landlock and seccomp</a>.</span></li>
         </ul>
       </article>
@@ -271,7 +271,7 @@
         </ul>
       </article>
     </div>
-    <p class="cap-engineering"><a class="cap-eng-name" href="{{ get_url(path='@/docs/build.md') }}#rust-and-unsafe">Built in Rust</a> 130 <code>unsafe</code> blocks, most of them calls into the kernel or C libraries, and CI rejects any block that does not state its own soundness argument. {% if has_test_count %}{{ suite.automated_tests }} automated tests.{% else %}The full automated test suite runs on every pull request.{% endif %} Under {{ config.extra.binary_size_ceiling_mb }} MB static binary. <a class="cap-all" href="{{ get_url(path='@/features.md') }}">Every capability</a></p>
+    <p class="cap-engineering"><a class="cap-eng-name" href="{{ get_url(path='@/docs/build.md') }}#rust-and-unsafe">Built in Rust</a> 130 <code>unsafe</code> blocks, most of them calls into the kernel or C libraries, and CI rejects any block that does not state its own soundness argument. {% if has_test_count %}{{ suite.automated_tests }} automated tests.{% else %}The full automated test suite runs on every pull request.{% endif %} Under {{ config.extra.binary_size_ceiling_mb }} MiB static binary. <a class="cap-all" href="{{ get_url(path='@/features.md') }}">Every capability</a></p>
   </div>
 </section>
 
@@ -423,20 +423,20 @@
         <pre class="demo-json"><code><!-- mcp-example:ladder BEGIN -->
 Result:     Completed (BYE)
 SIP Transactions:
-  INVITE -&gt; 401
+  INVITE (SDP) -&gt; 401
   ACK
-  INVITE -&gt; 100 (7ms) -&gt; 180 (30ms) -&gt; 200 (7650ms)
+  INVITE (SDP) -&gt; 100 (7ms) -&gt; 180 (30ms) -&gt; 200 (SDP) (7650ms)
   ACK
-  INVITE -&gt; 200 (23624ms)
+  INVITE (SDP) -&gt; 200 (SDP) (23624ms)
   ACK
   BYE -&gt; 200 (23712ms)
 
 Media Streams:
-  RTP 192.168.10.40-&gt;192.168.10.41 PCMU SSRC=0xb72a7104 pkts=790 jitter=1ms loss=0.1%
+  RTP 192.168.10.40-&gt;192.168.10.41 PCMU SSRC=0xb72a7104 pkts=790 jitter=1ms loss=0.1% mos=4.33 R=89.6
     Loss pattern: random (not bursty)
-  RTP 192.168.10.41-&gt;192.168.10.40 PCMU SSRC=0xbee0f2ed pkts=205 jitter=0ms loss=64.3%
+  RTP 192.168.10.41-&gt;192.168.10.40 PCMU SSRC=0xbee0f2ed pkts=205 jitter=0ms loss=64.3% mos=1.02 R=8.6
     Loss pattern: BURSTY (3 bursts, avg duration 2473ms) — perceptually worse than random loss
-  RTP 192.168.10.41-&gt;192.168.10.2 PCMU SSRC=0xbee0f2ed pkts=2 jitter=0ms loss=0.0%
+  RTP 192.168.10.41-&gt;192.168.10.2 PCMU SSRC=0xbee0f2ed pkts=2 jitter=0ms loss=0.0% mos=4.36 R=90.8
 
 Issues Detected:
   - Duration asymmetry: A leg lasted 15.8s, B leg 11.5s (Δ 4.4s) — one side may have hung up or dropped media early.
@@ -449,6 +449,12 @@ Issues Detected:
         <pre class="demo-json"><code><!-- mcp-example:triage BEGIN -->
 {
   "call_id": "busy-3a2b1c@192.0.2.30",
+  "capture_identity": {
+    "dialog_generation": 26,
+    "instance": "305a6818f25fd49e1f53fb-2",
+    "node": "sbc-edge-1",
+    "stream_generation": 0
+  },
   "final_status_code": 486,
   "media": {
     "hints": [],
@@ -526,8 +532,8 @@ Issues Detected:
         <pre class="demo-json"><code><!-- mcp-example:correlate BEGIN -->
 {
   "capture_identity": {
-    "dialog_generation": 64,
-    "instance": "3990fa18d04ed7cf971eae-2",
+    "dialog_generation": 65,
+    "instance": "305bf518f25fd4c8684676-2",
     "node": "sbc-edge-1",
     "stream_generation": 2
   },
@@ -536,19 +542,22 @@ Issues Detected:
     {
       "call_id": "b2bua-leg-synth@203.0.113.101:5060",
       "identifier_match": false,
+      "method": "timing",
       "observed_gap_ms": 3,
       "score": 50,
-      "strategy": "timing_heuristic"
+      "strategy": "timing_heuristic",
+      "th_callid": null
     }
   ],
   "schema_version": 1,
   "source_call_id": "b2bua-caller-synth@203.0.113.1",
   "source_exhausted": true,
   "source_stopped_early": false,
+  "th_callid": null,
   "timing_clock": {
     "available": true,
     "est_error_us": 0,
-    "max_error_us": 524000,
+    "max_error_us": 559000,
     "synchronized": true
   },
   "total_matched": 1
@@ -591,7 +600,7 @@ Issues Detected:
   <div class="features-inner">
     <header class="section-head">
       <h2>Add it to your voice stack</h2>
-      <p class="section-sub">Step-by-step guides that install your SIP proxy, OpenSIPS or Kamailio, or your telephony platform, Asterisk or FreeSWITCH, and each piece beside it, then connect sipnab to it. Each was run command by command on fresh virtual machines, and each page says which.</p>
+      <p class="section-sub">Step-by-step guides that install your SIP proxy, OpenSIPS or Kamailio, or your telephony platform, Asterisk or FreeSWITCH, and each piece beside it, then connect sipnab to it. Each page says what its commands ran on, with which sipnab release, and which steps, if any, did not run.</p>
     </header>
     <div class="features-grid">
       <div class="feature-card feature-card--green fade-in-up">
@@ -625,7 +634,7 @@ Issues Detected:
           <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4h16v12H7l-3 3z"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="12" x2="13" y2="12"/></svg>
         </div>
         <h3>Call records</h3>
-        <p>A vCon server keeps every call as a vCon. OpenSIPS records calls into it over SIPREC, and sipnab can send its own vCons, built from what it saw on the wire. Kamailio has no SIPREC module, so on a Kamailio stack sipnab's vCons are the ones the server gets. <code>sipnab --vcon-forward</code> delivers them, to a vCon server, to vcon-server or to vcon.store. It needs the <code>vcon</code> feature: the gnu and macOS builds carry it, the gnu no-audio packages among them, the static musl builds do not.</p>
+        <p>A vCon server keeps every call as a vCon. OpenSIPS records calls into it over SIPREC, and sipnab can send its own vCons, built from what it saw on the wire. No released Kamailio has a SIPREC module (one is on its development branch, after 6.1), so on a Kamailio stack sipnab's vCons are the ones the server gets. <code>sipnab --vcon-forward</code> delivers them, to a vCon server, to vcon-server or to vcon.store. It needs the <code>vcon</code> feature: the gnu and macOS builds carry it, the gnu no-audio packages among them, the static musl builds do not.</p>
         <ul class="stack-links">
           <li><a href="{{ get_url(path='@/docs/vcon-server.md') }}">Use a vCon server</a></li>
           <li><a href="{{ get_url(path='@/docs/vcon-sipnab.md') }}">Run sipnab beside it</a></li>
@@ -700,7 +709,7 @@ Issues Detected:
          `Automated tests` is the shortest label of the four and so the easiest
          to miss entirely. #}
       <a class="arch-item fade-in-up" href="{{ config.extra.github_url }}/releases/latest">
-        <span class="arch-stat" data-count="{{ config.extra.binary_size_ceiling_mb }}" data-suffix=" MB">{{ config.extra.binary_size_ceiling_mb }} MB</span>
+        <span class="arch-stat" data-count="{{ config.extra.binary_size_ceiling_mb }}" data-suffix=" MiB">{{ config.extra.binary_size_ceiling_mb }} MiB</span>
         <span class="arch-label">Stripped binary ceiling, enforced at release (musl, static)</span>
       </a>
       <a class="arch-item fade-in-up" href="{{ get_url(path='@/docs/mcp-tools.md') }}">
@@ -716,7 +725,7 @@ Issues Detected:
          offline pcap reconstruction, and the benchmarks page says so. #}
       <a class="arch-item fade-in-up" href="{{ get_url(path='@/docs/benchmarks.md') }}">
         <span class="arch-stat" data-count="3.52" data-suffix="M pkts/s">3.52M pkts/s</span>
-        <span class="arch-label">Packets per second reading a capture file on four cores: room for the HEP feed of many proxies on one box (measured v0.5.211)</span>
+        <span class="arch-label">Packets per second reading a capture file on four cores: room for the HEP feed of many proxies on one box (measured v0.5.211, on a build of main just past its tag, 2026-10-11)</span>
       </a>
       <a class="arch-item fade-in-up" href="{{ config.extra.github_url }}/actions/workflows/ci.yml">
         {% if has_test_count %}
