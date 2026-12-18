@@ -1989,9 +1989,7 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "all-features",
         &[
-            "docs/internals/README.md",
             "docs/internals/build-ci-release.md",
-            "website/content/docs/internals/_index.md",
             "website/content/docs/internals/build-ci-release.md",
             "CONTRIBUTING.md",
             "website/content/docs/contributing.md",
@@ -2000,9 +1998,7 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     (
         "all-targets",
         &[
-            "docs/internals/README.md",
             "docs/internals/build-ci-release.md",
-            "website/content/docs/internals/_index.md",
             "website/content/docs/internals/build-ci-release.md",
             "CONTRIBUTING.md",
             "website/content/docs/contributing.md",
@@ -2152,8 +2148,6 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",
-            "docs/internals/README.md",
-            "website/content/docs/internals/_index.md",
             "CONTRIBUTING.md",
             "website/content/docs/contributing.md",
         ],

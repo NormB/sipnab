@@ -20,7 +20,8 @@ records every call into it.
   [Send sipnab's vCons to a vCon server](vcon-sipnab.md) adds sipnab as a
   second source.
 
-Kamailio cannot record calls this way. It has no SIPREC module.
+Kamailio cannot record calls this way in any release: no released Kamailio
+has a SIPREC module.
 [With Kamailio](#with-kamailio-a-gap) says what that means. It also says what a
 Kamailio stack can send the vCon server instead.
 
@@ -910,13 +911,15 @@ sudo apt-get autoremove -y
 
 ## With Kamailio: a gap
 
-Kamailio has no SIPREC module.
+No Kamailio release has a SIPREC module.
 
 - So it cannot hand a copy of a call to a recorder the way the step
   "Configure OpenSIPS to record every call" has OpenSIPS do.
-- Neither Kamailio 6.1 nor its development branch has one.
-  - None of the 256 modules in Kamailio 6.1's source tree implements SIPREC.
-  - None of the 258 on its `master` branch does either.
+- Kamailio 6.1 has none: none of the 255 modules in its source tree
+  implements SIPREC.
+- Its `master` branch gained a `siprec` module on 2026-12-11 (commit
+  0ad0063fdf). Kamailio 6.1.6, the newest release, does not include it, and
+  this guide has not tested it.
 - The recorder in this guide, vcon-siprec-adapter, takes SIPREC only.
   - So with Kamailio it receives nothing.
 
@@ -935,8 +938,8 @@ What a Kamailio stack can send the vCon server is sipnab's own vCons.
 With Kamailio:
 
 - Follow the first two steps here, "Install Docker" and "Install the vCon
-  server". Skip the rest of the steps, from "Build rtpengine" to "Find the
-  call's vCon": the recorder and its test.
+  server". Skip the rest of the steps, from "Build rtpengine" to "Check that
+  the call's vCon is in the store": the recorder and its test.
 - Follow [Send sipnab's vCons to a vCon server](vcon-sipnab.md). Its
   [With Kamailio](vcon-sipnab.md#with-kamailio) section places the test call.
 
@@ -1010,10 +1013,10 @@ This guide covers that split only.
   /usr/local/etc/opensips/opensips.cfg: Permission denied`.**
   - OpenSIPS runs as `opensips` and cannot read its configuration.
   - `make install` creates `/usr/local/etc/opensips` readable by root alone.
-  - So give the group both the directory and the file, as in the step
-    "Configure OpenSIPS to record every call".
+  - So give the group both the directory and the file, as the steps "give it
+    a user and a unit" and "Check the configuration and start OpenSIPS" do.
   - The packages set this up themselves.
-  - But a file you wrote as root keeps root's group until that step changes
+  - But a file you wrote as root keeps root's group until those steps change
     it.
 - **The test call's `BYE` gets `404 Not here`.**
   - The caller ignored the route set.

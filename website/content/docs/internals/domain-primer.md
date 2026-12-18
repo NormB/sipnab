@@ -22,7 +22,7 @@ So this doubles as an index into the source.
 The diagrams here use the same mermaid `sequenceDiagram` form sipnab itself exports.
 
 - Press `E` in the Call Flow view to copy a diagram to the clipboard.
-- Or press `F2` and Tab through the save formats to Mermaid.
+- Or press `F2` and Tab through the save formats to HTML, a page holding the Mermaid diagram.
 - You can regenerate every one of them from a real capture.
 
 ## SIP
@@ -197,8 +197,9 @@ A re-INVITE with `a=sendonly` puts the far end on hold.
 
 - [`sdp.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/sdp.rs) parses `sendonly`/`recvonly`/`inactive` into a direction on the media description.
 - The older [RFC 2543](https://www.rfc-editor.org/rfc/rfc2543.html) convention holds by setting the connection address to `c=0.0.0.0`.
-  - That is **not** recognized as hold here.
-  - Such a call reads as media simply stopping.
+  - The SDP timeline does **not** record it as hold.
+  - So the call's media seems to stop. The SIP lint reports it as
+    `SDP-3264-8.4-HOLD-CONNECTION-ZERO`.
 - Media stopping mid-call is therefore not automatically a fault.
   Check the SDP timeline before calling it one-way audio.
 
@@ -297,11 +298,13 @@ sequenceDiagram
 A B2BUA (SBC, PBX) terminates one call and originates another.
 So one human call is two Call-IDs with no shared identifier by default.
 
-[`dialog_store.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs) correlates legs seven ways.
+[`dialog_store.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs) correlates legs nine ways.
 Each has a confidence score and its own reported reason:
 
 | Reason | Score | Survives a B2BUA? |
 |---|---|---|
+| `TopologyHidingMapping` — an OpenSIPS `E_SIPNAB_TH_MAP` event names both legs | 100 | Yes |
+| `TopologyHidingCallid` — an OpenSIPS `topology_hiding("C")` Call-ID, decoded with the configured secret, and the From tags agree | 100 | Yes, when you set the secret |
 | `SessionId` — [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) `Session-ID` | 100 | **Yes, by design** |
 | `XCallId` — a configured header, none by default | 100 | Only if the SBC inserts it |
 | `ChargingVectorRelatedIcid` — [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) `related-icid` names the other leg's `icid-value` | 95 | Yes, when the B2BUA chose to emit it (`MAY`) |
@@ -324,7 +327,7 @@ The argument, and what is still unverified about it, is
 - It excludes `sess-version` deliberately.
   So a re-INVITE for hold or a codec change does not break the match.
 
-Two of those scores are 100, and they are not interchangeable.
+Four of those scores are 100. `SessionId` and `XCallId` are not interchangeable.
 
 - `SessionId` is a standard.
   Its entire purpose is surviving intermediaries that rewrite everything else.

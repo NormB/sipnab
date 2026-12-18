@@ -757,7 +757,7 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         40,
         "Install vcon-server with Valkey and PostgreSQL, and have OpenSIPS, from "
         "its packages or built from source, record every call into it over SIPREC "
-        "through rtpengine. Kamailio cannot: it has no SIPREC module. No sipnab "
+        "through rtpengine. Kamailio cannot: no released Kamailio has a SIPREC module. No sipnab "
         "involved.",
     ),
     (

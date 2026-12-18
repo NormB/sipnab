@@ -1752,15 +1752,15 @@ fn published_binary_size_matches_the_enforced_ceiling() -> Result<(), TestError>
     );
     for doc in ["docs/install.md", "website/content/docs/build.md"] {
         assert!(
-            read(doc)?.contains(&format!("<= {ceiling} MB")),
-            "{doc} does not quote the {ceiling} MB ceiling from website/config.toml"
+            read(doc)?.contains(&format!("<= {ceiling} MiB")),
+            "{doc} does not quote the {ceiling} MiB ceiling from website/config.toml"
         );
     }
     // The second quote in the install guide, in its release-gates notes. It
     // said 17 MB while the key moved, because only the line above was pinned.
     assert!(
-        read("docs/install.md")?.contains(&format!("checks the {ceiling} MB ceiling")),
-        "docs/install.md's size-ceiling note does not quote the {ceiling} MB \
+        read("docs/install.md")?.contains(&format!("checks the {ceiling} MiB ceiling")),
+        "docs/install.md's size-ceiling note does not quote the {ceiling} MiB \
          ceiling from website/config.toml"
     );
 

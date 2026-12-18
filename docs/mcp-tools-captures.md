@@ -456,7 +456,9 @@ finished, this call returns its result and hands it over.
 | `job_id` | string | The `job_id` a `find_in_captures` call returned. An id the server does not hold fails with `invalid_params`, naming the id | Required |
 
 The example cancels a sweep over 63 files, started with `"wait_seconds": 0`
-on a server run with `--mcp-sweep-max-files 100`:
+on a server run with `--mcp-sweep-max-files 100`. How many files the sweep had
+read when the cancel landed depends on timing, so the counts change from run
+to run:
 
 ```jsonc
 // cancel_find_in_captures { "job_id": "sweep-1" }
@@ -663,7 +665,7 @@ the byte fields:
     {
       "pointer": "bogus#1@deadbeef",
       "status": "unresolvable",
-      "reason": "cannot open '<file-root>/bogus': Failed to open pcap file '<file-root>/bogus': libpcap error: <file-root>/bogus: No such file or directory"
+      "reason": "cannot open '<file-root>/bogus': No such file or directory (os error 2)"
     }
   ]
 }
@@ -844,7 +846,7 @@ disclaimer as a field:
 ```jsonc
 {
   "schema_version": 1,
-  "sipnab_version": "0.5.222",
+  "sipnab_version": "0.5.299",
   "package": "escalation-4417",
   "signaling": "signaling.pcapng",
   "signaling_frames_rebuilt": true,
@@ -1073,7 +1075,7 @@ A second later the same session's `capture_status` shows:
   "filename": "sip-problem-call.pcap",
   "instance": "13650418df00a4d0f42050-4",
   "packets": 23,
-  "elapsed_sec": 1,
+  "elapsed_sec": 0,
   "done": true,
   "error": null
 },

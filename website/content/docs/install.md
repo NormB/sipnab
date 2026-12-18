@@ -1119,7 +1119,7 @@ panic = "unwind"
 debug = "line-tables-only"
 ```
 
-Target binary size (musl, stripped): <= 27 MB. The release workflow checks the 27 MB ceiling
+Target binary size (musl, stripped): <= 27 MiB. The release workflow checks the 27 MiB ceiling
 against each published musl binary and refuses to publish a larger one.
 
 A local `cargo build --release` strips the line tables at link time, so your

@@ -16,7 +16,9 @@ line on standard error, and to fail2ban. This page sets up each one.
 Every command and output on this page ran on 2026-11-03 with sipnab 0.5.232
 built from source, on Ubuntu 24.04.5 (aarch64, kernel 6.8.12), against the
 capture files named in each step. The live runs captured the loopback
-interface while `tcpreplay` replayed those files onto it.
+interface while `tcpreplay` replayed those files onto it. The commands that
+read a capture file ran again on 2026-12-18 with the 0.5.299 release and gave
+the same output, except the hook's JSON sizes, which show 0.5.299's.
 
 ## Before you start
 
@@ -98,10 +100,10 @@ cat /var/tmp/sipnab-dialog-events.log
 
 ```text
 1-1966@10.0.2.20 INVITE Trying sipp test json=782 bytes
-1-1966@10.0.2.20 INVITE InCall sipp test json=1175 bytes
-1-1966@10.0.2.20 INVITE Completed sipp test json=1336 bytes
+1-1966@10.0.2.20 INVITE InCall sipp test json=1139 bytes
+1-1966@10.0.2.20 INVITE Completed sipp test json=1300 bytes
 1-1968@10.0.2.20 INVITE Trying sipp test json=784 bytes
-1-1968@10.0.2.20 INVITE InCall sipp test json=1177 bytes
+1-1968@10.0.2.20 INVITE InCall sipp test json=1141 bytes
 ```
 
 Hooks run at the same time, so their lines can land out of order. In another

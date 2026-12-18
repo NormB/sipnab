@@ -140,10 +140,11 @@ The MCP tool `validate_filter` does three things:
 - It counts the dialogs it matches.
 - It returns no dialog rows.
 
-Run against the same file, a call with `{"expr":"short-calls"}` returned:
+Run against the same file, a call with `{"expr":"short-calls"}` returned
+this, with its `capture_identity` object left out:
 
 ```json
-{"error":null,"expr":"short-calls","schema_version":1,"source_exhausted":true,"source_stopped_early":false,"total_dialogs":4,"total_matched":3,"valid":true}
+{"error":null,"expr":"short-calls","position":null,"schema_version":1,"source_exhausted":true,"source_stopped_early":false,"total_dialogs":4,"total_matched":3,"valid":true}
 ```
 
 An expression that does not parse is not an error for this tool. A call with

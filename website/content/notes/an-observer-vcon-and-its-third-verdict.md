@@ -10,7 +10,8 @@ kind = "feature"
 
 ## In short
 
-A vCon is a standard file format for a recorded conversation. It records:
+A vCon is a file format for a recorded conversation, defined by an IETF
+working-group draft. It records:
 
 - who took part,
 - what passed between them,
@@ -39,8 +40,10 @@ sipnab builds one container from one dialog. A dialog is one call, from its
 first SIP message to its last.
 
 - The container follows the IETF vCon working group's
-  draft-ietf-vcon-vcon-core-04.
-- It has four arrays: `parties`, `dialog`, `analysis` and `attachments`.
+  draft-ietf-vcon-vcon-core-05 (`"vcon": "0.5.0"`). `[vcon] syntax = "0.4.0"`
+  writes core-04 instead.
+- Besides `parties`, `dialog`, `analysis` and `attachments`, it carries
+  core-05's `sessions` and `events`.
 
 What the container says:
 
@@ -122,7 +125,7 @@ jq -c '.parties[]' out.json
 ```json
 {"sip":"sip:sipp@10.0.2.20:5060","validation":"none","name":"PCMU/8000","sip_display_name":"PCMU/8000","sip_contact":"sip:sipp@10.0.2.20:5060"}
 {"sip":"sip:test@10.0.2.15:5060","validation":"none","name":"test","sip_display_name":"test","sip_contact":"<sip:test@10.0.2.15:5060;transport=udp>","sip_user_agent":"FreeSWITCH-mod_sofia/1.6.12-20-b91a0a6~64bit"}
-{"validation":"none","role":"observer","sip_user_agent":"sipnab/0.5.222 (observer; node lab)"}
+{"validation":"none","role":"observer","sip_user_agent":"sipnab/0.5.299 (observer; node lab)"}
 ```
 
 The caller's `name` is `PCMU/8000`. The test tool that made this capture put
@@ -159,10 +162,11 @@ jq '.analysis[0].body.capture_completeness' out.json
   "media_note": "No audio payload retained: sipnab measured 425 RTP packet(s) of PCMU on 1 decodable stream, but kept none of their payload, so there is nothing to decode. This is a statement about what this run kept, not a finding that the call was silent. Most often audio payload retention was off — start the server with --retain-audio to hold payload for export. With retention already on, the other causes are a --snaplen that truncated the payload away before sipnab saw it, or packets that carried no payload at all.",
   "messages_evicted": 0,
   "node": "lab",
-  "note": "Produced by sipnab 0.5.222 on node lab. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 852 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
+  "note": "Produced by sipnab 0.5.299 on node lab. sipnab OBSERVED this dialog and took no part in it: the parties below are what the From and To headers said, not identities anyone established. No media is in this container because this run decoded none for the dialog; the capture_completeness media_note says what was measured. That is a statement about what this run kept, not a finding that the call was silent. sipnab read 852 frame(s) for this capture. No omissions recorded: every message sipnab held for this dialog is in this container. A capture-level analysis ran and ranked no blind spots.",
   "sip_discarded_by_port_gate": 0,
   "sip_discarded_by_websocket_gate": 0,
-  "sipnab_version": "0.5.222",
+  "sipnab_version": "0.5.299",
+  "streams_rotated": 0,
   "undecodable_frames": 0
 }
 ```
@@ -193,7 +197,7 @@ jq -c '.dialog[] | del(.body, .party_history)' audio.json
 ```
 
 ```json
-{"type":"recording","sip_call_id":"1-1966@10.0.2.20","sip_from_tag":"1","sip_to_tag":"QvN92t713vSZK","sip_cseq":1,"start":"2016-11-26T14:52:59.689060+00:00","duration":8.5,"parties":[1],"originator":0,"mediatype":"audio/x-wav","encoding":"base64url","content_hash":"sha512-GVphUEyrsE9TSwxDIUBOUWDh1xEmmbHbpT5SqrtTVVVOQWy9JUPWgvOtxlFy1Rr-p8gcpy8pRosgohjHBa6uQg"}
+{"type":"recording","sip_call_id":"1-1966@10.0.2.20","sip_from_tag":"1","sip_to_tag":"QvN92t713vSZK","sip_cseq":1,"start":"2016-11-26T14:52:59.689060+00:00","duration":8.5,"parties":[1],"mediatype":"audio/x-wav","encoding":"base64url","content_hash":"sha512-A9l8laGYW77Oble2i-t3fvK8TccTl3DSqo5G_-BLZGYLMZpb_2kKoqWWd-AW8AEaKUCOFbmyMCDDRWrV5MBOig"}
 ```
 
 The `jq` filter removes `body`, which holds the encoded audio, and
@@ -201,7 +205,8 @@ The `jq` filter removes `body`, which holds the encoded audio, and
 
 ## Check a container before you send it
 
-The `validate_vcon` MCP tool checks a container against the core-04 schema.
+The `validate_vcon` MCP tool checks a container against the core-05 schema
+(or the core-04 one, for a container that says `"vcon": "0.4.0"`).
 
 - Its `verdict` is `valid` or `invalid`.
 - `errors` names every problem.
@@ -237,15 +242,17 @@ printf '%s\n' \
 ```
 
 ```json
-{"verdict":"invalid","errors":[{"detail":"missing required properties: type","instance_path":"/dialog/0","keyword":"required"}]}
+{"verdict":"invalid","errors":[{"detail":"matches none of the 2 permitted shapes","instance_path":"/dialog/0","keyword":"anyOf"}]}
 ```
 
 The full answer also carries these fields:
 
+- `syntax` and `draft` (`0.5.0`, `draft-ietf-vcon-vcon-core-05`)
 - `schema_version`
-- `schema_path` (`tests/schemas/vcon.schema.json`, the schema file in the
-  sipnab repository)
+- `schema_path` (`tests/schemas/vcon-0.5.0.schema.json`, the schema file in
+  the sipnab repository)
 - `schema_id`
+- `notes`
 - `source_exhausted`
 - `source_stopped_early`
 
@@ -266,9 +273,10 @@ an error only when the request itself is wrong:
   handed it to you.
 - Two taps that each saw one leg of a call write two containers. sipnab does not
   merge them.
-- Every dialog object needs a `type` under core-04. `validate_vcon` reports an
-  empty dialog object (`{}`) as `invalid`. A placeholder for a call sipnab did
-  not see is `{"type": "recording"}`.
+- Under core-05 a dialog object that carries anything needs a `type`; the
+  only shape without one is the empty object `{}`, which means nothing.
+  `validate_vcon` accepts both `{}` and `{"type": "recording"}` as a
+  placeholder.
 
 ## Terms used here
 

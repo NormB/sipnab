@@ -653,8 +653,8 @@ so an agent that scans in a loop cannot keep an engine answering it.
   several engines, that engine's row in `engines` reads so, and sipnab asks
   the other engines.
 - The TUI and `--relay-sessions` spend no budget: the operator at the
-  terminal owns the host. Startup reconciliation keeps its own budget of 33
-  an hour, which no ask spends.
+  terminal owns the host. Startup reconciliation keeps its own budget, 66
+  transactions refilled at 33 an hour, which no ask spends.
 
 With several engines, sipnab asks every engine at once and each engine's
 calls one after another. An engine that answers neither its `list` nor the

@@ -45,11 +45,11 @@ store or program that reads them.
   RTP streams with `--retain-audio`. RTP streams are the packets that carry the
   voice.
   - Without it, there is no audio to carry. The limit has no effect.
-- `--retain-audio` keeps at most `[limits] max_audio_frames` RTP frames per
-  stream.
-  - The default is 1500. That is about 30 seconds of G.711 at 50 packets per
-    second.
-  - To carry calls longer than that, raise that setting as well as this limit.
+- `--retain-audio` keeps each stream's audio from its first frame, bounded
+  across all streams by `[limits] max_audio_bytes`.
+  - The default is 1 GiB, about 40,672 call-seconds of two-way G.711.
+  - `[limits] max_audio_frames`, unset by default, caps each stream as well
+    when you set it.
 - The option needs sipnab 0.5.128 or later, built with the `vcon` feature.
   - The commands below run from the root of a sipnab checkout.
   - They read `tests/pcap-samples/sip-rtp-g711.pcap`. That capture holds two
@@ -207,7 +207,7 @@ carrying the audio. The limit does not apply to it.
    ```
 
    ```text
-   {"type":"recording","url":"https://media.example.com/calls/1-1966_10.0.2.20-1cc03f180ff8a774.wav","mediatype":"audio/x-wav","content_hash":"sha512-GVphUEyrsE9TSwxDIUBOUWDh1xEmmbHbpT5SqrtTVVVOQWy9JUPWgvOtxlFy1Rr-p8gcpy8pRosgohjHBa6uQg"}
+   {"type":"recording","url":"https://media.example.com/calls/1-1966_10.0.2.20-1cc03f180ff8a774.wav","mediatype":"audio/x-wav","content_hash":"sha512-A9l8laGYW77Oble2i-t3fvK8TccTl3DSqo5G_-BLZGYLMZpb_2kKoqWWd-AW8AEaKUCOFbmyMCDDRWrV5MBOig"}
    ```
 
    The container's `capture_completeness.media` reads `referenced`.
@@ -229,11 +229,12 @@ carrying the audio. The limit does not apply to it.
   under your store's own size limit as well.
 - sipnab does not cut audio to fit.
   - sipnab leaves audio over the limit out whole. The container says so.
-  - Audio that `--retain-audio` did not keep (over
-    `[limits] max_audio_frames`) is a separate limit.
-  - When it applied, the container adds a `recording-set` dialog entry. That
-    entry carries the call's start and length.
-  - The `recording` entry carries the shorter file's.
+  - Audio that retention released (over `[limits] max_audio_bytes`, or
+    `[limits] max_audio_frames` when set) is a separate limit.
+  - When it applied, the leg's Session Object carries the call's start and
+    length, and the `recording` entry carries the shorter file's.
+  - With `[vcon] syntax = "0.4.0"`, a `recording-set` dialog entry carries the
+    call's start and length instead.
 
 ## Terms used here
 

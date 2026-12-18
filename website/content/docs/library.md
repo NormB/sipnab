@@ -9,8 +9,9 @@ sipnab is primarily a CLI/TUI tool. Its analysis engine is also a Rust
 library on crates.io.
 
 - The curated public API is re-exported at the crate root.
-- Anything under a `#[doc(hidden)]` module (`cli`, `privilege`,
-  `process_isolation`, `settings`, `signals` and `tui`) is binary-internal.
+- Anything under a `#[doc(hidden)]` module (`cli`, `early_exit`,
+  `input_wait`, `privilege`, `process_isolation`, `settings`, `signals` and
+  `tui`) is binary-internal.
 
 ## Stability
 
@@ -162,7 +163,7 @@ Every one of these enums is `#[non_exhaustive]`.
 - So a downstream `match` **must** include a wildcard arm.
 - sipnab can add a variant in a minor release without it being a breaking
   change.
-- Twenty-four other public enums carry `#[non_exhaustive]` for the same
+- Thirty other public enums carry `#[non_exhaustive]` for the same
   reason. Examples are `TransportProto`, `RtcpPacket`, `FraudType` and
   `CipherSuite`.
 - Three public structs carry it too: `BurstGapAnalysis`,
@@ -210,7 +211,7 @@ When an example does not build or run:
   example `export_vcon` without `vcon`:
 
   ```text
-  This example needs the `vcon` feature:
+  this example needs the `vcon` feature:
     cargo run --features vcon --example export_vcon -- <capture.pcap>
   ```
 

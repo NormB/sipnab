@@ -131,7 +131,7 @@ The built-in theme works on dark terminal backgrounds without any configuration.
 - `background` and `foreground` are `reset`.
   - Your terminal's own colors show through.
   - So it reads on light terminals too.
-- Every other slot is an ANSI color name.
+- Every other slot except `status_bg` (`#303040`) is an ANSI color name.
   - So your terminal's palette picks the exact shades.
 
 The preview below stands in a representative xterm palette for those names.
