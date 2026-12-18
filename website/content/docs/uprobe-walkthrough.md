@@ -69,10 +69,10 @@ operational terms.
   - Scanner-kill and every other response path stays shut for uprobe captures.
   - No flag opens it, because sipnab never observed a peer to answer to.
 - **Least privilege.**
-  - Attaching needs root. `CAP_SYS_ADMIN` + `CAP_PERFMON` alone are refused
+  - Attaching needs root. sipnab refuses `CAP_SYS_ADMIN` + `CAP_PERFMON` alone
     where `tracefs` is root's alone (mode `0700`, as on the test host): sipnab
     0.5.299 refused such a run on 2026-12-18, on Linux 6.8.
-  - sipnab drops to `--user` once the probes are attached.
+  - sipnab drops to `--user` once it has attached the probes.
   - Run the capture for as long as you need it rather than leaving it
     attached.
 
@@ -340,8 +340,8 @@ Linux glibc builds.
 sudo sipnab -N --uprobe-tls --uprobe-backend bpf --portrange 0-65535
 ```
 
-The lines below are from the run recorded when this section was written, on
-2026-08-16, around sipnab 0.5.103. A current release prints each message in
+The lines below are from the run recorded when this section was first
+written up, on 2026-08-16, around sipnab 0.5.103. A current release prints each message in
 the format the tracefs section shows, with these addresses in place of
 `0.0.0.0:0`. The `bpf` backend has not been re-run since: it needs a kernel
 with BTF.

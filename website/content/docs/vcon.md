@@ -1406,7 +1406,7 @@ leg 9c456a82: 132480 samples
 - `OSError: [Errno 98] Address already in use` from the receiver: another
   program holds the port. Pick another and change `live_rtp` to match.
 - Fewer samples than the call's length: the receiver's socket buffer
-  overflowed while a file was read at ten times real time. Raise `SO_RCVBUF`
+  overflowed while sipnab read a file at ten times real time. Raise `SO_RCVBUF`
   as the receiver does, or read a live capture.
 
 ### Follow a call while it is in progress

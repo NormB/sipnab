@@ -1799,7 +1799,7 @@ The first command should print a diagnosis object like:
 
 ## Filter for the five things you look for most
 
-The filter DSL has 42 fields and 8 operators, plus any header as `header.<name>`; `final_status_code` is a second name for `response_code`. These five cover most operational triage:
+The filter DSL has 42 fields and 8 operators, plus any header as `header.<name>`. `final_status_code` is a second name for `response_code`. These five cover most operational triage:
 
 Slow setup. This is every dialog whose post-dial delay (PDD) exceeded 3 seconds.
 PDD is the time from the INVITE to the first `180 Ringing` or `183 Session Progress`:
@@ -2381,8 +2381,8 @@ sudo sipnab -N --uprobe-tls --uprobe-library /usr/lib/x86_64-linux-gnu/libssl.so
 
 **Pitfalls:**
 
-- Needs root and a mounted `tracefs`. `CAP_SYS_ADMIN` + `CAP_PERFMON` alone
-  are refused where `tracefs` is root's alone (mode `0700`, as on the test host):
+- Needs root and a mounted `tracefs`. sipnab refuses `CAP_SYS_ADMIN` + `CAP_PERFMON`
+  alone where `tracefs` is root's alone (mode `0700`, as on the test host):
   sipnab 0.5.299 refused such a run on 2026-12-18, on Linux 6.8.
   - Unprivileged, `/proc/<pid>/maps` is readable only for your own processes.
   - So `--uprobe-list` quietly shows a fraction of the host.
@@ -35811,7 +35811,7 @@ that no machine reaches is a state that no filter can select:
 
 - `Expired` is a de-registration: a 2xx to a `REGISTER` whose `Contact` granted
   zero seconds. A view that shows the state at a time, such as the TUI call list,
-  also shows a registration as `Expired` once the expiry it was granted has passed.
+  also shows a registration as `Expired` once the expiry the registrar granted has passed.
 - `Redirected` is a 3xx. Every machine can draw it.
 - `Canceled` means the cancel took effect: the callee's 487 came back, or no final response followed the `CANCEL` within 32 s.
   - A `CANCEL` alone changes nothing; the call keeps its label until then
@@ -39942,10 +39942,10 @@ operational terms.
   - Scanner-kill and every other response path stays shut for uprobe captures.
   - No flag opens it, because sipnab never observed a peer to answer to.
 - **Least privilege.**
-  - Attaching needs root. `CAP_SYS_ADMIN` + `CAP_PERFMON` alone are refused
+  - Attaching needs root. sipnab refuses `CAP_SYS_ADMIN` + `CAP_PERFMON` alone
     where `tracefs` is root's alone (mode `0700`, as on the test host): sipnab
     0.5.299 refused such a run on 2026-12-18, on Linux 6.8.
-  - sipnab drops to `--user` once the probes are attached.
+  - sipnab drops to `--user` once it has attached the probes.
   - Run the capture for as long as you need it rather than leaving it
     attached.
 
@@ -40213,8 +40213,8 @@ Linux glibc builds.
 sudo sipnab -N --uprobe-tls --uprobe-backend bpf --portrange 0-65535
 ```
 
-The lines below are from the run recorded when this section was written, on
-2026-08-16, around sipnab 0.5.103. A current release prints each message in
+The lines below are from the run recorded when this section was first
+written up, on 2026-08-16, around sipnab 0.5.103. A current release prints each message in
 the format the tracefs section shows, with these addresses in place of
 `0.0.0.0:0`. The `bpf` backend has not been re-run since: it needs a kernel
 with BTF.
@@ -63463,7 +63463,7 @@ leg 9c456a82: 132480 samples
 - `OSError: [Errno 98] Address already in use` from the receiver: another
   program holds the port. Pick another and change `live_rtp` to match.
 - Fewer samples than the call's length: the receiver's socket buffer
-  overflowed while a file was read at ten times real time. Raise `SO_RCVBUF`
+  overflowed while sipnab read a file at ten times real time. Raise `SO_RCVBUF`
   as the receiver does, or read a live capture.
 
 ### Follow a call while it is in progress
@@ -81760,8 +81760,8 @@ Docker 29.9.2:
 
 - Homer was the stack from [Start Homer](homer.md#start-homer) as it stood
   on that date: heplify-server 1.60.9, homer-app 1.5.21 and PostgreSQL 17.11.
-  Start Homer now pins PostgreSQL 18.7, and that stack has not been run with
-  this step.
+  Start Homer now pins PostgreSQL 18.7, and nobody has run this step against
+  that stack.
 - No SIP server or SIPp ran. sipnab captured the loopback interface while
   `tcpreplay` replayed [`tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap), a call
   with SDP and RTCP, and sent HEP to heplify-server on the Docker bridge
@@ -99962,9 +99962,9 @@ Two ceilings bound what a sniffed datagram can make the decoder do.
 
 - A datagram over `MAX_DATAGRAM`, or a cookie or verb over `MAX_TOKEN`, is
   dropped unread.
-- An argument over `MAX_TOKEN` ends the argument list: the arguments before it
-  are kept, it and everything after it are discarded, and the command is
-  still decoded when the arguments kept satisfy the verb's argument count.
+- An argument over `MAX_TOKEN` ends the argument list: sipnab keeps the arguments
+  before it, discards it and everything after it, and still decodes the
+  command when the arguments kept satisfy the verb's argument count.
 
 | Constant | Value | What it bounds |
 |---|---:|---|

@@ -70,8 +70,8 @@ Docker 29.9.2:
 
 - Homer was the stack from [Start Homer](@/docs/homer.md#start-homer) as it stood
   on that date: heplify-server 1.60.9, homer-app 1.5.21 and PostgreSQL 17.11.
-  Start Homer now pins PostgreSQL 18.7, and that stack has not been run with
-  this step.
+  Start Homer now pins PostgreSQL 18.7, and nobody has run this step against
+  that stack.
 - No SIP server or SIPp ran. sipnab captured the loopback interface while
   `tcpreplay` replayed [`tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/Asterisk_ZFONE_XLITE.pcap), a call
   with SDP and RTCP, and sent HEP to heplify-server on the Docker bridge

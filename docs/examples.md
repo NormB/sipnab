@@ -503,7 +503,7 @@ The first command should print a diagnosis object like:
 
 ## Filter for the five things you look for most
 
-The filter DSL has 42 fields and 8 operators, plus any header as `header.<name>`; `final_status_code` is a second name for `response_code`. These five cover most operational triage:
+The filter DSL has 42 fields and 8 operators, plus any header as `header.<name>`. `final_status_code` is a second name for `response_code`. These five cover most operational triage:
 
 Slow setup. This is every dialog whose post-dial delay (PDD) exceeded 3 seconds.
 PDD is the time from the INVITE to the first `180 Ringing` or `183 Session Progress`:
@@ -1085,8 +1085,8 @@ sudo sipnab -N --uprobe-tls --uprobe-library /usr/lib/x86_64-linux-gnu/libssl.so
 
 **Pitfalls:**
 
-- Needs root and a mounted `tracefs`. `CAP_SYS_ADMIN` + `CAP_PERFMON` alone
-  are refused where `tracefs` is root's alone (mode `0700`, as on the test host):
+- Needs root and a mounted `tracefs`. sipnab refuses `CAP_SYS_ADMIN` + `CAP_PERFMON`
+  alone where `tracefs` is root's alone (mode `0700`, as on the test host):
   sipnab 0.5.299 refused such a run on 2026-12-18, on Linux 6.8.
   - Unprivileged, `/proc/<pid>/maps` is readable only for your own processes.
   - So `--uprobe-list` quietly shows a fraction of the host.

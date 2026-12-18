@@ -62,7 +62,7 @@ that no machine reaches is a state that no filter can select:
 
 - `Expired` is a de-registration: a 2xx to a `REGISTER` whose `Contact` granted
   zero seconds. A view that shows the state at a time, such as the TUI call list,
-  also shows a registration as `Expired` once the expiry it was granted has passed.
+  also shows a registration as `Expired` once the expiry the registrar granted has passed.
 - `Redirected` is a 3xx. Every machine can draw it.
 - `Canceled` means the cancel took effect: the callee's 487 came back, or no final response followed the `CANCEL` within 32 s.
   - A `CANCEL` alone changes nothing; the call keeps its label until then

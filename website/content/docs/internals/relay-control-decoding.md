@@ -53,9 +53,9 @@ Two ceilings bound what a sniffed datagram can make the decoder do.
 
 - A datagram over `MAX_DATAGRAM`, or a cookie or verb over `MAX_TOKEN`, is
   dropped unread.
-- An argument over `MAX_TOKEN` ends the argument list: the arguments before it
-  are kept, it and everything after it are discarded, and the command is
-  still decoded when the arguments kept satisfy the verb's argument count.
+- An argument over `MAX_TOKEN` ends the argument list: sipnab keeps the arguments
+  before it, discards it and everything after it, and still decodes the
+  command when the arguments kept satisfy the verb's argument count.
 
 | Constant | Value | What it bounds |
 |---|---:|---|
