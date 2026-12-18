@@ -106,6 +106,10 @@ pub struct CallRecord {
     pub selected_by: String,
     /// The call: the member's own REST answer for the dialog.
     pub call: serde_json::Value,
+    /// The identifiers the center joins the call's other legs by, checked
+    /// ([`super::fleet_correlate::CallKeys::check`]). `None` from a member
+    /// of an earlier release.
+    pub keys: Option<super::fleet_correlate::CallKeys>,
 }
 
 /// One rollup, as a member sent it.
@@ -184,6 +188,8 @@ struct WireRecord {
     selected_by: Option<String>,
     /// See [`CallRecord::call`]. A call record carries it.
     call: Option<serde_json::Value>,
+    /// See [`CallRecord::keys`]. A call record may carry it.
+    keys: Option<super::fleet_correlate::CallKeys>,
     /// See [`RollupRecord::rollup`]. A rollup carries it.
     rollup: Option<super::fleet_rollups::Rollup>,
 }
@@ -293,12 +299,16 @@ fn record(record: WireRecord) -> Result<Record, String> {
             .call
             .filter(serde_json::Value::is_object)
             .ok_or("call must be a JSON object")?;
+        if let Some(keys) = &record.keys {
+            keys.check().map_err(|e| format!("keys: {e}"))?;
+        }
         return Ok(Record::Call(CallRecord {
             stream: record.stream,
             seq: record.seq,
             sent_at,
             selected_by,
             call,
+            keys: record.keys,
         }));
     }
     let heartbeat_secs = record
@@ -5285,6 +5295,7 @@ mod behavior_tests {
             t(sent_at)?,
             "failed",
             &serde_json::json!({"call_id": call_id, "from": "sip:+12025550101@example.com"}),
+            None,
         ))
     }
 
@@ -5313,6 +5324,7 @@ mod behavior_tests {
             sent_at: t("2026-11-07T12:00:00.5Z")?,
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": "a@example.com", "from": "sip:+12025550101@example.com"}),
+            keys: None,
         };
         assert_eq!(
             got,
@@ -5348,6 +5360,65 @@ mod behavior_tests {
             "success a body of heartbeats and calls keeps their order"
         );
         Ok(())
+    }
+
+    #[test]
+    fn success_a_call_line_with_keys_reads_back_with_them() -> Result<(), TestError> {
+        let mut keys = crate::app::fleet_correlate::CallKeys::bare(t("2026-11-07T12:00:00Z")?);
+        keys.session_ids = vec!["ab30317f1a784dc48ff824d0d3715d86".to_string()];
+        let line = crate::app::fleet_calls::call_line(
+            "s-1",
+            1,
+            t("2026-11-07T12:00:01Z")?,
+            "failed",
+            &serde_json::json!({"call_id": "a@example.com"}),
+            Some(&keys),
+        );
+        let got = parse_batch(line.as_bytes())?;
+        assert_eq!(
+            got.first()
+                .and_then(Record::call)
+                .and_then(|c| c.keys.clone()),
+            Some(keys),
+            "the center keeps the keys the member sent"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_call_whose_keys_break_a_bound_is_refused_naming_the_list() {
+        let icids: Vec<String> = (0..17).map(|i| format!("icid-{i}")).collect();
+        let body = call_with(|o| {
+            o.insert(
+                "keys".to_string(),
+                serde_json::json!({
+                    "first_at": "2026-11-07T12:00:00Z",
+                    "last_at": "2026-11-07T12:00:01Z",
+                    "hop": {"src": "192.0.2.10", "dst": "192.0.2.20", "dst_port": 5060},
+                    "icids": icids,
+                }),
+            );
+        });
+        assert_eq!(
+            refusal(&body),
+            "line 1: keys: icids holds 17 values; at most 16",
+            "a call over a key bound is refused, and the list named"
+        );
+    }
+
+    #[test]
+    fn failure_keys_that_are_not_keys_refuse_the_record() {
+        let body = call_with(|o| {
+            o.insert(
+                "keys".to_string(),
+                serde_json::json!({"session_ids": ["x"]}),
+            );
+        });
+        assert!(
+            refusal(&body).starts_with("line 1: not a record"),
+            "keys without their times are not keys: {}",
+            refusal(&body)
+        );
     }
 
     #[test]
@@ -6705,6 +6776,7 @@ mod heartbeat_rows_tests {
             sent_at: t("2026-11-11T12:00:00Z")? + chrono::Duration::seconds(seq.cast_signed()),
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("call-{seq}@example.com")}),
+            keys: None,
         }))
     }
 
@@ -9209,6 +9281,7 @@ mod rebuild_window_tests {
                 sent_at: at(300)?,
                 selected_by: "failed".to_string(),
                 call: serde_json::json!({"call_id": "call-1@example.com"}),
+                keys: None,
             }])?;
             // Three heartbeat files are read; the stop is asked for at the
             // first file of call records.

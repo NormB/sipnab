@@ -79,6 +79,10 @@ pub struct IntakeRecord {
     /// The call: the member's own REST answer for the dialog. For a
     /// rollup, the rollup ([`super::fleet_rollups::Rollup`]).
     pub call: serde_json::Value,
+    /// The call's identifiers ([`super::fleet_correlate::CallKeys`]); `None`
+    /// for a rollup and for a call from a member of an earlier release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<super::fleet_correlate::CallKeys>,
 }
 
 impl IntakeRecord {
@@ -94,6 +98,7 @@ impl IntakeRecord {
             sent_at: call.sent_at,
             selected_by: call.selected_by,
             call: call.call,
+            keys: call.keys,
         }
     }
 
@@ -109,6 +114,7 @@ impl IntakeRecord {
             sent_at: rollup.sent_at,
             selected_by: super::fleet_rollups::KIND_ROLLUP.to_string(),
             call: serde_json::to_value(&rollup.rollup).unwrap_or(serde_json::Value::Null),
+            keys: None,
         }
     }
 
@@ -623,6 +629,7 @@ mod tests {
                 "call_id": format!("call-{seq}@example.com"),
                 "from": "sip:+12025550101@example.com",
             }),
+            keys: None,
         }
     }
 
@@ -1314,6 +1321,7 @@ mod tests {
             sent_at: at(1),
             selected_by: "failed".to_string(),
             call: serde_json::json!({}),
+            keys: None,
         });
         let plan = registry.plan_records("edge-a", "192.0.2.7", at(50), &[again]);
         assert_eq!(
@@ -1523,6 +1531,7 @@ mod filing_tests {
                 "call_id": format!("call-{seq}@example.com"),
                 "from": "sip:+12025550101@example.com",
             }),
+            keys: None,
         }
     }
 

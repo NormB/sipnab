@@ -541,6 +541,7 @@ mod tests {
                 "call_id": format!("call-{seq}@example.com"),
                 "from": "sip:+12025550101@example.com",
             }),
+            keys: None,
         }
     }
 

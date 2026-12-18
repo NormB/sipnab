@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **A fleet member's call record carries identifiers that tie the call to its other legs.**
+  - Effect: `keys` lists Session-ID UUIDs, `[sip] xcid_headers` values, `icid-value`, SDP origins and INVITE Via branches, with first and last message times.
+  - Effect: the center keeps `keys` in its history files and returns them from `GET /v1/fleet/calls`.
+  - Limit: a list holds 16 values of 256 bytes; the member leaves a longer value out whole and counts it in `left_out`.
+  - Limit: a center of 0.5.299 or earlier ignores `keys`; this center reads its older files as rows without keys.
+  - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
+
 ## [0.5.299] - 2026-12-18
 
 ### Added
