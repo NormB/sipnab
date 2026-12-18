@@ -19,9 +19,10 @@ the other bundles and finds any tool by name.
 > `unknown option: --json` means it predates the mode. Against an older
 > `tfps_ctl` these answer with that error and name what to install.
 >
-> `tfps_dropped` is the exception: it needs a `dropped` subcommand that no
-> TFPS build has, released or on `master`, so it answers with TFPS's own
-> `unknown command: dropped` and says so.
+> `tfps_dropped` is the exception. No TFPS release has the `dropped`
+> subcommand it needs: v0.3.1 and earlier answer `unknown command: dropped`,
+> and sipnab says so. TFPS `master` added one on 2026-12-06 with a different
+> row shape, which this release of sipnab does not read.
 
 | Tool | Parameters | Returns |
 |---|---|---|
@@ -77,7 +78,7 @@ With TFPS installed (`--tfps-ctl /usr/local/bin/tfps_ctl`, or `tfps_ctl` on
     "peers": 4,
     "last_checkpoint": 1758200500,
     "db": "/var/lib/tfps/tfps.db",
-    "version": "0.2.1"
+    "version": "0.3.1"
   }
 }
 ```

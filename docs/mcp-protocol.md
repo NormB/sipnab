@@ -64,8 +64,9 @@ lines on stdin, the way a client does.
   ```text
   HTTP/1.1 401 Unauthorized
   www-authenticate: Bearer realm="sipnab", resource_metadata="http://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp"
+  connection: close
   content-length: 0
-  date: Fri, 16 Oct 2026 11:53:43 GMT
+  date: Fri, 18 Dec 2026 14:25:31 GMT
   ```
 
   The same request with `-H 'Authorization: Bearer wrong-token'` added:
@@ -73,8 +74,9 @@ lines on stdin, the way a client does.
   ```text
   HTTP/1.1 401 Unauthorized
   www-authenticate: Bearer realm="sipnab", error="invalid_token", error_description="The access token is invalid or has expired", resource_metadata="http://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp"
+  connection: close
   content-length: 0
-  date: Fri, 16 Oct 2026 11:53:43 GMT
+  date: Fri, 18 Dec 2026 14:25:31 GMT
   ```
 
   `resource_metadata` appears only when the server runs with
@@ -103,7 +105,8 @@ lines on stdin, the way a client does.
     "scopes_supported": [
       "full",
       "read",
-      "actions"
+      "actions",
+      "admin"
     ]
   }
   ```
@@ -168,12 +171,14 @@ lines on stdin, the way a client does.
   [What the write verbs do](#what-the-write-verbs-do) names the thirteen that
   are not.
 
-  Every tool but seven sets `openWorldHint` to `false`. sipnab answers from the
-  loaded capture and contacts no external service. The seven that reach past
+  Every tool but nine sets `openWorldHint` to `false`. sipnab answers from the
+  loaded capture and contacts no external service. The nine that reach past
   this process say so:
 
   - `query_relay`, `relay_stats` and `relay_compare`, which transmit,
   - `fetch_vcon`, which reads a vCon from the operator's store,
+  - `fleet_traffic` and `fleet_alerts`, which ask the fleet center that
+    `[fleet] center_file` names,
   - `tfps_ban`, `tfps_unban` and `actions_revert`, which change a firewall on
     this host.
 - **sipnab fences capture-derived free text.** See
@@ -612,7 +617,8 @@ The state is **per connection and ends with it**.
 - A client that disconnects without unsubscribing leaves no subscription
   behind.
 
-sipnab negotiates the 2025-06-18 and 2025-11-25 revisions. There,
+sipnab negotiates the 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25
+revisions, and answers a newer request with 2025-11-25. In each,
 `resources/subscribe` is the only subscription method a client has. The
 2026-07-28 `subscriptions/listen` is not implemented.
 
@@ -638,14 +644,16 @@ confirmation:
 | `tfps_unban` | false | true | The release of a ban sipnab placed. Restores rather than destroys. |
 | `actions_revert` | false | true | Lifts the bans sipnab placed: one by its action id, or every one it still holds. Restores rather than destroys; reverting what is already reverted changes nothing. |
 
-Every tool sets `openWorldHint` explicitly. All but seven set it to `false`:
+Every tool sets `openWorldHint` explicitly. All but nine set it to `false`:
 sipnab answers from the capture it has loaded, and an agent cannot use those
-tools to reach the network. The seven exceptions each reach past this process:
+tools to reach the network. The nine exceptions each reach past this process:
 
 - `query_relay`, `relay_stats` and `relay_compare` put questions to the
   configured media relay.
 - `fetch_vcon` reads one vCon by uuid from the store the operator configured.
   It is off unless the server starts with `--mcp-allow-vcon-fetch`.
+- `fleet_traffic` and `fleet_alerts` ask the fleet center that
+  `[fleet] center_file` names.
 - `tfps_ban`, `tfps_unban` and `actions_revert` change what a firewall on this
   host does to a third party. Those three are also off unless the operator
   enables them with `--allow-action tfps:mcp`.

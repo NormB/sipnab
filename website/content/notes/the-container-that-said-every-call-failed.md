@@ -10,8 +10,9 @@ kind = "howto"
 
 ## In short
 
-A vCon is a standard JSON record of one conversation. Each call in it is a
-Dialog Object, and two of its fields say what sipnab saw:
+A vCon is a JSON record of one conversation, in a format an IETF
+working-group draft defines. Each call in it is a Dialog Object, and two of
+its fields say what sipnab saw:
 
 - `"type": "incomplete"` with a `disposition` means sipnab saw the call fail,
   and the `disposition` names how.

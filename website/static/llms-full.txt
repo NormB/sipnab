@@ -10,8 +10,9 @@ sipnab is primarily a CLI/TUI tool. Its analysis engine is also a Rust
 library on crates.io.
 
 - The curated public API is re-exported at the crate root.
-- Anything under a `#[doc(hidden)]` module (`cli`, `privilege`,
-  `process_isolation`, `settings`, `signals` and `tui`) is binary-internal.
+- Anything under a `#[doc(hidden)]` module (`cli`, `early_exit`,
+  `input_wait`, `privilege`, `process_isolation`, `settings`, `signals` and
+  `tui`) is binary-internal.
 
 ## Stability
 
@@ -163,7 +164,7 @@ Every one of these enums is `#[non_exhaustive]`.
 - So a downstream `match` **must** include a wildcard arm.
 - sipnab can add a variant in a minor release without it being a breaking
   change.
-- Twenty-four other public enums carry `#[non_exhaustive]` for the same
+- Thirty other public enums carry `#[non_exhaustive]` for the same
   reason. Examples are `TransportProto`, `RtcpPacket`, `FraudType` and
   `CipherSuite`.
 - Three public structs carry it too: `BurstGapAnalysis`,
@@ -211,7 +212,7 @@ When an example does not build or run:
   example `export_vcon` without `vcon`:
 
   ```text
-  This example needs the `vcon` feature:
+  this example needs the `vcon` feature:
     cargo run --features vcon --example export_vcon -- <capture.pcap>
   ```
 
@@ -15118,7 +15119,7 @@ panic = "unwind"
 debug = "line-tables-only"
 ```
 
-Target binary size (musl, stripped): <= 27 MB. The release workflow checks the 27 MB ceiling
+Target binary size (musl, stripped): <= 27 MiB. The release workflow checks the 27 MiB ceiling
 against each published musl binary and refuses to publish a larger one.
 
 A local `cargo build --release` strips the line tables at link time, so your
@@ -16703,7 +16704,8 @@ Once you know the symptom, jump to the matching section below for the precise fi
 >
 > ```text
 > NOT ANALYZED: 1 further SIP message(s) were seen on ports outside --portrange
-> and are in none of the totals above. Busiest: 8090 (1).
+> and are in none of the totals above. Busiest: 8090 (1). Re-run with
+> --portrange 1-65535 to include them.
 > ```
 >
 > You may see that line, or the call you are chasing may be missing. Then add
@@ -17156,9 +17158,15 @@ where the measurement fired. Neither ticks on a run that kept no audio.
 
 ## Poor call quality
 
-MOS below 3.0 means quality degradation users notice. Below 2.5, calls are unusable.
+[ITU-T G.109](https://www.itu.int/rec/T-REC-G.109-199909-I/en) grades the
+E-model rating R, which ITU-T G.107 Annex B converts to MOS:
 
-Find the calls in a capture whose MOS fell below the noticeable-degradation line:
+- Below R 70 (MOS 3.6), G.109 finds many users dissatisfied.
+- Below R 60 (MOS 3.1), it finds nearly all of them dissatisfied.
+- Below R 50 (MOS 2.6), G.109 does not recommend the connection.
+
+Find the calls in a capture whose MOS fell below 3.0, past the "nearly all
+users dissatisfied" line:
 
 ```bash
 sipnab -N -I capture.pcap --filter "rtp.mos < 3.0" --json
@@ -17268,9 +17276,11 @@ This same data is available in the browser analyzer at [sipnab.com/analyze/](htt
 
 ## Slow call setup (post-dial delay)
 
-PDD over 3 seconds is perceptible to users. Over 5 seconds and they'll hang up.
+[ITU-T E.721](https://www.itu.int/rec/T-REC-E.721-199905-I/en) Table 2
+targets a mean post-selection delay, under normal load, of 3.0 s for a local
+connection, 5.0 s for a toll one and 8.0 s for an international one.
 
-Find the calls whose post-dial delay crossed the 3-second perceptibility line:
+Find the calls whose post-dial delay passed the 3-second local target:
 
 ```bash
 sipnab -N -I capture.pcap --filter "pdd > 3.0" --json
@@ -17430,9 +17440,11 @@ five times.
 
 **A capture holding nothing else is still worth reading.**
 
-- Two unanswered Binding Requests and no SIP at all is not an empty capture.
+- One Binding Request sent twice with no answer, and no SIP at all, is not an
+  empty capture.
 - It is the cause of a one-way-audio complaint.
-- sipnab says so, rather than reporting "no SIP traffic found".
+- sipnab says so: its "No SIP traffic found" line goes on "but this capture is
+  not empty" and names the unanswered transaction.
 
 `sipnab_nat_unanswered_requests` carries the same signal for a dashboard. See
 [Prometheus Metrics](prometheus-metrics.md).
@@ -21798,7 +21810,7 @@ The built-in theme works on dark terminal backgrounds without any configuration.
 - `background` and `foreground` are `reset`.
   - Your terminal's own colors show through.
   - So it reads on light terminals too.
-- Every other slot is an ANSI color name.
+- Every other slot except `status_bg` (`#303040`) is an ANSI color name.
   - So your terminal's palette picks the exact shades.
 
 The preview below stands in a representative xterm palette for those names.
@@ -35721,7 +35733,7 @@ The Description column quotes [RFC 3261 section 20](https://www.rfc-editor.org/r
 | Response-Key (Deprecated) |  | [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) |  |
 | Response-Source |  | [3GPP TS 24.229 v15.11.0](https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=1055) |  |
 | Restoration-Info |  | [3GPP TS 24.229 v12.14.0](https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=1055) |  |
-| Retry-After |  | [RFC 3261 section 20.33](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.33) | The Retry-After header field can be used with a 500 (Server Internal Error) or 503 (Service Unavailable) response to indicate how long the service is expected to be unavailable to the requesting client and with |
+| Retry-After |  | [RFC 3261 section 20.33](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.33) | The Retry-After header field can be used with a 500 (Server Internal Error) or 503 (Service Unavailable) response to indicate how long the service is expected to be unavailable to the requesting client and with a 404 (Not Found), 413 (Request Entity Too Large), 480 (Temporarily Unavailable), 486 (Busy Here), 600 (Busy), or 603 (Decline) response to indicate when the called party anticipates being available again. |
 | Route |  | [RFC 3261 section 20.34](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.34) | The Route header field is used to force routing for a request through the listed set of proxies. |
 | RSeq |  | [RFC 3262](https://www.rfc-editor.org/rfc/rfc3262.html) |  |
 | Security-Client |  | [RFC 3329](https://www.rfc-editor.org/rfc/rfc3329.html) |  |
@@ -35745,7 +35757,7 @@ The Description column quotes [RFC 3261 section 20](https://www.rfc-editor.org/r
 | Unsupported |  | [RFC 3261 section 20.40](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.40) | The Unsupported header field lists the features not supported by the UAS. |
 | User-Agent |  | [RFC 3261 section 20.41](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.41) | The User-Agent header field contains information about the UAC originating the request. |
 | User-to-User |  | [RFC 7433](https://www.rfc-editor.org/rfc/rfc7433.html) |  |
-| Via | `v` | [RFC 3261 section 20.42](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.42) | The Via header field indicates the path taken by the request so far and indicates the path that should be followed in routing responses. |
+| Via | `v` | [RFC 3261 section 20.42](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.42), [RFC 7118](https://www.rfc-editor.org/rfc/rfc7118.html) | The Via header field indicates the path taken by the request so far and indicates the path that should be followed in routing responses. |
 | Warning |  | [RFC 3261 section 20.43](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.43) | The Warning header field is used to carry additional information about the status of a response. |
 | WWW-Authenticate |  | [RFC 3261 section 20.44](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.44) | A WWW-Authenticate header field value contains an authentication challenge. |
 
@@ -36310,7 +36322,7 @@ sipnab -N -f ie.toml -I tests/pcap-samples/sip-rtp-g722.pcap --no-cli-print --js
 ```
 
 ```text
-{"codec":"G722","mos":3.9778406565751645,"mos_grounded":true,"mos_grounding":"operator_declared","mos_note":"ITU-T G.113 publishes no impairment value for this codec; this deployment declared the one used, in [media.codec_ie]. The MOS is an estimate on the operator's figure, not on a published one."}
+{"codec":"G722","mos":3.977840656575165,"mos_grounded":true,"mos_grounding":"operator_declared","mos_note":"ITU-T G.113 publishes no impairment value for this codec; this deployment declared the one used, in [media.codec_ie]. The MOS is an estimate on the operator's figure, not on a published one."}
 ```
 
 A declared codec reports `mos_grounding: "operator_declared"`, never
@@ -36616,7 +36628,7 @@ defines it, and how sipnab classifies it.
   That is why those 50 line up exactly with [RFC 3261 section 21](https://www.rfc-editor.org/rfc/rfc3261.html#section-21).
 
 **Wikipedia disagrees with the registry, so prefer this table.** Its list differs
-in five phrases. It also carries two codes that no registry has.
+in five phrases (181, 202, 436, 437 and 500). It also carries two codes that no registry has.
 
 - 437 reads *Unsupported Credential*, not *Unsupported Certificate*.
   [[RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2)] names the latter as
@@ -36625,8 +36637,6 @@ in five phrases. It also carries two codes that no registry has.
 - 202 reads *Accepted (Deprecated)*.
 - 409 *Conflict* and 411 *Length Required* come from
   [RFC 2543](https://www.rfc-editor.org/rfc/rfc2543.html). RFC 3261 obsoleted that RFC.
-
-[[RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2)]: https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2
 
 **Reason phrases on the wire are free text.**
 
@@ -36706,7 +36716,7 @@ The server wants credentials or a security agreement. The client retries. This i
 |---|---|---|---|
 | `401` | Unauthorized | [RFC 3261 section 21.4.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.4.2) | The request requires user authentication. This response is issued by UASs and registrars, while 407 (Proxy Authentication Required) is used by proxy servers. |
 | `407` | Proxy Authentication Required | [RFC 3261 section 21.4.8](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.4.8) | This code is similar to 401 (Unauthorized), but indicates that the client MUST first authenticate itself with the proxy. SIP access authentication is explained in Sections 26 and 22.3. |
-| `494` | Security Agreement Required | [RFC 3329 section 6.5](https://www.rfc-editor.org/rfc/rfc3329.html#section-6.5) | the client with a 494 (Security Agreement Required) response. The server MUST add a Security-Server header field to this response listing the security mechanisms that the server supports. |
+| `494` | Security Agreement Required | [RFC 3329 section 2.3.1](https://www.rfc-editor.org/rfc/rfc3329.html#section-2.3.1) | A server receiving an unprotected request that contains a Require or Proxy-Require header field with the value "sec-agree" MUST respond to the client with a 494 (Security Agreement Required) response. The server MUST add a Security-Server header field to this response listing the security mechanisms that the server supports. |
 
 ## Canceled
 
@@ -36725,8 +36735,8 @@ The call reached the callee or an intermediary. That party refused it. A human o
 | `486` | Busy Here | [RFC 3261 section 21.4.24](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.4.24) | The callee's end system was contacted successfully, but the callee is currently not willing or able to take additional calls at this end system. The response MAY indicate a better time to call in the Retry-After header field. |
 | `600` | Busy Everywhere | [RFC 3261 section 21.6.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.6.1) | The callee's end system was contacted successfully but the callee is busy and does not wish to take the call at this time. The response MAY indicate a better time to call in the Retry-After header field. |
 | `603` | Decline | [RFC 3261 section 21.6.2](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.6.2) | The callee's machine was successfully contacted but the user explicitly does not wish to or cannot participate. The response MAY indicate a better time to call in the Retry-After header field. |
-| `607` | Unwanted | [RFC 8197 section 5.1](https://www.rfc-editor.org/rfc/rfc8197.html#section-5.1) | This document defines the 607 (Unwanted) SIP response code, allowing called parties to indicate that the call or message was unwanted. SIP entities may use this information to adjust how future calls from this calling party are handled for the called party or more broadly. |
-| `608` | Rejected | [RFC 8688 section 5.1](https://www.rfc-editor.org/rfc/rfc8688.html#section-5.1) | This document defines the 608 (Rejected) Session Initiation Protocol (SIP) response code. This response code enables calling parties to learn that an intermediary rejected their call attempt. |
+| `607` | Unwanted | [RFC 8197 section 5.1](https://www.rfc-editor.org/rfc/rfc8197.html#section-5.1) | This document defines the 607 (Unwanted) SIP response code, allowing called parties to indicate that the call or message was unwanted. SIP entities may use this information to adjust how future calls from this calling party are handled for the called party or more broadly. (From the RFC's Abstract.) |
+| `608` | Rejected | [RFC 8688 section 5.1](https://www.rfc-editor.org/rfc/rfc8688.html#section-5.1) | This document defines the 608 (Rejected) Session Initiation Protocol (SIP) response code. This response code enables calling parties to learn that an intermediary rejected their call attempt. (From the RFC's Abstract.) |
 
 ## Failure
 
@@ -36754,13 +36764,13 @@ The call attempt failed.
 | `423` | Interval Too Brief | [RFC 3261 section 21.4.17](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.4.17) | The server is rejecting the request because the expiration time of the resource refreshed by the request is too short. This response can be used by a registrar to reject a registration whose Contact header field expiration time was too small. |
 | `424` | Bad Location Information | [RFC 6442 section 4.3](https://www.rfc-editor.org/rfc/rfc6442.html#section-4.3) | This SIP extension creates a new location-specific response code, defined as follows: 424 (Bad Location Information) The 424 (Bad Location Information) response code is a rejection of the request due to its location contents, indicating location information that was malformed or not satisfactory for the recipient's purpose or could not be dereferenced. |
 | `425` | Bad Alert Message | [RFC 8876 section 5.1](https://www.rfc-editor.org/rfc/rfc8876.html#section-5.1) | This SIP extension creates a new response code defined as follows: 425 (Bad Alert Message) The 425 response code is a rejection of the request, indicating that it was malformed enough that no reasonable emergency response to the alert can be determined. |
-| `428` | Use Identity Header | [RFC 8224 section 6.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2) | then a 428 "Use Identity Header" response MUST be sent in the backwards direction. For more on this and other verifier responses, see Section 6.2.2. |
+| `428` | Use Identity Header | [RFC 8224 section 6.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2) | If a verification service cannot use any Identity header in a request, due to the absence of Identity headers or unsupported "ppt" parameters, and the presence of an Identity header field is required by local policy (for example, based on a per-sending-domain policy or a per-sending-user policy), then a 428 "Use Identity Header" response MUST be sent in the backwards direction. For more on this and other verifier responses, see Section 6.2.2. |
 | `429` | Provide Referrer Identity | [RFC 3892 section 5](https://www.rfc-editor.org/rfc/rfc3892.html#section-5) | The 429 client error response code is used by a refer target to indicate that the referee must provide a valid Referred-By token. As discussed in the behavior section, the referee will forward this error response to the referrer in a NOTIFY as the result of the REFER. |
 | `430` | Flow Failed | [RFC 5626 section 11.5](https://www.rfc-editor.org/rfc/rfc5626.html#section-11.5) | This document registers a new SIP response code (430 Flow Failed), as per the guidelines in Section 27.4 of [RFC3261]. This response code is used by an edge proxy to indicate to the Authoritative Proxy that a specific flow to a UA instance has failed. |
 | `433` | Anonymity Disallowed | [RFC 5079 section 5](https://www.rfc-editor.org/rfc/rfc5079.html#section-5) | This response indicates that the server refused to fulfill the request because the requestor was anonymous. Its default reason phrase is "Anonymity Disallowed". |
 | `436` | Bad Identity Info | [RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2) | The 436 "Bad Identity Info" response code indicates an inability to acquire the credentials needed by the verification service for validating the signature in an Identity header field. |
 | `437` | Unsupported Credential | [RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2) | The 437 "Unsupported Credential" response (previously "Unsupported Certificate"; see Section 13.2) is sent when a verification service can acquire, or already holds, the credential represented by the "info" parameter of at least one Identity header field in the request but does not support said credential(s), for reasons such as failing to trust the issuing certification authority (CA) or failing to support the algorithm with which the credential was signed. |
-| `438` | Invalid Identity Header | [RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2) | the backwards direction, such as a 438 ("Invalid Identity Header") response indicating a verification failure. |
+| `438` | Invalid Identity Header | [RFC 8224 section 6.2.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2.2) | The 438 "Invalid Identity Header" response indicates that of the set of Identity header fields in a request, no header field with a valid and supported PASSporT object has been received. |
 | `439` | First Hop Lacks Outbound Support | [RFC 5626 section 11.6](https://www.rfc-editor.org/rfc/rfc5626.html#section-11.6) | This document registers a new SIP response code (439 First Hop Lacks Outbound Support), as per the guidelines in Section 27.4 of [RFC3261]. |
 | `440` | Max-Breadth Exceeded | [RFC 5393 section 6.2](https://www.rfc-editor.org/rfc/rfc5393.html#section-6.2) | This information appears in the Response Codes sub-registry of the SIP Parameters registry. Response code: 440 Default Reason Phrase: Max-Breadth Exceeded |
 | `469` | Bad Info Package | [RFC 6086 section 11.6](https://www.rfc-editor.org/rfc/rfc6086.html#section-11.6) | IANA registered the following new response code in the "Session Initiation Protocol (SIP) Parameters" -- "Response Codes" registry. Response Code: 469 Default Reason Phrase: Bad Info Package Reference: RFC6086 |
@@ -36781,7 +36791,7 @@ The call attempt failed.
 | `503` | Service Unavailable | [RFC 3261 section 21.5.4](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.5.4) | The server is temporarily unable to process the request due to a temporary overloading or maintenance of the server. The server MAY indicate when the client should retry the request in a Retry-After header field. |
 | `504` | Server Time-out | [RFC 3261 section 21.5.5](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.5.5) | The server did not receive a timely response from an external server it accessed in attempting to process the request. 408 (Request Timeout) should be used instead if there was no response within the period specified in the Expires header field from the upstream server. |
 | `505` | Version Not Supported | [RFC 3261 section 21.5.6](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.5.6) | The server does not support, or refuses to support, the SIP protocol version that was used in the request. The server is indicating that it is unable or unwilling to complete the request using the same major version as the client, other than with this error message. |
-| `513` | Message Too Large | [RFC 3261 section 21.5.7](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.5.7) | The server was unable to process the request since the message length exceeded its capabilities. 21.6 Global Failures 6xx 6xx responses indicate that a server has definitive information about a particular user, not just the particular instance indicated in the Request-URI. |
+| `513` | Message Too Large | [RFC 3261 section 21.5.7](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.5.7) | The server was unable to process the request since the message length exceeded its capabilities. |
 | `555` | Push Notification Service Not Supported | [RFC 8599 section 8.1](https://www.rfc-editor.org/rfc/rfc8599.html#section-8.1) | The 555 response code is added to the "Server-Error" Status-Code definition. 555 (Push Notification Service Not Supported) is used to indicate that the server does not support the push notification service identified in a 'pn-provider' SIP URI parameter. |
 | `580` | Precondition Failure | [RFC 3312 section 8](https://www.rfc-editor.org/rfc/rfc3312.html#section-8) | Server-Error = "580" ;Precondition Failure When a UAS, acting as an answerer, cannot or is not willing to meet the preconditions in the offer, it SHOULD reject the offer by returning a 580 (Precondition-Failure) response. |
 | `604` | Does Not Exist Anywhere | [RFC 3261 section 21.6.3](https://www.rfc-editor.org/rfc/rfc3261.html#section-21.6.3) | The server has authoritative information that the user indicated in the Request-URI does not exist anywhere. |
@@ -37064,7 +37074,7 @@ one line on standard error at the first failed write, while the run goes on,
 and exits 1 at the end. The `-O` file, the vCon files and the reports are
 still written. A closed pipe, such as `| head`, is not counted as a failure.
 
-Prerequisites: a sipnab binary newer than 0.5.272. Nothing changes on other
+Prerequisites: sipnab 0.5.275 or later. Nothing changes on other
 systems.
 
 Steps:
@@ -37343,7 +37353,8 @@ with the signaling rather than the media.
 
 - It **drops out entirely** when the detections found nothing.
 - So a consumer that does not read the field sees a healthy dialog unchanged.
-- Nine detections run over every dialog.
+- Nine detections can apply to a dialog: seven run over every dialog, and two
+  run only when the capture holds ICMP or two sources.
 - Each names the messages it drew on, as indices into the dialog's own message
   list:
 
@@ -38480,9 +38491,10 @@ A sipnab HEP listener binds the port and reads the copies itself:
 sipnab -L 127.0.0.1:9063 -N
 ```
 
-It prints each message it receives with `origin=hep`. With
+It prints each message it receives, headed by a summary line ending
+`origin=hep`. With
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
-replayed to it as shown below, the first lines read:
+replayed to it as shown below, the first four summary lines read:
 
 ```text
 14:52:59.666 10.0.2.20:5060 -> 10.0.2.15:5060 INVITE (SDP) UDP origin=hep
@@ -38832,8 +38844,9 @@ alert_exec = "/usr/local/bin/sipnab-alert.sh"
 >   install.
 >
 > The kernel-drop question (`GET /v1/tfps/dropped`, the `tfps_dropped` MCP
-> tool) is the exception. It needs a `dropped` subcommand that no TFPS build
-> has, released or on `master`.
+> tool) is the exception. It needs a `dropped` subcommand that no TFPS
+> release has (v0.3.1 is the newest). TFPS `master` gained one on 2026-12-06,
+> with a different row shape, which this release of sipnab does not read.
 
 Where the toll-fraud prevention system (TFPS) is, when one runs on this host.
 
@@ -39851,9 +39864,11 @@ column_selector = "F10"
 > - **Built-in defaults do not appear.**
 >   - A key you did not set prints nothing, not its default.
 >   - `sipnab -F --dump-config` therefore prints the section headers with
->     almost nothing under them. The exceptions are four lists that print
+>     almost nothing under them. The exceptions are eight lists that print
 >     empty: `addresses = []` under `[pbx]`, `rule = []` and `enrich = []`
->     under `[vcon]`, and `tfps = []` under `[actions]`. `[mcp.bundles]`
+>     under `[vcon]`, `tfps = []` under `[actions]`, `allow = []` under
+>     `[hep]`, `supported_critical = []` under `[vcon_input]`, and
+>     `engines = []` and `ng_engines = []` under `[relay]`. `[mcp.bundles]`
 >     prints as its own header. That is correct output and not a fault.
 >   - The defaults are the ones in the tables on this page.
 > - **CLI flags do not appear.**
@@ -43797,8 +43812,8 @@ Zero legs come back, and the Call-ID is present unchanged on the next node.
 That is proxy mode, not a lost call:
 
 ```text
-[proxy] sipnab 0.5.222 node=proxy-1
-[pbx] sipnab 0.5.222 node=pbx-2
+[proxy] sipnab 0.5.299 node=proxy-1
+[pbx] sipnab 0.5.299 node=pbx-2
 [proxy] 0 leg(s) correlated to proxied-call-synth@192.0.2.101
   (nothing correlated: a call that stayed in proxy mode keeps its
    Call-ID, so ask the other nodes for the SAME id.)
@@ -43818,14 +43833,14 @@ A leg comes back. The strategy names a guess from a 3 ms gap and a shared
 endpoint. No identifier crossed the box:
 
 ```text
-[sbc] sipnab 0.5.222 node=sbc-edge-1
-[proxy] sipnab 0.5.222 node=proxy-1
-[pbx] sipnab 0.5.222 node=pbx-1
+[sbc] sipnab 0.5.299 node=sbc-edge-1
+[proxy] sipnab 0.5.299 node=proxy-1
+[pbx] sipnab 0.5.299 node=pbx-1
 [sbc] 1 leg(s) correlated to b2bua-leg-synth@203.0.113.101:5060
   b2bua-caller-synth@203.0.113.1
       via timing_heuristic [GUESS] score 50, gap 3ms
   !! every leg was a timing guess, not an identifier match.
-     clock on sbc: synchronized=True max_error_us=724500
+     clock on sbc: synchronized=True max_error_us=324000
      The window is 2s. Skew larger than that invents legs and hides legs.
 ```
 
@@ -51702,7 +51717,9 @@ finished, this call returns its result and hands it over.
 | `job_id` | string | The `job_id` a `find_in_captures` call returned. An id the server does not hold fails with `invalid_params`, naming the id | Required |
 
 The example cancels a sweep over 63 files, started with `"wait_seconds": 0`
-on a server run with `--mcp-sweep-max-files 100`:
+on a server run with `--mcp-sweep-max-files 100`. How many files the sweep had
+read when the cancel landed depends on timing, so the counts change from run
+to run:
 
 ```jsonc
 // cancel_find_in_captures { "job_id": "sweep-1" }
@@ -51909,7 +51926,7 @@ the byte fields:
     {
       "pointer": "bogus#1@deadbeef",
       "status": "unresolvable",
-      "reason": "cannot open '<file-root>/bogus': Failed to open pcap file '<file-root>/bogus': libpcap error: <file-root>/bogus: No such file or directory"
+      "reason": "cannot open '<file-root>/bogus': No such file or directory (os error 2)"
     }
   ]
 }
@@ -52090,7 +52107,7 @@ disclaimer as a field:
 ```jsonc
 {
   "schema_version": 1,
-  "sipnab_version": "0.5.222",
+  "sipnab_version": "0.5.299",
   "package": "escalation-4417",
   "signaling": "signaling.pcapng",
   "signaling_frames_rebuilt": true,
@@ -52319,7 +52336,7 @@ A second later the same session's `capture_status` shows:
   "filename": "sip-problem-call.pcap",
   "instance": "13650418df00a4d0f42050-4",
   "packets": 23,
-  "elapsed_sec": 1,
+  "elapsed_sec": 0,
   "done": true,
   "error": null
 },
@@ -54034,9 +54051,10 @@ the other bundles and finds any tool by name.
 > `unknown option: --json` means it predates the mode. Against an older
 > `tfps_ctl` these answer with that error and name what to install.
 >
-> `tfps_dropped` is the exception: it needs a `dropped` subcommand that no
-> TFPS build has, released or on `master`, so it answers with TFPS's own
-> `unknown command: dropped` and says so.
+> `tfps_dropped` is the exception. No TFPS release has the `dropped`
+> subcommand it needs: v0.3.1 and earlier answer `unknown command: dropped`,
+> and sipnab says so. TFPS `master` added one on 2026-12-06 with a different
+> row shape, which this release of sipnab does not read.
 
 | Tool | Parameters | Returns |
 |---|---|---|
@@ -54092,7 +54110,7 @@ With TFPS installed (`--tfps-ctl /usr/local/bin/tfps_ctl`, or `tfps_ctl` on
     "peers": 4,
     "last_checkpoint": 1758200500,
     "db": "/var/lib/tfps/tfps.db",
-    "version": "0.2.1"
+    "version": "0.3.1"
   }
 }
 ```
@@ -57093,8 +57111,9 @@ lines on stdin, the way a client does.
   ```text
   HTTP/1.1 401 Unauthorized
   www-authenticate: Bearer realm="sipnab", resource_metadata="http://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp"
+  connection: close
   content-length: 0
-  date: Fri, 16 Oct 2026 11:53:43 GMT
+  date: Fri, 18 Dec 2026 14:25:31 GMT
   ```
 
   The same request with `-H 'Authorization: Bearer wrong-token'` added:
@@ -57102,8 +57121,9 @@ lines on stdin, the way a client does.
   ```text
   HTTP/1.1 401 Unauthorized
   www-authenticate: Bearer realm="sipnab", error="invalid_token", error_description="The access token is invalid or has expired", resource_metadata="http://127.0.0.1:18720/.well-known/oauth-protected-resource/mcp"
+  connection: close
   content-length: 0
-  date: Fri, 16 Oct 2026 11:53:43 GMT
+  date: Fri, 18 Dec 2026 14:25:31 GMT
   ```
 
   `resource_metadata` appears only when the server runs with
@@ -57132,7 +57152,8 @@ lines on stdin, the way a client does.
     "scopes_supported": [
       "full",
       "read",
-      "actions"
+      "actions",
+      "admin"
     ]
   }
   ```
@@ -57197,12 +57218,14 @@ lines on stdin, the way a client does.
   [What the write verbs do](#what-the-write-verbs-do) names the thirteen that
   are not.
 
-  Every tool but seven sets `openWorldHint` to `false`. sipnab answers from the
-  loaded capture and contacts no external service. The seven that reach past
+  Every tool but nine sets `openWorldHint` to `false`. sipnab answers from the
+  loaded capture and contacts no external service. The nine that reach past
   this process say so:
 
   - `query_relay`, `relay_stats` and `relay_compare`, which transmit,
   - `fetch_vcon`, which reads a vCon from the operator's store,
+  - `fleet_traffic` and `fleet_alerts`, which ask the fleet center that
+    `[fleet] center_file` names,
   - `tfps_ban`, `tfps_unban` and `actions_revert`, which change a firewall on
     this host.
 - **sipnab fences capture-derived free text.** See
@@ -57641,7 +57664,8 @@ The state is **per connection and ends with it**.
 - A client that disconnects without unsubscribing leaves no subscription
   behind.
 
-sipnab negotiates the 2025-06-18 and 2025-11-25 revisions. There,
+sipnab negotiates the 2024-11-05, 2025-03-26, 2025-06-18 and 2025-11-25
+revisions, and answers a newer request with 2025-11-25. In each,
 `resources/subscribe` is the only subscription method a client has. The
 2026-07-28 `subscriptions/listen` is not implemented.
 
@@ -57667,14 +57691,16 @@ confirmation:
 | `tfps_unban` | false | true | The release of a ban sipnab placed. Restores rather than destroys. |
 | `actions_revert` | false | true | Lifts the bans sipnab placed: one by its action id, or every one it still holds. Restores rather than destroys; reverting what is already reverted changes nothing. |
 
-Every tool sets `openWorldHint` explicitly. All but seven set it to `false`:
+Every tool sets `openWorldHint` explicitly. All but nine set it to `false`:
 sipnab answers from the capture it has loaded, and an agent cannot use those
-tools to reach the network. The seven exceptions each reach past this process:
+tools to reach the network. The nine exceptions each reach past this process:
 
 - `query_relay`, `relay_stats` and `relay_compare` put questions to the
   configured media relay.
 - `fetch_vcon` reads one vCon by uuid from the store the operator configured.
   It is off unless the server starts with `--mcp-allow-vcon-fetch`.
+- `fleet_traffic` and `fleet_alerts` ask the fleet center that
+  `[fleet] center_file` names.
 - `tfps_ban`, `tfps_unban` and `actions_revert` change what a firewall on this
   host does to a third party. Those three are also off unless the operator
   enables them with `--allow-action tfps:mcp`.
@@ -58859,7 +58885,8 @@ drop counters, and set -B/--buffer explicitly to pin a size.
 
 sipnab honors an explicit small `-B` exactly and never promotes it upward.
 `-B 1` on a constrained box means 1 MiB. It refuses `-B 0` and `--snaplen 0`,
-which would capture nothing, with exit `2`:
+which would capture nothing, with exit `2`. `sipnab -N -I capture.pcap -B 0`
+prints:
 
 ```text
 error: invalid value '0' for '--buffer <MIB>': 0 is not in 1..=4294967295
@@ -58979,11 +59006,18 @@ INFO sipnab::app::batch: sipnab: 33 packets captured, 33 SIP messages, 0 RTP pac
 ```
 
 **Put the filter last.** Everything after the first word sipnab does not
-recognize as an option becomes the filter, options included. A SIP word there,
-as `sngrep` and `sipgrep` take, does not compile:
+recognize as an option is the filter. sipnab refuses an option that comes
+after it, with exit `2`:
 
 ```text
-Capture source failed to open: Failed to compile BPF filter 'INVITE --config /dev/null' against 'website/static/demos/sample-call.pcap'. sipnab reads only a capture (BPF) filter after its options. To match SIP text, use -e '<pattern>': sngrep and sipgrep take a match expression there first, and sipnab does not.: libpcap error: can't parse filter expression: syntax error
+Error: `--config` comes after the capture filter `INVITE`, and sipnab reads every word from the filter on as filter text: put options before the filter, or quote the filter if `--config` is part of it
+```
+
+A SIP word as the filter, as `sngrep` and `sipgrep` take, does not compile
+(exit `1`):
+
+```text
+Capture source failed to open: Failed to compile BPF filter 'INVITE' against 'website/static/demos/sample-call.pcap'. sipnab reads only a capture (BPF) filter after its options. To match SIP text, use -e '<pattern>': sngrep and sipgrep take a match expression there first, and sipnab does not.: libpcap error: can't parse filter expression: syntax error
 ```
 
 **Change it while the TUI runs.** `B` opens the
@@ -59586,7 +59620,7 @@ a network interface.
 |---|---|---|
 | `Permission denied on 'eth0'.`, exit 1 | The run has no capture rights. A run without them gets this message for an interface that does not exist as well | Run with `sudo`, or run `sipnab --setup-caps` once |
 | `Failed to activate capture on 'eth0': libpcap error: No such device exists`, then `Available devices:` and a list, exit 1 | No interface has that name | Take a name from the list |
-| `error: invalid value '0' for '--buffer <MIB>'`, exit 2 | `-B 0` and `--snaplen 0` would capture nothing | Give a value of 1 or more |
+| `invalid value '0' for '--buffer <MIB>'`, exit 2 | `-B 0` and `--snaplen 0` would capture nothing | Give a value of 1 or more |
 | `Failed to compile BPF filter`, exit 1 | The capture filter after the options is not valid BPF | Correct the filter. [Capture less: BPF filters](#capture-less-bpf-filters) has filters that compile |
 | A warning that starts `'eth0': the kernel refused a` | The kernel had no memory for the buffer `-B` asked for, and sipnab took a smaller one | Free memory or ask for less, as [It degrades rather than failing](#it-degrades-rather-than-failing) says |
 | The last line still counts drops by the kernel buffer | sipnab read slower than packets arrived | Work down the list in [A worked starting point](#a-worked-starting-point) |
@@ -67534,8 +67568,16 @@ connection nobody asked for. The terminal UI asks once, the first time it
 shows a G.729 stream:
 
 ```text
-This call uses G.729. Download the decoder tables from itu.int now?
+This call uses G.729. Download the decoder tables from itu.int now? [y/N]
+
+sipnab ships no ITU-T table values. Yes downloads the ITU-T G.729
+package, checks its sha256, keeps only the codebook values, and
+deletes the download, as `sipnab g729 install` does.
+
 [ Download ]   [ Not now ]
+
+Y download    N/Esc not now
+Tab/arrows move    Enter chooses
 ```
 
 The question opens with `Not now` selected, so `Enter` alone downloads
@@ -70530,7 +70572,7 @@ s2.<base64url(payload)>.<base64url(HMAC-SHA256)>
 ```
 
 - `payload` is compact JSON
-  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>","scope":"<metrics|read|actions|admin|audio>"}`.
+  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>","scope":"<metrics|read|actions|admin|audio|inventory|fleet-report>"}`.
 - The signature is `HMAC-SHA256(signing_key, "s2." + base64url(payload))`.
 - base64url is URL-safe, no padding.
 
@@ -70539,8 +70581,9 @@ s2.<base64url(payload)>.<base64url(HMAC-SHA256)>
 - A `full` token — the default — omits the claim.
   So its payload is the three-field `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>"}` form.
 - A payload carrying no `scope` means `full`.
-- Seeing `scope` in a decoded payload therefore always means
-  "restricted". See [Scope: what a token may reach](#scope-what-a-token-may-reach) above.
+- Seeing `scope` in a decoded payload therefore always means a scope other
+  than `full`: narrower, or, for `actions` and `admin`, reaching actions
+  `full` never does. See [Scope: what a token may reach](#scope-what-a-token-may-reach) above.
 
 Verification is **stateless**. The server:
 
@@ -71196,7 +71239,7 @@ later make them (`openssl req -x509 -newkey ML-DSA-87`). Let's Encrypt aims
 to make ML-DSA Merkle Tree Certificates generally available in early
 February 2027. Its post does not say which ML-DSA parameter set they use
 (see [certificates and compatible peers](#certificates-and-compatible-peers)).
-rustls 0.23.46, which sipnab uses, already has ML-KEM-1024 alone as a key
+rustls 0.23.48, which sipnab uses, already has ML-KEM-1024 alone as a key
 exchange, the TLS_AES_256_GCM_SHA384 suite, and ML-DSA-87 signing and
 verification.
 
@@ -71218,7 +71261,7 @@ either:
   would add build tooling, build time and binary size. Today's releases do
   not use FIPS mode.
 - **SecP384r1MLKEM1024.** RFC 10024 also defines this hybrid of P-384 and
-  ML-KEM-1024. rustls 0.23.46 does not have it. When
+  ML-KEM-1024. rustls 0.23.48 does not have it. When
   rustls has it, the project measures it and then decides whether to offer
   it by default.
 
@@ -72791,7 +72834,8 @@ records every call into it.
   [Send sipnab's vCons to a vCon server](vcon-sipnab.md) adds sipnab as a
   second source.
 
-Kamailio cannot record calls this way. It has no SIPREC module.
+Kamailio cannot record calls this way in any release: no released Kamailio
+has a SIPREC module.
 [With Kamailio](#with-kamailio-a-gap) says what that means. It also says what a
 Kamailio stack can send the vCon server instead.
 
@@ -73681,13 +73725,15 @@ sudo apt-get autoremove -y
 
 ## With Kamailio: a gap
 
-Kamailio has no SIPREC module.
+No Kamailio release has a SIPREC module.
 
 - So it cannot hand a copy of a call to a recorder the way the step
   "Configure OpenSIPS to record every call" has OpenSIPS do.
-- Neither Kamailio 6.1 nor its development branch has one.
-  - None of the 256 modules in Kamailio 6.1's source tree implements SIPREC.
-  - None of the 258 on its `master` branch does either.
+- Kamailio 6.1 has none: none of the 255 modules in its source tree
+  implements SIPREC.
+- Its `master` branch gained a `siprec` module on 2026-12-11 (commit
+  0ad0063fdf). Kamailio 6.1.6, the newest release, does not include it, and
+  this guide has not tested it.
 - The recorder in this guide, vcon-siprec-adapter, takes SIPREC only.
   - So with Kamailio it receives nothing.
 
@@ -73706,8 +73752,8 @@ What a Kamailio stack can send the vCon server is sipnab's own vCons.
 With Kamailio:
 
 - Follow the first two steps here, "Install Docker" and "Install the vCon
-  server". Skip the rest of the steps, from "Build rtpengine" to "Find the
-  call's vCon": the recorder and its test.
+  server". Skip the rest of the steps, from "Build rtpengine" to "Check that
+  the call's vCon is in the store": the recorder and its test.
 - Follow [Send sipnab's vCons to a vCon server](vcon-sipnab.md). Its
   [With Kamailio](vcon-sipnab.md#with-kamailio) section places the test call.
 
@@ -73781,10 +73827,10 @@ This guide covers that split only.
   /usr/local/etc/opensips/opensips.cfg: Permission denied`.**
   - OpenSIPS runs as `opensips` and cannot read its configuration.
   - `make install` creates `/usr/local/etc/opensips` readable by root alone.
-  - So give the group both the directory and the file, as in the step
-    "Configure OpenSIPS to record every call".
+  - So give the group both the directory and the file, as the steps "give it
+    a user and a unit" and "Check the configuration and start OpenSIPS" do.
   - The packages set this up themselves.
-  - But a file you wrote as root keeps root's group until that step changes
+  - But a file you wrote as root keeps root's group until those steps change
     it.
 - **The test call's `BYE` gets `404 Not here`.**
   - The caller ignored the route set.
@@ -79250,8 +79296,8 @@ so an agent that scans in a loop cannot keep an engine answering it.
   several engines, that engine's row in `engines` reads so, and sipnab asks
   the other engines.
 - The TUI and `--relay-sessions` spend no budget: the operator at the
-  terminal owns the host. Startup reconciliation keeps its own budget of 33
-  an hour, which no ask spends.
+  terminal owns the host. Startup reconciliation keeps its own budget, 66
+  transactions refilled at 33 an hour, which no ask spends.
 
 With several engines, sipnab asks every engine at once and each engine's
 calls one after another. An engine that answers neither its `list` nor the
@@ -83856,18 +83902,22 @@ every message twice. Here the SIP is on the wire, so the filter keeps UDP
 port 5060 and RTP. sipnab prints a notice at startup when it sees
 `--hep-allow` with that default filter.
 
-`--hep-listen` and `--hep-allow` are command-line flags only, with no
-configuration-file key. The interface and the filter can go in the
-configuration file instead:
+`--hep-listen` and `--hep-allow` also have configuration-file keys,
+`[hep] listen` and `[hep] allow`. The interface, the filter and the listener
+can all go in the configuration file:
 
 ```toml
 [capture]
 device = "any"
 bpf_filter = "udp port 5060 or udp[8] & 0xc0 = 0x80"
+
+[hep]
+listen = "127.0.0.1:9060"
+allow = ["127.0.0.1/32"]
 ```
 
 ```bash
-sudo sipnab -N --hep-listen 127.0.0.1:9060 --hep-allow 127.0.0.1/32 --duration 30 --report
+sudo sipnab -N --duration 30 --report
 ```
 
 `[sip] th_mapping_max` and `[sip] th_mapping_ttl_secs` set how many
@@ -84556,8 +84606,8 @@ Kamailio:
 - [Homer](homer.md#with-kamailio): Kamailio's `siptrace` module sends HEP.
 - [Prometheus](prometheus.md#with-kamailio): Kamailio's `xhttp_prom` module.
 - [TFPS](tfps.md): nothing changes. TFPS needs nothing from the SIP server.
-- [vCon server](vcon-server.md#with-kamailio-a-gap): a gap. Kamailio has no
-  SIPREC module, so it cannot record calls for the vCon server.
+- [vCon server](vcon-server.md#with-kamailio-a-gap): a gap. No Kamailio
+  release has a SIPREC module, so it cannot record calls for the vCon server.
   [sipnab's own vCons](vcon-sipnab.md#with-kamailio) are what a Kamailio stack
   can send it.
 
@@ -86309,6 +86359,9 @@ kill %1
 }
 ```
 
+The reply also carries a `capture_identity` object (the node, the instance
+and its generation counters), left out above.
+
 `timing_heuristic` and `identifier_match: false` say how sipnab matched the
 leg:
 
@@ -87912,7 +87965,9 @@ line on standard error, and to fail2ban. This page sets up each one.
 Every command and output on this page ran on 2026-11-03 with sipnab 0.5.232
 built from source, on Ubuntu 24.04.5 (aarch64, kernel 6.8.12), against the
 capture files named in each step. The live runs captured the loopback
-interface while `tcpreplay` replayed those files onto it.
+interface while `tcpreplay` replayed those files onto it. The commands that
+read a capture file ran again on 2026-12-18 with the 0.5.299 release and gave
+the same output, except the hook's JSON sizes, which show 0.5.299's.
 
 ## Before you start
 
@@ -87994,10 +88049,10 @@ cat /var/tmp/sipnab-dialog-events.log
 
 ```text
 1-1966@10.0.2.20 INVITE Trying sipp test json=782 bytes
-1-1966@10.0.2.20 INVITE InCall sipp test json=1175 bytes
-1-1966@10.0.2.20 INVITE Completed sipp test json=1336 bytes
+1-1966@10.0.2.20 INVITE InCall sipp test json=1139 bytes
+1-1966@10.0.2.20 INVITE Completed sipp test json=1300 bytes
 1-1968@10.0.2.20 INVITE Trying sipp test json=784 bytes
-1-1968@10.0.2.20 INVITE InCall sipp test json=1177 bytes
+1-1968@10.0.2.20 INVITE InCall sipp test json=1141 bytes
 ```
 
 Hooks run at the same time, so their lines can land out of order. In another
@@ -90383,6 +90438,22 @@ The review checked every row that day against the publisher's own text.
 [How the review read the sources](#how-the-review-read-the-sources) lists the rows that
 came from an archived copy of the official page.
 
+A second review on December 18, 2026 read these rows again on the
+publisher's own site, and found each as stated:
+
+- United States: 18 USC 2511(1)(a), (4)(a) and (2)(d); both FCC rows; the
+  Connecticut, Florida, Illinois, Maryland, Massachusetts, Michigan, Montana,
+  Nevada, New Hampshire, Pennsylvania, Washington and Delaware rows.
+- Canada: the Office of the Privacy Commissioner row.
+- United Kingdom: the Information Commissioner's Office row.
+- European Union: ePrivacy Directive Article 5(1); the European Electronic
+  Communications Code row; the EDPB guidelines; AI Act Articles 3(39) and
+  5(1)(f); the Austrian and Danish rows.
+- India: both rows.
+
+The second review did not reach the other rows: their publishers refused it,
+or it did not finish reading them. Those rows rest on the December 14 review.
+
 ## Questions to answer before you capture
 
 Answer each of these for your own deployment. The tables below help with the
@@ -90521,7 +90592,7 @@ the review read. The other member states are under
 |---|---|---|
 | Austria: Criminal Code, `StGB § 119 Abs. 1` | Whoever uses a device attached to a telecommunications or computer system, intending to learn the content of a message sent over it and not meant for them, faces imprisonment of up to two years. The offense needs the injured person's authorization to prosecute. | [ris.bka.gv.at, section 119](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10002296&Paragraf=119) |
 | Austria: Criminal Code, `StGB § 120 Abs. 1, 2 und 2a` | Whoever uses a sound recorder or a listening device to learn of another person's non-public statement that is not meant for them faces imprisonment of up to one year or a fine. So does whoever, without the speaker's agreement, gives a recording of a non-public statement to a third party it is not meant for. Recording a telecommunications message that is not meant for the recorder, with the same intent, carries up to three months or a fine. | [ris.bka.gv.at, section 120](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10002296&Paragraf=120) |
-| Denmark: Criminal Code, `straffeloven § 263, stk. 2, nr. 2` | Whoever, without right and with a device, secretly listens to or records statements made in private, telephone conversations or other conversations between other people, or a closed meeting they take no part in, faces a fine or imprisonment of up to six months. | [retsinformation.dk, consolidation of November 5, 2024](https://www.retsinformation.dk/eli/lta/2024/1145) |
+| Denmark: Criminal Code, `straffeloven § 263, stk. 2, nr. 2` | Whoever, without right and with a device, secretly listens to or records statements made in private, telephone conversations or other conversations between other people, or a closed meeting they take no part in, faces a fine or imprisonment of up to six months. | [retsinformation.dk, consolidation of December 15, 2026](https://www.retsinformation.dk/eli/lta/2026/1319) |
 | Finland: Criminal Code (39/1889), chapter 24, section 5, `rikoslaki 24 luku 5 §` | A person who unlawfully listens to or records with a technical device talk in a place of domestic privacy that is not intended for their knowledge commits eavesdropping. So does one who does it secretly elsewhere, where the speaker has no reason to believe a third party is listening. The penalty is a fine or imprisonment for at most one year. | [finlex.fi, Ministry of Justice translation](https://www.finlex.fi/en/legislation/translations/1889/eng/39-001) |
 | France: Penal Code, `Code pénal, article 226-1` | Capturing, recording or transmitting, without their author's consent, words spoken in private or in confidence, so as to intrude on another person's private life, carries one year of imprisonment and a fine of 45,000 euros. The article presumes consent when the act takes place in plain view of the people concerned and they do not object. | [legifrance.gouv.fr](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000049312755) |
 | France: CNIL guidance on listening to and recording calls at the workplace, in French | An employer may not listen to or record calls permanently or systematically unless a legal text provides for it. The employer must inform employees and the people they speak to, and tell callers of their right to object. The employer keeps recordings for six months at most unless a text sets another period. | [cnil.fr](https://www.cnil.fr/fr/lecoute-et-lenregistrement-des-appels-sur-le-lieu-de-travail) |
@@ -90828,7 +90899,7 @@ So this doubles as an index into the source.
 The diagrams here use the same mermaid `sequenceDiagram` form sipnab itself exports.
 
 - Press `E` in the Call Flow view to copy a diagram to the clipboard.
-- Or press `F2` and Tab through the save formats to Mermaid.
+- Or press `F2` and Tab through the save formats to HTML, a page holding the Mermaid diagram.
 - You can regenerate every one of them from a real capture.
 
 ## SIP
@@ -91003,8 +91074,9 @@ A re-INVITE with `a=sendonly` puts the far end on hold.
 
 - [`sdp.rs`](../../src/sip/sdp.rs) parses `sendonly`/`recvonly`/`inactive` into a direction on the media description.
 - The older [RFC 2543](https://www.rfc-editor.org/rfc/rfc2543.html) convention holds by setting the connection address to `c=0.0.0.0`.
-  - That is **not** recognized as hold here.
-  - Such a call reads as media simply stopping.
+  - The SDP timeline does **not** record it as hold.
+  - So the call's media seems to stop. The SIP lint reports it as
+    `SDP-3264-8.4-HOLD-CONNECTION-ZERO`.
 - Media stopping mid-call is therefore not automatically a fault.
   Check the SDP timeline before calling it one-way audio.
 
@@ -91103,11 +91175,13 @@ sequenceDiagram
 A B2BUA (SBC, PBX) terminates one call and originates another.
 So one human call is two Call-IDs with no shared identifier by default.
 
-[`dialog_store.rs`](../../src/sip/dialog_store.rs) correlates legs seven ways.
+[`dialog_store.rs`](../../src/sip/dialog_store.rs) correlates legs nine ways.
 Each has a confidence score and its own reported reason:
 
 | Reason | Score | Survives a B2BUA? |
 |---|---|---|
+| `TopologyHidingMapping` — an OpenSIPS `E_SIPNAB_TH_MAP` event names both legs | 100 | Yes |
+| `TopologyHidingCallid` — an OpenSIPS `topology_hiding("C")` Call-ID, decoded with the configured secret, and the From tags agree | 100 | Yes, when you set the secret |
 | `SessionId` — [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) `Session-ID` | 100 | **Yes, by design** |
 | `XCallId` — a configured header, none by default | 100 | Only if the SBC inserts it |
 | `ChargingVectorRelatedIcid` — [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) `related-icid` names the other leg's `icid-value` | 95 | Yes, when the B2BUA chose to emit it (`MAY`) |
@@ -91130,7 +91204,7 @@ The argument, and what is still unverified about it, is
 - It excludes `sess-version` deliberately.
   So a re-INVITE for hold or a codec change does not break the match.
 
-Two of those scores are 100, and they are not interchangeable.
+Four of those scores are 100. `SessionId` and `XCallId` are not interchangeable.
 
 - `SessionId` is a standard.
   Its entire purpose is surviving intermediaries that rewrite everything else.
@@ -92207,10 +92281,15 @@ It is an exposure with no error message attached to it.
 
 *How much of it* (`scope`):
 
-- `full` reaches everything on that surface.
+- `full` reaches everything on that surface except the actions that change
+  another system (`actions`, `admin`), live call audio (`audio`) and a fleet
+  center's call records (`fleet-report`).
 - `metrics` reaches `GET /metrics` and nothing else.
-- A `full` token satisfies every requirement.
-- A narrower one satisfies only its own.
+- `admin` satisfies every requirement except `audio` and `fleet-report`;
+  `actions` every one of those except `admin`; `full` every one except
+  `actions` and `admin`.
+- Only a token holding exactly `audio` or `fleet-report` satisfies that
+  scope. Any other scope satisfies only its own.
 
 **Why.**
 
@@ -92223,8 +92302,10 @@ It is an exposure with no error message attached to it.
 - For `scope`: sipnab decrypts TLS.
   - So `/v1/dialogs` and `/v1/streams` return message bodies — the call content itself.
   - Without a scope split, a monitoring system that needs one counter must hold the keys to all of it.
-  - That is the one division of the surface worth having.
-  - The rest of it is a single trust domain.
+  - That was the first division of the surface.
+  - Later scopes split it further: `read` (read-only MCP tools), `actions`
+    and `admin` (changing another system), `audio` (live call audio),
+    `inventory` and `fleet-report`.
 
 **Enforced by.** The `aud` check in [`verify_signed()`](../../src/auth.rs).
 
@@ -92612,7 +92693,7 @@ recommendation it implements.
 - A caveat, a limit or a disclosure belongs where its consumer looks.
 - Writing it somewhere else is not disclosure, and it reads as one.
 
-**Why.** Four defects in a single week shared this shape and nothing else:
+**Why.** Five defects shared this shape and nothing else:
 
 - `--portrange` dropped a third of the SIP in a capture.
   - The fix printed the loss beside the CLI summary, so a human saw it.
@@ -92652,7 +92733,7 @@ recommendation it implements.
 
 None of these were oversights in implementation.
 
-- In three of the four, someone had written the truth down carefully:
+- In most of them, someone had written the truth down carefully:
   - in a code comment
   - in a doc paragraph below the example
   - in a test whose name matched the invariant exactly
@@ -92707,7 +92788,7 @@ What follows is the map:
 
 | Tier | Files | Asserts |
 |---|---|---|
-| **CLI surface** | [`cli_test`](../../tests/cli_test.rs), [`cli_options_test`](../../tests/cli_options_test.rs), [`cli_help_test`](../../tests/cli_help_test.rs), [`cli_defaults_test`](../../tests/cli_defaults_test.rs), [`cli_flag_behavior_test`](../../tests/cli_flag_behavior_test.rs) | Parsing, the default value of every parameter, `--help` grouping across ~160 flags, and behavior for flags that were once untested. |
+| **CLI surface** | [`cli_test`](../../tests/cli_test.rs), [`cli_options_test`](../../tests/cli_options_test.rs), [`cli_help_test`](../../tests/cli_help_test.rs), [`cli_defaults_test`](../../tests/cli_defaults_test.rs), [`cli_flag_behavior_test`](../../tests/cli_flag_behavior_test.rs) | Parsing, the default value of every parameter, `--help` grouping across more than 400 flags, and behavior for flags that were once untested. |
 | **CLI golden** | [`cli_goldens`](../../tests/cli_goldens.rs) | `.trycmd` goldens under [`tests/cli/`](../../tests/cli) — exact stdout/stderr for a command line, run by [`tests/support/golden_cases.rs`](../../tests/support/golden_cases.rs) (the `trycmd` crate's format, without the crate). [`tests/cli/cookbook/`](../../tests/cli/cookbook) pins the output of every cookbook command [`check-cookbook.py`](../../scripts/check-cookbook.py) executes, one case per distinct command, run in a scratch directory because recipes write files. |
 | **Integration** | [`integration_test`](../../tests/integration_test.rs), [`capture_test`](../../tests/capture_test.rs), [`rtp_integration_test`](../../tests/rtp_integration_test.rs), [`pipeline_test`](../../tests/pipeline_test.rs), [`parse_path_test`](../../tests/parse_path_test.rs), [`bootstrap_test`](../../tests/bootstrap_test.rs), [`app_servers_test`](../../tests/app_servers_test.rs), [`config_test`](../../tests/config_test.rs) | Capture-to-output pipeline, and the library facades WS2 extracted from `main.rs` — bootstrap planning is a pure `Cli + Config → RunPlan` function precisely so these tests can reach it. `config_test` covers the step before planning: config discovery (`-f`, `SIPNAB_CONFIG`, `--no-config`, unknown-key warnings, the missing-file error) driven through the real binary's `--dump-config`. |
 | **TUI** | [`tui_snapshot_test`](../../tests/tui_snapshot_test.rs), [`tui_state_test`](../../tests/tui_state_test.rs), [`tui_e2e_test`](../../tests/tui_e2e_test.rs) | Rendered buffers via ratatui's `TestBackend` + `insta`; state-machine transitions; and end-to-end drives of the real binary inside `tmux`. See [TUI testing](tui-testing.md). |
@@ -93023,7 +93104,7 @@ Each one exists because the thing it guards silently rotted at least once.
 | [`wasm_exports_test`](../../tests/wasm_exports_test.rs) | The WASM binding loses an export the browser analyzer calls. |
 | [`site_journey_test`](../../tests/site_journey_test.rs) / [`mockup_alignment_test`](../../tests/mockup_alignment_test.rs) | A website journey breaks, or a terminal mockup on the site drifts from real output. Also the homepage's advertised numbers: the binary-size ceiling, the glibc floor, the throughput tiles (which must quote a figure that appears on the benchmarks page they link to), and the automated-test count, which the template must read from the file `pages.yml` generates rather than state as a number. It holds the standards cards to a canonical table naming the code symbol behind every item, the field the program emits for every quality metric, and a citation in `docs/` and the built site mirror, one card per standard. It also holds the homepage's four MCP examples to the files [`gen-mcp-examples.sh`](../../demos/gen-mcp-examples.sh) generated, and holds each of those to the claim the surrounding copy makes about it. That covers the second half of `live binary -> website/data/mcp-examples/*.json -> index.html`; `demos/gen-mcp-examples.sh --check` covers the first and needs a built binary, so the Linux leg of CI's Check job runs it against the binary that job builds. The homepage's voice-stack section must link exactly the guides in the "Your SIP server" and "Add to your voice stack" groups of the docs navigation, so a guide added to one reaches the other. |
 | [`config_examples_test`](../../tests/config_examples_test.rs) | A config sample in the docs no longer parses. |
-| [`doc_commands_run_test`](../../tests/doc_commands_run_test.rs) | A command shown in `docs/`, the README or a hand-written page under `website/content/` is one sipnab refuses. It extracts every line that starts with `sipnab` from every shell block, including a fence indented under a list item, through the same CommonMark fence rule as [`scripts/lib_markdown.py`](../../scripts/lib_markdown.py) (it checks the two parsers agree on every page), and RUNS 447 of the 496 against a capture that ships with the repository, several at a time, each in a directory and a home of its own, failing on a usage error rather than on a non-zero exit -- plenty of documented commands exit non-zero for honest reasons. A device or root example runs with a device name that cannot exist substituted for the one the page names, so its flags still parse in full; a server example runs under a shared wall-clock bound, because clap refuses in milliseconds and a process still alive after it necessarily parsed its arguments. Only two kinds never run, and it names both: a shell program rather than one invocation, and a command that would exec something of its own or attach to the kernel. A command matching neither fails the test. It prints its own coverage, because the difference between "352 ran" and "3 ran, 380 skipped" is the difference between a gate and a decoration. |
+| [`doc_commands_run_test`](../../tests/doc_commands_run_test.rs) | A command shown in `docs/`, the README or a hand-written page under `website/content/` is one sipnab refuses. It extracts every line that starts with `sipnab` from every shell block, including a fence indented under a list item, through the same CommonMark fence rule as [`scripts/lib_markdown.py`](../../scripts/lib_markdown.py) (it checks the two parsers agree on every page), and RUNS every one it can against a capture that ships with the repository, several at a time, each in a directory and a home of its own, failing on a usage error rather than on a non-zero exit -- plenty of documented commands exit non-zero for honest reasons. A device or root example runs with a device name that cannot exist substituted for the one the page names, so its flags still parse in full; a server example runs under a shared wall-clock bound, because clap refuses in milliseconds and a process still alive after it necessarily parsed its arguments. Only two kinds never run, and it names both: a shell program rather than one invocation, and a command that would exec something of its own or attach to the kernel. A command matching neither fails the test. It prints its own coverage, because the difference between "352 ran" and "3 ran, 380 skipped" is the difference between a gate and a decoration. |
 | [`examples_run_test`](../../tests/examples_run_test.rs) | A program in `examples/` no longer runs the way its own comment says, or prints something other than the output the comment shows. It runs every `cargo run` command the comments document (12, across all seven programs), except one under `sudo`, and holds `docs/library.md`'s count of the programs to the directory. |
 | [`release_surface_test`](../../tests/release_surface_test.rs) | A release adds a flag, MCP tool or REST route that no release note names, or a guide's Tested on names a sipnab release older than a flag its commands use. It reads the three lists at every release tag, with extractors it first holds to clap and the MCP router. |
 | [`homepage_claim_truth_test`](../../tests/homepage_claim_truth_test.rs) | A claim the homepage states in PROSE stops being true: the MCP tool counts and their read-only split, which released builds carry the `bpf` feature, what the installer actually puts on a host, a capability the static musl build does not have, the filter language's field and operator counts, a TUI key the page names that nothing binds, and a CLI flag the page names that does not exist, plus the `unsafe` count and the safety claim resting on it — the page said "memory-safe by construction" beside 88 `unsafe` blocks and no `forbid(unsafe_code)`. `site_journey_test` gates the tiles; this gates the sentences, because the two disagreed on one page for months. |
@@ -93126,7 +93207,7 @@ It names each binary to cargo with `--test`. A nextest filter alone would build 
 
 **The source gates, the hook's step 2.** `python3 scripts/pin-gates.py --source-gates` runs the pin gates and every source gate.
 A source gate is a test binary that reads the tree and neither runs nor links sipnab: no `CARGO_BIN_EXE`, `sipnab::`, `use sipnab` or `extern crate sipnab` in its source or in a file it includes as a module.
-On 2026-12-02 that was 151 of the 534 test binaries under `tests/`.
+On 2026-12-18, `python3 scripts/pin-gates.py --source-gates --list`, which names the pin gates and the source gates together, named 152 of the 542 test binaries under `tests/`.
 The pre-commit hook runs it as its step 2, with `--allow-untracked`: the pins count the index, which is what the commit holds.
 Until 2026-12-02 that step ran the whole suite and its doctests (a mean of 590 to 671 seconds in the step logs of three worktrees), and the hook ran the script tests too (351 to 622 seconds). CI's `test` and `check` jobs run both on the exact tree a pull request holds, so the hook left them to CI.
 [`.config/precheck-skip.txt`](../../.config/precheck-skip.txt) names the slow source gates it leaves to CI's suite, one `!name reason` a line, and `pin-gates.py` refuses a line that names no source gate.
@@ -93506,7 +93587,7 @@ The borrow checker stops at an `unsafe` block. Miri is what looks inside one.
 
 - It stops at a read or write outside an allocation, a use after free, a reference made from a dangling or misaligned pointer, an invalid value, a data race and a leak.
 - It checks only what a test executes. A line no test reaches gets no verdict.
-- The `miri` job of `ci.yml` runs on each push and pull request, and `ci-success` needs it.
+- The `miri` job of `ci-extended.yml` runs on each push to main and each pull request from a branch of this repository, and `ci-extended-success` needs it. It is not among the checks a merge requires.
   - [`ops/miri/unit-tests.txt`](../../ops/miri/unit-tests.txt) lists the unit tests it runs: one module filter or one `--skip=` a line, each skip with its reason.
   - It also runs every test of the [`sipnab-bpf-types`](../../crates/sipnab-bpf-types) crate.
   - The job fails when a listed module ran no test, which a renamed module would otherwise hide.
@@ -93604,7 +93685,7 @@ Kani then checks every value those inputs can take within the harness's bound, n
 - The harnesses sit in a `proofs` module behind `#[cfg(kani)]`, beside the code they prove.
   - Only `cargo kani` sets that flag, so no build, test run, lint or coverage run compiles them.
   - `build.rs` declares the flag, which keeps `unexpected_cfgs` quiet.
-- The `kani` job of `ci.yml` proves every harness on each push and pull request, and `ci-success` needs it.
+- The `kani` job of `ci-extended.yml` proves every harness on each push to main and each pull request from a branch of this repository, and `ci-extended-success` needs it. It is not among the checks a merge requires.
   - The job fails when the count Kani proved is not the count of `#[kani::proof]` attributes under `src/`.
     `cargo kani` alone succeeds when it finds no harness.
   - It proves the library (`--lib`), so a harness belongs in a module of the library.
@@ -93793,7 +93874,7 @@ reads an older-stamped message after a newer one, as on an `-I` set whose
 files overlap in time. [Which dialog time to read](../output-formats.md#which-dialog-time-to-read-updated_at-or-latest_message_at)
 is the user-facing how-to.
 
-The tests, by what they check. SUCCESS: a reader gives the right answer.
+The tests, by what they check, as the author of this section classified them. SUCCESS: a reader gives the right answer.
 FAILURE: sipnab refuses a wrong answer, or it does not happen. EDGE: a boundary or a
 degenerate input.
 
@@ -93853,7 +93934,7 @@ pipeline when the writer still has output: the writer dies of SIGPIPE (141).
 The 2026-11-08 sweep found 53 such sites in tracked scripts and workflows and
 changed every one. The gate and its matcher keep the pattern out.
 
-The tests, by what they check. SUCCESS: the gate accepts a safe form, or it
+The tests, by what they check, as the author of this section classified them. SUCCESS: the gate accepts a safe form, or it
 runs correctly. FAILURE: the gate flags an unsafe form, or it loses the race. EDGE: text
 that only looks like a pipe, or a position that must stay exact.
 
@@ -93877,7 +93958,7 @@ reconciliation budget refills ([`src/relay/budget.rs`](../../src/relay/budget.rs
 and [The control-transaction budget, and how it refills](../relay-engines.md#the-control-transaction-budget-and-how-it-refills)
 are the user-facing how-to.
 
-The tests, by what they check. SUCCESS: sipnab asks the engines and they
+The tests, by what they check, as the author of this section classified them. SUCCESS: sipnab asks the engines and they
 answer, or the budget grants what it should. FAILURE: an engine is dead or answers cut
 short, a budget refuses, or a read fails. EDGE: answers out of order, limits,
 clock readings out of order, and degenerate inputs.
@@ -98565,7 +98646,8 @@ These tests drive the real binary inside a detached `tmux` session. They do not 
 cargo test --features tui --test tui_e2e_test -- --ignored
 ```
 
-These tests are slower (~2s each). They may be flaky in CI.
+These tests are slower than the others: each starts sipnab in tmux and waits
+for the screen it expects. They may be flaky in CI.
 
 ## Bare-PTY stop tests (tests/tui_lost_terminal_test.rs)
 
@@ -98607,9 +98689,9 @@ cargo test --features tui --test tui_lost_terminal_test
   after it).
 
 ### How to verify
-All tests pass, and the run takes a few seconds:
-`input_crossterm_leaves_unread_does_not_make_the_tui_spin` measures CPU over
-4 s, and the stalled-reader tests each wait out a 3 s stall.
+All tests pass, and the run takes at least a few seconds:
+`input_crossterm_leaves_unread_does_not_make_the_tui_spin` waits 1 s and then
+measures CPU over 3 s, and the stalled-reader tests each wait out a 3 s stall.
 
 ### Troubleshooting
 - `the terminal was still open after sipnab exited`: a process other than
@@ -101520,16 +101602,17 @@ The reference rows for these flags state behavior only. The reasons:
 `--rtpengine-control` on `-I <file>` sends nothing and does not refuse the run:
 sipnab logs a warning and analyzes the file, still decoding any relay control
 traffic in the capture. `--relay-stats`, `--relay-stats-call`,
-`--relay-stats-list`, `--relay-compare` and `--relay-stats-interval` each log an
-ERROR line naming why they do not ask, and the run still exits `0`. The
+`--relay-stats-list`, `--relay-compare` and `--relay-stats-interval` each refuse
+the run before it reads the file, with one line naming why they do not ask,
+and exit `2`. The
 control client in [`src/rtpengine/`](../../src/rtpengine/) has no command value
 for `offer`, `answer`, `delete` or `start recording`, so sipnab can send only
 `list`, `statistics` and `query`.
 
 ### HEP sender: the 3-second connect timeout
 
-`HEP_SEND_CONNECT_TIMEOUT` in [`src/capture/hep.rs`](../../src/capture/hep.rs)
-is 3 seconds. A TCP sender's first retransmission timeout is one second and
+`DEFAULT_HEP_SEND_TIMEOUT` in [`src/cli.rs`](../../src/cli.rs) is 3 seconds
+(`--hep-send-timeout`, `[hep] send_timeout_secs`). A TCP sender's first retransmission timeout is one second and
 doubles on each expiry ([RFC 6298](https://www.rfc-editor.org/rfc/rfc6298.html), sections 2.1 and 5.5), so 3 seconds lets the
 SYN and one retransmission go unanswered. Without it, a collector whose host or
 firewall drops the SYN held forwarding, and the shutdown waiting on it, for the

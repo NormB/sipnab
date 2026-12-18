@@ -174,7 +174,7 @@ The Description column quotes [RFC 3261 section 20](https://www.rfc-editor.org/r
 | Response-Key (Deprecated) |  | [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) |  |
 | Response-Source |  | [3GPP TS 24.229 v15.11.0](https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=1055) |  |
 | Restoration-Info |  | [3GPP TS 24.229 v12.14.0](https://portal.3gpp.org/desktopmodules/Specifications/SpecificationDetails.aspx?specificationId=1055) |  |
-| Retry-After |  | [RFC 3261 section 20.33](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.33) | The Retry-After header field can be used with a 500 (Server Internal Error) or 503 (Service Unavailable) response to indicate how long the service is expected to be unavailable to the requesting client and with |
+| Retry-After |  | [RFC 3261 section 20.33](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.33) | The Retry-After header field can be used with a 500 (Server Internal Error) or 503 (Service Unavailable) response to indicate how long the service is expected to be unavailable to the requesting client and with a 404 (Not Found), 413 (Request Entity Too Large), 480 (Temporarily Unavailable), 486 (Busy Here), 600 (Busy), or 603 (Decline) response to indicate when the called party anticipates being available again. |
 | Route |  | [RFC 3261 section 20.34](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.34) | The Route header field is used to force routing for a request through the listed set of proxies. |
 | RSeq |  | [RFC 3262](https://www.rfc-editor.org/rfc/rfc3262.html) |  |
 | Security-Client |  | [RFC 3329](https://www.rfc-editor.org/rfc/rfc3329.html) |  |
@@ -198,7 +198,7 @@ The Description column quotes [RFC 3261 section 20](https://www.rfc-editor.org/r
 | Unsupported |  | [RFC 3261 section 20.40](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.40) | The Unsupported header field lists the features not supported by the UAS. |
 | User-Agent |  | [RFC 3261 section 20.41](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.41) | The User-Agent header field contains information about the UAC originating the request. |
 | User-to-User |  | [RFC 7433](https://www.rfc-editor.org/rfc/rfc7433.html) |  |
-| Via | `v` | [RFC 3261 section 20.42](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.42) | The Via header field indicates the path taken by the request so far and indicates the path that should be followed in routing responses. |
+| Via | `v` | [RFC 3261 section 20.42](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.42), [RFC 7118](https://www.rfc-editor.org/rfc/rfc7118.html) | The Via header field indicates the path taken by the request so far and indicates the path that should be followed in routing responses. |
 | Warning |  | [RFC 3261 section 20.43](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.43) | The Warning header field is used to carry additional information about the status of a response. |
 | WWW-Authenticate |  | [RFC 3261 section 20.44](https://www.rfc-editor.org/rfc/rfc3261.html#section-20.44) | A WWW-Authenticate header field value contains an authentication challenge. |
 

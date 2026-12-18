@@ -40,6 +40,22 @@ The review checked every row that day against the publisher's own text.
 [How the review read the sources](#how-the-review-read-the-sources) lists the rows that
 came from an archived copy of the official page.
 
+A second review on December 18, 2026 read these rows again on the
+publisher's own site, and found each as stated:
+
+- United States: 18 USC 2511(1)(a), (4)(a) and (2)(d); both FCC rows; the
+  Connecticut, Florida, Illinois, Maryland, Massachusetts, Michigan, Montana,
+  Nevada, New Hampshire, Pennsylvania, Washington and Delaware rows.
+- Canada: the Office of the Privacy Commissioner row.
+- United Kingdom: the Information Commissioner's Office row.
+- European Union: ePrivacy Directive Article 5(1); the European Electronic
+  Communications Code row; the EDPB guidelines; AI Act Articles 3(39) and
+  5(1)(f); the Austrian and Danish rows.
+- India: both rows.
+
+The second review did not reach the other rows: their publishers refused it,
+or it did not finish reading them. Those rows rest on the December 14 review.
+
 ## Questions to answer before you capture
 
 Answer each of these for your own deployment. The tables below help with the
@@ -178,7 +194,7 @@ the review read. The other member states are under
 |---|---|---|
 | Austria: Criminal Code, `StGB § 119 Abs. 1` | Whoever uses a device attached to a telecommunications or computer system, intending to learn the content of a message sent over it and not meant for them, faces imprisonment of up to two years. The offense needs the injured person's authorization to prosecute. | [ris.bka.gv.at, section 119](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10002296&Paragraf=119) |
 | Austria: Criminal Code, `StGB § 120 Abs. 1, 2 und 2a` | Whoever uses a sound recorder or a listening device to learn of another person's non-public statement that is not meant for them faces imprisonment of up to one year or a fine. So does whoever, without the speaker's agreement, gives a recording of a non-public statement to a third party it is not meant for. Recording a telecommunications message that is not meant for the recorder, with the same intent, carries up to three months or a fine. | [ris.bka.gv.at, section 120](https://www.ris.bka.gv.at/NormDokument.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10002296&Paragraf=120) |
-| Denmark: Criminal Code, `straffeloven § 263, stk. 2, nr. 2` | Whoever, without right and with a device, secretly listens to or records statements made in private, telephone conversations or other conversations between other people, or a closed meeting they take no part in, faces a fine or imprisonment of up to six months. | [retsinformation.dk, consolidation of November 5, 2024](https://www.retsinformation.dk/eli/lta/2024/1145) |
+| Denmark: Criminal Code, `straffeloven § 263, stk. 2, nr. 2` | Whoever, without right and with a device, secretly listens to or records statements made in private, telephone conversations or other conversations between other people, or a closed meeting they take no part in, faces a fine or imprisonment of up to six months. | [retsinformation.dk, consolidation of December 15, 2026](https://www.retsinformation.dk/eli/lta/2026/1319) |
 | Finland: Criminal Code (39/1889), chapter 24, section 5, `rikoslaki 24 luku 5 §` | A person who unlawfully listens to or records with a technical device talk in a place of domestic privacy that is not intended for their knowledge commits eavesdropping. So does one who does it secretly elsewhere, where the speaker has no reason to believe a third party is listening. The penalty is a fine or imprisonment for at most one year. | [finlex.fi, Ministry of Justice translation](https://www.finlex.fi/en/legislation/translations/1889/eng/39-001) |
 | France: Penal Code, `Code pénal, article 226-1` | Capturing, recording or transmitting, without their author's consent, words spoken in private or in confidence, so as to intrude on another person's private life, carries one year of imprisonment and a fine of 45,000 euros. The article presumes consent when the act takes place in plain view of the people concerned and they do not object. | [legifrance.gouv.fr](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000049312755) |
 | France: CNIL guidance on listening to and recording calls at the workplace, in French | An employer may not listen to or record calls permanently or systematically unless a legal text provides for it. The employer must inform employees and the people they speak to, and tell callers of their right to object. The employer keeps recordings for six months at most unless a text sets another period. | [cnil.fr](https://www.cnil.fr/fr/lecoute-et-lenregistrement-des-appels-sur-le-lieu-de-travail) |

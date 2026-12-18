@@ -155,7 +155,8 @@ There is no daemon, no database, and no runtime to install.
   - and a sequence-space loss map that distinguishes bursty loss from diffuse
     loss.
 - It decodes [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733.html) DTMF.
-- It exports G.711 (PCMU/PCMA) and Opus streams as audio.
+- It exports G.711 (PCMU/PCMA), G.722, Opus and, after `sipnab g729 install`,
+  G.729 streams as audio.
 
 **Decrypt.**
 

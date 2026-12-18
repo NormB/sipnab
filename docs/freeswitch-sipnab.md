@@ -238,6 +238,9 @@ kill %1
 }
 ```
 
+The reply also carries a `capture_identity` object (the node, the instance
+and its generation counters), left out above.
+
 `timing_heuristic` and `identifier_match: false` say how sipnab matched the
 leg:
 

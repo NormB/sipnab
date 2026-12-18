@@ -27,7 +27,7 @@ What follows is the map:
 
 | Tier | Files | Asserts |
 |---|---|---|
-| **CLI surface** | [`cli_test`](../../tests/cli_test.rs), [`cli_options_test`](../../tests/cli_options_test.rs), [`cli_help_test`](../../tests/cli_help_test.rs), [`cli_defaults_test`](../../tests/cli_defaults_test.rs), [`cli_flag_behavior_test`](../../tests/cli_flag_behavior_test.rs) | Parsing, the default value of every parameter, `--help` grouping across ~160 flags, and behavior for flags that were once untested. |
+| **CLI surface** | [`cli_test`](../../tests/cli_test.rs), [`cli_options_test`](../../tests/cli_options_test.rs), [`cli_help_test`](../../tests/cli_help_test.rs), [`cli_defaults_test`](../../tests/cli_defaults_test.rs), [`cli_flag_behavior_test`](../../tests/cli_flag_behavior_test.rs) | Parsing, the default value of every parameter, `--help` grouping across more than 400 flags, and behavior for flags that were once untested. |
 | **CLI golden** | [`cli_goldens`](../../tests/cli_goldens.rs) | `.trycmd` goldens under [`tests/cli/`](../../tests/cli) — exact stdout/stderr for a command line, run by [`tests/support/golden_cases.rs`](../../tests/support/golden_cases.rs) (the `trycmd` crate's format, without the crate). [`tests/cli/cookbook/`](../../tests/cli/cookbook) pins the output of every cookbook command [`check-cookbook.py`](../../scripts/check-cookbook.py) executes, one case per distinct command, run in a scratch directory because recipes write files. |
 | **Integration** | [`integration_test`](../../tests/integration_test.rs), [`capture_test`](../../tests/capture_test.rs), [`rtp_integration_test`](../../tests/rtp_integration_test.rs), [`pipeline_test`](../../tests/pipeline_test.rs), [`parse_path_test`](../../tests/parse_path_test.rs), [`bootstrap_test`](../../tests/bootstrap_test.rs), [`app_servers_test`](../../tests/app_servers_test.rs), [`config_test`](../../tests/config_test.rs) | Capture-to-output pipeline, and the library facades WS2 extracted from `main.rs` — bootstrap planning is a pure `Cli + Config → RunPlan` function precisely so these tests can reach it. `config_test` covers the step before planning: config discovery (`-f`, `SIPNAB_CONFIG`, `--no-config`, unknown-key warnings, the missing-file error) driven through the real binary's `--dump-config`. |
 | **TUI** | [`tui_snapshot_test`](../../tests/tui_snapshot_test.rs), [`tui_state_test`](../../tests/tui_state_test.rs), [`tui_e2e_test`](../../tests/tui_e2e_test.rs) | Rendered buffers via ratatui's `TestBackend` + `insta`; state-machine transitions; and end-to-end drives of the real binary inside `tmux`. See [TUI testing](tui-testing.md). |
@@ -343,7 +343,7 @@ Each one exists because the thing it guards silently rotted at least once.
 | [`wasm_exports_test`](../../tests/wasm_exports_test.rs) | The WASM binding loses an export the browser analyzer calls. |
 | [`site_journey_test`](../../tests/site_journey_test.rs) / [`mockup_alignment_test`](../../tests/mockup_alignment_test.rs) | A website journey breaks, or a terminal mockup on the site drifts from real output. Also the homepage's advertised numbers: the binary-size ceiling, the glibc floor, the throughput tiles (which must quote a figure that appears on the benchmarks page they link to), and the automated-test count, which the template must read from the file `pages.yml` generates rather than state as a number. It holds the standards cards to a canonical table naming the code symbol behind every item, the field the program emits for every quality metric, and a citation in `docs/` and the built site mirror, one card per standard. It also holds the homepage's four MCP examples to the files [`gen-mcp-examples.sh`](../../demos/gen-mcp-examples.sh) generated, and holds each of those to the claim the surrounding copy makes about it. That covers the second half of `live binary -> website/data/mcp-examples/*.json -> index.html`; `demos/gen-mcp-examples.sh --check` covers the first and needs a built binary, so the Linux leg of CI's Check job runs it against the binary that job builds. The homepage's voice-stack section must link exactly the guides in the "Your SIP server" and "Add to your voice stack" groups of the docs navigation, so a guide added to one reaches the other. |
 | [`config_examples_test`](../../tests/config_examples_test.rs) | A config sample in the docs no longer parses. |
-| [`doc_commands_run_test`](../../tests/doc_commands_run_test.rs) | A command shown in `docs/`, the README or a hand-written page under `website/content/` is one sipnab refuses. It extracts every line that starts with `sipnab` from every shell block, including a fence indented under a list item, through the same CommonMark fence rule as [`scripts/lib_markdown.py`](../../scripts/lib_markdown.py) (it checks the two parsers agree on every page), and RUNS 447 of the 496 against a capture that ships with the repository, several at a time, each in a directory and a home of its own, failing on a usage error rather than on a non-zero exit -- plenty of documented commands exit non-zero for honest reasons. A device or root example runs with a device name that cannot exist substituted for the one the page names, so its flags still parse in full; a server example runs under a shared wall-clock bound, because clap refuses in milliseconds and a process still alive after it necessarily parsed its arguments. Only two kinds never run, and it names both: a shell program rather than one invocation, and a command that would exec something of its own or attach to the kernel. A command matching neither fails the test. It prints its own coverage, because the difference between "352 ran" and "3 ran, 380 skipped" is the difference between a gate and a decoration. |
+| [`doc_commands_run_test`](../../tests/doc_commands_run_test.rs) | A command shown in `docs/`, the README or a hand-written page under `website/content/` is one sipnab refuses. It extracts every line that starts with `sipnab` from every shell block, including a fence indented under a list item, through the same CommonMark fence rule as [`scripts/lib_markdown.py`](../../scripts/lib_markdown.py) (it checks the two parsers agree on every page), and RUNS every one it can against a capture that ships with the repository, several at a time, each in a directory and a home of its own, failing on a usage error rather than on a non-zero exit -- plenty of documented commands exit non-zero for honest reasons. A device or root example runs with a device name that cannot exist substituted for the one the page names, so its flags still parse in full; a server example runs under a shared wall-clock bound, because clap refuses in milliseconds and a process still alive after it necessarily parsed its arguments. Only two kinds never run, and it names both: a shell program rather than one invocation, and a command that would exec something of its own or attach to the kernel. A command matching neither fails the test. It prints its own coverage, because the difference between "352 ran" and "3 ran, 380 skipped" is the difference between a gate and a decoration. |
 | [`examples_run_test`](../../tests/examples_run_test.rs) | A program in `examples/` no longer runs the way its own comment says, or prints something other than the output the comment shows. It runs every `cargo run` command the comments document (12, across all seven programs), except one under `sudo`, and holds `docs/library.md`'s count of the programs to the directory. |
 | [`release_surface_test`](../../tests/release_surface_test.rs) | A release adds a flag, MCP tool or REST route that no release note names, or a guide's Tested on names a sipnab release older than a flag its commands use. It reads the three lists at every release tag, with extractors it first holds to clap and the MCP router. |
 | [`homepage_claim_truth_test`](../../tests/homepage_claim_truth_test.rs) | A claim the homepage states in PROSE stops being true: the MCP tool counts and their read-only split, which released builds carry the `bpf` feature, what the installer actually puts on a host, a capability the static musl build does not have, the filter language's field and operator counts, a TUI key the page names that nothing binds, and a CLI flag the page names that does not exist, plus the `unsafe` count and the safety claim resting on it — the page said "memory-safe by construction" beside 88 `unsafe` blocks and no `forbid(unsafe_code)`. `site_journey_test` gates the tiles; this gates the sentences, because the two disagreed on one page for months. |
@@ -446,7 +446,7 @@ It names each binary to cargo with `--test`. A nextest filter alone would build 
 
 **The source gates, the hook's step 2.** `python3 scripts/pin-gates.py --source-gates` runs the pin gates and every source gate.
 A source gate is a test binary that reads the tree and neither runs nor links sipnab: no `CARGO_BIN_EXE`, `sipnab::`, `use sipnab` or `extern crate sipnab` in its source or in a file it includes as a module.
-On 2026-12-02 that was 151 of the 534 test binaries under `tests/`.
+On 2026-12-18, `python3 scripts/pin-gates.py --source-gates --list`, which names the pin gates and the source gates together, named 152 of the 542 test binaries under `tests/`.
 The pre-commit hook runs it as its step 2, with `--allow-untracked`: the pins count the index, which is what the commit holds.
 Until 2026-12-02 that step ran the whole suite and its doctests (a mean of 590 to 671 seconds in the step logs of three worktrees), and the hook ran the script tests too (351 to 622 seconds). CI's `test` and `check` jobs run both on the exact tree a pull request holds, so the hook left them to CI.
 [`.config/precheck-skip.txt`](../../.config/precheck-skip.txt) names the slow source gates it leaves to CI's suite, one `!name reason` a line, and `pin-gates.py` refuses a line that names no source gate.
@@ -826,7 +826,7 @@ The borrow checker stops at an `unsafe` block. Miri is what looks inside one.
 
 - It stops at a read or write outside an allocation, a use after free, a reference made from a dangling or misaligned pointer, an invalid value, a data race and a leak.
 - It checks only what a test executes. A line no test reaches gets no verdict.
-- The `miri` job of `ci.yml` runs on each push and pull request, and `ci-success` needs it.
+- The `miri` job of `ci-extended.yml` runs on each push to main and each pull request from a branch of this repository, and `ci-extended-success` needs it. It is not among the checks a merge requires.
   - [`ops/miri/unit-tests.txt`](../../ops/miri/unit-tests.txt) lists the unit tests it runs: one module filter or one `--skip=` a line, each skip with its reason.
   - It also runs every test of the [`sipnab-bpf-types`](../../crates/sipnab-bpf-types) crate.
   - The job fails when a listed module ran no test, which a renamed module would otherwise hide.
@@ -924,7 +924,7 @@ Kani then checks every value those inputs can take within the harness's bound, n
 - The harnesses sit in a `proofs` module behind `#[cfg(kani)]`, beside the code they prove.
   - Only `cargo kani` sets that flag, so no build, test run, lint or coverage run compiles them.
   - `build.rs` declares the flag, which keeps `unexpected_cfgs` quiet.
-- The `kani` job of `ci.yml` proves every harness on each push and pull request, and `ci-success` needs it.
+- The `kani` job of `ci-extended.yml` proves every harness on each push to main and each pull request from a branch of this repository, and `ci-extended-success` needs it. It is not among the checks a merge requires.
   - The job fails when the count Kani proved is not the count of `#[kani::proof]` attributes under `src/`.
     `cargo kani` alone succeeds when it finds no harness.
   - It proves the library (`--lib`), so a harness belongs in a module of the library.
@@ -1113,7 +1113,7 @@ reads an older-stamped message after a newer one, as on an `-I` set whose
 files overlap in time. [Which dialog time to read](../output-formats.md#which-dialog-time-to-read-updated_at-or-latest_message_at)
 is the user-facing how-to.
 
-The tests, by what they check. SUCCESS: a reader gives the right answer.
+The tests, by what they check, as the author of this section classified them. SUCCESS: a reader gives the right answer.
 FAILURE: sipnab refuses a wrong answer, or it does not happen. EDGE: a boundary or a
 degenerate input.
 
@@ -1173,7 +1173,7 @@ pipeline when the writer still has output: the writer dies of SIGPIPE (141).
 The 2026-11-08 sweep found 53 such sites in tracked scripts and workflows and
 changed every one. The gate and its matcher keep the pattern out.
 
-The tests, by what they check. SUCCESS: the gate accepts a safe form, or it
+The tests, by what they check, as the author of this section classified them. SUCCESS: the gate accepts a safe form, or it
 runs correctly. FAILURE: the gate flags an unsafe form, or it loses the race. EDGE: text
 that only looks like a pipe, or a position that must stay exact.
 
@@ -1197,7 +1197,7 @@ reconciliation budget refills ([`src/relay/budget.rs`](../../src/relay/budget.rs
 and [The control-transaction budget, and how it refills](../relay-engines.md#the-control-transaction-budget-and-how-it-refills)
 are the user-facing how-to.
 
-The tests, by what they check. SUCCESS: sipnab asks the engines and they
+The tests, by what they check, as the author of this section classified them. SUCCESS: sipnab asks the engines and they
 answer, or the budget grants what it should. FAILURE: an engine is dead or answers cut
 short, a budget refuses, or a read fails. EDGE: answers out of order, limits,
 clock readings out of order, and degenerate inputs.

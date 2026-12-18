@@ -122,16 +122,17 @@ The reference rows for these flags state behavior only. The reasons:
 `--rtpengine-control` on `-I <file>` sends nothing and does not refuse the run:
 sipnab logs a warning and analyzes the file, still decoding any relay control
 traffic in the capture. `--relay-stats`, `--relay-stats-call`,
-`--relay-stats-list`, `--relay-compare` and `--relay-stats-interval` each log an
-ERROR line naming why they do not ask, and the run still exits `0`. The
+`--relay-stats-list`, `--relay-compare` and `--relay-stats-interval` each refuse
+the run before it reads the file, with one line naming why they do not ask,
+and exit `2`. The
 control client in [`src/rtpengine/`](https://github.com/NormB/sipnab/blob/main/src/rtpengine) has no command value
 for `offer`, `answer`, `delete` or `start recording`, so sipnab can send only
 `list`, `statistics` and `query`.
 
 ### HEP sender: the 3-second connect timeout
 
-`HEP_SEND_CONNECT_TIMEOUT` in [`src/capture/hep.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs)
-is 3 seconds. A TCP sender's first retransmission timeout is one second and
+`DEFAULT_HEP_SEND_TIMEOUT` in [`src/cli.rs`](https://github.com/NormB/sipnab/blob/main/src/cli.rs) is 3 seconds
+(`--hep-send-timeout`, `[hep] send_timeout_secs`). A TCP sender's first retransmission timeout is one second and
 doubles on each expiry ([RFC 6298](https://www.rfc-editor.org/rfc/rfc6298.html), sections 2.1 and 5.5), so 3 seconds lets the
 SYN and one retransmission go unanswered. Without it, a collector whose host or
 firewall drops the SYN held forwarding, and the shutdown waiting on it, for the
