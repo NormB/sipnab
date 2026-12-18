@@ -108,7 +108,8 @@ dialog. For these rows that is the REGISTER, SUBSCRIBE or OPTIONS answer:
 - a NAT mismatch,
 - retransmits,
 - slow setup,
-- a media asymmetry.
+- a media asymmetry,
+- media that started long after the answer (late media).
 
 Combined with `--report`, it prints the same table, filtered to those calls:
 

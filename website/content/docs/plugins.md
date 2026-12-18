@@ -81,8 +81,10 @@ default feature set.
 
 ## Before you start
 
-- **A sipnab with the `plugins` feature.** Every release package has it.
-  `sipnab --version` lists `plugins` among the features. A source build needs
+- **A sipnab with the `plugins` feature.** The gnu tarballs, the full `.deb`
+  and `.rpm` packages and the macOS tarball have it; the static musl tarballs
+  and the `-noaudio` packages do not. `sipnab --version` lists `plugins`
+  among the features. A source build needs
   `--features plugins` or `--features full`.
 - **Rust with the `wasm32-unknown-unknown` target,** to build a plugin:
   `rustup target add wasm32-unknown-unknown`.
@@ -120,7 +122,7 @@ Target `wasm32-unknown-unknown`. `std` works there.
 - But it needs its own allocator and panic handler.
 - That is a lot of ceremony for a detection.
 
-### Three exports, and nothing imported
+### Three exports the host looks up, and nothing imported
 
 ```rust
 #[unsafe(no_mangle)]
@@ -135,7 +137,9 @@ pub unsafe extern "C" fn sipnab_analyze(ptr: i32, len: i32) -> i64 {
 }
 ```
 
-There is no deallocator. That is deliberate rather than an omission.
+The host looks up these three exports and nothing else. There is no
+deallocator in the contract. That is deliberate rather than an omission. (The
+worked example also exports a `sipnab_dealloc`, which the host never calls.)
 
 - sipnab instantiates the module once per dialog.
 - It drops the store when `sipnab_analyze` returns.
@@ -224,7 +228,7 @@ INCOMPLETE RUN — this report does not describe the whole capture:
 |---|---|
 | `plugin <path>: cannot read plugin: <path>: No such file or directory (os error 2)` | The path is wrong. `cargo build` writes the module under `target/wasm32-unknown-unknown/release/`. |
 | `plugin <path>: not a valid WASM module:`, then the parser's report | The file is not a WebAssembly module. Build with `--target wasm32-unknown-unknown`, and pass the `.wasm` file. |
-| `Error: unexpected argument '--plugin' found`, and exit `2` | The build left out the `plugins` feature, so the binary has no `--plugin` flag. `sipnab --version` lists the features. Every release package has `plugins`, through `full`. A source build needs `--features plugins` or `--features full`. |
+| `Error: unexpected argument '--plugin' found`, and exit `2` | The build left out the `plugins` feature, so the binary has no `--plugin` flag. `sipnab --version` lists the features. The gnu tarballs, the full `.deb`/`.rpm` and the macOS tarball have `plugins`, through `full`; the musl tarballs and the `-noaudio` packages do not. A source build needs `--features plugins` or `--features full`. |
 
 A plugin that loads and then fails on one dialog drops only its findings for
 that dialog, and the run goes on: see `plugin {} on {}: {e}` in

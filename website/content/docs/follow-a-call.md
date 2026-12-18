@@ -42,9 +42,9 @@ sipnab -I tests/pcap-samples/b2bua-asterisk.pcapng --correlate b2bua-caller-synt
 
 ```text
 Legs correlated with b2bua-caller-synth@203.0.113.1: 1 leg
-Leg                                 Strategy          Method  Score  Match  Gap ms
-----------------------------------------------------------------------------------
-b2bua-leg-synth@203.0.113.101:5060  timing_heuristic  timing  50     guess  3
+Leg                                 Strategy          Method  Score  Match  Gap ms  TH
+--------------------------------------------------------------------------------------
+b2bua-leg-synth@203.0.113.101:5060  timing_heuristic  timing  50     guess  3       -
 Every leg here is a timing guess: no identifier ties it to this call.
 ```
 
@@ -72,10 +72,10 @@ sipnab -I tests/fixtures/session-id/opensips-4.0-th-session-id.pcap --call-tree 
 
 ```text
 Call tree from 1-sid-call@example.com: 2 legs, depth 1, 13 messages, 0 timing guesses
-Leg                                       Strategy    Method  Score  Match       Followed
------------------------------------------------------------------------------------------
-1-sid-call@example.com                    root        -       -      -           yes
-  DLGCH_fl0WBzdkMzIjHCULKyg9IyMVSw08JA--  session_id  header  100    identifier  yes
+Leg                                       Strategy    Method  Score  Match       Followed  TH
+----------------------------------------------------------------------------------------------------
+1-sid-call@example.com                    root        -       -      -           yes       -
+  DLGCH_fl0WBzdkMzIjHCULKyg9IyMVSw08JA--  session_id  header  100    identifier  yes       no_secret
 ```
 
 - Each hop indents the leg two more spaces.
@@ -202,9 +202,9 @@ sipnab -I tests/fixtures/session-id/opensips-4.0-th-session-id.pcap --correlate 
 
 ```text
 Legs correlated with 1-sid-call@example.com: 1 leg
-Leg                                     Strategy    Method  Score  Match       Gap ms
--------------------------------------------------------------------------------------
-DLGCH_fl0WBzdkMzIjHCULKyg9IyMVSw08JA--  session_id  header  100    identifier  -
+Leg                                     Strategy    Method  Score  Match       Gap ms  TH
+------------------------------------------------------------------------------------------------
+DLGCH_fl0WBzdkMzIjHCULKyg9IyMVSw08JA--  session_id  header  100    identifier  -       no_secret
 ```
 
 Which servers send it:
@@ -299,9 +299,9 @@ sipnab -I tests/fixtures/xcid/asterisk-22-xcid.pcap --correlate 1-xcid-call@exam
 
 ```text
 Legs correlated with 1-xcid-call@example.com: 1 leg
-Leg                                   Strategy          Method  Score  Match  Gap ms
-------------------------------------------------------------------------------------
-207e9af6-c60c-4f7f-99ae-328d569004c6  timing_heuristic  timing  50     guess  5
+Leg                                   Strategy          Method  Score  Match  Gap ms  TH
+----------------------------------------------------------------------------------------
+207e9af6-c60c-4f7f-99ae-328d569004c6  timing_heuristic  timing  50     guess  5       -
 Every leg here is a timing guess: no identifier ties it to this call.
 ```
 
@@ -313,9 +313,9 @@ sipnab -I tests/fixtures/xcid/asterisk-22-xcid.pcap --config sipnab.toml --corre
 
 ```text
 Legs correlated with 1-xcid-call@example.com: 1 leg
-Leg                                   Strategy   Method  Score  Match       Gap ms
-----------------------------------------------------------------------------------
-207e9af6-c60c-4f7f-99ae-328d569004c6  x_call_id  header  100    identifier  -
+Leg                                   Strategy   Method  Score  Match       Gap ms  TH
+--------------------------------------------------------------------------------------
+207e9af6-c60c-4f7f-99ae-328d569004c6  x_call_id  header  100    identifier  -       -
 ```
 
 `xcid_headers` takes a list, so one sipnab can read the headers of several
@@ -396,5 +396,5 @@ A build without the `tls` feature prints `-` in the `TH` column.
 | The legs tie with `timing_heuristic` and a large `Gap ms`, or not at all | The B2BUA placed the second leg later than the window | Widen `--leg-correlation-window`, or add an identifier |
 | Unrelated calls appear as legs | Timing guesses on a busy server | Read `Match`. Add an identifier, so the guess is not needed |
 | Two legs that share an SDP origin are not tied by `sdp_origin` | The legs were not open at one time, or other calls in the capture used the origin on one hop at once | See [When an SDP origin counts](#when-an-sdp-origin-counts). Make the origin unique per call, or add an identifier |
-| Exit 1 and `no dialog with Call-ID` | The Call-ID is not in the capture, or is not exact | Copy it from `--report` |
+| Exit 1 and `Call-ID '<id>' not found in tracked dialogs` | The Call-ID is not in the capture, or is not exact | Copy it from `--report` |
 | A topology-hiding leg reports `th_callid` `undecodable` or `unmatched` | The secret or prefix is wrong, or the caller's leg is missing | See [Calls through topology hiding](@/docs/opensips-sipnab.md#calls-through-topology-hiding) |

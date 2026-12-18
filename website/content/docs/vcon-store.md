@@ -36,7 +36,9 @@ sipnab wrote.
 
 The hosted vcon.store service was not used to check this page. On 2026-11-03
 the sipnab commands on it ran with sipnab 0.5.232, built from source, on
-Ubuntu 24.04.5 (aarch64), against a local stand-in on `127.0.0.1:18777`. The
+Ubuntu 24.04.5 (aarch64), against a local stand-in on `127.0.0.1:18777`, and
+on 2026-12-18 with the 0.5.299 release against such a stand-in, with the same
+results. The
 stand-in is a short test server that answers the four routes this page uses
 the way it describes vcon.store doing: `POST /v1/vcons` (`201`, or `409` for a
 uuid it holds), `PUT /v1/vcons/{uuid}`, `GET /v1/vcons/{uuid}` with a `_meta`

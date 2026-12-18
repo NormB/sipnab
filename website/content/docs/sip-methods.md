@@ -49,8 +49,9 @@ message belongs to is another.
   `CSeq` says `INVITE`.
 - The same code answering a `CANCEL` means the cancellation arrived, and nothing more.
 
-Every dialog opens in `Trying`. From there each machine reaches only its own
-states. A state that no machine reaches is a state that no filter can select:
+Every dialog opens in `Trying`, except a dialog that a `SUBSCRIBE` opens, which
+opens in `Pending`. From there each machine reaches only its own states. A state
+that no machine reaches is a state that no filter can select:
 
 | Machine | Methods | States it reaches |
 |---|---|---|
@@ -59,8 +60,9 @@ states. A state that no machine reaches is a state that no filter can select:
 | SUBSCRIBE | `SUBSCRIBE` | `Pending`, `Active`, `Terminated`, `Redirected` |
 | generic | the other seven | `Completed`, `Redirected`, `Failed` |
 
-- `Expired` is a de-registration. It is a 2xx to a `REGISTER` whose `Contact` granted
-  zero seconds.
+- `Expired` is a de-registration: a 2xx to a `REGISTER` whose `Contact` granted
+  zero seconds. A view that shows the state at a time, such as the TUI call list,
+  also shows a registration as `Expired` once the expiry the registrar granted has passed.
 - `Redirected` is a 3xx. Every machine can draw it.
 - `Canceled` means the cancel took effect: the callee's 487 came back, or no final response followed the `CANCEL` within 32 s.
   - A `CANCEL` alone changes nothing; the call keeps its label until then

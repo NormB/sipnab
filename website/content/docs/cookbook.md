@@ -67,7 +67,7 @@ If you are new, [1. Triage a pcap fast](#triage-a-pcap-fast) is the broadest sta
 | Stop a week-long capture from eating the box | [43. Keep a long-running capture inside a memory budget](#keep-a-long-running-capture-inside-a-memory-budget) |
 | Read a very large capture faster | [19. Read a very large capture faster](#read-a-very-large-capture-faster) |
 | Read a call that spans several capture files | [39. Collect a directory of rotated captures into one analysis](#collect-a-directory-of-rotated-captures-into-one-analysis) |
-| Watch an old capture unfold at its own pace | [69. Replay a capture at its original pace](#replay-a-capture-at-its-original-pace) |
+| Watch an old capture unfold at its own pace | [70. Replay a capture at its original pace](#replay-a-capture-at-its-original-pace) |
 | Read SIP split across TCP segments | [35. Read SIP that arrives in TCP segments or IP fragments](#read-sip-that-arrives-in-tcp-segments-or-ip-fragments) |
 | See the WebRTC leg of a call | [36. Read SIP over WebSocket from a WebRTC gateway](#read-sip-over-websocket-from-a-webrtc-gateway) |
 | Capture SIP inside a mobile or fabric tunnel | [37. Read SIP carried inside a GTP-U or VXLAN tunnel](#read-sip-carried-inside-a-gtp-u-or-vxlan-tunnel) |
@@ -134,7 +134,7 @@ If you are new, [1. Triage a pcap fast](#triage-a-pcap-fast) is the broadest sta
 | Get a count an agent cannot miscount | [57. Ask the capture how many calls failed](#ask-the-capture-how-many-calls-failed) |
 | Get the facts behind a MOS score | [58. Ask why the MOS is what it is](#ask-why-the-mos-is-what-it-is) |
 | Export a whole set of calls in one agent call | [53. Export a vCon per failed call in one round trip](#export-a-vcon-per-failed-call-in-one-round-trip) |
-| Ask who sent the traffic, how groups of calls did, and whether a capture passes | [68. Ask an agent's follow-up questions over MCP](#ask-an-agent-s-follow-up-questions-over-mcp) |
+| Ask who sent the traffic, how groups of calls did, and whether a capture passes | [71. Ask an agent's follow-up questions over MCP](#ask-an-agent-s-follow-up-questions-over-mcp) |
 
 Just want a command to copy? [Look up a one-liner by task](#look-up-a-one-liner-by-task).
 
@@ -477,7 +477,7 @@ The first command should print a diagnosis object like:
 
 **What to look for:**
 
-- `diagnosis.one_way_audio: true` confirms the engine saw RTP in only one direction for ≥6s after call establishment.
+- `diagnosis.one_way_audio: true` confirms the engine saw RTP in only one direction: no stream ran the other way, and comfort noise did not explain it (`--cn-suppression-ratio`).
 - The ports in the hint are where the fix goes.
   - Each side advertises a receive port in its SDP.
   - Under symmetric RTP ([RFC 4961](https://www.rfc-editor.org/rfc/rfc4961.html)), each side should send from that same port.
@@ -507,7 +507,7 @@ The first command should print a diagnosis object like:
 
 ## Filter for the five things you look for most
 
-The filter DSL has 42 fields and 8 operators. These five cover most operational triage:
+The filter DSL has 42 fields and 8 operators, plus any header as `header.<name>`. `final_status_code` is a second name for `response_code`. These five cover most operational triage:
 
 Slow setup. This is every dialog whose post-dial delay (PDD) exceeded 3 seconds.
 PDD is the time from the INVITE to the first `180 Ringing` or `183 Session Progress`:
@@ -1089,7 +1089,9 @@ sudo sipnab -N --uprobe-tls --uprobe-library /usr/lib/x86_64-linux-gnu/libssl.so
 
 **Pitfalls:**
 
-- Needs root (or `CAP_SYS_ADMIN` + `CAP_PERFMON`) and a mounted `tracefs`.
+- Needs root and a mounted `tracefs`. sipnab refuses `CAP_SYS_ADMIN` + `CAP_PERFMON`
+  alone where `tracefs` is root's alone (mode `0700`, as on the test host):
+  sipnab 0.5.299 refused such a run on 2026-12-18, on Linux 6.8.
   - Unprivileged, `/proc/<pid>/maps` is readable only for your own processes.
   - So `--uprobe-list` quietly shows a fraction of the host.
   - Run it as root before concluding a daemon is not using TLS.
@@ -1887,7 +1889,7 @@ You should see alert lines like:
 ```text
 [ALERT] fraud src=203.0.113.42 Wangiri: 4 short calls to prefix '+44900' in 60s
 [ALERT] fraud src=203.0.113.42 SequentialScanning: sequential dialing detected: 3 consecutive numbers ending at 15550104
-[ALERT] fraud src=203.0.113.42 VolumeSpike: 40 calls in 60s (baseline: 1.5/min)
+[ALERT] fraud src=203.0.113.42 VolumeSpike: 40 calls in 60s (baseline: 1.5/window)
 ```
 
 **What to look for:**
@@ -2802,6 +2804,8 @@ Against [`tests/pcap-samples/DTMFsipinfo.pcap`](https://github.com/NormB/sipnab/
 ```text
 {"call_id":"2091060b-146f-e011-809a-0019cb53db77@admind-desktop","timestamp":"2011-04-27T08:14:36.869586+00:00","src":"178.45.73.241"}
 {"call_id":"2091060b-146f-e011-809a-0019cb53db77@admind-desktop","timestamp":"2011-04-27T08:14:40.600416+00:00","src":"178.45.73.241"}
+{"call_id":"2091060b-146f-e011-809a-0019cb53db77@admind-desktop","timestamp":"2011-04-27T08:15:46.275825+00:00","src":"178.45.73.241"}
+{"call_id":"2091060b-146f-e011-809a-0019cb53db77@admind-desktop","timestamp":"2011-04-27T08:15:48.231547+00:00","src":"178.45.73.241"}
 ```
 
 Then check that both ends negotiated `telephone-event`. Show every message whose SDP names it:
@@ -3706,7 +3710,7 @@ sipnab -N -I capture.pcap --tshark-filter 'sip.Method == "INVITE"' --no-cli-prin
 ```
 
 ```text
-tshark -r capture.pcap -Y 'sip.Method == "INVITE"' -V
+tshark -r 'capture.pcap' -Y 'sip.Method == "INVITE"' -V
 ```
 
 Narrow it to one call, using a Call-ID you already have:
@@ -4431,6 +4435,8 @@ The members this section discusses, selected from that answer with the `jq` filt
   ]
 }
 ```
+
+The digests differ on every run, because each export writes a new `created_at`.
 
 **What to look for:**
 
@@ -5518,7 +5524,7 @@ SRTP needs media keys instead:
 ### Detect scanners and block abuse
 
 - `sudo sipnab -N -d eth0 --kill-scanner --alert syslog` — detect SIP scanners and answer them, rate-limited
-- `sudo sipnab -N -d eth0 --fail2ban` — emit fail2ban-compatible lines for scanner/flood sources
+- `sudo sipnab -N -d eth0 --kill-scanner --reg-flood --fail2ban` — emit fail2ban-compatible lines for scanner and REGISTER-flood sources (`--fail2ban` alone runs no detector and writes nothing)
 
 ### Run a command when a call or its quality changes
 
