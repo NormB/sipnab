@@ -130,6 +130,13 @@ Omit `call_id` to enumerate. `truncated` reports that the relay held more than
 it returned, because "the relay holds these 32 calls" and "the relay returned
 the first 32 of an unknown number" are different statements.
 
+A sessions ask spends each engine's ask budget, which every agent and
+every REST caller of this server share: 66 transactions, refilled at 33 a
+minute. A call the budget cannot cover is in `not_queried` with `reason`
+`ask budget spent; next in N s`, and a `list` it cannot cover is not sent.
+See
+[Know how often REST callers and agents may ask an engine](@/docs/relay-statistics.md#know-how-often-rest-callers-and-agents-may-ask-an-engine).
+
 `max_calls` follows the rule every surface follows, in
 [Choose how many held calls one ask covers](@/docs/relay-statistics.md#choose-how-many-held-calls-one-ask-covers).
 sipnab answers a request above 1024 for 1024, never refuses it, and says so:

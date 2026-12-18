@@ -2945,6 +2945,7 @@ mod session_fixture_tests {
         let at = chrono::Utc::now;
         let ask = |list_limit| SessionsAsk {
             clock: crate::relay::rate::monotonic_now,
+            budget: None,
             selected: None,
             scan: false,
             cap: 32,
@@ -2994,6 +2995,7 @@ mod session_fixture_tests {
         };
         let ask = SessionsAsk {
             clock: crate::relay::rate::monotonic_now,
+            budget: None,
             selected: Some("sg6-12calls-list-1000-1@example.invalid"),
             scan: false,
             cap: 32,

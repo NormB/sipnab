@@ -29,6 +29,10 @@
 //! Adding one means adding a trait method -- a visible act in a diff rather
 //! than an oversight at a call site.
 
+// The per-engine budget REST and MCP sessions asks spend, beside the
+// reconciler's own.
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+pub mod ask_budget;
 // Engine selection names a relay to ask, which only a build that can ask
 // (`native`, where `ReadOnlyRelay` and the command line live) has use for.
 // The refilling budget of control transactions each engine's reconciler

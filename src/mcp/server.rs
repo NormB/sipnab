@@ -1087,6 +1087,7 @@ impl SipnabMcp {
             holdings_max: None,
             rates: std::sync::Arc::default(),
             history: std::sync::Arc::default(),
+            ask_budgets: std::sync::Arc::default(),
         });
         self
     }
@@ -21192,6 +21193,10 @@ pub(crate) struct RelayQueryAccess {
     /// bounded ([`crate::output::query::relay_changes::KEPT_SNAPSHOTS`]).
     pub history:
         std::sync::Arc<parking_lot::Mutex<crate::output::query::relay_changes::SnapshotHistory>>,
+    /// Each engine's ask budget, shared by every agent, which every sessions
+    /// ask spends before it sends a `list` or a `query`
+    /// ([`crate::relay::ask_budget`]).
+    pub ask_budgets: std::sync::Arc<crate::relay::ask_budget::AskBudgets>,
 }
 
 /// Tool handlers and protocol methods that no in-process test called.

@@ -4219,6 +4219,8 @@ mod panel_view_tests {
                     call_id: (*c).to_string(),
                     sip_dialog: SipDialog::NotSeenEnded,
                     engine: None,
+                    reason: None,
+                    listed: true,
                 })
                 .collect(),
             stall_seconds: 2,

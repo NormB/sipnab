@@ -634,6 +634,62 @@ took it. Both differ on every run:
 An id is a keyed hash, so it says nothing about how many asks other
 callers made, and it names an answer only on the server that gave it.
 
+### Know how often REST callers and agents may ask an engine
+
+The REST rate limit counts requests per client address. It does not count
+what each request costs a relay engine. sipnab bounds that cost per engine,
+so an agent that scans in a loop cannot keep an engine answering it.
+
+- Each engine has an ask budget of 66 control transactions, refilled at 33
+  a minute: two scans at the default cap of 32 at once, then one scan a
+  minute.
+- Each `list` and `query` that a REST or MCP sessions ask sends takes one
+  transaction from that engine's budget first. Asking a moved call's
+  previous engine (`--relay-previous-engine`) takes one from that engine.
+- Every REST caller and every MCP agent of one server spends the same
+  budget. A new MCP session does not start a fresh one.
+- When the budget cannot cover a `query`, sipnab does not send it. The call
+  is in `not_queried` with `"reason": "ask budget spent; next in N s"`, and
+  the text answer says `Not queried, ask budget spent; next in N s: K
+  calls.` A `problems_only` or `verdict` filter keeps those calls, because
+  nothing says they have no problem.
+- When the budget cannot cover the `list`, sipnab sends nothing and the
+  answer reads `"outcome": "not_permitted"` with the same detail. With
+  several engines, that engine's row in `engines` reads so, and sipnab asks
+  the other engines.
+- The TUI and `--relay-sessions` spend no budget: the operator at the
+  terminal owns the host. Startup reconciliation keeps its own budget of 33
+  an hour, which no ask spends.
+
+With several engines, sipnab asks every engine at once and each engine's
+calls one after another. An engine that answers neither its `list` nor the
+first query of an ask costs one control timeout. Its other calls in that
+ask read `unreachable`, `not asked: ENGINE did not answer an earlier query
+of this ask`, and cost nothing from its budget. sipnab asks the other
+engines' calls meanwhile.
+
+Check it by asking three times at once with 32 calls held:
+
+```bash
+# Run all of these, in order.
+curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, n: (.calls | length)}'
+curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, n: (.calls | length)}'
+curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -c '{outcome, detail}'
+```
+
+The first two answer `"outcome": "ok"` with 32 calls each. The third
+answer below comes from sipnab's own test
+`success_rest_scans_spend_the_engine_s_ask_budget`, against a relay double,
+not from a live relay:
+
+```json
+{
+  "outcome": "not_permitted",
+  "responsibility": "invocation",
+  "detail": "ask budget spent; next in 2 s"
+}
+```
+
 ### Watch it in the terminal UI
 
 Open the relay view with `S`, then press `H`:
@@ -721,6 +777,16 @@ sipnab -N -L 127.0.0.1:0 --rtpengine-control 127.0.0.1:22222 --relay-sessions 2>
   `--relay-sessions-call` need the relay's address.
 - **`not_permitted` from `GET /v1/relay/sessions`.** The server lacks
   `--api-allow-relay-query`, or reads a capture file. It sent nothing.
+- **`not_permitted` with `ask budget spent; next in N s`.** REST callers and
+  agents spent the engine's ask budget. sipnab sent nothing. Ask again in N
+  s, or see
+  [Know how often REST callers and agents may ask an engine](#know-how-often-rest-callers-and-agents-may-ask-an-engine).
+- **Calls in `not_queried` with `"reason": "ask budget spent; next in N
+  s"`.** The budget covered part of the scan. Ask about the call you need
+  by `call_id`, lower `max_calls`, or ask again in N s.
+- **Calls read `not asked: ENGINE did not answer an earlier query of this
+  ask`.** That engine answered neither its `list` nor a query. Check that it
+  runs and that its `listen-ng` address is right.
 - **A call that hung up still reads `flowing`.** The relay keeps it for its
   delete delay. Ask from a run that sees the SIP, which marks it `ended`.
 - **A direction reads `no packet for N s` on a call with audio.** The
@@ -789,6 +855,10 @@ To raise the TUI's and the servers' default to 200:
 sudo sipnab -d eth0 --rtpengine-control 192.0.2.11:22222 \
   --api 127.0.0.1:18731 --api-allow-relay-query --relay-holdings-max 200
 ```
+
+A REST or MCP scan also stops where the engine's ask budget does: 65
+queries after its `list` from a full budget. See
+[Know how often REST callers and agents may ask an engine](#know-how-often-rest-callers-and-agents-may-ask-an-engine).
 
 To ask for more than that in one REST request:
 
