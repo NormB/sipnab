@@ -633,7 +633,7 @@ jobs:
           - container: rust:1-bookworm@sha256:00
     services:
       db:
-        image: 'postgres:16'
+        image: 'postgres:18.7-alpine'
     steps:
       # container: commented:out
       - uses: docker://alpine:3
@@ -644,7 +644,7 @@ jobs:
         got,
         [
             "rust:1-bookworm@sha256:00",
-            "postgres:16",
+            "postgres:18.7-alpine",
             "docker://alpine:3"
         ]
     );
