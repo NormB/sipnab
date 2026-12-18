@@ -881,7 +881,7 @@ This is the Analysis Object that a `[[vcon.enrich]]` with
 `1-1966@10.0.2.20` in [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap), when the
 service answered with the transcript above. It ran with sipnab 0.5.299 from
 the top of a sipnab checkout, so the SIP trace names the capture by that
-relative path; read from another path, that attachment's `content_hash`
+relative path. Read from another path, that attachment's `content_hash`
 differs:
 
 ```json

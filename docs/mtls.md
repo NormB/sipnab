@@ -366,7 +366,7 @@ warn. Each pair below is one cause:
 Each log line starts `API TLS: refused the TLS handshake with <address>:`
 (or `MCP TLS:`). The not-yet-valid row ran on 2026-12-18 with sipnab
 0.5.299, against a certificate whose validity starts in 2030.
-`openssl ca -startdate 20300101000000Z` issues such a certificate;
+`openssl ca -startdate 20300101000000Z` issues such a certificate.
 `openssl x509 -req` cannot set a start date.
 
 - **No certificate sent**: give the client `--cert` and `--key`, or use

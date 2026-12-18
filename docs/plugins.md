@@ -134,7 +134,7 @@ pub unsafe extern "C" fn sipnab_analyze(ptr: i32, len: i32) -> i64 {
 
 The host looks up these three exports and nothing else. There is no
 deallocator in the contract. That is deliberate rather than an omission. (The
-worked example also exports a `sipnab_dealloc`; the host never calls it.)
+worked example also exports a `sipnab_dealloc`, which the host never calls.)
 
 - sipnab instantiates the module once per dialog.
 - It drops the store when `sipnab_analyze` returns.

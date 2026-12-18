@@ -62938,7 +62938,7 @@ This is the Analysis Object that a `[[vcon.enrich]]` with
 `1-1966@10.0.2.20` in [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap), when the
 service answered with the transcript above. It ran with sipnab 0.5.299 from
 the top of a sipnab checkout, so the SIP trace names the capture by that
-relative path; read from another path, that attachment's `content_hash`
+relative path. Read from another path, that attachment's `content_hash`
 differs:
 
 ```json
@@ -70965,7 +70965,7 @@ warn. Each pair below is one cause:
 Each log line starts `API TLS: refused the TLS handshake with <address>:`
 (or `MCP TLS:`). The not-yet-valid row ran on 2026-12-18 with sipnab
 0.5.299, against a certificate whose validity starts in 2030.
-`openssl ca -startdate 20300101000000Z` issues such a certificate;
+`openssl ca -startdate 20300101000000Z` issues such a certificate.
 `openssl x509 -req` cannot set a start date.
 
 - **No certificate sent**: give the client `--cert` and `--key`, or use
@@ -87695,7 +87695,7 @@ pub unsafe extern "C" fn sipnab_analyze(ptr: i32, len: i32) -> i64 {
 
 The host looks up these three exports and nothing else. There is no
 deallocator in the contract. That is deliberate rather than an omission. (The
-worked example also exports a `sipnab_dealloc`; the host never calls it.)
+worked example also exports a `sipnab_dealloc`, which the host never calls.)
 
 - sipnab instantiates the module once per dialog.
 - It drops the store when `sipnab_analyze` returns.
