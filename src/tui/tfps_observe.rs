@@ -138,17 +138,32 @@ pub fn compose_tfps_dropped(result: Result<Reply<Vec<TfpsDropped>>, TfpsError>) 
     let _ = writeln!(out, "  {} source{plural}:", rows.len());
     for d in &rows {
         let _ = writeln!(out);
-        let rule = d.rule.as_deref().unwrap_or("—");
+        // TFPS's own wording for the same column (`banned --why`).
+        let why = match (&d.reason, &d.detail, &d.source) {
+            (Some(reason), Some(detail), Some(source)) => {
+                format!("{reason} ({detail}) by {source}")
+            }
+            (Some(reason), Some(detail), None) => format!("{reason} ({detail})"),
+            (Some(reason), None, _) => reason.clone(),
+            (None, ..) => "not in TFPS's audit log".to_string(),
+        };
         let _ = writeln!(
             out,
-            "  {}  dropped {}  events {}  rule: {rule}",
-            d.ip, d.dropped, d.events
+            "  {}  dropped {}  events {}  why: {why}",
+            d.ip, d.drops, d.events
         );
-        let _ = writeln!(out, "    last seen: {}", d.last_seen);
+        let _ = writeln!(
+            out,
+            "    first: {}  last: {}",
+            fmt_epoch(d.first_seen),
+            fmt_epoch(d.last_seen)
+        );
         // Raw: the last request line is the sender's own text.
-        if let Some(req) = &d.last_request {
-            let _ = writeln!(out, "    last request: {req}");
-        }
+        let _ = writeln!(
+            out,
+            "    last request: {}:{} {}",
+            d.last_proto, d.last_port, d.last_line
+        );
     }
     out
 }

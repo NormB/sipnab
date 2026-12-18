@@ -932,6 +932,39 @@ impl SipnabMcp {
             .is_some_and(|f| f.load(std::sync::atomic::Ordering::Acquire))
     }
 
+    /// Whether the file this run started on is still being read.
+    ///
+    /// Only the startup read: a load `open_capture` started is one the agent
+    /// asked for and watches, and a live source never finishes. `false` when
+    /// no capture owner attached a flag, which would otherwise never flip.
+    fn reading_startup_file(&self) -> bool {
+        if self.source_exhausted.is_none() || self.source_is_exhausted() {
+            return false;
+        }
+        let state = self.capture.read();
+        state.load.is_none() && state.context.as_ref().is_some_and(|c| !c.live)
+    }
+
+    /// Hold a tool call until the startup file read ends, for at most
+    /// [`STARTUP_READ_WAIT`].
+    ///
+    /// A client that sends a tool call in the same breath as `initialize` would
+    /// otherwise be answered from part of the file: `not found` for a call the
+    /// capture holds, or a count short of the file's. The tools in
+    /// [`ANSWER_DURING_STARTUP_READ`] answer at once, because watching or
+    /// steering the read is what they are for. A read longer than the cap is
+    /// answered from what has loaded, stamped `source_exhausted: false` as
+    /// before.
+    async fn await_startup_read(&self, tool: &str) {
+        if ANSWER_DURING_STARTUP_READ.contains(&tool) {
+            return;
+        }
+        let deadline = std::time::Instant::now() + STARTUP_READ_WAIT;
+        while self.reading_startup_file() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
     /// Share this server's capture state with another door.
     ///
     /// The REST API needs the SAME object, not a copy: the identity rotates
@@ -4396,6 +4429,26 @@ fn endpoint_reported_json(
     }
     Some(v)
 }
+
+/// Tools that answer at once while the startup file is still being read:
+/// their job is to watch the read, wait on it, describe the server, or steer
+/// the capture. Every other tool waits for the read; see
+/// `SipnabMcp::await_startup_read`.
+const ANSWER_DURING_STARTUP_READ: &[&str] = &[
+    "await_condition",
+    "capture_health",
+    "capture_status",
+    "open_capture",
+    "runtime_stats",
+    "server_capabilities",
+    "shutdown_server",
+    "tail_dialogs",
+];
+
+/// Longest a tool call waits for the startup file read before it answers from
+/// what has loaded.
+const STARTUP_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Bytes a single resource read may return.
 ///
 /// JSON-RPC with base64 is not a bulk transfer channel -- a 128 MB capture
@@ -10612,6 +10665,15 @@ impl ServerHandler for SipnabMcp {
             return Err(errors::refuse_param(Reason::InvalidArguments, &name, why));
         }
 
+        // Before the permit, so a call waiting for the startup read does not
+        // hold a slot another caller could use.
+        self.await_startup_read(&tool).await;
+        // Read before the tool runs: an answer is whole only when the source
+        // was exhausted before it was computed AND still is after. Read after
+        // alone, a load that finished while the tool ran stamped an answer
+        // built from part of the file `source_exhausted: true`.
+        let exhausted_before = self.source_is_exhausted();
+
         let _permit = match acquire_call_permit(&self.call_limiter) {
             Ok(permit) => permit,
             Err(refusal) => {
@@ -10665,7 +10727,7 @@ impl ServerHandler for SipnabMcp {
         if let Ok(rmcp::model::CallToolResponse::Complete(complete)) = &mut result {
             super::completeness::stamp(
                 &tool,
-                self.source_is_exhausted(),
+                exhausted_before && self.source_is_exhausted(),
                 super::completeness::source_stopped_early(),
                 complete,
             );

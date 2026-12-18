@@ -135,7 +135,7 @@ fn every_tfps_tool_answers_over_the_mcp_wire_with_the_flag_wired_through() -> Re
     assert_eq!(banned["rows"][0]["ip"], "198.51.100.10");
 
     let dropped = ok_payload(&session.call("tfps_dropped", serde_json::json!({}))?)?;
-    assert_eq!(dropped["rows"][0]["dropped"], 30, "{dropped}");
+    assert_eq!(dropped["rows"][0]["drops"], 4200, "{dropped}");
 
     let labels = ok_payload(&session.call("tfps_labels", serde_json::json!({"limit": 3}))?)?;
     assert_eq!(labels["total"], 3, "{labels}");
@@ -243,7 +243,7 @@ fn every_tfps_route_answers_over_http_with_the_flag_wired_through() -> Result<()
     );
 
     let dropped = srv.get_bearer("/v1/tfps/dropped", KEY)?.json()?;
-    assert_eq!(dropped["rows"][0]["events"], 4, "{dropped}");
+    assert_eq!(dropped["rows"][0]["events"], 40, "{dropped}");
 
     let labels = srv.get_bearer("/v1/tfps/labels?limit=2", KEY)?.json()?;
     assert_eq!(labels["total"], 3, "{labels}");

@@ -192,6 +192,33 @@ const CASES: &[Case] = &[
         needle: "--vcon-spool-status",
         stdout: Stdout::Null,
     },
+    Case {
+        label: "--strip-secrets with no input",
+        args: &["-N", "--strip-secrets", "{tmp}/clean.pcapng"],
+        code: 1,
+        needle: "--strip-secrets requires an input file",
+        stdout: Stdout::Null,
+    },
+    Case {
+        label: "--write-annotated with no input",
+        args: &[
+            "-N",
+            "--write-annotated",
+            "{tmp}/annotated.pcapng",
+            "--notes",
+            "{tmp}/notes.txt",
+        ],
+        code: 1,
+        needle: "--write-annotated requires an input capture",
+        stdout: Stdout::Null,
+    },
+    Case {
+        label: "--show-frame past the capture's last frame",
+        args: &["--show-frame", "tests/fixtures/sip_call.pcap#99999"],
+        code: 1,
+        needle: "no frame 99999",
+        stdout: Stdout::Null,
+    },
 ];
 
 /// The refusals for a standard output that cannot be written.
@@ -423,6 +450,17 @@ fn is_exit(line: &str) -> bool {
             return true;
         }
     }
+    // A refusal's own exit code as the block's value or its return:
+    // `e.exit_code`, `return refusal.exit_code;`.
+    let code = line.strip_prefix("return ").unwrap_or(line);
+    let code = code.strip_suffix(';').unwrap_or(code);
+    if code.ends_with(".exit_code")
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+    {
+        return true;
+    }
     // A bare exit code as the block's value or its return: `2`, `Some(2)`,
     // `return 1;`, `return Some(1);`.
     let value = line.strip_prefix("return ").unwrap_or(line);
@@ -561,6 +599,14 @@ fn the_scan_finds_an_error_followed_by_an_exit() {
         (
             "fn fail(&mut self, m: &str) {\n    tracing::error!(\"{m}\");\n    self.failed = true;\n}\n",
             "self.failed = true;",
+        ),
+        (
+            "fn a() -> i32 {\n    match r {\n        Err(e) => {\n            tracing::error!(\"{}\", e.message);\n            e.exit_code\n        }\n    }\n}\n",
+            "e.exit_code",
+        ),
+        (
+            "fn a() -> Result<(), i32> {\n    r.map_err(|refusal| {\n        tracing::error!(\"{}\", refusal.message);\n        refusal.exit_code\n    })\n}\n",
+            "refusal.exit_code",
         ),
     ];
     for (src, exit) in cases {

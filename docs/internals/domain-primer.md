@@ -437,8 +437,8 @@ The order is:
 
 Score a stream any other way, and two surfaces report two numbers for one call.
 
-- G.107's delay penalty has a knee at 177.3 ms.
-- A call past it reads more than a full MOS point too high on the assumption.
+- The delay penalty is Cole and Rosenbluth's simplification of G.107's `Id`: `0.024 d`, plus `0.11 (d - 177.3)` past a knee at 177.3 ms.
+- Scored on the assumed 100 ms, with no loss or jitter, a 280 ms path reads about half a MOS point too high, and a 400 ms path 1.3 points.
 
 ### Bursty loss and diffuse loss are not the same impairment
 

@@ -33,7 +33,7 @@
 //!
 //! # What is fenced
 //!
-//! `detail` on a ban or a label, and `last_request` on a drop, are the
+//! `detail` on a ban, a label or a drop, and `last_line` on a drop, are the
 //! sender's own text -- a `User-Agent` a scanner chose, a request line it
 //! sent -- and arrive fenced the way `security_findings` fences its `detail`.
 //! Addresses, rules, timestamps and TFPS's own words are returned verbatim.
@@ -290,19 +290,25 @@ impl SipnabMcp {
     /// As `tfps_status`.
     #[tool(
         name = "tfps_dropped",
-        description = "Per condemned source, how many packets TFPS's \
-                       enforcement has dropped, how many events it recorded, \
-                       when it last saw the source, the rule behind the block \
-                       and the last request line the source sent. Bounded by \
-                       --mcp-max-rows. Answers {installed: false, reason} \
-                       without TFPS.",
+        description = "Per blocked source, what it kept sending: the packets \
+                       TFPS's XDP program dropped (drops, the kernel's exact \
+                       count; events, the sample it reported), when the first \
+                       and latest drop were seen, the latest drop's port, \
+                       length, transport and request line, and why the source \
+                       is blocked (reason, detail, and source for a manual \
+                       ban). Needs a tfps_ctl with dropped, which only TFPS \
+                       master has. Bounded by --mcp-max-rows. Answers \
+                       {installed: false, reason} without TFPS.",
         output_schema = schema_for_output::<TfpsListAnswer<TfpsDropped>>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn tfps_dropped(&self) -> Result<CallToolResult, rmcp::ErrorData> {
         let reply = ask(self.tfps.clone(), TfpsLocator::dropped).await?;
         let mut page = TfpsListAnswer::bounded(reply, self.row_cap);
-        fence_rows(&mut page, |r: &mut TfpsDropped| r.last_request.as_mut());
+        fence_rows(&mut page, |r: &mut TfpsDropped| {
+            (!r.last_line.is_empty()).then_some(&mut r.last_line)
+        });
+        fence_rows(&mut page, |r: &mut TfpsDropped| r.detail.as_mut());
         answer(&page, true)
     }
 
@@ -811,7 +817,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dropped_rows_fence_the_last_request_line() -> Result<(), TestError> {
+    async fn dropped_rows_fence_the_senders_text() -> Result<(), TestError> {
         let fake = Fake::echoing(DROPPED)?;
         let p = payload(
             &fake
@@ -820,12 +826,26 @@ mod tests {
                 .await
                 .map_err(|e| format!("dropped: {e:?}"))?,
         )?;
-        assert_eq!(p["rows"][0]["dropped"], 30);
+        assert_eq!(p["rows"][0]["drops"], 4200, "the kernel's count");
         assert_eq!(
-            p["rows"][0]["last_request"],
-            crate::mcp::shape::fence_field("OPTIONS sip:100@198.51.100.1 SIP/2.0")
+            p["rows"][0]["last_line"],
+            crate::mcp::shape::fence_field("OPTIONS sip:100@198.51.100.1 SIP/2.0"),
+            "the request line the sender wrote arrives fenced"
         );
-        assert_eq!(p["rows"][1]["last_request"], serde_json::Value::Null);
+        assert_eq!(
+            p["rows"][0]["detail"],
+            crate::mcp::shape::fence_field("friendly-scanner"),
+            "the User-Agent the sender chose arrives fenced"
+        );
+        assert_eq!(
+            p["rows"][3]["last_line"], "",
+            "no sampled line stays empty, not a fenced empty string"
+        );
+        assert_eq!(
+            p["rows"][3]["detail"],
+            serde_json::Value::Null,
+            "an unexplained block stays null"
+        );
         Ok(())
     }
 

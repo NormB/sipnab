@@ -947,6 +947,10 @@ struct RelayStatsPoll {
     json: bool,
     /// `--json-pretty`, captured the same way.
     json_pretty: bool,
+    /// Whether a reading is printed. Not under `--mcp` on stdio, where stdout
+    /// is the JSON-RPC wire: the reading is still published, and MCP
+    /// `relay_stats_polled` answers with it.
+    print: bool,
 }
 
 impl RelayStatsPoll {
@@ -975,6 +979,7 @@ impl RelayStatsPoll {
             interval: std::time::Duration::from_secs(target.secs),
             json: cli.output_args.json,
             json_pretty: cli.output_args.json_pretty,
+            print: !cli.mcp_owns_stdout(),
         }
     }
 
@@ -1102,11 +1107,15 @@ impl RelayStatsPoll {
         );
     }
 
-    /// Print one reading in the form `--json` / `--json-pretty` chose.
+    /// Print one reading in the form `--json` / `--json-pretty` chose, unless
+    /// stdout is the MCP wire.
     fn print_reading(&self, label: &str, wire: &crate::stats_vocab::WireStatistics) {
         use crate::output::relay_statistics::{
             FetchOrigin, format_relay_statistics, format_relay_statistics_json, maybe_pretty,
         };
+        if !self.print {
+            return;
+        }
         let origin = FetchOrigin::Polled {
             every_secs: self.secs,
         };
@@ -23936,6 +23945,7 @@ mod polled_publish_order_tests {
             interval: std::time::Duration::from_secs(1),
             json: false,
             json_pretty: false,
+            print: true,
         })
     }
 

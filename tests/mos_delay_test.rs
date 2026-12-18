@@ -10,10 +10,12 @@
 //! call list, stream detail, dashboard, JSON, REST, MCP and alerts.
 //!
 //! On an intercontinental or satellite leg the real one-way delay is 150-400 ms.
-//! G.107's `Id` has a knee at 177.3 ms, above which the penalty grows with a
-//! square-root term, so an assumed 100 ms does not merely shift the answer, it
-//! stays on the wrong side of the knee entirely. The reported MOS is then wrong
-//! by more than a full point on the number operators escalate on.
+//! The delay term (Cole & Rosenbluth's simplification of G.107's `Id`) has a
+//! knee at 177.3 ms, above which its slope rises from 0.024 to 0.134 per
+//! millisecond, so an assumed 100 ms does not merely shift the answer, it stays
+//! on the wrong side of the knee entirely. The reported MOS is then about half
+//! a point high at 280 ms and more than a full point at 400 ms, on the number
+//! operators escalate on.
 //!
 //! This tree already reasons carefully about how trustworthy a MOS is:
 //! `MosGrounding` says whether G.113 publishes an impairment factor for the
@@ -60,12 +62,12 @@ fn a_long_haul_delay_scores_lower_than_the_assumption() -> Result<(), TestError>
         satellite < assumed,
         "300 ms one-way must score below the assumed 100 ms; got {satellite} vs {assumed}"
     );
-    // The gap is the size of the defect, not a rounding difference: G.107's Id
-    // knee at 177.3 ms means a 300 ms path is penalized by the sqrt term the
-    // assumption never reaches.
+    // The gap is the size of the defect, not a rounding difference: past the
+    // 177.3 ms knee a 300 ms path pays the steeper slope the assumption never
+    // reaches.
     assert!(
-        assumed - satellite > 1.0,
-        "the assumption should cost more than a full MOS point on a 300 ms \
+        assumed - satellite > 0.5,
+        "the assumption should cost more than half a MOS point on a 300 ms \
          path; got {assumed} vs {satellite}"
     );
     Ok(())
@@ -98,8 +100,8 @@ fn jitter_still_worsens_the_score_at_any_delay() -> Result<(), TestError> {
             "at {delay} ms, jitter must never IMPROVE the score; got {jittery} vs {smooth}"
         );
         // Strictly worse only where there is room to be worse. MOS is defined
-        // on 1.0..=5.0, and a 300 ms path is already at the floor before any
-        // jitter is added — asserting a strict decrease there would be
+        // on 1.0..=5.0, and a path already at the floor before any jitter is
+        // added cannot go lower — asserting a strict decrease there would be
         // asserting that the scale extends below its own minimum.
         if smooth > 1.0 {
             assert!(
@@ -108,6 +110,36 @@ fn jitter_still_worsens_the_score_at_any_delay() -> Result<(), TestError> {
                  lower the score; got {jittery} vs {smooth}"
             );
         }
+    }
+    Ok(())
+}
+
+/// The delay impairment is Cole & Rosenbluth's simplification of G.107's `Id`:
+/// `Id = 0.024 d + 0.11 (d - 177.3) H(d - 177.3)`, linear on both sides of the
+/// 177.3 ms knee. With PCMU (Ie 0), no loss and no jitter, R is `93.2 - Id`,
+/// so each reference point pins the delay term alone. The MOS column is
+/// G.107's R-to-MOS conversion of that R.
+#[test]
+fn the_delay_impairment_matches_cole_and_rosenbluth_at_reference_points() -> Result<(), TestError> {
+    use sipnab::rtp::quality::estimate_r_with_delay;
+    // (one-way delay ms, Id, R, MOS), computed from the published formula.
+    for (delay, id, r, mos) in [
+        (100.0, 2.4, 90.8, 4.3581),
+        (177.3, 4.2552, 88.9448, 4.3123),
+        (200.0, 7.297, 85.903, 4.2262),
+        (280.0, 18.017, 75.183, 3.8297),
+        (400.0, 34.097, 59.103, 3.0534),
+    ] {
+        let got_r = estimate_r_with_delay(0.0, 0.0, Some("PCMU"), delay);
+        assert!(
+            (got_r - r).abs() < 1e-3,
+            "at {delay} ms Id must be {id}, so R must be {r}; got R {got_r}"
+        );
+        let got_mos = estimate_mos_with_delay(0.0, 0.0, Some("PCMU"), delay);
+        assert!(
+            (got_mos - mos).abs() < 1e-3,
+            "at {delay} ms R {r} converts to MOS {mos}; got {got_mos}"
+        );
     }
     Ok(())
 }
@@ -155,7 +187,7 @@ fn a_measured_satellite_round_trip_scores_far_below_the_assumption() -> Result<(
     let scored = estimate_mos_with_delay(10.0, 0.0, Some("PCMU"), measured);
     let assumed = estimate_mos(10.0, 0.0, Some("PCMU"));
     assert!(
-        assumed - scored > 3.0,
+        assumed - scored > 0.5,
         "a 600 ms round trip is a satellite hop: the assumption reports \
          {assumed:.2} where the measurement gives {scored:.2}"
     );
@@ -401,11 +433,11 @@ fn resolve_from_store(store: &StreamStore, key: &StreamKey) -> (f64, DelaySource
 fn a_stream_with_only_receiver_reports_scores_on_a_derived_delay() -> Result<(), TestError> {
     let ssrc = 0x0EC4_0EC4;
     let key = key_for(ssrc);
-    // The SR went out 500 ms before the RR was seen and the reporter sat on it
-    // for 50 ms: a 450 ms round trip, so 225 ms one way — past G.107's 177.3 ms
+    // The SR went out 900 ms before the RR was seen and the reporter sat on it
+    // for 50 ms: an 850 ms round trip, so 425 ms one way — past the 177.3 ms
     // knee, which is where the assumption does its damage, and short of the
     // MOS floor, so the number that comes out is the model's and not a clamp.
-    let store = store_with_rr(ssrc, Some(500), 50)?;
+    let store = store_with_rr(ssrc, Some(900), 50)?;
 
     assert!(
         store.remote_voip_metrics(&key).is_none(),
@@ -416,7 +448,7 @@ fn a_stream_with_only_receiver_reports_scores_on_a_derived_delay() -> Result<(),
         .round_trip(&key)
         .ok_or("an RR echoing an SR is a round trip")?;
     assert_eq!(rtt_src, RttSource::SenderReportEcho);
-    assert!((rtt_ms - 450.0).abs() < 5.0, "got {rtt_ms} ms");
+    assert!((rtt_ms - 850.0).abs() < 5.0, "got {rtt_ms} ms");
 
     let (one_way, src) = resolve_from_store(&store, &key);
     assert_eq!(
@@ -429,7 +461,7 @@ fn a_stream_with_only_receiver_reports_scores_on_a_derived_delay() -> Result<(),
         "a delay anchored on this stream's own RTCP is not a guess"
     );
     assert!(
-        (one_way - 225.0).abs() < 5.0,
+        (one_way - 425.0).abs() < 5.0,
         "one way is half the derived round trip; got {one_way}"
     );
 
@@ -519,11 +551,11 @@ fn the_stream_detail_view_shows_the_derived_delay_and_a_different_mos() -> Resul
 
     let ssrc = 0x0EC4_7401;
     let key = key_for(ssrc);
-    let derived = render(&store_with_rr(ssrc, Some(500), 50)?, &key)?;
+    let derived = render(&store_with_rr(ssrc, Some(900), 50)?, &key)?;
     let assumed = render(&store_with_rr(ssrc, None, 50)?, &key)?;
 
     assert!(
-        derived.contains("delay 225ms from RR echo"),
+        derived.contains("delay 425ms from RR echo"),
         "the pane must show the derived figure and say it was derived:\n{derived}"
     );
     assert!(
@@ -670,7 +702,7 @@ fn the_one_way_delay_flag_parses_and_beats_config() -> Result<(), TestError> {
         flagged.declared_one_way_delay_ms(&cfg).ok_or("declared")?,
     );
     assert!(
-        assumed - declared > 1.0,
+        assumed - declared > 0.5,
         "a declared 280ms satellite path must score well below the 100ms \
          assumption; got {assumed:.2} vs {declared:.2}"
     );
@@ -701,9 +733,9 @@ fn one_stream_scores_one_mos_on_every_surface() -> Result<(), TestError> {
 
     let ssrc = 0x0EC4_5A11;
     let key = key_for(ssrc);
-    // 500 ms since the SR, 50 ms held by the reporter: a 450 ms round trip,
-    // 225 ms one way — past the 177.3 ms `Id` knee and short of the MOS floor.
-    let store = store_with_rr(ssrc, Some(500), 50)?;
+    // 900 ms since the SR, 50 ms held by the reporter: an 850 ms round trip,
+    // 425 ms one way — past the 177.3 ms `Id` knee and short of the MOS floor.
+    let store = store_with_rr(ssrc, Some(900), 50)?;
     let delay = MosDelay::from_capture(&store);
     let stream = store.get(&key).ok_or("stream present")?;
 
@@ -733,7 +765,7 @@ fn one_stream_scores_one_mos_on_every_surface() -> Result<(), TestError> {
         assert!(
             assumed - mos > 1.0,
             "{name} reported {mos:.4}, which is the assumed-delay score \
-             {assumed:.4} — this stream's own receiver reports put it 225 ms \
+             {assumed:.4} — this stream's own receiver reports put it 425 ms \
              out, so a surface still on the assumption has not moved"
         );
     }
@@ -778,7 +810,7 @@ fn tui_surfaces(_store: &StreamStore) -> Result<Vec<(&'static str, f64)>, TestEr
 /// number is still wrong. The point is that `--filter "rtp.mos < 3.5"` returns
 /// the calls that were actually bad. This stream's audio is unacceptable on
 /// delay alone (ITU-T G.114 puts interactive speech at about 150 ms one way and
-/// this is 225 ms), and until the filter read the delay it scored above 4 and
+/// this is 425 ms), and until the filter read the delay it scored above 4 and
 /// was excluded from every triage sweep in the tool.
 #[test]
 fn a_measured_delay_selects_a_call_the_assumption_would_have_missed() -> Result<(), TestError> {
@@ -788,7 +820,7 @@ fn a_measured_delay_selects_a_call_the_assumption_would_have_missed() -> Result<
 
     let ssrc = 0x0EC4_5E1E;
     let key = key_for(ssrc);
-    let mut store = store_with_rr(ssrc, Some(500), 50)?;
+    let mut store = store_with_rr(ssrc, Some(900), 50)?;
     let call_id = "delay-selection@example.net";
     store.link_to_dialog(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 20000, call_id);
     let stream = store.get(&key).ok_or("stream present")?;

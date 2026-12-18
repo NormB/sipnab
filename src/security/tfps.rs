@@ -588,11 +588,12 @@ pub const JSON_MODE_HINT: &str = "this tfps_ctl has no JSON mode: TFPS gained --
 
 /// What an operator is told when `tfps_ctl` has no `dropped` subcommand.
 ///
-/// No TFPS build has one: `master` at `984577dc` answers
-/// `error: unknown command: dropped` and exit 1, and no release has it
-/// either. The kernel-drop question cannot be answered yet by any peer.
-pub const DROPPED_HINT: &str = "no TFPS build has a dropped subcommand yet, released or on \
-    sippulse/tfps master, so no TFPS can report its kernel drops to sipnab";
+/// sippulse/tfps `master` gained `dropped` in commit `18609bcd` (2026-12-06,
+/// merged as sippulse/tfps#15). No release has it: v0.3.1, the newest tag on
+/// 2026-12-18, answers `error: unknown command: dropped` and exit 1.
+pub const DROPPED_HINT: &str = "this tfps_ctl has no dropped subcommand: sippulse/tfps \
+    master gained it on 2026-12-06 (commit 18609bcd), and no TFPS release has it yet \
+    (v0.3.1 and earlier lack it); build TFPS from master, https://github.com/sippulse/tfps";
 
 /// The hint for a peer that refused a question because it lacks the
 /// capability sipnab asked for, or `None` for any other failure.
@@ -1019,25 +1020,45 @@ pub struct TfpsBanned {
     pub enforced: bool,
 }
 
-/// One row of `tfps_ctl dropped --json`.
+/// One row of `tfps_ctl dropped --json`: what a blocked source kept sending.
+///
+/// The shape of sippulse/tfps `master` since commit `18609bcd` (`DroppedDoc`
+/// in `crates/tfps/src/bin/tfps_ctl.rs`); no TFPS release has `dropped`. TFPS
+/// writes these rows at its checkpoint, every five minutes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 pub struct TfpsDropped {
-    /// The source whose packets were dropped.
+    /// The blocked source.
     pub ip: String,
-    /// Packets the enforcement dropped.
-    pub dropped: u64,
-    /// Events TFPS recorded for the source.
+    /// Packets the XDP program dropped from it: the kernel's exact count.
+    pub drops: u64,
+    /// Drop events the XDP program reported: a sample, the first few drops
+    /// per source per second.
     pub events: u64,
-    /// The most recent, RFC 3339.
-    pub last_seen: String,
-    /// The rule behind the block; `null` when unknown.
-    pub rule: Option<String>,
-    /// The last request line the source sent -- the sender's own text;
-    /// `null` when none was recorded.
-    pub last_request: Option<String>,
+    /// When the first drop was seen, epoch seconds.
+    pub first_seen: u64,
+    /// When the latest drop was seen, epoch seconds.
+    pub last_seen: u64,
+    /// Destination port of the latest drop.
+    pub last_port: u16,
+    /// Payload length of the latest drop, in bytes.
+    pub last_len: u16,
+    /// Transport of the latest drop, in TFPS's words (`udp`, `tcp`).
+    pub last_proto: String,
+    /// Request line of the latest sampled drop -- the sender's own text;
+    /// empty when none was sampled.
+    pub last_line: String,
+    /// Why the source is blocked, as `tfps_ctl banned` explains it (`manual`,
+    /// `apiban`, or the perimeter rule); `null` when nothing explains it.
+    pub reason: Option<String>,
+    /// What that reason saw; for `user-agent` the sender's own text. `null`
+    /// with `reason`.
+    pub detail: Option<String>,
+    /// Who placed a manual ban; absent for every other reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// One row of `tfps_ctl log --json`: a verdict about one source.

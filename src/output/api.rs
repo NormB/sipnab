@@ -5223,7 +5223,7 @@ async fn get_tfps_banned(
     path = "/v1/tfps/dropped",
     tag = "tfps",
     summary = "Read what TFPS's enforcement dropped",
-    description = "Per condemned source, how many packets TFPS's enforcement has dropped, how many events it recorded, when it last saw the source, the rule behind the block and the last request line the source sent. Bounded by `--api-max-rows`.\n\nA machine without TFPS answers `200` with `installed: false`.",
+    description = "Per blocked source, what it kept sending: the packets TFPS's XDP program dropped (`drops`, the kernel's exact count; `events`, the sample it reported), when the first and latest drop were seen, the latest drop's port, length, transport and request line, and why the source is blocked (`reason`, `detail`, and `source` for a manual ban). Needs a `tfps_ctl` with `dropped`, which only TFPS `master` has; an older one answers `502`. Bounded by `--api-max-rows`.\n\nA machine without TFPS answers `200` with `installed: false`.",
     security(("bearer" = [])),
     responses(
         (status = 200, description = "`installed: false` with `reason`, or the bounded page under `rows`.", body = crate::security::tfps::TfpsListAnswer<crate::security::tfps::TfpsDropped>),
