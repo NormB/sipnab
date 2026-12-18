@@ -1033,7 +1033,8 @@ fn relay_sessions_call_queries_that_call_only() -> Result<(), TestError> {
 /// The same answer on every surface: `--relay-sessions --json`, REST
 /// `GET /v1/relay/sessions?scan=true` and the MCP `query_relay` tool with
 /// `sessions: true, scan: true` carry one serialized snapshot, equal but for
-/// the moment each was asked.
+/// the moment each was asked. The CLI reads no SIP or media, so its
+/// directions carry no `party` or capture join; the rest is the same bytes.
 #[test]
 fn relay_sessions_is_one_answer_on_the_cli_rest_and_mcp() -> Result<(), TestError> {
     let relay = holding_sessions()?;
@@ -1126,8 +1127,19 @@ fn relay_sessions_is_one_answer_on_the_cli_rest_and_mcp() -> Result<(), TestErro
         chrono::DateTime::parse_from_rfc3339(at.as_str().ok_or("a string")?)?;
         o.remove("outcome");
     }
-    assert_eq!(cli, rest, "the CLI prints what REST returns");
     assert_eq!(from_mcp, rest, "MCP carries what REST returns");
+    let mut unjoined = rest.clone();
+    for call in unjoined["calls"].as_array_mut().ok_or("calls")? {
+        for d in call["directions"].as_array_mut().ok_or("directions")? {
+            let d = d.as_object_mut().ok_or("a direction object")?;
+            assert!(
+                d.remove("party").is_some() && d.remove("agreement").is_some(),
+                "REST joins each direction: {rest}"
+            );
+            d.remove("captured");
+        }
+    }
+    assert_eq!(cli, unjoined, "the CLI prints what REST returns, unjoined");
     assert_eq!(
         rest["tier"], "relay_reported",
         "The same answer on every surface"
@@ -1136,6 +1148,76 @@ fn relay_sessions_is_one_answer_on_the_cli_rest_and_mcp() -> Result<(), TestErro
         rest["calls"][0]["directions"][0]["verdict"], "never_received",
         "{rest}"
     );
+    Ok(())
+}
+
+/// `--relay-sessions-problems-only` prints only the one-way call, with only
+/// its silent direction, and says how many answered calls it left out. It
+/// asks exactly what an unfiltered scan asks.
+#[test]
+fn relay_sessions_problems_only_keeps_the_silent_direction() -> Result<(), TestError> {
+    let relay = holding_sessions()?;
+    let addr = relay.addr.to_string();
+    let done = run_to_exit(&[
+        "-L",
+        "127.0.0.1:0",
+        "--rtpengine-control",
+        &addr,
+        "--relay-sessions",
+        "--relay-sessions-problems-only",
+        "--json",
+    ])?;
+    assert_eq!(done.code, Some(0), "{}", done.dump());
+    assert_eq!(relay.asked()?, ["list", "query", "query"], "the whole scan");
+    let v = last_json(&done)?;
+    let calls = v["calls"].as_array().ok_or("calls")?;
+    assert_eq!(calls.len(), 1, "{v}");
+    assert_eq!(calls[0]["call_id"], HELD[0], "{v}");
+    let dirs = calls[0]["directions"].as_array().ok_or("directions")?;
+    assert_eq!(dirs.len(), 1, "{v}");
+    assert_eq!(dirs[0]["verdict"], "never_received", "{v}");
+    assert_eq!(v["filter"]["calls_left_out"], 1, "{v}");
+    Ok(())
+}
+
+/// `--relay-sessions-verdict flowing` keeps every call with a flowing
+/// direction, each with only that direction.
+#[test]
+fn relay_sessions_verdict_keeps_the_named_verdict_only() -> Result<(), TestError> {
+    let relay = holding_sessions()?;
+    let addr = relay.addr.to_string();
+    let done = run_to_exit(&[
+        "-L",
+        "127.0.0.1:0",
+        "--rtpengine-control",
+        &addr,
+        "--relay-sessions",
+        "--relay-sessions-verdict",
+        "flowing",
+        "--json",
+    ])?;
+    assert_eq!(done.code, Some(0), "{}", done.dump());
+    let v = last_json(&done)?;
+    let calls = v["calls"].as_array().ok_or("calls")?;
+    assert_eq!(calls.len(), 2, "{v}");
+    for call in calls {
+        let dirs = call["directions"].as_array().ok_or("directions")?;
+        assert!(
+            !dirs.is_empty() && dirs.iter().all(|d| d["verdict"] == "flowing"),
+            "{v}"
+        );
+    }
+    assert_eq!(
+        calls[0]["directions"].as_array().map(Vec::len),
+        Some(1),
+        "{v}"
+    );
+    assert_eq!(
+        v["filter"]["verdicts"],
+        serde_json::json!(["flowing"]),
+        "{v}"
+    );
+    assert_eq!(v["filter"]["calls_left_out"], 0, "{v}");
     Ok(())
 }
 

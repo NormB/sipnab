@@ -14,7 +14,7 @@ entry that carries them.
 
 - **The relay sessions answer names caller and callee, and sets the capture beside the relay.**
   - Effect: Each direction carries `party`, the SIP `user`, what the capture saw, and `agreement`: `both_counted`, `relay_only`, `capture_only` or `neither`.
-  - Do: Add `problems_only=true` or `verdict=` (REST, MCP) or `--relay-sessions-problems-only` (CLI); `p` in the TUI list.
+  - Do: Add `problems_only=true` or `verdict=` (REST, MCP), or `--relay-sessions-problems-only` or `--relay-sessions-verdict` (CLI); `p` in the TUI list.
   - Limit: `--relay-sessions` reads no SIP or media, so its directions carry no party or capture.
   - Docs: [Ask only for the calls with a problem](docs/relay-statistics.md#ask-only-for-the-calls-with-a-problem)
   - Credit: Requested by Giovanni Maruzzelli ([@gmaruzz](https://github.com/gmaruzz)); inspired by irontec/sngrep#581, no sngrep code.

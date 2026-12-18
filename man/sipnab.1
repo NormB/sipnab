@@ -1396,6 +1396,13 @@ Ask the relay named by \fB\-\-rtpengine\-control\fR which calls it holds and, fo
 .TP
 \fB\-\-relay\-sessions\-call\fR \fICALL\-ID\fR
 With \fB\-\-relay\-sessions\fR, ask about this Call\-ID only: one \fBlist\fR and one \fBquery\fR, without querying the other held calls.
+.TP
+\fB\-\-relay\-sessions\-problems\-only\fR
+With \fB\-\-relay\-sessions\fR, keep only the directions \fBnever_received\fR or \fBstalled\fR and the calls that have one; the other answered calls and the calls not queried are counted, not named. REST's \fBproblems_only=true\fR.
+.TP
+\fB\-\-relay\-sessions\-verdict\fR \fIVERDICT\fR
+With \fB\-\-relay\-sessions\fR, keep only directions with these verdicts, comma\-separated. With \fB\-\-relay\-sessions\-problems\-only\fR, both apply. REST's \fBverdict\fR.
+Values: \fBnever_received\fR, \fBstalled\fR, \fBflowing\fR, \fBnot_reported\fR.
 .SS Options
 .TP
 \fB\-h\fR, \fB\-\-help\fR
