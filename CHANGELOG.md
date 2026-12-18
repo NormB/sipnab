@@ -49,6 +49,9 @@ entry that carries them.
 - **`--relay-stats-interval` runs beside `--mcp` on stdio.**
   - Was: The pair was refused, so `relay_stats_polled` could never answer `ok` on stdio.
   - Effect: The poll prints nothing on the JSON-RPC wire; `relay_stats_polled` answers with its readings.
+- **`--dump-config` help says it prints the loaded file's keys, not the effective configuration.**
+  - Was: The help promised the effective configuration; defaults and command-line flags never appeared.
+  - Docs: [Config options](docs/cli-reference.md)
 
 ## [0.5.299] - 2026-12-18
 

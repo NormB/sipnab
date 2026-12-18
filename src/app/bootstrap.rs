@@ -7500,9 +7500,10 @@ pub fn apply_config(cli: &Cli, loaded: LoadedConfig) -> Result<LoadedConfig, Pla
     Ok(loaded)
 }
 
-/// Handle `--dump-config`: print the version and effective config as TOML
-/// to stdout. Returns the process exit code (0 on success, 1 when the
-/// config fails to serialize).
+/// Handle `--dump-config`: print the version, the file read, and the keys
+/// that file sets as TOML to stdout. Defaults and flags are not shown.
+/// Returns the process exit code (0 on success, 1 when the config fails to
+/// serialize).
 pub fn dump_config(loaded: &LoadedConfig) -> i32 {
     outln!("sipnab v{}", cli::build_version());
     outln!();

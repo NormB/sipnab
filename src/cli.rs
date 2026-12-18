@@ -6219,7 +6219,11 @@ pub struct ConfigArgs {
     #[arg(help_heading = "Config", short = 'F', long = "no-config")]
     pub no_config: bool,
 
-    /// Dump the effective configuration and exit.
+    /// Print which configuration file sipnab loaded and the keys it sets, then exit.
+    ///
+    /// The keys print as TOML, after expansion. Built-in defaults and
+    /// command-line flags are not shown: a section the file does not set
+    /// prints empty. A header names the file read, or says none was.
     #[arg(help_heading = "Config", short = 'D', long = "dump-config")]
     pub dump_config: bool,
 

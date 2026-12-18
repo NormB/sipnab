@@ -30,7 +30,7 @@ sipnab runs `tfps_ctl`, TFPS's own command, and reads its answers:
 | `POST /v1/tfps/ban` | `tfps_ban` | `tfps_ctl ban` | the block map and `/etc/tfps/config.json`, once `--allow-action` turns it on |
 | `POST /v1/tfps/unban` | `tfps_unban` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
 | `POST /v1/actions/revert` | `actions_revert` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
-| `GET /v1/tfps/dropped` | `tfps_dropped` | `dropped`, a `tfps_ctl` subcommand no release has | a TFPS that reports its kernel drops in the form sipnab reads. No TFPS release has `dropped`, and the `dropped` that TFPS master gained on 2026-12-07 names its members differently, so this answers `502` |
+| `GET /v1/tfps/dropped` | `tfps_dropped` | `dropped`, a `tfps_ctl` subcommand no release has | a TFPS built from master: `dropped` is there since 2026-12-06 (commit `18609bcd`), and no TFPS release has it yet. sipnab reads its rows; an older `tfps_ctl` answers `502` |
 
 The [REST API reference](rest-api.md) gives every request and response.
 
@@ -468,10 +468,9 @@ The `curl` commands from the same-machine section work unchanged.
   a minute. Wait the seconds it names.
 - **sipnab refuses an MCP `tfps_ban` call with `reason` `scope_refused`.** The
   HTTP token has the `full` scope. Mint one with `--token-scope actions`.
-- **`/v1/tfps/dropped` answers `502`.** Expected: no TFPS release has
-  `dropped`, and the one on TFPS master since 2026-12-07 answers in a form
-  this sipnab does not read (it counts drops in `drops`, where sipnab reads
-  `dropped`).
+- **`/v1/tfps/dropped` answers `502`.** Expected with a released TFPS: no
+  release has `dropped`. TFPS master has it since 2026-12-06 (commit
+  `18609bcd`); build `tfps_ctl` from master and sipnab reads its rows.
 - **A ban answers `502` with `answered something this sipnab cannot read`.**
   - sipnab reads the JSON of
     [`e7ee57a`](https://github.com/sippulse/tfps/commit/e7ee57a) and later,

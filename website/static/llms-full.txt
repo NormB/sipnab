@@ -9556,8 +9556,10 @@ Both routes sit behind the same authentication as every other `/v1/` route.
 > - `unknown option: --json` means it has no JSON mode. Against that
 >   `tfps_ctl`, these routes answer with the same error and name what to install.
 >
-> `GET /v1/tfps/dropped` needs a `dropped` subcommand that TFPS does not
-> provide. It answers with TFPS's own `unknown command: dropped` and says so.
+> `GET /v1/tfps/dropped` needs TFPS's `dropped` subcommand, which sippulse/tfps
+> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
+> release has yet. Against a `tfps_ctl` without it, the route answers `502`
+> with TFPS's own `unknown command: dropped` and says where the subcommand is.
 
 ### GET /v1/tfps/status
 
@@ -9701,7 +9703,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 
 ### GET /v1/tfps/dropped
 
-Read what the TFPS enforcement has dropped, per condemned source.
+Read what each blocked source kept sending after TFPS blocked it.
 
 ```bash
 curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
@@ -9715,11 +9717,16 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
   "rows": [
     {
       "ip": "198.51.100.10",
-      "dropped": 30,
-      "events": 4,
-      "last_seen": "2026-09-03T16:41:00Z",
-      "rule": "user-agent",
-      "last_request": "OPTIONS sip:100@198.51.100.1 SIP/2.0"
+      "drops": 4200,
+      "events": 40,
+      "first_seen": 1796083205,
+      "last_seen": 1796086800,
+      "last_port": 5060,
+      "last_len": 412,
+      "last_proto": "udp",
+      "last_line": "OPTIONS sip:100@198.51.100.1 SIP/2.0",
+      "reason": "user-agent",
+      "detail": "friendly-scanner"
     }
   ],
   "total": 1,
@@ -9728,9 +9735,18 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 }
 ```
 
-`last_request` is the last request line the source sent, verbatim. It and
-`rule` are `null` when TFPS recorded none. Bounded by `--api-max-rows` like
-`/v1/tfps/banned`.
+- `drops` is the kernel's exact count of packets TFPS's XDP program dropped,
+  and `events` the sample it reported.
+- `first_seen` and `last_seen` are Unix seconds.
+- `last_port`, `last_len`, `last_proto` and `last_line` describe the latest
+  sampled drop. `last_line` is the request line verbatim, and empty when TFPS
+  sampled none.
+- `reason` and `detail` say why TFPS blocked the source, as
+  `/v1/tfps/banned` does. Both are `null` when nothing explains the block, and
+  a manual ban adds `source`, who placed it.
+- TFPS writes these rows at its checkpoint, every five minutes.
+
+Bounded by `--api-max-rows` like `/v1/tfps/banned`.
 
 ---
 
@@ -25542,8 +25558,8 @@ Both commands take these options:
 
 **Examples**
 
-- `sipnab --config /etc/sipnab/sipnab.toml --dump-config` — print the keys that config file sets, after expansion, then exit
-- `sipnab --no-config --dump-config` — confirm that sipnab loads no configuration file: it prints the empty section headers and no values, then exits
+- `sipnab --config /etc/sipnab/sipnab.toml --dump-config` — print the keys `/etc/sipnab/sipnab.toml` sets, after expansion, under a `# Loaded from:` line, then exit
+- `sipnab --no-config --dump-config` — confirm that sipnab loads no configuration file: it prints `# No config file loaded (defaults only)` and the section headers, then exits
 - `sudo sipnab -d eth0 --config ~/.config/sipnab/config.toml` — live capture using a per-user configuration file
 - `sipnab -N -I capture.pcap --no-config` — analyze an offline pcap with all configuration files ignored
 - `sipnab --completions bash > sipnab.bash` — print a bash completion script into a file suitable for /etc/bash_completion.d
@@ -26896,7 +26912,7 @@ You saved the column layout from the terminal UI (the `s` action in the F10 colu
 
 ### `Failed to dump config: {e}`
 
-`--dump-config` prints the effective configuration as TOML, and converting the loaded configuration to TOML failed. `{e}` is the serializer's error.
+`--dump-config` prints the keys the loaded configuration file sets as TOML, and converting the loaded configuration to TOML failed. `{e}` is the serializer's error.
 
 **What to do:** Report the message together with the config file that produced it.
 
@@ -36359,6 +36375,12 @@ captured media. The one-way delay comes from the first of these that exists:
    sender-report echo, which reads as a lower bound;
 4. otherwise 100 ms, labeled `assumed`.
 
+The delay penalty is Cole and Rosenbluth's simplification of G.107's delay
+terms: `Id = 0.024 d + 0.11 (d - 177.3) H(d - 177.3)`, where `d` is the
+one-way delay plus the measured jitter, in milliseconds, and `H` is 0 below
+177.3 ms and 1 from there on. With no loss or jitter, a G.711 stream scores
+4.36 at 100 ms, 4.23 at 200 ms, 3.83 at 280 ms and 3.05 at 400 ms.
+
 MCP `media_diagnostics` names the delay's source in each stream's `delay`
 member. MCP `rtp_stats`, `GET /v1/streams`, the streams of `--json-dialogs`
 and `--call-report`, and a vCon's media quality carry the round trip itself,
@@ -36572,6 +36594,9 @@ The second row is 32 kbit/s as ITU-T G.113 (2024) Erratum 1 (January 12,
   a superseded Eq (7-6) written in terms of a quantity the wideband model never
   defines.
 - **ITU-T G.107.2 (03/2023)** for the fullband scale.
+- **R. G. Cole and J. H. Rosenbluth, "Voice over IP performance monitoring",
+  ACM SIGCOMM Computer Communication Review 31(2), April 2001** for the delay
+  penalty `Id` of the narrowband score.
 - **[RFC 4867 section 8.1](https://www.rfc-editor.org/rfc/rfc4867.html#section-8.1)** for AMR / AMR-WB payload format and `mode-set`.
 
 Any report built on these numbers carries this caveat:
@@ -38849,9 +38874,9 @@ alert_exec = "/usr/local/bin/sipnab-alert.sh"
 >   install.
 >
 > The kernel-drop question (`GET /v1/tfps/dropped`, the `tfps_dropped` MCP
-> tool) is the exception. It needs a `dropped` subcommand that no TFPS
-> release has (v0.3.1 is the newest). TFPS `master` gained one on 2026-12-06,
-> with a different row shape, which this release of sipnab does not read.
+> tool) needs more: TFPS's `dropped` subcommand, which sippulse/tfps `master`
+> gained on December 6, 2026 (commit `18609bcd`) and which no TFPS release has
+> yet.
 
 Where the toll-fraud prevention system (TFPS) is, when one runs on this host.
 
@@ -53983,10 +54008,10 @@ It takes no parameters. `outcome` is one of three values:
 `detail`) when it failed after the reading. An `age_secs` that keeps growing
 beside a `last_poll` is a poll that has stopped getting answers.
 
-On 0.5.299 an MCP run cannot start the poll. `--mcp` needs `-N`, and with
-`-N` it refuses `--relay-stats-interval`, because a headless poll prints each
-reading to stdout, the JSON-RPC wire. So the tool answers `not_polling`, run
-on 2026-12-18:
+An MCP run starts the poll with `--relay-stats-interval` beside `--mcp`. On
+stdio, where stdout is the JSON-RPC wire, the poll prints nothing, and this
+tool answers with its readings. 0.5.299 refused that pair, so there the tool
+answered `not_polling`, run on 2026-12-18:
 
 ```jsonc
 // relay_stats_polled {}
@@ -54073,16 +54098,16 @@ the other bundles and finds any tool by name.
 > `unknown option: --json` means it predates the mode. Against an older
 > `tfps_ctl` these answer with that error and name what to install.
 >
-> `tfps_dropped` is the exception. No TFPS release has the `dropped`
-> subcommand it needs: v0.3.1 and earlier answer `unknown command: dropped`,
-> and sipnab says so. TFPS `master` added one on 2026-12-06 with a different
-> row shape, which this release of sipnab does not read.
+> `tfps_dropped` needs more: TFPS's `dropped` subcommand, which sippulse/tfps
+> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
+> release has yet. Against a `tfps_ctl` without it, the tool answers with
+> TFPS's own `unknown command: dropped` and says where the subcommand is.
 
 | Tool | Parameters | Returns |
 |---|---|---|
 | [`tfps_status`](#tfps_status) | -- | Whether the toll-fraud prevention peer (TFPS) runs on this host, and what it reports: enforcement, mode, interface, sources blocked now, database, version |
 | [`tfps_banned`](#tfps_banned) | -- | Every source TFPS holds condemned right now, with the rule, what it saw, and when the ban began and lapses |
-| [`tfps_dropped`](#tfps_dropped) | -- | Per condemned source, what the enforcement dropped and the last request line the source sent |
+| [`tfps_dropped`](#tfps_dropped) | -- | Per blocked source, what it kept sending: the packets TFPS dropped, the latest request line, and why TFPS blocked the source |
 | [`tfps_labels`](#tfps_labels) | `limit?` | The TFPS verdict log -- blocked, would-block, exempt -- one row per decision TFPS made about a source |
 | [`tfps_ban`](#tfps_ban) | `ip`, `ttl_secs?` | **Write, off by default.** Relays an OPERATOR's decision to condemn a source, recorded in the journal and rate limited, and reports the TFPS answer as given, refusal included |
 | [`tfps_unban`](#tfps_unban) | `ip` | **Write, off by default.** Releases a source sipnab banned |
@@ -54198,9 +54223,13 @@ lapse.
 
 ### `tfps_dropped`
 
-Per condemned source, what the enforcement has done: packets dropped, events
-TFPS recorded, when it last saw the source, the rule behind the block, and the
-last request line the source sent.
+Per blocked source, what it kept sending after the block. `drops` is the
+kernel's exact count of packets TFPS's XDP program dropped, and `events` the
+sample it reported. `first_seen` and `last_seen` are Unix seconds.
+`last_port`, `last_len`, `last_proto` and `last_line` describe the latest
+sampled drop. `reason` and `detail` say why TFPS blocked the source, as
+`tfps_banned` does, and a manual ban adds `source`, who placed it. TFPS
+writes these rows at its checkpoint, every five minutes.
 
 **No parameters.** Bounded by `--mcp-max-rows` like `tfps_banned`.
 
@@ -54212,11 +54241,16 @@ last request line the source sent.
   "rows": [
     {
       "ip": "198.51.100.10",
-      "dropped": 30,
-      "events": 4,
-      "last_seen": "2026-09-03T16:41:00Z",
-      "rule": "user-agent",
-      "last_request": "⟦untrusted-capture-data⟧OPTIONS sip:100@198.51.100.1 SIP/2.0⟦/untrusted-capture-data⟧"
+      "drops": 4200,
+      "events": 40,
+      "first_seen": 1796083205,
+      "last_seen": 1796086800,
+      "last_port": 5060,
+      "last_len": 412,
+      "last_proto": "udp",
+      "last_line": "⟦untrusted-capture-data⟧OPTIONS sip:100@198.51.100.1 SIP/2.0⟦/untrusted-capture-data⟧",
+      "reason": "user-agent",
+      "detail": "⟦untrusted-capture-data⟧friendly-scanner⟦/untrusted-capture-data⟧"
     }
   ],
   "total": 1,
@@ -54225,8 +54259,10 @@ last request line the source sent.
 }
 ```
 
-`last_request` is a request line the source wrote, and arrives fenced. It and
-`rule` are `null` when TFPS recorded none.
+`last_line` is a request line the source wrote, and `detail` can be its
+`User-Agent`, so both arrive fenced. `last_line` is empty when TFPS sampled no
+request line, and `reason` and `detail` are `null` when nothing explains the
+block.
 
 ### `tfps_labels`
 
@@ -57857,7 +57893,7 @@ They are attacker-chosen too, and the provenance note says so.
 | `get_dialog` | `dialog.from_user`, `dialog.to_user`, and every `messages[]` entry's `reason`, `from`, `to`, `contact`, `ua`, `sdp`, `malformed` | `call_id`, addresses, ports, `method`, `status_code`, timestamps |
 | `decode_evidence` | `sip.reason`, `sip.start_line`, every `headers[].name` and `headers[].value` | byte offsets, `index`, the frame pointer |
 | `security_findings`, `describe_endpoint` | finding `detail` (it quotes the scanner's own `User-Agent` back), and on `describe_endpoint` also every `user_agents[].value` banner and every `streams.codecs` name | `rule_name`, `src_ip`, `timestamp`, `endpoint`, the counts, `user_agents[].header` |
-| `tfps_banned`, `tfps_labels`, `tfps_dropped` | `detail` (what the TFPS rule saw, which for `user-agent` is the scanner's own header) and `last_request` (a request line the source wrote) | `ip`, `rule`, `verdict`, timestamps, counts, and the words TFPS itself uses, such as `refused` |
+| `tfps_banned`, `tfps_labels`, `tfps_dropped` | `detail` (what the TFPS rule saw, which for `user-agent` is the scanner's own header) and `last_line` (a request line the source wrote) | `ip`, `rule`, `verdict`, timestamps, counts, and the words TFPS itself uses, such as `refused` |
 | `lint_dialog`, `validate_message` | finding `observed` | `rule_id`, `expected`, `explanation`, `rfc`, `section`, `frame_ref` |
 | `get_sdp_timeline`, `check_codec_negotiation` | codec names from `a=rtpmap` | `media_addr`, `media_port`, `mode`, `result` |
 | `aggregate_dialogs`, `group_dialogs`, `compare_captures` | bucket values for `from.user`, `to.user`, `ua`, `rtp.codec` | bucket values for `state`, `method`, `response_code`, addresses |
@@ -75906,7 +75942,7 @@ sipnab runs `tfps_ctl`, TFPS's own command, and reads its answers:
 | `POST /v1/tfps/ban` | `tfps_ban` | `tfps_ctl ban` | the block map and `/etc/tfps/config.json`, once `--allow-action` turns it on |
 | `POST /v1/tfps/unban` | `tfps_unban` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
 | `POST /v1/actions/revert` | `actions_revert` | `tfps_ctl unban` | the block map, once `--allow-action` turns it on |
-| `GET /v1/tfps/dropped` | `tfps_dropped` | `dropped`, a `tfps_ctl` subcommand no release has | a TFPS that reports its kernel drops in the form sipnab reads. No TFPS release has `dropped`, and the `dropped` that TFPS master gained on 2026-12-07 names its members differently, so this answers `502` |
+| `GET /v1/tfps/dropped` | `tfps_dropped` | `dropped`, a `tfps_ctl` subcommand no release has | a TFPS built from master: `dropped` is there since 2026-12-06 (commit `18609bcd`), and no TFPS release has it yet. sipnab reads its rows; an older `tfps_ctl` answers `502` |
 
 The [REST API reference](rest-api.md) gives every request and response.
 
@@ -76344,10 +76380,9 @@ The `curl` commands from the same-machine section work unchanged.
   a minute. Wait the seconds it names.
 - **sipnab refuses an MCP `tfps_ban` call with `reason` `scope_refused`.** The
   HTTP token has the `full` scope. Mint one with `--token-scope actions`.
-- **`/v1/tfps/dropped` answers `502`.** Expected: no TFPS release has
-  `dropped`, and the one on TFPS master since 2026-12-07 answers in a form
-  this sipnab does not read (it counts drops in `drops`, where sipnab reads
-  `dropped`).
+- **`/v1/tfps/dropped` answers `502`.** Expected with a released TFPS: no
+  release has `dropped`. TFPS master has it since 2026-12-06 (commit
+  `18609bcd`); build `tfps_ctl` from master and sipnab reads its rows.
 - **A ban answers `502` with `answered something this sipnab cannot read`.**
   - sipnab reads the JSON of
     [`e7ee57a`](https://github.com/sippulse/tfps/commit/e7ee57a) and later,
@@ -79788,9 +79823,9 @@ differences:
 - Reading sends nothing to the relay. It needs no `--api-allow-relay-query` or
   `--mcp-allow-relay-query`. The poll itself is the operator's, on the command
   line.
-- Serve MCP over HTTP (`--mcp --mcp-transport http`) on the polling run. Over
-  stdio, sipnab refuses `--relay-stats-interval`, because it prints each
-  reading to stdout, which the stdio transport owns.
+- MCP may run on either transport beside the poll. Over stdio, where stdout is
+  the JSON-RPC wire, the poll prints nothing; `relay_stats_polled` answers with
+  its readings.
 
 **Steps.** Start a headless run that polls every five seconds and serves
 REST, wait for a reading, and read it. Then stop the run. This example listens
@@ -91374,8 +91409,8 @@ The order is:
 
 Score a stream any other way, and two surfaces report two numbers for one call.
 
-- G.107's delay penalty has a knee at 177.3 ms.
-- A call past it reads more than a full MOS point too high on the assumption.
+- The delay penalty is Cole and Rosenbluth's simplification of G.107's `Id`: `0.024 d`, plus `0.11 (d - 177.3)` past a knee at 177.3 ms.
+- Scored on the assumed 100 ms, with no loss or jitter, a 280 ms path reads about half a MOS point too high, and a 400 ms path 1.3 points.
 
 ### Bursty loss and diffuse loss are not the same impairment
 
@@ -100117,14 +100152,13 @@ Two ceilings bound what a sniffed datagram can make the decoder do.
 
 - A datagram over `MAX_DATAGRAM`, or a cookie or verb over `MAX_TOKEN`, is
   dropped unread.
-- An argument over `MAX_TOKEN` ends the argument list: sipnab keeps the arguments
-  before it, discards it and everything after it, and still decodes the
-  command when the arguments kept satisfy the verb's argument count.
+- An argument over `MAX_TOKEN` refuses the whole command: sipnab checks its
+  length before copying it and decodes nothing from that datagram.
 
 | Constant | Value | What it bounds |
 |---|---:|---|
 | `MAX_DATAGRAM` | 8192 | Longest control datagram the decoder examines. It drops anything larger unread. |
-| `MAX_TOKEN` | 512 | Longest cookie or verb token the decoder accepts, and the length at which it stops reading arguments. rtpproxy's own buffers are far smaller. |
+| `MAX_TOKEN` | 512 | Longest cookie, verb or argument token the decoder accepts. A longer argument refuses the command. rtpproxy's own buffers are far smaller. |
 
 A text protocol has denial-of-service shapes that a length-prefixed binary one does not.
 So these stay fixed rather than following the input.
