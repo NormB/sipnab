@@ -230,9 +230,13 @@ fn sessions_answer(
         return first;
     }
     first.attach_capture(&mut memory, None, crate::relay::rate::monotonic_now());
+    let mut history = crate::output::query::relay_changes::SnapshotHistory::default();
+    history.observe(&mut first, None);
     wait(gap);
     let mut second = take();
     second.attach_capture(&mut memory, None, crate::relay::rate::monotonic_now());
+    // The second answer also says what changed since the first.
+    history.observe(&mut second, first.snapshot_id.as_deref());
     second
 }
 
@@ -658,6 +662,64 @@ mod tests {
             relay.lists_and_queries()?,
             (vec!["list 32".to_string()], 4),
             "a filtered scan asks as much as an unfiltered one"
+        );
+        Ok(())
+    }
+
+    /// With an interval, the second answer says what changed since the
+    /// first: here a call that started and a direction that went silent.
+    #[test]
+    fn success_a_rated_ask_says_what_changed_between_its_snapshots() -> Result<(), TestError> {
+        use crate::output::query::relay_join::fixtures::{Holding, stalled, two_way};
+        use crate::output::query::relay_sessions::{SessionsAsk, relay_sessions};
+        let relays = [
+            Holding::of(vec![two_way("a@example.invalid")]),
+            Holding::of(vec![
+                stalled("a@example.invalid"),
+                two_way("b@example.invalid"),
+            ]),
+        ];
+        let p = permit()?;
+        let cap = crate::relay::scan_cap::ScanCap {
+            cap: 32,
+            clamped: None,
+        };
+        let mut n = 0;
+        let answer = super::sessions_answer(
+            &mut || {
+                let relay = &relays[n.min(1)];
+                n += 1;
+                relay_sessions(
+                    relay,
+                    &p,
+                    &SessionsAsk::capped(None, true, cap),
+                    &|_| false,
+                    &chrono::Utc::now,
+                )
+            },
+            Some(std::time::Duration::from_secs(1)),
+            &mut |_| {},
+        );
+        let c = answer.changes.ok_or("the second answer is compared")?;
+        assert_eq!(c.added, ["b@example.invalid"], "the call that started");
+        assert_eq!(
+            c.verdicts.len(),
+            1,
+            "the callee of a went silent: {:?}",
+            c.verdicts
+        );
+        Ok(())
+    }
+
+    /// One snapshot compares with nothing.
+    #[test]
+    fn edge_one_snapshot_carries_no_changes() -> Result<(), TestError> {
+        let relay = Listing::new(2);
+        let p = permit()?;
+        let answer = super::sessions_answer(&mut || snapshot_of(&relay, &p), None, &mut |_| {});
+        assert!(
+            answer.changes.is_none() && answer.snapshot_id.is_none(),
+            "a one-shot run keeps no answers"
         );
         Ok(())
     }

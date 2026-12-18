@@ -325,6 +325,10 @@ pub struct SessionCall {
     /// When the reply arrived, on sipnab's monotonic clock.
     #[serde(skip)]
     pub answered_at: Option<std::time::Duration>,
+    /// Whether a `list` of this snapshot named the call: a selected call
+    /// asked about anyway may not be held.
+    #[serde(skip)]
+    pub listed: bool,
 }
 
 /// A call the relay listed and this snapshot did not query.
@@ -513,6 +517,13 @@ pub struct RelaySessions {
     /// answer about), each with only those directions and no sockets.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filter: Option<SessionsFilter>,
+    /// This answer's id, to pass as `changed_since` on a later ask. Absent
+    /// on a surface that keeps no answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<String>,
+    /// On a `changed_since` ask: what changed since that answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<super::relay_changes::SessionChanges>,
 }
 
 /// The kernel verdict for one socket's flags.
@@ -636,6 +647,7 @@ pub fn judge_call(view: &CallView, sip_dialog: SipDialog) -> SessionCall {
         engine: None,
         incarnation: view.incarnation,
         answered_at: None,
+        listed: false,
     }
 }
 
@@ -681,6 +693,7 @@ fn unanswered_call(
         engine: None,
         incarnation: None,
         answered_at: None,
+        listed: false,
     }
 }
 
@@ -790,6 +803,8 @@ pub fn relay_sessions(
         notes: vec![DELETE_DELAY_NOTE.to_string(), STALL_NOTE.to_string()],
         engines: None,
         filter: None,
+        snapshot_id: None,
+        changes: None,
     };
     let unanswered = |out: &mut RelaySessions, outcome: StatisticsOutcome, detail: String| {
         out.reach = outcome.as_wire_str().to_string();
@@ -821,8 +836,9 @@ pub fn relay_sessions(
     let to_query = calls_to_query(&listed, ask);
     for call_id in &to_query {
         let sip = sip_dialog_of(sip_ended, call_id);
-        out.calls
-            .push(ask_call(relay, &label, permit, call_id, sip, ask.clock));
+        let mut call = ask_call(relay, &label, permit, call_id, sip, ask.clock);
+        call.listed = listed.binary_search(call_id).is_ok();
+        out.calls.push(call);
     }
     out.not_queried = listed
         .iter()
@@ -953,6 +969,8 @@ pub fn relay_sessions_routed(
         notes: vec![DELETE_DELAY_NOTE.to_string(), STALL_NOTE.to_string()],
         engines: None,
         filter: None,
+        snapshot_id: None,
+        changes: None,
     };
     let answered: Vec<&EngineListing> = listings.iter().filter(|l| l.reach == "ok").collect();
     if answered.is_empty() {
@@ -1064,6 +1082,7 @@ pub fn relay_sessions_routed(
                 holders.insert(relay.clone());
             }
         }
+        entry.listed = !by.is_empty();
         entry.engine = Some(CallEngine {
             asked,
             chosen_by,
@@ -1435,6 +1454,9 @@ impl RelaySessions {
             ));
         }
         out.push_str(&self.render_engines());
+        if let Some(changes) = &self.changes {
+            out.push_str(&changes.render());
+        }
         for note in &self.notes {
             out.push_str(&format!("Note: {note}.\n"));
         }
@@ -1530,8 +1552,9 @@ impl RelaySessions {
             } else {
                 ""
             };
+            let changed = self.changes.as_ref().map_or("", |c| c.row_mark(id));
             out.push_str(&format!(
-                "{mark}{}{ended}{several}  {summary}\n",
+                "{mark}{}{ended}{several}{changed}  {summary}\n",
                 super::clean(id)
             ));
         }

@@ -12,6 +12,12 @@ entry that carries them.
 
 ### Added
 
+- **A relay sessions ask can say what changed since an earlier answer.**
+  - Effect: Each answer carries a `snapshot_id`; an ask with `changed_since` lists calls added and gone, and verdicts that changed.
+  - Do: Pass `changed_since` on REST or MCP; `--relay-sessions --relay-stats-interval N` compares its two asks; the TUI marks changed rows.
+  - Limit: sipnab keeps the last 16 answers; an older id reads `cursor_expired`, never a diff.
+  - Docs: [See what changed since the last ask](docs/relay-statistics.md#see-what-changed-since-the-last-ask)
+  - Credit: Requested by Giovanni Maruzzelli ([@gmaruzz](https://github.com/gmaruzz)); inspired by irontec/sngrep#581, no sngrep code.
 - **The relay sessions answer names caller and callee, and sets the capture beside the relay.**
   - Effect: Each direction carries `party`, the SIP `user`, what the capture saw, and `agreement`: `both_counted`, `relay_only`, `capture_only` or `neither`.
   - Do: Add `problems_only=true` or `verdict=` (REST, MCP), or `--relay-sessions-problems-only` or `--relay-sessions-verdict` (CLI); `p` in the TUI list.

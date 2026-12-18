@@ -234,6 +234,10 @@ pub struct RelayRestConfig {
     /// a sessions ask reports the rate since the previous ask. Bounded per
     /// tier ([`crate::relay::rate::RATE_MEMORY_SOCKETS`]).
     pub rates: std::sync::Arc<parking_lot::Mutex<crate::relay::rate::RateMemories>>,
+    /// The sessions answers this server gave, for `changed_since`; bounded
+    /// ([`crate::output::query::relay_changes::KEPT_SNAPSHOTS`]).
+    pub history:
+        std::sync::Arc<parking_lot::Mutex<crate::output::query::relay_changes::SnapshotHistory>>,
 }
 
 /// Shared state passed to every axum handler via `State(...)`.
@@ -6254,6 +6258,8 @@ enum RelayAsk {
         /// The verdicts to keep, from `problems_only` and `verdict`; `None`
         /// keeps every direction.
         keep: Option<Vec<crate::output::query::relay_sessions::MediaVerdict>>,
+        /// The `snapshot_id` of an earlier answer to compare with.
+        changed_since: Option<String>,
     },
 }
 
@@ -6566,6 +6572,7 @@ fn relay_rest_answer_with(
             dialogs,
             cap,
             keep,
+            changed_since,
         } => {
             use crate::output::query::relay_sessions::{
                 Routed, SessionsAsk, relay_sessions_routed,
@@ -6601,6 +6608,10 @@ fn relay_rest_answer_with(
                     crate::output::query::relay_join::sip_parties(&dialogs, c)
                 });
             }
+            // Compared and kept whole, before a filter leaves calls out.
+            rq.history
+                .lock()
+                .observe(&mut snapshot, changed_since.as_deref());
             if let Some(keep) = keep {
                 snapshot.apply_filter(keep);
             }
@@ -6974,6 +6985,9 @@ pub struct RelaySessionsParams {
     /// `never_received`, `stalled`, `flowing`, `not_reported`. With
     /// `problems_only`, both apply. An unknown word is a 400.
     pub verdict: Option<String>,
+    /// The `snapshot_id` of an earlier answer: `changes` then says what
+    /// changed since it, or `cursor_expired` once sipnab no longer keeps it.
+    pub changed_since: Option<String>,
 }
 
 /// `GET /v1/relay/sessions` — what the live relay holds and whether media
@@ -7003,7 +7017,7 @@ pub struct RelaySessionsParams {
     path = "/v1/relay/sessions",
     tag = "relay",
     summary = "What the relay holds, and whether media reaches it",
-    description = "Asks the configured relay for its held calls (`list`), then `query` for `call_id` and, with `scan=true`, for every held call up to the cap, `call_id` included: `max_calls`, or `--relay-holdings-max`, or 32. A cap above 1024 is lowered to 1024 and `cap_clamped` names the number asked for and the ceiling; `max_calls=0` is a 400 and sends nothing. For each party's RTP socket it returns a verdict from the relay's own counters and clock: `never_received` (0 packets in and the socket never `confirmed`), `stalled` (its `last packet` more than 2 s behind the newest in the same reply), `flowing`, or `not_reported`. A call with an early media branch has its sockets shown and no verdict. Calls listed and not queried are named in `not_queried`; `truncated` is true when `list` returned as many as asked for. Each direction names its SIP `party` and `user`, what this server captured on the socket (`captured`), and `agreement` (`both_counted`, `relay_only`, `capture_only`, `neither`). `problems_only=true` keeps the directions `never_received` or `stalled` and the calls that have one, and `verdict` keeps the verdicts named, comma-separated; a kept call has no sockets, and `filter` counts what was left out. Every value is `relay_reported`, and an absent value is absent, never 0. This TRANSMITS, so it is off unless `--api-allow-relay-query` is set on a live source, and answers `not_permitted`/`not_configured` otherwise. The same snapshot `--relay-sessions --json` prints and the MCP `query_relay` tool returns with `sessions: true`. `outcome` is `ok` or one of five classifications; a refusal is content, not a 4xx.",
+    description = "Asks the configured relay for its held calls (`list`), then `query` for `call_id` and, with `scan=true`, for every held call up to the cap, `call_id` included: `max_calls`, or `--relay-holdings-max`, or 32. A cap above 1024 is lowered to 1024 and `cap_clamped` names the number asked for and the ceiling; `max_calls=0` is a 400 and sends nothing. For each party's RTP socket it returns a verdict from the relay's own counters and clock: `never_received` (0 packets in and the socket never `confirmed`), `stalled` (its `last packet` more than 2 s behind the newest in the same reply), `flowing`, or `not_reported`. A call with an early media branch has its sockets shown and no verdict. Calls listed and not queried are named in `not_queried`; `truncated` is true when `list` returned as many as asked for. Each direction names its SIP `party` and `user`, what this server captured on the socket (`captured`), and `agreement` (`both_counted`, `relay_only`, `capture_only`, `neither`). `problems_only=true` keeps the directions `never_received` or `stalled` and the calls that have one, and `verdict` keeps the verdicts named, comma-separated; a kept call has no sockets, and `filter` counts what was left out. Each answer carries a `snapshot_id`; `changed_since=<id>` adds `changes` (calls `added` and `gone`, `verdicts` that changed, `moved`, engines `not_compared`), or `cursor_expired` once the server no longer keeps that answer (it keeps 16). Every value is `relay_reported`, and an absent value is absent, never 0. This TRANSMITS, so it is off unless `--api-allow-relay-query` is set on a live source, and answers `not_permitted`/`not_configured` otherwise. The same snapshot `--relay-sessions --json` prints and the MCP `query_relay` tool returns with `sessions: true`. `outcome` is `ok` or one of five classifications; a refusal is content, not a 4xx.",
     params(RelaySessionsParams),
     security(("bearer" = [])),
     responses(
@@ -7034,6 +7048,7 @@ async fn get_relay_sessions(
         dialogs: Arc::clone(&state.dialog_store),
         cap,
         keep,
+        changed_since: params.changed_since,
     };
     let body = tokio::task::spawn_blocking(move || relay_rest_answer(&rq, &ask, &ss))
         .await
@@ -8164,6 +8179,10 @@ pub mod schema {
         /// Present on a `problems_only` or `verdict` ask: the verdicts kept
         /// and how many calls were left out.
         pub filter: Option<crate::output::query::relay_sessions::SessionsFilter>,
+        /// This answer's id, to pass as `changed_since` on a later ask.
+        pub snapshot_id: Option<String>,
+        /// On a `changed_since` ask: what changed since that answer.
+        pub changes: Option<crate::output::query::relay_changes::SessionChanges>,
     }
 
     /// `GET /v1/relay/...` — one envelope for every relay route (ST5): the four
@@ -10961,6 +10980,7 @@ mod tests {
     fn relay_rest_no_permit_is_not_permitted() -> Result<(), TestError> {
         let rq = RelayRestConfig {
             rates: Default::default(),
+            history: Default::default(),
             relay: Some(Arc::new(StubRelay)),
             permit: None,
             polled: None,
@@ -11030,6 +11050,7 @@ mod tests {
     fn relay_rest_holdings_lists_the_call_ids() -> Result<(), TestError> {
         let rq = RelayRestConfig {
             rates: Default::default(),
+            history: Default::default(),
             relay: Some(Arc::new(HoldsRelay)),
             permit: Some(live_permit()?),
             polled: None,
@@ -11056,6 +11077,7 @@ mod tests {
     fn relay_rest_holding_shows_one_calls_tags() -> Result<(), TestError> {
         let rq = RelayRestConfig {
             rates: Default::default(),
+            history: Default::default(),
             relay: Some(Arc::new(HoldsRelay)),
             permit: Some(live_permit()?),
             polled: None,
@@ -11216,6 +11238,7 @@ mod tests {
     fn transmitting(wide: Scripted, per_call: Scripted) -> Result<RelayRestConfig, TestError> {
         Ok(RelayRestConfig {
             rates: Default::default(),
+            history: Default::default(),
             relay: Some(Arc::new(ScriptedRelay { wide, per_call })),
             permit: Some(live_permit()?),
             polled: None,
@@ -11657,6 +11680,7 @@ mod tests {
         });
         Ok(RelayRestConfig {
             rates: Default::default(),
+            history: Default::default(),
             relay: Some(Arc::new(NamedEngine(
                 "engine-a",
                 Scripted::Timeout,
@@ -11726,6 +11750,7 @@ mod tests {
         });
         let rq = RelayRestConfig {
             rates: Default::default(),
+            history: Default::default(),
             relay: Some(Arc::new(NamedEngine(
                 "engine-a",
                 Scripted::Timeout,
@@ -11798,6 +11823,7 @@ mod tests {
         });
         let mut rq = RelayRestConfig {
             rates: Default::default(),
+            history: Default::default(),
             relay: Some(Arc::new(NamedEngine(
                 "engine-a",
                 Scripted::Stats(vec![("sessions", "1")]),
@@ -11855,6 +11881,7 @@ mod tests {
                 let r = routing(&fakes.iter().collect::<Vec<_>>(), TIMEOUT)?;
                 let rq = RelayRestConfig {
                     rates: Default::default(),
+                    history: Default::default(),
                     relay: Some(client(r.default_engine(), TIMEOUT)),
                     permit: Some(live_permit()?),
                     polled: None,
@@ -11960,6 +11987,7 @@ mod tests {
                 dialogs: Arc::clone(&dialogs),
                 cap: crate::relay::scan_cap::scan_cap(None, None)?,
                 keep: None,
+                changed_since: None,
             },
             &empty_streams(),
             Some(&dialogs),
@@ -18427,6 +18455,7 @@ mod tests {
         let mut state = make_state();
         state.relay_query = RelayRestConfig {
             rates: Default::default(),
+            history: Default::default(),
             relay: Some(
                 Arc::clone(relay) as Arc<dyn crate::relay::reconcile::ReadOnlyRelay + Send + Sync>
             ),
@@ -18662,6 +18691,119 @@ mod tests {
             relay.lists_and_queries()?,
             (Vec::new(), 0),
             "a filter pair that keeps nothing sends nothing"
+        );
+        Ok(())
+    }
+
+    /// A relay that holds one more two-way call each time it is listed.
+    struct GrowingRelay(std::sync::atomic::AtomicUsize);
+
+    impl crate::relay::reconcile::ReadOnlyRelay for GrowingRelay {
+        fn list(
+            &self,
+            _: &crate::security::transmit_guard::TransmitPermit,
+            _: u32,
+        ) -> anyhow::Result<ControlReply> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            Ok(ControlReply::Calls(crate::relay::types::Enumeration {
+                call_ids: (0..n).map(|i| format!("g-{i}@example.invalid")).collect(),
+                truncated: false,
+            }))
+        }
+        fn query(
+            &self,
+            _: &crate::security::transmit_guard::TransmitPermit,
+            call_id: &str,
+        ) -> anyhow::Result<ControlReply> {
+            Ok(ControlReply::Call(
+                crate::output::query::relay_join::fixtures::two_way(call_id),
+            ))
+        }
+        fn statistics(
+            &self,
+            _: &crate::security::transmit_guard::TransmitPermit,
+        ) -> anyhow::Result<ControlReply> {
+            anyhow::bail!("never asked")
+        }
+        fn describe(&self) -> String {
+            "growing relay at 192.0.2.11:22222".to_string()
+        }
+    }
+
+    fn growing_router() -> Result<axum::Router, TestError> {
+        let mut state = make_state();
+        state.relay_query = RelayRestConfig {
+            relay: Some(
+                Arc::new(GrowingRelay(std::sync::atomic::AtomicUsize::new(0)))
+                    as Arc<dyn crate::relay::reconcile::ReadOnlyRelay + Send + Sync>,
+            ),
+            permit: Some(live_permit()?),
+            ..RelayRestConfig::default()
+        };
+        Ok(build_router(state))
+    }
+
+    /// A second ask naming the first's `snapshot_id` gets the call that
+    /// started between them.
+    #[tokio::test]
+    async fn success_rest_changed_since_names_the_call_that_started() -> Result<(), TestError> {
+        let app = growing_router()?;
+        let (_, first) = cap_get(app.clone(), "/v1/relay/sessions?scan=true").await?;
+        let id = first["snapshot_id"].as_str().ok_or("an id")?;
+        let (status, second) = cap_get(
+            app,
+            &format!("/v1/relay/sessions?scan=true&changed_since={id}"),
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{second}");
+        assert_eq!(second["changes"]["outcome"], "ok", "{second}");
+        assert_eq!(
+            second["changes"]["added"],
+            serde_json::json!(["g-1@example.invalid"]),
+            "the call that started: {second}"
+        );
+        Ok(())
+    }
+
+    /// A cursor the server never gave is `cursor_expired` in a 200, never a
+    /// diff.
+    #[tokio::test]
+    async fn failure_rest_an_unknown_cursor_is_cursor_expired() -> Result<(), TestError> {
+        let (status, v) = cap_get(
+            growing_router()?,
+            "/v1/relay/sessions?changed_since=0123456789abcdef",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["changes"]["outcome"], "cursor_expired", "{v}");
+        assert_eq!(
+            v["changes"]["added"],
+            serde_json::json!([]),
+            "nothing presented as a change: {v}"
+        );
+        Ok(())
+    }
+
+    /// The changes cover every call, the ones a filter leaves out too.
+    #[tokio::test]
+    async fn edge_rest_changes_cover_calls_a_filter_leaves_out() -> Result<(), TestError> {
+        let app = growing_router()?;
+        let (_, first) = cap_get(app.clone(), "/v1/relay/sessions?scan=true").await?;
+        let id = first["snapshot_id"].as_str().ok_or("an id")?;
+        let (_, second) = cap_get(
+            app,
+            &format!("/v1/relay/sessions?scan=true&problems_only=true&changed_since={id}"),
+        )
+        .await?;
+        assert_eq!(
+            second["calls"],
+            serde_json::json!([]),
+            "every call flows: {second}"
+        );
+        assert_eq!(
+            second["changes"]["added"],
+            serde_json::json!(["g-1@example.invalid"]),
+            "the new call is named though the filter left it out: {second}"
         );
         Ok(())
     }

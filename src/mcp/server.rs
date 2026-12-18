@@ -1086,6 +1086,7 @@ impl SipnabMcp {
             routing: None,
             holdings_max: None,
             rates: std::sync::Arc::default(),
+            history: std::sync::Arc::default(),
         });
         self
     }
@@ -21187,6 +21188,10 @@ pub(crate) struct RelayQueryAccess {
     /// sessions ask. Bounded per tier
     /// ([`crate::relay::rate::RATE_MEMORY_SOCKETS`]).
     pub rates: std::sync::Arc<parking_lot::Mutex<crate::relay::rate::RateMemories>>,
+    /// The sessions answers agents were given, for `changed_since`;
+    /// bounded ([`crate::output::query::relay_changes::KEPT_SNAPSHOTS`]).
+    pub history:
+        std::sync::Arc<parking_lot::Mutex<crate::output::query::relay_changes::SnapshotHistory>>,
 }
 
 /// Tool handlers and protocol methods that no in-process test called.

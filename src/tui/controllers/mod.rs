@@ -4225,6 +4225,8 @@ mod panel_view_tests {
             notes: Vec::new(),
             engines: None,
             filter: None,
+            snapshot_id: None,
+            changes: None,
         }
     }
 

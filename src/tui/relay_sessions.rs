@@ -52,6 +52,9 @@ pub struct SessionsCache {
     /// Whether the list shows only calls with a `never_received` or `stalled`
     /// direction (`p`).
     pub problems_only: bool,
+    /// The answers the view was given, so each refresh says what changed
+    /// since the one before it.
+    pub history: crate::output::query::relay_changes::SnapshotHistory,
 }
 
 impl SessionsCache {
@@ -86,6 +89,9 @@ impl SessionsCache {
         if let Some(sip) = sip {
             snapshot.attach_sip(sip);
         }
+        // What changed since the kept answer, which this one replaces.
+        let since = self.answered.as_ref().and_then(|a| a.snapshot_id.clone());
+        self.history.observe(&mut snapshot, since.as_deref());
         self.rx = None;
         if snapshot.answered() {
             self.answered = Some(snapshot);
@@ -463,6 +469,8 @@ mod tests {
             notes: Vec::new(),
             engines: None,
             filter: None,
+            snapshot_id: None,
+            changes: None,
         }
     }
 
@@ -526,6 +534,7 @@ mod tests {
         s.calls = vec![SessionCall {
             incarnation: None,
             answered_at: Some(Duration::from_millis(at_ms)),
+            listed: true,
             call_id: "c@example.invalid".to_string(),
             outcome: "ok".to_string(),
             detail: None,
@@ -654,6 +663,7 @@ mod tests {
         let call = SessionCall {
             incarnation: None,
             answered_at: None,
+            listed: true,
             call_id: "c@example.invalid".to_string(),
             outcome: "ok".to_string(),
             detail: None,
@@ -819,5 +829,81 @@ mod tests {
             Some("b-stalled@example.invalid"),
             "the cursor stops on the last problem row"
         );
+    }
+
+    /// Each refresh says what changed since the answer before it, and marks
+    /// the rows of the calls that changed.
+    #[test]
+    fn a_refresh_marks_what_changed_since_the_last() -> Result<(), TestError> {
+        use crate::output::query::relay_join::fixtures::{Holding, scan, stalled, two_way};
+        let none = |_: &str, _: &str, _: u16| SocketCapture::default();
+        let mut cache = SessionsCache::default();
+        land(
+            &mut cache,
+            scan(&Holding::of(vec![two_way("a@example.invalid")]), 32)?,
+            0,
+            &none,
+        )?;
+        let first = compose_list(&cache, Instant::now());
+        assert!(
+            !first.contains("Changes since"),
+            "nothing to compare yet: {first}"
+        );
+        land(
+            &mut cache,
+            scan(
+                &Holding::of(vec![
+                    stalled("a@example.invalid"),
+                    two_way("b@example.invalid"),
+                ]),
+                32,
+            )?,
+            2000,
+            &none,
+        )?;
+        let text = compose_list(&cache, Instant::now());
+        assert!(text.contains("  + b@example.invalid (new)"), "{text}");
+        assert!(text.contains("a@example.invalid  changed  from"), "{text}");
+        assert!(text.contains("b@example.invalid  new  from"), "{text}");
+        Ok(())
+    }
+
+    /// A refresh the relay does not answer keeps the chain: the next answer
+    /// is compared with the last one shown.
+    #[test]
+    fn a_failed_refresh_does_not_break_the_comparison() -> Result<(), TestError> {
+        use crate::output::query::relay_join::fixtures::{Holding, scan, two_way};
+        let none = |_: &str, _: &str, _: u16| SocketCapture::default();
+        let mut cache = SessionsCache::default();
+        land(
+            &mut cache,
+            scan(&Holding::of(vec![two_way("a@example.invalid")]), 32)?,
+            0,
+            &none,
+        )?;
+        land(&mut cache, snapshot("unreachable", &[]), 1000, &none)?;
+        land(
+            &mut cache,
+            scan(
+                &Holding::of(vec![
+                    two_way("a@example.invalid"),
+                    two_way("b@example.invalid"),
+                ]),
+                32,
+            )?,
+            2000,
+            &none,
+        )?;
+        let c = cache
+            .answered
+            .as_ref()
+            .and_then(|s| s.changes.clone())
+            .ok_or("compared")?;
+        assert_eq!(
+            c.added,
+            ["b@example.invalid"],
+            "compared with the first answer"
+        );
+        Ok(())
     }
 }

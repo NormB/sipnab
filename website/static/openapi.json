@@ -3457,6 +3457,29 @@
         ],
         "type": "object"
       },
+      "EngineMove": {
+        "description": "A call answered in both asks by different engines.",
+        "properties": {
+          "call_id": {
+            "description": "The call.",
+            "type": "string"
+          },
+          "from": {
+            "description": "The engine that answered then.",
+            "type": "string"
+          },
+          "to": {
+            "description": "The engine that answers now.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
       "FailureRecord": {
         "description": "The `<name>.error.json` record the forwarder writes beside a refused\ncontainer.\n\nOne type for the writer and for every reader, so the file and what a\nreader expects of it cannot drift. Fields are declared in alphabetical\norder, which is the order the record has always been written in.",
         "properties": {
@@ -5229,6 +5252,17 @@
               }
             ]
           },
+          "changes": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionChanges",
+                "description": "On a `changed_since` ask: what changed since that answer."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "detail": {
             "description": "What happened, on a non-`ok` outcome; on `ok`, absent unless the\nrelay's `list` was not answered.",
             "type": [
@@ -5321,6 +5355,13 @@
             "description": "Whether this ask scanned the held calls.",
             "type": [
               "boolean",
+              "null"
+            ]
+          },
+          "snapshot_id": {
+            "description": "This answer's id, to pass as `changed_since` on a later ask.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -6569,6 +6610,69 @@
           "sip_dialog",
           "directions",
           "tags"
+        ],
+        "type": "object"
+      },
+      "SessionChanges": {
+        "description": "What changed since the answer `since` names.",
+        "properties": {
+          "added": {
+            "description": "Calls held now and not then.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "gone": {
+            "description": "Calls held then and not now.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "moved": {
+            "description": "Calls answered by another engine than then.",
+            "items": {
+              "$ref": "#/components/schemas/EngineMove"
+            },
+            "type": "array"
+          },
+          "not_compared": {
+            "description": "Engines that answered `list` in only one of the two asks; their\ncalls are not in `added` or `gone`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "outcome": {
+            "description": "`ok`, or `cursor_expired` when sipnab no longer keeps that answer:\nnothing below is then a change.",
+            "type": "string"
+          },
+          "since": {
+            "description": "The `changed_since` asked with.",
+            "type": "string"
+          },
+          "since_obtained_at": {
+            "description": "When the answer `since` names was taken, RFC 3339.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "verdicts": {
+            "description": "Directions whose verdict changed, appeared or went.",
+            "items": {
+              "$ref": "#/components/schemas/VerdictChange"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "since",
+          "outcome",
+          "added",
+          "gone",
+          "verdicts"
         ],
         "type": "object"
       },
@@ -8851,6 +8955,58 @@
           "notes"
         ],
         "type": "object"
+      },
+      "VerdictChange": {
+        "description": "One direction's verdict that changed between two answers.",
+        "properties": {
+          "call_id": {
+            "description": "The call.",
+            "type": "string"
+          },
+          "from_tag": {
+            "description": "The tag of the party that sends this media.",
+            "type": "string"
+          },
+          "local_address": {
+            "description": "The relay socket it arrives at.",
+            "type": "string"
+          },
+          "local_port": {
+            "description": "The relay port it arrives at.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "now": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MediaVerdict",
+                "description": "The verdict now; absent when it is not judged now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "was": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MediaVerdict",
+                "description": "The verdict then; absent when the direction was not judged then."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "call_id",
+          "from_tag",
+          "local_address",
+          "local_port"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -11106,7 +11262,7 @@
     },
     "/v1/relay/sessions": {
       "get": {
-        "description": "Asks the configured relay for its held calls (`list`), then `query` for `call_id` and, with `scan=true`, for every held call up to the cap, `call_id` included: `max_calls`, or `--relay-holdings-max`, or 32. A cap above 1024 is lowered to 1024 and `cap_clamped` names the number asked for and the ceiling; `max_calls=0` is a 400 and sends nothing. For each party's RTP socket it returns a verdict from the relay's own counters and clock: `never_received` (0 packets in and the socket never `confirmed`), `stalled` (its `last packet` more than 2 s behind the newest in the same reply), `flowing`, or `not_reported`. A call with an early media branch has its sockets shown and no verdict. Calls listed and not queried are named in `not_queried`; `truncated` is true when `list` returned as many as asked for. Each direction names its SIP `party` and `user`, what this server captured on the socket (`captured`), and `agreement` (`both_counted`, `relay_only`, `capture_only`, `neither`). `problems_only=true` keeps the directions `never_received` or `stalled` and the calls that have one, and `verdict` keeps the verdicts named, comma-separated; a kept call has no sockets, and `filter` counts what was left out. Every value is `relay_reported`, and an absent value is absent, never 0. This TRANSMITS, so it is off unless `--api-allow-relay-query` is set on a live source, and answers `not_permitted`/`not_configured` otherwise. The same snapshot `--relay-sessions --json` prints and the MCP `query_relay` tool returns with `sessions: true`. `outcome` is `ok` or one of five classifications; a refusal is content, not a 4xx.",
+        "description": "Asks the configured relay for its held calls (`list`), then `query` for `call_id` and, with `scan=true`, for every held call up to the cap, `call_id` included: `max_calls`, or `--relay-holdings-max`, or 32. A cap above 1024 is lowered to 1024 and `cap_clamped` names the number asked for and the ceiling; `max_calls=0` is a 400 and sends nothing. For each party's RTP socket it returns a verdict from the relay's own counters and clock: `never_received` (0 packets in and the socket never `confirmed`), `stalled` (its `last packet` more than 2 s behind the newest in the same reply), `flowing`, or `not_reported`. A call with an early media branch has its sockets shown and no verdict. Calls listed and not queried are named in `not_queried`; `truncated` is true when `list` returned as many as asked for. Each direction names its SIP `party` and `user`, what this server captured on the socket (`captured`), and `agreement` (`both_counted`, `relay_only`, `capture_only`, `neither`). `problems_only=true` keeps the directions `never_received` or `stalled` and the calls that have one, and `verdict` keeps the verdicts named, comma-separated; a kept call has no sockets, and `filter` counts what was left out. Each answer carries a `snapshot_id`; `changed_since=<id>` adds `changes` (calls `added` and `gone`, `verdicts` that changed, `moved`, engines `not_compared`), or `cursor_expired` once the server no longer keeps that answer (it keeps 16). Every value is `relay_reported`, and an absent value is absent, never 0. This TRANSMITS, so it is off unless `--api-allow-relay-query` is set on a live source, and answers `not_permitted`/`not_configured` otherwise. The same snapshot `--relay-sessions --json` prints and the MCP `query_relay` tool returns with `sessions: true`. `outcome` is `ok` or one of five classifications; a refusal is content, not a 4xx.",
         "operationId": "get_relay_sessions",
         "parameters": [
           {
@@ -11151,6 +11307,15 @@
             "description": "Keep only directions with these verdicts, comma-separated:\n`never_received`, `stalled`, `flowing`, `not_reported`. With\n`problems_only`, both apply. An unknown word is a 400.",
             "in": "query",
             "name": "verdict",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `snapshot_id` of an earlier answer: `changes` then says what\nchanged since it, or `cursor_expired` once sipnab no longer keeps it.",
+            "in": "query",
+            "name": "changed_since",
             "required": false,
             "schema": {
               "type": "string"

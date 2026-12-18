@@ -1126,6 +1126,10 @@ fn relay_sessions_is_one_answer_on_the_cli_rest_and_mcp() -> Result<(), TestErro
             .ok_or_else(|| format!("{side} names when it asked"))?;
         chrono::DateTime::parse_from_rfc3339(at.as_str().ok_or("a string")?)?;
         o.remove("outcome");
+        // Each server keeps its own answers under its own ids; a one-shot
+        // CLI ask keeps none.
+        let id = o.remove("snapshot_id");
+        assert_eq!(id.is_some(), side != "CLI", "{side}: {id:?}");
     }
     assert_eq!(from_mcp, rest, "MCP carries what REST returns");
     let mut unjoined = rest.clone();

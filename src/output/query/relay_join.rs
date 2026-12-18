@@ -264,7 +264,80 @@ pub fn verdict_filter(
 /// addresses, `example.invalid` Call-IDs.
 #[cfg(test)]
 pub(crate) mod fixtures {
-    use crate::relay::types::{CallView, RelayStream, RelayStreamFacts, RelayTag, StreamCounters};
+    use crate::output::query::relay_sessions::{RelaySessions, SessionsAsk, relay_sessions};
+    use crate::relay::reconcile::ReadOnlyRelay;
+    use crate::relay::types::{
+        CallView, ControlReply, Enumeration, RelayStream, RelayStreamFacts, RelayTag,
+        StreamCounters,
+    };
+    use crate::security::transmit_guard::TransmitPermit;
+
+    /// A relay that lists `calls`, `unanswered` and `extra_listed`, and
+    /// answers a `query` with the call of that Call-ID, declining the rest.
+    #[derive(Clone)]
+    pub(crate) struct Holding {
+        pub(crate) calls: Vec<CallView>,
+        pub(crate) unanswered: Vec<String>,
+        pub(crate) extra_listed: Vec<String>,
+    }
+
+    impl Holding {
+        pub(crate) fn of(calls: Vec<CallView>) -> Self {
+            Self {
+                calls,
+                unanswered: Vec::new(),
+                extra_listed: Vec::new(),
+            }
+        }
+    }
+
+    impl ReadOnlyRelay for Holding {
+        fn list(&self, _: &TransmitPermit, _: u32) -> anyhow::Result<ControlReply> {
+            Ok(ControlReply::Calls(Enumeration {
+                call_ids: self
+                    .calls
+                    .iter()
+                    .map(|c| c.call_id.clone())
+                    .chain(self.unanswered.iter().cloned())
+                    .chain(self.extra_listed.iter().cloned())
+                    .collect(),
+                truncated: false,
+            }))
+        }
+        fn query(&self, _: &TransmitPermit, call_id: &str) -> anyhow::Result<ControlReply> {
+            self.calls
+                .iter()
+                .find(|c| c.call_id == call_id)
+                .map(|c| ControlReply::Call(c.clone()))
+                .ok_or_else(|| anyhow::anyhow!("no answer about {call_id}"))
+        }
+        fn statistics(&self, _: &TransmitPermit) -> anyhow::Result<ControlReply> {
+            anyhow::bail!("a sessions snapshot never asks for statistics")
+        }
+        fn describe(&self) -> String {
+            "holding at 192.0.2.11:22222".to_string()
+        }
+    }
+
+    /// The permit a live source grants.
+    pub(crate) fn permit() -> Result<TransmitPermit, String> {
+        TransmitPermit::for_source(&crate::capture::CaptureSource::Live {
+            device: "eth0".to_owned(),
+        })
+        .ok_or_else(|| "a live source grants a permit".to_string())
+    }
+
+    /// A scan of `relay` covering at most `cap` calls.
+    pub(crate) fn scan(relay: &Holding, cap: u32) -> Result<RelaySessions, String> {
+        let cap = crate::relay::scan_cap::ScanCap { cap, clamped: None };
+        Ok(relay_sessions(
+            relay,
+            &permit()?,
+            &SessionsAsk::capped(None, true, cap),
+            &|_| false,
+            &chrono::Utc::now,
+        ))
+    }
 
     /// The caller's tag in every fixture.
     pub(crate) const CALLER_TAG: &str = "caller-tag-1";
@@ -400,81 +473,16 @@ pub(crate) mod fixtures {
 /// against relays that answer in memory. Nothing here opens a socket.
 #[cfg(test)]
 mod tests {
-    use super::fixtures::{CALLEE_TAG, CALLER_TAG, answered_dialogs, one_way, stalled, two_way};
+    use super::fixtures::{
+        CALLEE_TAG, CALLER_TAG, Holding, answered_dialogs, one_way, permit, scan, stalled, two_way,
+    };
     use super::*;
     use crate::output::query::relay_sessions::{RelaySessions, SessionsAsk, relay_sessions};
     use crate::relay::reconcile::ReadOnlyRelay;
-    use crate::relay::types::{CallView, ControlReply, Enumeration};
+    use crate::relay::types::ControlReply;
     use crate::security::transmit_guard::TransmitPermit;
 
     type TestError = Box<dyn std::error::Error>;
-
-    /// A relay that lists `calls` (and `unanswered`) and answers a `query`
-    /// with the call of that Call-ID, declining the `unanswered` ones.
-    struct Holding {
-        calls: Vec<CallView>,
-        unanswered: Vec<String>,
-        extra_listed: Vec<String>,
-    }
-
-    impl Holding {
-        fn of(calls: Vec<CallView>) -> Self {
-            Self {
-                calls,
-                unanswered: Vec::new(),
-                extra_listed: Vec::new(),
-            }
-        }
-    }
-
-    impl ReadOnlyRelay for Holding {
-        fn list(&self, _: &TransmitPermit, _: u32) -> anyhow::Result<ControlReply> {
-            Ok(ControlReply::Calls(Enumeration {
-                call_ids: self
-                    .calls
-                    .iter()
-                    .map(|c| c.call_id.clone())
-                    .chain(self.unanswered.iter().cloned())
-                    .chain(self.extra_listed.iter().cloned())
-                    .collect(),
-                truncated: false,
-            }))
-        }
-        fn query(&self, _: &TransmitPermit, call_id: &str) -> anyhow::Result<ControlReply> {
-            self.calls
-                .iter()
-                .find(|c| c.call_id == call_id)
-                .map(|c| ControlReply::Call(c.clone()))
-                .ok_or_else(|| anyhow::anyhow!("no answer about {call_id}"))
-        }
-        fn statistics(&self, _: &TransmitPermit) -> anyhow::Result<ControlReply> {
-            anyhow::bail!("a sessions snapshot never asks for statistics")
-        }
-        fn describe(&self) -> String {
-            "holding at 192.0.2.11:22222".to_string()
-        }
-    }
-
-    fn permit() -> Result<TransmitPermit, TestError> {
-        Ok(
-            TransmitPermit::for_source(&crate::capture::CaptureSource::Live {
-                device: "eth0".to_owned(),
-            })
-            .ok_or("a live source grants a permit")?,
-        )
-    }
-
-    /// A scan of `relay` covering at most `cap` calls.
-    fn scan(relay: &Holding, cap: u32) -> Result<RelaySessions, TestError> {
-        let cap = crate::relay::scan_cap::ScanCap { cap, clamped: None };
-        Ok(relay_sessions(
-            relay,
-            &permit()?,
-            &SessionsAsk::capped(None, true, cap),
-            &|_| false,
-            &chrono::Utc::now,
-        ))
-    }
 
     /// What the capture saw sent to every socket: `packets`, linked to the
     /// asked call.
