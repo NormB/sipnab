@@ -5886,6 +5886,11 @@ What the live relay holds, and whether media reaches it each way.
   calls and engines `not_compared`. An id this server no longer keeps (it
   keeps 16) reads `cursor_expired`. See
   [See what changed since the last ask](@/docs/relay-statistics.md#see-what-changed-since-the-last-ask).
+- Each `list` and `query` takes one transaction from the engine's ask
+  budget (66, refilled at 33 a minute, shared with MCP agents). A call the
+  budget cannot cover is in `not_queried` with `reason`; a `list` it cannot
+  cover is not sent, and the answer reads `not_permitted`. See
+  [Know how often REST callers and agents may ask an engine](@/docs/relay-statistics.md#know-how-often-rest-callers-and-agents-may-ask-an-engine).
 - Every value is `relay_reported`. A value the relay did not report is
   absent, never 0.
 

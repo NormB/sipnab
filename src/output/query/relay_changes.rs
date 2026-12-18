@@ -178,7 +178,9 @@ impl Kept {
                 },
             );
         }
-        for n in &s.not_queried {
+        // A selected call the ask budget left unasked, which no `list` named,
+        // says nothing about whether the relay holds it.
+        for n in s.not_queried.iter().filter(|n| n.listed) {
             let listed_by = match (&n.engine, &lone) {
                 (Some(e), _) => e.listed_by.clone(),
                 (None, Some(lone)) => lone.clone(),

@@ -226,10 +226,10 @@ configuration**. Enumerated from the code, everything below runs after
 | Fanout join | [`src/capture/live.rs:814`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L814)<!-- "if let Err(e) = super::fanout::join_fanout_group(cap.as_raw_fd()," --> | `setsockopt` |
 | Output pcap, created **lazily on the first packet** | [`src/app/batch.rs:4818-4823`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4818-L4823)<!-- "// Lazily initialize the writer on first packet" --> → [`src/capture/writer.rs:113-116`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L113-L116)<!-- "fn create(path: &Path, link_type: i32, mode: crate::new_file::CreateMode)" --> | file create + write |
 | `--split` rotation, mid-run | [`src/capture/writer.rs:1023-1040`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L1023-L1040)<!-- "// Drop the old backend (flushes and closes) by replacing it" --> | more file creates |
-| REST API listener bind | [`src/app/servers.rs:858`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L858)<!-- "let listener = api::prepare_listener(bind," --> | socket/bind/listen/accept |
+| REST API listener bind | [`src/app/servers.rs:859`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L859)<!-- "let listener = api::prepare_listener(bind," --> | socket/bind/listen/accept |
 | Metrics listener, raw TCP + threads | [`src/app/servers.rs:604`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L604)<!-- "let (_bound, _handle)" --> | the same, plus thread creation |
 | MCP over stdio | [`src/mcp/transport.rs:75-84`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L75-L84)<!-- "pub async fn serve_stdio(server:" --> | read/write on fds 0 and 1 |
-| MCP over HTTP, `mcp-http` | [`src/app/servers.rs:1080-1085`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1080-L1085)<!-- "let bind_str = cli.mcp_args.mcp_bind.as_deref().unwrap_or("127.0.0.1:8731");" --> | tokio reactor: epoll, eventfd, timerfd |
+| MCP over HTTP, `mcp-http` | [`src/app/servers.rs:1081-1086`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1081-L1086)<!-- "let bind_str = cli.mcp_args.mcp_bind.as_deref().unwrap_or("127.0.0.1:8731");" --> | tokio reactor: epoll, eventfd, timerfd |
 | Syslog, eight lines after the drop | [`src/app/bootstrap.rs:4199-4202`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L4199-L4202)<!-- "// 16b. Initialize syslog if --syslog is set" --> → [`src/security/alerting.rs:1106-1117`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L1106-L1117)<!-- "pub fn init_syslog() {" --> | `AF_UNIX` connect to `/dev/log` |
 | Signing keys read from files | [`src/app/servers.rs:442`](https://github.com/NormB/sipnab/blob/52290a2f6cf7e9275a26f5149f4ca06c43600030/src/app/servers.rs#L442) | file open, after the drop *and* after any chroot |
 | `--keylog-watch` re-reads the keylog repeatedly | [`src/capture/decrypt.rs:1059`](https://github.com/NormB/sipnab/blob/main/src/capture/decrypt.rs#L1059)<!-- "/// Poll the keylog" --> | file open + stat, for the life of the run |
@@ -612,7 +612,7 @@ Reporting means three things:
    implemented".
 2. A field in the batch summary and in `capture_health` — the same structural
    discipline the rest of that response follows: a code, not a free string
-   ([`src/mcp/server.rs:3655-3665`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3655-L3665)<!-- "// That machine's traffic is confidential" -->).
+   ([`src/mcp/server.rs:3656-3666`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3656-L3666)<!-- "// That machine's traffic is confidential" -->).
 3. **`--require-sandbox`**, which turns degradation into a refusal. Opt-in,
    never the default, for the operator who would rather not capture than capture
    unsandboxed. Without this flag there is no way to express that preference; with

@@ -238,6 +238,9 @@ pub struct RelayRestConfig {
     /// ([`crate::output::query::relay_changes::KEPT_SNAPSHOTS`]).
     pub history:
         std::sync::Arc<parking_lot::Mutex<crate::output::query::relay_changes::SnapshotHistory>>,
+    /// Each engine's ask budget, which every sessions ask spends before it
+    /// sends a `list` or a `query` ([`crate::relay::ask_budget`]).
+    pub ask_budgets: std::sync::Arc<crate::relay::ask_budget::AskBudgets>,
 }
 
 /// Shared state passed to every axum handler via `State(...)`.
@@ -6577,7 +6580,12 @@ fn relay_rest_answer_with(
             use crate::output::query::relay_sessions::{
                 Routed, SessionsAsk, relay_sessions_routed,
             };
-            let ask = SessionsAsk::capped(call_id.as_deref(), *scan, *cap);
+            let ask = SessionsAsk::capped(call_id.as_deref(), *scan, *cap).with_budget(
+                crate::relay::ask_budget::AskBudget {
+                    budgets: &rq.ask_budgets,
+                    now: std::time::Instant::now(),
+                },
+            );
             let ended =
                 |c: &str| crate::output::query::relay_sessions::sip_saw_end(&dialogs.read(), c);
             let sdp_of = |c: &str| crate::relay::engines::call_sightings(&dialogs.read(), c);
@@ -10981,6 +10989,7 @@ mod tests {
         let rq = RelayRestConfig {
             rates: Default::default(),
             history: Default::default(),
+            ask_budgets: Default::default(),
             relay: Some(Arc::new(StubRelay)),
             permit: None,
             polled: None,
@@ -11051,6 +11060,7 @@ mod tests {
         let rq = RelayRestConfig {
             rates: Default::default(),
             history: Default::default(),
+            ask_budgets: Default::default(),
             relay: Some(Arc::new(HoldsRelay)),
             permit: Some(live_permit()?),
             polled: None,
@@ -11078,6 +11088,7 @@ mod tests {
         let rq = RelayRestConfig {
             rates: Default::default(),
             history: Default::default(),
+            ask_budgets: Default::default(),
             relay: Some(Arc::new(HoldsRelay)),
             permit: Some(live_permit()?),
             polled: None,
@@ -11239,6 +11250,7 @@ mod tests {
         Ok(RelayRestConfig {
             rates: Default::default(),
             history: Default::default(),
+            ask_budgets: Default::default(),
             relay: Some(Arc::new(ScriptedRelay { wide, per_call })),
             permit: Some(live_permit()?),
             polled: None,
@@ -11681,6 +11693,7 @@ mod tests {
         Ok(RelayRestConfig {
             rates: Default::default(),
             history: Default::default(),
+            ask_budgets: Default::default(),
             relay: Some(Arc::new(NamedEngine(
                 "engine-a",
                 Scripted::Timeout,
@@ -11751,6 +11764,7 @@ mod tests {
         let rq = RelayRestConfig {
             rates: Default::default(),
             history: Default::default(),
+            ask_budgets: Default::default(),
             relay: Some(Arc::new(NamedEngine(
                 "engine-a",
                 Scripted::Timeout,
@@ -11824,6 +11838,7 @@ mod tests {
         let mut rq = RelayRestConfig {
             rates: Default::default(),
             history: Default::default(),
+            ask_budgets: Default::default(),
             relay: Some(Arc::new(NamedEngine(
                 "engine-a",
                 Scripted::Stats(vec![("sessions", "1")]),
@@ -11882,6 +11897,7 @@ mod tests {
                 let rq = RelayRestConfig {
                     rates: Default::default(),
                     history: Default::default(),
+                    ask_budgets: Default::default(),
                     relay: Some(client(r.default_engine(), TIMEOUT)),
                     permit: Some(live_permit()?),
                     polled: None,
@@ -18456,6 +18472,7 @@ mod tests {
         state.relay_query = RelayRestConfig {
             rates: Default::default(),
             history: Default::default(),
+            ask_budgets: Default::default(),
             relay: Some(
                 Arc::clone(relay) as Arc<dyn crate::relay::reconcile::ReadOnlyRelay + Send + Sync>
             ),
@@ -18784,6 +18801,59 @@ mod tests {
         Ok(())
     }
 
+    /// Two scans at the default cap fit an engine's ask budget; the third,
+    /// asked at once, sends nothing and says when the next will be.
+    #[tokio::test]
+    async fn success_rest_scans_spend_the_engine_s_ask_budget() -> Result<(), TestError> {
+        let relay = CapRelay::new(32);
+        let app = cap_router(&relay, None)?;
+        for _ in 0..2 {
+            let (status, v) = cap_get(app.clone(), "/v1/relay/sessions?scan=true").await?;
+            assert_eq!(status, StatusCode::OK, "{v}");
+            assert_eq!(v["calls"].as_array().map(Vec::len), Some(32), "{v}");
+        }
+        let (status, v) = cap_get(app, "/v1/relay/sessions?scan=true").await?;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["outcome"], "not_permitted", "{v}");
+        assert!(
+            v["detail"]
+                .as_str()
+                .is_some_and(|d| d.starts_with("ask budget spent; next in ")),
+            "{v}"
+        );
+        let (lists, queries) = relay.lists_and_queries()?;
+        assert_eq!(
+            (lists.len(), queries),
+            (2, 64),
+            "66 transactions: the burst"
+        );
+        Ok(())
+    }
+
+    /// A scan wider than the budget queries what it covers and names the
+    /// rest with the reason.
+    #[tokio::test]
+    async fn failure_rest_a_scan_wider_than_the_budget_names_the_rest() -> Result<(), TestError> {
+        let relay = CapRelay::new(100);
+        let (status, v) = cap_get(
+            cap_router(&relay, None)?,
+            "/v1/relay/sessions?scan=true&max_calls=100",
+        )
+        .await?;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert_eq!(v["calls"].as_array().map(Vec::len), Some(65), "{v}");
+        let nq = v["not_queried"].as_array().ok_or("not_queried")?;
+        assert_eq!(nq.len(), 35, "{v}");
+        assert!(
+            nq.iter().all(|n| n["reason"]
+                .as_str()
+                .is_some_and(|r| r.starts_with("ask budget spent"))),
+            "{v}"
+        );
+        assert_eq!(relay.lists_and_queries()?.1, 65, "a list and 65 queries");
+        Ok(())
+    }
+
     /// The changes cover every call, the ones a filter leaves out too.
     #[tokio::test]
     async fn edge_rest_changes_cover_calls_a_filter_leaves_out() -> Result<(), TestError> {
@@ -18907,8 +18977,9 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{v}");
         assert_eq!(
             relay.lists_and_queries()?,
-            (vec!["list 1024".to_string()], 1024),
-            "A sessions `max_calls` above 1024 is clamped, not refused, and the answer says so"
+            (vec!["list 1024".to_string()], 65),
+            "A sessions `max_calls` above 1024 is clamped, not refused: one list for 1024, \
+             and the queries the engine's ask budget covers"
         );
         assert_eq!(
             v["cap_clamped"],

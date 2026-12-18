@@ -1796,7 +1796,11 @@ impl SipnabMcp {
         .map_err(|e| {
             crate::mcp::errors::refuse_param(crate::mcp::errors::Reason::InvalidValue, "verdict", e)
         })?;
-        let ask = SessionsAsk::capped(params.call_id.as_deref(), params.scan == Some(true), cap);
+        let ask = SessionsAsk::capped(params.call_id.as_deref(), params.scan == Some(true), cap)
+            .with_budget(crate::relay::ask_budget::AskBudget {
+                budgets: &access.ask_budgets,
+                now: std::time::Instant::now(),
+            });
         let dialogs = std::sync::Arc::clone(&self.dialog_store);
         let ended = move |c: &str| sip_saw_end(&dialogs.read(), c);
         let sdp_dialogs = std::sync::Arc::clone(&self.dialog_store);
@@ -4825,6 +4829,62 @@ mod relay_handler_tests {
         Ok(())
     }
 
+    /// What one sessions scan answered, as text: the payload, or the error
+    /// message when it was refused.
+    async fn scan_text(s: &SipnabMcp) -> Result<String, TestError> {
+        Ok(
+            match s
+                .query_relay(Parameters(QueryRelayParams {
+                    sessions: Some(true),
+                    scan: Some(true),
+                    ..Default::default()
+                }))
+                .await
+            {
+                Ok(r) => payload(&r)?.to_string(),
+                Err(e) => e.message.to_string(),
+            },
+        )
+    }
+
+    /// An agent scanning in a loop sends the engine its burst and no more:
+    /// a list and a query per scan, 33 scans, then the answer says the
+    /// budget is spent.
+    #[tokio::test]
+    async fn an_agent_scanning_in_a_loop_sends_at_most_the_burst() -> Result<(), TestError> {
+        let (s, relay) = one_way_server()?;
+        for _ in 0..33 {
+            let text = scan_text(&s).await?;
+            assert!(!text.contains("ask budget spent"), "{text}");
+        }
+        let text = scan_text(&s).await?;
+        assert!(text.contains("ask budget spent; next in "), "{text}");
+        for _ in 0..10 {
+            let _ = scan_text(&s).await?;
+        }
+        assert_eq!(
+            relay.asked().len(),
+            usize::try_from(crate::relay::ask_budget::ASK_BURST)?,
+            "the burst, and nothing after it"
+        );
+        Ok(())
+    }
+
+    /// Every agent spends the same budget: a second session cannot start a
+    /// fresh one.
+    #[tokio::test]
+    async fn a_second_agent_shares_the_engine_s_budget() -> Result<(), TestError> {
+        let (s, relay) = one_way_server()?;
+        let other = s.clone();
+        for _ in 0..33 {
+            let _ = scan_text(&s).await?;
+        }
+        let text = scan_text(&other).await?;
+        assert!(text.contains("ask budget spent"), "{text}");
+        assert_eq!(relay.asked().len(), 66, "{:?}", relay.asked());
+        Ok(())
+    }
+
     /// A cursor no answer was given under is `cursor_expired`, a success.
     #[tokio::test]
     async fn an_unknown_cursor_is_cursor_expired() -> Result<(), TestError> {
@@ -4990,8 +5050,8 @@ mod relay_handler_tests {
         let v = payload(&answer)?;
         assert_eq!(
             lists_and_queries(&relay),
-            (vec!["list 1024".to_string()], 1024),
-            "one list and at most 1024 queries"
+            (vec!["list 1024".to_string()], 65),
+            "one list for 1024, and the queries the engine's ask budget covers"
         );
         assert_eq!(v["sessions"]["cap"], 1024, "{v}");
         assert_eq!(

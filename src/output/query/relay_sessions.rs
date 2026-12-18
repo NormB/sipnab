@@ -87,6 +87,9 @@ pub struct SessionsAsk<'a> {
     /// The monotonic clock each reply is stamped with, for its rate:
     /// [`crate::relay::rate::monotonic_now`] outside tests.
     pub clock: fn() -> std::time::Duration,
+    /// The per-engine ask budget a REST or MCP ask spends; `None` (the TUI
+    /// and the CLI) spends none. See [`crate::relay::ask_budget`].
+    pub budget: Option<crate::relay::ask_budget::AskBudget<'a>>,
 }
 
 impl<'a> SessionsAsk<'a> {
@@ -106,7 +109,22 @@ impl<'a> SessionsAsk<'a> {
             list_limit: cap.cap,
             clamped: cap.clamped,
             clock: crate::relay::rate::monotonic_now,
+            budget: None,
         }
+    }
+
+    /// This ask, spending `budget` on each engine before every `list` and
+    /// `query` it sends.
+    #[must_use]
+    pub const fn with_budget(mut self, budget: crate::relay::ask_budget::AskBudget<'a>) -> Self {
+        self.budget = Some(budget);
+        self
+    }
+
+    /// Spend one transaction on `engine`, or say why not. An ask without a
+    /// budget always may.
+    fn spend(&self, engine: &str) -> Result<(), String> {
+        self.budget.map_or(Ok(()), |b| b.spend(engine))
     }
 }
 
@@ -331,7 +349,8 @@ pub struct SessionCall {
     pub listed: bool,
 }
 
-/// A call the relay listed and this snapshot did not query.
+/// A call the relay listed and this snapshot did not query, or the selected
+/// call when the ask budget could not cover it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
@@ -344,6 +363,14 @@ pub struct NotQueried {
     /// Which engines listed it, when engine selection is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine: Option<ListedBy>,
+    /// Why it was not queried when the scan meant to: `ask budget spent;
+    /// next in N s`. Absent for a call past the scan's cap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Whether the relay's `list` named it: the selected call the budget
+    /// left unasked may not be held.
+    #[serde(skip)]
+    pub listed: bool,
 }
 
 /// Which engine a call was asked of, and why, when engine selection is on.
@@ -411,7 +438,8 @@ pub struct PreviousEngine {
     /// Why this engine, in words.
     pub reason: String,
     /// `ok` when it answered about the call, `refused` when it declined (it
-    /// does not hold it), or `unreachable` or `suspect`.
+    /// does not hold it), `unreachable` or `suspect`, or `not_permitted`
+    /// when its ask budget was spent and it was not asked.
     pub outcome: String,
     /// Whether it still holds the call.
     pub holds: bool,
@@ -769,6 +797,99 @@ fn ask_call(
     }
 }
 
+/// What one engine was asked about one call, or why it was not.
+enum Asked {
+    /// Queried: the call, answered or not.
+    Call(Box<SessionCall>),
+    /// Not queried: the ask budget could not cover it, in these words.
+    Unbudgeted(String),
+}
+
+/// Query `calls` of one engine, one after another, so an engine is asked one
+/// question at a time.
+///
+/// Each query spends from the ask's budget before it is sent. Once the
+/// budget refuses, the rest are not sent and carry its reason. An engine
+/// that did not answer its `list` in this snapshot (`listed` false) and
+/// then does not answer a query either is down: the rest are marked
+/// unreachable without asking, since a second timeout teaches nothing new.
+/// An engine that answered its `list` is asked about every call, since one
+/// unanswered query is one lost reply.
+fn ask_engine(
+    relay: &dyn ReadOnlyRelay,
+    label: &str,
+    permit: &TransmitPermit,
+    calls: &[(&str, SipDialog)],
+    ask: &SessionsAsk<'_>,
+    listed: bool,
+) -> Vec<Asked> {
+    let unreachable = StatisticsOutcome::Unreachable;
+    let mut out = Vec::with_capacity(calls.len());
+    let mut dead = false;
+    for &(call_id, sip) in calls {
+        if dead {
+            out.push(Asked::Call(Box::new(unanswered_call(
+                call_id,
+                unreachable,
+                format!("not asked: {label} did not answer an earlier query of this ask"),
+                sip,
+            ))));
+            continue;
+        }
+        if let Err(why) = ask.spend(label) {
+            out.push(Asked::Unbudgeted(why));
+            continue;
+        }
+        let call = ask_call(relay, label, permit, call_id, sip, ask.clock);
+        dead = !listed && call.outcome == unreachable.as_wire_str();
+        out.push(Asked::Call(Box::new(call)));
+    }
+    out
+}
+
+/// One engine's calls to query: each call's place in the snapshot's order,
+/// its Call-ID and its SIP state.
+type EngineCalls<'a> = (std::net::SocketAddr, Vec<(usize, &'a str, SipDialog)>);
+
+/// The calls a snapshot names without an answer: every call in `listed`
+/// (sorted) that is not in `calls`, in Call-ID order, then each call the
+/// budget left unasked that no `list` named (the selected call). `unasked`
+/// holds each call the budget left out and its reason; `engine` says which
+/// engines listed a call.
+fn not_queried(
+    listed: &[String],
+    calls: &[SessionCall],
+    unasked: &[(String, String)],
+    sip_ended: &dyn Fn(&str) -> bool,
+    engine: &dyn Fn(&str) -> Option<ListedBy>,
+) -> Vec<NotQueried> {
+    let queried: std::collections::BTreeSet<&str> =
+        calls.iter().map(|c| c.call_id.as_str()).collect();
+    let reasons: std::collections::BTreeMap<&str, &str> = unasked
+        .iter()
+        .map(|(c, why)| (c.as_str(), why.as_str()))
+        .collect();
+    let entry = |c: &str, listed: bool| NotQueried {
+        call_id: c.to_string(),
+        sip_dialog: sip_dialog_of(sip_ended, c),
+        engine: engine(c),
+        reason: reasons.get(c).map(|why| (*why).to_string()),
+        listed,
+    };
+    let mut out: Vec<NotQueried> = listed
+        .iter()
+        .filter(|c| !queried.contains(c.as_str()))
+        .map(|c| entry(c, true))
+        .collect();
+    out.extend(
+        unasked
+            .iter()
+            .filter(|(c, _)| listed.binary_search(c).is_err())
+            .map(|(c, _)| entry(c, false)),
+    );
+    out
+}
+
 /// Take one snapshot: `list`, then `query` for the selected call and, on a
 /// scan, up to `ask.cap` held calls in Call-ID order.
 ///
@@ -776,6 +897,9 @@ fn ask_call(
 /// stamps the snapshot. Both are injected so the function is tested without a
 /// capture or a wall clock. Transmits only `list` and `query`, through the
 /// relay it is handed, and nothing after a `list` that was not answered.
+/// With an ask budget, each is spent before it is sent: a `list` the budget
+/// cannot cover is not sent (`not_permitted`), and a `query` it cannot cover
+/// leaves its call in `not_queried` with the reason.
 #[must_use]
 pub fn relay_sessions(
     relay: &dyn ReadOnlyRelay,
@@ -810,6 +934,11 @@ pub fn relay_sessions(
         out.reach = outcome.as_wire_str().to_string();
         out.detail = Some(detail);
     };
+    if let Err(why) = ask.spend(&label) {
+        unanswered(&mut out, StatisticsOutcome::NotPermitted, why);
+        out.obtained_at = clock().to_rfc3339();
+        return out;
+    }
     let mut listed = match relay.list(permit, ask.list_limit) {
         Ok(ControlReply::Calls(e)) => {
             out.held = Some(e.call_ids.len());
@@ -834,21 +963,24 @@ pub fn relay_sessions(
     listed.dedup();
 
     let to_query = calls_to_query(&listed, ask);
-    for call_id in &to_query {
-        let sip = sip_dialog_of(sip_ended, call_id);
-        let mut call = ask_call(relay, &label, permit, call_id, sip, ask.clock);
-        call.listed = listed.binary_search(call_id).is_ok();
-        out.calls.push(call);
-    }
-    out.not_queried = listed
+    let calls: Vec<(&str, SipDialog)> = to_query
         .iter()
-        .filter(|c| !to_query.contains(c))
-        .map(|c| NotQueried {
-            call_id: c.clone(),
-            sip_dialog: sip_dialog_of(sip_ended, c),
-            engine: None,
-        })
+        .map(|c| (c.as_str(), sip_dialog_of(sip_ended, c)))
         .collect();
+    let mut unasked = Vec::new();
+    for (&(call_id, _), asked) in calls
+        .iter()
+        .zip(ask_engine(relay, &label, permit, &calls, ask, true))
+    {
+        match asked {
+            Asked::Call(mut call) => {
+                call.listed = listed.binary_search_by(|c| c.as_str().cmp(call_id)).is_ok();
+                out.calls.push(*call);
+            }
+            Asked::Unbudgeted(why) => unasked.push((call_id.to_string(), why)),
+        }
+    }
+    out.not_queried = not_queried(&listed, &out.calls, &unasked, sip_ended, &|_| None);
     out.obtained_at = clock().to_rfc3339();
     out
 }
@@ -894,14 +1026,18 @@ pub fn relay_sessions_routed(
         std::collections::BTreeMap::new();
     let mut listed_at: std::collections::BTreeMap<String, Vec<std::net::SocketAddr>> =
         std::collections::BTreeMap::new();
+    // The engines that answered their `list`: known to be up.
+    let mut up: Vec<std::net::SocketAddr> = Vec::new();
     // Every engine's `list` at once, so an engine that does not answer costs
     // one control timeout, not one per engine; the answers are then read in
-    // the engines' order.
+    // the engines' order. A `list` the engine's ask budget cannot cover is
+    // not sent.
     let engines = routing.listing_engines();
     let answers = crate::relay::fan_out::ask_each(engines.clone(), |addr| {
         let mut answer = None;
         with_engine(addr, &mut |r, label| {
-            answer = Some((label.to_string(), r.list(permit, ask.list_limit)));
+            let listed = ask.spend(label).map(|()| r.list(permit, ask.list_limit));
+            answer = Some((label.to_string(), listed));
         });
         answer
     });
@@ -918,7 +1054,12 @@ pub fn relay_sessions_routed(
             truncated: None,
         };
         match listed {
-            Ok(ControlReply::Calls(e)) => {
+            Err(why) => {
+                listing.reach = StatisticsOutcome::NotPermitted.as_wire_str().to_string();
+                listing.detail = Some(why);
+            }
+            Ok(Ok(ControlReply::Calls(e))) => {
+                up.push(addr);
                 listing.held = Some(e.call_ids.len());
                 listing.truncated = Some(e.truncated);
                 for c in e.call_ids {
@@ -932,13 +1073,13 @@ pub fn relay_sessions_routed(
                     }
                 }
             }
-            Ok(other) => {
+            Ok(Ok(other)) => {
                 let (outcome, detail) =
                     crate::relay::types::ReplyKind::CallList.unanswered_by(&other, label);
                 listing.reach = outcome.as_wire_str().to_string();
                 listing.detail = Some(detail);
             }
-            Err(e) => {
+            Ok(Err(e)) => {
                 let (outcome, detail) = super::relay_holdings::fetch_failure(label, &e);
                 listing.reach = outcome.as_wire_str().to_string();
                 listing.detail = Some(detail);
@@ -989,28 +1130,68 @@ pub fn relay_sessions_routed(
     out.held = Some(listed.len());
 
     let to_query = calls_to_query(&listed, ask);
-    for call_id in &to_query {
+    // Each call's engine, chosen before anything is asked.
+    let chosen: Vec<_> = to_query
+        .iter()
+        .map(|c| {
+            let at = listed_at.get(c).map_or(&[][..], Vec::as_slice);
+            routing.select_listed(&(routed.sdp_of)(c), at)
+        })
+        .collect();
+    // Each engine's calls asked one after another (one control socket per
+    // engine at a time), and the engines at once: an engine that does not
+    // answer costs one control timeout, and the others' calls are asked
+    // meanwhile.
+    let mut groups: Vec<EngineCalls<'_>> = Vec::new();
+    for (i, (call_id, c)) in to_query.iter().zip(&chosen).enumerate() {
+        let Ok(engine) = &c.current else {
+            continue;
+        };
+        let call = (i, call_id.as_str(), sip_dialog_of(sip_ended, call_id));
+        match groups.iter_mut().find(|(addr, _)| *addr == engine.control) {
+            Some((_, calls)) => calls.push(call),
+            None => groups.push((engine.control, vec![call])),
+        }
+    }
+    let mut answers: Vec<Option<(String, Asked)>> = to_query.iter().map(|_| None).collect();
+    let grouped = crate::relay::fan_out::ask_each(groups, |(addr, calls)| {
+        let mut out = Vec::new();
+        with_engine(addr, &mut |r, label| {
+            let asks: Vec<(&str, SipDialog)> = calls.iter().map(|&(_, c, s)| (c, s)).collect();
+            out = calls
+                .iter()
+                .zip(ask_engine(r, label, permit, &asks, ask, up.contains(&addr)))
+                .map(|(&(i, _, _), asked)| (i, (label.to_string(), asked)))
+                .collect();
+        });
+        out
+    });
+    for (i, answer) in grouped.into_iter().flatten() {
+        answers[i] = Some(answer);
+    }
+    let mut unasked: Vec<(String, String)> = Vec::new();
+    for ((call_id, chosen), answer) in to_query.iter().zip(chosen).zip(answers) {
         let sip = sip_dialog_of(sip_ended, call_id);
         let by = listed_by.get(call_id).cloned().unwrap_or_default();
         let mut holders: std::collections::BTreeSet<String> = by.iter().cloned().collect();
-        let at = listed_at.get(call_id).map_or(&[][..], Vec::as_slice);
-        let chosen = routing.select_listed(&(routed.sdp_of)(call_id), at);
         let (mut entry, asked, chosen_by, reason) = match &chosen.current {
             Ok(engine) => {
-                let mut asked = None;
-                let mut entry = None;
-                with_engine(engine.control, &mut |r, label| {
-                    entry = Some(ask_call(r, label, permit, call_id, sip, ask.clock));
-                    asked = Some(label.to_string());
-                });
-                let entry = entry.unwrap_or_else(|| {
-                    unanswered_call(
-                        call_id,
-                        StatisticsOutcome::Suspect,
-                        "no engine answered".to_string(),
-                        sip,
-                    )
-                });
+                let (asked, entry) = match answer {
+                    Some((label, Asked::Call(call))) => (Some(label), *call),
+                    Some((_, Asked::Unbudgeted(why))) => {
+                        unasked.push((call_id.clone(), why));
+                        continue;
+                    }
+                    None => (
+                        None,
+                        unanswered_call(
+                            call_id,
+                            StatisticsOutcome::Suspect,
+                            "no engine answered".to_string(),
+                            sip,
+                        ),
+                    ),
+                };
                 if entry.outcome == "ok"
                     && let Some(label) = &asked
                 {
@@ -1039,7 +1220,7 @@ pub fn relay_sessions_routed(
             (Ok(_), Some(prev)) if routing.asks_previous() => {
                 let mut answer = None;
                 with_engine(prev.control, &mut |r, label| {
-                    answer = Some(ask_previous(r, label, permit, call_id, prev));
+                    answer = Some(ask_previous(r, label, permit, call_id, prev, ask));
                 });
                 answer
             }
@@ -1070,7 +1251,7 @@ pub fn relay_sessions_routed(
                         },
                     };
                     with_engine(control, &mut |r, label| {
-                        answer = Some(ask_previous(r, label, permit, call_id, &engine));
+                        answer = Some(ask_previous(r, label, permit, call_id, &engine, ask));
                     });
                     answer
                 };
@@ -1094,21 +1275,13 @@ pub fn relay_sessions_routed(
         });
         out.calls.push(entry);
     }
-    out.not_queried = listed
-        .iter()
-        .filter(|c| !to_query.contains(c))
-        .map(|c| {
-            let by = listed_by.get(c).cloned().unwrap_or_default();
-            NotQueried {
-                call_id: c.clone(),
-                sip_dialog: sip_dialog_of(sip_ended, c),
-                engine: Some(ListedBy {
-                    held_by_several_engines: by.len() > 1,
-                    listed_by: by,
-                }),
-            }
+    out.not_queried = not_queried(&listed, &out.calls, &unasked, sip_ended, &|c| {
+        let by = listed_by.get(c).cloned().unwrap_or_default();
+        Some(ListedBy {
+            held_by_several_engines: by.len() > 1,
+            listed_by: by,
         })
-        .collect();
+    });
     out.engines = Some(listings);
     out.obtained_at = clock().to_rfc3339();
     out
@@ -1147,6 +1320,11 @@ fn leftover_session(
     let Some(answer) = asked_before.or_else(|| ask(control)) else {
         return out;
     };
+    if answer.outcome == StatisticsOutcome::NotPermitted.as_wire_str() {
+        // The engine's ask budget left it unasked.
+        out.detail = answer.detail;
+        return out;
+    }
     out.relay = Some(answer.relay);
     if answer.holds {
         out.status = "confirmed".to_string();
@@ -1159,13 +1337,15 @@ fn leftover_session(
     out
 }
 
-/// Ask a moved call's previous engine whether it still holds the call.
+/// Ask a moved call's previous engine whether it still holds the call,
+/// spending from its ask budget first: `not_permitted` when it cannot.
 fn ask_previous(
     relay: &dyn ReadOnlyRelay,
     label: &str,
     permit: &TransmitPermit,
     call_id: &str,
     engine: &crate::relay::engines::Engine,
+    ask: &SessionsAsk<'_>,
 ) -> PreviousEngine {
     let mut out = PreviousEngine {
         relay: label.to_string(),
@@ -1175,6 +1355,11 @@ fn ask_previous(
         holds: false,
         detail: None,
     };
+    if let Err(why) = ask.spend(label) {
+        out.outcome = StatisticsOutcome::NotPermitted.as_wire_str().to_string();
+        out.detail = Some(why);
+        return out;
+    }
     match relay.query(permit, call_id) {
         Ok(ControlReply::Call(_)) => out.holds = true,
         Ok(other) => {
@@ -1332,12 +1517,15 @@ impl RelaySessions {
         let unanswered = self.calls.iter().filter(|c| c.outcome != "ok").count();
         let kept_answered = self.calls.len() - unanswered;
         let answered_before = before - unanswered;
+        // A call the ask budget left unasked stays, like a call the relay did
+        // not answer about: nothing says it has no problem.
+        let unqueried = self.not_queried.len();
+        self.not_queried.retain(|n| n.reason.is_some());
         self.filter = Some(SessionsFilter {
             verdicts: verdicts.to_vec(),
             calls_left_out: answered_before - kept_answered,
-            not_queried: self.not_queried.len(),
+            not_queried: unqueried - self.not_queried.len(),
         });
-        self.not_queried.clear();
     }
 
     /// Whether the relay answered its `list`.
@@ -1444,6 +1632,20 @@ impl RelaySessions {
             out.push_str(&clamp.sentence());
             out.push('\n');
         }
+        let mut unbudgeted: Vec<(&str, usize)> = Vec::new();
+        for why in self.not_queried.iter().filter_map(|n| n.reason.as_deref()) {
+            match unbudgeted.iter_mut().find(|(w, _)| *w == why) {
+                Some((_, n)) => *n += 1,
+                None => unbudgeted.push((why, 1)),
+            }
+        }
+        for (why, n) in unbudgeted {
+            out.push_str(&format!(
+                "Not queried, {}: {}.\n",
+                super::clean(why),
+                super::plural(n as u64, "call")
+            ));
+        }
         if let Some(f) = &self.filter {
             out.push_str(&format!(
                 "Showing only calls with a direction that is {}; left out {} with none \
@@ -1522,13 +1724,16 @@ impl RelaySessions {
             };
             let (summary, sip) = match self.calls.iter().find(|c| c.call_id == *id) {
                 Some(c) => (c.summary(), c.sip_dialog),
-                None => (
-                    "not queried".to_string(),
-                    self.not_queried
-                        .iter()
-                        .find(|n| n.call_id == *id)
-                        .map_or(SipDialog::NotSeenEnded, |n| n.sip_dialog),
-                ),
+                None => {
+                    let n = self.not_queried.iter().find(|n| n.call_id == *id);
+                    (
+                        n.and_then(|n| n.reason.as_deref()).map_or_else(
+                            || "not queried".to_string(),
+                            |why| format!("not queried: {}", super::clean(why)),
+                        ),
+                        n.map_or(SipDialog::NotSeenEnded, |n| n.sip_dialog),
+                    )
+                }
             };
             let ended = if sip == SipDialog::Ended {
                 "  ended in SIP"
@@ -2349,6 +2554,7 @@ mod tests {
             cap,
             list_limit: 32,
             clamped: None,
+            budget: None,
         }
     }
 
@@ -4305,6 +4511,1185 @@ mod tests {
             Some(INCARNATION),
             "judge_call keeps it"
         );
+        Ok(())
+    }
+}
+
+/// The per-engine ask budget a REST or MCP sessions ask spends, and the
+/// engines asked at once, against relays that answer in memory.
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    use crate::relay::ask_budget::{ASK_BURST, ASK_REFILL, AskBudget, AskBudgets};
+    use crate::relay::engines::{Connect, EngineMap, EngineRouting, EngineRow, EngineRule};
+    use crate::relay::scan_cap::ScanCap;
+    use crate::relay::types::Enumeration;
+    use std::net::SocketAddr;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// Two engines that each wait, up to 2 s, for the other's first query:
+    /// asked at once, both see it; asked one after another, the first does
+    /// not.
+    #[derive(Default)]
+    struct Meeting {
+        started: parking_lot::Mutex<Vec<&'static str>>,
+        changed: parking_lot::Condvar,
+    }
+
+    impl Meeting {
+        /// Say `me` started, then wait for `other`; whether it came.
+        fn meet(&self, me: &'static str, other: &'static str) -> bool {
+            let mut started = self.started.lock();
+            started.push(me);
+            self.changed.notify_all();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !started.contains(&other) {
+                if self.changed.wait_until(&mut started, deadline).timed_out() {
+                    return started.contains(&other);
+                }
+            }
+            true
+        }
+    }
+
+    /// One engine: the calls it lists and holds, whether it answers, and
+    /// every ask it received.
+    struct Engine {
+        name: &'static str,
+        held: Vec<String>,
+        answers_list: bool,
+        answers_query: bool,
+        meeting: Option<(Arc<Meeting>, &'static str)>,
+        met: parking_lot::Mutex<Option<bool>>,
+        asked: parking_lot::Mutex<Vec<String>>,
+    }
+
+    impl Engine {
+        /// Lists and holds `held`, and answers every ask.
+        fn plain(name: &'static str, held: &[String]) -> Self {
+            Self {
+                name,
+                held: held.to_vec(),
+                answers_list: true,
+                answers_query: true,
+                meeting: None,
+                met: parking_lot::Mutex::new(None),
+                asked: parking_lot::Mutex::new(Vec::new()),
+            }
+        }
+
+        fn new(name: &'static str, held: &[String]) -> Arc<Self> {
+            Arc::new(Self::plain(name, held))
+        }
+
+        /// Lists `held`, then answers no query.
+        fn dead_after_list(name: &'static str, held: &[String]) -> Arc<Self> {
+            Arc::new(Self {
+                answers_query: false,
+                ..Self::plain(name, held)
+            })
+        }
+
+        fn meeting(
+            name: &'static str,
+            held: &[String],
+            meeting: &Arc<Meeting>,
+            other: &'static str,
+            answers_query: bool,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                answers_query,
+                meeting: Some((Arc::clone(meeting), other)),
+                ..Self::plain(name, held)
+            })
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.lock().clone()
+        }
+
+        fn queries(&self) -> usize {
+            self.asked()
+                .iter()
+                .filter(|a| a.starts_with("query"))
+                .count()
+        }
+    }
+
+    impl ReadOnlyRelay for Engine {
+        fn list(&self, _: &TransmitPermit, _: u32) -> anyhow::Result<ControlReply> {
+            self.asked.lock().push("list".to_string());
+            if !self.answers_list {
+                anyhow::bail!("no reply within 2s");
+            }
+            Ok(ControlReply::Calls(Enumeration {
+                call_ids: self.held.clone(),
+                truncated: false,
+            }))
+        }
+        fn query(&self, _: &TransmitPermit, call_id: &str) -> anyhow::Result<ControlReply> {
+            self.asked.lock().push(format!("query {call_id}"));
+            if let Some((meeting, other)) = &self.meeting {
+                let mut met = self.met.lock();
+                if met.is_none() {
+                    *met = Some(meeting.meet(self.name, other));
+                }
+            }
+            if !self.answers_query {
+                anyhow::bail!("no reply within 2s");
+            }
+            if self.held.iter().any(|c| c == call_id) {
+                Ok(ControlReply::Call(CallView {
+                    call_id: call_id.to_string(),
+                    tags: Vec::new(),
+                    incarnation: None,
+                }))
+            } else {
+                Ok(ControlReply::Refused {
+                    reason: "Unknown call-id".to_string(),
+                })
+            }
+        }
+        fn statistics(&self, _: &TransmitPermit) -> anyhow::Result<ControlReply> {
+            anyhow::bail!("a sessions snapshot never asks for statistics")
+        }
+        fn describe(&self) -> String {
+            self.name.to_string()
+        }
+    }
+
+    fn permit() -> Result<TransmitPermit, TestError> {
+        Ok(
+            TransmitPermit::for_source(&crate::capture::CaptureSource::Live {
+                device: "eth0".to_owned(),
+            })
+            .ok_or("a live source grants a permit")?,
+        )
+    }
+
+    fn at() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-18T12:00:00Z")
+            .map(|t| t.with_timezone(&Utc))
+            .unwrap_or_default()
+    }
+
+    fn never(_: &str) -> bool {
+        false
+    }
+
+    /// `n` Call-IDs starting with `prefix`, in Call-ID order.
+    fn calls(prefix: &str, n: usize) -> Vec<String> {
+        (0..n)
+            .map(|i| format!("{prefix}-{i:03}@example.invalid"))
+            .collect()
+    }
+
+    /// The label a snapshot gives `name`: the key of its budget.
+    fn label(name: &str) -> String {
+        format!("relay ({name})")
+    }
+
+    /// A scan of up to `cap` calls spending `budgets` at `now`.
+    fn scan<'a>(budgets: &'a AskBudgets, now: Instant, cap: u32) -> SessionsAsk<'a> {
+        SessionsAsk::capped(None, true, ScanCap { cap, clamped: None })
+            .with_budget(AskBudget { budgets, now })
+    }
+
+    /// The same ask about one selected call, without a scan.
+    fn selected<'a>(budgets: &'a AskBudgets, now: Instant, call_id: &'a str) -> SessionsAsk<'a> {
+        SessionsAsk::capped(
+            Some(call_id),
+            false,
+            ScanCap {
+                cap: 32,
+                clamped: None,
+            },
+        )
+        .with_budget(AskBudget { budgets, now })
+    }
+
+    fn snapshot(relay: &Engine, ask: &SessionsAsk<'_>) -> Result<RelaySessions, TestError> {
+        Ok(relay_sessions(relay, &permit()?, ask, &never, &at))
+    }
+
+    fn later(start: Instant, by: Duration) -> Result<Instant, TestError> {
+        Ok(start
+            .checked_add(by)
+            .ok_or("the instant cannot be represented")?)
+    }
+
+    /// Spend all of `name`'s budget at `now`.
+    fn drain(budgets: &AskBudgets, name: &str, now: Instant) {
+        while budgets.spend(&label(name), now).is_ok() {}
+    }
+
+    fn unqueried(s: &RelaySessions) -> Vec<(&str, Option<&str>)> {
+        s.not_queried
+            .iter()
+            .map(|n| (n.call_id.as_str(), n.reason.as_deref()))
+            .collect()
+    }
+
+    const SPENT: &str = "ask budget spent; next in 2 s";
+
+    // ── One engine ──────────────────────────────────────────────────────
+
+    #[test]
+    fn success_a_scan_within_the_budget_asks_every_call_and_spends_that_much()
+    -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 3));
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        let s = snapshot(&relay, &scan(&budgets, now, 32))?;
+        assert_eq!(s.calls.len(), 3, "{s:?}");
+        assert!(s.not_queried.is_empty(), "{s:?}");
+        assert_eq!(relay.asked().len(), 4, "a list and three queries");
+        assert_eq!(
+            budgets.available(&label("e"), now),
+            ASK_BURST - 4,
+            "one token per transaction sent"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_an_ask_without_a_budget_is_never_refused() -> Result<(), TestError> {
+        // The TUI and the CLI: the operator's own cadence bounds them.
+        let relay = Engine::new("e", &calls("c", 40));
+        let ask = SessionsAsk::capped(
+            None,
+            true,
+            ScanCap {
+                cap: 40,
+                clamped: None,
+            },
+        );
+        for _ in 0..5 {
+            let s = snapshot(&relay, &ask)?;
+            assert_eq!(s.calls.len(), 40, "every call, every time");
+        }
+        assert_eq!(
+            relay.asked().len(),
+            5 * 41,
+            "205 transactions, none refused"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_budget_that_runs_out_mid_scan_names_the_rest() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 6));
+        let budgets = AskBudgets::new(4, Some(ASK_REFILL));
+        let s = snapshot(&relay, &scan(&budgets, Instant::now(), 32))?;
+        assert_eq!(
+            relay.asked().len(),
+            4,
+            "a list and three queries: the budget"
+        );
+        let ids = calls("c", 6);
+        assert_eq!(
+            s.calls
+                .iter()
+                .map(|c| c.call_id.as_str())
+                .collect::<Vec<_>>(),
+            ids[..3].iter().map(String::as_str).collect::<Vec<_>>(),
+            "the first three in Call-ID order"
+        );
+        assert_eq!(
+            unqueried(&s),
+            ids[3..]
+                .iter()
+                .map(|c| (c.as_str(), Some(SPENT)))
+                .collect::<Vec<_>>(),
+            "the rest, each with the reason"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_spent_budget_sends_not_even_the_list() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 3));
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        drain(&budgets, "e", now);
+        let s = snapshot(&relay, &scan(&budgets, now, 32))?;
+        assert!(relay.asked().is_empty(), "nothing sent");
+        assert!(!s.answered(), "{s:?}");
+        assert_eq!(
+            s.reach, "not_permitted",
+            "the budget, not the engine, refused"
+        );
+        assert_eq!(
+            s.detail.as_deref(),
+            Some(SPENT),
+            "the refusal names the wait"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_spent_budget_answers_not_permitted_on_the_wire() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 1));
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        drain(&budgets, "e", now);
+        let body = snapshot(&relay, &scan(&budgets, now, 32))?.body();
+        assert_eq!(body["outcome"], "not_permitted", "{body}");
+        assert_eq!(
+            body["responsibility"], "invocation",
+            "the caller asked too often"
+        );
+        assert_eq!(body["detail"], "ask budget spent; next in 2 s", "{body}");
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_minute_later_a_whole_scan_is_asked_again() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 32));
+        let budgets = AskBudgets::default();
+        let start = Instant::now();
+        drain(&budgets, "e", start);
+        let s = snapshot(
+            &relay,
+            &scan(&budgets, later(start, Duration::from_secs(60))?, 32),
+        )?;
+        assert_eq!(s.calls.len(), 32, "one scan's worth refilled: {s:?}");
+        assert!(
+            s.not_queried.is_empty(),
+            "33 tokens cover the list and 32 queries"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_nanosecond_short_of_a_token_asks_nothing() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 1));
+        let budgets = AskBudgets::default();
+        let start = Instant::now();
+        drain(&budgets, "e", start);
+        let almost = later(
+            start,
+            ASK_REFILL
+                .token_time()
+                .saturating_sub(Duration::from_nanos(1)),
+        )?;
+        let s = snapshot(&relay, &scan(&budgets, almost, 32))?;
+        assert_eq!(s.reach, "not_permitted", "no whole token has refilled yet");
+        assert!(relay.asked().is_empty(), "not even the list was sent");
+        let s = snapshot(
+            &relay,
+            &scan(&budgets, later(start, ASK_REFILL.token_time())?, 32),
+        )?;
+        assert!(s.answered(), "one token: the list");
+        assert_eq!(
+            unqueried(&s),
+            [(
+                calls("c", 1)[0].as_str(),
+                Some("ask budget spent; next in 2 s")
+            )],
+            "the one token went to the list, so the call is named unqueried"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_budget_of_exactly_one_scan_covers_it_and_then_refuses() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 5));
+        let budgets = AskBudgets::new(6, None);
+        let now = Instant::now();
+        let first = snapshot(&relay, &scan(&budgets, now, 32))?;
+        assert_eq!(first.calls.len(), 5, "a list and five queries fit six");
+        let second = snapshot(&relay, &scan(&budgets, now, 32))?;
+        assert_eq!(
+            second.reach, "not_permitted",
+            "the first scan spent all six"
+        );
+        assert_eq!(
+            second.detail.as_deref(),
+            Some("ask budget spent"),
+            "it never refills"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_the_selected_call_takes_the_first_query() -> Result<(), TestError> {
+        let ids = calls("c", 4);
+        let relay = Engine::new("e", &ids);
+        let budgets = AskBudgets::new(2, Some(ASK_REFILL));
+        let ask = SessionsAsk::capped(
+            Some(ids[3].as_str()),
+            true,
+            ScanCap {
+                cap: 32,
+                clamped: None,
+            },
+        )
+        .with_budget(AskBudget {
+            budgets: &budgets,
+            now: Instant::now(),
+        });
+        let s = snapshot(&relay, &ask)?;
+        assert_eq!(s.calls.len(), 1, "two tokens: the list and one query");
+        assert_eq!(s.calls[0].call_id, ids[3], "the call the caller named");
+        assert_eq!(
+            s.not_queried.len(),
+            3,
+            "the other three listed calls went unasked"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_an_unlisted_selected_call_left_unasked_is_named_and_not_counted_as_listed()
+    -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 2));
+        let budgets = AskBudgets::new(1, Some(ASK_REFILL));
+        let s = snapshot(
+            &relay,
+            &selected(&budgets, Instant::now(), "x@example.invalid"),
+        )?;
+        assert_eq!(relay.asked(), ["list"], "only the list fit");
+        let x = s
+            .not_queried
+            .iter()
+            .find(|n| n.call_id == "x@example.invalid")
+            .ok_or("the selected call is named")?;
+        assert!(!x.listed, "no list named it");
+        assert_eq!(
+            x.reason.as_deref(),
+            Some(SPENT),
+            "the list took the only token"
+        );
+        let status = s.render_status();
+        assert!(
+            status.contains("queried 0 of 2;") || status.contains("queried 0 of 2\n"),
+            "two listed, none queried: {status}"
+        );
+        assert!(!status.contains("also asked about"), "{status}");
+        Ok(())
+    }
+
+    #[test]
+    fn success_the_text_says_how_many_the_budget_left_and_when() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 5));
+        let budgets = AskBudgets::new(3, Some(ASK_REFILL));
+        let s = snapshot(&relay, &scan(&budgets, Instant::now(), 32))?;
+        let text = s.render(ReportFormat::Text);
+        assert!(
+            text.contains("Not queried, ask budget spent; next in 2 s: 3 calls."),
+            "{text}"
+        );
+        assert!(text.contains("queried 2 of 5"), "{text}");
+        Ok(())
+    }
+
+    #[test]
+    fn success_each_row_left_unasked_says_why() -> Result<(), TestError> {
+        let ids = calls("c", 2);
+        let relay = Engine::new("e", &ids);
+        let budgets = AskBudgets::new(2, Some(ASK_REFILL));
+        let s = snapshot(&relay, &scan(&budgets, Instant::now(), 32))?;
+        let rows = s.render_rows(None);
+        assert!(
+            rows.contains(&format!("{}  not queried: {SPENT}", ids[1])),
+            "{rows}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_the_json_names_the_reason_of_each_call_left_unasked() -> Result<(), TestError> {
+        let ids = calls("c", 3);
+        let relay = Engine::new("e", &ids);
+        let budgets = AskBudgets::new(2, Some(ASK_REFILL));
+        let body = snapshot(&relay, &scan(&budgets, Instant::now(), 32))?.body();
+        let nq = body["not_queried"].as_array().ok_or("not_queried")?;
+        assert_eq!(nq.len(), 2, "{body}");
+        assert!(nq.iter().all(|n| n["reason"] == SPENT), "{body}");
+        assert!(
+            nq.iter().all(|n| n.get("listed").is_none()),
+            "internal only: {body}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_call_past_the_cap_carries_no_reason() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 4));
+        let budgets = AskBudgets::default();
+        let body = snapshot(&relay, &scan(&budgets, Instant::now(), 2))?.body();
+        let nq = body["not_queried"].as_array().ok_or("not_queried")?;
+        assert_eq!(nq.len(), 2, "{body}");
+        assert!(
+            nq.iter().all(|n| n.get("reason").is_none()),
+            "the cap, not the budget: {body}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_filter_keeps_the_calls_the_budget_left_unasked() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 6));
+        let budgets = AskBudgets::default();
+        let mut s = snapshot(&relay, &scan(&budgets, Instant::now(), 3))?;
+        // Past the cap: three calls with no reason. Mark one left by the
+        // budget, as a later scan would have.
+        s.not_queried[0].reason = Some(SPENT.to_string());
+        s.apply_filter(&[MediaVerdict::NeverReceived]);
+        assert_eq!(
+            unqueried(&s),
+            [(calls("c", 6)[3].as_str(), Some(SPENT))],
+            "kept"
+        );
+        assert_eq!(
+            s.filter.as_ref().map(|f| f.not_queried),
+            Some(2),
+            "the two past the cap are counted, not named"
+        );
+        let status = s.render_status();
+        assert!(status.contains("queried 3 of 6"), "{status}");
+        Ok(())
+    }
+
+    #[test]
+    fn success_an_agent_scanning_every_second_gets_the_burst_and_the_refill()
+    -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 32));
+        let budgets = AskBudgets::default();
+        let start = Instant::now();
+        for s in 0..=120 {
+            let _ = snapshot(
+                &relay,
+                &scan(&budgets, later(start, Duration::from_secs(s))?, 32),
+            )?;
+        }
+        assert_eq!(
+            relay.asked().len(),
+            usize::try_from(ASK_BURST + 2 * ASK_REFILL.tokens)?,
+            "the burst plus two minutes of refill, and not one more"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_an_engine_that_answered_its_list_is_asked_about_every_call() -> Result<(), TestError> {
+        // It is up: an unanswered query is one lost reply, not a dead engine.
+        let ids = calls("c", 5);
+        let relay = Engine::dead_after_list("e", &ids);
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        let s = snapshot(&relay, &scan(&budgets, now, 32))?;
+        assert_eq!(relay.queries(), 5, "each call asked");
+        assert!(
+            s.calls.iter().all(|c| c.outcome == "unreachable"
+                && !c.detail.as_deref().unwrap_or("").starts_with("not asked")),
+            "{s:?}"
+        );
+        assert_eq!(
+            budgets.available(&label("e"), now),
+            ASK_BURST - 6,
+            "the list and five queries were each sent, so each spent"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_refusal_is_an_answer_and_the_engine_is_asked_on() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 3));
+        let ask = SessionsAsk::capped(
+            Some("gone@example.invalid"),
+            true,
+            ScanCap {
+                cap: 32,
+                clamped: None,
+            },
+        );
+        let s = snapshot(&relay, &ask)?;
+        assert_eq!(s.calls[0].outcome, "refused", "{s:?}");
+        assert_eq!(relay.queries(), 4, "the refusal stopped nothing");
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_suspect_answer_does_not_stop_the_engine() -> Result<(), TestError> {
+        struct Odd;
+        impl ReadOnlyRelay for Odd {
+            fn list(&self, _: &TransmitPermit, _: u32) -> anyhow::Result<ControlReply> {
+                Ok(ControlReply::Calls(Enumeration {
+                    call_ids: vec!["a@example.invalid".into(), "b@example.invalid".into()],
+                    truncated: false,
+                }))
+            }
+            fn query(&self, _: &TransmitPermit, _: &str) -> anyhow::Result<ControlReply> {
+                Ok(ControlReply::Statistics(Vec::new()))
+            }
+            fn statistics(&self, _: &TransmitPermit) -> anyhow::Result<ControlReply> {
+                anyhow::bail!("never")
+            }
+            fn describe(&self) -> String {
+                "odd".to_string()
+            }
+        }
+        let s = relay_sessions(
+            &Odd,
+            &permit()?,
+            &SessionsAsk::capped(
+                None,
+                true,
+                ScanCap {
+                    cap: 32,
+                    clamped: None,
+                },
+            ),
+            &never,
+            &at,
+        );
+        assert!(
+            s.calls.iter().all(|c| c.outcome == "suspect"
+                && !c.detail.as_deref().unwrap_or("").starts_with("not asked")),
+            "each was asked: {s:?}"
+        );
+        Ok(())
+    }
+
+    // ── Several engines ─────────────────────────────────────────────────
+
+    const D: &str = "192.0.2.1:2223";
+    const A: &str = "192.0.2.5:2223";
+    const B: &str = "192.0.2.6:2223";
+
+    /// `d` the default engine, with map rows naming `a` and `b`.
+    fn routing(a: &Arc<Engine>, b: &Arc<Engine>) -> Result<EngineRouting, TestError> {
+        let rows = vec![
+            "203.0.113.5 30000-39999 192.0.2.5:2223".parse::<EngineRow>()?,
+            "203.0.113.5 40000-49999 192.0.2.6:2223".parse::<EngineRow>()?,
+        ];
+        let (a, b) = (Arc::clone(a), Arc::clone(b));
+        let (a_addr, b_addr): (SocketAddr, SocketAddr) = (A.parse()?, B.parse()?);
+        let connect: Connect = Arc::new(move |addr| -> Arc<dyn ReadOnlyRelay + Send + Sync> {
+            if addr == a_addr {
+                Arc::clone(&a) as Arc<dyn ReadOnlyRelay + Send + Sync>
+            } else if addr == b_addr {
+                Arc::clone(&b) as Arc<dyn ReadOnlyRelay + Send + Sync>
+            } else {
+                Engine::new("nobody", &[])
+            }
+        });
+        Ok(EngineRouting::new(
+            EngineRule::Map(EngineMap::new(rows)?),
+            D.parse()?,
+            false,
+            connect,
+        ))
+    }
+
+    fn no_sdp(_: &str) -> crate::relay::engines::CallEvidence {
+        crate::relay::engines::CallEvidence::default()
+    }
+
+    /// A call whose Call-ID starts with `a-` set up media in `a`'s port
+    /// range; every other call has no SDP.
+    fn sdp_on_a(call_id: &str) -> crate::relay::engines::CallEvidence {
+        if !call_id.starts_with("a-") {
+            return no_sdp(call_id);
+        }
+        let seen = |secs: i64, from_request: bool, port: u16| crate::relay::engines::SdpSighting {
+            at: at() + chrono::TimeDelta::seconds(secs),
+            from_request,
+            address: "203.0.113.5".to_string(),
+            port,
+        };
+        vec![seen(0, true, 30010), seen(1, false, 30012)].into()
+    }
+
+    /// One snapshot over `d`, `a` and `b`.
+    fn routed(
+        d: &Engine,
+        a: &Arc<Engine>,
+        b: &Arc<Engine>,
+        ask: &SessionsAsk<'_>,
+    ) -> Result<RelaySessions, TestError> {
+        routed_by(d, a, b, ask, &no_sdp)
+    }
+
+    /// [`routed`], with each call's SDP from `sdp_of`.
+    fn routed_by(
+        d: &Engine,
+        a: &Arc<Engine>,
+        b: &Arc<Engine>,
+        ask: &SessionsAsk<'_>,
+        sdp_of: &dyn Fn(&str) -> crate::relay::engines::CallEvidence,
+    ) -> Result<RelaySessions, TestError> {
+        let rules = routing(a, b)?;
+        let routed = Routed {
+            routing: &rules,
+            sdp_of,
+        };
+        Ok(relay_sessions_routed(
+            d,
+            Some(&routed),
+            &permit()?,
+            ask,
+            &never,
+            &at,
+        ))
+    }
+
+    fn reach_of<'a>(s: &'a RelaySessions, name: &str) -> Option<&'a EngineListing> {
+        s.engines.as_ref()?.iter().find(|e| e.relay == label(name))
+    }
+
+    #[test]
+    fn success_each_engine_spends_only_its_own_budget() -> Result<(), TestError> {
+        let d = Engine::new("d", &[]);
+        let a = Engine::new("a", &calls("a", 3));
+        let b = Engine::new("b", &calls("b", 4));
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        let s = routed(&d, &a, &b, &scan(&budgets, now, 32))?;
+        assert_eq!(s.calls.len(), 7, "{s:?}");
+        assert_eq!(
+            budgets.available(&label("d"), now),
+            ASK_BURST - 1,
+            "its list"
+        );
+        assert_eq!(
+            budgets.available(&label("a"), now),
+            ASK_BURST - 4,
+            "its list and three queries"
+        );
+        assert_eq!(
+            budgets.available(&label("b"), now),
+            ASK_BURST - 5,
+            "its list and four queries"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_an_engine_whose_list_the_budget_refused_reads_not_permitted() -> Result<(), TestError>
+    {
+        let d = Engine::new("d", &[]);
+        let a = Engine::new("a", &calls("a", 3));
+        let b = Engine::new("b", &calls("b", 2));
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        drain(&budgets, "a", now);
+        let s = routed(&d, &a, &b, &scan(&budgets, now, 32))?;
+        let listing = reach_of(&s, "a").ok_or("a is named")?;
+        assert_eq!(
+            listing.reach, "not_permitted",
+            "a's budget refused its list"
+        );
+        assert_eq!(
+            listing.detail.as_deref(),
+            Some(SPENT),
+            "the refusal names the wait"
+        );
+        assert!(a.asked().is_empty(), "a was sent nothing");
+        assert_eq!(s.calls.len(), 2, "b's calls are asked: {s:?}");
+        assert!(
+            s.answered(),
+            "d and b answered, so the snapshot is an answer"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_every_engine_spent_is_an_unanswered_snapshot() -> Result<(), TestError> {
+        let d = Engine::new("d", &[]);
+        let a = Engine::new("a", &calls("a", 1));
+        let b = Engine::new("b", &calls("b", 1));
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        for e in ["d", "a", "b"] {
+            drain(&budgets, e, now);
+        }
+        let s = routed(&d, &a, &b, &scan(&budgets, now, 32))?;
+        assert!(!s.answered(), "no engine was asked, so none answered");
+        assert_eq!(
+            s.reach, "not_permitted",
+            "every budget refused, no engine failed"
+        );
+        assert!(
+            d.asked().is_empty() && a.asked().is_empty() && b.asked().is_empty(),
+            "a spent budget sends nothing"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_one_engine_running_out_leaves_only_its_calls_unasked() -> Result<(), TestError> {
+        let d = Engine::new("d", &[]);
+        let a = Engine::new("a", &calls("a", 4));
+        let b = Engine::new("b", &calls("b", 4));
+        let budgets = AskBudgets::new(3, Some(ASK_REFILL));
+        let s = routed(&d, &a, &b, &scan(&budgets, Instant::now(), 32))?;
+        assert_eq!(a.queries(), 2, "a's list and two queries");
+        assert_eq!(b.queries(), 2, "b's own budget: its list and two queries");
+        let left: Vec<&str> = s.not_queried.iter().map(|n| n.call_id.as_str()).collect();
+        let (ai, bi) = (calls("a", 4), calls("b", 4));
+        assert_eq!(
+            left,
+            [
+                ai[2].as_str(),
+                ai[3].as_str(),
+                bi[2].as_str(),
+                bi[3].as_str()
+            ],
+            "in Call-ID order"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_call_left_unasked_keeps_which_engines_listed_it() -> Result<(), TestError> {
+        let d = Engine::new("d", &[]);
+        let a = Engine::new("a", &calls("a", 2));
+        let b = Engine::new("b", &[]);
+        let budgets = AskBudgets::new(2, Some(ASK_REFILL));
+        let s = routed(&d, &a, &b, &scan(&budgets, Instant::now(), 32))?;
+        let left = s.not_queried.first().ok_or("one left")?;
+        assert_eq!(
+            left.reason.as_deref(),
+            Some(SPENT),
+            "a's two tokens ran out"
+        );
+        assert_eq!(
+            left.engine.as_ref().map(|e| e.listed_by.clone()),
+            Some(vec![label("a")]),
+            "a's list named it even though it was not queried"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_the_engines_are_asked_at_once() -> Result<(), TestError> {
+        let meeting = Arc::new(Meeting::default());
+        let d = Engine::new("d", &[]);
+        let a = Engine::meeting("a", &calls("a", 2), &meeting, "b", true);
+        let b = Engine::meeting("b", &calls("b", 2), &meeting, "a", true);
+        let s = routed(
+            &d,
+            &a,
+            &b,
+            &scan(&AskBudgets::default(), Instant::now(), 32),
+        )?;
+        assert_eq!(*a.met.lock(), Some(true), "a's first query met b's");
+        assert_eq!(*b.met.lock(), Some(true), "b's first query met a's");
+        assert_eq!(s.calls.len(), 4, "two calls from each engine, all answered");
+        Ok(())
+    }
+
+    /// `a` is down: it answers neither its `list` nor a query. The default
+    /// engine still lists three calls whose SDP names `a`, so they are asked
+    /// of `a`.
+    fn dead_a(meeting: &Arc<Meeting>) -> Arc<Engine> {
+        Arc::new(Engine {
+            answers_list: false,
+            answers_query: false,
+            meeting: Some((Arc::clone(meeting), "b")),
+            ..Engine::plain("a", &[])
+        })
+    }
+
+    #[test]
+    fn success_one_dead_engine_among_three_costs_one_timeout() -> Result<(), TestError> {
+        let meeting = Arc::new(Meeting::default());
+        let d = Engine::new("d", &calls("a", 3));
+        let a = dead_a(&meeting);
+        let b = Engine::meeting("b", &calls("b", 3), &meeting, "a", true);
+        let s = routed_by(
+            &d,
+            &a,
+            &b,
+            &scan(&AskBudgets::default(), Instant::now(), 32),
+            &sdp_on_a,
+        )?;
+        assert_eq!(
+            a.asked(),
+            ["list", "query a-000@example.invalid"],
+            "one timeout"
+        );
+        assert_eq!(*b.met.lock(), Some(true), "b was asked while a timed out");
+        let (ai, bi) = (calls("a", 3), calls("b", 3));
+        for c in &s.calls {
+            let want = if ai.contains(&c.call_id) {
+                "unreachable"
+            } else {
+                "ok"
+            };
+            assert_eq!(c.outcome, want, "{}", c.call_id);
+        }
+        assert_eq!(
+            s.calls.iter().filter(|c| bi.contains(&c.call_id)).count(),
+            3,
+            "every call of the live engine is answered"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_dead_engine_s_other_calls_are_unreachable_without_asking() -> Result<(), TestError> {
+        let meeting = Arc::new(Meeting::default());
+        let d = Engine::new("d", &calls("a", 3));
+        let a = dead_a(&meeting);
+        let b = Engine::meeting("b", &calls("b", 1), &meeting, "a", true);
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        let s = routed_by(&d, &a, &b, &scan(&budgets, now, 32), &sdp_on_a)?;
+        let rest: Vec<&SessionCall> = s
+            .calls
+            .iter()
+            .filter(|c| c.call_id.starts_with("a-"))
+            .skip(1)
+            .collect();
+        assert_eq!(rest.len(), 2, "{s:?}");
+        assert!(
+            rest.iter().all(|c| c.outcome == "unreachable"
+                && c.detail.as_deref()
+                    == Some("not asked: relay (a) did not answer an earlier query of this ask")),
+            "{s:?}"
+        );
+        assert_eq!(
+            budgets.available(&label("a"), now),
+            ASK_BURST - 2,
+            "its list and one query: the unsent cost nothing"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_answers_keep_the_call_order_whatever_engine_answered_first() -> Result<(), TestError> {
+        let d = Engine::new("d", &[]);
+        let a = Engine::new(
+            "a",
+            &[
+                "m-2@example.invalid".to_string(),
+                "z-1@example.invalid".to_string(),
+            ],
+        );
+        let b = Engine::new(
+            "b",
+            &[
+                "a-9@example.invalid".to_string(),
+                "p-1@example.invalid".to_string(),
+            ],
+        );
+        let s = routed(
+            &d,
+            &a,
+            &b,
+            &scan(&AskBudgets::default(), Instant::now(), 32),
+        )?;
+        let order: Vec<&str> = s.calls.iter().map(|c| c.call_id.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "a-9@example.invalid",
+                "m-2@example.invalid",
+                "p-1@example.invalid",
+                "z-1@example.invalid"
+            ],
+            "merged answers sort by Call-ID, not by which engine replied first"
+        );
+        let engines: Vec<&str> = s
+            .engines
+            .as_ref()
+            .ok_or("engines")?
+            .iter()
+            .map(|e| e.relay.as_str())
+            .collect();
+        assert_eq!(
+            engines,
+            [label("d"), label("a"), label("b")],
+            "configured order"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_each_call_says_which_engine_answered_it() -> Result<(), TestError> {
+        let d = Engine::new("d", &[]);
+        let a = Engine::new("a", &calls("a", 2));
+        let b = Engine::new("b", &calls("b", 2));
+        let s = routed(
+            &d,
+            &a,
+            &b,
+            &scan(&AskBudgets::default(), Instant::now(), 32),
+        )?;
+        for c in &s.calls {
+            let want = if c.call_id.starts_with('a') {
+                label("a")
+            } else {
+                label("b")
+            };
+            assert_eq!(
+                c.engine.as_ref().and_then(|e| e.asked.clone()),
+                Some(want),
+                "{}",
+                c.call_id
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_dead_default_engine_does_not_stop_the_others() -> Result<(), TestError> {
+        let d = Engine {
+            answers_list: false,
+            ..Engine::plain("d", &[])
+        };
+        let a = Engine::new("a", &calls("a", 2));
+        let b = Engine::new("b", &calls("b", 2));
+        let s = routed(
+            &d,
+            &a,
+            &b,
+            &scan(&AskBudgets::default(), Instant::now(), 32),
+        )?;
+        assert_eq!(
+            reach_of(&s, "d").map(|e| e.reach.as_str()),
+            Some("unreachable"),
+            "d never answered its list"
+        );
+        assert_eq!(s.calls.len(), 4, "{s:?}");
+        Ok(())
+    }
+
+    // ── Previous and leftover engines ───────────────────────────────────
+
+    #[test]
+    fn failure_a_previous_engine_whose_budget_is_spent_is_not_asked() -> Result<(), TestError> {
+        let relay = Engine::new("p", &calls("c", 1));
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        drain(&budgets, "p", now);
+        let engine = crate::relay::engines::Engine {
+            control: A.parse()?,
+            chosen_by: crate::relay::engines::ChosenBy::NoRule,
+        };
+        let answer = ask_previous(
+            relay.as_ref(),
+            &label("p"),
+            &permit()?,
+            &calls("c", 1)[0],
+            &engine,
+            &scan(&budgets, now, 32),
+        );
+        assert_eq!(
+            answer.outcome, "not_permitted",
+            "p's budget refused the query"
+        );
+        assert_eq!(
+            answer.detail.as_deref(),
+            Some(SPENT),
+            "the refusal names the wait"
+        );
+        assert!(
+            !answer.holds,
+            "an unasked engine cannot be said to hold the call"
+        );
+        assert!(relay.asked().is_empty(), "nothing sent");
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_previous_engine_with_budget_is_asked_and_spends_one() -> Result<(), TestError> {
+        let relay = Engine::new("p", &calls("c", 1));
+        let budgets = AskBudgets::default();
+        let now = Instant::now();
+        let engine = crate::relay::engines::Engine {
+            control: A.parse()?,
+            chosen_by: crate::relay::engines::ChosenBy::NoRule,
+        };
+        let answer = ask_previous(
+            relay.as_ref(),
+            &label("p"),
+            &permit()?,
+            &calls("c", 1)[0],
+            &engine,
+            &scan(&budgets, now, 32),
+        );
+        assert!(answer.holds, "{answer:?}");
+        assert_eq!(
+            budgets.available(&label("p"), now),
+            ASK_BURST - 1,
+            "one query sent, one token spent"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_leftover_the_budget_left_unasked_is_not_asked_with_the_reason()
+    -> Result<(), TestError> {
+        let left = crate::relay::engines::Leftover {
+            engine: crate::relay_vocab::EngineIdentity::HomerId(2001),
+            control: Some(A.parse()?),
+            reported: None,
+        };
+        let spent = PreviousEngine {
+            relay: label("a"),
+            chosen_by: "ng_offer".to_string(),
+            reason: String::new(),
+            outcome: "not_permitted".to_string(),
+            holds: false,
+            detail: Some(SPENT.to_string()),
+        };
+        let l = leftover_session(&left, true, None, |_| Some(spent.clone()));
+        assert_eq!(
+            l.status, "not_asked",
+            "the previous engine's budget was spent"
+        );
+        assert_eq!(
+            l.detail.as_deref(),
+            Some(SPENT),
+            "the leftover carries the budget's reason"
+        );
+        assert_eq!(l.relay, None, "no engine was asked");
+        Ok(())
+    }
+
+    // ── What changed, under a budget ────────────────────────────────────
+
+    #[test]
+    fn edge_calls_the_budget_left_unasked_are_still_held_for_what_changed() -> Result<(), TestError>
+    {
+        let relay = Engine::new("e", &calls("c", 4));
+        let budgets = AskBudgets::new(ASK_BURST, None);
+        let mut history = super::super::relay_changes::SnapshotHistory::default();
+        let now = Instant::now();
+        let mut first = snapshot(&relay, &scan(&budgets, now, 32))?;
+        history.observe(&mut first, None);
+        let spare = AskBudgets::new(3, None);
+        let mut second = snapshot(&relay, &scan(&spare, now, 32))?;
+        history.observe(&mut second, first.snapshot_id.as_deref());
+        let c = second.changes.ok_or("compared")?;
+        assert!(
+            c.gone.is_empty() && c.added.is_empty(),
+            "listed both times: {c:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_an_unlisted_selected_call_left_unasked_is_not_added() -> Result<(), TestError> {
+        let relay = Engine::new("e", &calls("c", 1));
+        let mut history = super::super::relay_changes::SnapshotHistory::default();
+        let now = Instant::now();
+        let full = AskBudgets::default();
+        let mut first = snapshot(&relay, &scan(&full, now, 32))?;
+        history.observe(&mut first, None);
+        let one = AskBudgets::new(1, None);
+        let mut second = snapshot(&relay, &selected(&one, now, "x@example.invalid"))?;
+        history.observe(&mut second, first.snapshot_id.as_deref());
+        let c = second.changes.ok_or("compared")?;
+        assert!(c.added.is_empty(), "unasked, unlisted: not held: {c:?}");
         Ok(())
     }
 }

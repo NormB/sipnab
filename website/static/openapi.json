@@ -4480,7 +4480,7 @@
         "type": "object"
       },
       "NotQueried": {
-        "description": "A call the relay listed and this snapshot did not query.",
+        "description": "A call the relay listed and this snapshot did not query, or the selected\ncall when the ask budget could not cover it.",
         "properties": {
           "call_id": {
             "description": "The Call-ID.",
@@ -4495,6 +4495,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "reason": {
+            "description": "Why it was not queried when the scan meant to: `ask budget spent;\nnext in N s`. Absent for a call past the scan's cap.",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "sip_dialog": {
@@ -4782,7 +4789,7 @@
             "type": "boolean"
           },
           "outcome": {
-            "description": "`ok` when it answered about the call, `refused` when it declined (it\ndoes not hold it), or `unreachable` or `suspect`.",
+            "description": "`ok` when it answered about the call, `refused` when it declined (it\ndoes not hold it), `unreachable` or `suspect`, or `not_permitted`\nwhen its ask budget was spent and it was not asked.",
             "type": "string"
           },
           "reason": {

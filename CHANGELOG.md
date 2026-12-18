@@ -12,6 +12,13 @@ entry that carries them.
 
 ### Added
 
+- **REST and MCP sessions asks spend a per-engine budget, and engines are asked at once.**
+  - Effect: Each `list` and `query` spends one of the engine's 66 transactions, refilled at 33 a minute.
+  - Effect: A call the budget cannot cover is in `not_queried` with `ask budget spent; next in N s`; an uncovered `list` reads `not_permitted`.
+  - Effect: Engines are queried at the same time; one that answers neither `list` nor a query costs one timeout.
+  - Limit: The TUI and `--relay-sessions` spend no budget.
+  - Docs: [Know how often REST callers and agents may ask an engine](docs/relay-statistics.md#know-how-often-rest-callers-and-agents-may-ask-an-engine)
+  - Credit: Requested by Giovanni Maruzzelli ([@gmaruzz](https://github.com/gmaruzz)); inspired by irontec/sngrep#581, no sngrep code.
 - **A relay sessions ask can say what changed since an earlier answer.**
   - Effect: Each answer carries a `snapshot_id`; an ask with `changed_since` lists calls added and gone, and verdicts that changed.
   - Do: Pass `changed_since` on REST or MCP; `--relay-sessions --relay-stats-interval N` compares its two asks; the TUI marks changed rows.

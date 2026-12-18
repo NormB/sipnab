@@ -136,12 +136,12 @@ resource.
 | captures | 11 | 12,723 | 30,259 |
 | security | 6 | 10,046 | 10,046 |
 | media | 4 | 3,853 | 16,495 |
-| relay | 5 | 5,328 | 48,482 |
+| relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,717 | 16,267 |
 | server | 8 | 5,992 | 38,375 |
 | vcon | 7 | 10,913 | 35,973 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,480 | 344,173 |
+| full | 82 | 94,480 | 344,476 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
