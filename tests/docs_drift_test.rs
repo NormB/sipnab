@@ -6382,10 +6382,6 @@ const EXCUSED_TOOL_COUNTS: &[(&str, &str)] = &[
         "Twenty-six tools are the exception",
         "a subset: the tools whose answer cannot move with the load",
     ),
-    (
-        "lists 76\ntools on sipnab 0.5.222 built with every feature",
-        "a dated site note's measurement, true of the release it names",
-    ),
 ];
 
 /// Every count of the MCP tool surface, in every tracked text file, must

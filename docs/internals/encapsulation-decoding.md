@@ -104,7 +104,9 @@ sipnab reads them.
 
 IEEE 802.1AE's own Annex C conformance vectors settled those bit positions.
 Figure 9-4 of the 2018 standard is defective.
-It labels two bits with names appearing nowhere else in the document.
+[IEEE Std 802.1AE-2018/Cor 1-2020](https://1.ieee802.org/security/802-1ae-2018-cor1)
+replaces it with the 2006 edition's figure, because the 2018 edition
+inadvertently used a figure from an early draft.
 
 ## Why L2TPv3 over UDP is not decoded
 
@@ -137,9 +139,11 @@ Asking the same question with a fixed `ether[12:2]` is the trap this avoids.
 
 - That offset holds the EtherType on Ethernet.
 - It holds part of the link-layer address on a cooked capture.
-- So an arm written that way compiles, runs and matches nothing there:
-  1 of 11 encapsulated SIP frames on cooked v1 and
-  cooked v2, against 11 of 11 on Ethernet.
+- So an arm written that way compiles, runs and misses almost everything
+  there. When
+  that shape ran on 2026-08-04 (sipnab 0.5.80), it caught 1 of 11
+  encapsulated SIP frames on cooked v1 and cooked v2, against 11 of 11 on
+  Ethernet.
 - Cooked is what Linux gives you when you name no interface.
   So that shape would have left the default invocation blind.
 

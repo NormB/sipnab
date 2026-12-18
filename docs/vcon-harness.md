@@ -543,7 +543,7 @@ sequenceDiagram
   OS->>RE: ng answer
   OS-->>UAC: 200 OK
   SNP-->>SNP: dialog Completed / 200
-  UAC->>RE: RTP ssrc=0x0e330af3
+  UAC->>RE: RTP ssrc=0x0ca11e12
   RE->>UAS: RTP (relayed)
   UAS->>RE: RTP ssrc=0x5afe1234
   RE->>UAC: RTP (relayed)
@@ -680,6 +680,8 @@ CALLS=3 ./scripts/run-e2e.sh
 
 The same call, the same audio, measured on both arrangements. One node or two changes where the evidence lives. It does not change what the evidence says.
 
+The runs below come from sipnab 0.5.128 on 2026-08-27. Your Call-IDs, addresses and ports differ.
+
 ### Co-located — one sipnab
 
 ```
@@ -806,7 +808,7 @@ SIPp rejects a `<nop>` that follows an `optional="true"` `<recv>`.
 
 **GET /vcons → 500**
 
-The plural path is in the conserver's OpenAPI schema but fails. That reads as a broken store rather than as a caller using the wrong path.
+On the conserver this page ran against on 2026-08-27, the plural path was in the OpenAPI schema but answered 500. That reads as a broken store rather than as a caller using the wrong path.
 
 **Both WAV channels identical**
 
@@ -901,12 +903,13 @@ Four rows, two audio streams.
 
 A container, trimmed to its parties and its recording. sipnab exported this
 one from [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap) with `--retain-audio`. The
-call's audio flowed one way. `<host>` stands for the capturing host's name:
+call's audio flowed one way. `<host>` stands for the capturing host's name,
+and the `uuid` depends on it too:
 
 ```json
 {
   "vcon": "0.5.0",
-  "uuid": "0158a120-0392-864f-994e-dce45c3575ca",
+  "uuid": "0158a120-0392-8814-b546-72da5abf4a22",
   "parties": [
     {
       "sip": "sip:sipp@10.0.2.20:5060",
@@ -926,7 +929,7 @@ call's audio flowed one way. `<host>` stands for the capturing host's name:
     {
       "validation": "none",
       "role": "observer",
-      "sip_user_agent": "sipnab/0.5.222 (observer; node <host>)"
+      "sip_user_agent": "sipnab/0.5.299 (observer; node <host>)"
     }
   ],
   "dialog": [
@@ -937,7 +940,7 @@ call's audio flowed one way. `<host>` stands for the capturing host's name:
       "parties": [1],
       "mediatype": "audio/x-wav",
       "encoding": "base64url",
-      "content_hash": "sha512-GVphUEyrsE9TSwxDIUBOUWDh1xEmmbHbpT5SqrtTVVVOQWy9JUPWgvOtxlFy1Rr-p8gcpy8pRosgohjHBa6uQg",
+      "content_hash": "sha512-A9l8laGYW77Oble2i-t3fvK8TccTl3DSqo5G_-BLZGYLMZpb_2kKoqWWd-AW8AEaKUCOFbmyMCDDRWrV5MBOig",
       "body": "<182022 base64url chars>"
     }
   ]
@@ -1018,8 +1021,9 @@ Two habits close the gap:
 
 The listing route deserves the same suspicion.
 
-- An index that only ever grows commonly backs it.
-- So it offers UUIDs that expired hours ago and now answer 404.
+- On the conserver this page ran against on 2026-08-27, an index that only
+  ever grew backed it.
+- So it offered UUIDs that had expired hours before and answered 404.
 
 ## Before this carries real calls
 
@@ -1030,7 +1034,7 @@ The listing route deserves the same suspicion.
   - The key decides the role.
   - So a shared key is a producer that can claim any role.
 - **Audio is the payload, so size the retention.**
-  - Ninety seconds of stereo G.711 is roughly a megabyte of base64 per call.
+  - Ninety seconds of stereo G.711, stored as 16-bit WAV, is roughly 4 MB of base64 per call.
   - Set a retention policy before the first busy day.
 - **Bind to loopback unless you mean otherwise.**
   - A SIP service on `0.0.0.0` answers calls from anyone who can route to the host.

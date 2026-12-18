@@ -19,6 +19,13 @@ entry that carries them.
   - Limit: a center of 0.5.299 or earlier ignores `keys`; this center reads its older files as rows without keys.
   - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
 
+### Fixed
+
+- **`generate_fail2ban_rule` no longer calls sipnab's starting values fail2ban's own defaults.**
+  - Effect: Its description and caveat call `maxretry` 3, `findtime` 600 and `bantime` 3600 sipnab's choice.
+  - Effect: The caveat names fail2ban's own defaults, 5, 10m and 10m.
+  - Docs: [generate_fail2ban_rule](docs/mcp-tools-security.md#generate_fail2ban_rule)
+
 ## [0.5.299] - 2026-12-18
 
 ### Added

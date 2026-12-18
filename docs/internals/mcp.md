@@ -367,11 +367,11 @@ its cause:
 - `Accept` must offer both `application/json` and `text/event-stream`. The
   server answers 406 otherwise, before any tool runs.
 - The client must echo the `mcp-session-id` from `initialize` on every later
-  request. The server answers 422 `Unexpected message, expect initialize
-  request` otherwise.
+  request. The server answers 400 `Bad Request: Session ID is required`
+  otherwise.
 
 sipnab 0.5.87 answered a `tools/list` sent before
-`notifications/initialized`, and 0.5.222 still does. The protocol does not promise this, so the
+`notifications/initialized`, and 0.5.299 still does. The protocol does not promise this, so the
 user documentation tells clients to send the notification first.
 
 ### MCP: why every rejected credential gets the same challenge
@@ -852,7 +852,8 @@ the store and reports the population beside it.
   discovery walked up several directories. Suppression does not
   short-circuit a rule, which is why `suppressed` and `below_severity` are
   exact while `capped` is a lower bound.
-- `explain_rule` lists all 41 identifiers on an unknown one because an empty
+- `explain_rule` lists every identifier in the catalog (53 in 0.5.299) on an
+  unknown one because an empty
   answer would read as "that rule found nothing".
 
 ### `generate_repro` and `generate_wireshark_filter` rationale

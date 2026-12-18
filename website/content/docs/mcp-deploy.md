@@ -34,9 +34,10 @@ This page walks a **first-time sipnab user** through each deployment scenario.
   - Their commands still parse: the documentation test suite checks every
     flag name here against the current CLI.
   - But their transcripts come from that run.
-- [Drive it from a script](#drive-it-from-a-script) and
+- [Drive it from a script](#drive-it-from-a-script) was last run at
+  0.5.299, on 2026-12-18. The transcripts in
   [Follow one call across an SBC and its PBXes](@/docs/mcp-estate.md#follow-one-call-across-an-sbc-and-its-pbxes)
-  were last run at 0.5.95.
+  come from 0.5.222.
   - That run used three sipnab processes on one box, against captures this
     repository ships.
   - These sections say outright wherever no run could confirm a claim.
@@ -177,11 +178,12 @@ that's the laptop itself):
    ```
 
    A release build prints two lines. `<hash>` stands for the commit the
-   build came from:
+   build came from, and the second line names the libpcap installed on your
+   host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
    sipnab 0.5.299 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
-   libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
+   libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
    If `mcp` is missing, you have a source build without features. Rebuild
@@ -593,7 +595,9 @@ whenever they ask.
      -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
    ```
 
-   Expected: a `serverInfo` block naming the sipnab instructions string.
+   Expected: a `data:` line whose `result` carries `serverInfo`
+   (`{"name":"sipnab","version":"<this build's version>"}`) and the sipnab
+   `instructions` string.
 
 - **[server]** Open tcp/8731 to your laptop's network.
    - Do it in whatever firewall governs this host (nftables/ufw/cloud
@@ -822,16 +826,18 @@ python3 contrib/mcp/trace-call.py \
 ```
 
 ```text
-[sbc] sipnab 0.5.222 node=sbc-edge-1
-[proxy] sipnab 0.5.222 node=proxy-1
-[pbx] sipnab 0.5.222 node=pbx-1
+[sbc] sipnab 0.5.299 node=sbc-edge-1
+[proxy] sipnab 0.5.299 node=proxy-1
+[pbx] sipnab 0.5.299 node=pbx-1
 [sbc] 1 leg(s) correlated to b2bua-leg-synth@203.0.113.101:5060
   b2bua-caller-synth@203.0.113.1
       via timing_heuristic [GUESS] score 50, gap 3ms
   !! every leg was a timing guess, not an identifier match.
-     clock on sbc: synchronized=True max_error_us=574000
+     clock on sbc: synchronized=True max_error_us=220000
      The window is 2s. Skew larger than that invents legs and hides legs.
 ```
+
+- `max_error_us` is the host clock's own figure and differs per machine.
 
 - Omit `--call-id` and it traces the newest INVITE the edge node holds.
   That is enough to prove the plumbing before you have a complaint to chase.
@@ -907,11 +913,12 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8811/mcp \
 
 - The response carries an `mcp-session-id` header.
 - Every later request must send it back as `Mcp-Session-Id`.
-- Drop it and the server does not answer "no session". It answers as though
-  you never completed the handshake at all:
+- Drop it and the server answers `400`. Send an id it does not hold (for
+  example, one issued before a restart) and it answers
+  `404 Not Found: Session not found`:
 
 ```text
-422 Unexpected message, expect initialize request
+400 Bad Request: Session ID is required
 ```
 
 Then send `notifications/initialized` before calling tools.
@@ -954,15 +961,15 @@ block.
 The script maps each status to its cause.
 
 - The raw codes are terse.
-- Three of the four are wiring rather than sipnab:
+- Each is wiring rather than sipnab:
 
 | Status | Cause | Fix |
 |---|---|---|
+| `400` | Session id not sent: `Bad Request: Session ID is required` | Send `Mcp-Session-Id` on every post after `initialize` |
 | `401` | Wrong or missing bearer token | Check the token file is non-empty. The response's `WWW-Authenticate` says which: `error="invalid_token"` means the client presented a token and sipnab rejected it, no `error` at all means the client presented none |
 | `403` | `Host:` not in the allowlist | `--mcp-allowed-host <what the client sends>` |
-| `404` | The request never reached sipnab's MCP route | Check for a proxy rewrite. **Not** a trailing slash: `/mcp` and `/mcp/` both answer `200` |
+| `404` | The request never reached sipnab's MCP route, or its `Mcp-Session-Id` is one this server does not hold (`Not Found: Session not found`, for example after a restart) | Check for a proxy rewrite; for a stale session, `initialize` again. **Not** a trailing slash: `/mcp` and `/mcp/` both answer `200` |
 | `406` | `Accept` missing a type | Offer `application/json, text/event-stream` |
-| `422` | Session id not echoed | Send `Mcp-Session-Id` on every post after `initialize` |
 | `429` | This address sent more than 10 bad tokens, so sipnab locked it out. Or more addresses are failing than `[limits] max_tracked_peers` holds, and this one shares their count | Fix the token, then wait the `Retry-After` seconds. Each further bad token doubles the lockout, up to 5 minutes |
 
 An unknown Call-ID is different from all of these.
@@ -1036,9 +1043,9 @@ snippets follow.
 | Claude Desktop | `claude_desktop_config.json` | ✓ | via Settings → Connectors |
 | Codex CLI | `~/.codex/config.toml` | ✓ `command`/`args` | ✓ `url` + `bearer_token_env_var` |
 | Cursor | `~/.cursor/mcp.json` | ✓ `command`/`args` | ✓ `url` + `headers` |
-| VS Code (Copilot agent mode) | `.vscode/mcp.json` | ✓ `type: stdio` | ✓ `type: http` + `headers` |
+| VS Code (GitHub Copilot) | `.mcp.json` at the workspace root, or `~/.copilot/mcp-config.json` | ✓ `type: stdio` | ✓ `type: http` + `headers` |
 | Gemini CLI | `~/.gemini/settings.json` | ✓ `command` | ✓ `httpUrl` + `headers` |
-| Windsurf (Cascade) | `~/.codeium/windsurf/mcp_config.json` | ✓ `command`/`args` | ✓ `serverUrl` + `headers` |
+| Windsurf (Cascade) | `~/.config/devin/mcp_config.json` | ✓ `command`/`args` | ✓ `serverUrl` + `headers` |
 
 For the remote-stdio wiring
 ([Connect Claude Code on your laptop to sipnab on a server](#connect-claude-code-on-your-laptop-to-sipnab-on-a-server)),
@@ -1102,17 +1109,22 @@ interpolation keeps the token out of the file:
 }
 ```
 
-### VS Code (GitHub Copilot agent mode)
+### VS Code (GitHub Copilot)
 
-`.vscode/mcp.json`:
+`.mcp.json` at the workspace root, or `~/.copilot/mcp-config.json` for every
+workspace, as VS Code's
+[MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+describes them on 2026-12-18:
 
-- Note the root key is `servers`.
-- Every entry needs an explicit `type`.
-- MCP tools appear in **agent mode** only (invisible in Ask/Edit):
+- The root key is `mcpServers`.
+- Every entry names its `type`.
+- `${NAME}` reads an environment variable.
+- The older `.vscode/mcp.json` takes the same entries under a `servers` root
+  key, with `${env:NAME}` references:
 
 ```json
 {
-  "servers": {
+  "mcpServers": {
     "sipnab": {
       "type": "stdio",
       "command": "sipnab",
@@ -1121,7 +1133,7 @@ interpolation keeps the token out of the file:
     "sipnab-prod": {
       "type": "http",
       "url": "https://capture.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${env:SIPNAB_MCP_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${SIPNAB_MCP_TOKEN}" }
     }
   }
 }
@@ -1154,12 +1166,16 @@ Use `httpUrl` for sipnab:
 
 ### Windsurf (Cascade)
 
-`~/.codeium/windsurf/mcp_config.json`:
+`~/.config/devin/mcp_config.json` (`$XDG_CONFIG_HOME/devin/` when the
+environment sets it), as the
+[Cascade MCP page](https://docs.devin.ai/windsurf/plugins/cascade/mcp)
+describes it on 2026-12-18:
 
 - Remote servers use `serverUrl`.
-- `${file:<path>}` interpolation reads the token straight from the file you
-  copied in the copy-the-token step of
-  [Keep a capture running between agent sessions](#keep-a-capture-running-between-agent-sessions):
+- `${env:VAR}` interpolation keeps the token out of the file. Export the
+  token you copied in the copy-the-token step of
+  [Keep a capture running between agent sessions](#keep-a-capture-running-between-agent-sessions)
+  before starting Windsurf:
 
 ```json
 {
@@ -1170,7 +1186,7 @@ Use `httpUrl` for sipnab:
     },
     "sipnab-prod": {
       "serverUrl": "https://capture.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${file:/home/you/.config/sipnab/prod01.token}" }
+      "headers": { "Authorization": "Bearer ${env:SIPNAB_MCP_TOKEN}" }
     }
   }
 }
@@ -1569,9 +1585,9 @@ Then confirm the build can do what you are about to ask of it:
 {
   "schema_version": 1,
   "version": "0.5.299",
-  "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp",
-               "mcp-http", "metrics", "native", "opus", "plugins", "tls",
-               "tui", "vcon", "wasm"],
+  "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
+               "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
+               "tls", "tui", "vcon"],
   "can_decrypt": true,
   "can_hep": true,
   "can_plugins": true,
@@ -1709,10 +1725,12 @@ What the design already gives you (details in
 [the MCP protocol page, "Security model"](@/docs/mcp-protocol.md#security-model)):
 
 - **No control plane, and no tool sends SIP.**
-  - Only `query_relay`, `relay_stats` and `relay_compare` put a packet on the
-    wire.
-    - They send only to the relay named by `--rtpengine-control`.
-    - They do so only on a live run with `--mcp-allow-relay-query`.
+  - Only `query_relay`, `relay_stats`, `relay_compare` and `fetch_vcon` put a
+    packet on the wire.
+    - The relay tools send only to the relay named by `--rtpengine-control`,
+      and only on a live run with `--mcp-allow-relay-query`.
+    - `fetch_vcon` connects only to the `[vcon_fetch]` store, and only with
+      `--mcp-allow-vcon-fetch`.
   - The tools that reach past the query surface stay off until you enable
     them, each behind its own flag.
     - `export_capture` and `export_audio` write files, and only under the
@@ -1735,8 +1753,9 @@ What the design already gives you (details in
 - **Fail-closed remote access.**
   - Non-loopback HTTP binds refuse to start without a bearer token.
   - Tokens compare in constant time.
-  - After 10 bad tokens from one address, sipnab locks that address out,
-    from 1 second up to 5 minutes, and logs a warning naming it.
+  - After more than 10 bad tokens from one address (at the eleventh), sipnab locks
+    that address out, from 1 second up to 5 minutes, and logs a warning
+    naming it.
   - DNS-rebind protection rejects unexpected `Host:` headers.
   - The listener binds after privilege drop.
 
@@ -1792,7 +1811,8 @@ HTTP status decoder:
     set, it also names the metadata document.
 - `403`: `Host:` not in the allowlist (`--mcp-allowed-host`).
 - `404`: the request never reached the MCP route (a proxy rewrite, not a
-  trailing slash).
+  trailing slash), or its `Mcp-Session-Id` is one this server does not hold
+  (`Not Found: Session not found`).
 - `406`: missing `Accept: application/json, text/event-stream`.
 
 More in [Troubleshooting](#troubleshooting) further down this page. The
@@ -2172,7 +2192,7 @@ curl -s https://capture.example.com/.well-known/oauth-protected-resource/mcp
   "resource": "https://capture.example.com/mcp",
   "resource_documentation": "https://sipnab.com/docs/mcp-deploy/",
   "resource_name": "sipnab MCP server",
-  "scopes_supported": ["full", "read", "actions"]
+  "scopes_supported": ["full", "read", "actions", "admin"]
 }
 ```
 
@@ -2265,8 +2285,9 @@ they asked, and limit how much one of them can ask at once.
 - `--mcp-rate-limit-per-peer <N>` caps calls per second from one address. It
   is 100 when not given. `0` removes the cap.
 - `--mcp-max-concurrent <N>` caps the calls running at once.
-- `--mcp-max-response-bytes` and `--mcp-max-body-bytes` cap one answer and one
-  request.
+- `--mcp-max-response-bytes` caps one whole answer (default 1 MiB), and
+  `--mcp-max-body-bytes` caps the SIP body or matched snippet inside one
+  answer (default 4096).
 - `--mcp-sweep-max-files`, `--mcp-sweep-deadline-ms`,
   `--mcp-sweep-max-running`, `--mcp-sweep-max-held-results` and
   `--mcp-sweep-result-retention-secs` bound the background searches
@@ -2383,7 +2404,7 @@ covers signals, crash reports, log rotation and a unit that does not start.
 mcp       # stdio transport
 mcp-http  # HTTP transport (also enables mcp and api)
 full      # native + tui + tls + hep + api + audio + mcp + mcp-http
-          #   + metrics + plugins + vcon + opus + archive + g729
+          #   + metrics + plugins + vcon + opus + archive + g729 + fleet-store
 ```
 
 The default build does not include `mcp`. `sipnab --version` lists the
@@ -2517,9 +2538,8 @@ Set the token and endpoint once. Every request below expands `$TOKEN` and
 Initialize the session. Keep the session id the server hands back.
 
 - Every later request must carry it in `Mcp-Session-Id`.
-- The transport rejects a `tools/call` without one. It answers HTTP 422
-  `Unexpected message, expect
-  initialize request`.
+- The transport rejects a `tools/call` without one. It answers HTTP 400
+  `Bad Request: Session ID is required`.
 - It does this because it has no session to attach the call to:
 
 ```bash
@@ -2709,7 +2729,7 @@ Common failure modes:
 |---|---|
 | `401` | Missing or wrong `Authorization: Bearer <token>` |
 | `403 Forbidden: Host header is not allowed` | Your `Host:` doesn't match the allowlist. Either send `Host: localhost` explicitly, or start sipnab with `--mcp-allowed-host <your-host>` |
-| `404` | Wrong path: the endpoint is `/mcp` (`/mcp/` also answers) |
+| `404` | Wrong path: the endpoint is `/mcp` (`/mcp/` also answers). Or `Not Found: Session not found`: the `Mcp-Session-Id` is one this server does not hold (for example after a restart); `initialize` again |
 | `406 Not Acceptable` | Missing `Accept: application/json, text/event-stream` |
 
 ### Drive it from Python

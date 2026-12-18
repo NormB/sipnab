@@ -23,11 +23,11 @@ across a network needs, and shows how to check each step.
   ```
 
   ```text
-  sipnab 0.5.232 (0d8eea19) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,vcon,opus,archive,g729
+  sipnab 0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
   libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
   ```
 
-  `hep` must be in it. TCP and TLS also need `tls`.
+  `hep` must be in it. It carries UDP, TCP and TLS on its own.
 - **No privileges for a collector.** A listener on a port above 1023 runs as
   an ordinary user. Only `--hep-send` from a live interface needs capture
   rights ([Install](install.md#capture-live-traffic-without-root)).
@@ -643,7 +643,7 @@ explains each kind of finding, and the combinations sipnab refuses (`-I`,
 | Refused, `hmac_bad_format` | The listener is in `hmac` mode and the sender in `plain` | Set `--hep-auth-mode hmac` on both |
 | Refused, `allowlist` | The sender's address is outside `--hep-allow` | Add it, as an address or a range |
 | `Failed to create HEP sender` and exit 2 | The TCP or TLS collector refused the first connection | Start the collector first |
-| The TLS listener does not start: `world-readable` | The key file's mode | `chmod 600` the key |
+| The TLS listener does not start: `the file can be read by every user (mode 0644)` | The key file's mode | `chmod 600` (or `chmod o-r`) the key |
 | OpenSIPS sends nothing | `hep_id` without `transport=udp` and no `hep_tcp` socket | Add `transport=udp`, or the socket |
 | Kamailio exits at startup with TLS | No `[server:default]` certificate | Add one, as above |
 

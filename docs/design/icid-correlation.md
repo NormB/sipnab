@@ -301,7 +301,7 @@ settled before anyone writes code, which is section 9's condition.
 
 **Yes, `identifier_match: true`, for both proposed reasons.** The field's
 meaning is documented at [`server.rs:4501`](https://github.com/NormB/sipnab/blob/04869cf6b999741dec5d7eff8d1d0b10a6f84eee/src/mcp/server.rs#L4501) and in
-[`mcp-tools-signaling.md:867-870`](https://github.com/NormB/sipnab/blob/main/docs/mcp-tools-signaling.md#L867-L870)<!-- "`identifier_match` is `true` when the leg matched" --> as *identifiers were compared* versus *this was a
+[`mcp-tools-signaling.md:866-869`](https://github.com/NormB/sipnab/blob/main/docs/mcp-tools-signaling.md#L866-L869)<!-- "`identifier_match` is `true` when the leg matched" --> as *identifiers were compared* versus *this was a
 guess*. An icid comparison compares an opaque value that RFC 7315 requires to be
 globally unique. It is not a guess from timing or endpoint overlap, and
 reporting it as `false` would put it in a bucket whose defining property —

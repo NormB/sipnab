@@ -53,8 +53,8 @@ sipnab wrote.
   `key create`. `key create` prints the key's id and
   its `token`, shown this once. The steps call the token `$VCON_KEY`. A key
   expires in 90 days unless `--expires-days` or `--no-expiry` says otherwise.
-- **Containers to send**: a spool that `--export-vcon-dir` or a
-  `[[vcon.rule]]` writes. [Write calls by rule](@/docs/vcon.md#write-calls-by-rule)
+- **Containers to send**: a spool that `--export-vcon-when` with
+  `--export-vcon-dir`, or a `[[vcon.rule]]`, writes. [Write calls by rule](@/docs/vcon.md#write-calls-by-rule)
   says how.
 - **A decision on what may leave the machine.**
   [Send sipnab's vCons to vcon.store](@/docs/vcon-store.md#before-you-send-anything)

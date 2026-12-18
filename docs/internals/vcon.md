@@ -14,11 +14,13 @@ refuses. This page is about the code.
 
 ## Shape of the module
 
-The module is one file behind the non-default `vcon` feature. The `full` feature carries it.
+The module is [`src/output/vcon.rs`](../../src/output/vcon.rs) and its one submodule, behind the non-default `vcon` feature. The `full` feature carries it.
 
-- It has no submodules and no state.
-- Every input arrives as an argument.
-- Nothing in it reads a process global except the node name.
+- It has one submodule, `syntax_0_4_0`, for the deprecated `0.4.0` syntax.
+- Its only state is three process-wide values: the writer syntax
+  (`set_writer_syntax`), the `[vcon] uuid_domain` and the `UuidSlots` table,
+  each set or filled once per process.
+- Every other input arrives as an argument.
 
 The public surface has these parts:
 
@@ -296,7 +298,8 @@ A `recording` placeholder carries no `body` and no `url`.
     answers otherwise, each with its reason. A vector that changes sides
     fails the test until that list says so.
 - [`tests/fixtures/vcon-core-05-examples`](../../tests/fixtures/vcon-core-05-examples)
-  holds the six examples of Appendix B of the draft, which must stay valid.
+  holds the six unsigned examples of the draft's Appendix B (of its nine),
+  which must stay valid.
 - sipnab writes `0.5.0`. The writer does not use `Syntax`: `VCON_SYNTAX_VERSION`
   is the one version it writes, and
   `every_export_branch_is_a_valid_core_05_container` runs the report, the

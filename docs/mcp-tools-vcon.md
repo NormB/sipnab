@@ -17,6 +17,13 @@ follows](mcp-tools.md#rules-every-tool-follows), and each section states only
 what its tool does differently. The [MCP tool reference](mcp-tools.md) lists
 the other bundles and finds any tool by name.
 
+The examples on this page come from sipnab 0.5.225 and 0.5.230. A
+current build names its own version in `note`, `media_note`,
+`producer_note`, `sipnab_version`, `product` and `sip_user_agent`, so its
+`digest` differs too, and its `dialog_generation` for
+`sip-rtp-g711.pcap` is 14, not 13. `created_at` and `uuid` differ by export
+time and host. The other members match sipnab 0.5.299.
+
 | Tool | Parameters | Returns |
 |---|---|---|
 | [`siprec_metadata`](#siprec_metadata) | `call_id` | The SIPREC ([RFC 7866](https://www.rfc-editor.org/rfc/rfc7866.html)) recording metadata a call carried: session id, mode, participants with AOR and display name, and the recorded streams, each naming its `m=` line label and the participant that sends it |
@@ -239,8 +246,8 @@ result:
   position to record consent, so the absence says nothing about the call.
 - **There is no `url`.** Media travels inline or not at all.
 
-**How the container carries audio.** `dialog.type: "recording"` marks a Dialog
-Object that carries media. sipnab reconstructed that audio from RTP at the
+**How the container carries audio.** `dialog.type` is `"recording"` on the call's
+Dialog Object. When the run retained audio, that object carries it. sipnab reconstructed that audio from RTP at the
 capture point. It is not a recording made by the endpoints, and every WAV
 sipnab writes says so. Audio the run retained (`--retain-audio`) travels
 inline: base64url, `mediatype:
@@ -1083,9 +1090,9 @@ line, give it to `-I` instead: see
 | `unreadable` | The container does not open (an encrypted container and no `--vcon-key`, a signature that does not verify, a signer the checks refuse), stores no SIP message sipnab can rebuild, is not a vCon at all, or lists in `critical` an extension sipnab does not support (sipnab supports only `sip-signaling` and `CC`; [section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4)). `reason` says which, and the answer holds no analysis. For an unsupported critical extension it holds no schema findings either |
 
 **A schema finding does not stop the analysis.** `schema_findings` lists every
-place the container disagrees with the vendored draft-ietf-vcon-vcon-core-04
-schema, in the shape [`validate_vcon`](#validate_vcon) reports them, beside
-either verdict. A container that went through vcon.store, which hands
+place the container disagrees with the rules of the vCon version its `vcon`
+member names, in the shape [`validate_vcon`](#validate_vcon) reports them,
+beside either verdict. A container that went through vcon.store, which hands
 `extensions` back as an object, draws one finding and an analysis.
 
 **The answer lists what a container cannot reproduce, and fills none of it in.**
@@ -1409,7 +1416,7 @@ format container with the server's `--vcon-key`, `--vcon-signer-ca` and
 | `file` | The file name, relative to `directory` |
 | `uuid` | The container's `uuid`, or null when it did not open far enough to show one |
 | `form` | The outermost form the file arrived in: `unsigned`, `signed`, `encrypted`, `gzip`, or `unknown` for bytes that are not a JSON object |
-| `validation_findings` | Places the container disagrees with the rules of the vCon version its `vcon` member names: the vendored draft-ietf-vcon-vcon-core-04 schema for `0.4.0`. Null when the schema check did not run: the file did not open, or is not JSON |
+| `validation_findings` | Places the container disagrees with the rules of the vCon version its `vcon` member names: the vendored draft-ietf-vcon-vcon-core-04 schema for `0.4.0`, and what [`validate_vcon`](#validate_vcon) applies for any other. Null when the schema check did not run: the file did not open, or is not JSON |
 | `calls_rebuilt`, `call_ids` | The calls (dialogs, by Call-ID) rebuilt from it |
 | `dispositions` | Those calls counted by state, the word the `--report` dialog table's State column prints |
 | `duration_secs` | Those calls' durations added up, each as the dialog table's Duration column computes it |

@@ -1,7 +1,7 @@
 +++
 title = "Name the addresses of a call in the terminal interface"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "Give host names to the IP addresses of a call from sipnab's call list, see the names replace the addresses, remove them again, and close any popup with Esc."
 
 [extra]
@@ -60,9 +60,9 @@ The status line reports `Named 2 endpoints`, and the call list shows the
 names:
 
 ```text
-  # ▲    Method    From To   Source          Destination     State      Msgs +Prev    PDD    Duratio
-> [ ] 1  INVITE    sipp test pbx-a           sbc-b           Completed  6    +0.000s         8.5s
-  [ ] 2  INVITE    sipp test pbx-a           sbc-b           InCall     4    +8.619s         4ms
+  # ▲    Method    From To    Source         Destination    State      Msgs +Prev    PDD    Duration
+> [ ] 1  INVITE    sipp test  pbx-a          sbc-b          Completed  6    +0.000s         8.5s
+  [ ] 2  INVITE    sipp test  pbx-a          sbc-b          InCall     4    +8.619s         4ms
 ```
 
 Naming an address turns name resolution on. sipnab saves the names to

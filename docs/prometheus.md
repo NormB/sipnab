@@ -35,8 +35,10 @@ they are apart.
 
 ## Tested on
 
-Every block on this page ran as written, in order, on 2026-09-28. It ran on
-clean x86_64 virtual machines with 2 cores and 3 GB of memory:
+Every block on this page ran as written, in order, on 2026-09-28, in the lab
+run that the [0.5.195 changelog entry](https://github.com/NormB/sipnab/blob/main/CHANGELOG.md#05195---2026-09-28)
+records. Its logs are not published. It ran on clean x86_64 virtual machines
+with 2 cores and 3 GB of memory:
 
 - Debian 13 (kernel 6.12.63)
 - Ubuntu 24.04.5 (kernel 6.8.0)

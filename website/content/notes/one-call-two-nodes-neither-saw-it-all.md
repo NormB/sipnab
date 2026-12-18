@@ -1,7 +1,7 @@
 +++
 title = "Join the two legs of a call that crossed a B2BUA"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "How to find the second Call-ID of a call that a back-to-back user agent re-originated, and how to tell an identifier match from a timing guess."
 
 [extra]
@@ -57,13 +57,13 @@ call from one box to the next, either by hand or through an AI agent.
    printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"cli","version":"1"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_correlated","arguments":{"call_id":"b2bua-caller-synth@203.0.113.1"}}}' | sipnab --mcp -N --quiet --node-name sbc-edge-1 -I tests/pcap-samples/b2bua-asterisk.pcapng | jq 'select(.id==2) | .result.structuredContent'
    ```
 
-   Output on sipnab 0.5.222:
+   Output on sipnab 0.5.299:
 
    ```text
    {
      "capture_identity": {
-       "dialog_generation": 64,
-       "instance": "11a27d18df00183004ae34-2",
+       "dialog_generation": 65,
+       "instance": "3105dc18f25ffabac198c2-2",
        "node": "sbc-edge-1",
        "stream_generation": 2
      },
@@ -72,19 +72,22 @@ call from one box to the next, either by hand or through an AI agent.
        {
          "call_id": "b2bua-leg-synth@203.0.113.101:5060",
          "identifier_match": false,
+         "method": "timing",
          "observed_gap_ms": 3,
          "score": 50,
-         "strategy": "timing_heuristic"
+         "strategy": "timing_heuristic",
+         "th_callid": null
        }
      ],
      "schema_version": 1,
      "source_call_id": "b2bua-caller-synth@203.0.113.1",
      "source_exhausted": true,
      "source_stopped_early": false,
+     "th_callid": null,
      "timing_clock": {
        "available": true,
        "est_error_us": 0,
-       "max_error_us": 523500,
+       "max_error_us": 640500,
        "synchronized": true
      },
      "total_matched": 1
@@ -140,7 +143,7 @@ call from one box to the next, either by hand or through an AI agent.
      [`find_correlated` reference](@/docs/mcp-tools-signaling.md#find-correlated)
      gives the rule.
 
-   sipnab has seven strategies.
+   sipnab has nine strategies.
 
    - Two exist by design to cross a B2BUA:
      - `session_id` (the [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html)
@@ -149,6 +152,8 @@ call from one box to the next, either by hand or through an AI agent.
    - `x_call_id` and `sdp_origin` cross only when the box copies the header or
      the SDP.
    - `charging_vector_icid` and `via_branch` do not cross by design.
+   - `th_callid_decoded` and `th_callid_mapping` cross an OpenSIPS
+     topology-hiding hop, from the decoded Call-ID or a captured mapping.
    - `timing_heuristic` is not an identifier.
    - The full table is in the
      [`find_correlated` reference](@/docs/mcp-tools-signaling.md#find-correlated).
@@ -190,8 +195,7 @@ call from one box to the next, either by hand or through an AI agent.
   - `capture_identity.node` names the box. `--node-name` sets it.
   - Without that flag, sipnab uses the system hostname.
   - Not every answer carries `capture_identity`.
-    - `find_correlated`, `capture_status` and `list_dialogs` do.
-    - `get_dialog` does not.
+    - `find_correlated`, `capture_status`, `list_dialogs` and `get_dialog` do.
   - Call `capture_status` once per node and keep the name.
   - `capture_identity.instance` changes whenever a different capture loads.
     The node name does not.
@@ -235,7 +239,7 @@ call from one box to the next, either by hand or through an AI agent.
 - `get_call_tree` walks every leg in one capture. It stops at a timing guess.
 - Across boxes, repeat the first and fourth steps at each box.
 - The REST route `GET /v1/dialogs/:call_id/correlated` returns the same legs.
-  It returns no `capture_identity` and no `timing_clock`.
+  It also returns `capture_identity`, and no `timing_clock`.
 
 ## Terms used here
 
