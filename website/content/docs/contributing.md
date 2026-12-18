@@ -149,8 +149,10 @@ The default feature set, which is the fast pass:
 cargo test
 ```
 
-Every feature-gated path, which is what CI gates on. The default build leaves
-out `tls`, `hep`, `api`, `mcp`, and `wasm`, so their tests do not run above:
+Every feature-gated path, which is what CI gates on. The default build
+(`native`, `tui`, `audio`, `metrics`) leaves out every other feature, among
+them `tls`, `hep`, `api`, `mcp`, `vcon` and `wasm`, so their tests do not run
+above:
 
 ```bash
 cargo test --all-features
@@ -176,7 +178,7 @@ includes the `cargo insta test --accept` flow for updating snapshots.
 
 ## Fuzzing
 
-The `fuzz/` crate holds 15 libFuzzer targets (nightly + `cargo-fuzz`).
+The `fuzz/` crate holds 20 libFuzzer targets (nightly + `cargo-fuzz`).
 
 Run one from the repository root against its seed corpus.
 
@@ -191,7 +193,7 @@ cargo +nightly fuzz run fuzz_sip_parser fuzz/corpus/sip_parser
 ```
 
 - CI compile-checks every target on each push (`fuzz-check`).
-- The `.github/workflows/fuzz.yml` workflow runs the full 15-target matrix:
+- The `.github/workflows/fuzz.yml` workflow runs the full 20-target matrix:
   - weekly (Mondays 05:17 UTC),
   - and on demand (`gh workflow run Fuzz -f max_total_time=300`).
 - Crash/timeout reproducers land in `fuzz/artifacts/` (git-ignored). CI
@@ -247,31 +249,44 @@ in the step logs of three worktrees to 2026-12-02, the suite took a mean of
 to 69. To run any of them before a push, see
 [Before you push](#before-you-push).
 
-**`pre-commit`** runs nine numbered gates, starting at 0:
+**`pre-commit`** runs these steps, in order. Each prints its name as it
+starts:
 
-- `scripts/check-rustfmt.sh` (the pinned nightly rustfmt over every `.rs`
-  file), then codespell,
-- clippy (`--workspace --all-features --all-targets`, `-D warnings`),
-- the source gates, `python3 scripts/pin-gates.py --source-gates`: the tests
-  that count tracked files and every test binary that reads the tree without
-  running sipnab,
-- no `unwrap()`/`expect()` or abort macro (`panic!`, `unreachable!`, `todo!`,
-  `unimplemented!`) in production code,
-- WASM exports in sync with the site's JS,
-- the homepage test count still generated rather than written into the
-  template,
-- plus the site version matching `Cargo.toml`,
-- no TODO stubs,
-- an advisory developer-docs coupling notice.
+- Formatting: `scripts/check-rustfmt.sh`, the pinned nightly rustfmt over
+  every `.rs` file.
+- Codespell.
+- Clippy (CI's exact scope), which runs clippy (`--workspace --all-features --all-targets`, `-D warnings`).
+  Every crate root turns on clippy's `unwrap_used`,
+  `expect_used` and `panic` lints, so this step also refuses an abort in
+  production code.
+- Source gates: `python3 scripts/pin-gates.py --source-gates`, the tests that
+  count tracked files and every test binary that reads the tree without
+  running sipnab.
+- sipnab-bpf-types tests and doctests.
+- sipnab-message-check tests.
+- Generated files staged with their inputs.
+- Features declare their modules' imports.
+- Privilege drop intact.
+- Fuzz lockfile matches Cargo.lock.
+- WASM exports in sync with the site's JS.
+- Backlog status, only when the gitignored local backlog exists.
+- RFC citations linked.
+- CHANGELOG as the base has it.
+- Python clients, only when the commit stages a file under `clients/python/`.
+- Homepage test count generated rather than written into the template.
+- Site version matches crate (`Cargo.toml`).
+- No TODO stubs.
+- Developer-docs coupling, an advisory notice.
 
-What each gate does with a finding:
+What each step does with a finding:
 
-- Gates 0-5b block the commit.
-- Gate 6 prints `WARN: N TODO/FIXME comments` and falls through. It is a
-  count, not a veto.
-- Gate 8 only prints `REVIEW` and a file list.
+- The No TODO stubs step prints `WARN: N TODO/FIXME comments` and falls
+  through. It is a count, not a veto.
+- The Developer-docs coupling step only prints `REVIEW` and a file list.
+- Every other step blocks the commit.
 
-Gate 0 runs first because it is the cheapest check in either hook (~1.4s).
+Formatting runs first because it is cheap: 2.2 to 2.6 s over three runs of
+`scripts/check-rustfmt.sh` on 2026-12-18.
 
 - So an unformatted tree fails in seconds, not after clippy.
 - `pre-push` checks formatting again. That copy is what guarantees nothing
@@ -280,7 +295,7 @@ Gate 0 runs first because it is the cheapest check in either hook (~1.4s).
   at push time costs a full commit-and-push cycle to undo.
 
 [Pass stamps](#pass-stamps-what-the-hooks-skip) skip the steps whose inputs
-did not change. Gate 5 checks that the homepage test count is still generated
+did not change. The Homepage test count step checks that the count is still generated
 at deploy time. You do not edit a count.
 
 **`commit-msg`** runs after `pre-commit`. It refuses a commit message that
@@ -705,7 +720,7 @@ finishes: `grep -q`, `grep -m`, `grep -l`, `grep -L`, `head`, `awk` with `exit`,
 - **Why:** the reader exits at its match, the writer's next write gets SIGPIPE,
   the writer dies with status 141, and `pipefail` fails the pipeline although
   the reader found what it looked for. With a short output the script loses
-  the race rarely (one run in 2400, measured on a loaded host); with more
+  the race rarely (one run in 2400, measured on a loaded host on 2026-11-08); with more
   output than a pipe holds it loses every time.
 - **Safe forms:**
   - a here-string: `grep -q pattern <<<"$out"`;
@@ -907,8 +922,8 @@ must agree:
 
 The asymmetries are deliberate:
 
-- `auth.md`, `library.md` and `fault-model.md` have **no site counterpart**.
-- `api-clients.md`, `build.md` and `integrations.md` are **site-only** and
+- `fault-model.md` has **no site counterpart**.
+- `api-clients.md` and `build.md` are **site-only** and
   hand-maintained.
 
 Two pages outside `docs/` publish to the site the same way.
@@ -953,7 +968,7 @@ SIPNAB_GOLDEN_APPLY=1 cargo test --features full --lib capture::writer::tests::g
 
 `docs/internals/` *does* publish to the site.
 
-- It publishes ten pages under `website/content/docs/internals/`.
+- It publishes twenty-one pages under `website/content/docs/internals/`.
 - [`scripts/build-site-internals.py`](https://github.com/NormB/sipnab/blob/main/scripts/build-site-internals.py) renders
   them.
 - `every_internals_page_is_published_to_the_site` and
@@ -1035,7 +1050,7 @@ the [`classify_packet()`](../../src/pipeline.rs) router
 **The coupling rule: a change to linked code updates the page that links it, in
 the same pull request.**
 
-- The pre-commit hook's gate 8 prints a `REVIEW` list when you stage a cited
+- The pre-commit hook's Developer-docs coupling step prints a `REVIEW` list when you stage a cited
   file without touching `docs/internals/`.
 - It is advisory, because only you can tell whether the prose is still true.
 - The hard gate is `dev_docs_drift_test`. It catches only the mechanical half:
@@ -1427,7 +1442,8 @@ maintainer writes.
 A pull request is acceptable when all of these hold:
 
 - **The required checks are green.**
-  - Branch protection on `main` requires `CI success` and `DCO`.
+  - Branch protection on `main` requires `CI success`, `Commit messages and PR
+    title name no private identity` and `DCO`.
   - It requires the branch to be up to date with `main` before it merges.
   - `CI success` passes only when every CI job it depends on passes.
   - `DCO` passes when every commit of the branch carries a sign-off, or needs

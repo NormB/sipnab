@@ -512,14 +512,15 @@ Export a container and check it:
 ```bash
 # Run all of these, in order.
 sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --export-vcon 'completed-9f8e7d@192.0.2.10' --vcon-out call.vcon
-python3 clients/python/vcon_validate.py --schema tests/schemas/publisher/vcon_json_schema.json call.vcon
+python3 clients/python/vcon_validate.py --schema tests/schemas/vcon-0.5.0.schema.json call.vcon
 ```
 
-`--schema` names the schema file the program reads by default. Given as a
-relative path, it prints that way:
+`--schema` names the program's default schema file,
+[`tests/schemas/vcon-0.5.0.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon-0.5.0.schema.json). Given as a relative path, it prints
+that way:
 
 ```text
-checked against https://ietf.org/vcon/schemas/unsigned-vcon.json (tests/schemas/publisher/vcon_json_schema.json)
+checked against https://ietf.org/vcon/schemas/unsigned-vcon.json (tests/schemas/vcon-0.5.0.schema.json)
 valid    call.vcon
 ```
 
@@ -643,6 +644,9 @@ REGISTER   127.0.0.1:36160 -> 127.0.0.1:15061  TCP  uprobe:python3/349147#0
 200 OK     127.0.0.1:15061 -> 127.0.0.1:36160  TCP  uprobe:python3/349147#1
 OPTIONS    0.0.0.0:0 -> 0.0.0.0:0  TCP  uprobe:python3/349147#2
 record 3 dropped: not a SIP message
+4 records, 3 SIP messages, 2 dialogs
+REGISTER  Registered [200]  alice -> alice  (2 messages)  tls-reg-1@127.0.0.1
+OPTIONS   Trying  alice -> ?  (1 messages)  tls-opt-1@127.0.0.1
 ```
 
 - The TLS library buffered the third write rather than sending it.
@@ -1190,6 +1194,9 @@ repro failed-calls.call-02.xml  unavail-4e5f60@192.0.2.50  asserts 503  pinned r
 repro failed-calls.call-03.xml  busy-3a2b1c@192.0.2.30  asserts 486  pinned request_uri
 repro failed-calls.call-04.xml  notfound-1b2c3d@203.0.113.30  asserts 404  pinned request_uri
 ```
+
+One `sha256 <digest>  <path>` line per file follows those lines (15
+for this package).
 
 Two runs over one capture into two file roots print the same lines and write
 byte-identical files.
@@ -13401,6 +13408,12 @@ demos/mcp-stdio.sh tests/pcap-samples/sip-problem-call.pcap \
 ```json
 {
   "call_id": "busy-3a2b1c@192.0.2.30",
+  "capture_identity": {
+    "dialog_generation": 26,
+    "instance": "<differs on every run>",
+    "node": "<this host's name; MCP_NODE_NAME sets it>",
+    "stream_generation": 0
+  },
   "final_status_code": 486,
   "media": {
     "hints": [],
@@ -13741,8 +13754,9 @@ The MCP project maintains Inspector, not sipnab. When a tool
 misbehaves in your own client, call it from Inspector to see whether the
 fault is in sipnab or in the client.
 
-Inspector needs Node 22.19 or newer. `npx` fetches it on demand. So there is
-nothing to install first.
+Inspector 2.x needs Node 22.23.4 or a later 22.x, 24.22.1 or a later 24.x, or
+26.12.1 or newer (Inspector 2.20.0, 2026-12-18). `npx` fetches it on demand.
+So there is nothing to install first.
 
 ### Browse a capture file over stdio
 
@@ -13901,8 +13915,9 @@ When it does not work:
 
 - A prompt is missing from `prompts/list`: the server did not load a bundle
   one of its tools is in. `prompts/get` for it names the bundles to add.
-- `resources/read` answers `call_id '<id>' not found`, with `reason`
-  `not_found`: the capture holds no such call. Complete the Call-ID first.
+- `resources/read` answers with an empty page, `"dialogs": []` and
+  `"total_matched": 0`: the capture holds no such call. Complete the Call-ID
+  first.
 
 ## Check that it worked
 
@@ -14999,7 +15014,7 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 
 | Feature | Description | Dependencies |
 |---------|-------------|--------------|
-| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `archive` and `g729`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile` |
+| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile` |
 | `tui` | Interactive terminal UI (ratatui + crossterm). Included by default. A build without it has no terminal UI: every run is the run `-N` (`--no-tui`) asks for, so `sipnab -I capture.pcap` prints one line per SIP message, and the output flags need no `-N`. A run that gave neither `-N` nor an output flag says so in one line on standard error when standard error is a terminal. | `native`, `ratatui`, `crossterm`, `signal-hook`, `unicode-width`, `base64` |
 | `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc` (plugin: `rodio`) |
 | `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc` |
@@ -34498,7 +34513,7 @@ needs, and no change on any other system. The same expression works on the
 command line, in the terminal interface (the `F7` dialog's Expression field),
 over REST and over MCP, where the
 [`validate_filter`](mcp-tools-signaling.md#validate_filter) tool checks one
-without running it.
+and counts the dialogs it selects, without returning them.
 
 sipnab includes a declarative, non-Turing-complete filter language. It matches SIP dialogs and their associated RTP streams.
 
@@ -40297,9 +40312,10 @@ This page walks a **first-time sipnab user** through each deployment scenario.
   - Their commands still parse: the documentation test suite checks every
     flag name here against the current CLI.
   - But their transcripts come from that run.
-- [Drive it from a script](#drive-it-from-a-script) and
+- [Drive it from a script](#drive-it-from-a-script) was last run at
+  0.5.299, on 2026-12-18. The transcripts in
   [Follow one call across an SBC and its PBXes](mcp-estate.md#follow-one-call-across-an-sbc-and-its-pbxes)
-  were last run at 0.5.95.
+  come from 0.5.222.
   - That run used three sipnab processes on one box, against captures this
     repository ships.
   - These sections say outright wherever no run could confirm a claim.
@@ -40440,11 +40456,12 @@ that's the laptop itself):
    ```
 
    A release build prints two lines. `<hash>` stands for the commit the
-   build came from:
+   build came from, and the second line names the libpcap installed on your
+   host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
    sipnab 0.5.299 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
-   libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
+   libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
    If `mcp` is missing, you have a source build without features. Rebuild
@@ -40856,7 +40873,9 @@ whenever they ask.
      -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"0"}}}'
    ```
 
-   Expected: a `serverInfo` block naming the sipnab instructions string.
+   Expected: a `data:` line whose `result` carries `serverInfo`
+   (`{"name":"sipnab","version":"<this build's version>"}`) and the sipnab
+   `instructions` string.
 
 - **[server]** Open tcp/8731 to your laptop's network.
    - Do it in whatever firewall governs this host (nftables/ufw/cloud
@@ -41085,16 +41104,18 @@ python3 contrib/mcp/trace-call.py \
 ```
 
 ```text
-[sbc] sipnab 0.5.222 node=sbc-edge-1
-[proxy] sipnab 0.5.222 node=proxy-1
-[pbx] sipnab 0.5.222 node=pbx-1
+[sbc] sipnab 0.5.299 node=sbc-edge-1
+[proxy] sipnab 0.5.299 node=proxy-1
+[pbx] sipnab 0.5.299 node=pbx-1
 [sbc] 1 leg(s) correlated to b2bua-leg-synth@203.0.113.101:5060
   b2bua-caller-synth@203.0.113.1
       via timing_heuristic [GUESS] score 50, gap 3ms
   !! every leg was a timing guess, not an identifier match.
-     clock on sbc: synchronized=True max_error_us=574000
+     clock on sbc: synchronized=True max_error_us=220000
      The window is 2s. Skew larger than that invents legs and hides legs.
 ```
+
+- `max_error_us` is the host clock's own figure and differs per machine.
 
 - Omit `--call-id` and it traces the newest INVITE the edge node holds.
   That is enough to prove the plumbing before you have a complaint to chase.
@@ -41170,11 +41191,12 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8811/mcp \
 
 - The response carries an `mcp-session-id` header.
 - Every later request must send it back as `Mcp-Session-Id`.
-- Drop it and the server does not answer "no session". It answers as though
-  you never completed the handshake at all:
+- Drop it and the server answers `400`. Send an id it does not hold (for
+  example, one issued before a restart) and it answers
+  `404 Not Found: Session not found`:
 
 ```text
-422 Unexpected message, expect initialize request
+400 Bad Request: Session ID is required
 ```
 
 Then send `notifications/initialized` before calling tools.
@@ -41217,15 +41239,15 @@ block.
 The script maps each status to its cause.
 
 - The raw codes are terse.
-- Three of the four are wiring rather than sipnab:
+- Each is wiring rather than sipnab:
 
 | Status | Cause | Fix |
 |---|---|---|
+| `400` | Session id not sent: `Bad Request: Session ID is required` | Send `Mcp-Session-Id` on every post after `initialize` |
 | `401` | Wrong or missing bearer token | Check the token file is non-empty. The response's `WWW-Authenticate` says which: `error="invalid_token"` means the client presented a token and sipnab rejected it, no `error` at all means the client presented none |
 | `403` | `Host:` not in the allowlist | `--mcp-allowed-host <what the client sends>` |
-| `404` | The request never reached sipnab's MCP route | Check for a proxy rewrite. **Not** a trailing slash: `/mcp` and `/mcp/` both answer `200` |
+| `404` | The request never reached sipnab's MCP route, or its `Mcp-Session-Id` is one this server does not hold (`Not Found: Session not found`, for example after a restart) | Check for a proxy rewrite; for a stale session, `initialize` again. **Not** a trailing slash: `/mcp` and `/mcp/` both answer `200` |
 | `406` | `Accept` missing a type | Offer `application/json, text/event-stream` |
-| `422` | Session id not echoed | Send `Mcp-Session-Id` on every post after `initialize` |
 | `429` | This address sent more than 10 bad tokens, so sipnab locked it out. Or more addresses are failing than `[limits] max_tracked_peers` holds, and this one shares their count | Fix the token, then wait the `Retry-After` seconds. Each further bad token doubles the lockout, up to 5 minutes |
 
 An unknown Call-ID is different from all of these.
@@ -41299,9 +41321,9 @@ snippets follow.
 | Claude Desktop | `claude_desktop_config.json` | ✓ | via Settings → Connectors |
 | Codex CLI | `~/.codex/config.toml` | ✓ `command`/`args` | ✓ `url` + `bearer_token_env_var` |
 | Cursor | `~/.cursor/mcp.json` | ✓ `command`/`args` | ✓ `url` + `headers` |
-| VS Code (Copilot agent mode) | `.vscode/mcp.json` | ✓ `type: stdio` | ✓ `type: http` + `headers` |
+| VS Code (GitHub Copilot) | `.mcp.json` at the workspace root, or `~/.copilot/mcp-config.json` | ✓ `type: stdio` | ✓ `type: http` + `headers` |
 | Gemini CLI | `~/.gemini/settings.json` | ✓ `command` | ✓ `httpUrl` + `headers` |
-| Windsurf (Cascade) | `~/.codeium/windsurf/mcp_config.json` | ✓ `command`/`args` | ✓ `serverUrl` + `headers` |
+| Windsurf (Cascade) | `~/.config/devin/mcp_config.json` | ✓ `command`/`args` | ✓ `serverUrl` + `headers` |
 
 For the remote-stdio wiring
 ([Connect Claude Code on your laptop to sipnab on a server](#connect-claude-code-on-your-laptop-to-sipnab-on-a-server)),
@@ -41365,17 +41387,22 @@ interpolation keeps the token out of the file:
 }
 ```
 
-### VS Code (GitHub Copilot agent mode)
+### VS Code (GitHub Copilot)
 
-`.vscode/mcp.json`:
+`.mcp.json` at the workspace root, or `~/.copilot/mcp-config.json` for every
+workspace, as VS Code's
+[MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
+describes them on 2026-12-18:
 
-- Note the root key is `servers`.
-- Every entry needs an explicit `type`.
-- MCP tools appear in **agent mode** only (invisible in Ask/Edit):
+- The root key is `mcpServers`.
+- Every entry names its `type`.
+- `${NAME}` reads an environment variable.
+- The older `.vscode/mcp.json` takes the same entries under a `servers` root
+  key, with `${env:NAME}` references:
 
 ```json
 {
-  "servers": {
+  "mcpServers": {
     "sipnab": {
       "type": "stdio",
       "command": "sipnab",
@@ -41384,7 +41411,7 @@ interpolation keeps the token out of the file:
     "sipnab-prod": {
       "type": "http",
       "url": "https://capture.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${env:SIPNAB_MCP_TOKEN}" }
+      "headers": { "Authorization": "Bearer ${SIPNAB_MCP_TOKEN}" }
     }
   }
 }
@@ -41417,12 +41444,16 @@ Use `httpUrl` for sipnab:
 
 ### Windsurf (Cascade)
 
-`~/.codeium/windsurf/mcp_config.json`:
+`~/.config/devin/mcp_config.json` (`$XDG_CONFIG_HOME/devin/` when the
+environment sets it), as the
+[Cascade MCP page](https://docs.devin.ai/windsurf/plugins/cascade/mcp)
+describes it on 2026-12-18:
 
 - Remote servers use `serverUrl`.
-- `${file:<path>}` interpolation reads the token straight from the file you
-  copied in the copy-the-token step of
-  [Keep a capture running between agent sessions](#keep-a-capture-running-between-agent-sessions):
+- `${env:VAR}` interpolation keeps the token out of the file. Export the
+  token you copied in the copy-the-token step of
+  [Keep a capture running between agent sessions](#keep-a-capture-running-between-agent-sessions)
+  before starting Windsurf:
 
 ```json
 {
@@ -41433,7 +41464,7 @@ Use `httpUrl` for sipnab:
     },
     "sipnab-prod": {
       "serverUrl": "https://capture.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${file:/home/you/.config/sipnab/prod01.token}" }
+      "headers": { "Authorization": "Bearer ${env:SIPNAB_MCP_TOKEN}" }
     }
   }
 }
@@ -41832,9 +41863,9 @@ Then confirm the build can do what you are about to ask of it:
 {
   "schema_version": 1,
   "version": "0.5.299",
-  "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp",
-               "mcp-http", "metrics", "native", "opus", "plugins", "tls",
-               "tui", "vcon", "wasm"],
+  "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
+               "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
+               "tls", "tui", "vcon"],
   "can_decrypt": true,
   "can_hep": true,
   "can_plugins": true,
@@ -41972,10 +42003,12 @@ What the design already gives you (details in
 [the MCP protocol page, "Security model"](mcp-protocol.md#security-model)):
 
 - **No control plane, and no tool sends SIP.**
-  - Only `query_relay`, `relay_stats` and `relay_compare` put a packet on the
-    wire.
-    - They send only to the relay named by `--rtpengine-control`.
-    - They do so only on a live run with `--mcp-allow-relay-query`.
+  - Only `query_relay`, `relay_stats`, `relay_compare` and `fetch_vcon` put a
+    packet on the wire.
+    - The relay tools send only to the relay named by `--rtpengine-control`,
+      and only on a live run with `--mcp-allow-relay-query`.
+    - `fetch_vcon` connects only to the `[vcon_fetch]` store, and only with
+      `--mcp-allow-vcon-fetch`.
   - The tools that reach past the query surface stay off until you enable
     them, each behind its own flag.
     - `export_capture` and `export_audio` write files, and only under the
@@ -41998,8 +42031,9 @@ What the design already gives you (details in
 - **Fail-closed remote access.**
   - Non-loopback HTTP binds refuse to start without a bearer token.
   - Tokens compare in constant time.
-  - After 10 bad tokens from one address, sipnab locks that address out,
-    from 1 second up to 5 minutes, and logs a warning naming it.
+  - After more than 10 bad tokens from one address (at the eleventh), sipnab locks
+    that address out, from 1 second up to 5 minutes, and logs a warning
+    naming it.
   - DNS-rebind protection rejects unexpected `Host:` headers.
   - The listener binds after privilege drop.
 
@@ -42055,7 +42089,8 @@ HTTP status decoder:
     set, it also names the metadata document.
 - `403`: `Host:` not in the allowlist (`--mcp-allowed-host`).
 - `404`: the request never reached the MCP route (a proxy rewrite, not a
-  trailing slash).
+  trailing slash), or its `Mcp-Session-Id` is one this server does not hold
+  (`Not Found: Session not found`).
 - `406`: missing `Accept: application/json, text/event-stream`.
 
 More in [Troubleshooting](#troubleshooting) further down this page. The
@@ -42435,7 +42470,7 @@ curl -s https://capture.example.com/.well-known/oauth-protected-resource/mcp
   "resource": "https://capture.example.com/mcp",
   "resource_documentation": "https://sipnab.com/docs/mcp-deploy/",
   "resource_name": "sipnab MCP server",
-  "scopes_supported": ["full", "read", "actions"]
+  "scopes_supported": ["full", "read", "actions", "admin"]
 }
 ```
 
@@ -42528,8 +42563,9 @@ they asked, and limit how much one of them can ask at once.
 - `--mcp-rate-limit-per-peer <N>` caps calls per second from one address. It
   is 100 when not given. `0` removes the cap.
 - `--mcp-max-concurrent <N>` caps the calls running at once.
-- `--mcp-max-response-bytes` and `--mcp-max-body-bytes` cap one answer and one
-  request.
+- `--mcp-max-response-bytes` caps one whole answer (default 1 MiB), and
+  `--mcp-max-body-bytes` caps the SIP body or matched snippet inside one
+  answer (default 4096).
 - `--mcp-sweep-max-files`, `--mcp-sweep-deadline-ms`,
   `--mcp-sweep-max-running`, `--mcp-sweep-max-held-results` and
   `--mcp-sweep-result-retention-secs` bound the background searches
@@ -42646,7 +42682,7 @@ covers signals, crash reports, log rotation and a unit that does not start.
 mcp       # stdio transport
 mcp-http  # HTTP transport (also enables mcp and api)
 full      # native + tui + tls + hep + api + audio + mcp + mcp-http
-          #   + metrics + plugins + vcon + opus + archive + g729
+          #   + metrics + plugins + vcon + opus + archive + g729 + fleet-store
 ```
 
 The default build does not include `mcp`. `sipnab --version` lists the
@@ -42780,9 +42816,8 @@ Set the token and endpoint once. Every request below expands `$TOKEN` and
 Initialize the session. Keep the session id the server hands back.
 
 - Every later request must carry it in `Mcp-Session-Id`.
-- The transport rejects a `tools/call` without one. It answers HTTP 422
-  `Unexpected message, expect
-  initialize request`.
+- The transport rejects a `tools/call` without one. It answers HTTP 400
+  `Bad Request: Session ID is required`.
 - It does this because it has no session to attach the call to:
 
 ```bash
@@ -42972,7 +43007,7 @@ Common failure modes:
 |---|---|
 | `401` | Missing or wrong `Authorization: Bearer <token>` |
 | `403 Forbidden: Host header is not allowed` | Your `Host:` doesn't match the allowlist. Either send `Host: localhost` explicitly, or start sipnab with `--mcp-allowed-host <your-host>` |
-| `404` | Wrong path: the endpoint is `/mcp` (`/mcp/` also answers) |
+| `404` | Wrong path: the endpoint is `/mcp` (`/mcp/` also answers). Or `Not Found: Session not found`: the `Mcp-Session-Id` is one this server does not hold (for example after a restart); `initialize` again |
 | `406 Not Acceptable` | Missing `Accept: application/json, text/event-stream` |
 
 ### Drive it from Python
@@ -47020,14 +47055,14 @@ resource.
 | core | 9 | 12,959 | 62,752 |
 | signaling | 22 | 24,046 | 80,515 |
 | captures | 11 | 12,723 | 30,259 |
-| security | 6 | 10,046 | 10,046 |
+| security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,717 | 16,267 |
 | server | 8 | 5,992 | 38,375 |
 | vcon | 7 | 10,913 | 35,973 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,480 | 344,476 |
+| full | 82 | 94,491 | 344,487 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -47235,7 +47270,8 @@ afterwards.
 
 **A `limit` of `0` means the default, not "no rows".**
 
-- `limit` defaults to 50 everywhere it appears.
+- `limit` defaults to 50 on every tool except `fleet_traffic` (default 100)
+  and `tfps_labels` (default: the `--mcp-max-rows` ceiling).
 - The server clamps anything larger to `--mcp-max-rows` (1000 unless the
   operator lowered it). It returns the clamped page without an error.
 - Both edges bite the same caller:
@@ -47283,9 +47319,11 @@ The byte budget works like this:
   booleans below.
 - The JSON-RPC framing and the `structuredContent` copy of the page are not
   counted.
-- Every paged tool takes it: `list_dialogs`, `find_problems`,
+- Nine paged tools take it: `list_dialogs`, `find_problems`,
   `search_by_time`, `search_messages`, `tail_dialogs`, `get_dialog`,
-  `reconcile_orphans` and the `rtp_stats` sweep.
+  `reconcile_orphans`, the `rtp_stats` sweep and `vcon_directory_report`.
+  `export_vcon` and `vcon_spool_status` page with a cursor and take no byte
+  budget.
 
 **Every list-style tool answers with a page object, never a bare array.**
 
@@ -47431,7 +47469,7 @@ The rules:
   `data.valid_values` list the fields the row carries:
 
   ```json
-  {"code":-32602,"message":"unknown field 'stat'; this row carries: call_id, created_at, duration_sec, earliest_message_at, final_status_code, frame, from_user, input_origin, latest_message_at, method, msg_count, state, timing, to_user, updated_at","data":{"param":"fields","reason":"invalid_choice","valid_values":["call_id","created_at","duration_sec","final_status_code","frame","from_user","input_origin","latest_message_at","method","msg_count","state","timing","to_user","updated_at"]}}
+  {"code":-32602,"message":"unknown field 'stat'; this row carries: call_id, created_at, duration_sec, earliest_message_at, final_status_code, frame, from_user, input_origin, latest_message_at, method, msg_count, state, timing, to_user, updated_at","data":{"param":"fields","reason":"invalid_choice","valid_values":["call_id","created_at","duration_sec","earliest_message_at","final_status_code","frame","from_user","input_origin","latest_message_at","method","msg_count","state","timing","to_user","updated_at"]}}
   ```
 
 - **The page fields are always kept.** `total_matched`, `truncated`,
@@ -47476,7 +47514,8 @@ or a NUL byte, with the same reason. sipnab accepts a space in a name:
 ```
 
 Each tool returns the resolved path of the file it wrote. Without
-`--mcp-file-root`, every file tool answers `not_enabled`:
+`--mcp-file-root`, every file tool answers `not_enabled`. Most say the
+following, and `list_captures` and `find_in_captures` end the message at `<DIR>`:
 
 ```json
 {"code":-32602,"message":"file tools are disabled: start sipnab with --mcp-file-root <DIR> to enable them","data":{"reason":"not_enabled"}}
@@ -47652,8 +47691,8 @@ That number describes the STORE, not the file.
   whole.
 
 All of those except `security_findings` carry a cursor to the rest. So do
-`tail_dialogs`, `get_dialog` and `reconcile_orphans`. Every one of the eight
-cursor tools takes `max_response_bytes`.
+`tail_dialogs`, `get_dialog` and `reconcile_orphans`, and each of these eight
+takes `max_response_bytes`.
 
 Asking for a `limit` above the ceiling does nothing, because the ceiling
 clamps it. So either raise the ceiling with `--mcp-max-rows` or page.
@@ -49520,7 +49559,7 @@ expansion of an alias or an `@name`. [`GET
   "total_matched": null,
   "total_dialogs": 2,
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -49542,7 +49581,7 @@ cursor and no truncation. The example runs against
   "total_matched": 1,
   "total_dialogs": 2,
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -49695,13 +49734,13 @@ has finished: stop when it turns `true` instead of polling forever.
       "input_origin": "wire"
     }
   ],
-  "next_cursor": "2016-11-26T14:53:08.170676Z|1-1966@10.0.2.20",
+  "next_cursor": "v2:6",
   "source_exhausted": true,
   "source_stopped_early": false,
   "capture_identity": {
     "node": "capture-01",
     "instance": "12a32e18df006489ac025b-2",
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "stream_generation": 2
   }
 }
@@ -50002,7 +50041,6 @@ it.
 
 `method` groups the strategies by what sipnab compared the legs on:
 
-- `mapping` is `th_callid_mapping`.
 - `decoded` is `th_callid_decoded`.
 - `mapping` is `th_callid_mapping`: an OpenSIPS `E_SIPNAB_TH_MAP` event named
   both legs.
@@ -50053,7 +50091,7 @@ reaches, the same set the TUI's extended call flow (the `x` key) shows.
 The example runs against
 [`tests/fixtures/th-callid/opensips-4.0-default.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/th-callid/opensips-4.0-default.pcap),
 the capture in the [`find_correlated`](#find_correlated) example, with each
-leg's `dialog` summary trimmed to its first three keys. The walk follows
+leg's `dialog` summary trimmed to `call_id`, `state` and `method`. The walk follows
 the callee leg, and not the four timing guesses:
 
 ```jsonc
@@ -50073,7 +50111,8 @@ the callee leg, and not the four timing guesses:
       "followed": true,
       "th_callid": null,
       "dialog": { "call_id": "1-th-call@example.com", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "DLGCH_fl0RBn4qMT8jMAAWMiQgPypeBgE+",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -50084,7 +50123,8 @@ the callee leg, and not the four timing guesses:
       "followed": true,
       "th_callid": "no_secret",
       "dialog": { "call_id": "DLGCH_fl0RBn4qMT8jMAAWMiQgPypeBgE+", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "2-th-call@example.com",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -50095,7 +50135,8 @@ the callee leg, and not the four timing guesses:
       "followed": false,
       "th_callid": null,
       "dialog": { "call_id": "2-th-call@example.com", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "DLGCH_fV0RBn4qMT8jMAAWMiQgPypeBgE+",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -50106,7 +50147,8 @@ the callee leg, and not the four timing guesses:
       "followed": false,
       "th_callid": "no_secret",
       "dialog": { "call_id": "DLGCH_fV0RBn4qMT8jMAAWMiQgPypeBgE+", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "3-th-call@example.com",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -50117,7 +50159,8 @@ the callee leg, and not the four timing guesses:
       "followed": false,
       "th_callid": null,
       "dialog": { "call_id": "3-th-call@example.com", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "DLGCH_fF0RBn4qMT8jMAAWMiQgPypeBgE+",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -50150,7 +50193,7 @@ out it sits (`depth`), and the strategy and score of that one edge — the same
 carries `null` for all four, because the caller named it rather than any
 strategy matching it.
 
-**The walk does not expand `timing_heuristic` edges.** It follows the six
+**The walk does not expand `timing_heuristic` edges.** It follows the eight
 strategies that compare a value both legs carry. `timing_heuristic` links two
 INVITE dialogs that share an endpoint address and started inside the
 leg-correlation window, and on a busy proxy that links unrelated calls. A
@@ -50250,8 +50293,10 @@ you are not diffing two objects by eye. The example compares the two calls in
   "b": { "call_id": "1-1968@10.0.2.20", "state": "InCall", "final_status_code": 200,
          "msg_count": 4, "methods": ["ACK", "INVITE"], "hints": [] },
   "differences": ["state", "msg_count", "methods"],
+  "source_exhausted": true,
+  "source_stopped_early": false,
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 }
+                        "dialog_generation": 14, "stream_generation": 2 }
 }
 ```
 
@@ -50324,9 +50369,9 @@ The example runs against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github
     "source_header": "Reason"
   },
   "sdp_timeline": [ /* the same rows get_sdp_timeline returns */ ],
-  "streams": [ /* the same rows rtp_stats returns, without mos */ ],
+  "streams": [ /* the rows rtp_stats returns, without round_trip_note */ ],
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -50341,8 +50386,8 @@ not `null`.
 This report bundles what [`triage_call`](mcp-tools-core.md#triage_call),
 [`get_sdp_timeline`](#get_sdp_timeline) and [`rtp_stats`](mcp-tools-core.md#rtp_stats) answer
 separately, so one call replaces three when you already know which call to read.
-Its `streams` rows omit `mos` and `mos_grounded` — ask `rtp_stats` when the
-question is audio quality rather than what the call did.
+Its `streams` rows carry `mos` and `mos_grounded` as `rtp_stats` does. Ask
+`rtp_stats` for `round_trip_note` and the capture-wide sweep.
 
 Unlike the summary rows elsewhere, `from` and `to` here arrive **unfenced**.
 The trailing provenance note says which values in the report came from the
@@ -50379,7 +50424,7 @@ the next call.
 {
   "call_id": "1-1966@10.0.2.20",
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "145e7218e1f87297474f48-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -50528,7 +50573,8 @@ optional parameters.
 
 Every exchange carries `direction` (`offer` or `answer`), `codecs`,
 `media_addr`, `media_port`, `mode` (`sendrecv`, `sendonly`, `recvonly` or
-`inactive`), `timestamp`, and `event`. `event` is `null` unless the exchange
+`inactive`), `timestamp`, and `event`. `codecs` arrive fenced, because the
+sender wrote them in the SDP. `event` is `null` unless the exchange
 changed something relative to the same party's previous SDP (`Hold`, `Resume`,
 `CodecChange`, `T38Switch` or `MediaAnchorChange`), or is a REFER (`Transfer`).
 sipnab compares an answer with the answering party's own earlier SDP, not with
@@ -50541,11 +50587,11 @@ than an error.
 {
   "call_id": "1-1966@10.0.2.20",
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "exchanges": [
     {
       "codecs": [
-        "PCMU"
+        "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧"
       ],
       "direction": "offer",
       "event": null,
@@ -50556,8 +50602,8 @@ than an error.
     },
     {
       "codecs": [
-        "PCMU",
-        "telephone-event"
+        "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
+        "⟦untrusted-capture-data⟧telephone-event⟦/untrusted-capture-data⟧"
       ],
       "direction": "answer",
       "event": null,
@@ -50567,7 +50613,9 @@ than an error.
       "timestamp": "2016-11-26T14:52:59.670743+00:00"
     }
   ],
-  "schema_version": 1
+  "schema_version": 1,
+  "source_exhausted": true,
+  "source_stopped_early": false
 }
 ```
 
@@ -50602,7 +50650,7 @@ arrives fenced, because the sender wrote it in the SDP.
   "final_status_code": 200,
   "sdp_exchange_count": 2,
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -51113,7 +51161,7 @@ it to hand a call to someone who reads the capture in Wireshark.
     "rtp.ssrc matches only once Wireshark is decoding those packets as RTP. Enable 'Try to decode RTP outside of conversations', or use Decode As on the media ports, if the SSRC terms select nothing."
   ],
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -53061,7 +53109,7 @@ server started with `--digest-leak`:
 {
   "caveats": [
     "the failregex matches sipnab's own alert line. Start sipnab with '--alert syslog' (or capture its stderr to the logpath) or the sipnab-digest jail will never see a match.",
-    "maxretry, findtime and bantime below are fail2ban's conventional starting values, not figures sipnab measured on this traffic. Choose them from your own false-positive tolerance.",
+    "maxretry, findtime and bantime below are starting values sipnab chose (fail2ban's own defaults are 5, 10m and 10m), not figures sipnab measured on this traffic. Choose them from your own false-positive tolerance.",
     "one finding is evidence that this detector fired, not that every future match is an attacker. The jail bans any source the detector reports, including this one."
   ],
   "evidence": {
@@ -53089,8 +53137,9 @@ server started with `--digest-leak`:
 first caveat. Without it the jail never matches.
 
 The other two caveats say what the numbers are not. `maxretry`, `findtime` and
-`bantime` are fail2ban's conventional starting values rather than figures sipnab
-measured on this traffic — choose them from your own false-positive tolerance.
+`bantime` are starting values sipnab chose (fail2ban's own defaults are 5, 10m
+and 10m), not figures sipnab measured on this traffic — choose them from your
+own false-positive tolerance.
 And one finding is evidence that this detector fired, not that every future
 match is an attacker: the jail bans any source the detector reports, this one
 included. A loopback `src_ip` adds a fourth caveat, because a jail acting on it
@@ -53576,26 +53625,34 @@ secret or HMAC token, so `--hep-auth-mode` does not raise it. `on_believed_mirro
 apart because it is the ONLY reason anything believes a sniffed message at all,
 and a reader should see the whole of that reason rather than its conclusion.
 
+The pointer's capture file must lie inside `--mcp-file-root`. Without that
+flag every pointer is `unresolvable`.
+
 Status is `verified`, `unverified` or `unresolvable`, as in
 [`decode_evidence`](mcp-tools-captures.md#decode_evidence), and a pointer leading nowhere returns
 a reason rather than failing the call.
 
+Run on 2026-12-18 with sipnab 0.5.299, started as `sipnab --mcp -N -I
+tests/fixtures/rtpengine-ng-hep.pcap --mcp-file-root tests/fixtures`, on the
+capture's first frame:
+
 ```jsonc
-// decode_ng { "frame_ref": "relay.pcap#412@9f2c1a" }
+// decode_ng { "frame_ref": "rtpengine-ng-hep.pcap#0@d74e4317598d559a" }
 {
-  "pointer": "relay.pcap#412@9f2c1a",
-  "status": "verified",
-  "source": "relay.pcap",
-  "ordinal": 412,
-  "delivery": "hep",
-  "delivery_trust": "port-gated-only",
-  "delivery_note": "accepted because it arrived on the expected port and for no other reason: the source is not authenticated",
-  "on_believed_mirror_port": true,
+  "call_id": "km-670bd208@sipnab",
   "command": "offer",
-  "call_id": "call-2c9d47@192.0.2.10",
+  "correlation_id": "km-670bd208@sipnab",
+  "delivery": "hep",
+  "delivery_note": "accepted because it arrived on the expected port and for no other reason -- the source is NOT authenticated, so anyone who can reach that port can assert this endpoint",
+  "delivery_trust": "port-gated-only",
   "has_sdp": true,
-  "sdp_bytes": 231,
-  "schema_version": 1
+  "on_believed_mirror_port": true,
+  "ordinal": 0,
+  "pointer": "rtpengine-ng-hep.pcap#0@d74e4317598d559a",
+  "schema_version": 1,
+  "sdp_bytes": 124,
+  "source": "rtpengine-ng-hep.pcap",
+  "status": "verified"
 }
 ```
 
@@ -53689,32 +53746,75 @@ as before. The tool reports a `list` the relay did not answer in the three
 classes above. [See whether media reaches the relay](relay-statistics.md#see-whether-media-reaches-the-relay)
 shows a live answer.
 
+Run on 2026-12-18 with sipnab 0.5.299, against a lab rtpengine 14.2 on
+`127.0.0.1:19110` that held one call and had relayed its RTP, with sipnab
+receiving that call's SIP and RTP over HEP. The answer as returned:
+
 ```jsonc
-// query_relay { "call_id": "call-2c9d47@192.0.2.10" }
+// query_relay { "call_id": "1-1966@10.0.2.20" }
 {
   "asked": "query",
-  "relay_address": "127.0.0.1:22222",
+  "call_id": "1-1966@10.0.2.20",
+  "delivery_note": "sipnab asked the relay over its control socket; no third party could answer",
+  "delivery_trust": "asked",
   "outcome": "call",
-  "call_id": "call-2c9d47@192.0.2.10",
+  "relay_address": "127.0.0.1:19110",
+  "schema_version": 1,
   "tags": [
     {
-      "tag": "from-tag-9a1c",
-      "in_dialogue_with": ["to-tag-4b7e"],
-      "codec": "PCMU",
+      "in_dialogue_with": [
+        "tt-lab"
+      ],
+      "is_media_subscriber": false,
+      "media_subscriptions": [],
       "streams": [
         {
-          "local_address": "192.0.2.10",
-          "local_port": 30000,
-          "endpoint": "198.51.100.4:16388",
+          "advertised_endpoint": "127.0.0.1:19400",
+          "endpoint": "127.0.0.1:19400",
           "is_rtcp": false,
-          "ssrcs": [305419896]
+          "local_address": "127.0.0.1",
+          "local_port": 19296,
+          "ssrcs": []
+        },
+        {
+          "advertised_endpoint": "127.0.0.1:19401",
+          "endpoint": "127.0.0.1:19401",
+          "is_rtcp": true,
+          "local_address": "127.0.0.1",
+          "local_port": 19297,
+          "ssrcs": []
         }
-      ]
+      ],
+      "tag": "ft-lab"
+    },
+    {
+      "codec": "PCMU/8000",
+      "in_dialogue_with": [
+        "ft-lab"
+      ],
+      "is_media_subscriber": false,
+      "media_subscriptions": [],
+      "streams": [
+        {
+          "advertised_endpoint": "127.0.0.1:19402",
+          "endpoint": "127.0.0.1:19402",
+          "is_rtcp": false,
+          "local_address": "127.0.0.1",
+          "local_port": 19218,
+          "ssrcs": []
+        },
+        {
+          "advertised_endpoint": "127.0.0.1:19403",
+          "endpoint": "127.0.0.1:19403",
+          "is_rtcp": true,
+          "local_address": "127.0.0.1",
+          "local_port": 19219,
+          "ssrcs": []
+        }
+      ],
+      "tag": "tt-lab"
     }
-  ],
-  "delivery_trust": "asked",
-  "delivery_note": "sipnab asked the relay over its control socket; no third party could answer",
-  "schema_version": 1
+  ]
 }
 ```
 
@@ -53743,19 +53843,24 @@ could not trust is a success carrying `outcome: "suspect"` and a `detail`. An
 unreachable relay is the error, because nothing is then known. These are the
 classes [`query_relay`](#query_relay) reports.
 
+The same run. The relay returned 154 statistics for the call. This shows the
+three `totals.RTP` rows:
+
 ```jsonc
-// relay_stats { "call_id": "call-2c9d47@192.0.2.10" }
+// relay_stats { "call_id": "1-1966@10.0.2.20" }
 {
-  "relay_address": "127.0.0.1:22222",
-  "tier": "relay_reported",
-  "outcome": "ok",
-  "statistics": [
-    { "name": "totals.RTP.packets", "value": "9000" },
-    { "name": "totals.RTP.bytes", "value": "1440000" }
-  ],
-  "delivery_trust": "asked",
   "delivery_note": "sipnab asked the relay over its control socket; no third party could answer",
-  "schema_version": 1
+  "delivery_trust": "asked",
+  "outcome": "ok",
+  "relay_address": "127.0.0.1:19110",
+  "schema_version": 1,
+  "statistics": [
+    // 151 rows before these, from "SSRC.876456347.bytes" on, are left out
+    {"name": "totals.RTP.bytes", "value": "144308"},
+    {"name": "totals.RTP.errors", "value": "414"},
+    {"name": "totals.RTP.packets", "value": "839"}
+  ],
+  "tier": "relay_reported"
 }
 ```
 
@@ -53786,23 +53891,24 @@ It takes no parameters. `outcome` is one of three values:
 `detail`) when it failed after the reading. An `age_secs` that keeps growing
 beside a `last_poll` is a poll that has stopped getting answers.
 
+On 0.5.299 an MCP run cannot start the poll. `--mcp` needs `-N`, and with
+`-N` it refuses `--relay-stats-interval`, because a headless poll prints each
+reading to stdout, the JSON-RPC wire. So the tool answers `not_polling`, run
+on 2026-12-18:
+
 ```jsonc
 // relay_stats_polled {}
 {
-  "age_secs": 3,
-  "interval_secs": 5,
-  "obtained_at": "2026-11-03T12:00:00Z",
-  "origin": "polled",
-  "outcome": "ok",
-  "refusals": [],
-  "relay": "rtpengine at 127.0.0.1:22222",
-  "statistics": [
-    { "name": "currentstatistics.sessionsown", "tier": "relay_reported", "value": "0" }
-  ]
+  "detail": "No poll runs on this server. A headless run started with --relay-stats-interval SECONDS and --rtpengine-control polls the relay and keeps its newest reading here.",
+  "outcome": "not_polling"
 }
 ```
 
-`GET /v1/relay/stats/polled` returns the same fields and values.
+A run without `--mcp` can poll. On the same date, `sipnab -N --hep-listen
+127.0.0.1:PORT --rtpengine-control ADDR --relay-stats-interval 2 --api
+127.0.0.1:PORT` answered `GET /v1/relay/stats/polled` with `outcome: "ok"`,
+`relay`, `obtained_at`, `origin: "polled"`, `interval_secs`, `age_secs` and
+the statistics, each tiered `relay_reported`.
 [Read the newest poll without asking again](relay-statistics.md#read-the-newest-poll-without-asking-again)
 walks through it.
 
@@ -53826,19 +53932,27 @@ sipnab never captured carries the relay's figure and no measured one
 (`outcome: "sipnab_has_no_rtp"`). Only when both sides produced a count -- a
 real zero included -- are they compared.
 
+The same run. The relay counted 839 RTP packets for the call and sipnab
+measured 425, so the verdict is `differ`:
+
 ```jsonc
-// relay_compare { "call_id": "call-2c9d47@192.0.2.10" }
+// relay_compare { "call_id": "1-1966@10.0.2.20" }
 {
-  "relay_address": "127.0.0.1:22222",
-  "call_id": "call-2c9d47@192.0.2.10",
-  "outcome": "compared",
-  "relay_reported": { "value": 9000, "name": "totals.RTP.packets" },
-  "sipnab_measured": 9000,
-  "verdict": "match",
-  "note": "the relay and sipnab agree at 9000 RTP packets",
-  "delivery_trust": "asked",
+  "call_id": "1-1966@10.0.2.20",
   "delivery_note": "sipnab asked the relay over its control socket; no third party could answer",
-  "schema_version": 1
+  "delivery_trust": "asked",
+  "note": "sipnab counted fewer; it measures only the RTP that reached its capture point, so an ordinary gap is not a relay fault -- a capture on a mirror port under load undercounts, a relay restart mid-call zeroes its counters, and a window that does not line up differs for neither's fault. capture_health says whether this run dropped any packets.",
+  "outcome": "compared",
+  "relay_address": "127.0.0.1:19110",
+  "relay_reported": {
+    "name": "totals.RTP.packets",
+    "value": 839
+  },
+  "schema_version": 1,
+  "sipnab_measured": 425,
+  "source_exhausted": false,
+  "source_stopped_early": false,
+  "verdict": "differ"
 }
 ```
 
@@ -55045,6 +55159,13 @@ follows](mcp-tools.md#rules-every-tool-follows), and each section states only
 what its tool does differently. The [MCP tool reference](mcp-tools.md) lists
 the other bundles and finds any tool by name.
 
+The examples on this page come from sipnab 0.5.225 and 0.5.230. A
+current build names its own version in `note`, `media_note`,
+`producer_note`, `sipnab_version`, `product` and `sip_user_agent`, so its
+`digest` differs too, and its `dialog_generation` for
+`sip-rtp-g711.pcap` is 14, not 13. `created_at` and `uuid` differ by export
+time and host. The other members match sipnab 0.5.299.
+
 | Tool | Parameters | Returns |
 |---|---|---|
 | [`siprec_metadata`](#siprec_metadata) | `call_id` | The SIPREC ([RFC 7866](https://www.rfc-editor.org/rfc/rfc7866.html)) recording metadata a call carried: session id, mode, participants with AOR and display name, and the recorded streams, each naming its `m=` line label and the participant that sends it |
@@ -55267,8 +55388,8 @@ result:
   position to record consent, so the absence says nothing about the call.
 - **There is no `url`.** Media travels inline or not at all.
 
-**How the container carries audio.** `dialog.type: "recording"` marks a Dialog
-Object that carries media. sipnab reconstructed that audio from RTP at the
+**How the container carries audio.** `dialog.type` is `"recording"` on the call's
+Dialog Object. When the run retained audio, that object carries it. sipnab reconstructed that audio from RTP at the
 capture point. It is not a recording made by the endpoints, and every WAV
 sipnab writes says so. Audio the run retained (`--retain-audio`) travels
 inline: base64url, `mediatype:
@@ -56111,9 +56232,9 @@ line, give it to `-I` instead: see
 | `unreadable` | The container does not open (an encrypted container and no `--vcon-key`, a signature that does not verify, a signer the checks refuse), stores no SIP message sipnab can rebuild, is not a vCon at all, or lists in `critical` an extension sipnab does not support (sipnab supports only `sip-signaling` and `CC`; [section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4)). `reason` says which, and the answer holds no analysis. For an unsupported critical extension it holds no schema findings either |
 
 **A schema finding does not stop the analysis.** `schema_findings` lists every
-place the container disagrees with the vendored draft-ietf-vcon-vcon-core-04
-schema, in the shape [`validate_vcon`](#validate_vcon) reports them, beside
-either verdict. A container that went through vcon.store, which hands
+place the container disagrees with the rules of the vCon version its `vcon`
+member names, in the shape [`validate_vcon`](#validate_vcon) reports them,
+beside either verdict. A container that went through vcon.store, which hands
 `extensions` back as an object, draws one finding and an analysis.
 
 **The answer lists what a container cannot reproduce, and fills none of it in.**
@@ -56437,7 +56558,7 @@ format container with the server's `--vcon-key`, `--vcon-signer-ca` and
 | `file` | The file name, relative to `directory` |
 | `uuid` | The container's `uuid`, or null when it did not open far enough to show one |
 | `form` | The outermost form the file arrived in: `unsigned`, `signed`, `encrypted`, `gzip`, or `unknown` for bytes that are not a JSON object |
-| `validation_findings` | Places the container disagrees with the rules of the vCon version its `vcon` member names: the vendored draft-ietf-vcon-vcon-core-04 schema for `0.4.0`. Null when the schema check did not run: the file did not open, or is not JSON |
+| `validation_findings` | Places the container disagrees with the rules of the vCon version its `vcon` member names: the vendored draft-ietf-vcon-vcon-core-04 schema for `0.4.0`, and what [`validate_vcon`](#validate_vcon) applies for any other. Null when the schema check did not run: the file did not open, or is not JSON |
 | `calls_rebuilt`, `call_ids` | The calls (dialogs, by Call-ID) rebuilt from it |
 | `dispositions` | Those calls counted by state, the word the `--report` dialog table's State column prints |
 | `duration_secs` | Those calls' durations added up, each as the dialog table's Duration column computes it |
@@ -59981,11 +60102,11 @@ across a network needs, and shows how to check each step.
   ```
 
   ```text
-  sipnab 0.5.232 (0d8eea19) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,vcon,opus,archive,g729
+  sipnab 0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
   libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
   ```
 
-  `hep` must be in it. TCP and TLS also need `tls`.
+  `hep` must be in it. It carries UDP, TCP and TLS on its own.
 - **No privileges for a collector.** A listener on a port above 1023 runs as
   an ordinary user. Only `--hep-send` from a live interface needs capture
   rights ([Install](install.md#capture-live-traffic-without-root)).
@@ -60601,7 +60722,7 @@ explains each kind of finding, and the combinations sipnab refuses (`-I`,
 | Refused, `hmac_bad_format` | The listener is in `hmac` mode and the sender in `plain` | Set `--hep-auth-mode hmac` on both |
 | Refused, `allowlist` | The sender's address is outside `--hep-allow` | Add it, as an address or a range |
 | `Failed to create HEP sender` and exit 2 | The TCP or TLS collector refused the first connection | Start the collector first |
-| The TLS listener does not start: `world-readable` | The key file's mode | `chmod 600` the key |
+| The TLS listener does not start: `the file can be read by every user (mode 0644)` | The key file's mode | `chmod 600` (or `chmod o-r`) the key |
 | OpenSIPS sends nothing | `hep_id` without `transport=udp` and no `hep_tcp` socket | Add `transport=udp`, or the socket |
 | Kamailio exits at startup with TLS | No `[server:default]` certificate | Add one, as above |
 
@@ -61372,7 +61493,7 @@ sequenceDiagram
   OS->>RE: ng answer
   OS-->>UAC: 200 OK
   SNP-->>SNP: dialog Completed / 200
-  UAC->>RE: RTP ssrc=0x0e330af3
+  UAC->>RE: RTP ssrc=0x0ca11e12
   RE->>UAS: RTP (relayed)
   UAS->>RE: RTP ssrc=0x5afe1234
   RE->>UAC: RTP (relayed)
@@ -61509,6 +61630,8 @@ CALLS=3 ./scripts/run-e2e.sh
 
 The same call, the same audio, measured on both arrangements. One node or two changes where the evidence lives. It does not change what the evidence says.
 
+The runs below come from sipnab 0.5.128 on 2026-08-27. Your Call-IDs, addresses and ports differ.
+
 ### Co-located — one sipnab
 
 ```
@@ -61635,7 +61758,7 @@ SIPp rejects a `<nop>` that follows an `optional="true"` `<recv>`.
 
 **GET /vcons → 500**
 
-The plural path is in the conserver's OpenAPI schema but fails. That reads as a broken store rather than as a caller using the wrong path.
+On the conserver this page ran against on 2026-08-27, the plural path was in the OpenAPI schema but answered 500. That reads as a broken store rather than as a caller using the wrong path.
 
 **Both WAV channels identical**
 
@@ -61730,12 +61853,13 @@ Four rows, two audio streams.
 
 A container, trimmed to its parties and its recording. sipnab exported this
 one from [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap) with `--retain-audio`. The
-call's audio flowed one way. `<host>` stands for the capturing host's name:
+call's audio flowed one way. `<host>` stands for the capturing host's name,
+and the `uuid` depends on it too:
 
 ```json
 {
   "vcon": "0.5.0",
-  "uuid": "0158a120-0392-864f-994e-dce45c3575ca",
+  "uuid": "0158a120-0392-8814-b546-72da5abf4a22",
   "parties": [
     {
       "sip": "sip:sipp@10.0.2.20:5060",
@@ -61755,7 +61879,7 @@ call's audio flowed one way. `<host>` stands for the capturing host's name:
     {
       "validation": "none",
       "role": "observer",
-      "sip_user_agent": "sipnab/0.5.222 (observer; node <host>)"
+      "sip_user_agent": "sipnab/0.5.299 (observer; node <host>)"
     }
   ],
   "dialog": [
@@ -61766,7 +61890,7 @@ call's audio flowed one way. `<host>` stands for the capturing host's name:
       "parties": [1],
       "mediatype": "audio/x-wav",
       "encoding": "base64url",
-      "content_hash": "sha512-GVphUEyrsE9TSwxDIUBOUWDh1xEmmbHbpT5SqrtTVVVOQWy9JUPWgvOtxlFy1Rr-p8gcpy8pRosgohjHBa6uQg",
+      "content_hash": "sha512-A9l8laGYW77Oble2i-t3fvK8TccTl3DSqo5G_-BLZGYLMZpb_2kKoqWWd-AW8AEaKUCOFbmyMCDDRWrV5MBOig",
       "body": "<182022 base64url chars>"
     }
   ]
@@ -61847,8 +61971,9 @@ Two habits close the gap:
 
 The listing route deserves the same suspicion.
 
-- An index that only ever grows commonly backs it.
-- So it offers UUIDs that expired hours ago and now answer 404.
+- On the conserver this page ran against on 2026-08-27, an index that only
+  ever grew backed it.
+- So it offered UUIDs that had expired hours before and answered 404.
 
 ## Before this carries real calls
 
@@ -61859,7 +61984,7 @@ The listing route deserves the same suspicion.
   - The key decides the role.
   - So a shared key is a producer that can claim any role.
 - **Audio is the payload, so size the retention.**
-  - Ninety seconds of stereo G.711 is roughly a megabyte of base64 per call.
+  - Ninety seconds of stereo G.711, stored as 16-bit WAV, is roughly 4 MB of base64 per call.
   - Set a retention policy before the first busy day.
 - **Bind to loopback unless you mean otherwise.**
   - A SIP service on `0.0.0.0` answers calls from anyone who can route to the host.
@@ -68010,6 +68135,10 @@ Two capture sets run through this page. Both date from 2026-07-31, with
 Substitute your own paths. Every command below runs against a capture file and
 exits. So none of them needs an interface or root.
 
+**The captures are private.** They are not in this repository, so nobody can
+re-run the outputs on this page from it. The outputs come from sipnab runs
+between 2026-08-28 (sipnab 0.5.130) and 2026-11-09.
+
 **Addresses in this page are documentation addresses, not the ones on the
 wire.**
 
@@ -68249,7 +68378,8 @@ deltas above 40 s. Those figures describe calls rather than files.
 **What to do next.** Point `-I` at the directory and narrow with
 `--input-name`, as above.
 
-- The whole 921 MB ring took 3.3 seconds of wall clock on one aarch64 host.
+- The whole 921 MB ring took 3.3 seconds of wall clock on one aarch64 host,
+  measured with sipnab 0.5.130 on 2026-08-28.
 - So the cost of reading everything is not the reason to read one file.
 - See [Cookbook recipe "Read a very large capture faster"](examples.md#read-a-very-large-capture-faster)
   for the flags that matter on captures too large to hold in memory.
@@ -68651,7 +68781,7 @@ sipnab -N -I /var/captures --input-name 'trunk.pcap[0-9]' --portrange 1-65535 \
 2026-07-31T15:45:38.844109+00:00  loss=0.0  packets=251
 ```
 
-Ten of the thirteen five-second intervals lost nothing. The first one is the
+Nine of the thirteen five-second intervals lost nothing. The first one is the
 figure to read carefully.
 
 - It shows 99.19% loss while **receiving 251 packets**.
@@ -68720,7 +68850,7 @@ sipnab -N -I /var/captures --input-name 'trunk.pcap[0-9]' --portrange 1-65535 \
 ```
 
 Four streams and their twins. Aggregates run from 3,333 ms to 13,514 ms. Not
-one five-second interval anywhere is above 0.83 ms. The two are four orders of
+one five-second interval anywhere reaches 0.84 ms. The two are four orders of
 magnitude apart.
 
 **What to do next.** Read `burst_gap` and `quality_intervals` before the
@@ -68799,8 +68929,8 @@ sipnab -N -I /var/captures --input-name 'trunk.pcap[0-9]' --portrange 1-65535 \
 For codec findings, check the payload types the streams actually carried before
 believing "transcoding".
 
-- Across the whole ring the codec census is 692 streams of PCMU, 2 of CN and 2
-  on a dynamic payload type.
+- A codec census of 696 of the ring's 1,185 streams counted 692 streams of
+  PCMU, 2 of CN and 2 on a dynamic payload type.
 - That is a single-codec trunk. So any report of transcoding on it deserves a
   second look.
 - Recipe [11](examples.md#find-why-a-call-sounds-bad-in-one-direction-only)
@@ -69090,7 +69220,9 @@ threat feed:
   - The generator hardcodes a Contact and sprays from whatever address it
     happens to hold.
 - **`a=rtpmap:0 pcmu/8000` in lowercase.**
-  - Every real stack writes `PCMU`.
+  - Mainstream stacks write `PCMU`. The name is case-insensitive
+    ([RFC 4855](https://www.rfc-editor.org/rfc/rfc4855.html#section-3)), so
+    lowercase is legal, but here it is a template's fingerprint.
   - The codec list also declares eight payload types and provides an `rtpmap`
     for two.
 - **`User-Agent: pplsip`, echoed in `s=pplsip`.**
@@ -69198,8 +69330,9 @@ CSeq: 543439 INVITE
 15:30:14.619 203.0.113.42:5060 -> 192.0.2.10:5060 ACK UDP
 ```
 
-**What it means.** Same Call-ID, same CSeq (`543439 INVITE`), same bottom three
-Via entries, three minutes apart, from two different carrier edge nodes.
+**What it means.** Same Call-ID, same CSeq (`543439 INVITE`), the same bottom
+two Via entries and the same host in the third, three minutes apart, from two
+different carrier edge nodes.
 
 - Read the Via stack from the bottom up. It names every hop the carrier put the
   call through.
@@ -69212,7 +69345,8 @@ Via entries, three minutes apart, from two different carrier edge nodes.
 
 Everything downstream of that reads badly without it.
 
-- The edge sent `BYE` at 15:27:49 after 34.5 s of ringing.
+- The edge sent `BYE` at 15:27:49, 34.5 s after the INVITE and 33.6 s after
+  its `180 Ringing`.
 - The carrier's `CANCEL` for the first attempt arrived at 15:30:14. That is two
   minutes and twenty-five seconds after the edge had already given up.
 - The second node's attempt lasted 30 ms before its own CANCEL.
@@ -69687,7 +69821,8 @@ Network effectiveness ratio (ITU-T E.411). Of the INVITEs that reached a final
 response, the percentage the network delivered to the far end. That is:
 
 - answered calls,
-- plus those the callee refused with 480, 486, 487, 600 or 603.
+- plus those that reached the far end and ended there: 480, 486, 600 or 603
+  from the callee, or 487 when the caller hung up while it rang.
 
 A low NER points at the network. A low ASR with a normal NER means the network
 reached the called phones. People then chose not to answer.
@@ -69695,7 +69830,9 @@ reached the called phones. People then chose not to answer.
 ## Orphan stream
 
 An RTP stream sipnab could not match to any dialog's SDP. It has no Call-ID.
-Only SDP in an offer or an answer can match a stream.
+Only SDP in an INVITE, ACK, PRACK or UPDATE, or in a 1xx or 2xx response to
+one, can match a stream. A provisional (1xx) response's SDP counts because
+early media goes to it.
 SDP in a 3xx to 6xx response matches none.
 SDP in an OPTIONS response, or in any method other than INVITE, ACK, PRACK and UPDATE, matches none.
 Common causes:
@@ -71738,8 +71875,8 @@ It covers:
 - checking that a running service is healthy.
 
 Every output on this page comes from sipnab 0.5.232 from the arm64 `.deb`,
-installed with `apt` on Debian 13 with systemd 257, unless a section
-says otherwise.
+installed with `apt` on Debian 13 with systemd 257, in a lab run of
+2026-11-03, unless a section says otherwise. Its logs are not published.
 
 ## Before you start
 
@@ -71916,6 +72053,7 @@ unit.
   sudo tee /etc/systemd/system/sipnab.service >/dev/null <<'EOF'
   [Unit]
   Description=sipnab SIP/RTP capture and analysis daemon
+  Documentation=https://sipnab.com
   After=network-online.target
   Wants=network-online.target
 
@@ -71933,6 +72071,7 @@ unit.
   StateDirectory=sipnab
   StateDirectoryMode=0700
   LimitNOFILE=65535
+  LimitMEMLOCK=infinity
   Restart=on-failure
   RestartSec=5
   RestartPreventExitStatus=4
@@ -72222,7 +72361,7 @@ What sipnab removes, and what it leaves:
 - It never removes the report it just wrote, even when older reports carry a
   later time.
 
-Prerequisites: a sipnab binary newer than 0.5.272. Nothing changes on other
+Prerequisites: sipnab 0.5.275 or newer. Nothing changes on other
 systems.
 
 Steps:
@@ -72233,8 +72372,8 @@ Steps:
    unit and outside it.
 
 Verify: put 25 old reports into an empty directory, crash sipnab into it with
-`--panic-selftest`, and count what remains. This run used a temporary
-directory, shown here as `DIR`:
+`--panic-selftest`, and count what remains. This run, on 2026-12-18 with
+sipnab 0.5.299, used a temporary directory, shown here as `DIR`:
 
 ```bash
 # Run all of these, in order.
@@ -72249,9 +72388,9 @@ ls -t DIR/reports | tail -1
 ```
 
 ```text
-sipnab panicked at src/main.rs:387:9:
+sipnab panicked at src/main.rs:455:9:
 panic-selftest: intentional panic to verify crash handling
-crash report written to DIR/reports/sipnab-crash-20261125-203707-2042329-0.log
+crash report written to DIR/reports/sipnab-crash-20261218-144321-3268135-0.log
 20
 sipnab-crash-20200101-000007-100-0.log
 ```
@@ -74912,8 +75051,8 @@ sipnab wrote.
   `key create`. `key create` prints the key's id and
   its `token`, shown this once. The steps call the token `$VCON_KEY`. A key
   expires in 90 days unless `--expires-days` or `--no-expiry` says otherwise.
-- **Containers to send**: a spool that `--export-vcon-dir` or a
-  `[[vcon.rule]]` writes. [Write calls by rule](vcon.md#write-calls-by-rule)
+- **Containers to send**: a spool that `--export-vcon-when` with
+  `--export-vcon-dir`, or a `[[vcon.rule]]`, writes. [Write calls by rule](vcon.md#write-calls-by-rule)
   says how.
 - **A decision on what may leave the machine.**
   [Send sipnab's vCons to vcon.store](vcon-store.md#before-you-send-anything)
@@ -81859,8 +81998,10 @@ they are apart.
 
 ## Tested on
 
-Every block on this page ran as written, in order, on 2026-09-28. It ran on
-clean x86_64 virtual machines with 2 cores and 3 GB of memory:
+Every block on this page ran as written, in order, on 2026-09-28, in the lab
+run that the [0.5.195 changelog entry](https://github.com/NormB/sipnab/blob/main/CHANGELOG.md#05195---2026-09-28)
+records. Its logs are not published. It ran on clean x86_64 virtual machines
+with 2 cores and 3 GB of memory:
 
 - Debian 13 (kernel 6.12.63)
 - Ubuntu 24.04.5 (kernel 6.8.0)
@@ -88755,8 +88896,10 @@ The default feature set, which is the fast pass:
 cargo test
 ```
 
-Every feature-gated path, which is what CI gates on. The default build leaves
-out `tls`, `hep`, `api`, `mcp`, and `wasm`, so their tests do not run above:
+Every feature-gated path, which is what CI gates on. The default build
+(`native`, `tui`, `audio`, `metrics`) leaves out every other feature, among
+them `tls`, `hep`, `api`, `mcp`, `vcon` and `wasm`, so their tests do not run
+above:
 
 ```bash
 cargo test --all-features
@@ -88782,7 +88925,7 @@ includes the `cargo insta test --accept` flow for updating snapshots.
 
 ## Fuzzing
 
-The `fuzz/` crate holds 15 libFuzzer targets (nightly + `cargo-fuzz`).
+The `fuzz/` crate holds 20 libFuzzer targets (nightly + `cargo-fuzz`).
 
 Run one from the repository root against its seed corpus.
 
@@ -88797,7 +88940,7 @@ cargo +nightly fuzz run fuzz_sip_parser fuzz/corpus/sip_parser
 ```
 
 - CI compile-checks every target on each push (`fuzz-check`).
-- The `.github/workflows/fuzz.yml` workflow runs the full 15-target matrix:
+- The `.github/workflows/fuzz.yml` workflow runs the full 20-target matrix:
   - weekly (Mondays 05:17 UTC),
   - and on demand (`gh workflow run Fuzz -f max_total_time=300`).
 - Crash/timeout reproducers land in `fuzz/artifacts/` (git-ignored). CI
@@ -88853,31 +88996,44 @@ in the step logs of three worktrees to 2026-12-02, the suite took a mean of
 to 69. To run any of them before a push, see
 [Before you push](#before-you-push).
 
-**`pre-commit`** runs nine numbered gates, starting at 0:
+**`pre-commit`** runs these steps, in order. Each prints its name as it
+starts:
 
-- `scripts/check-rustfmt.sh` (the pinned nightly rustfmt over every `.rs`
-  file), then codespell,
-- clippy (`--workspace --all-features --all-targets`, `-D warnings`),
-- the source gates, `python3 scripts/pin-gates.py --source-gates`: the tests
-  that count tracked files and every test binary that reads the tree without
-  running sipnab,
-- no `unwrap()`/`expect()` or abort macro (`panic!`, `unreachable!`, `todo!`,
-  `unimplemented!`) in production code,
-- WASM exports in sync with the site's JS,
-- the homepage test count still generated rather than written into the
-  template,
-- plus the site version matching `Cargo.toml`,
-- no TODO stubs,
-- an advisory developer-docs coupling notice.
+- Formatting: `scripts/check-rustfmt.sh`, the pinned nightly rustfmt over
+  every `.rs` file.
+- Codespell.
+- Clippy (CI's exact scope), which runs clippy (`--workspace --all-features --all-targets`, `-D warnings`).
+  Every crate root turns on clippy's `unwrap_used`,
+  `expect_used` and `panic` lints, so this step also refuses an abort in
+  production code.
+- Source gates: `python3 scripts/pin-gates.py --source-gates`, the tests that
+  count tracked files and every test binary that reads the tree without
+  running sipnab.
+- sipnab-bpf-types tests and doctests.
+- sipnab-message-check tests.
+- Generated files staged with their inputs.
+- Features declare their modules' imports.
+- Privilege drop intact.
+- Fuzz lockfile matches Cargo.lock.
+- WASM exports in sync with the site's JS.
+- Backlog status, only when the gitignored local backlog exists.
+- RFC citations linked.
+- CHANGELOG as the base has it.
+- Python clients, only when the commit stages a file under `clients/python/`.
+- Homepage test count generated rather than written into the template.
+- Site version matches crate (`Cargo.toml`).
+- No TODO stubs.
+- Developer-docs coupling, an advisory notice.
 
-What each gate does with a finding:
+What each step does with a finding:
 
-- Gates 0-5b block the commit.
-- Gate 6 prints `WARN: N TODO/FIXME comments` and falls through. It is a
-  count, not a veto.
-- Gate 8 only prints `REVIEW` and a file list.
+- The No TODO stubs step prints `WARN: N TODO/FIXME comments` and falls
+  through. It is a count, not a veto.
+- The Developer-docs coupling step only prints `REVIEW` and a file list.
+- Every other step blocks the commit.
 
-Gate 0 runs first because it is the cheapest check in either hook (~1.4s).
+Formatting runs first because it is cheap: 2.2 to 2.6 s over three runs of
+`scripts/check-rustfmt.sh` on 2026-12-18.
 
 - So an unformatted tree fails in seconds, not after clippy.
 - `pre-push` checks formatting again. That copy is what guarantees nothing
@@ -88886,7 +89042,7 @@ Gate 0 runs first because it is the cheapest check in either hook (~1.4s).
   at push time costs a full commit-and-push cycle to undo.
 
 [Pass stamps](#pass-stamps-what-the-hooks-skip) skip the steps whose inputs
-did not change. Gate 5 checks that the homepage test count is still generated
+did not change. The Homepage test count step checks that the count is still generated
 at deploy time. You do not edit a count.
 
 **`commit-msg`** runs after `pre-commit`. It refuses a commit message that
@@ -89311,7 +89467,7 @@ finishes: `grep -q`, `grep -m`, `grep -l`, `grep -L`, `head`, `awk` with `exit`,
 - **Why:** the reader exits at its match, the writer's next write gets SIGPIPE,
   the writer dies with status 141, and `pipefail` fails the pipeline although
   the reader found what it looked for. With a short output the script loses
-  the race rarely (one run in 2400, measured on a loaded host); with more
+  the race rarely (one run in 2400, measured on a loaded host on 2026-11-08); with more
   output than a pipe holds it loses every time.
 - **Safe forms:**
   - a here-string: `grep -q pattern <<<"$out"`;
@@ -89513,8 +89669,8 @@ must agree:
 
 The asymmetries are deliberate:
 
-- `auth.md`, `library.md` and `fault-model.md` have **no site counterpart**.
-- `api-clients.md`, `build.md` and `integrations.md` are **site-only** and
+- `fault-model.md` has **no site counterpart**.
+- `api-clients.md` and `build.md` are **site-only** and
   hand-maintained.
 
 Two pages outside `docs/` publish to the site the same way.
@@ -89559,7 +89715,7 @@ SIPNAB_GOLDEN_APPLY=1 cargo test --features full --lib capture::writer::tests::g
 
 `docs/internals/` *does* publish to the site.
 
-- It publishes ten pages under `website/content/docs/internals/`.
+- It publishes twenty-one pages under `website/content/docs/internals/`.
 - [`scripts/build-site-internals.py`](scripts/build-site-internals.py) renders
   them.
 - `every_internals_page_is_published_to_the_site` and
@@ -89641,7 +89797,7 @@ the [`classify_packet()`](../../src/pipeline.rs) router
 **The coupling rule: a change to linked code updates the page that links it, in
 the same pull request.**
 
-- The pre-commit hook's gate 8 prints a `REVIEW` list when you stage a cited
+- The pre-commit hook's Developer-docs coupling step prints a `REVIEW` list when you stage a cited
   file without touching `docs/internals/`.
 - It is advisory, because only you can tell whether the prose is still true.
 - The hard gate is `dev_docs_drift_test`. It catches only the mechanical half:
@@ -90033,7 +90189,8 @@ maintainer writes.
 A pull request is acceptable when all of these hold:
 
 - **The required checks are green.**
-  - Branch protection on `main` requires `CI success` and `DCO`.
+  - Branch protection on `main` requires `CI success`, `Commit messages and PR
+    title name no private identity` and `DCO`.
   - It requires the branch to be up to date with `main` before it merges.
   - `CI success` passes only when every CI job it depends on passes.
   - `DCO` passes when every commit of the branch carries a sign-off, or needs
@@ -91126,7 +91283,7 @@ sequenceDiagram
 
 `main()` is deliberately thin.
 
-- It has ten numbered steps plus four lettered sub-steps, across 171 lines of [`main.rs`](../../src/main.rs).
+- It has steps 00 to 10, with lettered sub-steps, across 164 lines of [`main.rs`](../../src/main.rs).
 - Each step delegates to [`app/bootstrap.rs`](../../src/app/bootstrap.rs).
 
 The order matters:
@@ -91232,7 +91389,7 @@ Only who performs hop 5 (**Apply**) differs.
     - Each carries no TCP sequence number for the reassembler to order.
 - **Classify.**
   - [`classify_packet()`](../../src/pipeline.rs) decides what the packet *means*.
-  - It returns a `PacketAction`: `Sip { msg, sdp_links }`, `Rtp { .. }`, `Rtcp(..)` or `None`.
+  - It returns a `PacketAction`: `Sip { msg, sdp_links }`, `Rtp { .. }`, `Rtcp(..)`, `RelayControl(..)`, `ThMapping(..)` or `None`.
   - The crate's own appliers call `classify_packet_read()`, which returns the same action plus the SIP message's parsed SDP, so the dialog store does not parse the body again.
   - All of these happen here:
     - WebSocket-SIP unwrap
@@ -93698,7 +93855,7 @@ Where the first draft of this page and reality disagreed, reality won:
 - Adding a CLI flag does *not* trip `docs_drift_test`.
 - The compiler turns away an MCP tool that holds a lock across an await
   before clippy gets a word in.
-- **Three of the six checklists turned out to name gates that do not fire at all**
+- **Three of the six checklists in the page's first draft turned out to name gates that do not fire at all**
   for the change they sat beside.
   - Those steps now carry **(unenforced)**.
 
@@ -93717,7 +93874,7 @@ The pattern behind all three: a gate that hardcodes its subjects cannot see a *n
 - Add the `#[arg]` field to `Cli` in [`cli.rs`](../../src/cli.rs), with a
   `help_heading` matching its group.
   - → [`cli_help_test`](../../tests/cli_help_test.rs) checks the grouping of the
-    ~160-flag help output.
+    ~425-flag help output.
 - Wire it wherever it takes effect.
   - Usually that is [`plan()`](../../src/app/bootstrap.rs).
   - So the flag becomes part of `RunPlan` rather than at the point of use.
@@ -93790,7 +93947,7 @@ sequenceDiagram
 
 ## Add a TUI view
 
-Model it on the newest one, `StreamLossMap`.
+Model it on `StreamLossMap`.
 Its commit touched exactly these places.
 
 - Add the variant to `View` in [`state.rs`](../../src/tui/state.rs).
@@ -93822,8 +93979,9 @@ touching the help failed two assertions in `keybinding_drift_test`.
 
 ## Add an MCP tool
 
-- Add the handler to [`server.rs`](../../src/mcp/server.rs) under the
-  `#[tool_router]` impl.
+- Add the handler to the `#[tool_router]` impl of
+  [`server.rs`](../../src/mcp/server.rs), or of the module under
+  [`src/mcp/tools/`](../../src/mcp/tools/) that covers its area.
   - Give it a `#[tool(name = "<tool_name>", description = "<what it returns>")]` attribute,
     as `list_dialogs` has.
 - Write the description as a **statement of what the tool returns**.
@@ -93975,7 +94133,8 @@ SIPNAB_BLESS_OPENAPI=1 cargo test --features full --test openapi_contract_test
 - Keep detector state bounded and attacker-keyed maps capped.
   - A detector is by definition fed hostile input.
   - **(unenforced — [`resource_bounds_test`](../../tests/resource_bounds_test.rs)
-    is three hand-written scenarios over `DialogStore` and `RtpStream`. It has no
+    is four hand-written scenarios over `DialogStore`, `RtpStream` and the HEP
+    sender roster. It has no
     way to discover your module.)**
 - Run its check from `run_detectors` in
   [`security/detectors.rs`](../../src/security/detectors.rs).
@@ -93984,7 +94143,7 @@ SIPNAB_BLESS_OPENAPI=1 cargo test --features full --test openapi_contract_test
     [`alerting.rs`](../../src/security/alerting.rs) rather than printing.
   - So every sink (CLI, TUI, `fail2ban`, MCP `security_findings`) gets it.
   - A new rule name also belongs in two places:
-    - `SECURITY_FINDING_KINDS` ([`mcp/server.rs`](../../src/mcp/server.rs)).
+    - `SECURITY_FINDING_KINDS` ([`security/findings.rs`](../../src/security/findings.rs)).
       - This is the vocabulary `security_findings.kinds` accepts.
       - A finding filed under a name missing from it is one no caller can filter for.
     - `DetectionEngines::armed_kinds` ([`batch.rs`](../../src/app/batch.rs)).
@@ -94029,7 +94188,7 @@ That is exactly why this page writes them down.
     - That means proving the surface actually emits what the schema describes.
 - Add behavior coverage to
   [`output_behavior_test`](../../tests/output_behavior_test.rs).
-  - **(unenforced — it is two tests about `--json-pretty` and `--call-report` exit codes.)**
+  - **(unenforced — it is five tests: `--json-pretty`, the `--call-report` exit code, and three output-path errors.)**
 
 History, and the reason the schema step now reads that way.
 A deliberately malformed `zzz_gate_probe.schema.json` was once dropped into
@@ -99279,7 +99438,8 @@ Two things came out of building it that the synthetic test could not reach.
 - The filtered view is the honest one to assert against.
   It is the only topology where the control plane adds anything.
 
-Every gate here was mutation-tested and none survived:
+When this section first appeared (2026-08-22, sipnab 0.5.122), every gate here
+was mutation-tested and none survived:
 
 | Mutation | Caught by |
 |---|---|
@@ -99312,7 +99472,7 @@ rtpengine forwards in one of two places:
 If kernel-forwarded media were invisible to `AF_PACKET`, attributing it would be pointless.
 So this run measured it rather than reasoning about it.
 
-Against rtpengine 12.5.1 with the module confirmed active and accounting the packets itself:
+Against rtpengine 12.5.1 with the module confirmed active and accounting the packets itself, on 2026-08-22 with sipnab 0.5.122:
 
 ```text
 /proc/rtpengine/0/list   local 192.0.2.40:34232  250 packets  [kernel-forwarded]
@@ -99370,7 +99530,7 @@ Registering rather than linking is what the rest of this depends on.
 - That is exactly as it would from an SDP body already on file.
 - So the packet path never makes a network call.
 
-Against rtpengine 12.5.1:
+Against rtpengine 12.5.1, on 2026-08-23 with sipnab 0.5.123:
 
 ```text
 rtpengine at 127.0.0.1:22222: 2 call(s) enumerated, complete; queried 2 of them, 8 relay port(s) now attributable
@@ -99519,7 +99679,7 @@ sipnab does not merely report the cap.
 - So sipnab discovers availability by asking.
 - It does not declare it in a flag that could assert a listener which is not there.
 
-Measured against rtpengine 14.2.0.0 holding 1200 calls with 55-character Call-IDs:
+Measured on 2026-09-01 (sipnab 0.5.141) against rtpengine 14.2.0.0 holding 1200 calls with 55-character Call-IDs:
 
 | `limit` | Reply size | Over a datagram | Over a stream |
 |---|---|---|---|
@@ -100374,11 +100534,13 @@ refuses. This page is about the code.
 
 ## Shape of the module
 
-The module is one file behind the non-default `vcon` feature. The `full` feature carries it.
+The module is [`src/output/vcon.rs`](../../src/output/vcon.rs) and its one submodule, behind the non-default `vcon` feature. The `full` feature carries it.
 
-- It has no submodules and no state.
-- Every input arrives as an argument.
-- Nothing in it reads a process global except the node name.
+- It has one submodule, `syntax_0_4_0`, for the deprecated `0.4.0` syntax.
+- Its only state is three process-wide values: the writer syntax
+  (`set_writer_syntax`), the `[vcon] uuid_domain` and the `UuidSlots` table,
+  each set or filled once per process.
+- Every other input arrives as an argument.
 
 The public surface has these parts:
 
@@ -100656,7 +100818,8 @@ A `recording` placeholder carries no `body` and no `url`.
     answers otherwise, each with its reason. A vector that changes sides
     fails the test until that list says so.
 - [`tests/fixtures/vcon-core-05-examples`](../../tests/fixtures/vcon-core-05-examples)
-  holds the six examples of Appendix B of the draft, which must stay valid.
+  holds the six unsigned examples of the draft's Appendix B (of its nine),
+  which must stay valid.
 - sipnab writes `0.5.0`. The writer does not use `Syntax`: `VCON_SYNTAX_VERSION`
   is the one version it writes, and
   `every_export_branch_is_a_valid_core_05_container` runs the report, the
@@ -103238,7 +103401,7 @@ src/
 ├── parallel.rs           # --cores N: shard-by-host-pair offline reconstruction
 ├── auth.rs / crypto.rs   # HMAC bearer tokens for api/mcp
 ├── analysis.rs           # capture-level verdict behind --analyze / find_problems
-├── expect.rs             # capture thresholds as a pass/fail gate (MCP only)
+├── expect.rs             # capture thresholds as a pass/fail gate (--expect, REST, MCP evaluate_expectations)
 ├── provenance.rs         # capture identity + store generation (frame pointers)
 ├── stun.rs               # STUN/TURN parse and the request that never came back
 ├── error.rs              # typed error enums: Error (config/CLI), ParseError (parse_sip/_bytes/_rtp_header/_sdp), CaptureError (parse_packet/PcapReader) — all re-exported at the crate root
@@ -103331,14 +103494,18 @@ Short version:
 
 - **D2 — Synchronous core, async only at the edges.**
   - The packet path is plain threads + channels.
-  - tokio appears only inside the optional API/MCP/Prometheus servers.
+  - tokio appears only inside the optional servers at the edge: REST API,
+    MCP (stdio and HTTP), and the fleet center/member. The Prometheus endpoint runs
+    on plain threads.
 - **D3 — Zero-copy payload spine.**
   - `Packet.data`, `ParsedPacket.payload`,
     `SipMessage.raw`/`body` are refcounted `Bytes` slices of one buffer.
   - Header parsing allocates lazily (canonical-name table + `Cow` unfold,
     WS4.1) — 3→1 allocations per header on the hot path.
 - **D10 — Feature gates keep the binary small.**
-  - `native`, `tui`, `tls`, `hep`, `api`, `mcp`, `mcp-http`, `audio`, `wasm`.
+  - `native`, `tui`, `tls`, `hep`, `api`, `mcp`, `mcp-http`, `audio`,
+    `metrics`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729`,
+    `fleet-store`, `wasm`.
   - Check `Cargo.toml`
     before assuming a build includes a module.
 - **D11 — Key material is toxic waste.**
@@ -104010,7 +104177,9 @@ sipnab reads them.
 
 IEEE 802.1AE's own Annex C conformance vectors settled those bit positions.
 Figure 9-4 of the 2018 standard is defective.
-It labels two bits with names appearing nowhere else in the document.
+[IEEE Std 802.1AE-2018/Cor 1-2020](https://1.ieee802.org/security/802-1ae-2018-cor1)
+replaces it with the 2006 edition's figure, because the 2018 edition
+inadvertently used a figure from an early draft.
 
 ## Why L2TPv3 over UDP is not decoded
 
@@ -104043,9 +104212,11 @@ Asking the same question with a fixed `ether[12:2]` is the trap this avoids.
 
 - That offset holds the EtherType on Ethernet.
 - It holds part of the link-layer address on a cooked capture.
-- So an arm written that way compiles, runs and matches nothing there:
-  1 of 11 encapsulated SIP frames on cooked v1 and
-  cooked v2, against 11 of 11 on Ethernet.
+- So an arm written that way compiles, runs and misses almost everything
+  there. When
+  that shape ran on 2026-08-04 (sipnab 0.5.80), it caught 1 of 11
+  encapsulated SIP frames on cooked v1 and cooked v2, against 11 of 11 on
+  Ethernet.
 - Cooked is what Linux gives you when you name no interface.
   So that shape would have left the default invocation blind.
 
@@ -104490,11 +104661,11 @@ its cause:
 - `Accept` must offer both `application/json` and `text/event-stream`. The
   server answers 406 otherwise, before any tool runs.
 - The client must echo the `mcp-session-id` from `initialize` on every later
-  request. The server answers 422 `Unexpected message, expect initialize
-  request` otherwise.
+  request. The server answers 400 `Bad Request: Session ID is required`
+  otherwise.
 
 sipnab 0.5.87 answered a `tools/list` sent before
-`notifications/initialized`, and 0.5.222 still does. The protocol does not promise this, so the
+`notifications/initialized`, and 0.5.299 still does. The protocol does not promise this, so the
 user documentation tells clients to send the notification first.
 
 ### MCP: why every rejected credential gets the same challenge
@@ -104975,7 +105146,8 @@ the store and reports the population beside it.
   discovery walked up several directories. Suppression does not
   short-circuit a rule, which is why `suppressed` and `below_severity` are
   exact while `capped` is a lower bound.
-- `explain_rule` lists all 41 identifiers on an unknown one because an empty
+- `explain_rule` lists every identifier in the catalog (53 in 0.5.299) on an
+  unknown one because an empty
   answer would read as "that rule found nothing".
 
 ### `generate_repro` and `generate_wireshark_filter` rationale
@@ -105453,10 +105625,11 @@ derive from.
 ### ICMP evidence counts
 
 `signaling_diagnosis.icmp_unreachable.errors` is the exact count rather than
-the number of retained quotes. Found by running against the corpus: 720 of
+the number of retained quotes. Found by running against the private capture
+corpus (not in this repository), as recorded on 2026-08-01 with sipnab 0.5.72: 720 of
 3,232 real ICMP errors fell past the retention cap, and reporting the retained
 count would have said "8 times" for a peer that failed thirty
-([`tests/icmp_quote_test.rs`](../../tests/icmp_quote_test.rs)). On the same corpus a single capture held 433
+([`tests/icmp_quote_test.rs`](../../tests/icmp_quote_test.rs)). In the same corpus, as recorded on 2026-08-02, a single capture held 433
 host-unreachable, 262 administratively prohibited and 63 port-unreachable
 errors, which is why the hint has one sentence per code.
 

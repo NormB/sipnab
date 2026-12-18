@@ -345,7 +345,8 @@ Two things came out of building it that the synthetic test could not reach.
 - The filtered view is the honest one to assert against.
   It is the only topology where the control plane adds anything.
 
-Every gate here was mutation-tested and none survived:
+When this section first appeared (2026-08-22, sipnab 0.5.122), every gate here
+was mutation-tested and none survived:
 
 | Mutation | Caught by |
 |---|---|
@@ -378,7 +379,7 @@ rtpengine forwards in one of two places:
 If kernel-forwarded media were invisible to `AF_PACKET`, attributing it would be pointless.
 So this run measured it rather than reasoning about it.
 
-Against rtpengine 12.5.1 with the module confirmed active and accounting the packets itself:
+Against rtpengine 12.5.1 with the module confirmed active and accounting the packets itself, on 2026-08-22 with sipnab 0.5.122:
 
 ```text
 /proc/rtpengine/0/list   local 192.0.2.40:34232  250 packets  [kernel-forwarded]
@@ -436,7 +437,7 @@ Registering rather than linking is what the rest of this depends on.
 - That is exactly as it would from an SDP body already on file.
 - So the packet path never makes a network call.
 
-Against rtpengine 12.5.1:
+Against rtpengine 12.5.1, on 2026-08-23 with sipnab 0.5.123:
 
 ```text
 rtpengine at 127.0.0.1:22222: 2 call(s) enumerated, complete; queried 2 of them, 8 relay port(s) now attributable
@@ -585,7 +586,7 @@ sipnab does not merely report the cap.
 - So sipnab discovers availability by asking.
 - It does not declare it in a flag that could assert a listener which is not there.
 
-Measured against rtpengine 14.2.0.0 holding 1200 calls with 55-character Call-IDs:
+Measured on 2026-09-01 (sipnab 0.5.141) against rtpengine 14.2.0.0 holding 1200 calls with 55-character Call-IDs:
 
 | `limit` | Reply size | Over a datagram | Over a stream |
 |---|---|---|---|

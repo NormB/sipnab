@@ -15,7 +15,7 @@ Where the first draft of this page and reality disagreed, reality won:
 - Adding a CLI flag does *not* trip `docs_drift_test`.
 - The compiler turns away an MCP tool that holds a lock across an await
   before clippy gets a word in.
-- **Three of the six checklists turned out to name gates that do not fire at all**
+- **Three of the six checklists in the page's first draft turned out to name gates that do not fire at all**
   for the change they sat beside.
   - Those steps now carry **(unenforced)**.
 
@@ -34,7 +34,7 @@ The pattern behind all three: a gate that hardcodes its subjects cannot see a *n
 - Add the `#[arg]` field to `Cli` in [`cli.rs`](../../src/cli.rs), with a
   `help_heading` matching its group.
   - → [`cli_help_test`](../../tests/cli_help_test.rs) checks the grouping of the
-    ~160-flag help output.
+    ~425-flag help output.
 - Wire it wherever it takes effect.
   - Usually that is [`plan()`](../../src/app/bootstrap.rs).
   - So the flag becomes part of `RunPlan` rather than at the point of use.
@@ -107,7 +107,7 @@ sequenceDiagram
 
 ## Add a TUI view
 
-Model it on the newest one, `StreamLossMap`.
+Model it on `StreamLossMap`.
 Its commit touched exactly these places.
 
 - Add the variant to `View` in [`state.rs`](../../src/tui/state.rs).
@@ -139,8 +139,9 @@ touching the help failed two assertions in `keybinding_drift_test`.
 
 ## Add an MCP tool
 
-- Add the handler to [`server.rs`](../../src/mcp/server.rs) under the
-  `#[tool_router]` impl.
+- Add the handler to the `#[tool_router]` impl of
+  [`server.rs`](../../src/mcp/server.rs), or of the module under
+  [`src/mcp/tools/`](../../src/mcp/tools/) that covers its area.
   - Give it a `#[tool(name = "<tool_name>", description = "<what it returns>")]` attribute,
     as `list_dialogs` has.
 - Write the description as a **statement of what the tool returns**.
@@ -292,7 +293,8 @@ SIPNAB_BLESS_OPENAPI=1 cargo test --features full --test openapi_contract_test
 - Keep detector state bounded and attacker-keyed maps capped.
   - A detector is by definition fed hostile input.
   - **(unenforced — [`resource_bounds_test`](../../tests/resource_bounds_test.rs)
-    is three hand-written scenarios over `DialogStore` and `RtpStream`. It has no
+    is four hand-written scenarios over `DialogStore`, `RtpStream` and the HEP
+    sender roster. It has no
     way to discover your module.)**
 - Run its check from `run_detectors` in
   [`security/detectors.rs`](../../src/security/detectors.rs).
@@ -301,7 +303,7 @@ SIPNAB_BLESS_OPENAPI=1 cargo test --features full --test openapi_contract_test
     [`alerting.rs`](../../src/security/alerting.rs) rather than printing.
   - So every sink (CLI, TUI, `fail2ban`, MCP `security_findings`) gets it.
   - A new rule name also belongs in two places:
-    - `SECURITY_FINDING_KINDS` ([`mcp/server.rs`](../../src/mcp/server.rs)).
+    - `SECURITY_FINDING_KINDS` ([`security/findings.rs`](../../src/security/findings.rs)).
       - This is the vocabulary `security_findings.kinds` accepts.
       - A finding filed under a name missing from it is one no caller can filter for.
     - `DetectionEngines::armed_kinds` ([`batch.rs`](../../src/app/batch.rs)).
@@ -346,7 +348,7 @@ That is exactly why this page writes them down.
     - That means proving the surface actually emits what the schema describes.
 - Add behavior coverage to
   [`output_behavior_test`](../../tests/output_behavior_test.rs).
-  - **(unenforced — it is two tests about `--json-pretty` and `--call-report` exit codes.)**
+  - **(unenforced — it is five tests: `--json-pretty`, the `--call-report` exit code, and three output-path errors.)**
 
 History, and the reason the schema step now reads that way.
 A deliberately malformed `zzz_gate_probe.schema.json` was once dropped into

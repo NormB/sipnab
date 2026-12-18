@@ -40,7 +40,7 @@ sequenceDiagram
 
 `main()` is deliberately thin.
 
-- It has ten numbered steps plus four lettered sub-steps, across 171 lines of [`main.rs`](../../src/main.rs).
+- It has steps 00 to 10, with lettered sub-steps, across 164 lines of [`main.rs`](../../src/main.rs).
 - Each step delegates to [`app/bootstrap.rs`](../../src/app/bootstrap.rs).
 
 The order matters:
@@ -146,7 +146,7 @@ Only who performs hop 5 (**Apply**) differs.
     - Each carries no TCP sequence number for the reassembler to order.
 - **Classify.**
   - [`classify_packet()`](../../src/pipeline.rs) decides what the packet *means*.
-  - It returns a `PacketAction`: `Sip { msg, sdp_links }`, `Rtp { .. }`, `Rtcp(..)` or `None`.
+  - It returns a `PacketAction`: `Sip { msg, sdp_links }`, `Rtp { .. }`, `Rtcp(..)`, `RelayControl(..)`, `ThMapping(..)` or `None`.
   - The crate's own appliers call `classify_packet_read()`, which returns the same action plus the SIP message's parsed SDP, so the dialog store does not parse the body again.
   - All of these happen here:
     - WebSocket-SIP unwrap

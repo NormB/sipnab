@@ -129,14 +129,14 @@ resource.
 | core | 9 | 12,959 | 62,752 |
 | signaling | 22 | 24,046 | 80,515 |
 | captures | 11 | 12,723 | 30,259 |
-| security | 6 | 10,046 | 10,046 |
+| security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,717 | 16,267 |
 | server | 8 | 5,992 | 38,375 |
 | vcon | 7 | 10,913 | 35,973 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,480 | 344,476 |
+| full | 82 | 94,491 | 344,487 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -344,7 +344,8 @@ afterwards.
 
 **A `limit` of `0` means the default, not "no rows".**
 
-- `limit` defaults to 50 everywhere it appears.
+- `limit` defaults to 50 on every tool except `fleet_traffic` (default 100)
+  and `tfps_labels` (default: the `--mcp-max-rows` ceiling).
 - The server clamps anything larger to `--mcp-max-rows` (1000 unless the
   operator lowered it). It returns the clamped page without an error.
 - Both edges bite the same caller:
@@ -392,9 +393,11 @@ The byte budget works like this:
   booleans below.
 - The JSON-RPC framing and the `structuredContent` copy of the page are not
   counted.
-- Every paged tool takes it: `list_dialogs`, `find_problems`,
+- Nine paged tools take it: `list_dialogs`, `find_problems`,
   `search_by_time`, `search_messages`, `tail_dialogs`, `get_dialog`,
-  `reconcile_orphans` and the `rtp_stats` sweep.
+  `reconcile_orphans`, the `rtp_stats` sweep and `vcon_directory_report`.
+  `export_vcon` and `vcon_spool_status` page with a cursor and take no byte
+  budget.
 
 **Every list-style tool answers with a page object, never a bare array.**
 
@@ -540,7 +543,7 @@ The rules:
   `data.valid_values` list the fields the row carries:
 
   ```json
-  {"code":-32602,"message":"unknown field 'stat'; this row carries: call_id, created_at, duration_sec, earliest_message_at, final_status_code, frame, from_user, input_origin, latest_message_at, method, msg_count, state, timing, to_user, updated_at","data":{"param":"fields","reason":"invalid_choice","valid_values":["call_id","created_at","duration_sec","final_status_code","frame","from_user","input_origin","latest_message_at","method","msg_count","state","timing","to_user","updated_at"]}}
+  {"code":-32602,"message":"unknown field 'stat'; this row carries: call_id, created_at, duration_sec, earliest_message_at, final_status_code, frame, from_user, input_origin, latest_message_at, method, msg_count, state, timing, to_user, updated_at","data":{"param":"fields","reason":"invalid_choice","valid_values":["call_id","created_at","duration_sec","earliest_message_at","final_status_code","frame","from_user","input_origin","latest_message_at","method","msg_count","state","timing","to_user","updated_at"]}}
   ```
 
 - **The page fields are always kept.** `total_matched`, `truncated`,
@@ -585,7 +588,8 @@ or a NUL byte, with the same reason. sipnab accepts a space in a name:
 ```
 
 Each tool returns the resolved path of the file it wrote. Without
-`--mcp-file-root`, every file tool answers `not_enabled`:
+`--mcp-file-root`, every file tool answers `not_enabled`. Most say the
+following, and `list_captures` and `find_in_captures` end the message at `<DIR>`:
 
 ```json
 {"code":-32602,"message":"file tools are disabled: start sipnab with --mcp-file-root <DIR> to enable them","data":{"reason":"not_enabled"}}
@@ -761,8 +765,8 @@ That number describes the STORE, not the file.
   whole.
 
 All of those except `security_findings` carry a cursor to the rest. So do
-`tail_dialogs`, `get_dialog` and `reconcile_orphans`. Every one of the eight
-cursor tools takes `max_response_bytes`.
+`tail_dialogs`, `get_dialog` and `reconcile_orphans`, and each of these eight
+takes `max_response_bytes`.
 
 Asking for a `limit` above the ceiling does nothing, because the ceiling
 clamps it. So either raise the ceiling with `--mcp-max-rows` or page.

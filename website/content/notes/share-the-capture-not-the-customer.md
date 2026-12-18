@@ -1,7 +1,7 @@
 +++
 title = "Share a SIP capture with a vendor without sending subscriber data"
 date = 2026-09-01
-updated = 2026-12-16
+updated = 2026-12-18
 description = "Export redacted vCon records for the calls in question, or a packet file narrowed by a capture filter with its TLS secrets removed, and know which sipnab options narrow what sipnab writes."
 
 [extra]
@@ -166,14 +166,11 @@ sipnab -N -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-when "
 ```
 
 ```text
-Wrote 1 vCon container(s) to './out-again/'.
-Redaction: 6 classes, key ephemeral, 0 leading digit(s) retained.
 Could not create --redact-map './map.tsv': it already exists and sipnab will not write over it
 ```
 
-The command exits with status 1. It still writes the container into
-`--export-vcon-dir`, and no map records that container's references. Delete that
-container, choose a map path that does not exist yet, and run the export
+The command exits with status 1 before it exports anything: `--export-vcon-dir`
+stays empty. Choose a map path that does not exist yet, and run the export
 again.
 
 `--redact-keep-prefix <N>` keeps the first N digits of each number unchanged.
@@ -257,7 +254,7 @@ sipnab -N -I tests/pcap-samples/sip-auth-failure.pcapng --strip-secrets ./sharea
 ```
 
 ```text
-2026-10-12T00:48:36.443562Z  INFO sipnab::app::bootstrap: Stripped 0 decryption secret(s): tests/pcap-samples/sip-auth-failure.pcapng -> ./shareable.pcapng
+Stripped 0 Decryption Secrets Blocks (the input had none): tests/pcap-samples/sip-auth-failure.pcapng -> ./shareable.pcapng
 ```
 
 - sipnab leaves the input unchanged.

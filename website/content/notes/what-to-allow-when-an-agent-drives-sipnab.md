@@ -1,7 +1,7 @@
 +++
 title = "Choose which actions an AI agent may take through sipnab's MCP server"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "Which sipnab flags let an AI agent change state, write files, transmit or act on another system, which tools each flag unlocks, and how to keep a record of every call the agent makes."
 
 [extra]
@@ -101,6 +101,8 @@ Each command:
    ```text
    actions_revert
    fetch_vcon
+   fleet_alerts
+   fleet_traffic
    query_relay
    relay_compare
    relay_stats
@@ -108,12 +110,12 @@ Each command:
    tfps_unban
    ```
 
-  `fetch_vcon`, `query_relay`, `relay_stats` and `relay_compare` carry
-  `readOnlyHint: true`.
+  `fetch_vcon`, `fleet_alerts`, `fleet_traffic`, `query_relay`, `relay_stats`
+  and `relay_compare` carry `readOnlyHint: true`.
 
   - They change nothing.
-  - But they open a connection to a vCon store or send packets to a media
-    relay.
+  - But they open a connection to a vCon store or a fleet center, or send
+    packets to a media relay.
 
 - Decide which flags the job needs, using the table below.
   - On a server started without the flag, each tool in the row refuses the
@@ -121,7 +123,7 @@ Each command:
 
    | Flag | Tools it unlocks | What the agent can then do |
    |---|---|---|
-   | `--mcp-file-root <DIR>` | `list_captures`, `export_capture`, `export_audio`, `build_evidence_package`, `compare_captures`, and `generate_repro` when the call names a file | Read and write files in that one directory. The tools accept a bare file name and refuse a name containing `/`, `\` or `..`. |
+   | `--mcp-file-root <DIR>` | `list_captures`, `export_capture`, `export_audio`, `build_evidence_package`, `compare_captures`, `find_in_captures`, `vcon_directory_report`, and `generate_repro` when the call names a file; `decode_ng` resolves a pointer only to a file inside it | Read and write files in that one directory. The tools accept a bare file name and refuse a name containing `/`, `\` or `..`. |
    | `--retain-audio` | none on its own; `export_audio` needs it to have audio to decode | Decode call audio to a WAV file. Without it, `export_audio` refuses and says the run kept no audio payload. |
    | `--mcp-allow-save-findings` | `save_findings` | Write a conclusion to sipnab's log. No tool reads a finding back. `--mcp-max-findings` sets how many sipnab accepts (default 1000). Past that, sipnab refuses the write. |
    | `--mcp-allow-open-capture` | `open_capture` | Replace the loaded capture with another file from `--mcp-file-root`. It refuses while the source is a live interface or while sipnab is still reading it. |
@@ -129,6 +131,7 @@ Each command:
    | `--mcp-allow-vcon-fetch` | `fetch_vcon` | Read one container by uuid from the vCon store that the `[vcon_fetch]` section of the config file names. The tool also refuses until that section sets `url`. The agent cannot choose the store or the credential. |
    | `--mcp-allow-tls-capture` | `start_tls_capture` | Attach kernel probes to a running process's TLS library and read the decrypted traffic. The server must still be running as root. `stop_tls_capture` answers without the flag and stops nothing unless a capture is running. |
    | `--mcp-allow-shutdown` | `shutdown_server` | Stop the server. The tool defaults to a dry run, and refuses to discard an unsaved live capture unless the call sets `discard_unsaved`. |
+   | `[fleet] center_file` (config) | `fleet_traffic`, `fleet_alerts` | Ask the fleet center that file names for member rollups and alerts. Without it, both tools refuse with `no fleet center: set [fleet] center_file to a center file (a hosts file with one [[host]], the center, and a token of scope inventory)`. |
    | `--allow-action tfps:mcp` | `tfps_ban`, `tfps_unban`, `actions_revert` | Ask TFPS (a separate toll-fraud prevention program) to ban or release a source address. sipnab records each action in its actions journal first and refuses to start if it cannot use `--journal-dir`. Over HTTP the client also needs a token with the `actions` scope. |
 
   Take a server started with `--mcp -N --quiet -I <file>` and none of these

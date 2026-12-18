@@ -1,7 +1,7 @@
 +++
 title = "MCP tool bundles: choose which tools sipnab's MCP server loads"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "How --mcp-tools limits the tools sipnab's MCP server offers to an AI agent, what each bundle costs the agent's context, and which tools refuse until the operator enables them."
 
 [extra]
@@ -26,6 +26,7 @@ turns each one on. These are the tools that:
 - change which capture it holds,
 - send packets,
 - read or write files,
+- fetch a container from a vCon store,
 - record findings,
 - read encrypted traffic,
 - change another system.
@@ -95,8 +96,8 @@ search_messages
 triage_call
 ```
 
-The same command with `--mcp-tools full`, or with no `--mcp-tools`, lists 76
-tools on sipnab 0.5.222 built with every feature.
+The same command with `--mcp-tools full`, or with no `--mcp-tools`, lists 82
+tools on sipnab 0.5.299 built with every feature it ships.
 
 - Combine bundles and single tools.
   - The server's handshake reply answers the MCP `initialize` request.
@@ -109,7 +110,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 ```
 
 ```text
-sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: core, relay, get_sdp_timeline. Other bundles, which the operator can add with --mcp-tools or [mcp] tools: signaling, captures, security, media, tfps, server, vcon, tls.
+sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: no tool that would is loaded. Tools loaded: core, relay, get_sdp_timeline. Other bundles, which the operator can add with --mcp-tools or [mcp] tools: signaling, captures, security, media, tfps, server, vcon, tls.
 ```
 
 - A name sipnab does not know stops the run with exit status 2. sipnab lists
@@ -120,7 +121,7 @@ sipnab -N --quiet -I tests/pcap-samples/sip-488-codec-reject.pcapng --mcp --mcp-
 ```
 
 ```text
-2026-10-12T00:41:51.376191Z ERROR sipnab::app::bootstrap: --mcp-tools: unknown tool or bundle 'ladder'; bundles: core, signaling, captures, security, media, relay, tfps, server, vcon, tls, or full; tool names are listed in the MCP tool reference
+--mcp-tools: unknown tool or bundle 'ladder'; bundles: core, signaling, captures, security, media, relay, tfps, server, vcon, tls, or full; tool names are listed in the MCP tool reference
 ```
 
 - To set the list once, put it in the config file (`-f`/`--config`).
@@ -149,15 +150,15 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 ```
 
 ```text
-12316
+12959
 ```
 
-On sipnab 0.5.222 built with every feature, the same command gives:
+On sipnab 0.5.299 built with every feature, the same command gives:
 
 | `--mcp-tools` | Tools | Bytes | Bytes with `--mcp-output-schemas` |
 |---|---|---|---|
-| `core` | 9 | 12,316 | 54,624 |
-| `full` | 76 | 89,667 | 270,810 |
+| `core` | 9 | 12,959 | 62,752 |
+| `full` | 82 | 94,480 | 344,476 |
 
 Output schemas are a declared shape for each tool's answer.
 
@@ -186,7 +187,8 @@ Leaving a tool out with `--mcp-tools` removes it. It does not replace the flag.
 | `start_tls_capture` | `--mcp-allow-tls-capture` |
 | `save_findings` | `--mcp-allow-save-findings` |
 | `tfps_ban`, `tfps_unban`, `actions_revert` | `--allow-action tfps:mcp` |
-| `list_captures`, `export_capture`, `export_audio`, `compare_captures`, `build_evidence_package` | `--mcp-file-root <DIR>` |
+| `fetch_vcon` | `--mcp-allow-vcon-fetch`, plus a store in `[vcon_fetch]` |
+| `list_captures`, `export_capture`, `export_audio`, `compare_captures`, `build_evidence_package`, `find_in_captures`, `vcon_directory_report` | `--mcp-file-root <DIR>` |
 
 Another note covers what each of these flags allows, and which to turn on for
 an agent:
@@ -194,7 +196,7 @@ an agent:
 
 ## Limits
 
-- The counts and byte sizes above are for sipnab 0.5.222 with every feature.
+- The counts and byte sizes above are for sipnab 0.5.299 with every feature.
   Another release or a build with fewer features gives other numbers.
 - A custom bundle has three rules:
   - It cannot reuse a built-in bundle or tool name.

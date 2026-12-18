@@ -1,7 +1,7 @@
 +++
 title = "Caller details, transfer records and checksums in sipnab's vCon export"
 date = 2026-08-27
-updated = 2026-10-16
+updated = 2026-12-18
 description = "What the caller and call fields, transfer records, inline-media and checksum options, REST error format and spool writes in sipnab's vCon export mean, and how to check a written container against its checksum."
 
 [extra]
@@ -106,7 +106,10 @@ A Dialog Object for a call whose audio the container does not carry is
 - **`--content-deny-tombstone`** works with `--content-deny-header <NAME>`.
   - A call carrying the named header produces no container by default.
   - With this option it produces an identity-only container.
-    - Its `redacted` object reads `{"type": "content-withheld"}`.
+    - Its `redacted_from` object reads `{"type": "UNSPECIFIED"}`, and its
+      completeness attachment says `"content_withheld": true`. Under
+      `[vcon] syntax = "0.4.0"` the object is `redacted`,
+      `{"type": "content-withheld"}`.
     - It has no message trace, no audio and no bodies.
   - It is off by default. Such a container shows that the call took place.
 - **`--vcon-digest`** prints a SHA-256 checksum and file name for each

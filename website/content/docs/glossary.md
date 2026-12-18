@@ -95,7 +95,8 @@ Network effectiveness ratio (ITU-T E.411). Of the INVITEs that reached a final
 response, the percentage the network delivered to the far end. That is:
 
 - answered calls,
-- plus those the callee refused with 480, 486, 487, 600 or 603.
+- plus those that reached the far end and ended there: 480, 486, 600 or 603
+  from the callee, or 487 when the caller hung up while it rang.
 
 A low NER points at the network. A low ASR with a normal NER means the network
 reached the called phones. People then chose not to answer.
@@ -103,7 +104,9 @@ reached the called phones. People then chose not to answer.
 ## Orphan stream
 
 An RTP stream sipnab could not match to any dialog's SDP. It has no Call-ID.
-Only SDP in an offer or an answer can match a stream.
+Only SDP in an INVITE, ACK, PRACK or UPDATE, or in a 1xx or 2xx response to
+one, can match a stream. A provisional (1xx) response's SDP counts because
+early media goes to it.
 SDP in a 3xx to 6xx response matches none.
 SDP in an OPTIONS response, or in any method other than INVITE, ACK, PRACK and UPDATE, matches none.
 Common causes:

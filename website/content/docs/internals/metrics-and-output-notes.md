@@ -96,10 +96,11 @@ derive from.
 ### ICMP evidence counts
 
 `signaling_diagnosis.icmp_unreachable.errors` is the exact count rather than
-the number of retained quotes. Found by running against the corpus: 720 of
+the number of retained quotes. Found by running against the private capture
+corpus (not in this repository), as recorded on 2026-08-01 with sipnab 0.5.72: 720 of
 3,232 real ICMP errors fell past the retention cap, and reporting the retained
 count would have said "8 times" for a peer that failed thirty
-([`tests/icmp_quote_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/icmp_quote_test.rs)). On the same corpus a single capture held 433
+([`tests/icmp_quote_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/icmp_quote_test.rs)). In the same corpus, as recorded on 2026-08-02, a single capture held 433
 host-unreachable, 262 administratively prohibited and 63 port-unreachable
 errors, which is why the hint has one sentence per code.
 

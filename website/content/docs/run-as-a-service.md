@@ -23,8 +23,8 @@ It covers:
 - checking that a running service is healthy.
 
 Every output on this page comes from sipnab 0.5.232 from the arm64 `.deb`,
-installed with `apt` on Debian 13 with systemd 257, unless a section
-says otherwise.
+installed with `apt` on Debian 13 with systemd 257, in a lab run of
+2026-11-03, unless a section says otherwise. Its logs are not published.
 
 ## Before you start
 
@@ -201,6 +201,7 @@ unit.
   sudo tee /etc/systemd/system/sipnab.service >/dev/null <<'EOF'
   [Unit]
   Description=sipnab SIP/RTP capture and analysis daemon
+  Documentation=https://sipnab.com
   After=network-online.target
   Wants=network-online.target
 
@@ -218,6 +219,7 @@ unit.
   StateDirectory=sipnab
   StateDirectoryMode=0700
   LimitNOFILE=65535
+  LimitMEMLOCK=infinity
   Restart=on-failure
   RestartSec=5
   RestartPreventExitStatus=4
@@ -507,7 +509,7 @@ What sipnab removes, and what it leaves:
 - It never removes the report it just wrote, even when older reports carry a
   later time.
 
-Prerequisites: a sipnab binary newer than 0.5.272. Nothing changes on other
+Prerequisites: sipnab 0.5.275 or newer. Nothing changes on other
 systems.
 
 Steps:
@@ -518,8 +520,8 @@ Steps:
    unit and outside it.
 
 Verify: put 25 old reports into an empty directory, crash sipnab into it with
-`--panic-selftest`, and count what remains. This run used a temporary
-directory, shown here as `DIR`:
+`--panic-selftest`, and count what remains. This run, on 2026-12-18 with
+sipnab 0.5.299, used a temporary directory, shown here as `DIR`:
 
 ```bash
 # Run all of these, in order.
@@ -534,9 +536,9 @@ ls -t DIR/reports | tail -1
 ```
 
 ```text
-sipnab panicked at src/main.rs:387:9:
+sipnab panicked at src/main.rs:455:9:
 panic-selftest: intentional panic to verify crash handling
-crash report written to DIR/reports/sipnab-crash-20261125-203707-2042329-0.log
+crash report written to DIR/reports/sipnab-crash-20261218-144321-3268135-0.log
 20
 sipnab-crash-20200101-000007-100-0.log
 ```
