@@ -723,6 +723,8 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("relay-previous-engine", Link::PerRun),
     ("relay-sessions", Link::PerRun),
     ("relay-sessions-call", Link::PerRun),
+    ("relay-sessions-problems-only", Link::PerRun),
+    ("relay-sessions-verdict", Link::PerRun),
     ("relay-stats", Link::PerRun),
     ("relay-stats-call", Link::PerRun),
     ("relay-stats-interval", Link::PerRun),

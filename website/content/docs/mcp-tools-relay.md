@@ -23,7 +23,7 @@ the three tools that transmit in use, with the server they need.
 | Tool | Parameters | Returns |
 |---|---|---|
 | [`decode_ng`](#decode-ng) | `frame_ref` | Decodes the relay control message one pointer names: the command, the call, whether it carries SDP, and which delivery path carried it |
-| [`query_relay`](#query-relay) | `call_id?`, `max_calls?`, `sessions?`, `scan?` | **Transmits.** Asks the configured relay what it holds right now, or with `sessions` whether media reaches it per call and direction. Needs `--mcp-allow-relay-query` and a live source; the destination comes from operator configuration only |
+| [`query_relay`](#query-relay) | `call_id?`, `max_calls?`, `sessions?`, `scan?`, `problems_only?`, `verdict?` | **Transmits.** Asks the configured relay what it holds right now, or with `sessions` whether media reaches it per call and direction. Needs `--mcp-allow-relay-query` and a live source; the destination comes from operator configuration only |
 | [`relay_stats`](#relay-stats) | `call_id?`, `names_only?` | **Transmits.** Asks the configured relay for its own counters (global, per-call, or the names it knows), tiered `relay_reported`. Same opt-in and live-source gate as `query_relay` |
 | [`relay_stats_polled`](#relay-stats-polled) | -- | The newest reading of the relay's own counters that this run's `--relay-stats-interval` poll obtained, with its age. Sends nothing; needs no opt-in |
 | [`relay_compare`](#relay-compare) | `call_id` | **Transmits.** Sets the relay's per-call RTP count beside sipnab's measured count, both tiers named and a word verdict, never a sum. Same gate as `query_relay` |
@@ -117,6 +117,8 @@ may be somebody's laptop now.
 | `max_calls?` | u32? | Enumeration and sessions. A cap on the Call-IDs the relay returns, and on the calls a sessions scan queries, the selected `call_id` included. 1 to 1024. Above 1024, sipnab asks for 1024 and the answer carries `cap_clamped`. sipnab refuses 0 with `invalid_params`. A query about one `call_id` ignores it. | The operator's `--relay-holdings-max`, or 32. |
 | `sessions?` | bool? | `true` returns the sessions snapshot: `list`, then `query` for `call_id` and, with `scan`, for the held calls, each direction with a verdict. | The tool answers as before. |
 | `scan?` | bool? | With `sessions`, `true` queries every held call too, up to `max_calls`. | The tool asks about `call_id` alone. |
+| `problems_only?` | bool? | With `sessions`, `true` keeps the directions `never_received` or `stalled` and the calls that have one, without their sockets; `filter` counts what the answer left out. | The answer keeps every direction. |
+| `verdict?` | string? | With `sessions`, the verdicts to keep, comma-separated: `never_received`, `stalled`, `flowing`, `not_reported`. With `problems_only`, both apply. An unknown word, or a pair that keeps nothing, is `invalid_params` and sends nothing. | The answer keeps every direction. |
 
 `max_calls` takes its name from what it bounds rather than from `limit`,
 because it is the relay's own `list` argument traveling to another process

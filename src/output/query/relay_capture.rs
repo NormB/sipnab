@@ -39,13 +39,20 @@ pub enum Way {
 ///
 /// Each count is `None` when the capture holds no such stream, which is "not
 /// captured", never a measured 0.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SocketCapture {
     /// Packets in the streams on the socket linked to the asked Call-ID.
     pub linked: Option<u64>,
     /// RTP payload bytes in those same streams, `None` exactly when `linked`
     /// is.
     pub linked_bytes: Option<u64>,
+    /// Packets missing from those streams' sequence numbers, `None` exactly
+    /// when `linked` is.
+    pub linked_lost: Option<u64>,
+    /// The highest interarrival jitter of those streams, milliseconds.
+    pub linked_jitter_ms: Option<f64>,
+    /// When the newest packet of those streams was seen.
+    pub linked_last_seen: Option<chrono::DateTime<chrono::Utc>>,
     /// Packets in the streams on the socket linked to no dialog.
     pub unlinked: Option<u64>,
 }
@@ -88,6 +95,13 @@ where
             Some(linked) if linked == call_id => {
                 add(&mut out.linked, s.packet_count);
                 add(&mut out.linked_bytes, s.octet_count);
+                add(&mut out.linked_lost, s.lost_packets);
+                out.linked_jitter_ms =
+                    Some(out.linked_jitter_ms.map_or(s.jitter, |j| j.max(s.jitter)));
+                out.linked_last_seen = Some(
+                    out.linked_last_seen
+                        .map_or(s.last_seen, |t| t.max(s.last_seen)),
+                );
             }
             Some(_) => {}
             None => add(&mut out.unlinked, s.packet_count),
@@ -360,6 +374,9 @@ mod tests {
             SocketCapture {
                 linked: Some(200),
                 linked_bytes: Some(0),
+                linked_lost: Some(0),
+                linked_jitter_ms: Some(0.0),
+                linked_last_seen: Some(at(0)),
                 unlinked: Some(30)
             },
             "Linked and unlinked on one socket keep their own counts"
@@ -461,11 +478,7 @@ mod tests {
         let none: [RtpStream; 0] = [];
         assert_eq!(
             captured_on(&none, CALL, RELAY, 30000, Way::ToRelay),
-            SocketCapture {
-                linked: None,
-                linked_bytes: None,
-                unlinked: None
-            },
+            SocketCapture::default(),
             "No stream at all is \"not captured\", not a measured 0"
         );
     }
@@ -497,7 +510,7 @@ mod tests {
             SocketCapture {
                 linked: Some(1),
                 linked_bytes: Some(octets),
-                unlinked: None,
+                ..got
             },
             "only CALL's stream, with its payload bytes"
         );

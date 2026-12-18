@@ -1209,6 +1209,19 @@ static SPECS: &[Spec] = &[
         },
         &["--relay-sessions", "--rtpengine-control", "127.0.0.1:22222"],
     ),
+    // `--relay-sessions-problems-only`: a switch; it needs `--relay-sessions`.
+    (
+        "relay-sessions-problems-only",
+        Kind::Switch,
+        &["--relay-sessions", "--rtpengine-control", "127.0.0.1:22222"],
+    ),
+    // `--relay-sessions-verdict`: verdict words, comma-separated; it needs
+    // `--relay-sessions`.
+    (
+        "relay-sessions-verdict",
+        Kind::Choice,
+        &["--relay-sessions", "--rtpengine-control", "127.0.0.1:22222"],
+    ),
     (
         "max-streams",
         Kind::Int {

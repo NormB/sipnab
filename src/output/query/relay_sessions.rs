@@ -251,7 +251,7 @@ pub struct SessionTag {
 }
 
 /// The verdict for media one party sends, read at one relay RTP socket.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
@@ -271,10 +271,26 @@ pub struct Direction {
     /// reply, on a `stalled` verdict.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_packet_for_s: Option<i64>,
+    /// Which SIP party sends it: `caller`, `callee`, `not_in_dialog`, or
+    /// `dialog_not_seen`. Absent on a surface that reads no SIP.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub party: Option<super::relay_join::Party>,
+    /// That party's SIP user (From user for the caller, To user for the
+    /// callee), where sipnab holds it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    /// What this capture saw sent to the socket for this call; absent when it
+    /// saw nothing there or reads no media.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub captured: Option<super::relay_join::CapturedMedia>,
+    /// The relay's count beside the capture's, as a word. Absent on a surface
+    /// that reads no media, or when the relay reported no count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agreement: Option<super::relay_join::Agreement>,
 }
 
 /// One queried call, as the relay answered.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
@@ -289,6 +305,10 @@ pub struct SessionCall {
     pub detail: Option<String>,
     /// Whether sipnab saw this call's SIP dialog end.
     pub sip_dialog: SipDialog,
+    /// The SIP dialog's state (`InCall`, `Completed`, ...), when sipnab holds
+    /// the dialog.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sip_state: Option<String>,
     /// One verdict per direction. Empty when the call is not judged.
     pub directions: Vec<Direction>,
     /// Why the call is not judged per direction, when it is not.
@@ -429,8 +449,22 @@ pub struct EngineListing {
     pub truncated: Option<bool>,
 }
 
-/// One snapshot of what the relay holds.
+/// What a `problems_only` or `verdict` ask left out of the answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+#[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
+#[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
+pub struct SessionsFilter {
+    /// The verdicts kept.
+    pub verdicts: Vec<MediaVerdict>,
+    /// Answered calls with no direction of those verdicts, left out.
+    pub calls_left_out: usize,
+    /// Listed calls that were not queried, not named.
+    pub not_queried: usize,
+}
+
+/// One snapshot of what the relay holds.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
 #[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
 #[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
@@ -474,6 +508,11 @@ pub struct RelaySessions {
     /// What each engine answered to `list`, when engine selection is on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engines: Option<Vec<EngineListing>>,
+    /// Present on a `problems_only` or `verdict` ask: `calls` keeps the
+    /// calls with a direction of those verdicts (and calls the relay did not
+    /// answer about), each with only those directions and no sockets.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<SessionsFilter>,
 }
 
 /// The kernel verdict for one socket's flags.
@@ -567,6 +606,10 @@ pub fn judge_call(view: &CallView, sip_dialog: SipDialog) -> SessionCall {
                     media_index: stream.facts.media_index,
                     verdict,
                     no_packet_for_s,
+                    party: None,
+                    user: None,
+                    captured: None,
+                    agreement: None,
                 });
             }
         }
@@ -586,6 +629,7 @@ pub fn judge_call(view: &CallView, sip_dialog: SipDialog) -> SessionCall {
         outcome: "ok".to_string(),
         detail: None,
         sip_dialog,
+        sip_state: None,
         directions,
         unjudged: branched.then(|| EARLY_MEDIA_UNJUDGED.to_string()),
         tags,
@@ -630,6 +674,7 @@ fn unanswered_call(
         outcome: outcome.as_wire_str().to_string(),
         detail: Some(detail),
         sip_dialog,
+        sip_state: None,
         directions: Vec::new(),
         unjudged: None,
         tags: Vec::new(),
@@ -744,6 +789,7 @@ pub fn relay_sessions(
         stall_seconds: STALL_SECONDS,
         notes: vec![DELETE_DELAY_NOTE.to_string(), STALL_NOTE.to_string()],
         engines: None,
+        filter: None,
     };
     let unanswered = |out: &mut RelaySessions, outcome: StatisticsOutcome, detail: String| {
         out.reach = outcome.as_wire_str().to_string();
@@ -906,6 +952,7 @@ pub fn relay_sessions_routed(
         stall_seconds: STALL_SECONDS,
         notes: vec![DELETE_DELAY_NOTE.to_string(), STALL_NOTE.to_string()],
         engines: None,
+        filter: None,
     };
     let answered: Vec<&EngineListing> = listings.iter().filter(|l| l.reach == "ok").collect();
     if answered.is_empty() {
@@ -1134,16 +1181,18 @@ pub type CaptureCounts<'a> =
 
 impl RelaySessions {
     /// Give every socket of every answered call its two rates, from the one
-    /// rule [`crate::relay::rate::rate`]: `ingress_rate` from the relay's
-    /// counters, `captured_rate` from `capture`.
+    /// rule [`crate::relay::rate::rate`], and every direction what the
+    /// capture saw beside the relay: `ingress_rate` from the relay's
+    /// counters, `captured_rate`, `captured` and `agreement` from `capture`.
     ///
     /// Each RTP socket is sampled into `memory` (relay tier at the reply's
     /// own stamp, capture tier at `capture_at`), keyed by the engine that
     /// answered, the Call-ID and the socket, with the call's incarnation. An
     /// RTCP socket reads `rtcp_not_counted`. `capture` is `None` on a surface
-    /// that reads no media, and every `captured_rate` then reads
-    /// `not_captured`, as does a socket the capture holds no stream for.
-    pub fn attach_rates(
+    /// that reads no media: every `captured_rate` then reads `not_captured`,
+    /// as does a socket the capture holds no stream for, and no direction
+    /// carries `captured` or `agreement`.
+    pub fn attach_capture(
         &mut self,
         memory: &mut crate::relay::rate::RateMemories,
         capture: Option<&CaptureCounts<'_>>,
@@ -1193,6 +1242,18 @@ impl RelaySessions {
                         RateOutcome::NotReported
                     };
                     let seen = capture.map(|f| f(&call.call_id, &s.local_address, s.local_port));
+                    if let Some(c) = &seen {
+                        // The socket's direction, when the call is judged:
+                        // what the capture saw beside what the relay counted.
+                        // A relay socket belongs to one side, so the socket
+                        // alone names the direction.
+                        for d in call.directions.iter_mut().filter(|d| {
+                            d.local_port == s.local_port && d.local_address == s.local_address
+                        }) {
+                            d.captured = super::relay_join::CapturedMedia::from_capture(c);
+                            d.agreement = super::relay_join::agreement(s.ingress.packets, c.linked);
+                        }
+                    }
                     let captured = match seen {
                         Some(c) if c.linked.is_some() => memory.capture.observe(
                             key,
@@ -1211,6 +1272,53 @@ impl RelaySessions {
                 }
             }
         }
+    }
+
+    /// Name the SIP party behind every judged direction, and each answered
+    /// call's dialog state, from `sip`: [`super::relay_join::party_of`] over
+    /// what the dialog store holds for the Call-ID.
+    pub fn attach_sip(&mut self, sip: &super::relay_join::SipLookup<'_>) {
+        for call in self.calls.iter_mut().filter(|c| c.outcome == "ok") {
+            let parties = sip(&call.call_id);
+            call.sip_state = parties.as_ref().map(|p| p.state.to_string());
+            for d in &mut call.directions {
+                let (party, user) = super::relay_join::party_of(&d.from_tag, parties.as_ref());
+                d.party = Some(party);
+                d.user = user;
+            }
+        }
+    }
+
+    /// Keep only what a `problems_only` or `verdict` ask wants: the answered
+    /// calls with a direction whose verdict is in `verdicts`, each with only
+    /// those directions and without its sockets, and every call the relay
+    /// did not answer about (it could not be judged). Listed calls that were
+    /// not queried are counted, not named. Rates and the capture join are
+    /// attached first, so the next ask still has every socket's sample.
+    pub fn apply_filter(&mut self, verdicts: &[MediaVerdict]) {
+        if !self.answered() {
+            return;
+        }
+        let before = self.calls.len();
+        // A call the relay did not answer about has no directions and no
+        // sockets, so only its being kept differs.
+        self.calls.retain_mut(|c| {
+            if !c.kept_by(verdicts) {
+                return false;
+            }
+            c.directions.retain(|d| verdicts.contains(&d.verdict));
+            c.tags.clear();
+            true
+        });
+        let unanswered = self.calls.iter().filter(|c| c.outcome != "ok").count();
+        let kept_answered = self.calls.len() - unanswered;
+        let answered_before = before - unanswered;
+        self.filter = Some(SessionsFilter {
+            verdicts: verdicts.to_vec(),
+            calls_left_out: answered_before - kept_answered,
+            not_queried: self.not_queried.len(),
+        });
+        self.not_queried.clear();
     }
 
     /// Whether the relay answered its `list`.
@@ -1235,18 +1343,33 @@ impl RelaySessions {
     }
 
     /// Every Call-ID the snapshot names, queried or not, in the order its
-    /// rows are shown: Call-ID order.
+    /// rows are shown: problems first (a direction `never_received`, then
+    /// `stalled`, then calls the relay did not answer about), the rest after,
+    /// each group in Call-ID order.
     #[must_use]
     pub fn rows(&self) -> Vec<&str> {
-        let mut rows: Vec<&str> = self
+        self.rows_matching(None)
+    }
+
+    /// [`Self::rows`], keeping only the calls a `verdicts` filter keeps
+    /// ([`Self::apply_filter`]'s rule) when one is given.
+    #[must_use]
+    pub fn rows_matching(&self, verdicts: Option<&[MediaVerdict]>) -> Vec<&str> {
+        let mut rows: Vec<(u8, &str)> = self
             .calls
             .iter()
-            .map(|c| c.call_id.as_str())
-            .chain(self.not_queried.iter().map(|n| n.call_id.as_str()))
+            .filter(|c| verdicts.is_none_or(|v| c.kept_by(v)))
+            .map(|c| (c.problem_rank(), c.call_id.as_str()))
+            .chain(
+                self.not_queried
+                    .iter()
+                    .filter(|_| verdicts.is_none())
+                    .map(|n| (SessionCall::RANK_REST, n.call_id.as_str())),
+            )
             .collect();
         rows.sort_unstable();
         rows.dedup();
-        rows
+        rows.into_iter().map(|(_, id)| id).collect()
     }
 
     /// The status lines: which relay, when, reachable or not, how many it
@@ -1277,8 +1400,14 @@ impl RelaySessions {
         // Queried calls the relay listed, and those it did not (a selected
         // Call-ID asked about anyway). Every listed call is queried or in
         // `not_queried`, so the first is what `not_queried` leaves.
-        let listed_queried = held.saturating_sub(self.not_queried.len());
-        let unlisted = self.calls.len().saturating_sub(listed_queried);
+        // A filter left some out of `calls` and `not_queried`, and counted
+        // them.
+        let (left_out, unnamed) = self
+            .filter
+            .as_ref()
+            .map_or((0, 0), |f| (f.calls_left_out, f.not_queried));
+        let listed_queried = held.saturating_sub(self.not_queried.len() + unnamed);
+        let unlisted = (self.calls.len() + left_out).saturating_sub(listed_queried);
         let also = if unlisted == 0 {
             String::new()
         } else {
@@ -1295,6 +1424,15 @@ impl RelaySessions {
         if let Some(clamp) = &self.cap_clamped {
             out.push_str(&clamp.sentence());
             out.push('\n');
+        }
+        if let Some(f) = &self.filter {
+            out.push_str(&format!(
+                "Showing only calls with a direction that is {}; left out {} with none \
+                 and {} not queried.\n",
+                verdict_list(&f.verdicts),
+                super::plural(f.calls_left_out as u64, "answered call"),
+                f.not_queried
+            ));
         }
         out.push_str(&self.render_engines());
         for note in &self.notes {
@@ -1333,9 +1471,25 @@ impl RelaySessions {
     /// One row per Call-ID with its verdicts, the cursor on `cursor`.
     #[must_use]
     pub fn render_rows(&self, cursor: Option<usize>) -> String {
-        let rows = self.rows();
+        self.render_rows_matching(cursor, None)
+    }
+
+    /// [`Self::render_rows`] over [`Self::rows_matching`]`(verdicts)`.
+    #[must_use]
+    pub fn render_rows_matching(
+        &self,
+        cursor: Option<usize>,
+        verdicts: Option<&[MediaVerdict]>,
+    ) -> String {
+        let rows = self.rows_matching(verdicts);
         if rows.is_empty() {
-            return "The relay holds no calls.\n".to_string();
+            return match verdicts.or(self.filter.as_ref().map(|f| f.verdicts.as_slice())) {
+                Some(v) => format!(
+                    "No queried call has a direction that is {}.\n",
+                    verdict_list(v)
+                ),
+                None => "The relay holds no calls.\n".to_string(),
+            };
         }
         let mut out = String::new();
         for (i, id) in rows.iter().enumerate() {
@@ -1401,6 +1555,44 @@ impl RelaySessions {
     }
 }
 
+/// Verdict wire words joined with "or".
+fn verdict_list(v: &[MediaVerdict]) -> String {
+    v.iter()
+        .map(|v| v.as_wire_str())
+        .collect::<Vec<_>>()
+        .join(" or ")
+}
+
+/// Who sends a direction: the SIP party and user when sipnab joined the
+/// dialog, else the relay's tag alone.
+fn sender_words(d: &Direction) -> String {
+    use super::relay_join::Party;
+    let tag = super::clean(&d.from_tag);
+    let user = d
+        .user
+        .as_deref()
+        .map_or_else(String::new, |u| format!(" {}", super::clean(u)));
+    match d.party {
+        Some(Party::Caller) => format!("caller{user} (tag {tag})"),
+        Some(Party::Callee) => format!("callee{user} (tag {tag})"),
+        Some(Party::NotInDialog) => format!("{tag} (a tag not in the SIP dialog)"),
+        Some(Party::DialogNotSeen) | None => tag,
+    }
+}
+
+/// What the capture saw on a direction's socket, after the verdict; empty on
+/// a surface that reads no media.
+fn capture_words(d: &Direction) -> String {
+    let Some(agreement) = d.agreement else {
+        return String::new();
+    };
+    let seen = d.captured.as_ref().map_or_else(
+        || "not captured".to_string(),
+        |c| format!("{} packets, {} lost", c.packets, c.lost_packets),
+    );
+    format!("; capture {seen} ({})", agreement.as_wire_str())
+}
+
 /// A verdict in words.
 fn verdict_words(d: &Direction) -> String {
     match d.verdict {
@@ -1417,6 +1609,38 @@ fn count(v: Option<u64>) -> String {
 }
 
 impl SessionCall {
+    /// The rank of a call answered with every direction flowing, not judged,
+    /// or not queried: after the problems.
+    pub const RANK_REST: u8 = 3;
+
+    /// Where the call's row sorts: 0 with a direction `never_received`, 1
+    /// with one `stalled`, 2 when the relay did not answer about it, else
+    /// [`Self::RANK_REST`].
+    #[must_use]
+    pub fn problem_rank(&self) -> u8 {
+        let has = |v: MediaVerdict| self.directions.iter().any(|d| d.verdict == v);
+        if has(MediaVerdict::NeverReceived) {
+            0
+        } else if has(MediaVerdict::Stalled) {
+            1
+        } else if self.outcome != "ok" {
+            2
+        } else {
+            Self::RANK_REST
+        }
+    }
+
+    /// Whether a filter keeping `verdicts` keeps this call: a direction with
+    /// one of them, or no answer from the relay (it could not be judged).
+    #[must_use]
+    pub fn kept_by(&self, verdicts: &[MediaVerdict]) -> bool {
+        self.outcome != "ok"
+            || self
+                .directions
+                .iter()
+                .any(|d| verdicts.contains(&d.verdict))
+    }
+
     /// One line: each direction's verdict, why it is not judged, or why the
     /// relay did not answer about it.
     #[must_use]
@@ -1436,7 +1660,7 @@ impl SessionCall {
         }
         self.directions
             .iter()
-            .map(|d| format!("from {}: {}", super::clean(&d.from_tag), verdict_words(d)))
+            .map(|d| format!("from {}: {}", sender_words(d), verdict_words(d)))
             .collect::<Vec<_>>()
             .join("; ")
     }
@@ -1465,16 +1689,20 @@ impl SessionCall {
                  for about 30 s after it ends.\n",
             ),
         }
+        if let Some(state) = &self.sip_state {
+            out.push_str(&format!("SIP dialog state: {state}.\n"));
+        }
         if let Some(why) = &self.unjudged {
             out.push_str(&format!("Not judged: {why}.\n"));
         }
         for d in &self.directions {
             out.push_str(&format!(
-                "from {} to {}:{}: {}\n",
-                super::clean(&d.from_tag),
+                "from {} to {}:{}: {}{}\n",
+                sender_words(d),
                 d.local_address,
                 d.local_port,
-                verdict_words(d)
+                verdict_words(d),
+                capture_words(d)
             ));
         }
         let rows: Vec<Vec<String>> = self
@@ -3716,7 +3944,7 @@ mod tests {
                 SocketCapture {
                     linked: Some(packets),
                     linked_bytes: Some(packets * 160),
-                    unlinked: None,
+                    ..SocketCapture::default()
                 }
             } else {
                 SocketCapture::default()
@@ -3735,14 +3963,14 @@ mod tests {
         let mut memory = RateMemories::default();
         let mut one = snapshot_at(first, 10_000)?;
         let c1 = capture.0.map(saw);
-        one.attach_rates(
+        one.attach_capture(
             &mut memory,
             c1.as_ref().map(|f| f as &CaptureCounts<'_>),
             Duration::from_millis(10_000),
         );
         let mut two = snapshot_at(second, 10_000 + gap_ms)?;
         let c2 = capture.1.map(saw);
-        two.attach_rates(
+        two.attach_capture(
             &mut memory,
             c2.as_ref().map(|f| f as &CaptureCounts<'_>),
             Duration::from_millis(10_000 + gap_ms),
@@ -3803,7 +4031,7 @@ mod tests {
         let mut memory = RateMemories::default();
         let mut one = snapshot_at(&Counting::new(1000, 900), 0)?;
         let capture = saw(10);
-        one.attach_rates(&mut memory, Some(&capture), Duration::ZERO);
+        one.attach_capture(&mut memory, Some(&capture), Duration::ZERO);
         let s = socket(&one, 30000)?;
         assert_eq!(s.ingress_rate, Some(RateView::NoRateYet), "relay tier");
         assert_eq!(s.captured_rate, Some(RateView::NoRateYet), "capture tier");
@@ -3936,7 +4164,7 @@ mod tests {
                 s.ingress.packets = None;
             }
         }
-        one.attach_rates(&mut memory, None, Duration::ZERO);
+        one.attach_capture(&mut memory, None, Duration::ZERO);
         assert_eq!(
             socket(&one, 30000)?.ingress_rate,
             Some(RateView::NotReported),
@@ -3952,7 +4180,7 @@ mod tests {
         let mut memory = RateMemories::default();
         let mut one = snapshot_at(&Counting::new(1000, 900), 0)?;
         one.reach = "unreachable".to_string();
-        one.attach_rates(&mut memory, None, Duration::ZERO);
+        one.attach_capture(&mut memory, None, Duration::ZERO);
         assert_eq!(socket(&one, 30000)?.ingress_rate, None, "not attached");
         assert!(memory.relay.is_empty(), "memory untouched");
         Ok(())
@@ -3981,7 +4209,7 @@ mod tests {
                 s.kind = "not_reported".to_string();
             }
         }
-        one.attach_rates(&mut memory, None, Duration::ZERO);
+        one.attach_capture(&mut memory, None, Duration::ZERO);
         assert_eq!(
             socket(&one, 30000)?.ingress_rate,
             Some(RateView::NotReported),
@@ -3994,11 +4222,11 @@ mod tests {
     fn edge_the_same_call_on_another_engine_has_its_own_counters() -> Result<(), TestError> {
         let mut memory = RateMemories::default();
         let mut one = snapshot_at(&Counting::new(1000, 900), 0)?;
-        one.attach_rates(&mut memory, None, Duration::ZERO);
+        one.attach_capture(&mut memory, None, Duration::ZERO);
         let mut moved = Counting::new(1100, 980);
         moved.label = "counting relay at 192.0.2.20:2223";
         let mut two = snapshot_at(&moved, 2000)?;
-        two.attach_rates(&mut memory, None, Duration::from_millis(2000));
+        two.attach_capture(&mut memory, None, Duration::from_millis(2000));
         assert_eq!(
             socket(&two, 30000)?.ingress_rate,
             Some(RateView::NoRateYet),
@@ -4013,10 +4241,10 @@ mod tests {
         let mut memory = RateMemories::default();
         let capture = saw(0);
         let mut one = snapshot_at(&Counting::new(1000, 900), 0)?;
-        one.attach_rates(&mut memory, Some(&capture), Duration::from_millis(500));
+        one.attach_capture(&mut memory, Some(&capture), Duration::from_millis(500));
         let later_capture = saw(150);
         let mut two = snapshot_at(&Counting::new(1100, 980), 2000)?;
-        two.attach_rates(
+        two.attach_capture(
             &mut memory,
             Some(&later_capture),
             Duration::from_millis(3500),

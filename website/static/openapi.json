@@ -124,6 +124,16 @@
         ],
         "type": "object"
       },
+      "Agreement": {
+        "description": "Whether the relay and the capture both counted media on one socket.",
+        "enum": [
+          "both_counted",
+          "relay_only",
+          "capture_only",
+          "neither"
+        ],
+        "type": "string"
+      },
       "AnalyzedDialog": {
         "description": "One dialog rebuilt from the container.",
         "properties": {
@@ -2328,6 +2338,39 @@
         ],
         "type": "object"
       },
+      "CapturedMedia": {
+        "description": "What the capture saw sent to one relay socket for one call: the streams\nlinked to the call whose destination is the socket, summed.",
+        "properties": {
+          "jitter_ms": {
+            "description": "The highest interarrival jitter of those streams, in milliseconds.",
+            "format": "double",
+            "type": "number"
+          },
+          "last_seen": {
+            "description": "When the capture saw the newest of those packets, RFC 3339.",
+            "type": "string"
+          },
+          "lost_packets": {
+            "description": "Packets missing from the sequence numbers.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "packets": {
+            "description": "RTP packets.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "packets",
+          "lost_packets",
+          "jitter_ms",
+          "last_seen"
+        ],
+        "type": "object"
+      },
       "Comparison": {
         "description": "Two calls side by side, naming which fields differ.",
         "properties": {
@@ -3038,6 +3081,28 @@
       "Direction": {
         "description": "The verdict for media one party sends, read at one relay RTP socket.",
         "properties": {
+          "agreement": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Agreement",
+                "description": "The relay's count beside the capture's, as a word. Absent on a surface\nthat reads no media, or when the relay reported no count."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "captured": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CapturedMedia",
+                "description": "What this capture saw sent to the socket for this call; absent when it\nsaw nothing there or reads no media."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "from_tag": {
             "description": "The tag of the party that sends this media.",
             "type": "string"
@@ -3066,6 +3131,24 @@
             "format": "int64",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "party": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Party",
+                "description": "Which SIP party sends it: `caller`, `callee`, `not_in_dialog`, or\n`dialog_not_seen`. Absent on a surface that reads no SIP."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "user": {
+            "description": "That party's SIP user (From user for the caller, To user for the\ncallee), where sipnab holds it.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -4402,6 +4485,16 @@
         ],
         "type": "object"
       },
+      "Party": {
+        "description": "Which party to the SIP dialog a relay tag is.",
+        "enum": [
+          "caller",
+          "callee",
+          "not_in_dialog",
+          "dialog_not_seen"
+        ],
+        "type": "string"
+      },
       "PersistenceRequest": {
         "additionalProperties": false,
         "description": "The body `POST /v1/persistence` accepts.\n\nUnknown keys are refused, so a caller who misspells the key is told,\nrather than getting a 200 that moved nothing. The field is required and\ntyped: a string, a number, `null` and a missing key are all refused, and\nevery one of those refusals leaves the gate where it was.",
@@ -5141,6 +5234,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "filter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionsFilter",
+                "description": "Present on a `problems_only` or `verdict` ask: the verdicts kept\nand how many calls were left out."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "held": {
@@ -6437,6 +6541,13 @@
             "$ref": "#/components/schemas/SipDialog",
             "description": "Whether sipnab saw this call's SIP dialog end."
           },
+          "sip_state": {
+            "description": "The SIP dialog's state (`InCall`, `Completed`, ...), when sipnab holds\nthe dialog.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tags": {
             "description": "Every side the relay holds, with its sockets' counters.",
             "items": {
@@ -6578,6 +6689,34 @@
           "in_dialogue_with",
           "is_media_subscriber",
           "sockets"
+        ],
+        "type": "object"
+      },
+      "SessionsFilter": {
+        "description": "What a `problems_only` or `verdict` ask left out of the answer.",
+        "properties": {
+          "calls_left_out": {
+            "description": "Answered calls with no direction of those verdicts, left out.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "not_queried": {
+            "description": "Listed calls that were not queried, not named.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "verdicts": {
+            "description": "The verdicts kept.",
+            "items": {
+              "$ref": "#/components/schemas/MediaVerdict"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "verdicts",
+          "calls_left_out",
+          "not_queried"
         ],
         "type": "object"
       },
@@ -10967,7 +11106,7 @@
     },
     "/v1/relay/sessions": {
       "get": {
-        "description": "Asks the configured relay for its held calls (`list`), then `query` for `call_id` and, with `scan=true`, for every held call up to the cap, `call_id` included: `max_calls`, or `--relay-holdings-max`, or 32. A cap above 1024 is lowered to 1024 and `cap_clamped` names the number asked for and the ceiling; `max_calls=0` is a 400 and sends nothing. For each party's RTP socket it returns a verdict from the relay's own counters and clock: `never_received` (0 packets in and the socket never `confirmed`), `stalled` (its `last packet` more than 2 s behind the newest in the same reply), `flowing`, or `not_reported`. A call with an early media branch has its sockets shown and no verdict. Calls listed and not queried are named in `not_queried`; `truncated` is true when `list` returned as many as asked for. Every value is `relay_reported`, and an absent value is absent, never 0. This TRANSMITS, so it is off unless `--api-allow-relay-query` is set on a live source, and answers `not_permitted`/`not_configured` otherwise. The same snapshot `--relay-sessions --json` prints and the MCP `query_relay` tool returns with `sessions: true`. `outcome` is `ok` or one of five classifications; a refusal is content, not a 4xx.",
+        "description": "Asks the configured relay for its held calls (`list`), then `query` for `call_id` and, with `scan=true`, for every held call up to the cap, `call_id` included: `max_calls`, or `--relay-holdings-max`, or 32. A cap above 1024 is lowered to 1024 and `cap_clamped` names the number asked for and the ceiling; `max_calls=0` is a 400 and sends nothing. For each party's RTP socket it returns a verdict from the relay's own counters and clock: `never_received` (0 packets in and the socket never `confirmed`), `stalled` (its `last packet` more than 2 s behind the newest in the same reply), `flowing`, or `not_reported`. A call with an early media branch has its sockets shown and no verdict. Calls listed and not queried are named in `not_queried`; `truncated` is true when `list` returned as many as asked for. Each direction names its SIP `party` and `user`, what this server captured on the socket (`captured`), and `agreement` (`both_counted`, `relay_only`, `capture_only`, `neither`). `problems_only=true` keeps the directions `never_received` or `stalled` and the calls that have one, and `verdict` keeps the verdicts named, comma-separated; a kept call has no sockets, and `filter` counts what was left out. Every value is `relay_reported`, and an absent value is absent, never 0. This TRANSMITS, so it is off unless `--api-allow-relay-query` is set on a live source, and answers `not_permitted`/`not_configured` otherwise. The same snapshot `--relay-sessions --json` prints and the MCP `query_relay` tool returns with `sessions: true`. `outcome` is `ok` or one of five classifications; a refusal is content, not a 4xx.",
         "operationId": "get_relay_sessions",
         "parameters": [
           {
@@ -10998,6 +11137,24 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "`true` to keep only the directions `never_received` or `stalled`, and\nthe calls that have one.",
+            "in": "query",
+            "name": "problems_only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Keep only directions with these verdicts, comma-separated:\n`never_received`, `stalled`, `flowing`, `not_reported`. With\n`problems_only`, both apply. An unknown word is a 400.",
+            "in": "query",
+            "name": "verdict",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11019,7 +11176,7 @@
                 }
               }
             },
-            "description": "`max_calls` is 0. Nothing was sent."
+            "description": "`max_calls` is 0, or `verdict` names no verdict or nothing `problems_only` keeps. Nothing was sent."
           },
           "401": {
             "content": {

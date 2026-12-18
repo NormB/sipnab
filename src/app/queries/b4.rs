@@ -133,6 +133,20 @@ pub(super) fn relay_sessions(
     let Some(cap) = cli_cap(cli) else {
         return FAILED;
     };
+    let keep = match crate::output::query::relay_join::verdict_filter(
+        cli.gate_args.relay_sessions_problems_only,
+        cli.gate_args
+            .relay_sessions_verdict
+            .as_ref()
+            .map(|v| v.join(","))
+            .as_deref(),
+    ) {
+        Ok(keep) => keep,
+        Err(e) => {
+            stderr_line!("--relay-sessions-verdict: {e}");
+            return USAGE;
+        }
+    };
     let selected = cli.gate_args.relay_sessions_call.as_deref();
     let ask = SessionsAsk::capped(selected, selected.is_none(), cap);
     // No traffic has been read yet, so no call's SDP or ng offer is known:
@@ -144,7 +158,7 @@ pub(super) fn relay_sessions(
         sdp_of: &no_sdp,
     });
     let interval = sessions_interval(cli);
-    let answer = sessions_answer(
+    let mut answer = sessions_answer(
         &mut || {
             relay_sessions_routed(
                 relay,
@@ -158,6 +172,11 @@ pub(super) fn relay_sessions(
         interval,
         &mut std::thread::sleep,
     );
+    // The run has read no SIP and no media, so no party or capture is
+    // joined: the filter applies to the relay's verdicts alone.
+    if let Some(keep) = &keep {
+        answer.apply_filter(keep);
+    }
     let json = !matches!(super::answer_form(cli), super::AnswerForm::Table(_));
     if !answer.answered() && !json {
         stderr_line!(
@@ -203,17 +222,17 @@ fn sessions_answer(
         // One snapshot: every socket reads `no_rate_yet`, the same answer a
         // first REST or MCP ask gives.
         let mut only = take();
-        only.attach_rates(&mut memory, None, crate::relay::rate::monotonic_now());
+        only.attach_capture(&mut memory, None, crate::relay::rate::monotonic_now());
         return only;
     };
     let mut first = take();
     if !first.answered() {
         return first;
     }
-    first.attach_rates(&mut memory, None, crate::relay::rate::monotonic_now());
+    first.attach_capture(&mut memory, None, crate::relay::rate::monotonic_now());
     wait(gap);
     let mut second = take();
-    second.attach_rates(&mut memory, None, crate::relay::rate::monotonic_now());
+    second.attach_capture(&mut memory, None, crate::relay::rate::monotonic_now());
     second
 }
 
@@ -566,6 +585,79 @@ mod tests {
             relay.lists_and_queries()?,
             (vec!["list 1024".to_string()], 0),
             "`--relay-holdings` with a flag above the ceiling asks for 1024"
+        );
+        Ok(())
+    }
+
+    /// `--relay-sessions-problems-only` with a `--relay-sessions-verdict`
+    /// that names no problem exits 2 and asks the relay nothing.
+    #[test]
+    fn cli_problems_only_with_only_flowing_exits_2_and_asks_nothing() -> Result<(), TestError> {
+        let relay = Listing::new(3);
+        let cli = cli(&[
+            "--relay-sessions",
+            "--relay-sessions-problems-only",
+            "--relay-sessions-verdict",
+            "flowing",
+        ])?;
+        assert_eq!(
+            super::relay_sessions(&cli, &relay, None, &permit()?),
+            2,
+            "problems only with only flowing exits 2 and asks nothing"
+        );
+        assert_eq!(
+            relay.lists_and_queries()?,
+            (Vec::new(), 0),
+            "problems only with only flowing exits 2 and asks nothing"
+        );
+        Ok(())
+    }
+
+    /// The two flags parse into the words REST and MCP take, and need
+    /// `--relay-sessions`.
+    #[test]
+    fn cli_filter_flags_parse_and_need_relay_sessions() -> Result<(), TestError> {
+        let c = cli(&[
+            "--relay-sessions",
+            "--relay-sessions-problems-only",
+            "--relay-sessions-verdict",
+            "stalled,never_received",
+        ])?;
+        assert!(
+            c.gate_args.relay_sessions_problems_only,
+            "filter flags parse and need relay sessions"
+        );
+        assert_eq!(
+            c.gate_args.relay_sessions_verdict.as_deref(),
+            Some(&["stalled".to_string(), "never_received".to_string()][..]),
+            "filter flags parse and need relay sessions",
+        );
+        assert!(
+            cli(&["--relay-sessions-problems-only"]).is_err(),
+            "filter flags parse and need relay sessions"
+        );
+        assert!(
+            cli(&["--relay-sessions", "--relay-sessions-verdict", "silent"]).is_err(),
+            "filter flags parse and need relay sessions"
+        );
+        Ok(())
+    }
+
+    /// A filtered scan still queries every call up to the cap and exits 0:
+    /// the filter chooses what is printed, not what is asked.
+    #[test]
+    fn cli_a_filtered_scan_asks_as_much_as_an_unfiltered_one() -> Result<(), TestError> {
+        let relay = Listing::new(4);
+        let cli = cli(&["--relay-sessions", "--relay-sessions-problems-only"])?;
+        assert_eq!(
+            super::relay_sessions(&cli, &relay, None, &permit()?),
+            0,
+            "a filtered scan asks as much as an unfiltered one"
+        );
+        assert_eq!(
+            relay.lists_and_queries()?,
+            (vec!["list 32".to_string()], 4),
+            "a filtered scan asks as much as an unfiltered one"
         );
         Ok(())
     }

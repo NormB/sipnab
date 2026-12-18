@@ -505,6 +505,83 @@ curl -s "http://127.0.0.1:18741/v1/relay/sessions?call_id=sg2-short-1-114@192.0.
 `br-0b7ba286bc5b` is the harness's Docker bridge. Replace it with the
 interface your SIP crosses.
 
+### Ask only for the calls with a problem
+
+On a relay that holds many calls, ask for the ones with a silent
+direction, and learn which party is silent.
+
+- `problems_only=true` (REST), `"problems_only": true` (MCP) or
+  `--relay-sessions-problems-only` (CLI) keeps the directions that read
+  `never_received` or `stalled`, and the calls that have one.
+- `verdict=` (REST and MCP) or `--relay-sessions-verdict` (CLI) keeps the
+  verdicts you name, comma-separated: `never_received`, `stalled`,
+  `flowing`, `not_reported`. With `problems_only` too, both apply.
+- A kept call carries only those directions, and no socket table. Ask for
+  it by `call_id` to see its sockets and rates.
+- A call the relay did not answer about stays in, with its `outcome` and
+  `detail`: sipnab could not judge it.
+- The filter changes what the answer shows, not what sipnab asks: a
+  filtered scan sends the same `list` and `query` requests.
+
+```bash
+curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true&problems_only=true" \
+  | jq '{filter, calls: [.calls[] | {call_id, sip_state, directions}]}'
+```
+
+The answer below comes from sipnab's own test
+`success_rest_problems_only_names_the_silent_party`, against a relay double
+that holds a one-way call and a two-way call. It was not taken from a live
+relay:
+
+```json
+{
+  "filter": {
+    "verdicts": ["never_received", "stalled"],
+    "calls_left_out": 1,
+    "not_queried": 0
+  },
+  "calls": [
+    {
+      "call_id": "one-way@example.invalid",
+      "sip_state": "InCall",
+      "directions": [
+        {
+          "from_tag": "callee-tag-1",
+          "local_address": "192.0.2.11",
+          "local_port": 30002,
+          "media_index": 1,
+          "verdict": "never_received",
+          "party": "callee",
+          "user": "bob",
+          "agreement": "neither"
+        }
+      ]
+    }
+  ]
+}
+```
+
+`filter` names the verdicts kept, the answered calls left out because they
+had none, and the listed calls this ask did not query.
+
+On REST, MCP and the TUI, sipnab joins each direction to the SIP and media
+it captured:
+
+| Field | What it says |
+|---|---|
+| `party` | `caller` when the relay's tag is the dialog's From tag, `callee` when it is the To tag (or the To tag of another fork that answered), `not_in_dialog` for any other tag, `dialog_not_seen` when sipnab holds no dialog with that Call-ID. |
+| `user` | The caller's From user or the callee's To user. MCP fences it, as it fences `from_user` and `to_user` in every dialog answer. |
+| `sip_state` | The call's SIP dialog state, as `GET /v1/dialogs` names it. Absent when sipnab holds no dialog. |
+| `captured` | What this capture saw sent to that relay socket for this call: `packets`, `lost_packets`, `jitter_ms` (the highest of the streams) and `last_seen`. Absent when the capture holds no such stream: not captured, never 0. |
+| `agreement` | The relay's count beside the capture's, as a word: `both_counted`, `relay_only` (the capture point is not on that path), `capture_only` (the media reached the capture point and not the relay) or `neither`. |
+
+A `--relay-sessions` run asks before it reads any packet, so its directions
+carry no `party`, `user`, `captured` or `agreement`. The filter flags still
+apply.
+
+If RTP does not pass the host sipnab runs on, every direction reads
+`relay_only` or `neither`. The relay's verdict is then the only measurement.
+
 ### Watch it in the terminal UI
 
 Open the relay view with `S`, then press `H`:
@@ -530,6 +607,11 @@ Open the relay view with `S`, then press `H`:
 - `a` asks about every held call once, up to `--relay-holdings-max` (32 by
   default). Up and Down move the cursor, and Enter opens that call's
   directions and socket table.
+- Calls with a problem come first: a direction `never_received`, then
+  `stalled`, then calls the relay did not answer about. `p` shows only
+  those, and `p` again shows every call. Each direction names its SIP party
+  and what this capture saw, as the
+  [JSON fields](#ask-only-for-the-calls-with-a-problem) do.
 - In one call's view, `K` sets each relay socket's counts beside what this
   capture saw on it for that call, two tiers named and never subtracted.
   Captured on the harness bridge, starting partway through the call:
@@ -604,6 +686,16 @@ sipnab -N -L 127.0.0.1:0 --rtpengine-control 127.0.0.1:22222 --relay-sessions 2>
   calls you need by Call-ID.
 - **`max_calls: the number of calls must be at least 1`.** A REST 400 or an
   MCP `invalid_params` error for `max_calls=0`. sipnab sent nothing.
+- **``verdict: `silent` is not one of never_received, stalled, flowing,
+  not_reported``.** A REST 400 or an MCP `invalid_params` error; the CLI
+  flag exits 2 with clap's list of values. sipnab sent nothing.
+- **`verdict: problems_only keeps only never_received and stalled, and
+  verdict names neither`.** The two filters together keep nothing. Drop one
+  of them.
+- **Every direction reads `dialog_not_seen`.** This server did not capture
+  the call's SIP. Capture where the SIP crosses, or read the relay's tags.
+- **Every direction reads `relay_only`.** The capture point is not on the
+  media path. Capture where RTP crosses, or read the relay's verdicts alone.
 - **`K` shows `not linked to a dialog N` after the count.** The capture
   holds streams on that relay socket that sipnab linked to no dialog. They
   are not counted for this call. A stream links to a dialog when sipnab sees

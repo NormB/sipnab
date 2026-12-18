@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use super::relay_stats::TuiRelayAccess;
 use crate::output::query::relay_sessions::{
-    RelaySessions, Routed, SessionCall, SessionsAsk, relay_sessions_routed,
+    MediaVerdict, RelaySessions, Routed, SessionCall, SessionsAsk, relay_sessions_routed,
 };
 
 /// How often the open view refreshes when the run set no
@@ -49,6 +49,9 @@ pub struct SessionsCache {
     pub selected: usize,
     /// The previous sample of each socket, for its rate; bounded per tier.
     pub rates: crate::relay::rate::RateMemories,
+    /// Whether the list shows only calls with a `never_received` or `stalled`
+    /// direction (`p`).
+    pub problems_only: bool,
 }
 
 impl SessionsCache {
@@ -61,23 +64,28 @@ impl SessionsCache {
     /// Take a finished snapshot, if one landed. A snapshot the relay answered
     /// replaces the kept answer; one it did not is kept beside it.
     pub fn absorb(&mut self, now: Instant) {
-        self.absorb_rated(now, crate::relay::rate::monotonic_now(), None);
+        self.absorb_rated(now, crate::relay::rate::monotonic_now(), None, None);
     }
 
-    /// [`Self::absorb`], giving the landed snapshot's sockets their rates:
-    /// the relay's from the reply stamps, the capture's from `capture`
-    /// sampled at `capture_at`.
+    /// [`Self::absorb`], giving the landed snapshot's sockets their rates
+    /// and its directions what the capture saw (the relay's rate from the
+    /// reply stamps, the capture's from `capture` sampled at `capture_at`),
+    /// and naming each direction's SIP party from `sip`.
     pub fn absorb_rated(
         &mut self,
         now: Instant,
         capture_at: Duration,
         capture: Option<&crate::output::query::relay_sessions::CaptureCounts<'_>>,
+        sip: Option<&crate::output::query::relay_join::SipLookup<'_>>,
     ) {
         let Some(snapshot) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) else {
             return;
         };
         let mut snapshot = snapshot;
-        snapshot.attach_rates(&mut self.rates, capture, capture_at);
+        snapshot.attach_capture(&mut self.rates, capture, capture_at);
+        if let Some(sip) = sip {
+            snapshot.attach_sip(sip);
+        }
         self.rx = None;
         if snapshot.answered() {
             self.answered = Some(snapshot);
@@ -88,17 +96,34 @@ impl SessionsCache {
         }
     }
 
+    /// The verdicts the list keeps: the problems with `p` on, else all.
+    #[must_use]
+    pub fn shown_verdicts(&self) -> Option<&'static [MediaVerdict]> {
+        self.problems_only
+            .then_some(&crate::output::query::relay_join::PROBLEM_VERDICTS[..])
+    }
+
+    /// Show only the problem calls, or every call again, with the cursor
+    /// back on the first row.
+    pub fn toggle_problems_only(&mut self) {
+        self.problems_only = !self.problems_only;
+        self.selected = 0;
+    }
+
     /// The Call-ID under the cursor, from the kept answer.
     #[must_use]
     pub fn selected_call(&self) -> Option<String> {
-        let rows = self.answered.as_ref()?.rows();
+        let rows = self.answered.as_ref()?.rows_matching(self.shown_verdicts());
         rows.get(self.selected.min(rows.len().saturating_sub(1)))
             .map(|s| (*s).to_string())
     }
 
     /// Move the cursor by `delta` rows, clamped to the rows there are.
     pub fn move_cursor(&mut self, delta: isize) {
-        let n = self.answered.as_ref().map_or(0, |s| s.rows().len());
+        let n = self
+            .answered
+            .as_ref()
+            .map_or(0, |s| s.rows_matching(self.shown_verdicts()).len());
         let max = n.saturating_sub(1);
         self.selected = self.selected.saturating_add_signed(delta).min(max);
     }
@@ -192,10 +217,10 @@ pub fn compose_list(cache: &SessionsCache, now: Instant) -> String {
     match &cache.answered {
         Some(s) => {
             out.push_str(&s.render_status());
-            out.push_str(&s.render_rows(Some(cache.selected)));
+            out.push_str(&s.render_rows_matching(Some(cache.selected), cache.shown_verdicts()));
             out.push_str(
                 "\nEnter opens the call under the cursor; a asks every held call once \
-                 (up to the cap).\n",
+                 (up to the cap); p shows only calls never_received or stalled, or all.\n",
             );
         }
         None if cache.failed.is_none() => out.push_str("asking the relay…\n"),
@@ -437,6 +462,7 @@ mod tests {
             stall_seconds: 2,
             notes: Vec::new(),
             engines: None,
+            filter: None,
         }
     }
 
@@ -504,6 +530,7 @@ mod tests {
             outcome: "ok".to_string(),
             detail: None,
             sip_dialog: SipDialog::NotSeenEnded,
+            sip_state: None,
             directions: Vec::new(),
             unjudged: None,
             tags: vec![SessionTag {
@@ -543,7 +570,12 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         cache.rx = Some(rx);
         tx.send(snapshot)?;
-        cache.absorb_rated(Instant::now(), Duration::from_millis(at_ms), Some(capture));
+        cache.absorb_rated(
+            Instant::now(),
+            Duration::from_millis(at_ms),
+            Some(capture),
+            None,
+        );
         Ok(())
     }
 
@@ -555,12 +587,12 @@ mod tests {
         let first = |_: &str, _: &str, _: u16| SocketCapture {
             linked: Some(0),
             linked_bytes: Some(0),
-            unlinked: None,
+            ..SocketCapture::default()
         };
         let second = |_: &str, _: &str, _: u16| SocketCapture {
             linked: Some(100),
             linked_bytes: Some(16_000),
-            unlinked: None,
+            ..SocketCapture::default()
         };
         land(&mut cache, counted(1000, 0), 0, &first)?;
         let text = compose_call(&cache, "c@example.invalid");
@@ -626,6 +658,7 @@ mod tests {
             outcome: "ok".to_string(),
             detail: None,
             sip_dialog: SipDialog::NotSeenEnded,
+            sip_state: None,
             directions: Vec::new(),
             unjudged: None,
             tags: vec![SessionTag {
@@ -640,7 +673,7 @@ mod tests {
             (30000, Way::ToRelay) => SocketCapture {
                 linked: Some(2249),
                 linked_bytes: Some(359_840),
-                unlinked: None,
+                ..SocketCapture::default()
             },
             _ => SocketCapture::default(),
         };
@@ -749,5 +782,42 @@ mod tests {
         );
         assert!(engine.held_by_several_engines, "both engines list it");
         Ok(())
+    }
+
+    /// With `p` on, the list shows the problem calls only, the cursor moves
+    /// over them alone.
+    #[test]
+    fn problems_only_lists_and_selects_the_problem_calls_alone() {
+        use crate::output::query::relay_join::fixtures::{one_way, stalled, two_way};
+        use crate::output::query::relay_sessions::judge_call;
+        let mut s = snapshot("ok", &[]);
+        s.calls = vec![
+            judge_call(&two_way("a-fine@example.invalid"), SipDialog::NotSeenEnded),
+            judge_call(
+                &stalled("b-stalled@example.invalid"),
+                SipDialog::NotSeenEnded,
+            ),
+            judge_call(
+                &one_way("c-silent@example.invalid"),
+                SipDialog::NotSeenEnded,
+            ),
+        ];
+        s.held = Some(3);
+        let mut cache = SessionsCache {
+            answered: Some(s),
+            ..SessionsCache::default()
+        };
+        cache.toggle_problems_only();
+        let text = compose_list(&cache, Instant::now());
+        assert!(!text.contains("a-fine"), "{text}");
+        let silent = text.find("> c-silent").unwrap_or(usize::MAX);
+        let stalled_at = text.find("b-stalled").unwrap_or(0);
+        assert!(silent < stalled_at, "never received sorts first: {text}");
+        cache.move_cursor(5);
+        assert_eq!(
+            cache.selected_call().as_deref(),
+            Some("b-stalled@example.invalid"),
+            "the cursor stops on the last problem row"
+        );
     }
 }

@@ -33,6 +33,8 @@ pub mod relay_capture;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod relay_holdings;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod relay_join;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod relay_sessions;
 pub mod talkers;
 pub mod th_mappings;

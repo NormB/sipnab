@@ -1648,6 +1648,9 @@ pub enum RelayStatsAction {
     Open,
     /// `a` — in the sessions views, query every held call once (a scan).
     Scan,
+    /// `p` — in the sessions list, show only the calls with a direction
+    /// `never_received` or `stalled`; pressed again, every call.
+    ToggleProblems,
 }
 
 /// Pure key→action mapping for the relay-statistics view (keymap-aware).
@@ -1667,6 +1670,7 @@ pub fn relay_stats_action(km: &Keymap, key: KeyEvent) -> Option<RelayStatsAction
         KeyCode::Char('H') => ToggleSessions,
         KeyCode::Enter => Open,
         KeyCode::Char('a') => Scan,
+        KeyCode::Char('p') => ToggleProblems,
         KeyCode::Up | KeyCode::Char('k') => ScrollUp,
         KeyCode::Down | KeyCode::Char('j') => ScrollDown,
         KeyCode::PageUp => PageUp,
@@ -1772,7 +1776,10 @@ pub(in crate::tui) fn handle_relay_stats_key(app: &mut App, key: KeyEvent) {
         }
         // Recorded only: the refresh loop starts the scan off this thread.
         RelayStatsAction::Scan if mode.is_sessions() => app.relay_sessions.scan_requested = true,
-        RelayStatsAction::Open | RelayStatsAction::Scan => {}
+        RelayStatsAction::ToggleProblems if mode == RelayStatsMode::Sessions => {
+            app.relay_sessions.toggle_problems_only();
+        }
+        RelayStatsAction::Open | RelayStatsAction::Scan | RelayStatsAction::ToggleProblems => {}
     }
 }
 
@@ -4161,6 +4168,35 @@ mod panel_view_tests {
         Ok(())
     }
 
+    /// `p` in the sessions list toggles the problems-only rows and puts the
+    /// cursor back on the first row; in one call's view it does nothing.
+    #[test]
+    fn p_toggles_problems_only_in_the_sessions_list() {
+        let mut app = App::new_test();
+        app.current_view = sessions_view(None, RelayStatsMode::Sessions);
+        app.relay_sessions.selected = 3;
+        press(&mut app, KeyCode::Char('p'));
+        assert!(
+            app.relay_sessions.problems_only,
+            "p toggles problems only in the sessions list"
+        );
+        assert_eq!(
+            app.relay_sessions.selected, 0,
+            "p toggles problems only in the sessions list"
+        );
+        press(&mut app, KeyCode::Char('p'));
+        assert!(
+            !app.relay_sessions.problems_only,
+            "p toggles problems only in the sessions list"
+        );
+        app.current_view = sessions_view(Some("c@example.invalid"), RelayStatsMode::SessionCall);
+        press(&mut app, KeyCode::Char('p'));
+        assert!(
+            !app.relay_sessions.problems_only,
+            "one call's view has no rows to hide"
+        );
+    }
+
     /// A kept sessions answer naming `ids`, none of them queried.
     fn sessions_holding(ids: &[&str]) -> crate::output::query::relay_sessions::RelaySessions {
         use crate::output::query::relay_sessions::{NotQueried, RelaySessions, SipDialog};
@@ -4188,6 +4224,7 @@ mod panel_view_tests {
             stall_seconds: 2,
             notes: Vec::new(),
             engines: None,
+            filter: None,
         }
     }
 
