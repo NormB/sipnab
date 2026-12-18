@@ -1464,7 +1464,7 @@ answer with this page.
   token does not read it.
 - **Room on the center's disk.** The center compresses the files with zstd.
   In a run of the tests on 2026-12-18, 800 call records of about 0.8 kB each
-  made one file of 28,981 bytes. Without compression, as releases 0.5.249 to
+  made one file of 30,091 bytes. Without compression, as releases 0.5.249 to
   0.5.253 wrote them, the same records made 661,446 bytes. See [Upgrade a center to
   compressed history files](#upgrade-a-center-to-compressed-history-files)
   for what the compression gives on other rows.
@@ -2296,15 +2296,15 @@ writes, call records and heartbeats, with zstd at level 1. Releases 0.5.249
 to 0.5.253 wrote the same rows without compression. This section says what
 an upgrade changes on disk, how to see it, and what a downgrade does.
 
-What the compression gives, measured on 2026-12-18 on the code of release
-0.5.299, on synthetic rows: the test
+What the compression gives, measured on 2026-12-18 on the code after release
+0.5.299 that added the call records' `keys` column, on synthetic rows: the test
 `edge_a_filing_is_measured_with_and_without_the_codec`, with 200 members and
 4 call records for each. It writes each file both ways:
 
 | One sealed file | Without compression, as 0.5.249 to 0.5.253 wrote it, bytes | With zstd, bytes | Share |
 |---|---|---|---|
 | One heartbeat of each of 200 members | 90,020 | 7,819 | 8.7% |
-| 800 call records | 661,446 | 28,981 | 4.4% |
+| 800 call records | 661,446 | 30,091 | 4.5% |
 
 The share depends on the rows. An inventory or a call record repeats most of
 its field names and many of its values from row to row, and that is what the
