@@ -5881,6 +5881,11 @@ What the live relay holds, and whether media reaches it each way.
   the answer left out. An unknown word, or a pair that keeps nothing, is a 400 and
   sends nothing. See
   [Ask only for the calls with a problem](@/docs/relay-statistics.md#ask-only-for-the-calls-with-a-problem).
+- Each answer carries a `snapshot_id`. `?changed_since=<id>` adds
+  `changes`: calls `added` and `gone`, `verdicts` that changed, `moved`
+  calls and engines `not_compared`. An id this server no longer keeps (it
+  keeps 16) reads `cursor_expired`. See
+  [See what changed since the last ask](@/docs/relay-statistics.md#see-what-changed-since-the-last-ask).
 - Every value is `relay_reported`. A value the relay did not report is
   absent, never 0.
 

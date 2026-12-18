@@ -577,6 +577,58 @@ apply.
 If RTP does not pass the host sipnab runs on, every direction reads
 `relay_only` or `neither`. The relay's verdict is then the only measurement.
 
+### See what changed since the last ask
+
+An agent or a script that asks every minute wants what changed, not the
+whole answer again.
+
+- Every answer from REST and MCP carries a `snapshot_id`.
+- Pass it on the next ask as `changed_since` (REST `?changed_since=`, MCP
+  `"changed_since"`). The answer then carries `changes`:
+  - `added`: calls the relay holds now and did not hold then;
+  - `gone`: calls it held then and does not hold now;
+  - `verdicts`: directions whose verdict changed, with `was` and `now`
+    (absent when the direction was not judged then, or is not judged now);
+  - `moved`: calls another engine answers now;
+  - `not_compared`: engines that answered `list` in only one of the two
+    asks. Their calls are not in `added` or `gone`, because an engine that
+    did not answer says nothing about what it holds.
+- sipnab keeps the last 16 answers of each server. An older id, or one the
+  server never gave, reads `"outcome": "cursor_expired"` with empty lists.
+  Ask again without `changed_since` and keep the new id.
+- `changes` covers every call, the ones a `problems_only` filter leaves out
+  too.
+- `--relay-sessions --relay-stats-interval N` asks twice and its second
+  answer carries `changes` since the first. The TUI compares each refresh
+  with the one before and marks the rows `new` or `changed`.
+
+```bash
+# Run all of these, in order.
+id=$(curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true" | jq -r .snapshot_id)
+sleep 60
+curl -s "http://127.0.0.1:18731/v1/relay/sessions?scan=true&changed_since=$id" | jq .changes
+```
+
+The answer below comes from sipnab's own test
+`success_rest_changed_since_names_the_call_that_started`, against a relay
+double that holds one more call at each ask, not from a live relay.
+`SNAPSHOT_ID` stands for the first answer's id and `TIME` for when sipnab
+took it. Both differ on every run:
+
+```json
+{
+  "since": "SNAPSHOT_ID",
+  "outcome": "ok",
+  "since_obtained_at": "TIME",
+  "added": ["g-1@example.invalid"],
+  "gone": [],
+  "verdicts": []
+}
+```
+
+An id is a keyed hash, so it says nothing about how many asks other
+callers made, and it names an answer only on the server that gave it.
+
 ### Watch it in the terminal UI
 
 Open the relay view with `S`, then press `H`:
@@ -607,6 +659,8 @@ Open the relay view with `S`, then press `H`:
   those, and `p` again shows every call. Each direction names its SIP party
   and what this capture saw, as the
   [JSON fields](#ask-only-for-the-calls-with-a-problem) do.
+- Each refresh lists what changed since the one before it, and the rows of
+  calls that started read `new`, those whose verdict changed `changed`.
 - In one call's view, `K` sets each relay socket's counts beside what this
   capture saw on it for that call, two tiers named and never subtracted.
   Captured on the harness bridge, starting partway through the call:
@@ -691,6 +745,9 @@ sipnab -N -L 127.0.0.1:0 --rtpengine-control 127.0.0.1:22222 --relay-sessions 2>
   the call's SIP. Capture where the SIP crosses, or read the relay's tags.
 - **Every direction reads `relay_only`.** The capture point is not on the
   media path. Capture where RTP crosses, or read the relay's verdicts alone.
+- **`"outcome": "cursor_expired"` in `changes`.** sipnab no longer keeps
+  that answer: it keeps the last 16 per server, and a restart forgets them.
+  Ask without `changed_since` and keep the new `snapshot_id`.
 - **`K` shows `not linked to a dialog N` after the count.** The capture
   holds streams on that relay socket that sipnab linked to no dialog. They
   are not counted for this call. A stream links to a dialog when sipnab sees

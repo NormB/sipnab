@@ -31,6 +31,8 @@ pub mod named_filters;
 pub mod rates;
 pub mod relay_capture;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod relay_changes;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod relay_holdings;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod relay_join;

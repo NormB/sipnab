@@ -1522,6 +1522,8 @@ pub struct QueryRelayParams {
     pub problems_only: Option<bool>,
     /// With `sessions`, keep only these verdicts, comma-separated.
     pub verdict: Option<String>,
+    /// With `sessions`, an earlier answer's `snapshot_id`: say what changed.
+    pub changed_since: Option<String>,
 }
 
 /// One relay-side port, as the relay describes it.
@@ -1827,6 +1829,11 @@ impl SipnabMcp {
             snapshot
                 .attach_sip(&|c: &str| crate::output::query::relay_join::sip_parties(&dialogs, c));
         }
+        // Compared and kept whole, before a filter leaves calls out.
+        access
+            .history
+            .lock()
+            .observe(&mut snapshot, params.changed_since.as_deref());
         if let Some(keep) = &keep {
             snapshot.apply_filter(keep);
         }
@@ -4782,6 +4789,59 @@ mod relay_handler_tests {
         Ok(())
     }
 
+    /// An answer carries its `snapshot_id`; an ask naming it gets
+    /// `changes`, and one naming an id never given gets `cursor_expired`.
+    #[tokio::test]
+    async fn changed_since_compares_with_the_named_answer() -> Result<(), TestError> {
+        let (s, _) = one_way_server()?;
+        let ask = |since: Option<String>| QueryRelayParams {
+            sessions: Some(true),
+            scan: Some(true),
+            changed_since: since,
+            ..Default::default()
+        };
+        let first = payload(
+            &s.query_relay(Parameters(ask(None)))
+                .await
+                .map_err(|e| format!("answered: {e:?}"))?,
+        )?;
+        let id = first["sessions"]["snapshot_id"]
+            .as_str()
+            .ok_or("an id")?
+            .to_string();
+        let second = payload(
+            &s.query_relay(Parameters(ask(Some(id.clone()))))
+                .await
+                .map_err(|e| format!("answered: {e:?}"))?,
+        )?;
+        let c = &second["sessions"]["changes"];
+        assert_eq!(c["outcome"], "ok", "{second}");
+        assert_eq!(c["since"], id.as_str(), "{second}");
+        assert_eq!(
+            c["verdicts"],
+            serde_json::json!([]),
+            "nothing changed: {second}"
+        );
+        Ok(())
+    }
+
+    /// A cursor no answer was given under is `cursor_expired`, a success.
+    #[tokio::test]
+    async fn an_unknown_cursor_is_cursor_expired() -> Result<(), TestError> {
+        let (s, _) = one_way_server()?;
+        let v = payload(
+            &s.query_relay(Parameters(QueryRelayParams {
+                sessions: Some(true),
+                changed_since: Some("feedfacefeedface".to_string()),
+                ..Default::default()
+            }))
+            .await
+            .map_err(|e| format!("answered: {e:?}"))?,
+        )?;
+        assert_eq!(v["sessions"]["changes"]["outcome"], "cursor_expired", "{v}");
+        Ok(())
+    }
+
     /// `max_calls` reaches the relay as its own `list` argument.
     #[tokio::test]
     async fn max_calls_is_passed_to_the_relay_unchanged() -> Result<(), TestError> {
@@ -6436,6 +6496,8 @@ mod sessions_answer_tests {
             notes: Vec::new(),
             engines: None,
             filter: None,
+            snapshot_id: None,
+            changes: None,
         }
     }
 

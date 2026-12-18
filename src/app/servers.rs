@@ -767,6 +767,7 @@ pub fn start_servers(
             alias_thresholds: selection.alias_thresholds,
             relay_query: crate::output::api::RelayRestConfig {
                 rates: Default::default(),
+                history: Default::default(),
                 // The composition root chooses the implementation; the API layer
                 // only holds the trait object. `Copy` permit, so the MCP arm
                 // below still gets its own.

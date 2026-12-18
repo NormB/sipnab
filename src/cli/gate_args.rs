@@ -89,7 +89,8 @@ pub struct GateArgs {
     /// answer the `list`. With `--json`, one JSON object on the last line of
     /// stdout. With `--relay-stats-interval N`, it asks twice, N seconds
     /// apart, and prints the second answer with each RTP socket's rate:
-    /// packets per second and kbps (UDP payload, RTP header included).
+    /// packets per second and kbps (UDP payload, RTP header included), and
+    /// what changed since the first (`changes`).
     #[arg(help_heading = "Queries", long, requires = "rtpengine_control")]
     pub relay_sessions: bool,
 
