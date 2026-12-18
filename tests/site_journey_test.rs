@@ -9458,8 +9458,7 @@ fn the_head_names_the_logo_icons_and_each_one_ships() -> Result<(), TestError> {
 /// A plain drawing has no script, no stylesheet, no embedded HTML, no event
 /// handler, no entity declaration and no reference out of the file. A
 /// reference to an element of the same file (`url(#clip)`, `href="#a"`) stays
-/// in the file and is allowed; the badges under `website/static/badges/` are
-/// drawn that way.
+/// in the file and is allowed.
 fn svg_faults(svg: &str) -> Result<Vec<String>, TestError> {
     let rules: &[(&str, &str)] = &[
         (r"(?i)<script", "a <script> element"),

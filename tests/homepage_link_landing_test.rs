@@ -538,7 +538,7 @@ const LANDINGS: &[Landing] = &[
 
 /// Every absolute link on the homepage, in the form that answers 200 with no
 /// redirect (measured with `curl -sS -o /dev/null -w '%{http_code}'` on
-/// 2026-10-13; the Codecov and XERJ links on 2026-10-20).
+/// 2026-10-13; the Codecov link on 2026-10-20).
 /// `rfc-editor.org/rfc/rfcNNNN` without `.html` answers 302 to a metadata
 /// page, not to the RFC, and `codecov.io/gh/...` answers 301 to
 /// `app.codecov.io/gh/...`.
@@ -550,7 +550,6 @@ const LANDINGS: &[Landing] = &[
 const EXTERNAL: &[&str] = &[
     "https://app.codecov.io/gh/NormB/sipnab",
     "https://github.com/sipcapture/homer",
-    "https://hub.xerj.org/contributors/NormB",
     "https://www.bestpractices.dev/projects/13931",
     "https://www.rfc-editor.org/rfc/rfc3261.html",
     "https://www.rfc-editor.org/rfc/rfc3550.html",
