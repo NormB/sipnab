@@ -941,7 +941,8 @@ Checks a vCon container by the rules of the version its `vcon` member names.
   and against rules of that draft a schema cannot state.
 - sipnab checks a container with no `vcon` by the version its members are of.
   Checked as `0.5.0`, the missing `vcon` is a finding, `4.1.1-present`, as
-  vcon-server refuses such a container by default. sipnab checks any other
+  vcon-server 0.6.0 refuses such a container by default (its tenant setting
+  `unversioned_vcons`). sipnab checks any other
   value as `0.5.0`, and the `vcon` member is a finding.
 - [Which draft checks a container](vcon.md#which-draft-checks-a-container)
   lists the rules, and what sipnab does not check.

@@ -287,7 +287,8 @@ receives a container.
     tried first, or `0.4.0` when it keeps neither.
   - Checked as `0.5.0`, the container is invalid: section 4.1.1 says the
     member "MUST have the value" `"0.5.0"` for that syntax, and vcon-server
-    refuses a container without it by default. The examples of
+    0.6.0 refuses a container without it by default (its tenant setting
+    `unversioned_vcons`). The examples of
     draft-ietf-vcon-vcon-core-04 have no `vcon`, so a container checked as
     `0.4.0` is not held to it.
 - The signed-vCon readers follow the same members: a signed vCon with no
