@@ -42,10 +42,9 @@ Annotated screenshots of every view are in the [TUI visual tour](#tui-views) at 
 | Ctrl+L | Clear calls — Call List only, same as F5 there. During a live capture it asks first: see [Clear confirmation](#clear-confirmation) |
 | v | Show version (with git commit) in the status line |
 | n | Cycle name resolution (Off / Static / DNS) |
-| N | Name the selected address (map IP → host/FQDN) |
 | F | Show the filter the F7 dialog built as a summary or in full on status line 3 **(configurable: `filter_detail`)** |
 | F12 | Toggle mouse capture — off enables the terminal's native drag-to-select (wheel scrolling pauses until re-enabled) |
-| Mouse wheel | Scroll (every view: lists move the selection, text views scroll) |
+| Mouse wheel | Scroll: lists move the selection, text views scroll. The call timeline, packet loss map and capture filter editor ignore it, as does any open popup |
 
 ### Quit confirmation
 
@@ -409,7 +408,7 @@ Open with `D` from the Call List or RTP Streams view.
 |-----|--------|
 | Up / k, Down / j | Select stream (worst first) |
 | PgUp / PgDn | Page through streams |
-| Home / End | Jump to best/worst |
+| Home / End | Jump to worst/best |
 | Enter | Open stream detail for the selection |
 | L | Open the packet loss map (RTP loss pattern) for the selection |
 | Esc / q / D | Close (returns to the opening view) |
@@ -695,9 +694,10 @@ shows the view against a live relay.
 | Up / k, Down / j | Scroll; in the sessions list, move the cursor |
 | Enter | In the sessions list, open the call under the cursor: its directions and the relay's counters per socket |
 | a | In the sessions views, ask the relay about every held call once (up to `--relay-holdings-max`, 32 by default) |
+| p | In the sessions list, show only the calls with a direction `never_received` or `stalled`; press again for every call |
 | PgUp / PgDn | Page scroll |
 | Home / End | Jump to top/bottom |
-| Esc / S | Close; from one call of the sessions view, Esc returns to the list |
+| Esc / S / q | Close; from one call of the sessions view, Esc returns to the list |
 
 The sessions view refreshes the relay's call list and the call under the
 cursor every `--relay-stats-interval` seconds, or every 2 s without it, and
@@ -722,14 +722,14 @@ The help text can run past the screen, so it scrolls.
 |-----|--------|
 | Esc | Cancel and close |
 | Enter | Save to the specified path |
-| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON) |
+| Tab / Down | Cycle format forward (PCAP -> PCAP-NG -> TXT -> JSON -> NDJSON -> CSV -> Mermaid/HTML -> Markdown -> WAV -> SIPp XML -> RTP JSON -> NOTES) |
 | Shift+Tab / Up | Cycle format backward |
 | Left / Right | Move cursor in filename |
 | Home / End | Jump to start/end of filename |
 | Backspace | Delete character before cursor |
 | (any char) | Insert character |
 
-Save formats: **PCAP**, **PCAP-NG**, **TXT**, **JSON**, **NDJSON**, **CSV**, **Mermaid/HTML**, **Markdown**, **WAV**, **SIPp XML**, **RTP JSON**
+Save formats: **PCAP**, **PCAP-NG**, **TXT**, **JSON**, **NDJSON**, **CSV**, **Mermaid/HTML**, **Markdown**, **WAV**, **SIPp XML**, **RTP JSON**, **NOTES**
 
 **sipnab writes a CSV cell that a spreadsheet would run as a formula as text.**
 
@@ -1093,7 +1093,7 @@ sipnab draws into.
 <pre class="terminal-body"><span class="t-header"> Live capture: eth0    Dialogs: 47 shown of 47    Sort: # ▲    Autoscroll: on</span>
 <span class="t-muted"> Capture filter (BPF): port 5060</span>
 <span class="t-muted"> View filter: none</span>
-<span class="t-muted">  #  Method     From           To             Src IP         Dst IP         State        Msgs  +Prev       PDD</span>
+<span class="t-muted">  #  Method     From           To             Source         Destination    State        Msgs  +Prev       PDD</span>
 <span class="t-selected">▸</span><span class="t-accent"> 1  INVITE     alice          bob            192.0.2.1      192.0.2.2      </span><span class="t-good">InCall</span><span class="t-accent">         12  +0.000s     847ms</span>
   <span class="t-accent">2  INVITE     charlie        dave           192.0.2.3      192.0.2.4      </span><span class="t-warn">Ringing</span><span class="t-accent">         6  +1.234s     --</span>
   <span class="t-accent">3  REGISTER   admin          --             192.0.2.5      192.0.2.1      </span><span class="t-good">Registered</span><span class="t-accent">      4  +0.012s     --</span>

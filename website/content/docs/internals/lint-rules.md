@@ -78,6 +78,11 @@ two size rules skip them rather than invent a threshold.
 
 ## What the corpus can and cannot vouch for
 
+The corpus is a local directory of captures that is not in the repository.
+[`tests/corpus_lint_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/corpus_lint_test.rs) reads it when
+`SIPNAB_CORPUS` names it. The counts on this page come from those runs, made
+between 2026-08-02 and 2026-08-28, and a checkout cannot repeat them.
+
 Three of the syntactic rules report zero against the local corpus. The zeros do
 not all mean the same thing.
 
@@ -237,7 +242,7 @@ It fired on 2,182 dialogs of the validation corpus. 2,160 of them were `SUBSCRIB
 
 ## What the corpus says about the nine newest rules
 
-Measured against the local validation corpus:
+Measured on 2026-08-28 against the local validation corpus:
 
 - 62 readable captures,
 - 39,239 dialogs,
@@ -326,7 +331,7 @@ The widely held belief is that [RFC 4733](https://www.rfc-editor.org/rfc/rfc4733
 - [section 2.5.1.1](https://www.rfc-editor.org/rfc/rfc4733.html#section-2.5.1.1) says negotiation happens "by out-of-band means, using SDP,
   for example".
 - It never says what an omitted `telephone-event` means.
-- The only sender-side obligation in it is about the `events` parameter.
+- Its only sender-side obligation about negotiation concerns the `events` parameter.
 
 <!-- The paragraph below quotes [RFC 3264 section 7](https://www.rfc-editor.org/rfc/rfc3264.html#section-7) verbatim. Rewording "that were
      listed in the initial offer" to satisfy the passive-voice rule would
@@ -369,8 +374,11 @@ SDP." Nothing about attributes.
 
 <!-- vale Google.Passive = YES -->
 
-The attribute sentence is in [RFC 3264 section 8.2](https://www.rfc-editor.org/rfc/rfc3264.html#section-8.2): "the answer MAY omit all attributes present
-previously, and MAY list just a single media format."
+The attribute sentence is in [RFC 3264 section 8.2](https://www.rfc-editor.org/rfc/rfc3264.html#section-8.2), and it covers a stream the
+offer removed at port zero: "Like the offer, the answer MAY omit all attributes
+present previously, and MAY list just a single media format from amongst those
+in the offer." RFC 3264 says nothing about the attributes of a stream the
+answer rejects. The rule applies the section 8.2 MAY to that case by analogy.
 
 - That is a **MAY**, so keeping them is legal.
 - The rule reports at `notice` under `interop`.

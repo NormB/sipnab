@@ -591,10 +591,12 @@ sipnab -I tests/pcap-samples/sip-problem-call.pcap
 ```
 
 ```text
-  # ▲    Method    From  To    Source              Destination         State      Msgs +Prev    PDD
-> [ ] 1  INVITE    alice bob   192.0.2.10          192.0.2.20          Completed  7    +0.000s  850ms
-  [ ] 2  INVITE    carol dave  192.0.2.30          192.0.2.40          FAILED ⚠   4    +3.000s
-  [ ] 3  INVITE    erin  frank 198.51.100.30       198.51.100.40       FAILED ⚠   4    +3.000s
+  # ▲    Method    From  To     Source             Destination        State      Msgs +Prev    PDD    Duration
+  [ ] 1  INVITE    alice bob    192.0.2.10         192.0.2.20         Completed  7    +0.000s  850ms  20.0s
+  [ ] 2  INVITE    carol dave   192.0.2.30         192.0.2.40         FAILED ⚠   4    +3.000s         1.8s
+  [ ] 3  INVITE    erin  frank  198.51.100.30      198.51.100.40      FAILED ⚠   4    +3.000s         1.8s
+  [ ] 4  INVITE    grace heidi  203.0.113.30       203.0.113.40       FAILED ⚠   4    +3.000s         1.8s
+> [ ] 5  INVITE    ivan  judy   192.0.2.50         192.0.2.60         FAILED ⚠   4    +3.000s         1.8s
 ```
 
 - `⚠` beside the state marks a call with a diagnosis.
@@ -652,6 +654,7 @@ Star the answered call and the busy one, then press `c`:
 │  Methods       A: ACK,BYE,INVITE              B: ACK,INVITE  (differs)                                     │
 │                                                                                                            │
 │  Differences: state, final status, message count, methods                                                  │
+│                                                                                                            │
 │  B hints:                                                                                                  │
 │    - Call failed: 486 Busy Here.                                                                           │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -797,7 +800,8 @@ In the Save dialog, `Tab` cycles the format:
 - Markdown,
 - WAV,
 - SIPp XML,
-- RTP JSON.
+- RTP JSON,
+- NOTES (your operator notes, the file `--notes` resumes from).
 
 `Enter` writes the file. `Shift+Tab` or `Up` / `Down` cycle the same list. With
 nothing selected, it saves everything.
@@ -953,12 +957,13 @@ by default.
 has the fix.
 
 **A key does something other than this page says.** `F1` lists the keys of
-the view you are in, and [Keybindings](keybindings.md) lists every view's.
+every view: read the section for the view you are in.
+[Keybindings](keybindings.md) lists every view's keys too.
 
 ## Where to go next
 
-- `F1` (or `?`) opens context help in any view. It is the fastest way to see
-  what a view can do without leaving it.
+- `F1` (or `?`, except in the Relay statistics view) opens the key reference
+  for every view. Closing it returns to the Call List.
 - [Keybindings](keybindings.md) -- the complete per-view reference, plus
   an annotated visual tour of every screen.
 - [Theme Guide](theme-guide.md) -- recolor the TUI to taste.

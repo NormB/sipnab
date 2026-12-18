@@ -224,9 +224,9 @@ TUI's file-open spawns `pcap-load`. Both are documented exceptions to
 [invariant "One writer per store, per run mode"](../internals/invariants.md). Across a process boundary they stop
 being exceptions and start being a replication problem.
 
-**The TUI depends on being able to *fail* to read.** Every render-side access is
-`try_read()`, and a contended read deliberately skips a frame
-([`threading.md:374-377`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L374-L377)<!-- "**The TUI never blocks:** all render-side store access is `try_read()`." -->). There is no `try_read`
+**The TUI depends on being able to *fail* to read.** The main render pass reads
+the stores with `try_read()`, and a contended read deliberately skips a frame
+([`threading.md:393-398`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L393-L398)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
 over a socket.
 
 **A merged view is the deliverable.** Multi-device capture merges N interfaces
@@ -240,7 +240,7 @@ invites back.
 
 **`fork()` in a multithreaded process is a trap.** Only async-signal-safe calls
 are legal in the child. sipnab spawns the capture thread *before* the privilege
-drop and chroot ([`threading.md:136-144`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L136-L144)<!-- "The reason is where" -->), so any fork
+drop and chroot ([`threading.md:152-160`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L152-L160)<!-- "The reason is where" -->), so any fork
 would have to happen in a narrow window before that — which is what D16
 actually specified, and it is the hardest part of D16 to get right.
 

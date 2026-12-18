@@ -31,7 +31,7 @@ Everything here is `tracefs` and `perf_event_open`.
 - The write is whatever length the application passed.
 - Those two disagree constantly.
 
-The disagreement is not benign. Measured on a live OpenSIPS:
+The disagreement is not benign. Measured on a live OpenSIPS in August 2026:
 
 - A 512-byte fetch ran against a 128-byte SIP message.
 - It returned the message followed by **384 bytes of
@@ -106,7 +106,7 @@ The wipe uses `write_volatile`.
   - An offset computed from one is wrong for the other.
 
 The container case is the one that captures nothing while looking healthy.
-Measured on the development host, three distinct files share the path
+Measured on the development host in August 2026, three distinct files shared the path
 `/usr/lib/aarch64-linux-gnu/libssl.so.3`:
 
 | inode | mapped by |
@@ -172,7 +172,7 @@ sipnab_<pid>_l<slot>_b<band>
 - Declared the other way round, a clean shutdown leaves every probe attached to
   a production library.
   - A measurement showed this; it is not a theory.
-  - The first end-to-end run leaked four probes exactly that way.
+  - The first end-to-end run, in August 2026, leaked four probes exactly that way.
 
 **Never enable through tracefs.**
 
@@ -341,11 +341,13 @@ Nothing can fake the kernel's own record layout.
 
 Everything above runs without privilege. Loading an eBPF program does not.
 
-That asymmetry is not a detail. Through four releases:
+That asymmetry is not a detail. Until 0.5.162 fixed it, as that release's
+CHANGELOG entry records:
 
 - the object built on every run;
 - the suite stayed green;
-- the verifier rejected the program on every kernel that had it.
+- every release artifact that shipped the program failed to load it: the
+  verifier rejected it.
 
 Building had cover. Loading, attaching and reading had none.
 Those are where the failures live.
@@ -386,7 +388,7 @@ The judging half is a separate mode (`--classify`), so a test can drive it.
 - It uses the real message from a real attach.
 - It uses the real refusal from the release that failed.
 - A run that prints neither counts as no verdict rather than as a pass.
-  - The four broken releases turned on that distinction.
+  - The releases before that fix turned on that distinction.
 
 Each successful run gets a row here.
 
