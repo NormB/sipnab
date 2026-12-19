@@ -32282,11 +32282,19 @@ it.
 
 A reason in the `refused` list of `GET /v1/fleet/calls` or `GET
 /v1/fleet/members/{id}/history`. The file opened under the store key, and the
-Parquet in it has other columns than this build writes for a call record or
-for a heartbeat. This build did not write it.
+Parquet in it is not a file of that class this build reads: a column this
+build reads is missing or has another type, or the file holds another class.
+From release 0.5.301 on, the center skips a column this build does not know,
+and that column does not refuse the file.
 
-**What to do:** Move the file out of the directory. Tell us which release
-wrote it.
+A center of release 0.5.299 or earlier refuses every call record file that
+0.5.300 or later wrote, because 0.5.300 added the `keys` column. The files are
+intact.
+
+**What to do:** On a center of 0.5.299 or earlier, install 0.5.300 or later
+again. See [Roll a center back to an earlier
+release](fleet.md#roll-a-center-back-to-an-earlier-release). Otherwise, move
+the file out of the directory and tell us which release wrote it.
 
 ### `parquet: column {column} is compressed with {codec}; this build reads zstd and uncompressed files`
 
@@ -46137,7 +46145,10 @@ wrote the files without compression, and this release reads those in place:
 see [Upgrade a center to compressed history files](#upgrade-a-center-to-compressed-history-files).
 A call record file has a column `keys`, the record's `keys` or `null`.
 Files of release 0.5.299 or earlier have no such column, and this release
-reads them as rows without keys.
+reads them as rows without keys. This release knows a column by its name and
+skips a column it does not know, so it reads the files a later release writes
+with a column added: see [Roll a center back to an earlier
+release](#roll-a-center-back-to-an-earlier-release).
 The column `member` is the member's id. The rows are in
 order of member and then of receive time. A row group ends where the member
 changes once it holds 128 rows, and at 10,000 rows at the latest, and each
@@ -46667,6 +46678,64 @@ of the two gnu builds holds both changes.
   A release newer than this one wrote the file with a codec this release
   does not link. Install the release that wrote it. See [the error
   reference](errors.md#parquet-column-column-is-compressed-with-codec-this-build-reads-zstd-and-uncompressed-files).
+
+### Roll a center back to an earlier release
+
+**Purpose.** This section says which history files a center reads after you
+move it back to an earlier release, and how to avoid losing sight of call
+records you filed after the upgrade.
+
+- **From release 0.5.301 on, a center reads history files with columns it
+  does not know.** It reads the columns it knows by name and skips the rest.
+  A later release that adds a column to a history file does not hide its
+  files from a center you roll back to 0.5.301 or later. Release 0.5.300
+  reads only the columns it writes itself.
+- **A center of 0.5.299 or earlier does not read the call record files of
+  0.5.300 or later.** Those releases read only a file whose columns are the
+  ones they write, and 0.5.300 adds the `keys` column to every call record
+  file. Started on a store that 0.5.300 or later wrote, such a center answers
+  no row from those files and names each of them under `refused` in `GET
+  /v1/fleet/calls`, with this reason:
+
+  ```text
+  parquet: the file's schema is not the call record schema this build reads
+  ```
+
+  `sipnab fleet verify` counts the same files as refused and exits 1. The
+  heartbeat and rollup files still read, and the files themselves are intact.
+
+**Before you start.**
+
+- **The release to go back to.** Choose 0.5.301 or later: it skips a
+  column a later release adds. Release 0.5.300 reads a file only when it
+  holds exactly the columns 0.5.300 writes.
+- **0.5.299 or earlier, when you must.** The call records the center filed
+  since the upgrade disappear from its answers until you upgrade the center
+  again. Plan the upgrade back before the call record retention removes
+  those days.
+
+**Steps.**
+
+1. **[center]** Stop the center, install the earlier release, and start it
+   with the same command line.
+
+**Verify.**
+
+1. **[controller]** Ask for the call records of a window after the upgrade.
+   `refused` is empty when the earlier release is 0.5.300 or later:
+
+   ```bash
+   curl -s --cacert /etc/sipnab/fleet/internal-ca.pem -H "Authorization: Bearer $OPS_TOKEN" \
+     'https://127.0.0.1:8444/v1/fleet/calls?limit=1000' \
+     | jq '{rows: (.calls | length), complete, refused}'
+   ```
+
+**Troubleshoot.**
+
+- **`refused` names every call record file since the upgrade, each with
+  `parquet: the file's schema is not the call record schema this build
+  reads`.** The center runs 0.5.299 or earlier. Install 0.5.300 or later
+  again: the rows are back at the next question.
 
 ### Keep heartbeat history at the center
 

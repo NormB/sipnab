@@ -1434,9 +1434,74 @@ pub fn decode<R: Row>(bytes: Vec<u8>, query: &Query) -> Result<Decoded<R>, Strin
     decode_by(bytes, query, group_answers::<R>)
 }
 
+/// Where each column of the class `R` sits among the columns of a file of
+/// the Parquet schema `found`, in the order of [`Row::SCHEMA`]: as many as
+/// the file holds of [`Row::SCHEMA`] or of one of
+/// [`Row::EARLIER_SCHEMAS`].
+///
+/// A column is known by its name. A column this build does not know is
+/// skipped wherever it sits, so a center rolled back from a later release
+/// reads the files that release wrote with a column added.
+///
+/// # Errors
+///
+/// The file is of another class, a column this build knows has another
+/// type, or a column of every release is missing.
+fn columns_in<R: Row>(
+    found: &parquet::schema::types::SchemaDescriptor,
+) -> Result<Vec<usize>, String> {
+    let expected = parquet::schema::parser::parse_message_type(R::SCHEMA).map_err(parquet_error)?;
+    let Some(places) = known_places::<R>(found, &expected) else {
+        return Err(format!(
+            "parquet: the file's schema is not the {} schema this build reads",
+            R::NOUN
+        ));
+    };
+    Ok(places)
+}
+
+/// [`columns_in`] of the schema `expected`, which is [`Row::SCHEMA`];
+/// `None` when the file is refused.
+fn known_places<R: Row>(
+    found: &parquet::schema::types::SchemaDescriptor,
+    expected: &parquet::schema::types::Type,
+) -> Option<Vec<usize>> {
+    if found.root_schema().name() != expected.name() {
+        return None;
+    }
+    let fields = expected.get_fields();
+    let mut places: Vec<Option<usize>> = vec![None; fields.len()];
+    for (place, column) in found.columns().iter().enumerate() {
+        let Some(at) = fields.iter().position(|field| {
+            Some(field.name()) == column.path().parts().first().map(String::as_str)
+        }) else {
+            continue;
+        };
+        if column.path().parts().len() != 1
+            || places[at].is_some()
+            || column.self_type() != &*fields[at]
+        {
+            return None;
+        }
+        places[at] = Some(place);
+    }
+    let held: Vec<usize> = places.iter().map_while(|place| *place).collect();
+    let widths = R::EARLIER_SCHEMAS.iter().map(|schema| {
+        parquet::schema::parser::parse_message_type(schema)
+            .map_or(0, |schema| schema.get_fields().len())
+    });
+    let whole = places.iter().skip(held.len()).all(Option::is_none);
+    let fits = std::iter::once(fields.len())
+        .chain(widths)
+        .any(|width| width == held.len());
+    (whole && fits).then_some(held)
+}
+
 /// [`decode`], with the rows of each row group that is read from
 /// `group_rows`, which is given the row group, the rows it holds, the
-/// question and the place of the class's filter column.
+/// question, the place of the class's filter column in [`Row::SCHEMA`]
+/// and the place in the file of each column the file holds of
+/// [`Row::SCHEMA`] ([`columns_in`]).
 fn decode_by<R: Row>(
     bytes: Vec<u8>,
     query: &Query,
@@ -1445,6 +1510,7 @@ fn decode_by<R: Row>(
         usize,
         &Query,
         Option<usize>,
+        &[usize],
     ) -> Result<Vec<R>, String>,
 ) -> Result<Decoded<R>, String> {
     use parquet::file::properties::ReaderProperties;
@@ -1460,16 +1526,7 @@ fn decode_by<R: Row>(
     let reader = SerializedFileReader::new_with_options(bytes::Bytes::from(bytes), options)
         .map_err(parquet_error)?;
     let expected = parquet::schema::parser::parse_message_type(R::SCHEMA).map_err(parquet_error)?;
-    let found = reader.metadata().file_metadata().schema();
-    let earlier = R::EARLIER_SCHEMAS.iter().any(|schema| {
-        parquet::schema::parser::parse_message_type(schema).is_ok_and(|schema| *found == schema)
-    });
-    if *found != expected && !earlier {
-        return Err(format!(
-            "parquet: the file's schema is not the {} schema this build reads",
-            R::NOUN
-        ));
-    }
+    let places = columns_in::<R>(reader.metadata().file_metadata().schema_descr())?;
     codecs_read(reader.metadata())?;
     let filter = R::FILTER_COLUMN.and_then(|name| {
         expected
@@ -1484,7 +1541,8 @@ fn decode_by<R: Row>(
     };
     for index in 0..reader.num_row_groups() {
         let group = reader.get_row_group(index).map_err(parquet_error)?;
-        if !may_answer(&*group, query, filter) {
+        let filtered = filter.and_then(|column| places.get(column).copied());
+        if !may_answer(&*group, query, filtered, &places) {
             continue;
         }
         decoded.groups_read += 1;
@@ -1492,25 +1550,28 @@ fn decode_by<R: Row>(
             .map_err(|_| "parquet: a row group has a negative row count".to_string())?;
         decoded
             .rows
-            .extend(group_rows(&*group, rows, query, filter)?);
+            .extend(group_rows(&*group, rows, query, filter, &places)?);
     }
     Ok(decoded)
 }
 
 /// Whether the row group `group` can hold an answer to `query`, by the
 /// least and the greatest receive time it records and by its Call-ID
-/// filter. A row group that records neither is read.
+/// filter, the file's column at `filter`. A row group that records
+/// neither is read. `places` are the file's columns of the class's
+/// schema ([`columns_in`]).
 fn may_answer(
     group: &dyn parquet::file::reader::RowGroupReader,
     query: &Query,
     filter: Option<usize>,
+    places: &[usize],
 ) -> bool {
     use parquet::file::statistics::Statistics;
     // A file holds its rows by member, so the least and the greatest
     // member of a row group rule it out for a question about another.
     if let (Some(member), Some(Statistics::ByteArray(members))) = (
         query.member.as_ref(),
-        group.metadata().column(COL_MEMBER).statistics(),
+        group.metadata().column(places[COL_MEMBER]).statistics(),
     ) {
         let asked = member.as_bytes();
         if members.min_opt().is_some_and(|min| asked < min.data())
@@ -1519,7 +1580,11 @@ fn may_answer(
             return false;
         }
     }
-    if let Some(Statistics::Int64(times)) = group.metadata().column(COL_RECEIVED_AT).statistics() {
+    if let Some(Statistics::Int64(times)) = group
+        .metadata()
+        .column(places[COL_RECEIVED_AT])
+        .statistics()
+    {
         let before = |at: DateTime<Utc>| at.timestamp_nanos_opt();
         if let (Some(from), Some(max)) = (query.from.and_then(before), times.max_opt())
             && *max < from
@@ -1564,9 +1629,11 @@ fn group_every_row<R: Row>(
     rows: usize,
     query: &Query,
     _filter: Option<usize>,
+    places: &[usize],
 ) -> Result<Vec<R>, String> {
-    let columns = (0..group.num_columns())
-        .map(|column| read_column(group, column, rows))
+    let columns = places
+        .iter()
+        .map(|&column| read_column(group, column, rows))
         .collect::<Result<Vec<GroupColumn>, String>>()?;
     let every: Vec<usize> = (0..rows).collect();
     let mut built = R::from_columns(&columns, &every)?;
@@ -1600,17 +1667,20 @@ fn selects(query: &Query, received_ns: i64, member: &[u8], call_id: Option<&[u8]
 /// ([`selects`]): the JSON of another row is not parsed and its texts are
 /// not copied.
 ///
-/// Every column of the group is still read, so a column that is cut short
-/// or does not decompress refuses the file whatever the question, and
-/// every member in the group is checked to be text. A value that does not
-/// parse refuses the file when its row is one the question selects.
+/// Every column of the group this build knows (`places`, [`columns_in`])
+/// is still read, so such a column that is cut short or does not
+/// decompress refuses the file whatever the question, and every member in
+/// the group is checked to be text. A value that does not parse refuses
+/// the file when its row is one the question selects. A column this build
+/// does not know is not read.
 fn group_answers<R: Row>(
     group: &dyn parquet::file::reader::RowGroupReader,
     rows: usize,
     query: &Query,
     filter: Option<usize>,
+    places: &[usize],
 ) -> Result<Vec<R>, String> {
-    group_answers_where(group, rows, query, filter, &|_, _| true)
+    group_answers_where(group, rows, query, filter, places, &|_, _| true)
 }
 
 /// [`group_answers`], with only the rows that `keep` also selects built:
@@ -1621,10 +1691,12 @@ fn group_answers_where<R: Row>(
     rows: usize,
     query: &Query,
     filter: Option<usize>,
+    places: &[usize],
     keep: &dyn Fn(i64, &[u8]) -> bool,
 ) -> Result<Vec<R>, String> {
-    let columns = (0..group.num_columns())
-        .map(|column| read_column(group, column, rows))
+    let columns = places
+        .iter()
+        .map(|&column| read_column(group, column, rows))
         .collect::<Result<Vec<GroupColumn>, String>>()?;
     let received = longs(&columns, COL_RECEIVED_AT)?;
     let members = texts(&columns, COL_MEMBER)?;
@@ -2634,11 +2706,20 @@ impl History {
                         .and_then(|member| newest.get(member))
                         .and_then(|row| row.received_at.timestamp_nanos_opt())
                 };
-                decode_by(parquet, &Query::all(), |group, rows, query, filter| {
-                    group_answers_where(group, rows, query, filter, &|received_ns, member| {
-                        builds_row(held(member), received_ns)
-                    })
-                })
+                decode_by(
+                    parquet,
+                    &Query::all(),
+                    |group, rows, query, filter, places| {
+                        group_answers_where(
+                            group,
+                            rows,
+                            query,
+                            filter,
+                            places,
+                            &|received_ns, member| builds_row(held(member), received_ns),
+                        )
+                    },
+                )
             });
             match read {
                 Ok(decoded) => {
@@ -6010,6 +6091,144 @@ mod codec_tests {
         assert_eq!(codecs_of(&file)?.len(), 8, "the file has no keys column");
         let read = decode::<IntakeRecord>(file, &every())?;
         assert_eq!(read.rows, rows, "its rows read back, with no keys");
+        Ok(())
+    }
+
+    /// `schema` with the column `line` added before the column `before`,
+    /// or at its end when `before` is `None`: the schema a later release
+    /// that adds a column writes.
+    fn widened(schema: &str, before: Option<&str>, line: &str) -> Result<String, String> {
+        let at = match before {
+            Some(name) => schema
+                .find(&format!(" {name} ("))
+                .and_then(|at| schema[..at].rfind("    required"))
+                .ok_or_else(|| format!("the schema has no column {name}"))?,
+            None => schema.rfind('}').ok_or("the schema does not end")?,
+        };
+        Ok(format!("{}    {line}\n{}", &schema[..at], &schema[at..]))
+    }
+
+    /// The file of `rows` a later release writes in `schema`, whose column
+    /// at `place` is `extra` and that is otherwise this build's.
+    fn written_later<R: Row>(
+        rows: &[R],
+        schema: &str,
+        place: usize,
+        extra: &Column,
+    ) -> Result<Vec<u8>, String> {
+        encode_schema(rows, schema, 2, 2, codec()?, &|_, columns| {
+            let len = columns.first().map_or(0, |column| match column {
+                Column::Longs(values) => values.len(),
+                Column::Texts(values) => values.len(),
+            });
+            let column = match extra {
+                Column::Longs(values) => {
+                    Column::Longs(values.iter().copied().cycle().take(len).collect())
+                }
+                Column::Texts(values) => {
+                    Column::Texts(values.iter().cloned().cycle().take(len).collect())
+                }
+            };
+            columns.insert(place, column);
+        })
+    }
+
+    #[test]
+    fn success_a_calls_file_with_a_column_this_build_does_not_know_reads() -> TestResult {
+        let rows = keyed(calls(3, 3));
+        let schema = widened(CALLS_SCHEMA, None, "required binary future (JSON);")?;
+        let file = written_later(&rows, &schema, 9, &Column::Texts(vec![b"{}".to_vec()]))?;
+        let read = decode::<IntakeRecord>(file, &every());
+        assert_eq!(
+            read.map(|read| read.rows),
+            Ok(in_order(&rows)),
+            "success a call file of a later release, with a column at its end, reads as filed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_column_this_build_does_not_know_may_sit_between_known_ones() -> TestResult {
+        let rows = keyed(calls(3, 3));
+        let schema = widened(CALLS_SCHEMA, Some("member"), "required int64 shard;")?;
+        let file = written_later(&rows, &schema, COL_MEMBER, &Column::Longs(vec![7, 8]))?;
+        let read = decode::<IntakeRecord>(file.clone(), &every())?;
+        assert_eq!(
+            read.rows,
+            in_order(&rows),
+            "success every row reads as filed"
+        );
+        let asked = Query {
+            call_id: Some(call_id_of(&rows[4]).to_string()),
+            ..of(&rows[4].member)
+        };
+        let read = decode::<IntakeRecord>(file, &asked)?;
+        assert_eq!(
+            (read.rows, read.groups_read < read.groups),
+            (vec![rows[4].clone()], true),
+            "success a point question finds its row by the known columns' statistics and filter"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_calls_file_of_release_0_5_299_with_a_later_column_reads() -> TestResult {
+        // The keys go into the later column, which is not named keys.
+        let schema = widened(CALLS_SCHEMA_0_5_299, None, "required binary future (JSON);")?;
+        let file = encode_schema(&keyed(calls(1, 3)), &schema, 2, 2, codec()?, &|_, _| {})?;
+        let read = decode::<IntakeRecord>(file, &every());
+        assert_eq!(
+            read.map(|read| read.rows),
+            Ok(calls(1, 3)),
+            "success the rows read back with no keys; the later column is not read as keys"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_heartbeat_file_with_a_later_column_reads() -> TestResult {
+        let beats = beats(3, 0, 1);
+        let schema = widened(MEMBERS_SCHEMA, None, "required int64 later;")?;
+        let file = written_later(&beats, &schema, 11, &Column::Longs(vec![1]))?;
+        let read = decode::<MemberRecord>(file, &every());
+        assert_eq!(
+            read.map(|read| read.rows),
+            Ok(in_order(&beats)),
+            "success a heartbeat file of a later release reads as filed"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_known_column_of_another_type_still_refuses_the_file() -> TestResult {
+        let rows = calls(1, 2);
+        let schema = CALLS_SCHEMA.replace(
+            "required binary selected_by (STRING);",
+            "required int64 selected_by;",
+        );
+        let file = encode_schema(&rows, &schema, 2, 2, codec()?, &|_, columns| {
+            columns[5] = Column::Longs(vec![1; 2]);
+        })?;
+        let why = refusal(file)?;
+        assert!(
+            why.contains("not the call record schema"),
+            "failure a column this build knows, of another type, refuses the file: {why}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_file_without_a_column_this_build_needs_is_refused() -> TestResult {
+        let rows = calls(1, 2);
+        let schema = CALLS_SCHEMA.replace("    required binary selected_by (STRING);\n", "");
+        let file = encode_schema(&rows, &schema, 2, 2, codec()?, &|_, columns| {
+            columns.remove(5);
+        })?;
+        let why = refusal(file)?;
+        assert!(
+            why.contains("not the call record schema"),
+            "failure a file that lacks a column of every release refuses: {why}"
+        );
         Ok(())
     }
 
