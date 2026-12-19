@@ -265,7 +265,7 @@ program is still writing commonly reads this way.
 | Code | Meaning |
 |---|---|
 | `1` | Nothing attached. No capture context reached this server. |
-| `2` | A live interface. |
+| `2` | A live source: a capture interface or a HEP listener (`-L`). |
 | `3` | A capture file replaying. |
 
 With code `1`, every counter is zero because there is nothing to count, not
@@ -400,7 +400,7 @@ Both senders share the address `127.0.0.1`:
 }
 ```
 
-`refused_by_reason` carries all twelve reasons, zeros included.
+`refused_by_reason` carries all thirteen reasons, zeros included.
 
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
@@ -443,7 +443,7 @@ nothing.
 
 **Parameters:** none.
 
-The example ran on 2026-11-03 with a development build, against
+The example ran on 2026-12-18 with the release 0.5.299 binary, against
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
 with `--node-name edge-a --no-config`:
 
@@ -453,14 +453,14 @@ with `--node-name edge-a --no-config`:
   "schema_version": 1,
   "node_name": "edge-a",
   "build": {
-    "version": "0.5.232", "commit": "29204db7", "tag": "", "dirty": true,
+    "version": "0.5.299", "commit": "7e58d7e3", "tag": "v0.5.299", "dirty": false,
     "target": "aarch64-unknown-linux-gnu",
-    "features": ["api", "archive", "audio", "g729", "hep", "mcp", "mcp-http", "metrics",
-                 "native", "opus", "plugins", "tls", "tui", "vcon"],
-    "version_line": "0.5.232 (29204db7-dirty) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,vcon,opus,archive,g729"
+    "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
+                 "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
+    "version_line": "0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store"
   },
   "binary": {
-    "sha256": "3242a3324b1c3ac762ba15d4f2eec3789a995533540b8aee56ec087afdc51ea8",
+    "sha256": "081d0534d9d3fac978f69909d06bd79c4d13c872fd9df8a650af727329c138b8",
     "error": null
   },
   "signature": {
@@ -469,19 +469,20 @@ with `--node-name edge-a --no-config`:
   },
   "config": {
     "recorded": true, "source": null, "shadowed": [], "file_sha256": null,
-    "parsed_sha256": "afa5e308cbb51683fe7ac0ca79e2a33f601530f33439211dd29586c9db0c7d75",
-    "argv_sha256": "cb86e74e2f7d2f54c2e75c3cb01976de06c9658406112c318c5f290cf606418d",
-    "effective_sha256": "aee2e58c08b314be6538cf9ccf1dfddb992992c4e7336a4d256373b67be72130"
+    "parsed_sha256": "2cbf26417d902c3e83823b19690bb3a0b84815f452445c8a6087970f22e0fcf5",
+    "argv_sha256": "67e45974222ec0717b854385cfc3b976dbfde749f88c199e98b6fcc7e2b49cb5",
+    "effective_sha256": "140fe4f07c07e03ab144027a8d92b51e40c2630375323f9124cde44c3d00255c",
+    "secret_files": []
   },
   "privilege": { "uid": 1000, "root": false, "dropped_to": null },
-  "process": { "pid": 3985285, "started": "2026-11-03T13:26:30Z", "uptime_seconds": 1 },
+  "process": { "pid": 3899246, "started": "2026-12-18T15:16:09Z", "uptime_seconds": 2 },
   "interfaces": [],
   "counters": {
     "capture_packets_total": 852, "capture_sources_refused_total": 0,
     "capture_backpressure_blocks_total": 0, "hep_export_failures_total": null,
     "hep_export_dropped_total": null, "hep_export_queue_depth": null
   },
-  "hep_listener": { "listening": false, "packets_refused": 0, "senders": [] }
+  "hep_listener": { "listening": false, "packets_refused": 0, "refused_sources": [], "senders": [] }
 }
 ```
 
@@ -518,7 +519,9 @@ The example ran on 2026-12-18 with a development build after 0.5.298, against
 a center with two members, `edge-a` reading
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
 and `edge-b` reading
-[`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap):
+[`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap).
+Release 0.5.299, run the same way later that day, answered the same groups
+and counts. Only the times differ:
 
 ```jsonc
 // fleet_traffic {"group_by": "codec"}
@@ -549,7 +552,7 @@ and `edge-b` reading
 - `complete` is `false` when the center could not read a file of rollups.
   `refused` names each one and why.
 - A percentile is the upper bound of its fixed bin, so the rollups of many
-  members sum without loss. A setup time past 60 seconds counts in
+  members sum without loss. A setup time past 30 seconds counts in
   `over_max`.
 - A call with no codec, or no answer, counts under `(none)`.
 
@@ -571,7 +574,8 @@ the center's answer.
 | `recent_mins?` | u64? | The recent window, ending now, 1 to 1440 minutes. | 15 |
 | `baseline_hours?` | u64? | The baseline window before it, 1 to 168 hours. | 6 |
 
-The example ran against the same center as the `fleet_traffic` example:
+The example ran against the same center as the `fleet_traffic` example.
+Release 0.5.299 answered the same, at its own times:
 
 ```jsonc
 // fleet_alerts {}
@@ -607,8 +611,8 @@ opt-in flags:
 {
   "schema_version": 1,
   "version": "0.5.299",
-  "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp", "mcp-http",
-               "metrics", "native", "opus", "plugins", "tls", "tui", "vcon", "wasm"],
+  "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
+               "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
   "can_hep": true,               // hep
   "can_plugins": true,           // plugins
@@ -642,11 +646,12 @@ opt-in flags:
     "evaluate_expectations", "explain_attribution", "explain_response_code",
     "explain_rule", "export_audio", "export_capture", "export_vcon", "fetch_vcon",
     "find_correlated", "find_in_captures", "find_in_captures_status", "find_problems",
-    "fleet_inventory", "generate_fail2ban_rule", "generate_repro", "generate_wireshark_filter",
-    "get_call_tree", "get_capture_report", "get_dialog", "get_dialog_report",
-    "get_message", "get_sdp_timeline", "group_dialogs", "hep_senders", "lint_dialog",
-    "list_captures", "list_dialogs", "list_tls_libraries", "media_diagnostics",
-    "open_capture", "query_relay", "reconcile_orphans", "relay_compare", "relay_stats",
+    "fleet_alerts", "fleet_inventory", "fleet_traffic", "generate_fail2ban_rule",
+    "generate_repro", "generate_wireshark_filter", "get_call_tree", "get_capture_report",
+    "get_dialog", "get_dialog_report", "get_message", "get_sdp_timeline", "group_dialogs",
+    "hep_senders", "lint_dialog", "list_captures", "list_dialogs", "list_named_filters",
+    "list_tls_libraries", "media_diagnostics", "open_capture", "query_relay",
+    "reconcile_orphans", "relay_compare", "relay_stats", "relay_stats_polled",
     "render_ladder", "rtp_stats", "runtime_stats", "save_findings", "search_by_time",
     "search_messages", "security_findings", "server_capabilities", "show_evidence",
     "shutdown_server", "siprec_metadata", "start_tls_capture", "stop_tls_capture",

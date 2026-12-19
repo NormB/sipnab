@@ -1,7 +1,8 @@
 +++
 title = "Send SIP to a HEP collector over TCP and accept only known senders"
 date = 2026-09-05
-updated = 2026-10-16
+updated = 2026-12-18
+aliases = ["/notes/two-tests-that-only-failed-on-macos/"]
 description = "Start a sipnab HEP listener on TCP that accepts one sender address, forward a capture to it from a second sipnab, and read the counts on both sides to confirm what arrived."
 
 [extra]
@@ -73,12 +74,12 @@ it finishes, it reports what it sent. Its whole log, with the timestamps left
 out as above:
 
 ```text
-WARN sipnab::app::bootstrap: --hep-send 127.0.0.1:9060 forwards every SIP message and every RTCP report this run reads to that address, and this run is reading a capture FILE (sip-rtp-g711.pcap). The signaling in those captures leaves this machine: request lines, headers, URIs, and any message bodies they hold. The RTCP carries the media quality summary alongside it — SSRCs, loss, jitter and the endpoints reporting them — but not the audio, which is never forwarded. sipnab forwards what it does send as it was recorded and redacts nothing. Point --hep-send at a collector you control, or drop it to analyze the captures without forwarding them.
+WARN sipnab::app::bootstrap: --hep-send 127.0.0.1:9060 forwards every SIP message this run reads, and the RTCP reports of the calls in it, to that address, and this run is reading a capture FILE (sip-rtp-g711.pcap). The signaling in those captures leaves this machine: request lines, headers, URIs, and any message bodies they hold. The RTCP carries the media quality summary alongside it — SSRCs, loss, jitter, the endpoints reporting them and the Call-ID they belong to — but not the audio, which is never forwarded. sipnab redacts nothing. Point --hep-send at a collector you control, or drop it to analyze the captures without forwarding them.
 INFO sipnab::capture::file: Reading from 'tests/pcap-samples/sip-rtp-g711.pcap'
 INFO sipnab::app::batch: HEP sender targeting 127.0.0.1:9060 over tcp (capture id 1)
 INFO sipnab::capture::file: File reader finished: 852 packets total, through 'tests/pcap-samples/sip-rtp-g711.pcap'
 INFO sipnab::capture::file: Read 852 packets: 1 of 1 file(s) read in full
-INFO sipnab::app::batch: HEP export to 127.0.0.1:9060 over tcp: 10 packet(s) sent, none failed, 0 reconnect(s); sent means written to the connection: a write that fails is counted, and the next packet dials again
+INFO sipnab::app::batch: HEP export to 127.0.0.1:9060 over tcp: 10 packet(s) sent, 10 queued, 0 replayed after an outage, none dropped, 0 still queued, none failed, 0 reconnect(s); sent means written to the connection: a write that fails is counted, the packet stays queued, and the sender dials again with backoff
 INFO sipnab::app::batch: sipnab: 852 packets captured, 10 SIP messages, 839 RTP packets across 2 streams
 ```
 
@@ -104,12 +105,15 @@ sipnab -N -L 127.0.0.1:9060 --hep-listen-transport tcp --hep-allow 192.0.2.1 --n
 ```
 
 Run the same sender command as before. The sender still reports
-`10 packet(s) sent, none failed`, because "sent" means written to the
-connection. Stop the listener with Ctrl+C:
+`10 packet(s) sent`, because "sent" means written to the connection. Its
+closing line may also count a failed write and a reconnect, depending on when
+the collector closed the connection. Stop the listener with Ctrl+C:
 
 ```text
 INFO sipnab::capture::hep: HEP listener on 127.0.0.1:9060 finished: 0 packets received
 INFO sipnab::app::batch: sipnab: 0 packets captured, 0 SIP messages, 0 RTP packets across 0 streams
+No SIP traffic found. Check that the capture contains SIP packets (typically UDP port 5060-5061).
+Tip: Use 'sipnab -N -I file.pcap --hexdump' to inspect raw packet content.
 ```
 
 The listener closed the connection and kept nothing. It writes no log line
@@ -118,10 +122,19 @@ reaching a collector, read the collector's count, not the sender's.
 
 ## If the collector goes away
 
-With `--hep-send-transport tcp`, a write that fails drops the connection, and
-the next packet opens a new one. There is one reconnect attempt per packet.
-Each connect attempt gives up after 3 seconds. The sender's closing line
-reports the number of failed writes and reconnects.
+With `--hep-send-transport tcp`, the sender must reach the collector when it
+starts: a refused first connection stops it with exit status 2.
+After that:
+
+- a write that fails keeps the packet queued, up to `--hep-send-queue`
+  (64 MiB by default);
+- the sender dials again with backoff: 0.1 s, doubling, up to 5 s;
+- when the collector answers again, the sender replays the queue in capture
+  order;
+- each connect attempt gives up after 3 seconds (`--hep-send-timeout`).
+
+The sender's closing line reports the packets queued, replayed and dropped,
+the failed attempts and the reconnects.
 
 ## Terms used here
 

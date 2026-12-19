@@ -24,9 +24,10 @@ use std::path::Path;
 /// Read from sippulse/tfps's default branch:
 /// `git show sippulse/master:crates/tfps/src/bin/tfps_ctl.rs` at `984577dc`,
 /// checked 2026-09-18, and confirmed by running the binary built from it.
-/// Absent from it, and so absent here: `dropped` and `ingest`. When a change
-/// reaches TFPS's default branch, add it here in the same commit that
-/// documents it.
+/// Absent from it, and so absent here: `dropped` and `ingest`. `dropped`
+/// reached the default branch later, in `18609bcd` (2026-12-06), but no release
+/// has it (v0.3.1 is the newest tag on 2026-12-18), so it stays off this list
+/// until a release carries it; `ingest` is on neither.
 const RELEASED_SUBCOMMANDS: &[&str] = &[
     "status",
     "stats",
@@ -392,7 +393,7 @@ mod json_mode_release {
         for fine in [
             "- TFPS v0.3.0 and later have it. v0.2.1 and earlier reject `--json`.",
             "- TFPS came from a build of master at `984577dc`.",
-            "no TFPS build has a dropped subcommand yet, released or on master",
+            "no TFPS release has dropped yet; sippulse/tfps master has it since 18609bcd",
             "Ask TFPS to release a source sipnab banned.",
             "",
         ] {

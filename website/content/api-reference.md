@@ -42,8 +42,8 @@ This page is the mechanical half: the shape of every request and every response.
 **This page cannot send a request, and does not offer to.**
 
 - Your sipnab runs on your own machine.
-- This site's Content Security Policy lets the page reach this site and nowhere
-  else.
+- This site's Content Security Policy lets the page reach this site and, for
+  Cloudflare Web Analytics, cloudflareinsights.com, and nowhere else.
 - A "send request" button here could never reach your capture.
 - So the page hides it. It does not let it fail in a way that reads as a broken
   API.
@@ -52,7 +52,8 @@ This page is the mechanical half: the shape of every request and every response.
 
 - This site serves the Scalar renderer itself.
 - Telemetry is off and the request proxy is empty.
-- So the page contacts no other host.
+- So the page sends nothing to any other host except Cloudflare's page-view
+  analytics beacon.
 
 <div id="scalar-app" data-openapi-url="/openapi.json"></div>
 

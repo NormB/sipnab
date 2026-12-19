@@ -1,2 +1,4 @@
-{"ip":"198.51.100.10","dropped":30,"events":4,"last_seen":"2026-09-03T16:41:00Z","rule":"user-agent","last_request":"OPTIONS sip:100@198.51.100.1 SIP/2.0"}
-{"ip":"198.51.100.13","dropped":1,"events":1,"last_seen":"2026-09-03T16:42:00Z","rule":null,"last_request":null}
+{"ip":"198.51.100.10","drops":4200,"events":40,"first_seen":1796083205,"last_seen":1796086800,"last_port":5060,"last_len":412,"last_proto":"udp","last_line":"OPTIONS sip:100@198.51.100.1 SIP/2.0","reason":"user-agent","detail":"friendly-scanner"}
+{"ip":"198.51.100.11","drops":75,"events":12,"first_seen":1796083400,"last_seen":1796086200,"last_port":5060,"last_len":380,"last_proto":"tcp","last_line":"REGISTER sip:198.51.100.1 SIP/2.0","reason":"apiban","detail":"feed"}
+{"ip":"198.51.100.12","drops":9,"events":3,"first_seen":1796083600,"last_seen":1796085200,"last_port":5060,"last_len":200,"last_proto":"udp","last_line":"INVITE sip:0044@198.51.100.1 SIP/2.0","reason":"manual","detail":"toll fraud test calls","source":"noc"}
+{"ip":"198.51.100.13","drops":1,"events":1,"first_seen":1796084200,"last_seen":1796084200,"last_port":5061,"last_len":0,"last_proto":"udp","last_line":"","reason":null,"detail":null}

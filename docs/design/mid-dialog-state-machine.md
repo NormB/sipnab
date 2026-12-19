@@ -265,7 +265,7 @@ matches!(dialog.state, DialogState::Trying | DialogState::Ringing | DialogState:
 ```
 
 That is the [RFC 3261 section 9](https://www.rfc-editor.org/rfc/rfc3261.html#section-9)/[RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15) rule the domain primer already documents
-([`domain-primer.md:213-233`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L213-L233)<!-- "### CANCEL versus 200 OK is a race" -->): once a final 2xx
+([`domain-primer.md:214-234`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L214-L234)<!-- "### CANCEL versus 200 OK is a race" -->): once a final 2xx
 has established the call, a CANCEL has no effect, so a late 487 must not
 un-answer it.
 
@@ -460,7 +460,7 @@ it. Properties, each a quantified statement over every cell:
   `InCall` to `Trying` or `Ringing`.
 - **The 2xx/CANCEL race resolves one way.** A 2xx in the INVITE family from
   `Canceled` reaches `InCall`; no 487 may move `InCall`. [RFC 3261 section 9](https://www.rfc-editor.org/rfc/rfc3261.html#section-9) and [RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15),
-  and [`domain-primer.md:213-233`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L213-L233)<!-- "### CANCEL versus 200 OK is a race" -->.
+  and [`domain-primer.md:214-234`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L214-L234)<!-- "### CANCEL versus 200 OK is a race" -->.
 - **Provisional and Challenge never decide an outcome.**
   `ResponseClass::Provisional` and `ResponseClass::Challenge` may only produce
   `To(Ringing)` or `Stay(_)` — never a terminal state.
@@ -560,7 +560,7 @@ machine sees the messages."*
   detectors quietly ignore the calls it fixed would recreate the shape
   `15b6337` warned about, one layer out.
 - **`DialogState` is public API.** It is re-exported at
-  [`lib.rs:515`](https://github.com/NormB/sipnab/blob/main/src/lib.rs#L515)<!-- "pub use sip::dialog::{DialogState," --> and is `serde::Serialize`, so any new variant
+  [`lib.rs:516`](https://github.com/NormB/sipnab/blob/main/src/lib.rs#L516)<!-- "pub use sip::dialog::{DialogState," --> and is `serde::Serialize`, so any new variant
   is a semver event. `#[non_exhaustive]` leaves room to add one;
   [section 7, "Open questions"](#7-open-questions) has the question of whether
   one is needed.

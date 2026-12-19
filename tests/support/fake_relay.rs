@@ -202,6 +202,25 @@ impl Run {
 
     /// As [`Run::start`], naming `control` verbatim as the relay address.
     pub fn start_with_control(control: &str, extra: &[&str]) -> Result<Self, TestError> {
+        Self::spawn(control, extra, Stdio::null())
+    }
+
+    /// As [`Run::start`], with `--mcp` on stdio: the run's stdin is returned
+    /// for the JSON-RPC requests, and its stdout carries the replies.
+    #[allow(dead_code)]
+    pub fn start_mcp_stdio(
+        relay: &FakeRelay,
+        extra: &[&str],
+    ) -> Result<(Self, std::process::ChildStdin), TestError> {
+        let mut args = vec!["--mcp"];
+        args.extend_from_slice(extra);
+        let mut run = Self::spawn(&relay.addr.to_string(), &args, Stdio::piped())?;
+        let stdin = run.child.stdin.take().ok_or("stdin")?;
+        Ok((run, stdin))
+    }
+
+    /// Spawn the run with `stdin`, and wait until its capture is open.
+    fn spawn(control: &str, extra: &[&str], stdin: Stdio) -> Result<Self, TestError> {
         let home = tempfile::tempdir()?;
         let mut child = Command::new(env!("CARGO_BIN_EXE_sipnab"))
             .current_dir(env!("CARGO_MANIFEST_DIR"))
@@ -212,7 +231,7 @@ impl Run {
             .env_remove("SIPNAB_CONFIG")
             .env("SIPNAB_LOG", "info")
             .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .tied_to_test()

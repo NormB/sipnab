@@ -55,7 +55,7 @@ to leave the box and Homer never tried to avoid the database.
 | Conformance lint with RFC citations, triage, MOS diagnosis | — | ships |
 | Frame pointers with verifiable digests | `--show-frame` | ships |
 | Agent access | MCP | ships |
-| Bounded on-disk retention | `--split` rotates files and `--split-keep N` keeps the newest N ([`cli.rs:1172`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L1172)<!-- "/// Keep only the newest N split files" -->); **nothing indexes the set for search** | partial: a file ring buffer since 0.5.100 |
+| Bounded on-disk retention | `--split` rotates files and `--split-keep N` keeps the newest N ([`cli.rs:1175`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L1175)<!-- "/// Keep only the newest N split files" -->); **nothing indexes the set for search** | partial: a file ring buffer since 0.5.100 |
 
 The single most useful fact here: for OpenSIPS and Kamailio, **sipnab does not
 go on the production host at all** — the proxy's own HEP module points at a
@@ -77,7 +77,7 @@ report for an unknown SSRC records nothing, which `rtcp_unknown_ssrc_is_noop`
 ([`stream_store.rs:6795`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L6795)<!-- "fn rtcp_unknown_ssrc_is_noop()" -->) pins. So a
 viewer fed by HEP alone decodes every RTCP report and can show no quality figure
 for any of them. Received RTCP reaches the MOS delay term (`MosDelay::resolve`,
-[`quality.rs:632`](https://github.com/NormB/sipnab/blob/main/src/rtp/quality.rs#L632)<!-- "pub fn resolve(&self," -->) only when the same
+[`quality.rs:633`](https://github.com/NormB/sipnab/blob/main/src/rtp/quality.rs#L633)<!-- "pub fn resolve(&self," -->) only when the same
 process also sees the media, which is the `-L` plus `-d` arrangement of cookbook
 recipe "Take signaling from HEP and media off the wire, in one process". This was established 2026-09-02 by reading the path, not by running
 it end to end; the end-to-end run is still owed.

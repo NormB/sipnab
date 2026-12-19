@@ -54,6 +54,10 @@ Two capture sets run through this page. Both date from 2026-07-31, with
 Substitute your own paths. Every command below runs against a capture file and
 exits. So none of them needs an interface or root.
 
+**The captures are private.** They are not in this repository, so nobody can
+re-run the outputs on this page from it. The outputs come from sipnab runs
+between 2026-08-28 (sipnab 0.5.130) and 2026-11-09.
+
 **Addresses in this page are documentation addresses, not the ones on the
 wire.**
 
@@ -293,7 +297,8 @@ deltas above 40 s. Those figures describe calls rather than files.
 **What to do next.** Point `-I` at the directory and narrow with
 `--input-name`, as above.
 
-- The whole 921 MB ring took 3.3 seconds of wall clock on one aarch64 host.
+- The whole 921 MB ring took 3.3 seconds of wall clock on one aarch64 host,
+  measured with sipnab 0.5.130 on 2026-08-28.
 - So the cost of reading everything is not the reason to read one file.
 - See [Cookbook recipe "Read a very large capture faster"](@/docs/cookbook.md#read-a-very-large-capture-faster)
   for the flags that matter on captures too large to hold in memory.
@@ -695,7 +700,7 @@ sipnab -N -I /var/captures --input-name 'trunk.pcap[0-9]' --portrange 1-65535 \
 2026-07-31T15:45:38.844109+00:00  loss=0.0  packets=251
 ```
 
-Ten of the thirteen five-second intervals lost nothing. The first one is the
+Nine of the thirteen five-second intervals lost nothing. The first one is the
 figure to read carefully.
 
 - It shows 99.19% loss while **receiving 251 packets**.
@@ -764,7 +769,7 @@ sipnab -N -I /var/captures --input-name 'trunk.pcap[0-9]' --portrange 1-65535 \
 ```
 
 Four streams and their twins. Aggregates run from 3,333 ms to 13,514 ms. Not
-one five-second interval anywhere is above 0.83 ms. The two are four orders of
+one five-second interval anywhere reaches 0.84 ms. The two are four orders of
 magnitude apart.
 
 **What to do next.** Read `burst_gap` and `quality_intervals` before the
@@ -843,8 +848,8 @@ sipnab -N -I /var/captures --input-name 'trunk.pcap[0-9]' --portrange 1-65535 \
 For codec findings, check the payload types the streams actually carried before
 believing "transcoding".
 
-- Across the whole ring the codec census is 692 streams of PCMU, 2 of CN and 2
-  on a dynamic payload type.
+- A codec census of 696 of the ring's 1,185 streams counted 692 streams of
+  PCMU, 2 of CN and 2 on a dynamic payload type.
 - That is a single-codec trunk. So any report of transcoding on it deserves a
   second look.
 - Recipe [11](@/docs/cookbook.md#find-why-a-call-sounds-bad-in-one-direction-only)
@@ -1134,7 +1139,9 @@ threat feed:
   - The generator hardcodes a Contact and sprays from whatever address it
     happens to hold.
 - **`a=rtpmap:0 pcmu/8000` in lowercase.**
-  - Every real stack writes `PCMU`.
+  - Mainstream stacks write `PCMU`. The name is case-insensitive
+    ([RFC 4855](https://www.rfc-editor.org/rfc/rfc4855.html#section-3)), so
+    lowercase is legal, but here it is a template's fingerprint.
   - The codec list also declares eight payload types and provides an `rtpmap`
     for two.
 - **`User-Agent: pplsip`, echoed in `s=pplsip`.**
@@ -1242,8 +1249,9 @@ CSeq: 543439 INVITE
 15:30:14.619 203.0.113.42:5060 -> 192.0.2.10:5060 ACK UDP
 ```
 
-**What it means.** Same Call-ID, same CSeq (`543439 INVITE`), same bottom three
-Via entries, three minutes apart, from two different carrier edge nodes.
+**What it means.** Same Call-ID, same CSeq (`543439 INVITE`), the same bottom
+two Via entries and the same host in the third, three minutes apart, from two
+different carrier edge nodes.
 
 - Read the Via stack from the bottom up. It names every hop the carrier put the
   call through.
@@ -1256,7 +1264,8 @@ Via entries, three minutes apart, from two different carrier edge nodes.
 
 Everything downstream of that reads badly without it.
 
-- The edge sent `BYE` at 15:27:49 after 34.5 s of ringing.
+- The edge sent `BYE` at 15:27:49, 34.5 s after the INVITE and 33.6 s after
+  its `180 Ringing`.
 - The carrier's `CANCEL` for the first attempt arrived at 15:30:14. That is two
   minutes and twenty-five seconds after the edge had already given up.
 - The second node's attempt lasted 30 ms before its own CANCEL.

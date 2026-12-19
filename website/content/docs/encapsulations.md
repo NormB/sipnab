@@ -146,7 +146,7 @@ That is why 0 and 108 matter for the common "SIP server listening on loopback" c
 | `0x9100` | legacy QinQ | **unregistered** | skipped to reach IP |
 | `0x8864` | PPPoE Session | [RFC 2516](https://www.rfc-editor.org/rfc/rfc2516.html) | decapsulated |
 | `0x8863` | PPPoE Discovery | RFC 2516 | never decapsulated — counted and named like any EtherType sipnab does not walk |
-| `0x8847` | MPLS unicast | [RFC 5332](https://www.rfc-editor.org/rfc/rfc5332.html) | decapsulated |
+| `0x8847` | MPLS (downstream-assigned label, unicast or multicast) | [RFC 5332](https://www.rfc-editor.org/rfc/rfc5332.html) | decapsulated |
 | `0x8848` | MPLS upstream-assigned | RFC 5332 | decapsulated |
 | `0x894F` | NSH | [RFC 8300](https://www.rfc-editor.org/rfc/rfc8300.html) | decapsulated |
 | `0x88E7` | PBB I-TAG | IEEE 802.1Q | decapsulated to the customer frame |
@@ -384,7 +384,10 @@ across DATA chunks in separate packets back together before it parses it.
 sipnab -N -I sip-over-sctp.pcap --report
 ```
 
-A five-message call over SCTP, built with [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737.html) addresses, read as:
+The capture is not in the repository. It is a five-message call over SCTP,
+built with the Python packet library `scapy` 2.7.0 and [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737.html) addresses.
+Release 0.5.299 read it on 2026-12-18 as follows. This shows the summary
+lines and leaves out the message text and the report table:
 
 ```text
 22:13:20.000 192.0.2.10:5060 -> 192.0.2.20:5060 INVITE (SDP) SCTP

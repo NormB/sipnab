@@ -221,9 +221,10 @@ A sipnab HEP listener binds the port and reads the copies itself:
 sipnab -L 127.0.0.1:9063 -N
 ```
 
-It prints each message it receives with `origin=hep`. With
+It prints each message it receives, headed by a summary line ending
+`origin=hep`. With
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
-replayed to it as shown below, the first lines read:
+replayed to it as shown below, the first four summary lines read:
 
 ```text
 14:52:59.666 10.0.2.20:5060 -> 10.0.2.15:5060 INVITE (SDP) UDP origin=hep
@@ -573,8 +574,9 @@ alert_exec = "/usr/local/bin/sipnab-alert.sh"
 >   install.
 >
 > The kernel-drop question (`GET /v1/tfps/dropped`, the `tfps_dropped` MCP
-> tool) is the exception. It needs a `dropped` subcommand that no TFPS build
-> has, released or on `master`.
+> tool) needs more: TFPS's `dropped` subcommand, which sippulse/tfps `master`
+> gained on December 6, 2026 (commit `18609bcd`) and which no TFPS release has
+> yet.
 
 Where the toll-fraud prevention system (TFPS) is, when one runs on this host.
 
@@ -1592,9 +1594,11 @@ column_selector = "F10"
 > - **Built-in defaults do not appear.**
 >   - A key you did not set prints nothing, not its default.
 >   - `sipnab -F --dump-config` therefore prints the section headers with
->     almost nothing under them. The exceptions are four lists that print
+>     almost nothing under them. The exceptions are eight lists that print
 >     empty: `addresses = []` under `[pbx]`, `rule = []` and `enrich = []`
->     under `[vcon]`, and `tfps = []` under `[actions]`. `[mcp.bundles]`
+>     under `[vcon]`, `tfps = []` under `[actions]`, `allow = []` under
+>     `[hep]`, `supported_critical = []` under `[vcon_input]`, and
+>     `engines = []` and `ng_engines = []` under `[relay]`. `[mcp.bundles]`
 >     prints as its own header. That is correct output and not a fault.
 >   - The defaults are the ones in the tables on this page.
 > - **CLI flags do not appear.**

@@ -206,8 +206,8 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "Look up an error message",
         # 82 was the next free weight on the SITE side.
         82,
-        "Every message sipnab prints when it refuses a run or stops at "
-        "startup, with what it means and what to do.",
+        "The messages sipnab prints when it refuses a run, stops, or warns at "
+        "startup, with what each means and what to do.",
     ),
     (
         "docs/capture-queries.md",
@@ -757,7 +757,7 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         40,
         "Install vcon-server with Valkey and PostgreSQL, and have OpenSIPS, from "
         "its packages or built from source, record every call into it over SIPREC "
-        "through rtpengine. Kamailio cannot: it has no SIPREC module. No sipnab "
+        "through rtpengine. Kamailio cannot: no released Kamailio has a SIPREC module. No sipnab "
         "involved.",
     ),
     (
@@ -1395,8 +1395,9 @@ def write_llms_txt(root: Path, static_dir: Path) -> None:
     lines = [
         "# sipnab",
         "",
-        "> SIP and RTP capture, analysis and diagnosis. One static binary that "
-        "reads live traffic, a pcap, or a HEP feed, and reports call flow, RTP "
+        "> SIP and RTP capture, analysis and diagnosis. One binary (static musl "
+        "builds available) that reads live traffic, a pcap, or a HEP feed, and "
+        "reports call flow, RTP "
         "quality, NAT and security findings.",
         "",
         "This file indexes the documentation as plain text. `llms-full.txt` "

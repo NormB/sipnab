@@ -791,7 +791,7 @@ server started with `--digest-leak`:
 {
   "caveats": [
     "the failregex matches sipnab's own alert line. Start sipnab with '--alert syslog' (or capture its stderr to the logpath) or the sipnab-digest jail will never see a match.",
-    "maxretry, findtime and bantime below are fail2ban's conventional starting values, not figures sipnab measured on this traffic. Choose them from your own false-positive tolerance.",
+    "maxretry, findtime and bantime below are starting values sipnab chose (fail2ban's own defaults are 5, 10m and 10m), not figures sipnab measured on this traffic. Choose them from your own false-positive tolerance.",
     "one finding is evidence that this detector fired, not that every future match is an attacker. The jail bans any source the detector reports, including this one."
   ],
   "evidence": {
@@ -819,8 +819,9 @@ server started with `--digest-leak`:
 first caveat. Without it the jail never matches.
 
 The other two caveats say what the numbers are not. `maxretry`, `findtime` and
-`bantime` are fail2ban's conventional starting values rather than figures sipnab
-measured on this traffic — choose them from your own false-positive tolerance.
+`bantime` are starting values sipnab chose (fail2ban's own defaults are 5, 10m
+and 10m), not figures sipnab measured on this traffic — choose them from your
+own false-positive tolerance.
 And one finding is evidence that this detector fired, not that every future
 match is an attacker: the jail bans any source the detector reports, this one
 included. A loopback `src_ip` adds a fourth caveat, because a jail acting on it

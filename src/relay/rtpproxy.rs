@@ -220,10 +220,16 @@ pub fn decode_command(payload: &[u8]) -> Option<RtpproxyControl> {
     // modifier this does not interpret.
     let verb = second.chars().next()?.to_ascii_uppercase();
     let modifiers = second[verb.len_utf8()..].to_string();
-    let args: Vec<String> = tokens
-        .map(std::string::ToString::to_string)
-        .take_while(|t| t.len() <= MAX_TOKEN)
-        .collect();
+    // An oversized argument refuses the whole command, checked before the
+    // token is copied: ending the list there instead would leave a shorter
+    // list that can still fit the verb's bounds, a command never sent.
+    let mut args: Vec<String> = Vec::new();
+    for token in tokens {
+        if token.len() > MAX_TOKEN {
+            return None;
+        }
+        args.push(token.to_string());
+    }
 
     // Counted as rtpproxy counts: the verb token plus its arguments.
     let (low, high, modifiers_allowed) = command_rules(verb, &modifiers)?;

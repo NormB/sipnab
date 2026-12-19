@@ -1061,6 +1061,9 @@ pub struct CaptureArgs {
     /// Live capture also turns this into the BPF filter when no explicit
     /// filter is given, so there the kernel drops the traffic and nothing
     /// downstream — this counter included — can see it was there.
+    ///
+    /// HEP input and uprobe reads (--uprobe-tls, --uprobe-library) are never
+    /// gated: their sender or probe already chose the SIP.
     //
     // An `Option` (not a clap default) so an explicit `--portrange 5060-5061`
     // still overrides a config-file range.
@@ -2510,7 +2513,9 @@ pub struct RtpArgs {
     /// standing instruction to transmit, and over REST or MCP the caller who
     /// starts one does not own the host it keeps transmitting from. The newest
     /// reading is readable over REST `GET /v1/relay/stats/polled` and the MCP
-    /// tool `relay_stats_polled`, which send nothing. Same live-source gate as
+    /// tool `relay_stats_polled`, which send nothing. Under `--mcp` on stdio,
+    /// where stdout is the JSON-RPC wire, no reading is printed: read it with
+    /// `relay_stats_polled`. Same live-source gate as
     /// `--relay-stats`. With `--relay-sessions` it is instead the gap between
     /// that answer's two asks, for each socket's rate, and the run then exits.
     #[arg(
@@ -5088,7 +5093,10 @@ pub struct TlsArgs {
     /// OpenSSL and wolfSSL together. Narrow with --uprobe-flavor, or name
     /// libraries yourself with --uprobe-library.
     ///
-    /// Needs root (or CAP_SYS_ADMIN + CAP_PERFMON) and a mounted tracefs.
+    /// Needs root and a mounted tracefs. Without root: CAP_PERFMON +
+    /// CAP_DAC_OVERRIDE where tracefs is root's alone (mode 0700),
+    /// plus CAP_SYS_PTRACE to find libraries in other users' processes.
+    /// CAP_SYS_ADMIN + CAP_PERFMON alone are refused.
     ///
     /// The law regulates capturing or recording calls: see LEGAL at the end
     /// of this help.
@@ -6217,7 +6225,11 @@ pub struct ConfigArgs {
     #[arg(help_heading = "Config", short = 'F', long = "no-config")]
     pub no_config: bool,
 
-    /// Dump the effective configuration and exit.
+    /// Print which configuration file sipnab loaded and the keys it sets, then exit.
+    ///
+    /// The keys print as TOML, after expansion. Built-in defaults and
+    /// command-line flags are not shown: a section the file does not set
+    /// prints empty. A header names the file read, or says none was.
     #[arg(help_heading = "Config", short = 'D', long = "dump-config")]
     pub dump_config: bool,
 
@@ -9668,13 +9680,6 @@ impl Cli {
                         self.security_args.evidence_out.as_deref() == Some("-"),
                         "--evidence-out -",
                     ),
-                    // A headless run prints each polled reading to stdout.
-                    // The TUI shows them in its own view instead, so this is
-                    // not in the `-N` list above.
-                    (
-                        self.rtp_args.relay_stats_interval.is_some() && self.mode_args.no_tui,
-                        "--relay-stats-interval",
-                    ),
                 ]
                 .iter()
                 .filter(|(active, _)| *active)
@@ -10581,15 +10586,6 @@ mod tests {
         let mut cases: Vec<(&[&str], &str)> = vec![
             (&["--lint"], "--lint"),
             (&["--evidence-out", "-"], "--evidence-out -"),
-            (
-                &[
-                    "--rtpengine-control",
-                    "127.0.0.1:22222",
-                    "--relay-stats-interval",
-                    "5",
-                ],
-                "--relay-stats-interval",
-            ),
         ];
         // A build without the vCon exporter refuses every vCon flag on its
         // own, `--mcp` or not.
@@ -16829,12 +16825,6 @@ mod one_shot_plumbing_tests {
         &["--call-report", "call-1@example.com"],
         &["--export-vcon", "all"],
         &["--evidence-out", "-"],
-        &[
-            "--rtpengine-control",
-            "127.0.0.1:22222",
-            "--relay-stats-interval",
-            "5",
-        ],
     ];
 
     /// The flag a [`CONDITIONAL_STDOUT_FLAGS`] entry is named by in the
@@ -16843,8 +16833,7 @@ mod one_shot_plumbing_tests {
         match flag[0] {
             "--call-report" => "--call-report",
             "--export-vcon" => "--export-vcon",
-            "--evidence-out" => "--evidence-out -",
-            _ => "--relay-stats-interval",
+            _ => "--evidence-out -",
         }
     }
 
@@ -16932,6 +16921,25 @@ mod one_shot_plumbing_tests {
             validate_beside_mcp("stdio", flag)?
                 .map_err(|e| format!("{flag:?} writes a file, not the wire: {e}"))?;
         }
+        Ok(())
+    }
+
+    /// A relay poll is accepted beside MCP on stdio: the poll prints nothing
+    /// on the JSON-RPC wire there, and its readings are what the MCP tool
+    /// `relay_stats_polled` answers with, so refusing it left that tool with
+    /// nothing to report.
+    #[test]
+    fn a_relay_poll_is_allowed_beside_mcp_on_stdio() -> Result<(), TestError> {
+        validate_beside_mcp(
+            "stdio",
+            &[
+                "--rtpengine-control",
+                "127.0.0.1:22222",
+                "--relay-stats-interval",
+                "5",
+            ],
+        )?
+        .map_err(|e| format!("a poll writes nothing to the wire under --mcp: {e}"))?;
         Ok(())
     }
 

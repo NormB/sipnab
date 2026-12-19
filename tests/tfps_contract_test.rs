@@ -6,6 +6,10 @@
 //! Every fixture under `tests/fixtures/tfps-*` carries exactly the keys, in
 //! order, that `tfps_ctl --json` emits at sippulse/tfps `master` `984577dc`,
 //! the merge of sippulse/tfps#6 -- checked 2026-09-18 by running that binary.
+//! `tfps-dropped-golden.jsonl` is newer: it is what `tfps_ctl dropped --json`
+//! printed at sippulse/tfps `master` `cb90c384` on 2026-12-18, run against a
+//! database holding one source of each attribution (an audit-log block, the
+//! APIBAN feed, a manual ban and nothing).
 //! Upstream ships no fixture files, so these are sipnab's own; the first test
 //! pins each file's SHA-256 so an edit is deliberate, and
 //! `upstreams_own_goldens_read_through_sipnabs_readers` holds them to the
@@ -66,7 +70,7 @@ const PINNED: &[(&str, &str, &str)] = &[
     (
         "tfps-dropped-golden.jsonl",
         DROPPED,
-        "4f65e80c8aa56752f7acbf7c08ca1b9615e4ac671047c1829c027971a738e9a4",
+        "5c5d2d246b711e352009f0b1c18684da279202176e75cca89cdae1027861df16",
     ),
     (
         "tfps-ban-golden.jsonl",
@@ -227,6 +231,10 @@ const UPSTREAM_BANNED_ATTRIBUTED: &str = r#"{"ip":"198.51.100.10","reason":"user
 const UPSTREAM_BANNED_UNATTRIBUTED: &str = r#"{"ip":"198.51.100.12","reason":null,"detail":null,"first_seen":null,"expires":null,"enforced":true}"#; // :2232
 const UPSTREAM_LOG: &str = r#"{"ip":"198.51.100.10","reason":"scanner","detail":"sipvicious","first_seen":1756800000,"expires":1756803600,"unbanned_at":null,"enforced":true,"disposition":"block"}"#; // :2429
 const UPSTREAM_BAN: &str = r#"{"ip":"198.51.100.20","action":"ban","applied":true,"refused":null,"expires":1756921210,"source":"operator"}"#; // :2678
+/// `dropped` reached sippulse/tfps `master` in commit `18609bcd` (2026-12-06,
+/// merged as sippulse/tfps#15), after `984577dc`, so this golden is copied from
+/// `crates/tfps/src/bin/tfps_ctl.rs` at `cb90c384` instead.
+const UPSTREAM_DROPPED: &str = r#"{"ip":"198.51.100.7","drops":30,"events":4,"first_seen":100,"last_seen":160,"last_port":5060,"last_len":300,"last_proto":"udp","last_line":"OPTIONS sip:100@example.test SIP/2.0","reason":"scanner","detail":"sipvicious"}"#; // :3430
 
 /// Upstream's own goldens, through the code path sipnab reads a live peer
 /// with, and read into the right fields: a renamed key on either side leaves
@@ -337,6 +345,39 @@ fn upstreams_own_goldens_read_through_sipnabs_readers() -> Result<(), TestError>
             ban.source.as_str()
         ),
         ("ban", true, None, Some(1_756_921_210), "operator")
+    );
+
+    let dropped = answered(FakeCtl::echoing(UPSTREAM_DROPPED)?.explicit().dropped()?)?;
+    assert_eq!(
+        (
+            dropped[0].ip.as_str(),
+            dropped[0].drops,
+            dropped[0].events,
+            dropped[0].first_seen,
+            dropped[0].last_seen,
+            dropped[0].last_port,
+            dropped[0].last_len,
+            dropped[0].last_proto.as_str(),
+            dropped[0].last_line.as_str(),
+            dropped[0].reason.as_deref(),
+            dropped[0].detail.as_deref(),
+            dropped[0].source.as_deref(),
+        ),
+        (
+            "198.51.100.7",
+            30,
+            4,
+            100,
+            160,
+            5060,
+            300,
+            "udp",
+            "OPTIONS sip:100@example.test SIP/2.0",
+            Some("scanner"),
+            Some("sipvicious"),
+            None,
+        ),
+        "every field of upstream's dropped golden is read into its place"
     );
     Ok(())
 }
@@ -494,27 +535,71 @@ fn the_dropped_fixture_parses_and_carries_every_agreed_field() -> Result<(), Tes
         .lines()
         .map(|l| -> Result<_, TestError> { Ok(serde_json::from_str(l)?) })
         .collect::<Result<_, TestError>>()?;
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].ip, "198.51.100.10");
-    assert_eq!(rows[0].dropped, 30);
-    assert_eq!(rows[0].events, 4);
-    assert_eq!(rows[0].last_seen, "2026-09-03T16:41:00Z");
-    assert_eq!(rows[0].rule.as_deref(), Some("user-agent"));
+    assert_eq!(rows.len(), 4, "one row per attribution");
     assert_eq!(
-        rows[0].last_request.as_deref(),
-        Some("OPTIONS sip:100@198.51.100.1 SIP/2.0")
+        (rows[0].ip.as_str(), rows[0].drops, rows[0].events),
+        ("198.51.100.10", 4200, 40),
+        "the kernel's exact count and the sampled events"
     );
-    assert_eq!(rows[1].rule, None);
-    assert_eq!(rows[1].last_request, None, "no request recorded is null");
+    assert_eq!(
+        (rows[0].first_seen, rows[0].last_seen),
+        (1_796_083_205, 1_796_086_800),
+        "times are epoch seconds"
+    );
+    assert_eq!(
+        (
+            rows[0].last_port,
+            rows[0].last_len,
+            rows[0].last_proto.as_str()
+        ),
+        (5060, 412, "udp"),
+        "the latest drop's port, length and protocol"
+    );
+    assert_eq!(
+        rows[0].last_line, "OPTIONS sip:100@198.51.100.1 SIP/2.0",
+        "the latest sampled request line"
+    );
+    assert_eq!(
+        (rows[0].reason.as_deref(), rows[0].detail.as_deref()),
+        (Some("user-agent"), Some("friendly-scanner")),
+        "an audit-log block keeps its reason and detail"
+    );
+    assert_eq!(
+        (rows[1].reason.as_deref(), rows[1].last_proto.as_str()),
+        (Some("apiban"), "tcp"),
+        "a feed block, sampled over TCP"
+    );
+    assert_eq!(
+        (
+            rows[2].reason.as_deref(),
+            rows[2].detail.as_deref(),
+            rows[2].source.as_deref()
+        ),
+        (Some("manual"), Some("toll fraud test calls"), Some("noc")),
+        "a manual ban names who placed it"
+    );
+    assert_eq!(rows[0].source, None, "only a manual ban carries `source`");
+    assert_eq!(
+        (rows[3].reason.as_deref(), rows[3].detail.as_deref()),
+        (None, None),
+        "nothing explains the block, and the row says so"
+    );
+    assert_eq!(rows[3].last_line, "", "no request line was sampled");
     assert_eq!(
         keys_of_every_line(DROPPED)?,
         set(&[
             "ip",
-            "dropped",
+            "drops",
             "events",
+            "first_seen",
             "last_seen",
-            "rule",
-            "last_request"
+            "last_port",
+            "last_len",
+            "last_proto",
+            "last_line",
+            "reason",
+            "detail",
+            "source",
         ])
     );
     Ok(())
@@ -989,26 +1074,27 @@ fn a_released_peer_without_json_is_told_where_json_is() -> Result<(), TestError>
     Ok(())
 }
 
-/// `dropped` is on no TFPS build: upstream `master` at `984577dc` answers
-/// `error: unknown command: dropped` and exit 1 (run 2026-09-18), and v0.2.1
-/// has no such arm either. An operator asking sipnab for kernel drops is told
-/// that no TFPS can answer yet, not only that this one failed.
+/// `dropped` is in no TFPS release: v0.3.1, the newest tag, answers
+/// `error: unknown command: dropped` and exit 1. sippulse/tfps `master` has it
+/// since commit `18609bcd` (2026-12-06). An operator asking sipnab for kernel
+/// drops from a released TFPS is told where the subcommand is, not only that
+/// this one failed.
 #[test]
-fn a_peer_without_dropped_is_told_no_build_has_it() -> Result<(), TestError> {
+fn a_peer_without_dropped_is_told_where_it_is() -> Result<(), TestError> {
     let fake = FakeCtl::with_body("echo 'error: unknown command: dropped' >&2\nexit 1")?;
     let msg = fake
         .explicit()
         .dropped()
         .err()
-        .ok_or("no TFPS build has dropped")?
+        .ok_or("a tfps_ctl without dropped cannot answer")?
         .to_string();
     assert!(
         msg.contains("unknown command: dropped"),
         "the peer's own words must survive: {msg}"
     );
     assert!(
-        msg.contains("no TFPS build has"),
-        "the operator must be told that no TFPS answers this yet: {msg}"
+        msg.contains(sipnab::security::tfps::DROPPED_HINT),
+        "the operator must be told which TFPS has dropped: {msg}"
     );
     Ok(())
 }
@@ -1029,7 +1115,7 @@ fn an_ordinary_peer_failure_carries_no_capability_hint() -> Result<(), TestError
         .to_string();
     assert!(msg.contains("unable to open database file"), "{msg}");
     assert!(
-        !msg.contains("sippulse/tfps#6") && !msg.contains("no TFPS build has"),
+        !msg.contains("sippulse/tfps#6") && !msg.contains(sipnab::security::tfps::DROPPED_HINT),
         "a database error must not be dressed up as a missing capability: {msg}"
     );
     Ok(())
@@ -1050,7 +1136,7 @@ fn another_missing_subcommand_is_not_reported_as_the_dropped_gap() -> Result<(),
         .to_string();
     assert!(msg.contains("unknown command: log"), "{msg}");
     assert!(
-        !msg.contains("no TFPS build has"),
+        !msg.contains(sipnab::security::tfps::DROPPED_HINT),
         "a missing log subcommand is not the dropped gap: {msg}"
     );
     Ok(())
@@ -1235,7 +1321,7 @@ fn the_typed_readers_reach_every_shape() -> Result<(), TestError> {
     assert!(matches!(banned, Reply::Answered { value, .. } if value.len() == 3));
 
     let dropped = FakeCtl::echoing(DROPPED)?.explicit().dropped()?;
-    assert!(matches!(dropped, Reply::Answered { value, .. } if value[0].dropped == 30));
+    assert!(matches!(dropped, Reply::Answered { value, .. } if value[0].drops == 4200));
 
     let labels = FakeCtl::echoing(LABELS)?.explicit().labels(50)?;
     assert!(matches!(labels, Reply::Answered { value, .. } if value.len() == 3));

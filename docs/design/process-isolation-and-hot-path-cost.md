@@ -84,7 +84,7 @@ substitution was never argued; it just happened.
 
 That bullet is no longer in `architecture.md`. The commit that added this page
 (`a58bd7b55`) replaced it, and the D15 and D16 entries now live in
-[`docs/internals/code-map.md:233-260`](https://github.com/NormB/sipnab/blob/main/docs/internals/code-map.md#L233-L260)<!-- "**D15 — Privilege drop.**" -->.
+[`docs/internals/code-map.md:237-264`](https://github.com/NormB/sipnab/blob/main/docs/internals/code-map.md#L237-L264)<!-- "**D15 — Privilege drop.**" -->.
 
 Active responses do not run in an isolated child. They run in the
 `scanner-kill` thread, in the same address space as the parsers, the stores,
@@ -198,7 +198,7 @@ Elsewhere, contention is **asserted but never measured**. The oldest claim,
 [`implementation-plan-v6.md:368`](https://github.com/NormB/sipnab/blob/b63f122e76d4f7c4972edc5e074e529900754fca/docs/design/implementation-plan-v6.md#L368), says the store
 lock is *"read-heavy, write-rare, so RwLock contention is minimal"* — which is
 simply stale: the batch loop takes `dialog_store.write()` **once per packet**
-([`batch.rs:5086`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5086)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
+([`batch.rs:5095`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5095)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
 most frequent operation in the process, not a rare one. No benchmark in
 `benches/` acquires a lock; no metric reports contention. *We do not know what
 it costs, and neither does anyone else.*
@@ -211,7 +211,7 @@ Specific to this codebase, not in general.
 
 **The stores are the product, and four surfaces read them in-process.** The
 same `Arc<RwLock<DialogStore>>` / `Arc<RwLock<StreamStore>>` is held by the
-capture loop ([`batch.rs:4216-4221`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4216-L4221)<!-- "let dialog_store: Arc<RwLock<DialogStore>> =" -->), the REST handlers,
+capture loop ([`batch.rs:4225-4230`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4225-L4230)<!-- "let dialog_store: Arc<RwLock<DialogStore>> =" -->), the REST handlers,
 every MCP tool ([`mcp/server.rs`](../../src/mcp/server.rs)), the Prometheus
 exporter and the TUI. Forking the capture away from the servers turns every one
 of those reads into IPC. That is not a refactor; it is a new wire protocol,
@@ -224,9 +224,9 @@ TUI's file-open spawns `pcap-load`. Both are documented exceptions to
 [invariant "One writer per store, per run mode"](../internals/invariants.md). Across a process boundary they stop
 being exceptions and start being a replication problem.
 
-**The TUI depends on being able to *fail* to read.** Every render-side access is
-`try_read()`, and a contended read deliberately skips a frame
-([`threading.md:374-377`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L374-L377)<!-- "**The TUI never blocks:** all render-side store access is `try_read()`." -->). There is no `try_read`
+**The TUI depends on being able to *fail* to read.** The main render pass reads
+the stores with `try_read()`, and a contended read deliberately skips a frame
+([`threading.md:393-398`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L393-L398)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
 over a socket.
 
 **A merged view is the deliverable.** Multi-device capture merges N interfaces
@@ -240,7 +240,7 @@ invites back.
 
 **`fork()` in a multithreaded process is a trap.** Only async-signal-safe calls
 are legal in the child. sipnab spawns the capture thread *before* the privilege
-drop and chroot ([`threading.md:136-144`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L136-L144)<!-- "The reason is where" -->), so any fork
+drop and chroot ([`threading.md:152-160`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L152-L160)<!-- "The reason is where" -->), so any fork
 would have to happen in a narrow window before that — which is what D16
 actually specified, and it is the hardest part of D16 to get right.
 

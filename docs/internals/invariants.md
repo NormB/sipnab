@@ -506,10 +506,15 @@ It is an exposure with no error message attached to it.
 
 *How much of it* (`scope`):
 
-- `full` reaches everything on that surface.
+- `full` reaches everything on that surface except the actions that change
+  another system (`actions`, `admin`), live call audio (`audio`) and a fleet
+  center's call records (`fleet-report`).
 - `metrics` reaches `GET /metrics` and nothing else.
-- A `full` token satisfies every requirement.
-- A narrower one satisfies only its own.
+- `admin` satisfies every requirement except `audio` and `fleet-report`;
+  `actions` every one of those except `admin`; `full` every one except
+  `actions` and `admin`.
+- Only a token holding exactly `audio` or `fleet-report` satisfies that
+  scope. Any other scope satisfies only its own.
 
 **Why.**
 
@@ -522,8 +527,10 @@ It is an exposure with no error message attached to it.
 - For `scope`: sipnab decrypts TLS.
   - So `/v1/dialogs` and `/v1/streams` return message bodies — the call content itself.
   - Without a scope split, a monitoring system that needs one counter must hold the keys to all of it.
-  - That is the one division of the surface worth having.
-  - The rest of it is a single trust domain.
+  - That was the first division of the surface.
+  - Later scopes split it further: `read` (read-only MCP tools), `actions`
+    and `admin` (changing another system), `audio` (live call audio),
+    `inventory` and `fleet-report`.
 
 **Enforced by.** The `aud` check in [`verify_signed()`](../../src/auth.rs).
 
@@ -911,7 +918,7 @@ recommendation it implements.
 - A caveat, a limit or a disclosure belongs where its consumer looks.
 - Writing it somewhere else is not disclosure, and it reads as one.
 
-**Why.** Four defects in a single week shared this shape and nothing else:
+**Why.** Five defects shared this shape and nothing else:
 
 - `--portrange` dropped a third of the SIP in a capture.
   - The fix printed the loss beside the CLI summary, so a human saw it.
@@ -951,7 +958,7 @@ recommendation it implements.
 
 None of these were oversights in implementation.
 
-- In three of the four, someone had written the truth down carefully:
+- In most of them, someone had written the truth down carefully:
   - in a code comment
   - in a doc paragraph below the example
   - in a test whose name matched the invariant exactly

@@ -17,7 +17,7 @@
 //!
 //! TFPS's reader for it, `ingest`, is on the `05-evidence-ingest` branch of
 //! the NormB/tfps fork and in no TFPS build: neither sippulse/tfps `master`
-//! nor any tag has it (checked 2026-09-18 at `984577dc`).
+//! nor any tag has it (checked 2026-12-18 at `cb90c384`).
 //!
 //! The shape is fixed by `tests/fixtures/sipnab-evidence-golden.jsonl`, which
 //! is byte-identical to the copy on that branch

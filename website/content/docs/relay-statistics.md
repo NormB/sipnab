@@ -658,8 +658,8 @@ so an agent that scans in a loop cannot keep an engine answering it.
   several engines, that engine's row in `engines` reads so, and sipnab asks
   the other engines.
 - The TUI and `--relay-sessions` spend no budget: the operator at the
-  terminal owns the host. Startup reconciliation keeps its own budget of 33
-  an hour, which no ask spends.
+  terminal owns the host. Startup reconciliation keeps its own budget, 66
+  transactions refilled at 33 an hour, which no ask spends.
 
 With several engines, sipnab asks every engine at once and each engine's
 calls one after another. An engine that answers neither its `list` nor the
@@ -1116,9 +1116,9 @@ differences:
 - Reading sends nothing to the relay. It needs no `--api-allow-relay-query` or
   `--mcp-allow-relay-query`. The poll itself is the operator's, on the command
   line.
-- Serve MCP over HTTP (`--mcp --mcp-transport http`) on the polling run. Over
-  stdio, sipnab refuses `--relay-stats-interval`, because it prints each
-  reading to stdout, which the stdio transport owns.
+- MCP may run on either transport beside the poll. Over stdio, where stdout is
+  the JSON-RPC wire, the poll prints nothing; `relay_stats_polled` answers with
+  its readings.
 
 **Steps.** Start a headless run that polls every five seconds and serves
 REST, wait for a reading, and read it. Then stop the run. This example listens

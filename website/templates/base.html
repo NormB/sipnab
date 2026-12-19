@@ -149,13 +149,16 @@
 
   {# Structured data.
 
-       The four `| safe` expressions below are escaping bypasses and cannot be
+       The five `| safe` expressions below are escaping bypasses and cannot be
        written any other way: `json_encode` emits its own surrounding quotes,
        and without `| safe` Tera HTML-escapes them to &quot;, which is not
        valid JSON and breaks the structured data outright. What makes them
        safe is the provenance of the values, not the filter — three are
-       literals in config.toml and `published_version` is written by release
-       automation, so none is reachable from anything a visitor sends.
+       literals in config.toml, `published_version` is written by release
+       automation, and `downloadUrl` is get_url() over a literal page path, so
+       none is reachable from anything a visitor sends. A value written inside
+       quotes without `json_encode` is HTML-escaped instead: the slashes of
+       a URL became `&#x2F;`, which a JSON reader does not decode.
 
        `json_encode` does NOT escape the forward slash, so a value carrying a
        closing script tag would terminate this element early and the rest of
@@ -173,7 +176,7 @@
     "applicationSubCategory": "SecurityApplication",
     "operatingSystem": "macOS, Linux",
     "softwareVersion": {{ config.extra.published_version | json_encode | safe }},
-    "downloadUrl": "{{ config.base_url }}/download/",
+    "downloadUrl": {{ get_url(path='@/download.md') | json_encode | safe }},
     "url": {{ config.base_url | json_encode | safe }},
     "description": {{ config.description | json_encode | safe }},
     "offers": {
@@ -304,9 +307,7 @@
         <div class="footer-meta">
           <span class="footer-credit"><a href="{{ config.extra.github_url }}#license">MIT / Apache-2.0</a></span>
           <span class="footer-sep">&middot;</span>
-          <span class="footer-credit"><a href="https://creativecommons.org/licenses/by/4.0/" rel="license">docs CC BY 4.0</a></span>
-          <span class="footer-sep">&middot;</span>
-          <span class="footer-credit"><a href="{{ config.extra.linkedin_url }}">&copy; {{ now() | date(format="%Y") }} {{ config.extra.author }}</a></span>
+          <span class="footer-credit"><a href="{{ config.extra.linkedin_url }}">&copy; 2024&ndash;{{ now() | date(format="%Y") }} {{ config.extra.author }}</a></span>
           <a href="{{ config.extra.github_sponsors_url }}" class="footer-icon footer-icon-heart" aria-label="Sponsor sipnab on GitHub Sponsors" title="GitHub Sponsors" target="_blank" rel="noopener">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
           </a>

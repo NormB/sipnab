@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** the 2026-12-18 site-audit merge train lands first (fleet pages, code fixes, uprobe cleanup, fleet call legs); 0.5.300 follows at once.
+
 ### Added
 
 - **A fleet center follows a member's call to its other legs on other members.**
@@ -24,6 +26,53 @@ entry that carries them.
   - Limit: a list holds 16 values of 256 bytes; the member leaves a longer value out whole and counts it in `left_out`.
   - Limit: a center of 0.5.299 or earlier ignores `keys`; this center reads its older files as rows without keys.
   - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
+
+### Changed
+
+- **`tfps_dropped` and `GET /v1/tfps/dropped` read TFPS master's `dropped` answer.**
+  - Was: sipnab read `dropped`, `rule` and `last_request`, a shape no TFPS prints.
+  - Effect: Rows carry `drops`, `events`, `first_seen`, `last_seen`, `last_port`, `last_len`, `last_proto`, `last_line`, `reason`, `detail` and `source`.
+  - Limit: No TFPS release has `dropped`; it is on sippulse/tfps `master` since 2026-12-06.
+  - Docs: [TFPS and sipnab](docs/tfps-sipnab.md)
+
+### Fixed
+
+- **`generate_fail2ban_rule` no longer calls sipnab's starting values fail2ban's own defaults.**
+  - Effect: Its description and caveat call `maxretry` 3, `findtime` 600 and `bantime` 3600 sipnab's choice.
+  - Effect: The caveat names fail2ban's own defaults, 5, 10m and 10m.
+  - Docs: [generate_fail2ban_rule](docs/mcp-tools-security.md#generate_fail2ban_rule)
+- **MOS no longer collapses to 1.0 at a one-way delay of about 260 ms.**
+  - Was: The delay penalty carried an extra square-root factor, so 280 ms scored 1.0 for a clean G.711 stream.
+  - Effect: The penalty is Cole and Rosenbluth's `0.024 d + 0.11 (d - 177.3)`; 280 ms scores 3.83, 400 ms 3.05.
+  - Docs: [What sipnab computes the score from](docs/mos-and-codecs.md#what-sipnab-computes-the-score-from)
+- **An rtpproxy command with an argument over 512 bytes is refused whole.**
+  - Was: The decoder ended the argument list at that argument and could still decode the command.
+- **MCP tools answer from the whole startup capture.**
+  - Was: A call sent right after `initialize` could answer `not found`, or report `source_exhausted: true` over part of the file.
+  - Effect: Tools wait up to 30 s for the startup read; `capture_status`, `tail_dialogs` and `await_condition` answer at once.
+- **Stop messages of `--strip-secrets`, `--write-annotated` and `--show-frame` print under `SIPNAB_LOG=off`.**
+  - Was: They went through the log, so the run exited 1 or 2 with nothing said; so did `--vcon-fetch` and `--vcon-resign` config refusals.
+- **`--relay-stats-interval` runs beside `--mcp` on stdio.**
+  - Was: The pair was refused, so `relay_stats_polled` could never answer `ok` on stdio.
+  - Effect: The poll prints nothing on the JSON-RPC wire; `relay_stats_polled` answers with its readings.
+- **`--dump-config` help says it prints the loaded file's keys, not the effective configuration.**
+  - Was: The help promised the effective configuration; defaults and command-line flags never appeared.
+  - Docs: [Config options](docs/cli-reference.md)
+- **A root `--uprobe-tls` run removes its probes after dropping to `nobody`.**
+  - Was: At exit, removing the probes failed with `Permission denied`, leaving every probe on the library.
+  - Effect: sipnab removes them through the `uprobe_events` descriptor it opened as root.
+  - Docs: [Cleaning up](docs/uprobe-walkthrough.md#cleaning-up)
+- **A uprobe capture analyzes its SIP under the default `--portrange`.**
+  - Was: Port-0 uprobe messages counted as SIP outside `--portrange` 5060-5061, so `sipnab -N --uprobe-tls` analyzed nothing.
+  - Effect: `--portrange` does not apply to uprobe input, for either backend.
+  - Docs: [Capture](docs/uprobe-walkthrough.md#capture)
+- **The tracefs uprobe backend reports each TLS write once.**
+  - Was: Each write printed four times, once per probe size; the kernel filter never reached the perf rings.
+  - Effect: sipnab sets the filter on each ring, and drops a record from a ring whose size does not own it.
+  - Effect: A SIP write over 2048 bytes is counted and named in a warning at exit, never shown as a whole message.
+- **`--uprobe-tls` help names the capabilities that work without root.**
+  - Was: It named `CAP_SYS_ADMIN` + `CAP_PERFMON`, which a root-only `tracefs` refuses.
+  - Effect: It names `CAP_PERFMON` + `CAP_DAC_OVERRIDE`, and `CAP_SYS_PTRACE` to find other users' libraries.
 
 ## [0.5.299] - 2026-12-18
 

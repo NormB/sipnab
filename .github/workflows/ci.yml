@@ -268,6 +268,14 @@ jobs:
           .venv-mcp/bin/python -m pip install --require-hashes -r clients/python/requirements-examples.txt
           PYTHON="$PWD/.venv-mcp/bin/python" scripts/smoke-clients.sh "${CARGO_TARGET_DIR:-target}/debug/sipnab"
 
+      # The homepage prints six MCP answers from website/data/mcp-examples.
+      # tests/site_journey_test.rs holds the page to those files; this holds
+      # the files to the binary built above. Nothing ran it from 0.5.132 to
+      # 0.5.299, and the ladder, triage and correlate panels went stale.
+      - name: Check the homepage MCP examples against the binary
+        if: runner.os == 'Linux'
+        run: SIPNAB_BIN="${CARGO_TARGET_DIR:-target}/debug/sipnab" demos/gen-mcp-examples.sh --check
+
       # The sipnab-g729 crate's conformance tests and the sipnab tests that decode
       # G.729 read the fetched ITU-T package; a missing one fails them.
       - uses: ./.github/actions/g729-vectors

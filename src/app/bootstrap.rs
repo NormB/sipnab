@@ -6089,8 +6089,10 @@ fn finish_startup_command_to(
             let _ = writeln!(out, "{done}");
             0
         }
+        // On stderr, not through the log: the message decides the exit
+        // code, so `SIPNAB_LOG=off` must not hide it (see [`PlanError`]).
         Err(e) => {
-            tracing::error!("{}", e.message);
+            stderr_line!("{}", e.message);
             e.exit_code
         }
     }
@@ -6356,7 +6358,7 @@ fn show_frame(cli: &Cli, pointer: &str) -> i32 {
         }
         Err(e) => {
             let refusal = frame_refusal(e);
-            tracing::error!("{}", refusal.message);
+            stderr_line!("{}", refusal.message);
             refusal.exit_code
         }
     }
@@ -6949,14 +6951,14 @@ pub fn run_vcon_audio_fetch(cli: &Cli, read: &Result<LoadedConfig, PlanError>) -
     }
 }
 
-/// [`apply_config`] over the configuration `main` already read, logging the
-/// refusal: the vCon forwarder and fetcher read no config of their own, so
-/// the file is read once per process.
+/// [`apply_config`] over the configuration `main` already read, printing the
+/// refusal on stderr: the vCon forwarder and fetcher read no config of their
+/// own, so the file is read once per process.
 ///
 /// # Errors
 ///
 /// The exit code of the read's refusal or of [`apply_config`]'s, after
-/// logging its message.
+/// printing its message.
 #[cfg(feature = "vcon")]
 fn apply_read_config(
     cli: &Cli,
@@ -6970,7 +6972,7 @@ fn apply_read_config(
         }),
     };
     applied.map_err(|e| {
-        tracing::error!("{}", e.message);
+        stderr_line!("{}", e.message);
         e.exit_code
     })
 }
@@ -7498,9 +7500,10 @@ pub fn apply_config(cli: &Cli, loaded: LoadedConfig) -> Result<LoadedConfig, Pla
     Ok(loaded)
 }
 
-/// Handle `--dump-config`: print the version and effective config as TOML
-/// to stdout. Returns the process exit code (0 on success, 1 when the
-/// config fails to serialize).
+/// Handle `--dump-config`: print the version, the file read, and the keys
+/// that file sets as TOML to stdout. Defaults and flags are not shown.
+/// Returns the process exit code (0 on success, 1 when the config fails to
+/// serialize).
 pub fn dump_config(loaded: &LoadedConfig) -> i32 {
     outln!("sipnab v{}", cli::build_version());
     outln!();

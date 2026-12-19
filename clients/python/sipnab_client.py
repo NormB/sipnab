@@ -48,7 +48,8 @@ class SipnabClient:
 
         The REST API supports filtering by `state` (exact match against
         DialogState e.g. 'Failed', 'Completed', 'InCall') and `from` (regex).
-        For full DSL filtering use the MCP server's list_dialogs tool.
+        For full DSL filtering pass `filter` (any `--filter` expression or
+        alias) to /v1/dialogs: self._get("/v1/dialogs", filter="problems").
         """
         params: dict[str, Any] = {"limit": limit, "offset": offset}
         if state:

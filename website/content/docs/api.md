@@ -1532,7 +1532,7 @@ and the detection threshold behind each.
   - There is no `stir_shaken` field.
   - The results do not appear in `diagnosis.hints`.
 
-  sipnab marks a token `Expired` per [RFC 8224](https://www.rfc-editor.org/rfc/rfc8224.html) Section 4.4 in one case. That is when its `iat` (issued-at) claim sits more than 60 seconds from the **capture timestamp of the packet that carried it**.
+  sipnab marks a token `Expired` per [RFC 8224 section 6.2](https://www.rfc-editor.org/rfc/rfc8224.html#section-6.2), Step 4, in one case. That is when its `iat` (issued-at) claim sits more than 60 seconds from the **capture timestamp of the packet that carried it**.
 
   - It is not measured from the time you run the analysis.
   - A capture you read a year later still reports which tokens were fresh on the wire.
@@ -2314,8 +2314,10 @@ Both routes sit behind the same authentication as every other `/v1/` route.
 > - `unknown option: --json` means it has no JSON mode. Against that
 >   `tfps_ctl`, these routes answer with the same error and name what to install.
 >
-> `GET /v1/tfps/dropped` needs a `dropped` subcommand that TFPS does not
-> provide. It answers with TFPS's own `unknown command: dropped` and says so.
+> `GET /v1/tfps/dropped` needs TFPS's `dropped` subcommand, which sippulse/tfps
+> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
+> release has yet. Against a `tfps_ctl` without it, the route answers `502`
+> with TFPS's own `unknown command: dropped` and says where the subcommand is.
 
 ### GET /v1/tfps/status
 
@@ -2459,7 +2461,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 
 ### GET /v1/tfps/dropped
 
-Read what the TFPS enforcement has dropped, per condemned source.
+Read what each blocked source kept sending after TFPS blocked it.
 
 ```bash
 curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
@@ -2473,11 +2475,16 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
   "rows": [
     {
       "ip": "198.51.100.10",
-      "dropped": 30,
-      "events": 4,
-      "last_seen": "2026-09-03T16:41:00Z",
-      "rule": "user-agent",
-      "last_request": "OPTIONS sip:100@198.51.100.1 SIP/2.0"
+      "drops": 4200,
+      "events": 40,
+      "first_seen": 1796083205,
+      "last_seen": 1796086800,
+      "last_port": 5060,
+      "last_len": 412,
+      "last_proto": "udp",
+      "last_line": "OPTIONS sip:100@198.51.100.1 SIP/2.0",
+      "reason": "user-agent",
+      "detail": "friendly-scanner"
     }
   ],
   "total": 1,
@@ -2486,9 +2493,18 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 }
 ```
 
-`last_request` is the last request line the source sent, verbatim. It and
-`rule` are `null` when TFPS recorded none. Bounded by `--api-max-rows` like
-`/v1/tfps/banned`.
+- `drops` is the kernel's exact count of packets TFPS's XDP program dropped,
+  and `events` the sample it reported.
+- `first_seen` and `last_seen` are Unix seconds.
+- `last_port`, `last_len`, `last_proto` and `last_line` describe the latest
+  sampled drop. `last_line` is the request line verbatim, and empty when TFPS
+  sampled none.
+- `reason` and `detail` say why TFPS blocked the source, as
+  `/v1/tfps/banned` does. Both are `null` when nothing explains the block, and
+  a manual ban adds `source`, who placed it.
+- TFPS writes these rows at its checkpoint, every five minutes.
+
+Bounded by `--api-max-rows` like `/v1/tfps/banned`.
 
 ---
 
@@ -2929,8 +2945,9 @@ produces a number that means nothing.
 
 The listening context travels with the figure for these reasons:
 
-- ITU-T G.113 tabulates the two separately.
-- At the slowest mode they differ by about 0.59 MOS.
+- ITU-T G.113 (09/2024) tabulates the two separately, in Tables IV.1 and IV.3.
+- At the slowest mode, 6.6 kbit/s, their `Ie,WB` values (41 and 56) differ by
+  15 R-points, about 0.59 MOS.
 - A capture cannot tell which the far end used. So `[media] listening_context`
   declares it. The default is `monotic`.
 
@@ -5363,7 +5380,8 @@ The `vcon` member of the container picks the rules.
   unchanged, and against rules of that draft a schema cannot state.
 - sipnab checks a container with no `vcon` by the version its members are of.
   Checked as `0.5.0`, the missing `vcon` is a finding, `4.1.1-present`, as
-  vcon-server refuses such a container by default. sipnab checks any other
+  vcon-server 0.6.0 refuses such a container by default (its tenant setting
+  `unversioned_vcons`). sipnab checks any other
   value as `0.5.0`, and the `vcon` member is a finding.
 - `syntax`, `draft` and `schema_path` say which rules sipnab applied.
   `schema_id` is the same for both, because both schemas have one `$id`.
@@ -5441,7 +5459,9 @@ curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: app
 
 **curl**: the container is the one `--export-vcon 1-1966@10.0.2.20 --node-name tap-a` writes from
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap). The filter keeps the summary
-fields:
+fields. The output is from sipnab 0.5.299. sipnab derives the `uuid` from the
+capture's absolute path among other inputs, so a container exported from
+another checkout carries another one:
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: application/json" \
@@ -5454,7 +5474,7 @@ curl -s -X POST -H "Authorization: Bearer $SIPNAB_API_KEY" -H "Content-Type: app
 ```json
 {
   "verdict": "analyzed",
-  "uuid": "0158a120-0392-857f-8193-d90b5d03d6c4",
+  "uuid": "0158a120-0392-89c0-8efc-cc671cecf5f2",
   "messages_rebuilt": 6,
   "total_dialogs": 1,
   "truncated": false,
@@ -6076,9 +6096,10 @@ The website's API Client Examples page has full end-to-end clients: <https://sip
 > **Note:** The API runs as a thread in the sipnab process, not as a separate
 > OS process. It does not expose TLS key material. It does expose call
 > content: SIP messages inside vCon exports, and decoded audio when the run
-> retains it (`--retain-audio`). Two routes change state:
-> `POST /v1/persistence`, and the TFPS action routes when `--allow-action`
-> enables them.
+> retains it (`--retain-audio`). Four routes change state:
+> `POST /v1/persistence`, and the three TFPS action routes
+> (`POST /v1/tfps/ban`, `POST /v1/tfps/unban`, `POST /v1/actions/revert`)
+> when `--allow-action` enables them.
 >
 > Choose the API bind address and protect the key accordingly.
 

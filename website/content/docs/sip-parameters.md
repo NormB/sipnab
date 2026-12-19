@@ -21,11 +21,13 @@ So the tables move when IANA does, not when someone remembers.
 
 ## What sipnab parses
 
-**Three parameters, deliberately stated conservatively:**
+**Five parameters, deliberately stated conservatively:**
 
 - `branch` (top `Via`)
 - `tag` (`From`/`To`)
 - `expires` (`Contact` parameter, falling back to the `Expires` header)
+- `cause` and `text` (`Reason`), reported as `termination.cause_code` and
+  `cause_text`
 
 The `expires` parameter on `Subscription-State` is a different registration.
 sipnab does not read it.
@@ -158,7 +160,7 @@ Parameters attached to a specific header field.
 | `Event` | `to-tag` | No | [RFC 4235](https://www.rfc-editor.org/rfc/rfc4235.html) | — |
 | `Event` | `vendor` | No | [RFC 6080](https://www.rfc-editor.org/rfc/rfc6080.html) | — |
 | `Event` | `version` | No | [RFC 6080](https://www.rfc-editor.org/rfc/rfc6080.html) | — |
-| `Feature-Caps` | `fcap-name [7]` | No | [RFC 6809](https://www.rfc-editor.org/rfc/rfc6809.html) | — |
+| `Feature-Caps` | `fcap-name` | No | [RFC 6809](https://www.rfc-editor.org/rfc/rfc6809.html) | — |
 | `From` | `tag` | No | [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) | **yes** |
 | `Geolocation` | `loc-src` | No | [RFC 8787](https://www.rfc-editor.org/rfc/rfc8787.html) | — |
 | `Geolocation-Error` | `code` | Yes | [RFC 6442](https://www.rfc-editor.org/rfc/rfc6442.html) | — |
@@ -230,10 +232,10 @@ Parameters attached to a specific header field.
 | `Proxy-Authorization` | `response` | No | [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) | — |
 | `Proxy-Authorization` | `uri` | No | [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) | — |
 | `Proxy-Authorization` | `username` | No | [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) | — |
-| `Reason` | `cause` | Yes | [RFC 3326](https://www.rfc-editor.org/rfc/rfc3326.html) | — |
+| `Reason` | `cause` | Yes | [RFC 3326](https://www.rfc-editor.org/rfc/rfc3326.html) | **yes** |
 | `Reason` | `location` | Yes | [RFC 8606](https://www.rfc-editor.org/rfc/rfc8606.html) | — |
 | `Reason` | `ppi` | No | [RFC 9410](https://www.rfc-editor.org/rfc/rfc9410.html) | — |
-| `Reason` | `text` | No | [RFC 3326](https://www.rfc-editor.org/rfc/rfc3326.html) | — |
+| `Reason` | `text` | No | [RFC 3326](https://www.rfc-editor.org/rfc/rfc3326.html) | **yes** |
 | `Retry-After` | `duration` | No | [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) | — |
 | `Security-Client` | `alg` | Yes | [RFC 3329](https://www.rfc-editor.org/rfc/rfc3329.html) | — |
 | `Security-Client` | `d-alg` | Yes | [RFC 3329](https://www.rfc-editor.org/rfc/rfc3329.html) | — |

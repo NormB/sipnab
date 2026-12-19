@@ -42,7 +42,7 @@ No parameters. Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.c
   "active_dialog_count": 1,        // any non-terminal state
   "ami_cleartext": [],             // see "ami_cleartext" below
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "11dc6818df00304129ea0e-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -115,8 +115,8 @@ reports `unknown` rather than a guess.
 changed. Compare it across calls: a higher generation on the same instance means
 the capture grew, and a different instance means `open_capture` loaded a
 different file and every cursor you hold is void. The same object appears on
-`capture_status`, `list_dialogs`, `find_problems`, `tail_dialogs`, `find_correlated`,
-`save_findings`, `open_capture` and the capture-wide `rtp_stats` sweep. `node` names
+every answer of the tools on this page except per-call `rtp_stats`, and on
+`tail_dialogs`, `find_correlated`, `save_findings` and `open_capture`. `node` names
 the box that answered, which decides whose capture a fact came from once an agent
 holds several servers at once.
 
@@ -418,7 +418,7 @@ and `updated_at` only when sipnab read an older-stamped message after a newer
 one, as on an `-I` set whose files overlap in time: see
 [Which dialog time to read](output-formats.md#which-dialog-time-to-read-updated_at-or-latest_message_at).
 
-Two more keys appear when sipnab knows them, and are **left out rather than sent
+Three more keys appear when sipnab knows them, and are **left out rather than sent
 as null** when it does not, so an absent key means "not known here":
 
 - `final_status_code` — the final response the call reached. `state` collapses
@@ -493,6 +493,8 @@ which holds 1334 dialogs. `limit: 2` therefore reports 2 of 1334 — and says so
   "truncated": true,
   "truncated_by": "rows",
   "next_cursor": "2016-11-17T21:52:35.403349Z|call-2-synth@192.0.2.10",
+  "source_exhausted": true,
+  "source_stopped_early": false,
   "capture_identity": {
     "node": "capture-01",
     "instance": "1ae7318cb5c11b1a306dd-1",
@@ -546,8 +548,8 @@ fetching pages and counting rows.
 | `top_n?` | integer? | Bounded by `--mcp-max-rows`, the same setting that bounds dialog rows. `other_count` counts the groups past it. | The same default as any row limit. |
 
 **Returns** `group_by` (echoed), `buckets` (each `{ value, count }`, largest
-first), `other_count`, `distinct_values`, `total_matched`, `capture_identity`
-and `schema_version`.
+first), `other_count`, `distinct_values`, `total_matched`, `source_exhausted`,
+`source_stopped_early`, `capture_identity` and `schema_version`.
 
 The example runs against [`tests/pcap-samples/sipp-branch-scenario.pcapng`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sipp-branch-scenario.pcapng),
 whose 1334 dialogs land in two states, with `top_n: 1` asking for only the
@@ -562,6 +564,8 @@ larger one:
   "other_count": 127,
   "distinct_values": 2,
   "total_matched": 1334,
+  "source_exhausted": true,
+  "source_stopped_early": false,
   "capture_identity": {
     "node": "capture-01",
     "instance": "f078218d2bfca5995cf37-2",
@@ -700,7 +704,8 @@ a bare array, plus the provenance note as a second content block:
 | `schema_version` | u32 | `1` for this shape. |
 | `capture_identity` | object | Which capture answered. A changed `instance` voids the cursor. |
 
-`snippet` holds the whole raw message, fenced, and stops at 4 KB. Pass `call_id`
+`snippet` holds the whole raw message, fenced, and stops at
+`--mcp-max-body-bytes` (4096 bytes unless the operator changed it). Pass `call_id`
 and `message_index` straight to [`get_message`](mcp-tools-signaling.md#get_message) for the parsed
 form.
 
@@ -824,7 +829,7 @@ returned by [`list_dialogs`](#list_dialogs). An unknown one fails with
     "source_header": "Reason"
   },
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -929,7 +934,7 @@ The example runs against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github
 // get_dialog { "call_id": "1-1966@10.0.2.20", "max_messages": 1 }
 {
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "14608218e1f875411a76dc-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -1358,6 +1363,8 @@ have no Call-ID.
 | `truncated` | bool | `true` when matches remain after this page. |
 | `truncated_by` | string? | `rows` when the row limit cut the page, `bytes` when the byte budget did. Absent when neither bound cut the page. |
 | `next_cursor` | string? | Pass back to continue. `null` on the final page. |
+| `source_exhausted` | bool | `true` once sipnab has read the capture source to its end. |
+| `source_stopped_early` | bool | `true` when a source's read ended before the source did. |
 | `capture_identity` | object | Which capture answered — see [`capture_status`](#capture_status). A changed `instance` voids every cursor you hold. |
 | `schema_version` | u32 | `1` for this shape. |
 
@@ -1397,6 +1404,7 @@ carries four streams — two PCMU, two G722 — and no dialogs at all:
       "packets": 151,
       "payload_type": 0,
       "quality_intervals": [],
+      "r_factor": 90.79353100045722,
       "round_trip_note": "Not measured. No endpoint reported a round trip for this stream, so latency is unknown rather than good — a stream with clean jitter and no loss can still be unusable on delay alone (ITU-T G.114).",
       "schema_version": 1,
       "src": "127.0.0.1:5094",
@@ -1409,6 +1417,8 @@ carries four streams — two PCMU, two G722 — and no dialogs at all:
   "truncated": true,
   "truncated_by": "rows",
   "next_cursor": "2026-07-08T18:35:27.407583Z|0x0e330af3@127.0.0.1:5094>127.0.0.1:5084",
+  "source_exhausted": true,
+  "source_stopped_early": false,
   "capture_identity": {
     "node": "capture-01",
     "instance": "22fa418cb5c799c57abef-1",
@@ -1418,8 +1428,7 @@ carries four streams — two PCMU, two G722 — and no dialogs at all:
 }
 ```
 
-The sweep adds `frame`, `capture_identity` and the page fields the per-call mode
-omits.
+The sweep adds `capture_identity` and the page fields the per-call mode omits.
 
 **`orphaned` means "no dialog claims this stream", and nothing else.** It is
 `true` exactly when `associated_dialog` is absent, from the stream's first

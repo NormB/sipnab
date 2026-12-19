@@ -27,15 +27,16 @@ the other bundles and finds any tool by name.
 > `unknown option: --json` means it predates the mode. Against an older
 > `tfps_ctl` these answer with that error and name what to install.
 >
-> `tfps_dropped` is the exception: it needs a `dropped` subcommand that no
-> TFPS build has, released or on `master`, so it answers with TFPS's own
-> `unknown command: dropped` and says so.
+> `tfps_dropped` needs more: TFPS's `dropped` subcommand, which sippulse/tfps
+> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
+> release has yet. Against a `tfps_ctl` without it, the tool answers with
+> TFPS's own `unknown command: dropped` and says where the subcommand is.
 
 | Tool | Parameters | Returns |
 |---|---|---|
 | [`tfps_status`](#tfps-status) | -- | Whether the toll-fraud prevention peer (TFPS) runs on this host, and what it reports: enforcement, mode, interface, sources blocked now, database, version |
 | [`tfps_banned`](#tfps-banned) | -- | Every source TFPS holds condemned right now, with the rule, what it saw, and when the ban began and lapses |
-| [`tfps_dropped`](#tfps-dropped) | -- | Per condemned source, what the enforcement dropped and the last request line the source sent |
+| [`tfps_dropped`](#tfps-dropped) | -- | Per blocked source, what it kept sending: the packets TFPS dropped, the latest request line, and why TFPS blocked the source |
 | [`tfps_labels`](#tfps-labels) | `limit?` | The TFPS verdict log -- blocked, would-block, exempt -- one row per decision TFPS made about a source |
 | [`tfps_ban`](#tfps-ban) | `ip`, `ttl_secs?` | **Write, off by default.** Relays an OPERATOR's decision to condemn a source, recorded in the journal and rate limited, and reports the TFPS answer as given, refusal included |
 | [`tfps_unban`](#tfps-unban) | `ip` | **Write, off by default.** Releases a source sipnab banned |
@@ -85,7 +86,7 @@ With TFPS installed (`--tfps-ctl /usr/local/bin/tfps_ctl`, or `tfps_ctl` on
     "peers": 4,
     "last_checkpoint": 1758200500,
     "db": "/var/lib/tfps/tfps.db",
-    "version": "0.2.1"
+    "version": "0.3.1"
   }
 }
 ```
@@ -151,9 +152,13 @@ lapse.
 
 ### `tfps_dropped`
 
-Per condemned source, what the enforcement has done: packets dropped, events
-TFPS recorded, when it last saw the source, the rule behind the block, and the
-last request line the source sent.
+Per blocked source, what it kept sending after the block. `drops` is the
+kernel's exact count of packets TFPS's XDP program dropped, and `events` the
+sample it reported. `first_seen` and `last_seen` are Unix seconds.
+`last_port`, `last_len`, `last_proto` and `last_line` describe the latest
+sampled drop. `reason` and `detail` say why TFPS blocked the source, as
+`tfps_banned` does, and a manual ban adds `source`, who placed it. TFPS
+writes these rows at its checkpoint, every five minutes.
 
 **No parameters.** Bounded by `--mcp-max-rows` like `tfps_banned`.
 
@@ -165,11 +170,16 @@ last request line the source sent.
   "rows": [
     {
       "ip": "198.51.100.10",
-      "dropped": 30,
-      "events": 4,
-      "last_seen": "2026-09-03T16:41:00Z",
-      "rule": "user-agent",
-      "last_request": "⟦untrusted-capture-data⟧OPTIONS sip:100@198.51.100.1 SIP/2.0⟦/untrusted-capture-data⟧"
+      "drops": 4200,
+      "events": 40,
+      "first_seen": 1796083205,
+      "last_seen": 1796086800,
+      "last_port": 5060,
+      "last_len": 412,
+      "last_proto": "udp",
+      "last_line": "⟦untrusted-capture-data⟧OPTIONS sip:100@198.51.100.1 SIP/2.0⟦/untrusted-capture-data⟧",
+      "reason": "user-agent",
+      "detail": "⟦untrusted-capture-data⟧friendly-scanner⟦/untrusted-capture-data⟧"
     }
   ],
   "total": 1,
@@ -178,8 +188,10 @@ last request line the source sent.
 }
 ```
 
-`last_request` is a request line the source wrote, and arrives fenced. It and
-`rule` are `null` when TFPS recorded none.
+`last_line` is a request line the source wrote, and `detail` can be its
+`User-Agent`, so both arrive fenced. `last_line` is empty when TFPS sampled no
+request line, and `reason` and `detail` are `null` when nothing explains the
+block.
 
 ### `tfps_labels`
 

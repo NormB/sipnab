@@ -446,7 +446,8 @@ Next:
 
 sipnab is Rust everywhere except the OS boundary.
 
-- It has 130 `unsafe` blocks, all of them FFI.
+- It has 131 `unsafe` blocks, most of them calls into the kernel or C
+  libraries.
 - The build rejects any block that does not state its own soundness argument.
 
 You need **Rust 1.99+** (edition 2024) and the libpcap headers:
@@ -520,8 +521,8 @@ These are step-by-step guides.
   FreeSWITCH.
 - It installs each piece beside it.
 - Then it connects sipnab to it.
-- Every command in each guide ran on fresh virtual machines. Each page names
-  them.
+- Each page says what its commands ran on, with which sipnab release, and
+  which steps, if any, did not run.
 
 - **SIP proxy.** OpenSIPS and Kamailio carry your calls. Every other guide
   builds on them.

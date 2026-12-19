@@ -638,8 +638,8 @@ Zero legs come back, and the Call-ID is present unchanged on the next node.
 That is proxy mode, not a lost call:
 
 ```text
-[proxy] sipnab 0.5.222 node=proxy-1
-[pbx] sipnab 0.5.222 node=pbx-2
+[proxy] sipnab 0.5.299 node=proxy-1
+[pbx] sipnab 0.5.299 node=pbx-2
 [proxy] 0 leg(s) correlated to proxied-call-synth@192.0.2.101
   (nothing correlated: a call that stayed in proxy mode keeps its
    Call-ID, so ask the other nodes for the SAME id.)
@@ -659,14 +659,14 @@ A leg comes back. The strategy names a guess from a 3 ms gap and a shared
 endpoint. No identifier crossed the box:
 
 ```text
-[sbc] sipnab 0.5.222 node=sbc-edge-1
-[proxy] sipnab 0.5.222 node=proxy-1
-[pbx] sipnab 0.5.222 node=pbx-1
+[sbc] sipnab 0.5.299 node=sbc-edge-1
+[proxy] sipnab 0.5.299 node=proxy-1
+[pbx] sipnab 0.5.299 node=pbx-1
 [sbc] 1 leg(s) correlated to b2bua-leg-synth@203.0.113.101:5060
   b2bua-caller-synth@203.0.113.1
       via timing_heuristic [GUESS] score 50, gap 3ms
   !! every leg was a timing guess, not an identifier match.
-     clock on sbc: synchronized=True max_error_us=724500
+     clock on sbc: synchronized=True max_error_us=324000
      The window is 2s. Skew larger than that invents legs and hides legs.
 ```
 

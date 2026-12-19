@@ -432,6 +432,80 @@ fn the_polled_reading_is_readable_over_mcp_http() -> Result<(), TestError> {
     Ok(())
 }
 
+/// A headless run that polls the relay can serve MCP on stdio too, the
+/// combination `relay_stats_polled`'s own `not_polling` detail tells an agent
+/// to start. stdout is the JSON-RPC wire there, so the poll prints nothing on
+/// it, and the tool answers with what the poll obtained.
+#[test]
+fn the_polled_reading_is_readable_over_mcp_stdio() -> Result<(), TestError> {
+    use std::io::Write as _;
+    let statistics = fixture_body("rtpengine-statistics-12.5.1.bencode")?;
+    let relay = FakeRelay::start(move |verb, _| match verb {
+        "list" => no_calls(),
+        "statistics" => Answer::Body(statistics.clone()),
+        _ => Answer::Silent,
+    })?;
+    let (mut run, mut stdin) = Run::start_mcp_stdio(&relay, &["--relay-stats-interval", "1"])?;
+    let mut send = |line: serde_json::Value| -> Result<(), TestError> {
+        writeln!(stdin, "{line}")?;
+        stdin.flush()?;
+        Ok(())
+    };
+    send(serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": "relay-poll-test", "version": "1"}}
+    }))?;
+    send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut answer = None;
+    let mut id = 2;
+    while answer.is_none() && Instant::now() < deadline {
+        send(serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": {"name": "relay_stats_polled", "arguments": {}}
+        }))?;
+        let wanted = id;
+        id += 1;
+        while let Ok(line) = run.stdout.recv_timeout(Duration::from_secs(5)) {
+            run.out.push(line.clone());
+            let v: serde_json::Value = serde_json::from_str(&line)
+                .map_err(|e| format!("stdout carried a line that is not JSON-RPC ({e}): {line}"))?;
+            if v["id"] == wanted {
+                let text = v["result"]["content"][0]["text"]
+                    .as_str()
+                    .ok_or_else(|| format!("a text block: {v}"))?;
+                let polled: serde_json::Value = serde_json::from_str(text)?;
+                if polled["outcome"] == "ok" {
+                    answer = Some(polled);
+                }
+                break;
+            }
+        }
+        if answer.is_none() {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+    let v = answer.ok_or_else(|| {
+        format!(
+            "relay_stats_polled never answered ok:\n{}\n{}",
+            run.out.join("\n"),
+            run.err.join("\n")
+        )
+    })?;
+    assert_eq!(v["origin"], "polled", "{v}");
+    assert_eq!(v["interval_secs"], 1, "{v}");
+    drop(send);
+    drop(stdin);
+    let done = run.finish();
+    assert!(
+        !done.stdout.contains("Relay statistics ("),
+        "the poll printed a reading on the JSON-RPC wire:\n{}",
+        done.dump()
+    );
+    Ok(())
+}
+
 /// A media stream nothing in the signaling explains is offered to the
 /// reconciler, which asks the relay again (RE4's second trigger).
 ///

@@ -39,8 +39,9 @@ TLS (Transport Layer Security) encrypts each connection with session keys.
 
 - The two endpoints agree on those keys during the handshake. The handshake is
   the exchange that opens the connection.
-- Every ECDHE or DHE key exchange provides forward secrecy. TLS 1.3 requires
-  it.
+- Every ECDHE or DHE key exchange provides forward secrecy. TLS 1.3 removed
+  static RSA key exchange, so every TLS 1.3 handshake except a PSK-only
+  resumption uses one.
 - With forward secrecy, the endpoints never send those keys.
 - Nothing can derive them from the server's private key.
 
@@ -92,7 +93,7 @@ sipnab --version
 ```
 
 ```text
-sipnab 0.5.222 (16f7b0ea) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,wasm,plugins,bpf,vcon,opus,archive,g729
+sipnab 0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -116,7 +117,8 @@ sipnab -I tls-capture.pcap --keylog /tmp/sip-keys.log
   covers this setup.
   - Name the TLS library the SIP daemon uses with eCapture's `--libssl`
     option.
-  - Otherwise eCapture chooses the library `curl` uses, which can differ.
+  - Otherwise eCapture searches the standard library paths, and the library
+    it finds can differ from the one your daemon maps.
   - Replace the path below with the one your daemon maps.
   - The TLS capture guide section "Lift keys from a daemon you cannot
     restart" shows how to read it from `/proc/<pid>/maps`.

@@ -348,18 +348,22 @@ every message twice. Here the SIP is on the wire, so the filter keeps UDP
 port 5060 and RTP. sipnab prints a notice at startup when it sees
 `--hep-allow` with that default filter.
 
-`--hep-listen` and `--hep-allow` are command-line flags only, with no
-configuration-file key. The interface and the filter can go in the
-configuration file instead:
+`--hep-listen` and `--hep-allow` also have configuration-file keys,
+`[hep] listen` and `[hep] allow`. The interface, the filter and the listener
+can all go in the configuration file:
 
 ```toml
 [capture]
 device = "any"
 bpf_filter = "udp port 5060 or udp[8] & 0xc0 = 0x80"
+
+[hep]
+listen = "127.0.0.1:9060"
+allow = ["127.0.0.1/32"]
 ```
 
 ```bash
-sudo sipnab -N --hep-listen 127.0.0.1:9060 --hep-allow 127.0.0.1/32 --duration 30 --report
+sudo sipnab -N --duration 30 --report
 ```
 
 `[sip] th_mapping_max` and `[sip] th_mapping_ttl_secs` set how many

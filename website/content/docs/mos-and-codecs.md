@@ -95,7 +95,7 @@ sipnab -N -f ie.toml -I tests/pcap-samples/sip-rtp-g722.pcap --no-cli-print --js
 ```
 
 ```text
-{"codec":"G722","mos":3.9778406565751645,"mos_grounded":true,"mos_grounding":"operator_declared","mos_note":"ITU-T G.113 publishes no impairment value for this codec; this deployment declared the one used, in [media.codec_ie]. The MOS is an estimate on the operator's figure, not on a published one."}
+{"codec":"G722","mos":3.977840656575165,"mos_grounded":true,"mos_grounding":"operator_declared","mos_note":"ITU-T G.113 publishes no impairment value for this codec; this deployment declared the one used, in [media.codec_ie]. The MOS is an estimate on the operator's figure, not on a published one."}
 ```
 
 A declared codec reports `mos_grounding: "operator_declared"`, never
@@ -126,6 +126,12 @@ captured media. The one-way delay comes from the first of these that exists:
 3. half the round trip sipnab derives from an RTCP receiver report's
    sender-report echo, which reads as a lower bound;
 4. otherwise 100 ms, labeled `assumed`.
+
+The delay penalty is Cole and Rosenbluth's simplification of G.107's delay
+terms: `Id = 0.024 d + 0.11 (d - 177.3) H(d - 177.3)`, where `d` is the
+one-way delay plus the measured jitter, in milliseconds, and `H` is 0 below
+177.3 ms and 1 from there on. With no loss or jitter, a G.711 stream scores
+4.36 at 100 ms, 4.23 at 200 ms, 3.83 at 280 ms and 3.05 at 400 ms.
 
 MCP `media_diagnostics` names the delay's source in each stream's `delay`
 member. MCP `rtp_stats`, `GET /v1/streams`, the streams of `--json-dialogs`
@@ -340,6 +346,9 @@ The second row is 32 kbit/s as ITU-T G.113 (2024) Erratum 1 (January 12,
   a superseded Eq (7-6) written in terms of a quantity the wideband model never
   defines.
 - **ITU-T G.107.2 (03/2023)** for the fullband scale.
+- **R. G. Cole and J. H. Rosenbluth, "Voice over IP performance monitoring",
+  ACM SIGCOMM Computer Communication Review 31(2), April 2001** for the delay
+  penalty `Id` of the narrowband score.
 - **[RFC 4867 section 8.1](https://www.rfc-editor.org/rfc/rfc4867.html#section-8.1)** for AMR / AMR-WB payload format and `mode-set`.
 
 Any report built on these numbers carries this caveat:

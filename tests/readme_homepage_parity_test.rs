@@ -48,7 +48,7 @@ const CAPABILITIES: &[(&str, &str)] = &[
     ("Digest and STIR/SHAKEN", "STIR/SHAKEN"),
     ("fail2ban and firewall rules", "--fail2ban"),
     ("TFPS bans", "TFPS"),
-    ("Pseudonymized vCons", "--redact"),
+    ("Redacted vCons", "--redact"),
     ("Hardened process", "--seccomp"),
     ("Terminal UI and headless mode", "headless"),
     ("Quality views", "MOS dashboard"),

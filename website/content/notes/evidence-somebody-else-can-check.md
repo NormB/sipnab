@@ -1,7 +1,7 @@
 +++
 title = "Hand over call evidence that another party can check"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "Export the disputed calls as vCon containers, add a checksum file and a record of the command, and check each piece before you send it."
 
 [extra]
@@ -33,7 +33,7 @@ The steps run from the root of a sipnab checkout.
 - They read `tests/pcap-samples/sip-488-codec-reject.pcapng`, a capture with
   one failed call.
 - The last three steps use `jq`, a command-line JSON reader.
-- The output below came from sipnab 0.5.222.
+- The output below came from sipnab 0.5.299.
 
 ## Steps
 
@@ -93,16 +93,17 @@ The next step:
     messages a client sends. It exits when the input ends:
 
 ```bash
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"1"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"validate_vcon","arguments":{"call_id":"codec-reject-synth"}}}' | sipnab -N -q --mcp -I tests/pcap-samples/sip-488-codec-reject.pcapng
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shell","version":"1"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"validate_vcon","arguments":{"call_id":"codec-reject-synth"}}}' | sipnab -N -q --mcp --node-name capture-01 -I tests/pcap-samples/sip-488-codec-reject.pcapng
 ```
 
 ```text
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.222"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
-{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"call_id\":\"codec-reject-synth\",\"errors\":[],\"schema_id\":\"https://ietf.org/vcon/schemas/unsigned-vcon.json\",\"schema_path\":\"tests/schemas/vcon.schema.json\",\"schema_version\":2,\"source_exhausted\":true,\"source_stopped_early\":false,\"verdict\":\"valid\"}"}],"structuredContent":{"call_id":"codec-reject-synth","errors":[],"schema_id":"https://ietf.org/vcon/schemas/unsigned-vcon.json","schema_path":"tests/schemas/vcon.schema.json","schema_version":2,"source_exhausted":true,"source_stopped_early":false,"verdict":"valid"},"isError":false}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.299"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"call_id\":\"codec-reject-synth\",\"capture_identity\":{\"dialog_generation\":15,\"instance\":\"34c45218f260a8ffdf41a0-2\",\"node\":\"capture-01\",\"stream_generation\":0},\"draft\":\"draft-ietf-vcon-vcon-core-05\",\"errors\":[],\"notes\":[],\"schema_id\":\"https://ietf.org/vcon/schemas/unsigned-vcon.json\",\"schema_path\":\"tests/schemas/vcon-0.5.0.schema.json\",\"schema_version\":3,\"source_exhausted\":true,\"source_stopped_early\":false,\"syntax\":\"0.5.0\",\"verdict\":\"valid\"}"}],"structuredContent":{"call_id":"codec-reject-synth","capture_identity":{"dialog_generation":15,"instance":"34c45218f260a8ffdf41a0-2","node":"capture-01","stream_generation":0},"draft":"draft-ietf-vcon-vcon-core-05","errors":[],"notes":[],"schema_id":"https://ietf.org/vcon/schemas/unsigned-vcon.json","schema_path":"tests/schemas/vcon-0.5.0.schema.json","schema_version":3,"source_exhausted":true,"source_stopped_early":false,"syntax":"0.5.0","verdict":"valid"},"isError":false}}
 ```
 
 The tool builds the container for that Call-ID from the same capture and
-checks it.
+checks it. `--node-name capture-01` names the machine in the answer's
+`capture_identity`. Without it, sipnab uses the system host name.
 
 `verdict` is `valid` or `invalid`. For `invalid`, `errors` names each value
 the schema refused.
@@ -132,7 +133,8 @@ A checksum is not a signature.
 - It does not show who wrote them.
 - It says nothing about what a vCon store changes after it receives the file.
 
-sipnab does not sign containers.
+sipnab does not sign the containers it exports. (`--vcon-resign` only adds a
+new signature over a vCon someone already signed.)
 
 - A store adds fields when it takes one in.
 - So a signature over sipnab's bytes would fail to verify against the stored
@@ -167,7 +169,8 @@ jq '.analysis[0].body.capture_completeness | del(.node, .note)' codec-reject-syn
   "messages_evicted": 0,
   "sip_discarded_by_port_gate": 0,
   "sip_discarded_by_websocket_gate": 0,
-  "sipnab_version": "0.5.222",
+  "sipnab_version": "0.5.299",
+  "streams_rotated": 0,
   "undecodable_frames": 0
 }
 ```
@@ -178,9 +181,10 @@ The command leaves out two fields:
 - `note`, the same information written as sentences for a reader who does not
   read JSON.
 
-Read `media` first. It has one of five values:
+Read `media` first. It has one of six values:
 
 - `carried`
+- `referenced`
 - `refused-over-budget`
 - `none-decodable`
 - `not-considered`
@@ -236,8 +240,8 @@ jq '{record, seq, argv, version, instance: .capture.instance}' runs.jsonl
     "--run-provenance-file",
     "./evidence/runs.jsonl"
   ],
-  "version": "0.5.222 (16f7b0ea) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,wasm,plugins,bpf,vcon,opus,archive,g729",
-  "instance": "11b18b18df002253d62562-1"
+  "version": "0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store",
+  "instance": "34aad818f260a3a6f60c73-1"
 }
 ```
 
@@ -284,7 +288,7 @@ as described in
   them.
 - sipnab states no identity it did not establish.
   - sipnab validates no party.
-  - The container carries no signature.
+  - The containers sipnab exports carry no signature.
   - The
     [vCon guide](@/docs/vcon.md#what-sipnab-refuses-to-put-in-a-container)
     lists what sipnab leaves out of a container.
@@ -307,8 +311,8 @@ as described in
 - **vCon store (conserver)**: a server that receives and keeps vCon files.
 - **Checksum (SHA-256 digest)**: a fixed-length value computed from a file's
   bytes. Any change to the file changes it.
-- **Signature**: a value that proves who produced a file. sipnab does not
-  produce one.
+- **Signature**: a value that proves who produced a file. sipnab does not add
+  one to the containers it exports.
 - **Standard output**: the stream a command's results go to. `>` redirects it
   to a file.
 - **MCP**: Model Context Protocol, the interface an AI agent or another

@@ -338,8 +338,8 @@ Kamailio:
 - [Homer](homer.md#with-kamailio): Kamailio's `siptrace` module sends HEP.
 - [Prometheus](prometheus.md#with-kamailio): Kamailio's `xhttp_prom` module.
 - [TFPS](tfps.md): nothing changes. TFPS needs nothing from the SIP server.
-- [vCon server](vcon-server.md#with-kamailio-a-gap): a gap. Kamailio has no
-  SIPREC module, so it cannot record calls for the vCon server.
+- [vCon server](vcon-server.md#with-kamailio-a-gap): a gap. No Kamailio
+  release has a SIPREC module, so it cannot record calls for the vCon server.
   [sipnab's own vCons](vcon-sipnab.md#with-kamailio) are what a Kamailio stack
   can send it.
 

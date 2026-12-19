@@ -1,7 +1,7 @@
 +++
 title = "Check which features and MCP tools a sipnab build has"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "How to list the optional features a sipnab binary contains, and how that list decides which MCP tools the binary offers to an AI agent."
 
 [extra]
@@ -54,7 +54,7 @@ sipnab --version
 ```
 
 ```text
-sipnab 0.5.222 (16f7b0ea) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,wasm,plugins,bpf,vcon,opus,archive,g729
+sipnab 0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -69,7 +69,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
 ```
 
 ```text
-["api","archive","audio","bpf","g729","hep","mcp","mcp-http","metrics","native","opus","plugins","tls","tui","vcon","wasm"]
+["api","archive","audio","bpf","fleet-store","g729","hep","mcp","mcp-http","metrics","native","opus","plugins","tls","tui","vcon"]
 ```
 
 `vcon` is in the list, so `tools/list` on this binary includes the two vCon
@@ -89,7 +89,8 @@ On a build without `vcon`, the same command prints nothing.
 ## Read the refusal from a build without a feature
 
 A build made with the default features has no `vcon`, `mcp`, `hep`, `tls` or
-`api`. Its `--version` line reads:
+`api`. The outputs in this section come from sipnab 0.5.222 built that way,
+run on 2026-10-16. Its `--version` line reads:
 
 ```text
 sipnab 0.5.222 (16f7b0ea) features: native,tui,audio,metrics
@@ -109,6 +110,13 @@ sipnab -N -q -I tests/pcap-samples/sip-488-codec-reject.pcapng --export-vcon-whe
 
 ```text
 2026-10-16T11:49:14.538075Z ERROR sipnab::app::bootstrap: --mcp requires the 'mcp' feature (not compiled in)
+```
+
+sipnab 0.5.299 prints the `--mcp` refusal without the timestamp, level and
+target. A 0.5.299 build without `mcp`, run on 2026-12-18, printed only:
+
+```text
+--mcp requires the 'mcp' feature (not compiled in)
 ```
 
 To get the feature, install a build that carries it, or build sipnab with

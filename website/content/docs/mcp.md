@@ -93,6 +93,12 @@ demos/mcp-stdio.sh tests/pcap-samples/sip-problem-call.pcap \
 ```json
 {
   "call_id": "busy-3a2b1c@192.0.2.30",
+  "capture_identity": {
+    "dialog_generation": 26,
+    "instance": "<differs on every run>",
+    "node": "<this host's name; MCP_NODE_NAME sets it>",
+    "stream_generation": 0
+  },
   "final_status_code": 486,
   "media": {
     "hints": [],
@@ -433,8 +439,9 @@ The MCP project maintains Inspector, not sipnab. When a tool
 misbehaves in your own client, call it from Inspector to see whether the
 fault is in sipnab or in the client.
 
-Inspector needs Node 22.19 or newer. `npx` fetches it on demand. So there is
-nothing to install first.
+Inspector 2.x needs Node 22.23.4 or a later 22.x, 24.22.1 or a later 24.x, or
+26.12.1 or newer (Inspector 2.20.0, 2026-12-18). `npx` fetches it on demand.
+So there is nothing to install first.
 
 ### Browse a capture file over stdio
 
@@ -593,8 +600,9 @@ When it does not work:
 
 - A prompt is missing from `prompts/list`: the server did not load a bundle
   one of its tools is in. `prompts/get` for it names the bundles to add.
-- `resources/read` answers `call_id '<id>' not found`, with `reason`
-  `not_found`: the capture holds no such call. Complete the Call-ID first.
+- `resources/read` answers with an empty page, `"dialogs": []` and
+  `"total_matched": 0`: the capture holds no such call. Complete the Call-ID
+  first.
 
 ## Check that it worked
 

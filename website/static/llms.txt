@@ -1,6 +1,6 @@
 # sipnab
 
-> SIP and RTP capture, analysis and diagnosis. One static binary that reads live traffic, a pcap, or a HEP feed, and reports call flow, RTP quality, NAT and security findings.
+> SIP and RTP capture, analysis and diagnosis. One binary (static musl builds available) that reads live traffic, a pcap, or a HEP feed, and reports call flow, RTP quality, NAT and security findings.
 
 This file indexes the documentation as plain text. `llms-full.txt` beside it carries every page concatenated.
 
@@ -20,7 +20,7 @@ This file indexes the documentation as plain text. `llms-full.txt` beside it car
 - [Look up a key binding](https://sipnab.com/docs/keybindings/): Complete TUI keyboard shortcut reference for all views.
 - [Change the terminal UI colors](https://sipnab.com/docs/theme/): Customize sipnab's TUI colors with 11 semantic color slots and preset themes.
 - [Look up a command-line flag](https://sipnab.com/docs/cli/): Every flag sipnab takes, grouped by job: capture, matching, output, analysis, security, the listeners and MCP.
-- [Look up an error message](https://sipnab.com/docs/errors/): Every message sipnab prints when it refuses a run or stops at startup, with what it means and what to do.
+- [Look up an error message](https://sipnab.com/docs/errors/): The messages sipnab prints when it refuses a run, stops, or warns at startup, with what each means and what to do.
 - [Answer questions about a capture](https://sipnab.com/docs/capture-queries/): Count calls by code, user or codec, read carrier metrics, rank talkers, chart calls over time, compare calls and captures, and find the file that holds a call.
 - [Follow one call across its legs](https://sipnab.com/docs/follow-a-call/): List the other legs of a call through a B2BUA, SBC or PBX, read how sipnab tied each one, and make the tie an exact match.
 - [Fail a build on what a capture shows](https://sipnab.com/docs/expectations/): Write an expectation suite for a capture and fail a CI step when the calls, the answer rate, the conformance or the audio miss it.
@@ -67,7 +67,7 @@ This file indexes the documentation as plain text. `llms-full.txt` beside it car
 - [Post-quantum TLS](https://sipnab.com/docs/post-quantum-tls/): Which key exchange each TLS connection of sipnab uses: its clients offer the hybrid X25519MLKEM768 first, its listeners agree on it with a client that lists it first, and a peer without it gets a classical group. What that protects, CNSA 2.0, and how to check the group a connection agreed.
 - [Use the CNSA 2.0 TLS profile](https://sipnab.com/docs/tls-cnsa2/): Limit every TLS listener and client to TLS 1.3, AES-256-GCM, ML-KEM-1024 and ML-DSA-87, make the ML-DSA-87 certificates with OpenSSL 3.5 or wolfCLU, and check the handshake on the wire.
 - [Run sipnab as a service](https://sipnab.com/docs/run-as-a-service/): Start and change the packaged systemd unit, write one of your own, read the log, signals and crash reports, rotate the audit files, and read a service that does not start.
-- [Add a vCon server to an OpenSIPS voice stack](https://sipnab.com/docs/vcon-server/): Install vcon-server with Valkey and PostgreSQL, and have OpenSIPS, from its packages or built from source, record every call into it over SIPREC through rtpengine. Kamailio cannot: it has no SIPREC module. No sipnab involved.
+- [Add a vCon server to an OpenSIPS voice stack](https://sipnab.com/docs/vcon-server/): Install vcon-server with Valkey and PostgreSQL, and have OpenSIPS, from its packages or built from source, record every call into it over SIPREC through rtpengine. Kamailio cannot: no released Kamailio has a SIPREC module. No sipnab involved.
 - [Send sipnab's vCons to a vCon server](https://sipnab.com/docs/vcon-sipnab/): Have sipnab write a vCon for every finished call and forward each one to vcon-server, on the same machine or another, kept apart from recorded calls. With Kamailio, this is how the vCon server gets vCons.
 - [Send sipnab's vCons to vcon.store](https://sipnab.com/docs/vcon-store/): Forward sipnab's vCons to the hosted vcon.store with sipnab --vcon-forward: the choice of whether to --redact them first, the measurements of what the store accepts, and what the store's signature and consent fields do and do not mean.
 - [Turn on the file sandbox and the system-call filter](https://sipnab.com/docs/confine/): Turn on Landlock (--sandbox) and the seccomp filter (--seccomp enforce) in the packaged systemd unit and the container image: what each blocks, how to see a denial, and how to turn them off.

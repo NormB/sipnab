@@ -101,7 +101,7 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 
 | Feature | Description | Dependencies |
 |---------|-------------|--------------|
-| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `archive` and `g729`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile` |
+| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile` |
 | `tui` | Interactive terminal UI (ratatui + crossterm). Included by default. A build without it has no terminal UI: every run is the run `-N` (`--no-tui`) asks for, so `sipnab -I capture.pcap` prints one line per SIP message, and the output flags need no `-N`. A run that gave neither `-N` nor an output flag says so in one line on standard error when standard error is a terminal. | `native`, `ratatui`, `crossterm`, `signal-hook`, `unicode-width`, `base64` |
 | `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc` (plugin: `rodio`) |
 | `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc` |
@@ -252,7 +252,7 @@ cargo build --release --no-default-features \
 This matters because it fails quietly. `cargo build --release --features full` on Alpine succeeds. The binary then reports:
 
 ```text
-sipnab <version> features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,vcon,opus,archive,g729
+sipnab <version> features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,vcon,opus,archive,g729,fleet-store
 ```
 
 It advertises `audio` it cannot deliver. Nothing errors until you try to play a stream.
@@ -276,7 +276,7 @@ Portable, no audio. This is what the release ships:
 
    ```bash
    cargo build --release --no-default-features \
-       --features native,tui,tls,hep,api,mcp,mcp-http
+       --features native,tui,tls,hep,api,mcp,mcp-http,metrics,archive,g729
    ```
 
 Alpine-only, with audio.
@@ -307,10 +307,13 @@ Alpine-only, with audio.
 
 ### Cross-glibc compatibility
 
-The release `-gnu` builds require **glibc >= 2.36**.
+The release `-gnu` builds support **glibc 2.36 and later** (Debian 12+, Ubuntu 23.04+).
 
-- That is the floor the release workflow enforces on every gnu binary.
-- On older hosts they refuse to start with `version 'GLIBC_2.36' not found`.
+- That is the floor the release workflow enforces on every gnu binary: none
+  may need a newer glibc symbol.
+- On a host whose glibc is too old, the loader refuses with
+  `version 'GLIBC_2.xx' not found`, naming the newest version the binary
+  needs.
 - The [installer script](@/docs/install.md#install-in-one-command) handles this
   automatically. Below the 2.36 floor it falls back to the static musl build.
 
@@ -353,7 +356,7 @@ panic = "unwind"
 debug = "line-tables-only"
 ```
 
-Target binary size (musl, stripped): <= 27 MB. The release workflow measures
+Target binary size (musl, stripped): <= 27 MiB. The release workflow measures
 each published musl binary and refuses to publish one larger than the
 `binary_size_ceiling_mb` value in
 [`website/config.toml`](https://github.com/NormB/sipnab/blob/main/website/config.toml).

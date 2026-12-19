@@ -264,14 +264,15 @@ Export a container and check it:
 ```bash
 # Run all of these, in order.
 sipnab -N -I tests/pcap-samples/sip-problem-call.pcap --export-vcon 'completed-9f8e7d@192.0.2.10' --vcon-out call.vcon
-python3 clients/python/vcon_validate.py --schema tests/schemas/publisher/vcon_json_schema.json call.vcon
+python3 clients/python/vcon_validate.py --schema tests/schemas/vcon-0.5.0.schema.json call.vcon
 ```
 
-`--schema` names the schema file the program reads by default. Given as a
-relative path, it prints that way:
+`--schema` names the program's default schema file,
+[`tests/schemas/vcon-0.5.0.schema.json`](https://github.com/NormB/sipnab/blob/main/tests/schemas/vcon-0.5.0.schema.json). Given as a relative path, it prints
+that way:
 
 ```text
-checked against https://ietf.org/vcon/schemas/unsigned-vcon.json (tests/schemas/publisher/vcon_json_schema.json)
+checked against https://ietf.org/vcon/schemas/unsigned-vcon.json (tests/schemas/vcon-0.5.0.schema.json)
 valid    call.vcon
 ```
 
@@ -395,6 +396,9 @@ REGISTER   127.0.0.1:36160 -> 127.0.0.1:15061  TCP  uprobe:python3/349147#0
 200 OK     127.0.0.1:15061 -> 127.0.0.1:36160  TCP  uprobe:python3/349147#1
 OPTIONS    0.0.0.0:0 -> 0.0.0.0:0  TCP  uprobe:python3/349147#2
 record 3 dropped: not a SIP message
+4 records, 3 SIP messages, 2 dialogs
+REGISTER  Registered [200]  alice -> alice  (2 messages)  tls-reg-1@127.0.0.1
+OPTIONS   Trying  alice -> ?  (1 messages)  tls-opt-1@127.0.0.1
 ```
 
 - The TLS library buffered the third write rather than sending it.
@@ -942,6 +946,9 @@ repro failed-calls.call-02.xml  unavail-4e5f60@192.0.2.50  asserts 503  pinned r
 repro failed-calls.call-03.xml  busy-3a2b1c@192.0.2.30  asserts 486  pinned request_uri
 repro failed-calls.call-04.xml  notfound-1b2c3d@203.0.113.30  asserts 404  pinned request_uri
 ```
+
+One `sha256 <digest>  <path>` line per file follows those lines (15
+for this package).
 
 Two runs over one capture into two file roots print the same lines and write
 byte-identical files.

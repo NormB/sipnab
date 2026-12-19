@@ -88,7 +88,7 @@ The distinction matters when reasoning about blocking.
 
 Each accepted scrape runs on a short-lived `metrics-conn` thread.
 
-- A `ConnGate` bounds those to 16 in flight.
+- A `ConnGate` bounds those to `--metrics-max-conn` in flight (16 by default).
 - Beyond that, new connections get an immediate `503` rather
   than a thread (SN-02, CWE-770).
 - [`start_metrics_server()`](../../src/output/prometheus_server.rs) spawns the
@@ -97,7 +97,7 @@ Each accepted scrape runs on a short-lived `metrics-conn` thread.
 
 ## Named threads
 
-Every long-lived thread and its spawn site.
+Every thread sipnab names, and its spawn site, plus the unnamed ones.
 A name in a backtrace maps straight back to a row here.
 
 **Modes** is the column to trust when asking "does this run headless?"
@@ -109,21 +109,37 @@ A name in a backtrace maps straight back to a row here.
 | Thread name | Modes | Spawned by | Role |
 |---|---|---|---|
 | `capture-<device>` | both | [`capture/native.rs`](../../src/capture/native.rs) | One per live device: pcap loop producing `Packet`s. |
+| `capture-<device>-<n>` | both | [`capture/live.rs`](../../src/capture/live.rs) | `--cores N` on a live device where the kernel takes `PACKET_FANOUT`: one thread per fan-out socket, numbered from 0, started by `capture-<device>`. Processing stays on one thread. |
 | `capture-stop:<device>` | both | [`capture/breaker.rs`](../../src/capture/breaker.rs) | Beside each live capture: calls `pcap_breakloop` when a stop is due, for reads that never return by themselves (libpcap's netmap module on a silent link). Joined when its capture ends. |
 | `capture-file` | both | [`capture/native.rs`](../../src/capture/native.rs) | Offline pcap reader feeding the same channel as live capture. |
 | `capture-hep` | both | [`capture/native.rs`](../../src/capture/native.rs) | HEP/EEP receiver on the transport `--hep-listen-transport` names; packets carry asserted addresses and carry a flag HEP-origin. On `udp` this thread reads the datagrams itself. On `tcp` and `tls` it is the accept loop, and the reading happens in the per-connection threads below. |
 | (unnamed per-connection readers) | both | [`capture/hep.rs`](../../src/capture/hep.rs) | One scoped thread per accepted HEP stream connection under `--hep-listen-transport tcp` or `tls`, up to `HEP_MAX_STREAM_CONNECTIONS`, so the listener serves several agents at once and one silent peer cannot stall the rest. Scoped, so no reader outlives the listener; each polls the stop flag on its read timeout, which is what bounds the scope's join. A TLS connection completes its handshake here rather than in the accept loop, for the same reason. |
 | `capture-multi` | both | [`capture/native.rs`](../../src/capture/native.rs) | Supervisor for a multi-device capture set. |
+| `capture-uprobe` | both | [`capture/native.rs`](../../src/capture/native.rs) | `--uprobe-tls`: reads SIP plaintext out of a process's TLS library through kernel uprobes. |
+| `capture-composite` | both | [`capture/native.rs`](../../src/capture/native.rs) | A live device and a HEP listener in one run (`-d` with `-L`): starts both members, which feed one channel. |
+| `hep-send` | both | [`capture/hep_delivery.rs`](../../src/capture/hep_delivery.rs) | `--hep-send`: the bounded store-and-forward queue between the capture and the collector, so a stalled collector never stalls the capture. |
 | `tui-processor` | TUI | [`app/tui_mode.rs`](../../src/app/tui_mode.rs) | The single store writer in TUI mode: drains the channel and runs the pipeline. |
 | (unnamed workers) | batch | [`parallel.rs`](../../src/parallel.rs) | `--cores N` reconstruction workers, spawned with bare `thread::spawn` — they own thread-local stores, so they show as unnamed in a backtrace. |
 | (unnamed per-file readers) | batch | [`parallel.rs`](../../src/parallel.rs) | `--cores N` over a **multi-file** `-I` set: one scoped thread per reader, each reading whole files and handing per-shard batches to the dispatcher, which releases them to the workers in file order. A single-file `-I` has one file and therefore one reader, so it gets none of these — the calling thread reads it, exactly as before. |
 | `servers` | both | [`app/servers.rs`](../../src/app/servers.rs) | One current-thread tokio runtime hosting api, mcp and mcp-http as `JoinSet` tasks. |
 | `metrics-server` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | Raw TCP accept loop for Prometheus scrapes. |
-| `metrics-conn` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | One short-lived thread per accepted scrape, capped at 16 concurrent. |
+| `metrics-conn` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | One short-lived thread per accepted scrape, capped at `--metrics-max-conn` concurrent (16 by default). |
+| `fleet-member` | both | [`app/fleet_member.rs`](../../src/app/fleet_member.rs) | Sends this run's heartbeat to a fleet center (`sipnab fleet serve`) through its spool, started from the `servers` setup. |
+| `actions-watch` | both | [`security/actions/service.rs`](../../src/security/actions/service.rs) | Checks the actions journal against TFPS every 60 s, so it notices a ban TFPS dropped early and records it in the journal. |
+| `mcp-pcap-load` | both | [`mcp/load.rs`](../../src/mcp/load.rs) | MCP `open_capture`: loads the new file into both stores. |
+| `mcp-tls-capture` | both | [`mcp/tls_capture.rs`](../../src/mcp/tls_capture.rs) | MCP `start_tls_capture`: installs the uprobes, writes both stores, and removes the probes before it exits. |
+| `mcp-sweep` | both | [`mcp/sweep.rs`](../../src/mcp/sweep.rs) | One `find_in_captures` job: reads each candidate file into a scratch store, leaving the open capture untouched. |
 | `sipnab-dns` | both | [`names.rs`](../../src/names.rs) | Reverse-DNS resolver draining an `std::sync::mpsc` queue so the render path never blocks on a lookup. Starts only when the run turns reverse DNS on. |
 | `scanner-kill-fwd`, `scanner-kill-rx` | batch | [`process_isolation.rs`](../../src/process_isolation.rs) | The parent's half of the scanner-kill worker, which is a process of its own: `-fwd` writes queued kill requests into the worker's request pipe (the one write that can block, so it is never the capture thread's), `-rx` reads its outcomes into the tally. The worker process runs the decision loop on its main thread between two pumps, `kill-worker-in` and `kill-worker-out`; it is the only process that answers an address the capture supplied, and the process parsing captured traffic holds none of its send sockets. `--kill-scanner` has no TUI path. |
+| `kill-worker-in`, `kill-worker-out` | batch | [`process_isolation/worker_process.rs`](../../src/process_isolation/worker_process.rs) | The two pumps of the scanner-kill worker process, described in the row above. They run in that process, not in the one that reads the capture. |
+| `rtpengine-poll` | batch | [`app/relay_poller.rs`](../../src/app/relay_poller.rs) | Fetches the relay's statistics every interval and prints them marked as a poll. Joined when the capture ends. |
+| `relay-ask` | both | [`relay/fan_out.rs`](../../src/relay/fan_out.rs) | Short-lived: one per relay when a question goes to several relays at once, so one slow relay does not hold up the others. |
+| `vcon-enrich` | batch | [`app/vcon_enrich.rs`](../../src/app/vcon_enrich.rs) | The one worker that enriches finished vCons in arrival order, so a slow service holds up enrichment and never the capture. |
+| `disk-floor` | both | [`disk_floor.rs`](../../src/disk_floor.rs) | `--min-free-disk`: checks free space for the rest of the run and asks for the stop below the floor. |
 | `rtpengine-reconcile` | both | [`app/relay_reconciler.rs`](../../src/app/relay_reconciler.rs) | Asks an rtpengine relay which calls it holds, over the relay's read-only `list` and `query`, so a stream the signaling does not explain still gets a Call-ID. Starts only when `--rtpengine-control` names a relay on a live run, and keeps the round trip off the packet path. |
 | `pcap-load` | TUI | [`tui/controllers/file_open.rs`](../../src/tui/controllers/file_open.rs) | Loads a pcap chosen from inside the TUI, writing the live stores. |
+| `relay-stats-ask`, `relay-sessions` | TUI | [`tui/relay_stats.rs`](../../src/tui/relay_stats.rs), [`tui/relay_sessions.rs`](../../src/tui/relay_sessions.rs) | Short-lived: ask the relay for the Relay statistics view, so a slow relay never freezes the UI. |
+| `tfps-observe-ask` | TUI | [`tui/tfps_observe.rs`](../../src/tui/tfps_observe.rs) | Short-lived: asks TFPS for the TFPS observe view off the render thread. |
 | `clipboard` | TUI | [`tui/clipboard.rs`](../../src/tui/clipboard.rs) | Holds the X11/Wayland selection alive after a copy without stalling the UI. |
 | `crash-probe` | tests | [`crash.rs`](../../src/crash.rs) | **Not a production thread.** Only `mod tests` spawns this name, to prove the panic hook records a thread name. It appears in no shipped backtrace. This row exists so the next reader who greps the name does not re-add it as one. |
 
@@ -204,10 +220,11 @@ The privilege drop signals every other thread of the process.
   - The calling thread sends each other thread signal 33, and each one makes the same call.
 - A thread that waits in a call with a time limit at that moment gets `EINTR`.
   - Examples: `poll`, and a socket read with a receive timeout.
-  - Measured on a development host: a `poll` with a 3 s limit returned `EINTR` after 0.30 s,
-    when another thread called `setgid`.
+  - Measured on 2026-12-18 (Ubuntu 24.04's glibc, Linux 6.8, aarch64) with a two-thread C program:
+    a `poll` with a 3 s limit returned `EINTR` after 0.29 s,
+    the moment another thread called `setgid`.
 - A read with no time limit starts again.
-  - In the same measurement a `read` on an empty pipe returned its byte, not an error.
+  - In the same measurement a `read` on an empty pipe, written after the `setgid`, returned its byte, not an error.
 
 Four calls make a drop.
 
@@ -281,7 +298,9 @@ A command that ends before `bootstrap::launch` does not reach the capture run's 
 Opening a pcap from inside the TUI spawns a second writer.
 
 - The `pcap-load` worker writes the same stores the render thread is reading.
-- That is why every render-side access is `try_read()` and never `read()`.
+- That is why the main render pass uses `try_read()` and skips a frame on contention.
+- A few paths on the UI thread still take a brief blocking `read()`: the
+  clear-confirmation popup and the row lookups for key and wheel handling.
 
 ```mermaid
 sequenceDiagram
@@ -371,8 +390,10 @@ dispatcher + N workers.
     - That was a third lock deep in the hot path, with a `posix_spawn` beside it.
   - The full rule and what would re-create that edge are
     in [Invariants, "Dialog before stream, then alerts — one consistent order"](invariants.md#dialog-before-stream-then-alerts--one-consistent-order).
-- **The TUI never blocks:** all render-side store access is `try_read()`.
+- **The main render pass does not block:** it reads the stores with `try_read()`.
   - On contention the frame renders with the previous data.
+  - The exceptions are brief blocking reads on the UI thread: the
+    clear-confirmation popup and the row lookups for key and wheel handling.
   - Counts may be one frame stale. This is deliberate.
   - An adaptive 10 fps active / 2 fps idle tick bounds staleness.
 - **Pause** is an `AtomicBool` checked by the processing thread. No lock.
@@ -385,7 +406,7 @@ dispatcher + N workers.
 |---|---|
 | capture → processing | [`capture::channel`](../../src/capture/channel.rs) — a count-capped permit pool over an unbounded crossbeam channel, so idle memory returns to ~0 while backpressure still blocks the sender. A live source pays one channel item per packet (the kill path reacts to single packets); a file source sends batches of 128 through the same channel, one item per batch, with the slot pool divided to keep the same in-flight packet cap |
 | batch main loop | the same [`capture::channel`](../../src/capture/channel.rs) wrapper, not a bare bounded channel: [`batch.rs`](../../src/app/batch.rs) receives on a `capture::channel::PacketRx` exactly as the TUI processor does |
-| `--cores` reader → workers, file input | crossbeam `bounded::<Vec<Packet>>(64)` carrying batches of 128 ([`run_offline_parallel_file()`](../../src/parallel.rs)) — same ~8192 in-flight packet cap, one channel hop per 128 packets instead of per packet |
+| `--cores` reader → workers, file input | crossbeam `bounded::<Vec<Delivery>>(64)` carrying batches of 128 ([`run_offline_parallel_set()`](../../src/parallel.rs)) — same ~8192 in-flight packet cap, one channel hop per 128 packets instead of per packet |
 | `--cores` per-file reader → dispatcher, multi-file input | crossbeam `bounded` carrying one batch per item ([`shard_set_parallel()`](../../src/parallel.rs)). The queue depth is not the bound that matters: `READ_AHEAD_BYTES` caps in **bytes** how far a LATER file's reader may run ahead of the file the dispatcher holds, because a batch is 128 packets of any size and the default snaplen is 65535 |
 | scanner-kill request / response | crossbeam `bounded(256)` from the capture thread to `scanner-kill-fwd`, then pipes to and from the worker process, then `bounded(256)` for the outcome stream ([`process_isolation.rs`](../../src/process_isolation.rs)) |
 | packet path → rtpengine reconciler | `std::sync::mpsc::sync_channel(1024)` ([`orphan_channel()`](../../src/relay/reconcile.rs)) — the capture path offers a relay-side socket and never waits on it: a full queue drops the offer and counts it, because stalling packet processing on a relay round trip is the trade `--rtpengine-control` exists to avoid |

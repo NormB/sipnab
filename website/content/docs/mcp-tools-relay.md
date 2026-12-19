@@ -57,26 +57,34 @@ secret or HMAC token, so `--hep-auth-mode` does not raise it. `on_believed_mirro
 apart because it is the ONLY reason anything believes a sniffed message at all,
 and a reader should see the whole of that reason rather than its conclusion.
 
+The pointer's capture file must lie inside `--mcp-file-root`. Without that
+flag every pointer is `unresolvable`.
+
 Status is `verified`, `unverified` or `unresolvable`, as in
 [`decode_evidence`](@/docs/mcp-tools-captures.md#decode-evidence), and a pointer leading nowhere returns
 a reason rather than failing the call.
 
+Run on 2026-12-18 with sipnab 0.5.299, started as `sipnab --mcp -N -I
+tests/fixtures/rtpengine-ng-hep.pcap --mcp-file-root tests/fixtures`, on the
+capture's first frame:
+
 ```jsonc
-// decode_ng { "frame_ref": "relay.pcap#412@9f2c1a" }
+// decode_ng { "frame_ref": "rtpengine-ng-hep.pcap#0@d74e4317598d559a" }
 {
-  "pointer": "relay.pcap#412@9f2c1a",
-  "status": "verified",
-  "source": "relay.pcap",
-  "ordinal": 412,
-  "delivery": "hep",
-  "delivery_trust": "port-gated-only",
-  "delivery_note": "accepted because it arrived on the expected port and for no other reason: the source is not authenticated",
-  "on_believed_mirror_port": true,
+  "call_id": "km-670bd208@sipnab",
   "command": "offer",
-  "call_id": "call-2c9d47@192.0.2.10",
+  "correlation_id": "km-670bd208@sipnab",
+  "delivery": "hep",
+  "delivery_note": "accepted because it arrived on the expected port and for no other reason -- the source is NOT authenticated, so anyone who can reach that port can assert this endpoint",
+  "delivery_trust": "port-gated-only",
   "has_sdp": true,
-  "sdp_bytes": 231,
-  "schema_version": 1
+  "on_believed_mirror_port": true,
+  "ordinal": 0,
+  "pointer": "rtpengine-ng-hep.pcap#0@d74e4317598d559a",
+  "schema_version": 1,
+  "sdp_bytes": 124,
+  "source": "rtpengine-ng-hep.pcap",
+  "status": "verified"
 }
 ```
 
@@ -170,32 +178,75 @@ as before. The tool reports a `list` the relay did not answer in the three
 classes above. [See whether media reaches the relay](@/docs/relay-statistics.md#see-whether-media-reaches-the-relay)
 shows a live answer.
 
+Run on 2026-12-18 with sipnab 0.5.299, against a lab rtpengine 14.2 on
+`127.0.0.1:19110` that held one call and had relayed its RTP, with sipnab
+receiving that call's SIP and RTP over HEP. The answer as returned:
+
 ```jsonc
-// query_relay { "call_id": "call-2c9d47@192.0.2.10" }
+// query_relay { "call_id": "1-1966@10.0.2.20" }
 {
   "asked": "query",
-  "relay_address": "127.0.0.1:22222",
+  "call_id": "1-1966@10.0.2.20",
+  "delivery_note": "sipnab asked the relay over its control socket; no third party could answer",
+  "delivery_trust": "asked",
   "outcome": "call",
-  "call_id": "call-2c9d47@192.0.2.10",
+  "relay_address": "127.0.0.1:19110",
+  "schema_version": 1,
   "tags": [
     {
-      "tag": "from-tag-9a1c",
-      "in_dialogue_with": ["to-tag-4b7e"],
-      "codec": "PCMU",
+      "in_dialogue_with": [
+        "tt-lab"
+      ],
+      "is_media_subscriber": false,
+      "media_subscriptions": [],
       "streams": [
         {
-          "local_address": "192.0.2.10",
-          "local_port": 30000,
-          "endpoint": "198.51.100.4:16388",
+          "advertised_endpoint": "127.0.0.1:19400",
+          "endpoint": "127.0.0.1:19400",
           "is_rtcp": false,
-          "ssrcs": [305419896]
+          "local_address": "127.0.0.1",
+          "local_port": 19296,
+          "ssrcs": []
+        },
+        {
+          "advertised_endpoint": "127.0.0.1:19401",
+          "endpoint": "127.0.0.1:19401",
+          "is_rtcp": true,
+          "local_address": "127.0.0.1",
+          "local_port": 19297,
+          "ssrcs": []
         }
-      ]
+      ],
+      "tag": "ft-lab"
+    },
+    {
+      "codec": "PCMU/8000",
+      "in_dialogue_with": [
+        "ft-lab"
+      ],
+      "is_media_subscriber": false,
+      "media_subscriptions": [],
+      "streams": [
+        {
+          "advertised_endpoint": "127.0.0.1:19402",
+          "endpoint": "127.0.0.1:19402",
+          "is_rtcp": false,
+          "local_address": "127.0.0.1",
+          "local_port": 19218,
+          "ssrcs": []
+        },
+        {
+          "advertised_endpoint": "127.0.0.1:19403",
+          "endpoint": "127.0.0.1:19403",
+          "is_rtcp": true,
+          "local_address": "127.0.0.1",
+          "local_port": 19219,
+          "ssrcs": []
+        }
+      ],
+      "tag": "tt-lab"
     }
-  ],
-  "delivery_trust": "asked",
-  "delivery_note": "sipnab asked the relay over its control socket; no third party could answer",
-  "schema_version": 1
+  ]
 }
 ```
 
@@ -224,19 +275,24 @@ could not trust is a success carrying `outcome: "suspect"` and a `detail`. An
 unreachable relay is the error, because nothing is then known. These are the
 classes [`query_relay`](#query-relay) reports.
 
+The same run. The relay returned 154 statistics for the call. This shows the
+three `totals.RTP` rows:
+
 ```jsonc
-// relay_stats { "call_id": "call-2c9d47@192.0.2.10" }
+// relay_stats { "call_id": "1-1966@10.0.2.20" }
 {
-  "relay_address": "127.0.0.1:22222",
-  "tier": "relay_reported",
-  "outcome": "ok",
-  "statistics": [
-    { "name": "totals.RTP.packets", "value": "9000" },
-    { "name": "totals.RTP.bytes", "value": "1440000" }
-  ],
-  "delivery_trust": "asked",
   "delivery_note": "sipnab asked the relay over its control socket; no third party could answer",
-  "schema_version": 1
+  "delivery_trust": "asked",
+  "outcome": "ok",
+  "relay_address": "127.0.0.1:19110",
+  "schema_version": 1,
+  "statistics": [
+    // 151 rows before these, from "SSRC.876456347.bytes" on, are left out
+    {"name": "totals.RTP.bytes", "value": "144308"},
+    {"name": "totals.RTP.errors", "value": "414"},
+    {"name": "totals.RTP.packets", "value": "839"}
+  ],
+  "tier": "relay_reported"
 }
 ```
 
@@ -267,23 +323,24 @@ It takes no parameters. `outcome` is one of three values:
 `detail`) when it failed after the reading. An `age_secs` that keeps growing
 beside a `last_poll` is a poll that has stopped getting answers.
 
+An MCP run starts the poll with `--relay-stats-interval` beside `--mcp`. On
+stdio, where stdout is the JSON-RPC wire, the poll prints nothing, and this
+tool answers with its readings. 0.5.299 refused that pair, so there the tool
+answered `not_polling`, run on 2026-12-18:
+
 ```jsonc
 // relay_stats_polled {}
 {
-  "age_secs": 3,
-  "interval_secs": 5,
-  "obtained_at": "2026-11-03T12:00:00Z",
-  "origin": "polled",
-  "outcome": "ok",
-  "refusals": [],
-  "relay": "rtpengine at 127.0.0.1:22222",
-  "statistics": [
-    { "name": "currentstatistics.sessionsown", "tier": "relay_reported", "value": "0" }
-  ]
+  "detail": "No poll runs on this server. A headless run started with --relay-stats-interval SECONDS and --rtpengine-control polls the relay and keeps its newest reading here.",
+  "outcome": "not_polling"
 }
 ```
 
-`GET /v1/relay/stats/polled` returns the same fields and values.
+A run without `--mcp` can poll. On the same date, `sipnab -N --hep-listen
+127.0.0.1:PORT --rtpengine-control ADDR --relay-stats-interval 2 --api
+127.0.0.1:PORT` answered `GET /v1/relay/stats/polled` with `outcome: "ok"`,
+`relay`, `obtained_at`, `origin: "polled"`, `interval_secs`, `age_secs` and
+the statistics, each tiered `relay_reported`.
 [Read the newest poll without asking again](@/docs/relay-statistics.md#read-the-newest-poll-without-asking-again)
 walks through it.
 
@@ -307,18 +364,26 @@ sipnab never captured carries the relay's figure and no measured one
 (`outcome: "sipnab_has_no_rtp"`). Only when both sides produced a count -- a
 real zero included -- are they compared.
 
+The same run. The relay counted 839 RTP packets for the call and sipnab
+measured 425, so the verdict is `differ`:
+
 ```jsonc
-// relay_compare { "call_id": "call-2c9d47@192.0.2.10" }
+// relay_compare { "call_id": "1-1966@10.0.2.20" }
 {
-  "relay_address": "127.0.0.1:22222",
-  "call_id": "call-2c9d47@192.0.2.10",
-  "outcome": "compared",
-  "relay_reported": { "value": 9000, "name": "totals.RTP.packets" },
-  "sipnab_measured": 9000,
-  "verdict": "match",
-  "note": "the relay and sipnab agree at 9000 RTP packets",
-  "delivery_trust": "asked",
+  "call_id": "1-1966@10.0.2.20",
   "delivery_note": "sipnab asked the relay over its control socket; no third party could answer",
-  "schema_version": 1
+  "delivery_trust": "asked",
+  "note": "sipnab counted fewer; it measures only the RTP that reached its capture point, so an ordinary gap is not a relay fault -- a capture on a mirror port under load undercounts, a relay restart mid-call zeroes its counters, and a window that does not line up differs for neither's fault. capture_health says whether this run dropped any packets.",
+  "outcome": "compared",
+  "relay_address": "127.0.0.1:19110",
+  "relay_reported": {
+    "name": "totals.RTP.packets",
+    "value": 839
+  },
+  "schema_version": 1,
+  "sipnab_measured": 425,
+  "source_exhausted": false,
+  "source_stopped_early": false,
+  "verdict": "differ"
 }
 ```

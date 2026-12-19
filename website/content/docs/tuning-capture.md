@@ -193,7 +193,8 @@ drop counters, and set -B/--buffer explicitly to pin a size.
 
 sipnab honors an explicit small `-B` exactly and never promotes it upward.
 `-B 1` on a constrained box means 1 MiB. It refuses `-B 0` and `--snaplen 0`,
-which would capture nothing, with exit `2`:
+which would capture nothing, with exit `2`. `sipnab -N -I capture.pcap -B 0`
+prints:
 
 ```text
 error: invalid value '0' for '--buffer <MIB>': 0 is not in 1..=4294967295
@@ -313,11 +314,18 @@ INFO sipnab::app::batch: sipnab: 33 packets captured, 33 SIP messages, 0 RTP pac
 ```
 
 **Put the filter last.** Everything after the first word sipnab does not
-recognize as an option becomes the filter, options included. A SIP word there,
-as `sngrep` and `sipgrep` take, does not compile:
+recognize as an option is the filter. sipnab refuses an option that comes
+after it, with exit `2`:
 
 ```text
-Capture source failed to open: Failed to compile BPF filter 'INVITE --config /dev/null' against 'website/static/demos/sample-call.pcap'. sipnab reads only a capture (BPF) filter after its options. To match SIP text, use -e '<pattern>': sngrep and sipgrep take a match expression there first, and sipnab does not.: libpcap error: can't parse filter expression: syntax error
+Error: `--config` comes after the capture filter `INVITE`, and sipnab reads every word from the filter on as filter text: put options before the filter, or quote the filter if `--config` is part of it
+```
+
+A SIP word as the filter, as `sngrep` and `sipgrep` take, does not compile
+(exit `1`):
+
+```text
+Capture source failed to open: Failed to compile BPF filter 'INVITE' against 'website/static/demos/sample-call.pcap'. sipnab reads only a capture (BPF) filter after its options. To match SIP text, use -e '<pattern>': sngrep and sipgrep take a match expression there first, and sipnab does not.: libpcap error: can't parse filter expression: syntax error
 ```
 
 **Change it while the TUI runs.** `B` opens the
@@ -920,7 +928,7 @@ a network interface.
 |---|---|---|
 | `Permission denied on 'eth0'.`, exit 1 | The run has no capture rights. A run without them gets this message for an interface that does not exist as well | Run with `sudo`, or run `sipnab --setup-caps` once |
 | `Failed to activate capture on 'eth0': libpcap error: No such device exists`, then `Available devices:` and a list, exit 1 | No interface has that name | Take a name from the list |
-| `error: invalid value '0' for '--buffer <MIB>'`, exit 2 | `-B 0` and `--snaplen 0` would capture nothing | Give a value of 1 or more |
+| `invalid value '0' for '--buffer <MIB>'`, exit 2 | `-B 0` and `--snaplen 0` would capture nothing | Give a value of 1 or more |
 | `Failed to compile BPF filter`, exit 1 | The capture filter after the options is not valid BPF | Correct the filter. [Capture less: BPF filters](#capture-less-bpf-filters) has filters that compile |
 | A warning that starts `'eth0': the kernel refused a` | The kernel had no memory for the buffer `-B` asked for, and sipnab took a smaller one | Free memory or ask for less, as [It degrades rather than failing](#it-degrades-rather-than-failing) says |
 | The last line still counts drops by the kernel buffer | sipnab read slower than packets arrived | Work down the list in [A worked starting point](#a-worked-starting-point) |

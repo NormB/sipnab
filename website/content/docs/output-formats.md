@@ -274,7 +274,7 @@ one line on standard error at the first failed write, while the run goes on,
 and exits 1 at the end. The `-O` file, the vCon files and the reports are
 still written. A closed pipe, such as `| head`, is not counted as a failure.
 
-Prerequisites: a sipnab binary newer than 0.5.272. Nothing changes on other
+Prerequisites: sipnab 0.5.275 or later. Nothing changes on other
 systems.
 
 Steps:
@@ -553,7 +553,8 @@ with the signaling rather than the media.
 
 - It **drops out entirely** when the detections found nothing.
 - So a consumer that does not read the field sees a healthy dialog unchanged.
-- Nine detections run over every dialog.
+- Nine detections can apply to a dialog: seven run over every dialog, and two
+  run only when the capture holds ICMP or two sources.
 - Each names the messages it drew on, as indices into the dialog's own message
   list:
 

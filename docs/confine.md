@@ -39,7 +39,7 @@ or later.
   ```
 
   Ubuntu 24.04's kernel has it. Check yours: a Debian 13 virtualization-host
-  kernel checked for this page did not list it. Without it, `--sandbox
+  kernel checked for this page in December 2026 did not list it. Without it, `--sandbox
   best-effort` captures unconfined and says so, and `--sandbox required`
   refuses to start.
 - **For the filter, 0.5.291 or later.** 0.5.290 and earlier refuse
@@ -53,7 +53,7 @@ or later.
 
 | Control | Blocks after startup | Does not block |
 |---|---|---|
-| `--sandbox` | Opening, creating or removing any file outside the paths the run names: its `-I` inputs, the directory of `-O`, `--keylog`, `--tls-key`, the allowlist, the crash-report directory. Running another program | Sockets of any kind, files already open, the capture thread's own opens before the sandbox installs |
+| `--sandbox` | Opening, creating or removing any file outside the paths the run names: its `-I` inputs and the directory it unpacked their archives into, the directory of `-O`, `--mcp-file-root`, `--keylog`, `--tls-key`, the allowlist, the crash-report directory. Running another program | Sockets of any kind, files already open, the capture thread's own opens before the sandbox installs |
 | `--seccomp enforce` | Every system call not in the list: the kernel kills the process with `SIGSYS` | Anything a listed call can do |
 
 Features that open files the sandbox does not name fail under it. Measured
@@ -63,8 +63,9 @@ on Linux 6.8 with Landlock ABI 4:
   vCon directory 'spool': Permission denied (os error 13). Nothing was
   exported.`
 - `--evidence-out`: `--evidence-out out/ev: Permission denied (os error 13)`.
-- `--alert-exec` commands cannot start, because the ruleset grants no file
-  the right to run. This one comes from reading the code: nobody ran it.
+- `--alert-exec` commands cannot start, because the ruleset a run installs
+  grants no file the right to run. This one comes from reading the code:
+  nobody ran it.
 
 Leave `--sandbox` off on a run that needs one of them.
 
@@ -135,7 +136,7 @@ lacks one of the binary's features.
 The image runs as the user `sipnab`. The default seccomp profile of Docker
 lets sipnab install both controls. A live capture names no file, and sipnab
 refuses a sandbox that grants nothing, so give the run a writable output directory
-owned by uid 999:
+owned by uid 999, the uid of `sipnab` in the 0.5.286 and 0.5.299 images:
 
 ```sh
 # Run all of these, in order.

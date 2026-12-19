@@ -34,16 +34,16 @@ hold the packet count and the measurements:
 ```
 
 ```text
-2026-10-18T15:24:09.970240Z  INFO sipnab::capture::file: Read 8989 packets: 1 of 1 file(s) read in full
-2026-10-18T15:24:11.102812Z  INFO sipnab::app::batch: sipnab: 8989 packets, 8989 SIP messages, 0 RTP packets across 0 streams (4 cores)
-2.89 s elapsed, 54348 KiB peak RSS
+2026-12-18T14:24:58.693950Z  INFO sipnab::capture::file: Read 8989 packets: 1 of 1 file(s) read in full
+2026-12-18T14:24:58.736050Z  INFO sipnab::app::batch: sipnab: 8989 packets, 8989 SIP messages, 0 RTP packets across 0 streams (4 cores)
+0.24 s elapsed, 54656 KiB peak RSS
 ```
 
-This example ran a debug build on a host that was 12% idle. The figures show
-the format, not sipnab's throughput.
+This example ran the 0.5.299 release on 2026-12-18, on a host that `vmstat`
+showed under 30% idle. The figures show the format, not sipnab's throughput.
 
 Divide the packet count by the elapsed time for packets per second: 8,989
-packets in 2.89 s is about 3,100 packets per second.
+packets in 0.24 s is about 37,000 packets per second.
 
 ### Compare core counts
 
@@ -56,19 +56,20 @@ bench/scaling.sh "$BIN" capture.pcap --cores 1,4 --runs 3
 ```
 
 Set `BIN` to the path of the sipnab binary. With no packet count given, the
-script asks sipnab to count the packets first. Output, from the same debug
-build and capture as above:
+script asks sipnab to count the packets first. Output, from the same release
+and busy host as above, on the 53,500-packet capture that
+`python3 bench/carrier.py --calls 500 --out capture.pcap` writes:
 
 ```text
-binary:  sipnab 0.5.222 (16f7b0ea) features: native,tui,audio,metrics
+binary:  sipnab 0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 corpus:  capture.pcap (53500 packets)
 method:  median-of-3 after 1 discarded warmup
 host:    Linux aarch64, 14 cores
 
 cores      pkts/s    wall(s)   RSS(MiB)       runs
 ------ ---------- ---------- ---------- ----------
-1           0.06M     0.8373       44.0          3
-4           0.17M     0.3170       43.7          3
+1           0.61M     0.0879       39.0          3
+4           1.16M     0.0461       40.9          3
 ```
 
 Pick the core count with the highest `pkts/s`. On the reference host, four
@@ -85,10 +86,11 @@ Queries over a loaded capture add to that. Each SIP message keeps the
 position of its CSeq header, and the first query that reads a message's SDP
 (an MCP `get_capture_report` or `find_problems`, a `GET /metrics` scrape)
 keeps a summary of its media lines, so later queries do not parse the body
-again. On a 100,000-call capture this raised resident memory by 3.2% after
-the load and by 4.6% after three `get_capture_report` calls, and cut the
-instructions of three such calls by 33%. A capture that no query reads
-builds no summary.
+again. When this landed in 0.5.273 (2026-11-25, recorded in its
+[changelog entry](https://github.com/NormB/sipnab/blob/main/CHANGELOG.md)), a
+100,000-call capture used 3.2% more resident memory after the load and 4.6%
+more after three `get_capture_report` calls, and three such calls ran 33% fewer
+instructions. A capture that no query reads builds no summary.
 
 ## What the throughput is for
 

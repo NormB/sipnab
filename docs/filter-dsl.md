@@ -13,7 +13,7 @@ needs, and no change on any other system. The same expression works on the
 command line, in the terminal interface (the `F7` dialog's Expression field),
 over REST and over MCP, where the
 [`validate_filter`](mcp-tools-signaling.md#validate_filter) tool checks one
-without running it.
+and counts the dialogs it selects, without returning them.
 
 sipnab includes a declarative, non-Turing-complete filter language. It matches SIP dialogs and their associated RTP streams.
 

@@ -98,7 +98,8 @@ Once you know the symptom, jump to the matching section below for the precise fi
 >
 > ```text
 > NOT ANALYZED: 1 further SIP message(s) were seen on ports outside --portrange
-> and are in none of the totals above. Busiest: 8090 (1).
+> and are in none of the totals above. Busiest: 8090 (1). Re-run with
+> --portrange 1-65535 to include them.
 > ```
 >
 > You may see that line, or the call you are chasing may be missing. Then add
@@ -551,9 +552,15 @@ where the measurement fired. Neither ticks on a run that kept no audio.
 
 ## Poor call quality
 
-MOS below 3.0 means quality degradation users notice. Below 2.5, calls are unusable.
+[ITU-T G.109](https://www.itu.int/rec/T-REC-G.109-199909-I/en) grades the
+E-model rating R, which ITU-T G.107 Annex B converts to MOS:
 
-Find the calls in a capture whose MOS fell below the noticeable-degradation line:
+- Below R 70 (MOS 3.6), G.109 finds many users dissatisfied.
+- Below R 60 (MOS 3.1), it finds nearly all of them dissatisfied.
+- Below R 50 (MOS 2.6), G.109 does not recommend the connection.
+
+Find the calls in a capture whose MOS fell below 3.0, past the "nearly all
+users dissatisfied" line:
 
 ```bash
 sipnab -N -I capture.pcap --filter "rtp.mos < 3.0" --json
@@ -663,9 +670,11 @@ This same data is available in the browser analyzer at [sipnab.com/analyze/](htt
 
 ## Slow call setup (post-dial delay)
 
-PDD over 3 seconds is perceptible to users. Over 5 seconds and they'll hang up.
+[ITU-T E.721](https://www.itu.int/rec/T-REC-E.721-199905-I/en) Table 2
+targets a mean post-selection delay, under normal load, of 3.0 s for a local
+connection, 5.0 s for a toll one and 8.0 s for an international one.
 
-Find the calls whose post-dial delay crossed the 3-second perceptibility line:
+Find the calls whose post-dial delay passed the 3-second local target:
 
 ```bash
 sipnab -N -I capture.pcap --filter "pdd > 3.0" --json
@@ -825,9 +834,11 @@ five times.
 
 **A capture holding nothing else is still worth reading.**
 
-- Two unanswered Binding Requests and no SIP at all is not an empty capture.
+- One Binding Request sent twice with no answer, and no SIP at all, is not an
+  empty capture.
 - It is the cause of a one-way-audio complaint.
-- sipnab says so, rather than reporting "no SIP traffic found".
+- sipnab says so: its "No SIP traffic found" line goes on "but this capture is
+  not empty" and names the unanswered transaction.
 
 `sipnab_nat_unanswered_requests` carries the same signal for a dashboard. See
 [Prometheus Metrics](prometheus-metrics.md).

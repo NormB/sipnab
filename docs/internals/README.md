@@ -102,7 +102,7 @@ The codemap is [`code-map.md`](code-map.md), on this level.
 | [`code-map.md`](code-map.md) | The codemap: module layout, data flow, and the design decisions that still hold. Maintained; a phantom flag in it fails `docs_drift_test`. |
 | [`../design/maintainability-perf-spec.md`](../design/maintainability-perf-spec.md) | The rationale behind the current shape of the code — why one pipeline replaced four, why `main.rs` broke up into [`src/app/`](../../src/app/). Sections 0–9 are the 2026-07-03 review of v0.4.18 and read as history; the unnumbered section at the end, ["WS8 — 0.5.16 benchmark re-validation follow-ups"](../design/maintainability-perf-spec.md#ws8--0516-benchmark-re-validation-follow-ups-2026-07-20-aarch64), is the only live section — read it before any performance work. |
 | [`docs/design/backlog.md`](../design/backlog.md) | How the backlog works, and the four states an item can be in. The working list itself is local and uncommitted (`docs/design/backlog.local.md`), so this page carries the convention rather than the items. |
-| [`../design/lessons.md`](../design/lessons.md) | Four defects that reached a release, each with the rule derived from it: TUI state no renderer read, feature flags gating nothing, config parsed and never used, and the 2026-05-05 audit that found four blocking and ~17 major doc drifts accumulated since 0.3.1. Its cheap-regression greps still hold, though one of them carries a field count that has drifted: it calls 30 current, while `FIELD_NAMES` in [`../../src/sip/dsl.rs`](../../src/sip/dsl.rs) lists 33 and `parse_field` accepts every one of them. Count the constant, not the comment. |
+| [`../design/lessons.md`](../design/lessons.md) | Four defects that reached a release, each with the rule derived from it: TUI state no renderer read, feature flags gating nothing, config parsed and never used, and the 2026-05-05 audit that found four blocking and ~17 major doc drifts accumulated since 0.3.1. Its cheap-regression greps still hold. The field-count one says to read the count from `FIELD_NAMES` in [`../../src/sip/dsl.rs`](../../src/sip/dsl.rs), which lists 43 and every one of which `parse_field` accepts, rather than from a comment. Count the constant, not the comment. |
 | [`../research/codex-analysis.md`](../research/codex-analysis.md) | Adversarial security review of `698585e` (2026-07-22). Findings SN-01/02/03, all fixed; the analysis of *why* each was reachable is still the best description of the HEP trust boundary. |
 | [`../research/capture-performance.md`](../research/capture-performance.md) | The packet-capture throughput roadmap: four phases ordered cheapest-first, each after the first carrying an explicit trigger condition so the complexity is only paid once the previous phase proves insufficient. Research, not committed work — one item carries a done mark, the auto-grow capture channel. Its baseline section names symbols rather than line numbers, and says why: the ranges it cited had all rotted by the time the work below it landed. |
 
@@ -190,11 +190,13 @@ wrong answer. It does not mean that it was merely important.
 
 The numbered gates in [`.githooks/pre-commit`](../../.githooks/pre-commit):
 
-- formatting, Vale and codespell;
+- formatting and codespell;
 - clippy;
-- the full test suite;
-- no `unwrap()`/`expect()` or abort macro in production;
+- the source gates, the `sipnab-bpf-types` tests and the message check's tests;
+- generated files staged with their inputs, per-feature imports, the
+  privilege-drop path, and the fuzz lockfile against `Cargo.lock`;
 - WASM exports in sync;
+- RFC citations linked, and the CHANGELOG as the base has it;
 - the homepage *test count* still generated rather than hand-set;
 - sub-gate 5b for the site version — a different claim from the crate version;
 - no TODO stubs;
@@ -210,21 +212,24 @@ Version markers are not in that list.
 - The reason: two implementations of one rule diverge.
   The shell copy the hook once carried did.
 
-Also twelve in [`.githooks/pre-push`](../../.githooks/pre-push), each marked
+The whole test suite and Vale left the hook on 2026-12-02. CI runs them on
+the exact tree a pull request holds.
+
+Also eight in [`.githooks/pre-push`](../../.githooks/pre-push), each marked
 `# -- Hard gate` in the hook:
 
-- `fmt`;
-- `clippy --workspace --all-features --all-targets`;
-- `cargo doc` with `-D warnings`;
-- a `fuzz` workspace check;
+- every pushed commit carries a good signature;
+- no pushed commit message names a private identity;
+- `rustfmt`;
 - the release-delivery tests;
-- the reduced feature combinations;
-- the non-Linux arm of every platform cfg;
-- the YANG module and its [RFC 7951](https://www.rfc-editor.org/rfc/rfc7951.html) exports;
+- no yanked crate versions;
 - the test count a commit message claims;
 - the refusal to tag `v*` at a commit whose CI is not green;
-- the prose linters;
-- a `zola build` of the website.
+- the refusal to tag `v*` without a trusted signature.
+
+Clippy, rustdoc, the fuzz and BPF lints, the reduced feature builds, the
+non-Linux arms, the YANG validation, the prose linters and the site build
+moved to CI on 2026-12-02.
 
 Plus the conditional corpus gate, and the CI jobs behind them.
 

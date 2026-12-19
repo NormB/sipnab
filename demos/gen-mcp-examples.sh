@@ -39,7 +39,9 @@ BIN="${SIPNAB_BIN:-$ROOT/target/release/sipnab}"
 # rendered by a binary that disagrees with the tree publishes an answer this
 # code does not give.
 WANT="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | sed -n 1p)"
-GOT="$("$BIN" --version | awk '{print $2}')"
+# `--version` prints a second line (the libpcap version); the release is the
+# first line's second word.
+GOT="$("$BIN" --version | awk 'NR == 1 {print $2}')"
 [ "$GOT" = "$WANT" ] || { echo "gen-mcp-examples: $BIN reports $GOT, Cargo.toml says $WANT" >&2; exit 1; }
 case "$("$BIN" --version)" in
     *mcp*) ;;

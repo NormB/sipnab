@@ -544,7 +544,7 @@ s2.<base64url(payload)>.<base64url(HMAC-SHA256)>
 ```
 
 - `payload` is compact JSON
-  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>","scope":"<metrics|read|actions|admin|audio>"}`.
+  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>","scope":"<metrics|read|actions|admin|audio|inventory|fleet-report>"}`.
 - The signature is `HMAC-SHA256(signing_key, "s2." + base64url(payload))`.
 - base64url is URL-safe, no padding.
 
@@ -553,8 +553,9 @@ s2.<base64url(payload)>.<base64url(HMAC-SHA256)>
 - A `full` token — the default — omits the claim.
   So its payload is the three-field `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>"}` form.
 - A payload carrying no `scope` means `full`.
-- Seeing `scope` in a decoded payload therefore always means
-  "restricted". See [Scope: what a token may reach](#scope-what-a-token-may-reach) above.
+- Seeing `scope` in a decoded payload therefore always means a scope other
+  than `full`: narrower, or, for `actions` and `admin`, reaching actions
+  `full` never does. See [Scope: what a token may reach](#scope-what-a-token-may-reach) above.
 
 Verification is **stateless**. The server:
 

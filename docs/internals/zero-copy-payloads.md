@@ -46,10 +46,18 @@ the architecture.
 
 ## Measured (criterion, dev host)
 
-This is a same-binary A/B. It isolates the changed operation on a 160-byte payload:
+This is a same-binary A/B, run on the development host on 2026-06-12, when
+the change landed (commit `1db1e4cd8`). It isolates the changed
+operation on a 160-byte payload:
 
 - `payload_slice_zero_copy` (Bytes::slice): **15.6 ns**
 - `payload_copy_to_vec` (heap copy):        **15.1 ns**
+
+The 2026-08-15 aarch64 baseline in
+[`benches/BASELINES.md`](../../benches/BASELINES.md) (0.5.101) has 18.3 ns
+and 12.3 ns for the pair, and 99.7 ns for `packet_decap/eth_ipv4_udp_160b`.
+It warns that both are within a few nanoseconds of the measurement floor, so
+neither run shows that copying beats slicing.
 
 Honest conclusion:
 
@@ -57,7 +65,7 @@ Honest conclusion:
   already as cheap as the refcounted slice.
 - The analysis claim of a 20-30% hot-path win did not hold.
 - The change costs nothing measurable on the single-threaded hot path.
-  - `packet_decap/eth_ipv4_udp_160b` is ~127 ns total either way.
+  - `packet_decap/eth_ipv4_udp_160b` was ~127 ns total either way in that run.
   - That is within environment noise on a loaded host.
 
 What the design actually buys:
@@ -85,8 +93,8 @@ The result is worth recording, because the obvious version of it is a **regressi
   - This is because `next_packet` invalidates what it returned on the next call.
 - Mapping the file removes the first of those.
 
-Measured on the 535k corpus (median-of-7, idle host, same binary either way via
-`SIPNAB_NO_MMAP`):
+Measured on 2026-08-17 on the 535k corpus (median-of-7, idle host,
+same binary either way via `SIPNAB_NO_MMAP`):
 
 | cores | mapped | libpcap | gain |
 |-------|--------|---------|------|
@@ -120,7 +128,7 @@ It uses the same `crate::capture::frames::Frames` the `--cores` reader uses.
 
 - The natural design hands each frame out as a refcounted slice of the mapping.
   - It copies nothing at all.
-  - It measures **1.88M against libpcap's 2.33M at four cores**.
+  - It measured **1.88M against libpcap's 2.33M at four cores** (2026-08-17).
 - One mapping is one atomic refcount.
   - So 535k frames cloned by the reader and dropped by the workers push
     ~1M atomic updates through a single cache line.

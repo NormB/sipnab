@@ -1,7 +1,7 @@
 +++
 title = "Trace where sipnab learned a media endpoint, with three MCP tools"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-18
 description = "Three MCP tools report how sipnab learned the address of a call's audio, whether anything authenticated the path that delivered it, and why an audio stream has no call attached."
 
 [extra]
@@ -218,7 +218,11 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol
   - No sipnab socket receives that traffic.
 - sipnab asks a relay only with `--rtpengine-control` on a live source.
   - It sends only the read-only `list`, `query` and `statistics` commands.
-  - It stops after 66 control transactions per run.
+  - Naming streams nothing explains spends at most 66 control transactions
+    per engine in a burst. That budget then refills at 33 an hour, one about
+    every 109 s.
+  - REST and MCP asks spend a separate budget per engine: 66 in a burst,
+    refilled at 33 a minute.
   - On a run reading a file it does not ask.
 
 ## Terms used here

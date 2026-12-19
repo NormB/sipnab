@@ -172,7 +172,7 @@ later make them (`openssl req -x509 -newkey ML-DSA-87`). Let's Encrypt aims
 to make ML-DSA Merkle Tree Certificates generally available in early
 February 2027. Its post does not say which ML-DSA parameter set they use
 (see [certificates and compatible peers](#certificates-and-compatible-peers)).
-rustls 0.23.46, which sipnab uses, already has ML-KEM-1024 alone as a key
+rustls 0.23.48, which sipnab uses, already has ML-KEM-1024 alone as a key
 exchange, the TLS_AES_256_GCM_SHA384 suite, and ML-DSA-87 signing and
 verification.
 
@@ -194,7 +194,7 @@ either:
   would add build tooling, build time and binary size. Today's releases do
   not use FIPS mode.
 - **SecP384r1MLKEM1024.** RFC 10024 also defines this hybrid of P-384 and
-  ML-KEM-1024. rustls 0.23.46 does not have it. When
+  ML-KEM-1024. rustls 0.23.48 does not have it. When
   rustls has it, the project measures it and then decides whether to offer
   it by default.
 

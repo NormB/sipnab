@@ -120,7 +120,7 @@ src/
 ├── parallel.rs           # --cores N: shard-by-host-pair offline reconstruction
 ├── auth.rs / crypto.rs   # HMAC bearer tokens for api/mcp
 ├── analysis.rs           # capture-level verdict behind --analyze / find_problems
-├── expect.rs             # capture thresholds as a pass/fail gate (MCP only)
+├── expect.rs             # capture thresholds as a pass/fail gate (--expect, REST, MCP evaluate_expectations)
 ├── provenance.rs         # capture identity + store generation (frame pointers)
 ├── stun.rs               # STUN/TURN parse and the request that never came back
 ├── error.rs              # typed error enums: Error (config/CLI), ParseError (parse_sip/_bytes/_rtp_header/_sdp), CaptureError (parse_packet/PcapReader) — all re-exported at the crate root
@@ -213,14 +213,18 @@ Short version:
 
 - **D2 — Synchronous core, async only at the edges.**
   - The packet path is plain threads + channels.
-  - tokio appears only inside the optional API/MCP/Prometheus servers.
+  - tokio appears only inside the optional servers at the edge: REST API,
+    MCP (stdio and HTTP), and the fleet center/member. The Prometheus endpoint runs
+    on plain threads.
 - **D3 — Zero-copy payload spine.**
   - `Packet.data`, `ParsedPacket.payload`,
     `SipMessage.raw`/`body` are refcounted `Bytes` slices of one buffer.
   - Header parsing allocates lazily (canonical-name table + `Cow` unfold,
     WS4.1) — 3→1 allocations per header on the hot path.
 - **D10 — Feature gates keep the binary small.**
-  - `native`, `tui`, `tls`, `hep`, `api`, `mcp`, `mcp-http`, `audio`, `wasm`.
+  - `native`, `tui`, `tls`, `hep`, `api`, `mcp`, `mcp-http`, `audio`,
+    `metrics`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729`,
+    `fleet-store`, `wasm`.
   - Check `Cargo.toml`
     before assuming a build includes a module.
 - **D11 — Key material is toxic waste.**

@@ -542,8 +542,8 @@ impl SipnabMcp {
                        '[ALERT] <rule> src=<ip> <detail>' line sipnab writes, so \
                        it needs sipnab started with --alert syslog or its stderr \
                        captured to a file. maxretry, findtime and bantime are \
-                       fail2ban's own conventional starting values and are not \
-                       measurements sipnab made. The detail line carries text \
+                       starting values sipnab chose, not fail2ban's defaults, \
+                       and are not measurements sipnab made. The detail line carries text \
                        the packet's sender wrote.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -628,9 +628,10 @@ impl SipnabMcp {
                  with '--alert syslog' (or capture its stderr to the logpath) \
                  or the {jail} jail will never see a match."
             ),
-            "maxretry, findtime and bantime below are fail2ban's conventional \
-             starting values, not figures sipnab measured on this traffic. \
-             Choose them from your own false-positive tolerance."
+            "maxretry, findtime and bantime below are starting values sipnab \
+             chose (fail2ban's own defaults are 5, 10m and 10m), not figures \
+             sipnab measured on this traffic. Choose them from your own \
+             false-positive tolerance."
                 .to_string(),
             "one finding is evidence that this detector fired, not that every \
              future match is an attacker. The jail bans any source the detector \
@@ -2083,6 +2084,12 @@ mod tests {
                 .as_str()
                 .is_some_and(|s| s.contains("not figures sipnab measured")))),
             "the conventional defaults must not read as measurements: {v}"
+        );
+        assert!(
+            v["caveats"].as_array().is_some_and(|c| c.iter().any(|s| s
+                .as_str()
+                .is_some_and(|s| s.contains("fail2ban's own defaults are 5, 10m and 10m")))),
+            "the caveat must not pass sipnab's starting values off as fail2ban's defaults: {v}"
         );
         Ok(())
     }

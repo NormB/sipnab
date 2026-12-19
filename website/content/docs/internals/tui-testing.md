@@ -65,7 +65,8 @@ These tests drive the real binary inside a detached `tmux` session. They do not 
 cargo test --features tui --test tui_e2e_test -- --ignored
 ```
 
-These tests are slower (~2s each). They may be flaky in CI.
+These tests are slower than the others: each starts sipnab in tmux and waits
+for the screen it expects. They may be flaky in CI.
 
 ## Bare-PTY stop tests (tests/tui_lost_terminal_test.rs)
 
@@ -107,9 +108,9 @@ cargo test --features tui --test tui_lost_terminal_test
   after it).
 
 ### How to verify
-All tests pass, and the run takes a few seconds:
-`input_crossterm_leaves_unread_does_not_make_the_tui_spin` measures CPU over
-4 s, and the stalled-reader tests each wait out a 3 s stall.
+All tests pass, and the run takes at least a few seconds:
+`input_crossterm_leaves_unread_does_not_make_the_tui_spin` waits 1 s and then
+measures CPU over 3 s, and the stalled-reader tests each wait out a 3 s stall.
 
 ### Troubleshooting
 - `the terminal was still open after sipnab exited`: a process other than

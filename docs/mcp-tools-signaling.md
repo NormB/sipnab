@@ -365,7 +365,7 @@ expansion of an alias or an `@name`. [`GET
   "total_matched": null,
   "total_dialogs": 2,
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -387,7 +387,7 @@ cursor and no truncation. The example runs against
   "total_matched": 1,
   "total_dialogs": 2,
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -540,13 +540,13 @@ has finished: stop when it turns `true` instead of polling forever.
       "input_origin": "wire"
     }
   ],
-  "next_cursor": "2016-11-26T14:53:08.170676Z|1-1966@10.0.2.20",
+  "next_cursor": "v2:6",
   "source_exhausted": true,
   "source_stopped_early": false,
   "capture_identity": {
     "node": "capture-01",
     "instance": "12a32e18df006489ac025b-2",
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "stream_generation": 2
   }
 }
@@ -847,7 +847,6 @@ it.
 
 `method` groups the strategies by what sipnab compared the legs on:
 
-- `mapping` is `th_callid_mapping`.
 - `decoded` is `th_callid_decoded`.
 - `mapping` is `th_callid_mapping`: an OpenSIPS `E_SIPNAB_TH_MAP` event named
   both legs.
@@ -898,7 +897,7 @@ reaches, the same set the TUI's extended call flow (the `x` key) shows.
 The example runs against
 [`tests/fixtures/th-callid/opensips-4.0-default.pcap`](https://github.com/NormB/sipnab/raw/main/tests/fixtures/th-callid/opensips-4.0-default.pcap),
 the capture in the [`find_correlated`](#find_correlated) example, with each
-leg's `dialog` summary trimmed to its first three keys. The walk follows
+leg's `dialog` summary trimmed to `call_id`, `state` and `method`. The walk follows
 the callee leg, and not the four timing guesses:
 
 ```jsonc
@@ -918,7 +917,8 @@ the callee leg, and not the four timing guesses:
       "followed": true,
       "th_callid": null,
       "dialog": { "call_id": "1-th-call@example.com", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "DLGCH_fl0RBn4qMT8jMAAWMiQgPypeBgE+",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -929,7 +929,8 @@ the callee leg, and not the four timing guesses:
       "followed": true,
       "th_callid": "no_secret",
       "dialog": { "call_id": "DLGCH_fl0RBn4qMT8jMAAWMiQgPypeBgE+", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "2-th-call@example.com",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -940,7 +941,8 @@ the callee leg, and not the four timing guesses:
       "followed": false,
       "th_callid": null,
       "dialog": { "call_id": "2-th-call@example.com", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "DLGCH_fV0RBn4qMT8jMAAWMiQgPypeBgE+",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -951,7 +953,8 @@ the callee leg, and not the four timing guesses:
       "followed": false,
       "th_callid": "no_secret",
       "dialog": { "call_id": "DLGCH_fV0RBn4qMT8jMAAWMiQgPypeBgE+", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "3-th-call@example.com",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -962,7 +965,8 @@ the callee leg, and not the four timing guesses:
       "followed": false,
       "th_callid": null,
       "dialog": { "call_id": "3-th-call@example.com", "state": "Completed", "method": "INVITE" }
-    },\n    {
+    },
+    {
       "call_id": "DLGCH_fF0RBn4qMT8jMAAWMiQgPypeBgE+",
       "depth": 1,
       "parent_call_id": "1-th-call@example.com",
@@ -995,7 +999,7 @@ out it sits (`depth`), and the strategy and score of that one edge — the same
 carries `null` for all four, because the caller named it rather than any
 strategy matching it.
 
-**The walk does not expand `timing_heuristic` edges.** It follows the six
+**The walk does not expand `timing_heuristic` edges.** It follows the eight
 strategies that compare a value both legs carry. `timing_heuristic` links two
 INVITE dialogs that share an endpoint address and started inside the
 leg-correlation window, and on a busy proxy that links unrelated calls. A
@@ -1095,8 +1099,10 @@ you are not diffing two objects by eye. The example compares the two calls in
   "b": { "call_id": "1-1968@10.0.2.20", "state": "InCall", "final_status_code": 200,
          "msg_count": 4, "methods": ["ACK", "INVITE"], "hints": [] },
   "differences": ["state", "msg_count", "methods"],
+  "source_exhausted": true,
+  "source_stopped_early": false,
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 }
+                        "dialog_generation": 14, "stream_generation": 2 }
 }
 ```
 
@@ -1169,9 +1175,9 @@ The example runs against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github
     "source_header": "Reason"
   },
   "sdp_timeline": [ /* the same rows get_sdp_timeline returns */ ],
-  "streams": [ /* the same rows rtp_stats returns, without mos */ ],
+  "streams": [ /* the rows rtp_stats returns, without round_trip_note */ ],
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -1186,8 +1192,8 @@ not `null`.
 This report bundles what [`triage_call`](mcp-tools-core.md#triage_call),
 [`get_sdp_timeline`](#get_sdp_timeline) and [`rtp_stats`](mcp-tools-core.md#rtp_stats) answer
 separately, so one call replaces three when you already know which call to read.
-Its `streams` rows omit `mos` and `mos_grounded` — ask `rtp_stats` when the
-question is audio quality rather than what the call did.
+Its `streams` rows carry `mos` and `mos_grounded` as `rtp_stats` does. Ask
+`rtp_stats` for `round_trip_note` and the capture-wide sweep.
 
 Unlike the summary rows elsewhere, `from` and `to` here arrive **unfenced**.
 The trailing provenance note says which values in the report came from the
@@ -1224,7 +1230,7 @@ the next call.
 {
   "call_id": "1-1966@10.0.2.20",
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "145e7218e1f87297474f48-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -1373,7 +1379,8 @@ optional parameters.
 
 Every exchange carries `direction` (`offer` or `answer`), `codecs`,
 `media_addr`, `media_port`, `mode` (`sendrecv`, `sendonly`, `recvonly` or
-`inactive`), `timestamp`, and `event`. `event` is `null` unless the exchange
+`inactive`), `timestamp`, and `event`. `codecs` arrive fenced, because the
+sender wrote them in the SDP. `event` is `null` unless the exchange
 changed something relative to the same party's previous SDP (`Hold`, `Resume`,
 `CodecChange`, `T38Switch` or `MediaAnchorChange`), or is a REFER (`Transfer`).
 sipnab compares an answer with the answering party's own earlier SDP, not with
@@ -1386,11 +1393,11 @@ than an error.
 {
   "call_id": "1-1966@10.0.2.20",
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "exchanges": [
     {
       "codecs": [
-        "PCMU"
+        "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧"
       ],
       "direction": "offer",
       "event": null,
@@ -1401,8 +1408,8 @@ than an error.
     },
     {
       "codecs": [
-        "PCMU",
-        "telephone-event"
+        "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
+        "⟦untrusted-capture-data⟧telephone-event⟦/untrusted-capture-data⟧"
       ],
       "direction": "answer",
       "event": null,
@@ -1412,7 +1419,9 @@ than an error.
       "timestamp": "2016-11-26T14:52:59.670743+00:00"
     }
   ],
-  "schema_version": 1
+  "schema_version": 1,
+  "source_exhausted": true,
+  "source_stopped_early": false
 }
 ```
 
@@ -1447,7 +1456,7 @@ arrives fenced, because the sender wrote it in the SDP.
   "final_status_code": 200,
   "sdp_exchange_count": 2,
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -1958,7 +1967,7 @@ it to hand a call to someone who reads the capture in Wireshark.
     "rtp.ssrc matches only once Wireshark is decoding those packets as RTP. Enable 'Try to decode RTP outside of conversations', or use Decode As on the media ports, if the SSRC terms select nothing."
   ],
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }

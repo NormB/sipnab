@@ -514,3 +514,24 @@ fn recording_commands_do_not_inflate_the_media_tally() -> Result<(), TestError> 
     );
     Ok(())
 }
+
+/// An argument longer than 512 bytes refuses the whole command.
+///
+/// Dropping the oversized token and everything after it would leave a shorter
+/// argument list that can still fit the verb's bounds, so the decoder would
+/// report a command the relay never received.
+#[test]
+fn an_oversized_argument_refuses_the_command() {
+    let long = "a".repeat(600);
+    let text = format!("c U callid 192.0.2.1 16384 fromtag {long}");
+    assert_eq!(
+        decode_command(text.as_bytes()),
+        None,
+        "a 600-byte argument must refuse the command, not truncate its arguments"
+    );
+    let fits = format!("c U callid 192.0.2.1 16384 fromtag {}", "a".repeat(512));
+    assert!(
+        decode_command(fits.as_bytes()).is_some(),
+        "a 512-byte argument is within MAX_TOKEN and must still decode"
+    );
+}
