@@ -6309,6 +6309,27 @@ empty value or one longer than 256 bytes, after the line number and `keys:`.
 **What to do:** Send call records from a sipnab member, which leaves such a
 value out whole.
 
+### `unknown parameter {other:?}; this route reads member, call_id and window_secs`
+
+The center's `400` to `GET /v1/fleet/correlated` with a parameter it does
+not read.
+
+**What to do:** Ask with `member`, `call_id` and, optionally, `window_secs`.
+
+### `{name} is given more than once`
+
+The center's `400` to `GET /v1/fleet/correlated` with a parameter given
+twice.
+
+**What to do:** Give each parameter once.
+
+### `call_id is longer than {max_call_id_bytes} bytes`
+
+The center's `400` to `GET /v1/fleet/correlated` with a Call-ID longer than
+1024 bytes, which no record it holds can have.
+
+**What to do:** Check the Call-ID with `GET /v1/fleet/calls`.
+
 ### `heartbeat_secs {} is outside {MIN_HEARTBEAT_SECS} to {MAX_HEARTBEAT_SECS}`
 
 The center's answer to a record whose interval is under 1 second or over

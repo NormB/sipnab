@@ -1034,6 +1034,76 @@ and rows. Only the times differ.
   `refused` names it and why. [Verify the history store](#verify-the-history-store)
   with `--class rollups` checks every file.
 
+### Follow a call to its other legs on other members
+
+**Purpose.** A call through an SBC on one member and a PBX on another is two
+dialogs with two Call-IDs. When one member pushes a failed or degraded leg,
+the center finds the other legs among the call records it holds, by the
+identifiers each record carries in `keys`, and names the strategy that
+joined each leg.
+
+#### Before you start following a call
+
+- The members push call records (see
+  [Push call records to the center](#push-call-records-to-the-center)), from
+  a release after 0.5.299: an older member's record carries no `keys`.
+- The center's build has the history store (`fleet-store`).
+- A token of scope `full` for the center, in the center file's `token_file`:
+  the answer names calls.
+
+#### Steps to follow a call
+
+1. **[operator]** Ask the center for the legs of the call the SBC pushed:
+
+   ```bash
+   sipnab fleet correlated --center center.toml --member sbc --call-id a-leg@sbc
+   ```
+
+   ```text
+   Legs of a-leg@sbc on sbc: 1 leg(s)
+   member  call_id    strategy    score  selected_by
+   pbx     b-leg@pbx  session_id  100    failed
+   ```
+
+   `--json` prints the center's answer. `GET /v1/fleet/correlated?member=sbc&call_id=a-leg%40sbc`
+   returns the same answer, with `window_secs` optional.
+
+2. **[operator]** Read the strategy. The names and scores are those of
+   `GET /v1/dialogs/{call_id}/correlated` on one member: `session_id` and
+   `x_call_id` 100, `charging_vector_related_icid` 95, `sdp_origin` 90,
+   `charging_vector_icid` 85, `via_branch` 80.
+
+#### Verify the legs
+
+- The PBX's leg appears with the strategy that joined it. Another call on
+  the PBX at the same instant, with no identifier in common, does not.
+- `keyed` counts the records compared; `unkeyed` counts records in the
+  window that carry no keys.
+
+#### What following a call covers and what it does not
+
+- The center searches records received up to `window_secs` (default 3600,
+  60 to 86400) on each side of the source's record. A leg's first and last
+  message must come within 300 seconds (`MAX_CLOCK_SKEW_SECS`) of the
+  source's, on the members' clocks.
+- A shared SDP origin joins two legs only when they overlap in time and no
+  two records on one hop carry it, the rule each member applies.
+- The center never joins legs by timing alone, and the OpenSIPS
+  topology-hiding strategies stay on the member that holds the secret.
+- The center joins only the legs it holds: it does not find a leg its member
+  did not push, such as a good call under `call_push = "exceptions"`.
+- An answer lists at most 100 legs (`MAX_LEGS`); `total_matched` counts all.
+
+#### Troubleshoot following a call
+
+- **`answered 404`.** The center holds no record of that Call-ID from that
+  member. Check the member id and the Call-ID with `GET /v1/fleet/calls`.
+- **`answered 401`.** The center file's token is not of scope `full`.
+- **`the call's record carries no keys`.** A member of release 0.5.299 or
+  earlier pushed it. Upgrade the member.
+- **`incomplete:`.** The center could not read a file of call records.
+  [Verify the history store](#verify-the-history-store) names it.
+
 ### Step 3: send a heartbeat by hand
 
 A heartbeat is one JSON record per line, `POST`ed to `/v1/fleet/ingest` with

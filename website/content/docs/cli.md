@@ -3425,6 +3425,14 @@ It exits `0` when the center answered whole, `1` when it left a file of rollups 
 
 It exits `0` when no rule fired, `1` when one fired or the center left a file unread, refused the question or did not answer, and `2` when it cannot use the center file.
 
+`sipnab fleet correlated` asks a fleet center for the other legs of one call (`GET /v1/fleet/correlated`): the call records it holds, of any member, that the `keys` they carry tie to the call, each with the strategy that joined it. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, with a center file whose token is of scope `full`, and:
+
+- `--member <ID>`: the member that pushed the call. Required.
+- `--call-id <CALL_ID>`: the call's Call-ID on that member. Required.
+- `--window-secs <SECS>`: the receive time searched on each side of the call's record, 60 to 86400 seconds. Default `3600`.
+
+It exits `0` when the center answered whole, `1` when it holds no such record, left a file unread, refused the question or did not answer, and `2` when it cannot use the center file. [Follow a call to its other legs on other members](@/docs/fleet.md#follow-a-call-to-its-other-legs-on-other-members) is the how-to.
+
 ## G.729 tables (`sipnab g729`)
 
 `sipnab g729` installs and checks the G.729 codebook tables that `--g729-tables` reads. A codebook table is the set of numeric values the G.729 decoder needs. sipnab does not ship them. [G.729 audio](@/docs/g729.md) is the full how-to.

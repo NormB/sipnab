@@ -700,6 +700,9 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
         crate::cli::fleet_args::FleetCommand::Alerts(flags) => {
             return super::fleet_query::alerts_command(flags);
         }
+        crate::cli::fleet_args::FleetCommand::Correlated(flags) => {
+            return super::fleet_query::correlated_command(flags);
+        }
     };
     let mut err = std::io::stderr();
     let entries = match std::fs::read_to_string(&hosts)

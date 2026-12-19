@@ -14,6 +14,12 @@ entry that carries them.
 
 ### Added
 
+- **A fleet center follows a member's call to its other legs on other members.**
+  - Effect: `GET /v1/fleet/correlated` and `sipnab fleet correlated` join call records by Session-ID, `[sip] xcid_headers`, `icid-value`, SDP origin or Via branch.
+  - Effect: each leg names its member, Call-ID, strategy and score, as `--correlate` names them on one member.
+  - Limit: never joins by timing; legs must come within 300 s on the members' clocks; the center searches only the records it holds.
+  - Do: use a `full` token; a record from a 0.5.299 member has no keys and joins nothing.
+  - Docs: [Follow a call to its other legs on other members](docs/fleet.md#follow-a-call-to-its-other-legs-on-other-members)
 - **A fleet member's call record carries identifiers that tie the call to its other legs.**
   - Effect: `keys` lists Session-ID UUIDs, `[sip] xcid_headers` values, `icid-value`, SDP origins and INVITE Via branches, with first and last message times.
   - Effect: the center keeps `keys` in its history files and returns them from `GET /v1/fleet/calls`.

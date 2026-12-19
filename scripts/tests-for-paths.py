@@ -129,6 +129,7 @@ LISTING = "ls-" + "files"
 # reads no tracked directory. scripts/tests/test_tests_for_paths.py refuses a
 # line the census does not need.
 EXEMPT: dict[str, str] = {
+    "tests/fleet_correlate_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
     "tests/fleet_member_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
     "tests/fleet_rollups_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
     "tests/http_early_answer_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",

@@ -278,6 +278,24 @@ impl CorrelationReason {
         }
     }
 
+    /// The strategy's confidence, 0-100: what `find_correlated` and a fleet
+    /// center's cross-member join both score it. Exhaustive, like
+    /// [`Self::strategy`].
+    #[must_use]
+    pub fn score(&self) -> u8 {
+        match self {
+            Self::SessionId
+            | Self::XCallId
+            | Self::TopologyHidingCallid
+            | Self::TopologyHidingMapping => 100,
+            Self::ChargingVectorRelatedIcid => 95,
+            Self::SdpOrigin => 90,
+            Self::ChargingVectorIcid => 85,
+            Self::ViaBranch => 80,
+            Self::TimingHeuristic => 50,
+        }
+    }
+
     /// How the link was made: see [`CorrelationMethod`].
     ///
     /// Exhaustive, like [`Self::strategy`], so a new strategy must choose.
@@ -2798,7 +2816,7 @@ impl DialogStore {
             if session_match {
                 return Some(CorrelationResult {
                     dialog: candidate,
-                    score: 100,
+                    score: CorrelationReason::SessionId.score(),
                     reason: CorrelationReason::SessionId,
                 });
             }
@@ -2810,7 +2828,7 @@ impl DialogStore {
         if self.th_mappings.links(call_id, &candidate.call_id) {
             return Some(CorrelationResult {
                 dialog: candidate,
-                score: 100,
+                score: CorrelationReason::TopologyHidingMapping.score(),
                 reason: CorrelationReason::TopologyHidingMapping,
             });
         }
@@ -2831,7 +2849,7 @@ impl DialogStore {
             if joined {
                 return Some(CorrelationResult {
                     dialog: candidate,
-                    score: 100,
+                    score: CorrelationReason::TopologyHidingCallid.score(),
                     reason: CorrelationReason::TopologyHidingCallid,
                 });
             }
@@ -2848,7 +2866,7 @@ impl DialogStore {
         if xcid_match {
             return Some(CorrelationResult {
                 dialog: candidate,
-                score: 100,
+                score: CorrelationReason::XCallId.score(),
                 reason: CorrelationReason::XCallId,
             });
         }
@@ -2880,7 +2898,7 @@ impl DialogStore {
             if related_match {
                 return Some(CorrelationResult {
                     dialog: candidate,
-                    score: 95,
+                    score: CorrelationReason::ChargingVectorRelatedIcid.score(),
                     reason: CorrelationReason::ChargingVectorRelatedIcid,
                 });
             }
@@ -2900,7 +2918,7 @@ impl DialogStore {
         if origin_joined.contains(candidate.call_id.as_str()) {
             return Some(CorrelationResult {
                 dialog: candidate,
-                score: 90,
+                score: CorrelationReason::SdpOrigin.score(),
                 reason: CorrelationReason::SdpOrigin,
             });
         }
@@ -2919,7 +2937,7 @@ impl DialogStore {
             if icid_match {
                 return Some(CorrelationResult {
                     dialog: candidate,
-                    score: 85,
+                    score: CorrelationReason::ChargingVectorIcid.score(),
                     reason: CorrelationReason::ChargingVectorIcid,
                 });
             }
@@ -2940,7 +2958,7 @@ impl DialogStore {
             if branch_overlap {
                 return Some(CorrelationResult {
                     dialog: candidate,
-                    score: 80,
+                    score: CorrelationReason::ViaBranch.score(),
                     reason: CorrelationReason::ViaBranch,
                 });
             }
@@ -2957,7 +2975,7 @@ impl DialogStore {
                 if time_diff <= self.leg_correlation_window_ms {
                     return Some(CorrelationResult {
                         dialog: candidate,
-                        score: 50,
+                        score: CorrelationReason::TimingHeuristic.score(),
                         reason: CorrelationReason::TimingHeuristic,
                     });
                 }

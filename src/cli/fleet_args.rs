@@ -102,13 +102,43 @@ pub enum FleetCommand {
     /// left a file unread, refused the question or could not be reached,
     /// and 2 when the center file cannot be used.
     Alerts(AlertFlags),
+    /// Ask a fleet center for the other legs of one call: the call records
+    /// it holds, of any member, that the identifiers they carry tie to the
+    /// call (Session-ID, a configured header, P-Charging-Vector, SDP
+    /// origin, Via branch), each with the strategy that joined it.
+    ///
+    /// Exits 0 when the center answered whole, 1 when it holds no such
+    /// record, left a file unread, refused the question or could not be
+    /// reached, and 2 when the center file cannot be used.
+    Correlated(CorrelatedFlags),
 }
 
-/// How `sipnab fleet traffic` and `sipnab fleet alerts` reach the center.
+/// The flags of `sipnab fleet correlated`. The center file's token must be
+/// of scope `full`: the answer names calls.
+#[derive(clap::Args, Debug)]
+pub struct CorrelatedFlags {
+    /// The center.
+    #[command(flatten)]
+    pub center: CenterFlags,
+    /// The member that pushed the call.
+    #[arg(long, value_name = "ID")]
+    pub member: String,
+    /// The call's Call-ID on that member.
+    #[arg(long, value_name = "CALL_ID")]
+    pub call_id: String,
+    /// The receive time searched on each side of the call's record, 60 to
+    /// 86400 seconds. Default: 3600.
+    #[arg(long, value_name = "SECS")]
+    pub window_secs: Option<u64>,
+}
+
+/// How `sipnab fleet traffic`, `sipnab fleet alerts` and `sipnab fleet
+/// correlated` reach the center.
 #[derive(clap::Args, Debug)]
 pub struct CenterFlags {
     /// The center file: a hosts file with one `[[host]]`, the center, whose
-    /// `token_file` holds a token of scope `inventory`.
+    /// `token_file` holds a token of scope `inventory` (`full` for
+    /// `correlated`).
     #[arg(long, value_name = "FILE")]
     pub center: PathBuf,
     /// Print the center's answer as JSON instead of a table.

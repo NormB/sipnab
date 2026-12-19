@@ -2485,6 +2485,7 @@ fn router(state: CenterState) -> axum::Router {
         .route("/v1/fleet/members", get(members))
         .route("/v1/fleet/members/{id}/history", get(member_history))
         .route("/v1/fleet/calls", get(calls))
+        .route("/v1/fleet/correlated", get(correlated))
         .route("/v1/fleet/traffic", get(traffic))
         .route("/v1/fleet/alerts", get(alerts))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_INGEST_BYTES))
@@ -2734,6 +2735,165 @@ async fn calls(
         .map_err(unreadable)?;
         Ok(axum::Json(answer))
     }
+}
+
+/// `GET /v1/fleet/correlated`: the other legs of one call the center holds a
+/// record of, on any member, joined by the identifiers the records carry
+/// ([`super::fleet_correlate::legs`]). Needs scope `full`, as
+/// `GET /v1/fleet/calls` does.
+///
+/// Parameters ([`super::fleet_correlate::LegQuery`]): `member` and
+/// `call_id` name the source record, `window_secs` (3600 when absent, 60
+/// to 86400) the receive time searched on each side of it. `404` when the
+/// center holds no record of that call from that member. A source without
+/// keys (pushed by release 0.5.299 or earlier) is answered with no legs and
+/// `source.keyed` false.
+///
+/// A build without the history store answers `501` with
+/// [`NO_HISTORY_STORE`].
+async fn correlated(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    limit(&state, peer.ip())?;
+    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_FULL)?;
+    #[cfg(not(feature = "fleet-store"))]
+    {
+        let _ = uri;
+        Err(Problem::detailed(
+            StatusCode::NOT_IMPLEMENTED,
+            NO_HISTORY_STORE,
+        ))
+    }
+    #[cfg(feature = "fleet-store")]
+    {
+        use super::fleet_history::{MAX_CALL_ID_BYTES, Query};
+        let ask = super::fleet_correlate::LegQuery::parse(&query_pairs(&uri)?, MAX_CALL_ID_BYTES)
+            .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+        let (records, found_scan) = held_calls(
+            &state,
+            Query {
+                member: Some(ask.member.clone()),
+                call_id: Some(ask.call_id.clone()),
+                ..Query::all()
+            },
+        )
+        .await?;
+        let Some(source) = records.into_iter().max_by_key(|r| r.received_at) else {
+            let mut detail = format!(
+                "the center holds no call record of member {:?} with Call-ID {:?}",
+                ask.member, ask.call_id
+            );
+            if !found_scan.complete() {
+                detail.push_str("; some files were not read, and its log names them");
+            }
+            return Err(Problem::detailed(StatusCode::NOT_FOUND, detail));
+        };
+        let mut answer = serde_json::json!({
+            "schema_version": 1,
+            "source": {
+                "member": source.member,
+                "call_id": source.call_id,
+                "received_at": source.received_at,
+                "selected_by": source.selected_by,
+                "keyed": source.keys.is_some(),
+            },
+            "window_secs": ask.window_secs,
+            "max_clock_skew_secs": super::fleet_correlate::MAX_CLOCK_SKEW_SECS,
+            "legs": [],
+            "total_matched": 0,
+            "keyed": 0,
+            "unkeyed": 0,
+        });
+        let Some(keys) = source.keys.clone() else {
+            scan_json(&mut answer, &found_scan);
+            return Ok(axum::Json(answer));
+        };
+        let window = chrono::TimeDelta::seconds(ask.window_secs);
+        let (held, scanned) = held_calls(
+            &state,
+            Query {
+                from: Some(source.received_at - window),
+                to: Some(source.received_at + window),
+                ..Query::all()
+            },
+        )
+        .await?;
+        let found = super::fleet_correlate::legs(&source.call_id, &source.member, &keys, &held);
+        answer["legs"] = serde_json::to_value(&found.legs)
+            .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?;
+        answer["total_matched"] = serde_json::json!(found.matched);
+        answer["keyed"] = serde_json::json!(found.keyed);
+        answer["unkeyed"] = serde_json::json!(found.unkeyed);
+        scan_json(&mut answer, &scanned);
+        Ok(axum::Json(answer))
+    }
+}
+
+/// The call records `query` selects, from the intake and the history
+/// files, as a join reads them ([`super::fleet_correlate::Held`]): the
+/// call's JSON is not kept. A record both in a file and still in the
+/// intake, during a filing, is taken once.
+#[cfg(feature = "fleet-store")]
+async fn held_calls(
+    state: &CenterState,
+    query: super::fleet_history::Query,
+) -> Result<
+    (
+        Vec<super::fleet_correlate::Held>,
+        super::fleet_history::Scanned,
+    ),
+    crate::output::api::Problem,
+> {
+    use super::fleet_history::{CLASS_CALLS, MAX_FILES_PER_QUESTION, call_id_of};
+    use super::fleet_intake::IntakeRecord;
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    let (history, files, waiting) = {
+        let center = state.center.lock();
+        let waiting = center.intake.snapshot();
+        let files = center.history.list(CLASS_CALLS, &query);
+        (center.history.clone(), files, waiting)
+    };
+    let unreadable = |e: String| {
+        tracing::error!("fleet center: the call records could not be read: {e}");
+        Problem::detailed(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the center could not read its call records; its log names the file",
+        )
+    };
+    let files = files.map_err(unreadable)?;
+    let waiting = waiting.map_err(unreadable)?;
+    tokio::task::spawn_blocking(move || {
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        let mut take = |row: IntakeRecord| {
+            if row.kind.is_call()
+                && query.wants_row(&row)
+                && seen.insert((row.member.clone(), row.stream.clone(), row.seq, row.sent_at))
+            {
+                out.push(super::fleet_correlate::Held {
+                    call_id: call_id_of(&row).to_string(),
+                    member: row.member,
+                    received_at: row.received_at,
+                    selected_by: row.selected_by,
+                    keys: row.keys,
+                });
+            }
+        };
+        for row in waiting.rows()? {
+            take(row);
+        }
+        let scanned = history.scan(&files, &query, MAX_FILES_PER_QUESTION, &mut take);
+        Ok((out, scanned))
+    })
+    .await
+    .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?
+    .map_err(unreadable)
 }
 
 /// How long before a question's window the rollups that may answer it are
@@ -9607,6 +9767,176 @@ mod rollup_route_tests {
             .await?;
             assert_eq!(as_member, 401, "failure {path} with a member's token");
         }
+        Ok(())
+    }
+}
+
+/// `GET /v1/fleet/correlated`: the other legs of a call, joined across
+/// members by the keys their call records carry.
+#[cfg(all(test, feature = "fleet-store"))]
+mod correlated_route_tests {
+    use super::behavior_tests::{TestError, bearer, call, member, operator, state};
+    use super::*;
+    use crate::app::fleet_correlate::CallKeys;
+
+    const U1: &str = "ab30317f1a784dc48ff824d0d3715d86";
+    const U2: &str = "47755a9de7794ba387653f2099600ef2";
+
+    /// Push the call `call_id` as `member_id`, at position `seq`, with
+    /// `keys`; the center's status.
+    async fn push(
+        st: &CenterState,
+        member_id: &str,
+        seq: u64,
+        call_id: &str,
+        keys: Option<&CallKeys>,
+    ) -> Result<u16, TestError> {
+        let line = crate::app::fleet_calls::call_line(
+            "s",
+            seq,
+            Utc::now(),
+            "failed",
+            &serde_json::json!({"call_id": call_id}),
+            keys,
+        );
+        let (status, _) = call(
+            st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member(member_id))),
+            line.into_bytes(),
+        )
+        .await?;
+        Ok(status)
+    }
+
+    /// Keys of a call that started a minute ago, with these Session-ID UUIDs.
+    fn keys(session_ids: &[&str]) -> CallKeys {
+        let mut keys = CallKeys::bare(Utc::now() - chrono::Duration::seconds(60));
+        keys.session_ids = session_ids.iter().map(|s| (*s).to_string()).collect();
+        keys
+    }
+
+    /// `GET path` with a token of `scope`: status and JSON answer.
+    async fn get(
+        st: &CenterState,
+        path: &str,
+        scope: &str,
+    ) -> Result<(u16, serde_json::Value), TestError> {
+        let (status, text) = call(st, "GET", path, Some(&operator(scope)), Vec::new()).await?;
+        Ok((status, serde_json::from_str(&text).unwrap_or_default()))
+    }
+
+    #[tokio::test]
+    async fn success_the_leg_on_another_member_is_joined_and_the_decoy_is_not()
+    -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        assert_eq!(
+            push(&st, "sbc", 1, "a@sbc", Some(&keys(&[U1, U2]))).await?,
+            200,
+            "sbc"
+        );
+        assert_eq!(
+            push(&st, "pbx", 1, "b@pbx", Some(&keys(&[U2]))).await?,
+            200,
+            "pbx"
+        );
+        assert_eq!(
+            push(&st, "pbx", 2, "decoy@pbx", Some(&keys(&[]))).await?,
+            200,
+            "decoy"
+        );
+        let (status, answer) = get(
+            &st,
+            "/v1/fleet/correlated?member=sbc&call_id=a%40sbc",
+            crate::auth::SCOPE_FULL,
+        )
+        .await?;
+        assert_eq!(status, 200, "answered: {answer}");
+        let legs: Vec<(&str, &str, &str)> = answer["legs"]
+            .as_array()
+            .map(|legs| {
+                legs.iter()
+                    .filter_map(|l| {
+                        Some((
+                            l["member"].as_str()?,
+                            l["call_id"].as_str()?,
+                            l["strategy"].as_str()?,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            legs,
+            [("pbx", "b@pbx", "session_id")],
+            "one leg, not the decoy: {answer}"
+        );
+        assert_eq!(
+            (
+                &answer["keyed"],
+                &answer["complete"],
+                &answer["source"]["keyed"]
+            ),
+            (
+                &serde_json::json!(2),
+                &serde_json::json!(true),
+                &serde_json::json!(true)
+            ),
+            "two records compared: {answer}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failure_an_unknown_call_is_404_and_an_inventory_token_is_refused()
+    -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let path = "/v1/fleet/correlated?member=sbc&call_id=none";
+        let (status, answer) = get(&st, path, crate::auth::SCOPE_FULL).await?;
+        assert_eq!(status, 404, "no such record: {answer}");
+        let (status, _) = get(&st, path, crate::auth::SCOPE_INVENTORY).await?;
+        assert_eq!(
+            status, 401,
+            "the answer names calls; inventory does not read them"
+        );
+        let (status, answer) = get(
+            &st,
+            "/v1/fleet/correlated?member=sbc&call_id=a&window_secs=59",
+            crate::auth::SCOPE_FULL,
+        )
+        .await?;
+        assert_eq!(status, 400, "a window under 60 s is refused: {answer}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn edge_a_call_pushed_without_keys_is_answered_with_no_legs() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        assert_eq!(
+            push(&st, "sbc", 1, "a@sbc", None).await?,
+            200,
+            "an older member"
+        );
+        assert_eq!(
+            push(&st, "pbx", 1, "b@pbx", Some(&keys(&[U1]))).await?,
+            200,
+            "pbx"
+        );
+        let (status, answer) = get(
+            &st,
+            "/v1/fleet/correlated?member=sbc&call_id=a%40sbc",
+            crate::auth::SCOPE_FULL,
+        )
+        .await?;
+        assert_eq!(
+            (status, &answer["source"]["keyed"], &answer["legs"]),
+            (200, &serde_json::json!(false), &serde_json::json!([])),
+            "nothing to join by: {answer}"
+        );
         Ok(())
     }
 }
