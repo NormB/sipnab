@@ -48,14 +48,13 @@ Two ceilings bound what a sniffed datagram can make the decoder do.
 
 - A datagram over `MAX_DATAGRAM`, or a cookie or verb over `MAX_TOKEN`, is
   dropped unread.
-- An argument over `MAX_TOKEN` ends the argument list: sipnab keeps the arguments
-  before it, discards it and everything after it, and still decodes the
-  command when the arguments kept satisfy the verb's argument count.
+- An argument over `MAX_TOKEN` refuses the whole command: sipnab checks its
+  length before copying it and decodes nothing from that datagram.
 
 | Constant | Value | What it bounds |
 |---|---:|---|
 | `MAX_DATAGRAM` | 8192 | Longest control datagram the decoder examines. It drops anything larger unread. |
-| `MAX_TOKEN` | 512 | Longest cookie or verb token the decoder accepts, and the length at which it stops reading arguments. rtpproxy's own buffers are far smaller. |
+| `MAX_TOKEN` | 512 | Longest cookie, verb or argument token the decoder accepts. A longer argument refuses the command. rtpproxy's own buffers are far smaller. |
 
 A text protocol has denial-of-service shapes that a length-prefixed binary one does not.
 So these stay fixed rather than following the input.

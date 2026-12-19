@@ -7811,37 +7811,72 @@
         "type": "object"
       },
       "TfpsDropped": {
-        "description": "One row of `tfps_ctl dropped --json`.",
+        "description": "One row of `tfps_ctl dropped --json`: what a blocked source kept sending.\n\nThe shape of sippulse/tfps `master` since commit `18609bcd` (`DroppedDoc`\nin `crates/tfps/src/bin/tfps_ctl.rs`); no TFPS release has `dropped`. TFPS\nwrites these rows at its checkpoint, every five minutes.",
         "properties": {
-          "dropped": {
-            "description": "Packets the enforcement dropped.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "events": {
-            "description": "Events TFPS recorded for the source.",
-            "format": "int64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "ip": {
-            "description": "The source whose packets were dropped.",
-            "type": "string"
-          },
-          "last_request": {
-            "description": "The last request line the source sent -- the sender's own text;\n`null` when none was recorded.",
+          "detail": {
+            "description": "What that reason saw; for `user-agent` the sender's own text. `null`\nwith `reason`.",
             "type": [
               "string",
               "null"
             ]
           },
-          "last_seen": {
-            "description": "The most recent, RFC 3339.",
+          "drops": {
+            "description": "Packets the XDP program dropped from it: the kernel's exact count.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "events": {
+            "description": "Drop events the XDP program reported: a sample, the first few drops\nper source per second.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "first_seen": {
+            "description": "When the first drop was seen, epoch seconds.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ip": {
+            "description": "The blocked source.",
             "type": "string"
           },
-          "rule": {
-            "description": "The rule behind the block; `null` when unknown.",
+          "last_len": {
+            "description": "Payload length of the latest drop, in bytes.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_line": {
+            "description": "Request line of the latest sampled drop -- the sender's own text;\nempty when none was sampled.",
+            "type": "string"
+          },
+          "last_port": {
+            "description": "Destination port of the latest drop.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_proto": {
+            "description": "Transport of the latest drop, in TFPS's words (`udp`, `tcp`).",
+            "type": "string"
+          },
+          "last_seen": {
+            "description": "When the latest drop was seen, epoch seconds.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why the source is blocked, as `tfps_ctl banned` explains it (`manual`,\n`apiban`, or the perimeter rule); `null` when nothing explains it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Who placed a manual ban; absent for every other reason.",
             "type": [
               "string",
               "null"
@@ -7850,9 +7885,14 @@
         },
         "required": [
           "ip",
-          "dropped",
+          "drops",
           "events",
-          "last_seen"
+          "first_seen",
+          "last_seen",
+          "last_port",
+          "last_len",
+          "last_proto",
+          "last_line"
         ],
         "type": "object"
       },
@@ -8045,37 +8085,72 @@
           "rows": {
             "description": "The rows, at most the door's row cap of them.",
             "items": {
-              "description": "One row of `tfps_ctl dropped --json`.",
+              "description": "One row of `tfps_ctl dropped --json`: what a blocked source kept sending.\n\nThe shape of sippulse/tfps `master` since commit `18609bcd` (`DroppedDoc`\nin `crates/tfps/src/bin/tfps_ctl.rs`); no TFPS release has `dropped`. TFPS\nwrites these rows at its checkpoint, every five minutes.",
               "properties": {
-                "dropped": {
-                  "description": "Packets the enforcement dropped.",
-                  "format": "int64",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "events": {
-                  "description": "Events TFPS recorded for the source.",
-                  "format": "int64",
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "ip": {
-                  "description": "The source whose packets were dropped.",
-                  "type": "string"
-                },
-                "last_request": {
-                  "description": "The last request line the source sent -- the sender's own text;\n`null` when none was recorded.",
+                "detail": {
+                  "description": "What that reason saw; for `user-agent` the sender's own text. `null`\nwith `reason`.",
                   "type": [
                     "string",
                     "null"
                   ]
                 },
-                "last_seen": {
-                  "description": "The most recent, RFC 3339.",
+                "drops": {
+                  "description": "Packets the XDP program dropped from it: the kernel's exact count.",
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "events": {
+                  "description": "Drop events the XDP program reported: a sample, the first few drops\nper source per second.",
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "first_seen": {
+                  "description": "When the first drop was seen, epoch seconds.",
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ip": {
+                  "description": "The blocked source.",
                   "type": "string"
                 },
-                "rule": {
-                  "description": "The rule behind the block; `null` when unknown.",
+                "last_len": {
+                  "description": "Payload length of the latest drop, in bytes.",
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "last_line": {
+                  "description": "Request line of the latest sampled drop -- the sender's own text;\nempty when none was sampled.",
+                  "type": "string"
+                },
+                "last_port": {
+                  "description": "Destination port of the latest drop.",
+                  "format": "int32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "last_proto": {
+                  "description": "Transport of the latest drop, in TFPS's words (`udp`, `tcp`).",
+                  "type": "string"
+                },
+                "last_seen": {
+                  "description": "When the latest drop was seen, epoch seconds.",
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "reason": {
+                  "description": "Why the source is blocked, as `tfps_ctl banned` explains it (`manual`,\n`apiban`, or the perimeter rule); `null` when nothing explains it.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "description": "Who placed a manual ban; absent for every other reason.",
                   "type": [
                     "string",
                     "null"
@@ -8084,9 +8159,14 @@
               },
               "required": [
                 "ip",
-                "dropped",
+                "drops",
                 "events",
-                "last_seen"
+                "first_seen",
+                "last_seen",
+                "last_port",
+                "last_len",
+                "last_proto",
+                "last_line"
               ],
               "type": "object"
             },
@@ -12319,7 +12399,7 @@
     },
     "/v1/tfps/dropped": {
       "get": {
-        "description": "Per condemned source, how many packets TFPS's enforcement has dropped, how many events it recorded, when it last saw the source, the rule behind the block and the last request line the source sent. Bounded by `--api-max-rows`.\n\nA machine without TFPS answers `200` with `installed: false`.",
+        "description": "Per blocked source, what it kept sending: the packets TFPS's XDP program dropped (`drops`, the kernel's exact count; `events`, the sample it reported), when the first and latest drop were seen, the latest drop's port, length, transport and request line, and why the source is blocked (`reason`, `detail`, and `source` for a manual ban). Needs a `tfps_ctl` with `dropped`, which only TFPS `master` has; an older one answers `502`. Bounded by `--api-max-rows`.\n\nA machine without TFPS answers `200` with `installed: false`.",
         "operationId": "get_tfps_dropped",
         "responses": {
           "200": {

@@ -92,16 +92,30 @@ fn dropped_lists_sources_and_counts() {
         ctl: PathBuf::from("/usr/bin/tfps_ctl"),
         value: vec![TfpsDropped {
             ip: "10.0.0.7".to_string(),
-            dropped: 4200,
+            drops: 4200,
             events: 17,
-            last_seen: "2026-01-01T00:00:00Z".to_string(),
-            rule: Some("rate".to_string()),
-            last_request: Some("OPTIONS sip:100@10.0.0.1".to_string()),
+            first_seen: 1_767_225_000,
+            last_seen: 1_767_225_600,
+            last_port: 5060,
+            last_len: 300,
+            last_proto: "udp".to_string(),
+            last_line: "OPTIONS sip:100@10.0.0.1 SIP/2.0".to_string(),
+            reason: Some("user-agent".to_string()),
+            detail: Some("friendly-scanner".to_string()),
+            source: None,
         }],
     };
     let text = compose_tfps_dropped(Ok(reply));
     assert!(text.contains("10.0.0.7"), "the source is listed:\n{text}");
     assert!(text.contains("4200"), "the drop count renders:\n{text}");
+    assert!(
+        text.contains("user-agent (friendly-scanner)"),
+        "why the source is blocked renders:\n{text}"
+    );
+    assert!(
+        text.contains("udp:5060 OPTIONS sip:100@10.0.0.1 SIP/2.0"),
+        "the latest request, with its protocol and port, renders:\n{text}"
+    );
 }
 
 /// Success: an empty ban list says how to leave the view.

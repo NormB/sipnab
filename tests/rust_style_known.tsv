@@ -140,7 +140,7 @@ AssertWithoutMessage	src/mcp/tools/hep.rs	16
 AssertWithoutMessage	src/mcp/tools/inspect.rs	1
 AssertWithoutMessage	src/mcp/tools/provenance.rs	3
 AssertWithoutMessage	src/mcp/tools/relay.rs	165
-AssertWithoutMessage	src/mcp/tools/tfps.rs	26
+AssertWithoutMessage	src/mcp/tools/tfps.rs	23
 AssertWithoutMessage	src/mcp/tools/vcon.rs	19
 AssertWithoutMessage	src/mcp/transport.rs	24
 AssertWithoutMessage	src/mcp_profile.rs	16
@@ -536,7 +536,7 @@ AssertWithoutMessage	tests/support_selftest.rs	31
 AssertWithoutMessage	tests/synthetic_captures_test.rs	19
 AssertWithoutMessage	tests/tcp_hole_recovery_test.rs	1
 AssertWithoutMessage	tests/test_feature_gating_test.rs	7
-AssertWithoutMessage	tests/tfps_contract_test.rs	102
+AssertWithoutMessage	tests/tfps_contract_test.rs	94
 AssertWithoutMessage	tests/tfps_label_corpus_test.rs	12
 AssertWithoutMessage	tests/tfps_surfaces_test.rs	6
 AssertWithoutMessage	tests/tui_action_trail_test.rs	9

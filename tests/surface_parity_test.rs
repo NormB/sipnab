@@ -775,9 +775,9 @@ fn only_one_place_in_the_tree_scores_a_mos() -> Result<(), TestError> {
 /// and the browser build all scored the same call as if it were domestic.
 ///
 /// Over a 6635-stream corpus that is 2212 streams whose delay is not the
-/// assumption, 22 of them past G.107's `Id` knee at 177.3 ms, and 20 of those
-/// wrong by more than a FULL MOS point — worst case reading 4.36 where the
-/// truth is 1.00. Those calls reported as excellent everywhere but one pane.
+/// assumption, 22 of them past the delay term's 177.3 ms knee, where the
+/// assumption reads high: half a MOS point at 280 ms, 1.3 points at 400 ms.
+/// Those calls reported as excellent everywhere but one pane.
 ///
 /// So the rule is structural, not behavioral: a production caller must supply
 /// the delay, either through [`MosDelay`](sipnab::rtp::quality::MosDelay) or by

@@ -315,10 +315,10 @@ It takes no parameters. `outcome` is one of three values:
 `detail`) when it failed after the reading. An `age_secs` that keeps growing
 beside a `last_poll` is a poll that has stopped getting answers.
 
-On 0.5.299 an MCP run cannot start the poll. `--mcp` needs `-N`, and with
-`-N` it refuses `--relay-stats-interval`, because a headless poll prints each
-reading to stdout, the JSON-RPC wire. So the tool answers `not_polling`, run
-on 2026-12-18:
+An MCP run starts the poll with `--relay-stats-interval` beside `--mcp`. On
+stdio, where stdout is the JSON-RPC wire, the poll prints nothing, and this
+tool answers with its readings. 0.5.299 refused that pair, so there the tool
+answered `not_polling`, run on 2026-12-18:
 
 ```jsonc
 // relay_stats_polled {}

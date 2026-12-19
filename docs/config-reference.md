@@ -574,9 +574,9 @@ alert_exec = "/usr/local/bin/sipnab-alert.sh"
 >   install.
 >
 > The kernel-drop question (`GET /v1/tfps/dropped`, the `tfps_dropped` MCP
-> tool) is the exception. It needs a `dropped` subcommand that no TFPS
-> release has (v0.3.1 is the newest). TFPS `master` gained one on 2026-12-06,
-> with a different row shape, which this release of sipnab does not read.
+> tool) needs more: TFPS's `dropped` subcommand, which sippulse/tfps `master`
+> gained on December 6, 2026 (commit `18609bcd`) and which no TFPS release has
+> yet.
 
 Where the toll-fraud prevention system (TFPS) is, when one runs on this host.
 

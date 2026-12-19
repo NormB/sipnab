@@ -1405,3 +1405,50 @@ fn every_probed_tool_names_the_capture_it_describes() -> Result<(), TestError> {
 }
 
 include!("support/child_lifetime.rs");
+
+/// A tool called right after the handshake answers from the whole startup
+/// capture, not from the part read so far.
+///
+/// The documented copy-paste pipelines send `initialize` and a tool call in
+/// one breath. On 0.5.299, `find_correlated` answered `not found` for a call
+/// the capture holds once in 20 runs, and `export_vcon` said
+/// `source_exhausted: true` over 822 of 852 frames in 3 of 10. Tools that read
+/// the capture now wait for the startup file read; `capture_status`, whose job
+/// is to watch that read, still answers at once.
+#[test]
+fn a_call_right_after_the_handshake_sees_the_whole_startup_capture() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let big = dir.path().join("big.pcap");
+    write_big_capture(&big, BIG_CALLS)?;
+    let mut wire = Wire::start(&big, &[])?;
+
+    let status = payload(&wire.call("capture_status", json!({}))?)?;
+    assert_eq!(
+        status[EXHAUSTED],
+        json!(false),
+        "capture_status must answer during the startup read, and the read must \
+         still be running for this test to measure anything. Raise BIG_CALLS: \
+         {status}"
+    );
+
+    let last = format!("load-{}@192.0.2.10", BIG_CALLS - 1);
+    let dialog = wire.call("get_dialog", json!({"call_id": last}))?;
+    assert!(
+        dialog.get("error").is_none() && dialog["result"]["isError"] != json!(true),
+        "the last call of the startup capture must be found by the first \
+         call after the handshake: {dialog}"
+    );
+
+    let page = payload(&wire.call("list_dialogs", json!({"limit": 5}))?)?;
+    assert_eq!(
+        page[EXHAUSTED],
+        json!(true),
+        "the answer was computed after the startup read: {page}"
+    );
+    assert_eq!(
+        page["total_matched"],
+        json!(BIG_CALLS),
+        "every generated call is behind the answer: {page}"
+    );
+    Ok(())
+}

@@ -240,7 +240,7 @@
     },
     {
       "file": "src/app/bootstrap.rs",
-      "call": "error!(\"{}\", refusal.message)",
+      "call": "stderr_line!(\"{}\", refusal.message)",
       "count": 1,
       "carries": [],
       "why": "frame_refusal in bootstrap.rs builds every message with PlanError::new/arg(format!(...)) sites."
@@ -622,10 +622,10 @@
     },
     {
       "file": "src/app/bootstrap.rs",
-      "call": "error!(\"{}\", e.message)",
+      "call": "stderr_line!(\"{}\", e.message)",
       "count": 2,
       "carries": [],
-      "why": "PlanError values from load_config (struct literals carrying config/limits/security validate() e.to_string()), logged by apply_read_config, and the startup commands' results logged by finish_startup_command, which include strip_secrets_copy/annotated_copy (.map_err(PlanError::arg) of src/capture/output_guard.rs check), out of scope."
+      "why": "PlanError values from load_config (struct literals carrying config/limits/security validate() e.to_string()), printed by apply_read_config, and the startup commands' results printed by finish_startup_command, which include strip_secrets_copy/annotated_copy (.map_err(PlanError::arg) of src/capture/output_guard.rs check), out of scope."
     },
     {
       "file": "src/app/queries/b3.rs",

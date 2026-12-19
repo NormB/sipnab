@@ -1186,7 +1186,7 @@ You saved the column layout from the terminal UI (the `s` action in the F10 colu
 
 ### `Failed to dump config: {e}`
 
-`--dump-config` prints the effective configuration as TOML, and converting the loaded configuration to TOML failed. `{e}` is the serializer's error.
+`--dump-config` prints the keys the loaded configuration file sets as TOML, and converting the loaded configuration to TOML failed. `{e}` is the serializer's error.
 
 **What to do:** Report the message together with the config file that produced it.
 

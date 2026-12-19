@@ -1116,9 +1116,9 @@ differences:
 - Reading sends nothing to the relay. It needs no `--api-allow-relay-query` or
   `--mcp-allow-relay-query`. The poll itself is the operator's, on the command
   line.
-- Serve MCP over HTTP (`--mcp --mcp-transport http`) on the polling run. Over
-  stdio, sipnab refuses `--relay-stats-interval`, because it prints each
-  reading to stdout, which the stdio transport owns.
+- MCP may run on either transport beside the poll. Over stdio, where stdout is
+  the JSON-RPC wire, the poll prints nothing; `relay_stats_polled` answers with
+  its readings.
 
 **Steps.** Start a headless run that polls every five seconds and serves
 REST, wait for a reading, and read it. Then stop the run. This example listens

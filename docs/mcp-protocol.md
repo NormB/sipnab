@@ -782,7 +782,7 @@ They are attacker-chosen too, and the provenance note says so.
 | `get_dialog` | `dialog.from_user`, `dialog.to_user`, and every `messages[]` entry's `reason`, `from`, `to`, `contact`, `ua`, `sdp`, `malformed` | `call_id`, addresses, ports, `method`, `status_code`, timestamps |
 | `decode_evidence` | `sip.reason`, `sip.start_line`, every `headers[].name` and `headers[].value` | byte offsets, `index`, the frame pointer |
 | `security_findings`, `describe_endpoint` | finding `detail` (it quotes the scanner's own `User-Agent` back), and on `describe_endpoint` also every `user_agents[].value` banner and every `streams.codecs` name | `rule_name`, `src_ip`, `timestamp`, `endpoint`, the counts, `user_agents[].header` |
-| `tfps_banned`, `tfps_labels`, `tfps_dropped` | `detail` (what the TFPS rule saw, which for `user-agent` is the scanner's own header) and `last_request` (a request line the source wrote) | `ip`, `rule`, `verdict`, timestamps, counts, and the words TFPS itself uses, such as `refused` |
+| `tfps_banned`, `tfps_labels`, `tfps_dropped` | `detail` (what the TFPS rule saw, which for `user-agent` is the scanner's own header) and `last_line` (a request line the source wrote) | `ip`, `rule`, `verdict`, timestamps, counts, and the words TFPS itself uses, such as `refused` |
 | `lint_dialog`, `validate_message` | finding `observed` | `rule_id`, `expected`, `explanation`, `rfc`, `section`, `frame_ref` |
 | `get_sdp_timeline`, `check_codec_negotiation` | codec names from `a=rtpmap` | `media_addr`, `media_port`, `mode`, `result` |
 | `aggregate_dialogs`, `group_dialogs`, `compare_captures` | bucket values for `from.user`, `to.user`, `ua`, `rtp.codec` | bucket values for `state`, `method`, `response_code`, addresses |

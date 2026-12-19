@@ -2314,8 +2314,10 @@ Both routes sit behind the same authentication as every other `/v1/` route.
 > - `unknown option: --json` means it has no JSON mode. Against that
 >   `tfps_ctl`, these routes answer with the same error and name what to install.
 >
-> `GET /v1/tfps/dropped` needs a `dropped` subcommand that TFPS does not
-> provide. It answers with TFPS's own `unknown command: dropped` and says so.
+> `GET /v1/tfps/dropped` needs TFPS's `dropped` subcommand, which sippulse/tfps
+> `master` gained on December 6, 2026 (commit `18609bcd`) and which no TFPS
+> release has yet. Against a `tfps_ctl` without it, the route answers `502`
+> with TFPS's own `unknown command: dropped` and says where the subcommand is.
 
 ### GET /v1/tfps/status
 
@@ -2459,7 +2461,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 
 ### GET /v1/tfps/dropped
 
-Read what the TFPS enforcement has dropped, per condemned source.
+Read what each blocked source kept sending after TFPS blocked it.
 
 ```bash
 curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
@@ -2473,11 +2475,16 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
   "rows": [
     {
       "ip": "198.51.100.10",
-      "dropped": 30,
-      "events": 4,
-      "last_seen": "2026-09-03T16:41:00Z",
-      "rule": "user-agent",
-      "last_request": "OPTIONS sip:100@198.51.100.1 SIP/2.0"
+      "drops": 4200,
+      "events": 40,
+      "first_seen": 1796083205,
+      "last_seen": 1796086800,
+      "last_port": 5060,
+      "last_len": 412,
+      "last_proto": "udp",
+      "last_line": "OPTIONS sip:100@198.51.100.1 SIP/2.0",
+      "reason": "user-agent",
+      "detail": "friendly-scanner"
     }
   ],
   "total": 1,
@@ -2486,9 +2493,18 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 }
 ```
 
-`last_request` is the last request line the source sent, verbatim. It and
-`rule` are `null` when TFPS recorded none. Bounded by `--api-max-rows` like
-`/v1/tfps/banned`.
+- `drops` is the kernel's exact count of packets TFPS's XDP program dropped,
+  and `events` the sample it reported.
+- `first_seen` and `last_seen` are Unix seconds.
+- `last_port`, `last_len`, `last_proto` and `last_line` describe the latest
+  sampled drop. `last_line` is the request line verbatim, and empty when TFPS
+  sampled none.
+- `reason` and `detail` say why TFPS blocked the source, as
+  `/v1/tfps/banned` does. Both are `null` when nothing explains the block, and
+  a manual ban adds `source`, who placed it.
+- TFPS writes these rows at its checkpoint, every five minutes.
+
+Bounded by `--api-max-rows` like `/v1/tfps/banned`.
 
 ---
 

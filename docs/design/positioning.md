@@ -77,7 +77,7 @@ report for an unknown SSRC records nothing, which `rtcp_unknown_ssrc_is_noop`
 ([`stream_store.rs:6795`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L6795)<!-- "fn rtcp_unknown_ssrc_is_noop()" -->) pins. So a
 viewer fed by HEP alone decodes every RTCP report and can show no quality figure
 for any of them. Received RTCP reaches the MOS delay term (`MosDelay::resolve`,
-[`quality.rs:632`](https://github.com/NormB/sipnab/blob/main/src/rtp/quality.rs#L632)<!-- "pub fn resolve(&self," -->) only when the same
+[`quality.rs:633`](https://github.com/NormB/sipnab/blob/main/src/rtp/quality.rs#L633)<!-- "pub fn resolve(&self," -->) only when the same
 process also sees the media, which is the `-L` plus `-d` arrangement of cookbook
 recipe "Take signaling from HEP and media off the wire, in one process". This was established 2026-09-02 by reading the path, not by running
 it end to end; the end-to-end run is still owed.

@@ -3460,8 +3460,8 @@ Both commands take these options:
 
 **Examples**
 
-- `sipnab --config /etc/sipnab/sipnab.toml --dump-config` — print the keys that config file sets, after expansion, then exit
-- `sipnab --no-config --dump-config` — confirm that sipnab loads no configuration file: it prints the empty section headers and no values, then exits
+- `sipnab --config /etc/sipnab/sipnab.toml --dump-config` — print the keys `/etc/sipnab/sipnab.toml` sets, after expansion, under a `# Loaded from:` line, then exit
+- `sipnab --no-config --dump-config` — confirm that sipnab loads no configuration file: it prints `# No config file loaded (defaults only)` and the section headers, then exits
 - `sudo sipnab -d eth0 --config ~/.config/sipnab/config.toml` — live capture using a per-user configuration file
 - `sipnab -N -I capture.pcap --no-config` — analyze an offline pcap with all configuration files ignored
 - `sipnab --completions bash > sipnab.bash` — print a bash completion script into a file suitable for /etc/bash_completion.d

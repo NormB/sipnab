@@ -95,11 +95,12 @@ pub fn estimate_mos(jitter_ms: f64, loss_pct: f64, codec: Option<&str>) -> f64 {
 ///
 /// 100 ms is a reasonable domestic figure and wrong by a wide margin on an
 /// intercontinental or satellite leg, where one-way delay runs 150-400 ms.
-/// G.107's `Id` has a knee at 177.3 ms, above which the penalty grows with a
-/// square-root term — so the assumption does not merely shift the score, it
-/// keeps the calculation on the wrong side of that knee, and the MOS comes out
-/// more than a full point high for exactly the deployments whose audio is
-/// worst.
+/// The delay term (see [`estimate_r_with_delay`]) has a knee at 177.3 ms,
+/// above which its slope rises from 0.024 to 0.134 per millisecond, so the
+/// assumption keeps the calculation on the wrong side of that knee: with no
+/// loss or jitter, a 280 ms leg scored on it reads about half a MOS point
+/// high and a 400 ms leg about 1.3 points, on exactly the deployments whose
+/// audio is worst.
 ///
 /// Pass the real figure to [`estimate_mos_with_delay`] whenever it is known.
 /// RTCP carries it: the XR VoIP-metrics block reports `round_trip_delay`
@@ -293,10 +294,14 @@ pub fn estimate_r_with_delay(
     let loss = sanitized_loss_pct(loss_pct);
     let ie_eff = ie + (95.0 - ie) * loss / (loss + 10.0);
 
-    // Delay impairment (Id). The path delay is an INPUT now; jitter is added
-    // on top of it. A non-finite or negative caller value is treated as the
-    // default rather than trusted, and the total is bounded so an absurd input
-    // cannot leave the MOS scale.
+    // Delay impairment (Id), Cole & Rosenbluth's simplification of G.107's
+    // delay terms ("Voice over IP performance monitoring", ACM SIGCOMM CCR
+    // 31(2), 2001): Id = 0.024 d + 0.11 (d - 177.3) H(d - 177.3), with H the
+    // step function. Linear on both sides of the 177.3 ms knee.
+    //
+    // The path delay is an INPUT; jitter is added on top of it. A non-finite
+    // or negative caller value is treated as the default rather than trusted,
+    // and the total is bounded so an absurd input cannot leave the MOS scale.
     let path = if one_way_delay_ms.is_finite() && one_way_delay_ms >= 0.0 {
         one_way_delay_ms
     } else {
@@ -308,13 +313,9 @@ pub fn estimate_r_with_delay(
         0.0
     };
     // 3000 ms is far past the point where the E-model says "unusable"; the cap
-    // exists so the sqrt term cannot overflow into a nonsense R-factor.
+    // keeps an absurd input (up to `f64::MAX`) a finite number.
     let delay_ms = (path + jitter).min(3000.0);
-    let id = if delay_ms > 177.3 {
-        0.024 * delay_ms + 0.11 * (delay_ms - 177.3) * (delay_ms - 177.3).sqrt()
-    } else {
-        0.024 * delay_ms
-    };
+    let id = 0.024 * delay_ms + 0.11 * (delay_ms - 177.3).max(0.0);
 
     // R-factor: R = R0 - Is - Id - Ie_eff + A
     // R0 = 93.2 (default signal-to-noise), Is = 0 (no simultaneous impairment), A = 0
@@ -502,8 +503,8 @@ impl DelaySource {
 /// mandatory while XR VoIP-metrics blocks are rare, so before this rank existed
 /// the delay term fell to [`DEFAULT_ONE_WAY_DELAY_MS`] on essentially every
 /// call — a domestic guess feeding the score an operator escalates on, on a
-/// long-haul leg where G.107's `Id` knee at 177.3 ms makes it wrong by more
-/// than a full MOS point.
+/// long-haul leg past the delay term's 177.3 ms knee, where it reads half a
+/// MOS point high at 280 ms and more than a full point at 400 ms.
 #[must_use]
 pub fn resolve_one_way_delay(
     declared_ms: Option<f64>,

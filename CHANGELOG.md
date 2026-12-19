@@ -21,12 +21,37 @@ entry that carries them.
   - Limit: a center of 0.5.299 or earlier ignores `keys`; this center reads its older files as rows without keys.
   - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
 
+### Changed
+
+- **`tfps_dropped` and `GET /v1/tfps/dropped` read TFPS master's `dropped` answer.**
+  - Was: sipnab read `dropped`, `rule` and `last_request`, a shape no TFPS prints.
+  - Effect: Rows carry `drops`, `events`, `first_seen`, `last_seen`, `last_port`, `last_len`, `last_proto`, `last_line`, `reason`, `detail` and `source`.
+  - Limit: No TFPS release has `dropped`; it is on sippulse/tfps `master` since 2026-12-06.
+  - Docs: [TFPS and sipnab](docs/tfps-sipnab.md)
+
 ### Fixed
 
 - **`generate_fail2ban_rule` no longer calls sipnab's starting values fail2ban's own defaults.**
   - Effect: Its description and caveat call `maxretry` 3, `findtime` 600 and `bantime` 3600 sipnab's choice.
   - Effect: The caveat names fail2ban's own defaults, 5, 10m and 10m.
   - Docs: [generate_fail2ban_rule](docs/mcp-tools-security.md#generate_fail2ban_rule)
+- **MOS no longer collapses to 1.0 at a one-way delay of about 260 ms.**
+  - Was: The delay penalty carried an extra square-root factor, so 280 ms scored 1.0 for a clean G.711 stream.
+  - Effect: The penalty is Cole and Rosenbluth's `0.024 d + 0.11 (d - 177.3)`; 280 ms scores 3.83, 400 ms 3.05.
+  - Docs: [What sipnab computes the score from](docs/mos-and-codecs.md#what-sipnab-computes-the-score-from)
+- **An rtpproxy command with an argument over 512 bytes is refused whole.**
+  - Was: The decoder ended the argument list at that argument and could still decode the command.
+- **MCP tools answer from the whole startup capture.**
+  - Was: A call sent right after `initialize` could answer `not found`, or report `source_exhausted: true` over part of the file.
+  - Effect: Tools wait up to 30 s for the startup read; `capture_status`, `tail_dialogs` and `await_condition` answer at once.
+- **Stop messages of `--strip-secrets`, `--write-annotated` and `--show-frame` print under `SIPNAB_LOG=off`.**
+  - Was: They went through the log, so the run exited 1 or 2 with nothing said; so did `--vcon-fetch` and `--vcon-resign` config refusals.
+- **`--relay-stats-interval` runs beside `--mcp` on stdio.**
+  - Was: The pair was refused, so `relay_stats_polled` could never answer `ok` on stdio.
+  - Effect: The poll prints nothing on the JSON-RPC wire; `relay_stats_polled` answers with its readings.
+- **`--dump-config` help says it prints the loaded file's keys, not the effective configuration.**
+  - Was: The help promised the effective configuration; defaults and command-line flags never appeared.
+  - Docs: [Config options](docs/cli-reference.md)
 
 ## [0.5.299] - 2026-12-18
 
