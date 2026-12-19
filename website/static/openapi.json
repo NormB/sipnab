@@ -3581,6 +3581,82 @@
         ],
         "type": "object"
       },
+      "FleetReportInfo": {
+        "description": "A fleet member's delivery to its center, as its delivery thread last\nleft it. Times are RFC 3339 on this run's clock.",
+        "properties": {
+          "center": {
+            "description": "The center's URL.",
+            "type": "string"
+          },
+          "failed_files": {
+            "description": "Files the center refused for good, kept in the spool's `failed/`.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "last_delivered_at": {
+            "description": "When the center last took a delivery.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_status": {
+            "description": "The HTTP status of the center's last answer.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "oldest_waiting_at": {
+            "description": "When the oldest waiting file was written.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`delivering` while the spool drains or is empty, `waiting` while the\ncenter cannot take it.",
+            "type": "string"
+          },
+          "token_expires_at": {
+            "description": "When the member's token expires, read from the token itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "waiting_call_batches": {
+            "description": "Of those, sealed files of call records.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waiting_files": {
+            "description": "Files waiting in the spool, of every kind.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waiting_reason": {
+            "description": "Why the spool waits, while it does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "center",
+          "state",
+          "waiting_files",
+          "waiting_call_batches",
+          "failed_files"
+        ],
+        "type": "object"
+      },
       "HepListenerInfo": {
         "description": "The HEP listener's senders, by address only.",
         "properties": {
@@ -4056,6 +4132,17 @@
           "counters": {
             "$ref": "#/components/schemas/Counters",
             "description": "Capture-path and HEP export counters."
+          },
+          "fleet_report": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FleetReportInfo",
+                "description": "This run's delivery to a fleet center, when it is a fleet member\n(`[fleet] report_url`); absent otherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "hep_listener": {
             "$ref": "#/components/schemas/HepListenerInfo",

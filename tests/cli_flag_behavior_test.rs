@@ -2513,6 +2513,10 @@ fn token_scope_flag_mints_a_scope_the_verifier_honors() -> Result<(), TestError>
             key_path.to_str().ok_or("utf-8 key path")?,
             "--token-id",
             "scope-flag",
+            // A fleet-report token needs its lifetime given; the others
+            // take the same one.
+            "--api-token-ttl",
+            "3600",
         ])?
         .trim()
         .to_string())
