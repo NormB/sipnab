@@ -28,7 +28,7 @@ name: Re-run jobs no runner took
 #     reaches the time first). The job then prints a warning that names the
 #     run, so a person re-runs it;
 #   - a self-hosted runner that did not take a job (another message);
-#   - a workflow other than the two named under `workflows:`.
+#   - a workflow other than the four named under `workflows:`.
 #
 # `workflow_run` runs the workflow file of the default branch, with
 # GITHUB_SHA the last commit on the default branch, whatever started the run

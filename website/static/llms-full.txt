@@ -44601,19 +44601,23 @@ used.
     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key
   ```
 
+  Release 0.5.299 logged these lines, in this order, on 2026-12-18. That
+  run listened on `127.0.0.1:19423`, under a key of its own:
+
   ```text
-  INFO sipnab::app::fleet_center: fleet center store 'center.store': 0 member(s), 0 past --retention-hours 72 removed
-  INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:8444
+  INFO sipnab::app::fleet_center: fleet center store encryption sealed, key id ee7cd604a64caa8b, 0 old key(s)
+  INFO sipnab::app::fleet_center: fleet center answering 503 on 127.0.0.1:19423 until it serves: the center is rebuilding its member list from the history store
   INFO sipnab::output::api: REST API serves HTTPS only (TLS 1.2/1.3, ALPN http/1.1)
-  INFO sipnab::output::api: REST API listening on 127.0.0.1:8444
+  INFO sipnab::output::api: REST API listening on 127.0.0.1:19423
+  INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
+  INFO sipnab::app::fleet_center: fleet center store 'center.store': 0 member(s), 0 past --retention-hours 72 removed; 0 call record(s) in its intake
+  INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:19423
   ```
 
-  A center of 0.5.244 or later also logs the key it encrypts the store under,
-  before the store line. This line is from a run on 2026-11-10:
-
-  ```text
-  INFO sipnab::app::fleet_center: fleet center store encryption sealed, key id ac7b02adecf75d31, 0 old key(s)
-  ```
+  The first line names the key the center encrypts the store under (0.5.244
+  and later). Until the last line the center answers `503`, as
+  [What the center answers while it starts](#what-the-center-answers-while-it-starts)
+  describes.
 
   It creates the store with mode `0600`, encrypted. It removes a member it has not heard
   from for `--retention-hours` (default 72), at start and every minute.
@@ -44952,6 +44956,8 @@ history store, `edge-a` reading
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
 and `edge-b` reading
 [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap).
+Release 0.5.299, run the same way later that day, printed the same counts
+and rows. Only the times differ.
 
 #### Before you start sending rollups
 
@@ -45098,8 +45104,9 @@ and `edge-b` reading
   than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.
 - Setup time and MOS count in fixed bins, so the rollups of many
   members and intervals sum without loss. A percentile is the upper bound of
-  its bin. A setup time past 60 seconds counts in `over_max`.
-- Size, measured: a rollup of the two buckets in
+  its bin. A setup time past 30 seconds counts in `over_max`.
+- Size, measured on 2026-12-18 on the code of release 0.5.299: a rollup of
+  the two buckets in
   `a_rollups_bytes_per_member_per_day_are_measured`
   ([`tests/fleet_rollups_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/fleet_rollups_test.rs)) is 640 bytes of JSON. At one rollup a
   minute that is 921,600 bytes per member per day, and 1.84 GB a day for
@@ -45168,13 +45175,13 @@ restarts.
   ```
 
   ```text
-  {"accepted":1,"duplicate":0,"member":"edge-a"}
+  {"accepted":1,"calls":0,"duplicate":0,"member":"edge-a","rollups":0}
   ```
 
   Sent again, the same file is a duplicate:
 
   ```text
-  {"accepted":0,"duplicate":1,"member":"edge-a"}
+  {"accepted":0,"calls":0,"duplicate":1,"member":"edge-a","rollups":0}
   ```
 
 ### Verify the center
@@ -45568,9 +45575,9 @@ answer with this page.
   call record holds the numbers and addresses of a call, so an `inventory`
   token does not read it.
 - **Room on the center's disk.** The center compresses the files with zstd.
-  In a run of the tests, 20,000 call records of about 0.8 kB each made one
-  file of 660,654 bytes; releases 0.5.249 to 0.5.253 wrote the same records
-  without compression as 16,493,345 bytes. See [Upgrade a center to
+  In a run of the tests on 2026-12-18, 800 call records of about 0.8 kB each
+  made one file of 30,091 bytes. Without compression, as releases 0.5.249 to
+  0.5.253 wrote them, the same records made 661,446 bytes. See [Upgrade a center to
   compressed history files](#upgrade-a-center-to-compressed-history-files)
   for what the compression gives on other rows.
 - **Other systems.** Nothing changes on OpenSIPS, Kamailio, Homer or any HEP
@@ -45591,7 +45598,7 @@ answer with this page.
    ```
 
    ```text
-   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), heartbeats 72 hour(s)
+   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
    ```
 
    - `--calls-retention-days` takes 1 to 548. The center removes the days
@@ -45690,7 +45697,7 @@ answer with this page.
   ```
 
   ```json
-  {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rows_filed":1}
+  {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rollups_retention_days":15,"rows_filed":1}
   {"bytes":0,"call_records":0,"removed":0}
   ```
 
@@ -45909,8 +45916,8 @@ A filing of heartbeats has the same three steps over the rows that wait in
 memory. The releases 0.5.249 to 0.5.256 held the lock for all three steps of
 a filing of call records, so nothing got an answer until the filing ended.
 
-Measured in a release build (Cargo feature set `full`, aarch64, load average
-13 to 22, three runs) with a full intake of 54,000 synthetic call records
+Measured on 2026-11-14 in a release build (Cargo feature set `full`,
+aarch64, load average 13 to 22, three runs) with a full intake of 54,000 synthetic call records
 (67,412,988 bytes before sealing): steps 1 and 3 together held the lock 19
 to 22 ms when no record arrived during the filing, and 28 to 30 ms when
 2,000 records arrived during it. Step 1 alone took 23 to 30 microseconds.
@@ -46396,24 +46403,25 @@ message.
 
 ### Upgrade a center to compressed history files
 
-**Purpose.** From this release the center compresses every history file it
+**Purpose.** Since release 0.5.254 the center compresses every history file it
 writes, call records and heartbeats, with zstd at level 1. Releases 0.5.249
 to 0.5.253 wrote the same rows without compression. This section says what
 an upgrade changes on disk, how to see it, and what a downgrade does.
 
-What the compression gives, measured on synthetic rows (the test
-`edge_a_filing_is_measured_with_and_without_the_codec`, with 2,000 members
-and 10 call records for each):
+What the compression gives, measured on 2026-12-18 on the code after release
+0.5.299 that added the call records' `keys` column, on synthetic rows: the test
+`edge_a_filing_is_measured_with_and_without_the_codec`, with 200 members and
+4 call records for each. It writes each file both ways:
 
-| One sealed file | 0.5.253, bytes | This release, bytes | Share |
+| One sealed file | Without compression, as 0.5.249 to 0.5.253 wrote it, bytes | With zstd, bytes | Share |
 |---|---|---|---|
-| One heartbeat of each of 2,000 members | 887,305 | 62,048 | 7.0% |
-| 20,000 call records | 16,493,345 | 660,654 | 4.0% |
+| One heartbeat of each of 200 members | 90,020 | 7,819 | 8.7% |
+| 800 call records | 661,446 | 30,091 | 4.5% |
 
 The share depends on the rows. An inventory or a call record repeats most of
 its field names and many of its values from row to row, and that is what the
 codec removes. The rows of that test repeat more than the rows of a
-fleet do. In a second measurement, each row held digests, addresses and
+fleet do. In a second measurement on 2026-11-13, each row held digests, addresses and
 counters of its own, as `GET /v1/inventory` and `GET /v1/dialogs/:call_id`
 answer them: a heartbeat file was 11.7% of its uncompressed size and a call
 record file 10.7%. Text that does not repeat does not shrink.
@@ -46592,7 +46600,7 @@ would.
    ```
 
    ```text
-   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), heartbeats 72 hour(s)
+   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
    ```
 
    - `--retention-hours` is how long a member stays listed after its last
@@ -46675,7 +46683,7 @@ would.
   ```
 
   ```json
-  {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rows_filed":1}
+  {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rollups_retention_days":15,"rows_filed":1}
   ```
 
   `heartbeats_waiting` counts the heartbeats not yet in a file,
@@ -54688,7 +54696,7 @@ program is still writing commonly reads this way.
 | Code | Meaning |
 |---|---|
 | `1` | Nothing attached. No capture context reached this server. |
-| `2` | A live interface. |
+| `2` | A live source: a capture interface or a HEP listener (`-L`). |
 | `3` | A capture file replaying. |
 
 With code `1`, every counter is zero because there is nothing to count, not
@@ -54823,7 +54831,7 @@ Both senders share the address `127.0.0.1`:
 }
 ```
 
-`refused_by_reason` carries all twelve reasons, zeros included.
+`refused_by_reason` carries all thirteen reasons, zeros included.
 
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
@@ -54866,7 +54874,7 @@ nothing.
 
 **Parameters:** none.
 
-The example ran on 2026-11-03 with a development build, against
+The example ran on 2026-12-18 with the release 0.5.299 binary, against
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
 with `--node-name edge-a --no-config`:
 
@@ -54876,14 +54884,14 @@ with `--node-name edge-a --no-config`:
   "schema_version": 1,
   "node_name": "edge-a",
   "build": {
-    "version": "0.5.232", "commit": "29204db7", "tag": "", "dirty": true,
+    "version": "0.5.299", "commit": "7e58d7e3", "tag": "v0.5.299", "dirty": false,
     "target": "aarch64-unknown-linux-gnu",
-    "features": ["api", "archive", "audio", "g729", "hep", "mcp", "mcp-http", "metrics",
-                 "native", "opus", "plugins", "tls", "tui", "vcon"],
-    "version_line": "0.5.232 (29204db7-dirty) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,vcon,opus,archive,g729"
+    "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
+                 "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
+    "version_line": "0.5.299 (v0.5.299 7e58d7e3) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store"
   },
   "binary": {
-    "sha256": "3242a3324b1c3ac762ba15d4f2eec3789a995533540b8aee56ec087afdc51ea8",
+    "sha256": "081d0534d9d3fac978f69909d06bd79c4d13c872fd9df8a650af727329c138b8",
     "error": null
   },
   "signature": {
@@ -54892,19 +54900,20 @@ with `--node-name edge-a --no-config`:
   },
   "config": {
     "recorded": true, "source": null, "shadowed": [], "file_sha256": null,
-    "parsed_sha256": "afa5e308cbb51683fe7ac0ca79e2a33f601530f33439211dd29586c9db0c7d75",
-    "argv_sha256": "cb86e74e2f7d2f54c2e75c3cb01976de06c9658406112c318c5f290cf606418d",
-    "effective_sha256": "aee2e58c08b314be6538cf9ccf1dfddb992992c4e7336a4d256373b67be72130"
+    "parsed_sha256": "2cbf26417d902c3e83823b19690bb3a0b84815f452445c8a6087970f22e0fcf5",
+    "argv_sha256": "67e45974222ec0717b854385cfc3b976dbfde749f88c199e98b6fcc7e2b49cb5",
+    "effective_sha256": "140fe4f07c07e03ab144027a8d92b51e40c2630375323f9124cde44c3d00255c",
+    "secret_files": []
   },
   "privilege": { "uid": 1000, "root": false, "dropped_to": null },
-  "process": { "pid": 3985285, "started": "2026-11-03T13:26:30Z", "uptime_seconds": 1 },
+  "process": { "pid": 3899246, "started": "2026-12-18T15:16:09Z", "uptime_seconds": 2 },
   "interfaces": [],
   "counters": {
     "capture_packets_total": 852, "capture_sources_refused_total": 0,
     "capture_backpressure_blocks_total": 0, "hep_export_failures_total": null,
     "hep_export_dropped_total": null, "hep_export_queue_depth": null
   },
-  "hep_listener": { "listening": false, "packets_refused": 0, "senders": [] }
+  "hep_listener": { "listening": false, "packets_refused": 0, "refused_sources": [], "senders": [] }
 }
 ```
 
@@ -54941,7 +54950,9 @@ The example ran on 2026-12-18 with a development build after 0.5.298, against
 a center with two members, `edge-a` reading
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap)
 and `edge-b` reading
-[`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap):
+[`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap).
+Release 0.5.299, run the same way later that day, answered the same groups
+and counts. Only the times differ:
 
 ```jsonc
 // fleet_traffic {"group_by": "codec"}
@@ -54972,7 +54983,7 @@ and `edge-b` reading
 - `complete` is `false` when the center could not read a file of rollups.
   `refused` names each one and why.
 - A percentile is the upper bound of its fixed bin, so the rollups of many
-  members sum without loss. A setup time past 60 seconds counts in
+  members sum without loss. A setup time past 30 seconds counts in
   `over_max`.
 - A call with no codec, or no answer, counts under `(none)`.
 
@@ -54994,7 +55005,8 @@ the center's answer.
 | `recent_mins?` | u64? | The recent window, ending now, 1 to 1440 minutes. | 15 |
 | `baseline_hours?` | u64? | The baseline window before it, 1 to 168 hours. | 6 |
 
-The example ran against the same center as the `fleet_traffic` example:
+The example ran against the same center as the `fleet_traffic` example.
+Release 0.5.299 answered the same, at its own times:
 
 ```jsonc
 // fleet_alerts {}
@@ -55030,8 +55042,8 @@ opt-in flags:
 {
   "schema_version": 1,
   "version": "0.5.299",
-  "features": ["api", "archive", "audio", "bpf", "g729", "hep", "mcp", "mcp-http",
-               "metrics", "native", "opus", "plugins", "tls", "tui", "vcon", "wasm"],
+  "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
+               "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
   "can_hep": true,               // hep
   "can_plugins": true,           // plugins
@@ -55065,11 +55077,12 @@ opt-in flags:
     "evaluate_expectations", "explain_attribution", "explain_response_code",
     "explain_rule", "export_audio", "export_capture", "export_vcon", "fetch_vcon",
     "find_correlated", "find_in_captures", "find_in_captures_status", "find_problems",
-    "fleet_inventory", "generate_fail2ban_rule", "generate_repro", "generate_wireshark_filter",
-    "get_call_tree", "get_capture_report", "get_dialog", "get_dialog_report",
-    "get_message", "get_sdp_timeline", "group_dialogs", "hep_senders", "lint_dialog",
-    "list_captures", "list_dialogs", "list_tls_libraries", "media_diagnostics",
-    "open_capture", "query_relay", "reconcile_orphans", "relay_compare", "relay_stats",
+    "fleet_alerts", "fleet_inventory", "fleet_traffic", "generate_fail2ban_rule",
+    "generate_repro", "generate_wireshark_filter", "get_call_tree", "get_capture_report",
+    "get_dialog", "get_dialog_report", "get_message", "get_sdp_timeline", "group_dialogs",
+    "hep_senders", "lint_dialog", "list_captures", "list_dialogs", "list_named_filters",
+    "list_tls_libraries", "media_diagnostics", "open_capture", "query_relay",
+    "reconcile_orphans", "relay_compare", "relay_stats", "relay_stats_polled",
     "render_ladder", "rtp_stats", "runtime_stats", "save_findings", "search_by_time",
     "search_messages", "security_findings", "server_capabilities", "show_evidence",
     "shutdown_server", "siprec_metadata", "start_tls_capture", "stop_tls_capture",
@@ -56168,7 +56181,8 @@ Checks a vCon container by the rules of the version its `vcon` member names.
   and against rules of that draft a schema cannot state.
 - sipnab checks a container with no `vcon` by the version its members are of.
   Checked as `0.5.0`, the missing `vcon` is a finding, `4.1.1-present`, as
-  vcon-server refuses such a container by default. sipnab checks any other
+  vcon-server 0.6.0 refuses such a container by default (its tenant setting
+  `unversioned_vcons`). sipnab checks any other
   value as `0.5.0`, and the `vcon` member is a finding.
 - [Which draft checks a container](vcon.md#which-draft-checks-a-container)
   lists the rules, and what sipnab does not check.
@@ -62392,7 +62406,8 @@ receives a container.
     tried first, or `0.4.0` when it keeps neither.
   - Checked as `0.5.0`, the container is invalid: section 4.1.1 says the
     member "MUST have the value" `"0.5.0"` for that syntax, and vcon-server
-    refuses a container without it by default. The examples of
+    0.6.0 refuses a container without it by default (its tenant setting
+    `unversioned_vcons`). The examples of
     draft-ietf-vcon-vcon-core-04 have no `vcon`, so a container checked as
     `0.4.0` is not held to it.
 - The signed-vCon readers follow the same members: a signed vCon with no
@@ -67891,7 +67906,7 @@ That is why 0 and 108 matter for the common "SIP server listening on loopback" c
 | `0x9100` | legacy QinQ | **unregistered** | skipped to reach IP |
 | `0x8864` | PPPoE Session | [RFC 2516](https://www.rfc-editor.org/rfc/rfc2516.html) | decapsulated |
 | `0x8863` | PPPoE Discovery | RFC 2516 | never decapsulated — counted and named like any EtherType sipnab does not walk |
-| `0x8847` | MPLS unicast | [RFC 5332](https://www.rfc-editor.org/rfc/rfc5332.html) | decapsulated |
+| `0x8847` | MPLS (downstream-assigned label, unicast or multicast) | [RFC 5332](https://www.rfc-editor.org/rfc/rfc5332.html) | decapsulated |
 | `0x8848` | MPLS upstream-assigned | RFC 5332 | decapsulated |
 | `0x894F` | NSH | [RFC 8300](https://www.rfc-editor.org/rfc/rfc8300.html) | decapsulated |
 | `0x88E7` | PBB I-TAG | IEEE 802.1Q | decapsulated to the customer frame |
@@ -68129,7 +68144,10 @@ across DATA chunks in separate packets back together before it parses it.
 sipnab -N -I sip-over-sctp.pcap --report
 ```
 
-A five-message call over SCTP, built with [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737.html) addresses, read as:
+The capture is not in the repository. It is a five-message call over SCTP,
+built with the Python packet library `scapy` 2.7.0 and [RFC 5737](https://www.rfc-editor.org/rfc/rfc5737.html) addresses.
+Release 0.5.299 read it on 2026-12-18 as follows. This shows the summary
+lines and leaves out the message text and the report table:
 
 ```text
 22:13:20.000 192.0.2.10:5060 -> 192.0.2.20:5060 INVITE (SDP) SCTP
@@ -71897,7 +71915,8 @@ server need these build options beyond ML-DSA and ML-KEM:
 - `--enable-ticket-nonce-malloc`, when session tickets are on
   (`--enable-session-ticket`, or `--enable-opensslall`, which
   `--enable-wolfclu` turns on): without it, wolfSSL 5.9.4 accepts a TLS 1.3
-  session ticket nonce of at most 8 bytes. sipnab sends 32, so the client's
+  session ticket nonce of at most 8 bytes. sipnab sends 32 (rustls, its TLS
+  library, makes every ticket nonce 32 bytes), so the client's
   first read after the handshake fails with `-425` (`The security parameter
   is invalid`).
 
@@ -80077,14 +80096,17 @@ engines = [
 
 ## Ask about a call
 
-The output in this section came from this build of sipnab with two scripted
-engines on loopback, the fake `ng` responder sipnab's own tests use, on
-`127.0.0.2:2223` (engine A) and `127.0.0.3:2223` (engine B). Each answered
+The output in this section came from a development build after 0.5.234, on
+2026-11-05, with two scripted engines on loopback, the fake `ng` responder
+sipnab's own tests use, on `127.0.0.2:2223` (engine A) and `127.0.0.3:2223`
+(engine B). Each answered
 `query` with a recorded rtpengine 12.5.1 reply. The SIP reached sipnab over
 HEP: one call's first offer and answer on engine A's ports, then a re-INVITE
 that moved it to engine B's. The commands use the addresses in the table
 above. The output shows the loopback addresses it came from, `127.0.0.2:2223`
-for engine A and `127.0.0.3:2223` for engine B.
+for engine A and `127.0.0.3:2223` for engine B. Every later output on this
+page that names those two addresses came from the same engines and a
+development build of 2026-11-05 or 2026-11-06, after 0.5.234 or 0.5.235.
 
 Start a server that sees the SIP, with the map and the REST opt-in:
 
@@ -80175,9 +80197,10 @@ Held by several engines: moved-1@192.0.2.21
 At startup sipnab asks every engine the run lists which calls it holds, and
 reads each call's ports, so sipnab names the media of a call set up before it
 started, whichever engine carries it. Those calls have no `offer` for sipnab to
-see. The output in this section came from the two scripted engines described
-in [Ask about a call](#ask-about-a-call), on `127.0.0.2:2223` (engine A) and
-`127.0.0.3:2223` (engine B):
+see. The output in this section came from a development build after 0.5.234,
+on 2026-11-05 and 2026-11-06 (the times in it), and the two scripted engines
+described in [Ask about a call](#ask-about-a-call), on `127.0.0.2:2223`
+(engine A) and `127.0.0.3:2223` (engine B):
 
 ```bash
 sipnab -N -L 127.0.0.1:0 --rtpengine-control 192.0.2.5:2223 \
@@ -80281,15 +80304,15 @@ sipnab opens one control socket per engine for each question, never more.
 A thread of its own asks each engine, and every thread ends before sipnab
 prints the answer.
 
-Measured with one engine that answers and three that never answer, on
-loopback (`--rtpengine-control 127.0.0.1:42301` and three
+Measured on 2026-11-08 with one engine that answers and three that never
+answer, on loopback (`--rtpengine-control 127.0.0.1:42301` and three
 `--rtpengine-ng-engine` rows), from start until the third `did not answer
 the statistics request` line, three runs each:
 
 | sipnab | Startup reconciliation and `--relay-stats` |
 |---|---|
 | 0.5.238, engines asked one after another | 12.16 to 12.20 s: six timeouts, three at startup and three for `--relay-stats` |
-| This change, engines asked at once | 4.10 to 4.11 s: two timeouts, one at startup and one for `--relay-stats` |
+| A development build after 0.5.239, engines asked at once, as every later release asks them | 4.10 to 4.11 s: two timeouts, one at startup and one for `--relay-stats` |
 
 To check it on your own run, read the timestamps of the startup lines: every
 engine's `could not be asked` line is at most about 2 s after sipnab started,
@@ -80334,7 +80357,8 @@ How to read it:
 - A stream that turned up while the budget was empty reads `the
   control-transaction budget was empty, so this port was not asked about`,
   once per engine, until the reason changes.
-- When the run ends, each engine's line gives the counts:
+- When the run ends, each engine's line gives the counts. This line is from
+  a run on 2026-11-08, with a development build after 0.5.239:
 
   ```text
   rtpengine at 192.0.2.5:2223: 2 unexplained stream(s) offered, 0 attributed, 4 control transaction(s) spent; 62 of 66 left in the budget, which refills at 33 per hour
@@ -80376,8 +80400,9 @@ curl -s "http://127.0.0.1:18764/v1/relay/stats/call/only-b-1@192.0.2.21" | jq '{
 
 **What it costs.** One `list` per listed engine, asked once per question
 and of every engine at once, then the question itself to the chosen engine.
-A question that names several calls asks each engine once. Measured on one
-host, with the engines on loopback, five questions each:
+A question that names several calls asks each engine once. Measured on
+2026-11-06 with a development build after 0.5.235, on one host, with the
+engines on loopback, five questions each:
 
 | Engines listed | Time per question |
 |---|---|
@@ -80616,7 +80641,8 @@ your Homer.
    curl -s "http://127.0.0.1:18764/v1/relay/stats/call/cap-1@192.0.2.21" | jq -r '.outcome, .relay'
    ```
 
-Measured with two rtpengine 12.5.1 engines on `127.0.0.2:42223` and
+Measured on 2026-11-06, with a development build after 0.5.235 and two
+rtpengine 12.5.1 engines on `127.0.0.2:42223` and
 `127.0.0.3:42223`, sipnab capturing on `lo`, and a call offered to the first
 engine and then to the second:
 
@@ -80629,7 +80655,8 @@ relay (rtpengine at 127.0.0.3:42223), chosen by the newest ng offer for this cal
 
 `-d` takes one interface. `-d any` captures every interface at once, so one
 sipnab sees the requests the proxy sends to an engine on `eth0` and to an
-engine reached through a tunnel. Measured with sipnab on `-d any` and the
+engine reached through a tunnel. Measured on 2026-11-06, with a development
+build after 0.5.235 on `-d any` and the
 command above: an engine on `192.0.2.5:2223` reached on a LAN interface, an
 engine on `198.51.100.2:2223` reached through an IP-in-IP tunnel, and one
 `offer` to each:
@@ -80668,7 +80695,8 @@ does not matter. Both proxies' `rtpengine` modules send ng over UDP:
 | OpenSIPS 4.0 (`rtpengine` module) | `udp:`, `udp6:` | yes |
 | Kamailio 6.0 (`rtpengine` module) | `udp:`, `udp6:`, `ws://`, `wss://` | `udp:` and `udp6:`; not `ws://` or `wss://` |
 
-Measured with two rtpengine 12.5.1 engines on `192.0.2.5:2223` and
+Measured on 2026-11-06, with a development build after 0.5.235 and two
+rtpengine 12.5.1 engines on `192.0.2.5:2223` and
 `192.0.2.6:2223`, OpenSIPS and Kamailio each with both engines in one set
 (`modparam("rtpengine", "rtpengine_sock", "udp:192.0.2.5:2223
 udp:192.0.2.6:2223")`), and sipnab capturing the network between them: four
@@ -80695,8 +80723,8 @@ nothing for them:
 sipnab does not ask the engines on a timer, or when the first ng request after
 a quiet spell arrives. The questions above already reach the calls that are
 up when the VIP moves, and a standby that asked on its own would spend its
-control transactions (66 per engine for the run) before anyone asked it
-anything.
+control transactions (a burst of 66 per engine, refilled at 33 an hour)
+before anyone asked it anything.
 
 #### An engine the proxy uses that you did not list
 
@@ -80753,7 +80781,8 @@ sudo sipnab -N -d any -L 192.0.2.40:9060 \
   --api 127.0.0.1:18764 --api-allow-relay-query
 ```
 
-Measured with two rtpengine 12.5.1 engines, `homer-id` 2001 on
+Measured on 2026-11-06, with a development build after 0.5.235 and two
+rtpengine 12.5.1 engines, `homer-id` 2001 on
 `127.0.0.1:42223` and 2002 on `127.0.0.1:42224`, both sending HEP to sipnab on
 `127.0.0.1:49060`, and a call offered to 2001 and then to 2002:
 
@@ -80795,8 +80824,9 @@ host, and sipnab names the engine by `homer-id`. Two things differ:
 The HEP copy also reports the `listen-ng` address the engine bound. sipnab
 shows it in the `engine not listed` message, and never sends to it. When that
 address is not loopback, the message also gives the row that would list the
-engine, as a flag and as a config line. Measured with two rtpengine 12.5.1
-engines on one network, `homer-id` 2009 on `192.0.2.5:2223` with no row and
+engine, as a flag and as a config line. Measured on 2026-11-06, with a
+development build after 0.5.235 and two rtpengine 12.5.1 engines on one
+network, `homer-id` 2009 on `192.0.2.5:2223` with no row and
 `homer-id` 2010 on `192.0.2.6:2223` with one, both sending HEP to sipnab on
 `192.0.2.1:9060`:
 
@@ -80967,9 +80997,9 @@ The run prints one `Holdings of` block per engine and `exit 0`. It prints
   --rtpengine-control <ADDR>`** with `--relay-holdings` or `--relay-sessions`.
   Those flags need `--rtpengine-control`, with or without a map.
 - **`--relay-previous-engine needs an engine rule to name a previous
-  engine: add --rtpengine-engine rows, [relay] engines, or
-  --rtpengine-trust-sdp-address`** and exit 2. Add engine rows, or drop the
-  flag.
+  engine: add --rtpengine-engine rows, [relay] engines,
+  --rtpengine-trust-sdp-address, or --rtpengine-ng-engine rows`** and exit 2.
+  Add engine rows or ng engine rows, or drop the flag.
 - **`--rtpengine-trust-sdp-address and an engine map (--rtpengine-engine or
   [relay] engines) are two rules for one question; the map is an allowlist and
   trusting SDP is none. Give one of them`** and exit 2. Keep one rule.
@@ -83194,7 +83224,7 @@ Every block on this page ran as written, in order, on 2026-10-01.
 
 | Software | Version or commit |
 |---|---|
-| OpenSIPS, from packages | 4.0.2, the current stable release, from the OpenSIPS project's own package repository |
+| OpenSIPS, from packages | 4.0.2, the stable release current on 2026-10-01 (4.0.3 followed on 2026-10-28), from the OpenSIPS project's own package repository |
 | OpenSIPS, from source | [`f46ef9337b`](https://github.com/OpenSIPS/opensips/commit/f46ef9337b), master, 4.1.0-dev |
 | SIPp (for the test call) | the distribution's `sip-tester`: 3.7.3 on Debian 13, 3.7.2 on Ubuntu 24.04 |
 
@@ -83563,8 +83593,11 @@ share a machine as long as they do not share a port.
   - `mi_fifo` is not loaded.
   - Its `fifo_name` is not `/run/opensips/opensips_fifo`, where `opensips-cli`
     looks.
-- **`opensips-cli` says `no command 'get_statistics' in module 'mi'`.** That
-  is the OpenSIPS 3 name. OpenSIPS 4 calls it `statistics:get`.
+- **`opensips-cli` 0.4.1 or older says `no command 'get_statistics' in
+  module 'mi'`.** That is the OpenSIPS 3 name. OpenSIPS 4 calls it
+  `statistics:get` and keeps `get_statistics` as an alias, which
+  `opensips-cli` 0.4.2 and later resolve. Use `statistics:get`, or upgrade
+  `opensips-cli`.
 - **The test call's `BYE` gets `404 Not here`.** The caller ignored the route
   set. Use the edited `uac_rr.xml`, not SIPp's built-in `uac_pcap`.
 
@@ -88542,7 +88575,7 @@ version:
     trunk ticking over at ten records a second.
   - The search costs one AEAD tag check per candidate. It runs once per
     direction per session.
-  - So it is a one-off of about a second, not a per-record cost.
+  - So it is a one-off cost for each direction, not a per-record cost.
   - Past that, the keys are right and the records still do not open.
   - `--tls-lockon-window` moves that ceiling.
     - Raising it costs nothing on a connection captured from its handshake.
@@ -88699,8 +88732,11 @@ INFO sipnab::app::batch: sipnab: 25 packets captured, 7 SIP messages, 0 RTP pack
 ```
 
 The same command on `shareable.pcapng` finds no secrets and reads `0 SIP
-messages` from the same 25 packets. The capture was a TLS 1.3 SIP call on port
-15061, made with [`harness/tls/make-tls-call.py`](https://github.com/NormB/sipnab/blob/main/harness/tls/make-tls-call.py).
+messages` from the same 25 packets. The capture was a TLS 1.3 SIP call made
+with [`harness/tls/make-tls-call.py`](https://github.com/NormB/sipnab/blob/main/harness/tls/make-tls-call.py),
+captured with `tcpdump` on `lo` and written by `--pcap-export-mode
+encrypted+dsb`. Release 0.5.299 printed the lines above on 2026-12-18, with
+the call moved from the script's port 15061 to 19431.
 
 ## Write the decrypted call to a file
 
@@ -88867,7 +88903,8 @@ Expect three things:
 - A totals line that counts the messages: `6 packets captured, 2 SIP messages`
   for a call of one INVITE and one 180.
 
-This check ran on Ubuntu 24.04 (Linux 6.8, aarch64) against the TLS 1.3 call
+This check ran on 2026-11-11, with a development build after 0.5.245, on
+Ubuntu 24.04 (Linux 6.8, aarch64) against the TLS 1.3 call
 that the test suite builds with its keys, an INVITE and a 180 Ringing, and
 printed the lines above. The listing ran there without `root` and printed the
 header and its rows. Not run for this section: the two probe methods and the

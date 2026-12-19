@@ -60,7 +60,7 @@ Every block on this page ran as written, in order, on 2026-10-01.
 
 | Software | Version or commit |
 |---|---|
-| OpenSIPS, from packages | 4.0.2, the current stable release, from the OpenSIPS project's own package repository |
+| OpenSIPS, from packages | 4.0.2, the stable release current on 2026-10-01 (4.0.3 followed on 2026-10-28), from the OpenSIPS project's own package repository |
 | OpenSIPS, from source | [`f46ef9337b`](https://github.com/OpenSIPS/opensips/commit/f46ef9337b), master, 4.1.0-dev |
 | SIPp (for the test call) | the distribution's `sip-tester`: 3.7.3 on Debian 13, 3.7.2 on Ubuntu 24.04 |
 
@@ -429,7 +429,10 @@ share a machine as long as they do not share a port.
   - `mi_fifo` is not loaded.
   - Its `fifo_name` is not `/run/opensips/opensips_fifo`, where `opensips-cli`
     looks.
-- **`opensips-cli` says `no command 'get_statistics' in module 'mi'`.** That
-  is the OpenSIPS 3 name. OpenSIPS 4 calls it `statistics:get`.
+- **`opensips-cli` 0.4.1 or older says `no command 'get_statistics' in
+  module 'mi'`.** That is the OpenSIPS 3 name. OpenSIPS 4 calls it
+  `statistics:get` and keeps `get_statistics` as an alias, which
+  `opensips-cli` 0.4.2 and later resolve. Use `statistics:get`, or upgrade
+  `opensips-cli`.
 - **The test call's `BYE` gets `404 Not here`.** The caller ignored the route
   set. Use the edited `uac_rr.xml`, not SIPp's built-in `uac_pcap`.

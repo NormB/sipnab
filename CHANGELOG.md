@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** the 2026-12-18 site-audit merge train lands first (fleet pages, code fixes, uprobe cleanup, fleet call legs); 0.5.300 follows at once.
+
 ### Added
 
 - **A fleet member's call record carries identifiers that tie the call to its other legs.**

@@ -258,7 +258,7 @@ version:
     trunk ticking over at ten records a second.
   - The search costs one AEAD tag check per candidate. It runs once per
     direction per session.
-  - So it is a one-off of about a second, not a per-record cost.
+  - So it is a one-off cost for each direction, not a per-record cost.
   - Past that, the keys are right and the records still do not open.
   - `--tls-lockon-window` moves that ceiling.
     - Raising it costs nothing on a connection captured from its handshake.
@@ -415,8 +415,11 @@ INFO sipnab::app::batch: sipnab: 25 packets captured, 7 SIP messages, 0 RTP pack
 ```
 
 The same command on `shareable.pcapng` finds no secrets and reads `0 SIP
-messages` from the same 25 packets. The capture was a TLS 1.3 SIP call on port
-15061, made with [`harness/tls/make-tls-call.py`](https://github.com/NormB/sipnab/blob/main/harness/tls/make-tls-call.py).
+messages` from the same 25 packets. The capture was a TLS 1.3 SIP call made
+with [`harness/tls/make-tls-call.py`](https://github.com/NormB/sipnab/blob/main/harness/tls/make-tls-call.py),
+captured with `tcpdump` on `lo` and written by `--pcap-export-mode
+encrypted+dsb`. Release 0.5.299 printed the lines above on 2026-12-18, with
+the call moved from the script's port 15061 to 19431.
 
 ## Write the decrypted call to a file
 
@@ -583,7 +586,8 @@ Expect three things:
 - A totals line that counts the messages: `6 packets captured, 2 SIP messages`
   for a call of one INVITE and one 180.
 
-This check ran on Ubuntu 24.04 (Linux 6.8, aarch64) against the TLS 1.3 call
+This check ran on 2026-11-11, with a development build after 0.5.245, on
+Ubuntu 24.04 (Linux 6.8, aarch64) against the TLS 1.3 call
 that the test suite builds with its keys, an INVITE and a 180 Ringing, and
 printed the lines above. The listing ran there without `root` and printed the
 header and its rows. Not run for this section: the two probe methods and the
