@@ -416,7 +416,23 @@ macos_floor_arm = "11.0"
 # counted binary-size.yml's measurement of the #993 head c31eaf9db (+2,109,472
 # bytes against 0.5.282) until 0.5.283's own measurement carried it.
 #
-binary_size_ceiling_mb = "27"
+# 27 -> 28 after 0.5.299, before 0.5.300. 0.5.299 measured 28,229,344 bytes,
+# 413,760 over 0.5.298 and 82,208 under 27 MB, under the 262,144-byte
+# THIN_MARGIN. No dependency changed between the two tags: a symbol diff of
+# the published x86_64-musl symbol files puts the growth in new features,
+# fleet rollups (#1074) at +167,650 bytes of symbols and the relay sessions
+# answer, changed-since and per-engine ask budget (#1075-#1077) at +131,557,
+# with +18,980 in sipnab::mcp and +38,857 elsewhere; .text grew 358,976 bytes
+# and the unwind tables 39,616. The growth is sipnab's own code, its largest
+# symbols the features' functions rather than copies of one generic, so no
+# dependency or profile setting takes it back: the startup and MCP crates
+# already build at opt-level "s", and opt-level "s" for the sipnab crate
+# would build its packet path for size as well. main after
+# #1090 and the fleet call legs (#1091) measured 28,335,840 bytes in
+# binary-size.yml (feat/fleet-p4-legs f4c8b0721), 24,288 over 27 MB.
+# 28 MB is 29,360,128 bytes and leaves 1,024,288 over that measurement.
+#
+binary_size_ceiling_mb = "28"
 github_url = "https://github.com/NormB/sipnab"
 # `owner/repo`, for the places a bare slug is what the command wants rather than
 # a URL: `gh attestation verify --repo`, the releases API path. These were
