@@ -406,7 +406,7 @@ jobs:
       # include-hidden-files is true: without it the site answered 404 there.
       # The step before the upload refuses any other hidden path.
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: website/public
           include-hidden-files: true
