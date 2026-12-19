@@ -353,6 +353,55 @@ pub struct Inventory {
     pub counters: Counters,
     /// The HEP listener, when this run has one.
     pub hep_listener: HepListenerInfo,
+    /// This run's delivery to a fleet center, when it is a fleet member
+    /// (`[fleet] report_url`); absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fleet_report: Option<FleetReportInfo>,
+}
+
+/// A fleet member's delivery to its center, as its delivery thread last
+/// left it. Times are RFC 3339 on this run's clock.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "mcp", derive(rmcp::schemars::JsonSchema))]
+#[cfg_attr(feature = "mcp", schemars(crate = "rmcp::schemars"))]
+#[cfg_attr(feature = "api", derive(utoipa::ToSchema))]
+pub struct FleetReportInfo {
+    /// The center's URL.
+    pub center: String,
+    /// `delivering` while the spool drains or is empty, `waiting` while the
+    /// center cannot take it.
+    pub state: String,
+    /// Why the spool waits, while it does.
+    pub waiting_reason: Option<String>,
+    /// Files waiting in the spool, of every kind.
+    pub waiting_files: u64,
+    /// Of those, sealed files of call records.
+    pub waiting_call_batches: u64,
+    /// When the oldest waiting file was written.
+    pub oldest_waiting_at: Option<String>,
+    /// Files the center refused for good, kept in the spool's `failed/`.
+    pub failed_files: u64,
+    /// When the center last took a delivery.
+    pub last_delivered_at: Option<String>,
+    /// The HTTP status of the center's last answer.
+    pub last_status: Option<u16>,
+    /// When the member's token expires, read from the token itself.
+    pub token_expires_at: Option<String>,
+}
+
+/// The fleet member's state, set by its delivery thread.
+static FLEET_REPORT: parking_lot::Mutex<Option<FleetReportInfo>> = parking_lot::Mutex::new(None);
+
+/// Record the fleet member's delivery state, which every inventory and
+/// scrape reads from then on.
+pub fn record_fleet_report(info: FleetReportInfo) {
+    *FLEET_REPORT.lock() = Some(info);
+}
+
+/// The fleet member's delivery state, when this run is a member.
+#[must_use]
+pub fn fleet_report() -> Option<FleetReportInfo> {
+    FLEET_REPORT.lock().clone()
 }
 
 /// The build, as `sipnab --version` reports it.
@@ -729,6 +778,7 @@ pub fn current(
             .collect(),
         counters: counters(meter),
         hep_listener: hep_listener_info(meter),
+        fleet_report: fleet_report(),
     }
 }
 

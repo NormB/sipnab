@@ -15,9 +15,10 @@
 //!
 //! # Capture first
 //!
-//! The member runs on a thread of its own and touches nothing the capture
-//! uses. A center that is down, slow or refusing makes the member wait and
-//! retry; the capture never waits on it. A spool past
+//! The member runs on threads of its own, one that writes the spool and one
+//! that sends it, and touches nothing the capture uses. A center that is
+//! down, slow or refusing makes the member wait and retry; the capture never
+//! waits on it, and the heartbeats keep their interval. A spool past
 //! `[fleet] spool_max_files` drops its oldest heartbeats, which a newer one
 //! supersedes anyway.
 //!
@@ -276,20 +277,21 @@ pub struct SpoolStream {
 
 impl SpoolStream {
     /// The stream of the spool at `spool`: the one its dot-files record, or
-    /// a new one, recorded now. Creates the directory when absent.
+    /// a new one, recorded now. Creates the directory when absent, for the
+    /// member's user alone (`0700`), and narrows one that exists with more.
     ///
     /// # Errors
     ///
     /// The directory or the files cannot be created, read or written, or
     /// hold something other than what this function writes.
     pub fn open(spool: &Path) -> std::io::Result<Self> {
-        std::fs::create_dir_all(spool)?;
+        super::spool::create_private_dir(spool)?;
         let stream_path = spool.join(STREAM_FILE);
         let stream = match std::fs::read_to_string(&stream_path) {
             Ok(text) => text.trim().to_string(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let id = new_stream_id()?;
-                super::spool::write_atomically(&stream_path, id.as_bytes())?;
+                super::spool::write_private(&stream_path, id.as_bytes())?;
                 id
             }
             Err(e) => return Err(e),
@@ -325,7 +327,7 @@ impl SpoolStream {
     pub fn take(&mut self, spool: &Path) -> std::io::Result<u64> {
         let seq = self.next_seq;
         let next = seq.saturating_add(1);
-        super::spool::write_atomically(&spool.join(SEQ_FILE), next.to_string().as_bytes())?;
+        super::spool::write_private(&spool.join(SEQ_FILE), next.to_string().as_bytes())?;
         self.next_seq = next;
         Ok(seq)
     }
@@ -342,7 +344,7 @@ impl SpoolStream {
             return Ok(first);
         }
         let next = first.saturating_add(n);
-        super::spool::write_atomically(&spool.join(SEQ_FILE), next.to_string().as_bytes())?;
+        super::spool::write_private(&spool.join(SEQ_FILE), next.to_string().as_bytes())?;
         self.next_seq = next;
         Ok(first)
     }
@@ -479,7 +481,7 @@ pub fn spool_calls(
         // Named by a position of its own: the records inside carry theirs.
         let sealed = super::fleet_calls::seal_batch(key, &batch, source)?;
         let name = super::fleet_calls::batch_file_name(seq);
-        super::spool::write_atomically(&spool.join(name), &sealed).map_err(|e| e.to_string())?;
+        super::spool::write_private(&spool.join(name), &sealed).map_err(|e| e.to_string())?;
         spooled += batch.len() as u64;
         seq += batch.len() as u64;
     }
@@ -575,7 +577,7 @@ pub fn spool_rollup(
 ) -> Result<usize, String> {
     let seq = stream.take(spool).map_err(|e| e.to_string())?;
     let line = super::fleet_rollups::rollup_line(&stream.stream, seq, now, rollup);
-    super::spool::write_atomically(&spool.join(file_name(seq)), line.as_bytes())
+    super::spool::write_private(&spool.join(file_name(seq)), line.as_bytes())
         .map_err(|e| e.to_string())?;
     enforce_cap(spool, max).map_err(|e| e.to_string())
 }
@@ -599,19 +601,25 @@ const CALL_LOOK: Duration = Duration::from_secs(5);
 /// it is pushed with is the one the call settles on.
 const CALL_SETTLE: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
 
+/// How long before its token expires a member starts warning, once a day.
+const TOKEN_WARN_BEFORE: chrono::TimeDelta = chrono::TimeDelta::days(7);
+
 /// A member's push of call records while it runs.
 struct CallState {
     /// The rule, the cap and the calls pushed.
     pusher: super::fleet_calls::CallPusher,
-    /// The spool key, which seals and opens the deliveries.
-    keys: super::fleet_seal::Keys,
+    /// The spool key, which seals the deliveries here and opens them on the
+    /// delivery thread.
+    keys: std::sync::Arc<super::fleet_seal::Keys>,
     /// When the member next looks at its dialogs.
     next_look: Instant,
 }
 
-/// The member's loop: a heartbeat every interval, a look at the ended calls
-/// every [`CALL_LOOK`] when the member pushes them, and a delivery pass
-/// when one is due. Returns only when the spool cannot be used at all.
+/// The member's loop: a heartbeat every interval, and a look at the ended
+/// calls and the rollup every [`CALL_LOOK`] when the member pushes them.
+/// Each file it writes wakes the delivery thread ([`Courier`]), which sends
+/// the spool on its own, so a slow center never delays a heartbeat. Returns
+/// only when the member cannot start.
 fn run(plan: &MemberPlan, sources: &Sources) {
     let Some(ready) = start(plan) else {
         return;
@@ -622,18 +630,26 @@ fn run(plan: &MemberPlan, sources: &Sources) {
         token,
         spool_key,
     } = ready;
+    let keys =
+        spool_key.map(|key| std::sync::Arc::new(super::fleet_seal::Keys::new(key, Vec::new())));
     let mut calls = plan
         .calls
         .as_ref()
-        .zip(spool_key)
-        .map(|(call, key)| CallState {
+        .zip(keys.clone())
+        .map(|(call, keys)| CallState {
             pusher: super::fleet_calls::CallPusher::new(call.rule, call.max_per_sec),
-            keys: super::fleet_seal::Keys::new(key, Vec::new()),
+            keys,
             next_look: Instant::now(),
         });
+    let courier = match Courier::spawn(plan.clone(), tls, token, keys) {
+        Ok(courier) => courier,
+        Err(e) => {
+            tracing::error!("fleet member: not reporting: the delivery thread did not start: {e}");
+            return;
+        }
+    };
     let interval = Duration::from_secs(plan.heartbeat_secs);
     let mut next_beat = Instant::now();
-    let mut delivery = Delivery::new(plan.heartbeat_secs);
     let mut rollups = (plan.rollup_secs > 0).then(|| RollupState {
         roller: super::fleet_rollups::Roller::new(plan.rollup_secs, Utc::now(), drops(sources)),
         next_look: Instant::now(),
@@ -645,30 +661,24 @@ fn run(plan: &MemberPlan, sources: &Sources) {
         {
             state.next_look = now + CALL_LOOK;
             let wrote = roll(plan, sources, &mut stream, &mut state.roller);
-            delivery.after_spooled(wrote.map(u64::from), now, "a rollup was");
+            courier.spooled(wrote.map(u64::from), "a rollup was");
         }
         if let Some(state) = calls.as_mut()
             && now >= state.next_look
         {
             state.next_look = now + CALL_LOOK;
             let spooled = push_calls(plan, sources, &mut stream, state);
-            delivery.after_spooled(spooled, now, "call records were");
+            courier.spooled(spooled, "call records were");
         }
         if now >= next_beat {
             next_beat = now + interval;
             let counts = calls.as_ref().map(|state| state.pusher.counts());
-            if let Err(e) = write_heartbeat(plan, sources, &mut stream, counts) {
-                tracing::warn!("fleet member: a heartbeat was not written to the spool: {e}");
-            }
-        }
-        if now >= delivery.next_try {
-            let keys = calls.as_ref().map(|state| &state.keys);
-            let pass = deliver(plan, tls.as_ref(), &token, keys);
-            delivery.after(pass, now, next_beat);
+            let wrote = write_heartbeat(plan, sources, &mut stream, counts).map(|()| 1);
+            courier.spooled(wrote, "a heartbeat was");
         }
         let look = calls.as_ref().map_or(next_beat, |state| state.next_look);
         let roll_look = rollups.as_ref().map_or(next_beat, |state| state.next_look);
-        let until = next_beat.min(delivery.next_try).min(look).min(roll_look);
+        let until = next_beat.min(look).min(roll_look);
         std::thread::sleep(until.saturating_duration_since(Instant::now()));
     }
 }
@@ -769,8 +779,8 @@ struct Ready {
     stream: SpoolStream,
     /// The TLS configuration for the center, when its URL is `https://`.
     tls: Option<std::sync::Arc<rustls::ClientConfig>>,
-    /// The member's token.
-    token: String,
+    /// The member's token, and its file.
+    token: MemberToken,
     /// The spool key, when the member pushes call records.
     spool_key: Option<super::fleet_seal::MasterKey>,
 }
@@ -784,17 +794,217 @@ fn start(plan: &MemberPlan) -> Option<Ready> {
                 secs => format!("every {secs} s"),
             };
             tracing::info!(
-                "fleet member reporting to {} every {} s, spool '{}', call records: {}, rollups: {rollups}",
+                "fleet member reporting to {} every {} s, spool '{}', call records: {}, rollups: {rollups}, {}",
                 plan.url,
                 plan.heartbeat_secs,
                 plan.spool.display(),
-                plan.calls.as_ref().map_or("none", |call| call.rule.name())
+                plan.calls.as_ref().map_or("none", |call| call.rule.name()),
+                ready.token.lifetime()
             );
             Some(ready)
         }
         Err(e) => {
             tracing::error!("fleet member: not reporting: {e}");
             None
+        }
+    }
+}
+
+/// The member's delivery thread, and the way to tell it the spool grew.
+///
+/// The thread sends the spool whenever it is told a file was written, and
+/// again on its own schedule while the center cannot take it. It reads the
+/// token file again when it changes, and publishes what it last did for
+/// the inventory ([`crate::output::inventory::record_fleet_report`]).
+struct Courier {
+    /// Wakes the thread: a file was written.
+    wake: std::sync::mpsc::Sender<()>,
+}
+
+impl Courier {
+    /// Start the delivery thread.
+    ///
+    /// # Errors
+    ///
+    /// The thread cannot be started.
+    fn spawn(
+        plan: MemberPlan,
+        tls: Option<std::sync::Arc<rustls::ClientConfig>>,
+        token: MemberToken,
+        keys: Option<std::sync::Arc<super::fleet_seal::Keys>>,
+    ) -> std::io::Result<Self> {
+        let (wake, woken) = std::sync::mpsc::channel();
+        let delivery = Delivery::new(plan.heartbeat_secs, system_draw);
+        // Published before the first heartbeat is written, so even the first
+        // one says where this member reports and when its token expires.
+        publish(&plan, &delivery, &Seen::default(), &token);
+        std::thread::Builder::new()
+            .name("fleet-delivery".to_string())
+            .spawn(move || {
+                deliver_loop(
+                    &plan,
+                    tls.as_ref(),
+                    token,
+                    keys.as_deref(),
+                    delivery,
+                    &woken,
+                );
+            })?;
+        Ok(Self { wake })
+    }
+
+    /// After a look wrote `spooled` files to the spool: the delivery thread
+    /// is woken when it wrote any. A write that failed is logged as `what`
+    /// not written.
+    fn spooled(&self, spooled: Result<u64, String>, what: &str) {
+        match spooled {
+            Ok(0) => {}
+            Ok(_) => {
+                // A closed channel is a delivery thread that ended; nothing
+                // is left to wake.
+                let _ = self.wake.send(());
+            }
+            Err(e) => tracing::warn!("fleet member: {what} not written to the spool: {e}"),
+        }
+    }
+}
+
+/// What the center's answers told the delivery thread so far.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Seen {
+    /// The status of the center's last answer.
+    last_status: Option<u16>,
+    /// When the center last took a delivery.
+    last_delivered_at: Option<DateTime<Utc>>,
+}
+
+/// The delivery thread: a pass over the spool, then a wait until the next
+/// one is due. A wake brings the next pass forward unless the center is
+/// being waited for. Returns when the member's loop has ended.
+fn deliver_loop(
+    plan: &MemberPlan,
+    tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
+    mut token: MemberToken,
+    keys: Option<&super::fleet_seal::Keys>,
+    mut delivery: Delivery,
+    woken: &std::sync::mpsc::Receiver<()>,
+) {
+    use std::sync::mpsc::RecvTimeoutError;
+    let mut link = Link::default();
+    let mut seen = Seen::default();
+    loop {
+        // Every wake that came in so far is answered by this one pass.
+        while woken.try_recv().is_ok() {}
+        let now = Utc::now();
+        token.reread();
+        token.warn_if_expiring(now);
+        let pass = {
+            let token = &token;
+            let seen = &mut seen;
+            let link = &mut link;
+            deliver_spool(
+                &plan.spool,
+                keys,
+                |body| {
+                    let reply = link.post(&plan.url, tls, token.current(), body);
+                    if let Ok(reply) = &reply {
+                        seen.last_status = Some(reply.status);
+                        if step(reply.status) == Step::Delivered {
+                            seen.last_delivered_at = Some(Utc::now());
+                        }
+                    }
+                    reply
+                },
+                &|status, text| token.refusal(status, text, Utc::now()),
+            )
+        };
+        let ended = Instant::now();
+        let idle = ended + Duration::from_secs(plan.heartbeat_secs);
+        delivery.after(pass, ended, idle);
+        publish(plan, &delivery, &seen, &token);
+        loop {
+            let left = delivery.next_try.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match woken.recv_timeout(left) {
+                Ok(()) if delivery.waiting.is_none() => break,
+                Ok(()) => {}
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+}
+
+/// A uniformly random number for the retry spacing's spread.
+fn system_draw() -> u32 {
+    use aws_lc_rs::rand::SecureRandom as _;
+    let mut bytes = [0u8; 4];
+    // No randomness leaves the spacing as it is: the middle of the spread.
+    match aws_lc_rs::rand::SystemRandom::new().fill(&mut bytes) {
+        Ok(()) => u32::from_le_bytes(bytes),
+        Err(_) => super::spool::JITTER_MIDDLE,
+    }
+}
+
+/// Publish the member's delivery state for the inventory, the heartbeat and
+/// the scrape.
+fn publish(plan: &MemberPlan, delivery: &Delivery, seen: &Seen, token: &MemberToken) {
+    let census = Census::of(&plan.spool);
+    let at = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    crate::output::inventory::record_fleet_report(crate::output::inventory::FleetReportInfo {
+        center: plan.url.to_string(),
+        state: if delivery.waiting.is_some() {
+            "waiting"
+        } else {
+            "delivering"
+        }
+        .to_string(),
+        waiting_reason: delivery.waiting.clone(),
+        waiting_files: census.files,
+        waiting_call_batches: census.call_batches,
+        oldest_waiting_at: census.oldest.map(at),
+        failed_files: census.failed,
+        last_delivered_at: seen.last_delivered_at.map(at),
+        last_status: seen.last_status,
+        token_expires_at: token.expires.map(at),
+    });
+}
+
+/// What the spool holds: the files waiting, how many of them are call
+/// records, when the oldest was written, and the files the center refused.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Census {
+    /// Files waiting, of every kind.
+    files: u64,
+    /// Sealed files of call records among them.
+    call_batches: u64,
+    /// When the oldest waiting file was written.
+    oldest: Option<DateTime<Utc>>,
+    /// Files in `failed/`.
+    failed: u64,
+}
+
+impl Census {
+    /// The census of `spool`; a spool that cannot be read counts nothing.
+    fn of(spool: &Path) -> Self {
+        let names = waiting(spool).unwrap_or_default();
+        let oldest = names
+            .first()
+            .and_then(|name| std::fs::metadata(spool.join(name)).ok())
+            .and_then(|meta| meta.modified().ok())
+            .map(DateTime::<Utc>::from);
+        let failed = super::spool::pending_with(&spool.join(FAILED_DIR), |_| true)
+            .map_or(0, |names| names.len() as u64);
+        Self {
+            files: names.len() as u64,
+            call_batches: names
+                .iter()
+                .filter(|name| super::fleet_calls::is_batch_file(name))
+                .count() as u64,
+            oldest,
+            failed,
         }
     }
 }
@@ -806,44 +1016,43 @@ struct Delivery {
     next_try: Instant,
     /// Failed passes in a row, for the retry spacing.
     attempts: u32,
-    /// Why heartbeats wait, while they do: logged once per reason.
+    /// Why heartbeats wait, while they do.
     waiting: Option<String>,
+    /// [`reason_key`] of `waiting`: a reason is logged once, however its
+    /// numbers change.
+    waiting_key: Option<String>,
     /// The longest wait between passes: one heartbeat interval.
     cap_secs: u64,
+    /// The random numbers that spread the retries ([`super::spool::jittered`]).
+    draw: fn() -> u32,
 }
 
 impl Delivery {
-    /// A schedule that tries at once.
-    fn new(cap_secs: u64) -> Self {
+    /// A schedule that tries at once, spreading its retries by `draw`.
+    fn new(cap_secs: u64, draw: fn() -> u32) -> Self {
         Self {
             next_try: Instant::now(),
             attempts: 0,
             waiting: None,
+            waiting_key: None,
             cap_secs,
-        }
-    }
-
-    /// After a look wrote `spooled` deliveries to the spool at `now`: new
-    /// ones go out at once, unless the center is being waited for. A write
-    /// that failed is logged as `what` not written.
-    fn after_spooled(&mut self, spooled: Result<u64, String>, now: Instant, what: &str) {
-        match spooled {
-            Ok(n) if n > 0 && self.waiting.is_none() => self.next_try = now,
-            Ok(_) => {}
-            Err(e) => tracing::warn!("fleet member: {what} not written to the spool: {e}"),
+            draw,
         }
     }
 
     /// Set the next try after `pass`, ended at `now`, and log what changed:
     /// a new reason heartbeats wait, or their delivery coming back. A drained
-    /// spool waits for the next heartbeat, `next_beat`. A wait the center
-    /// asked for is the least the next try waits, up to
-    /// [`MAX_RETRY_AFTER`]. Returns the line it logged, if any.
-    fn after(&mut self, pass: Pass, now: Instant, next_beat: Instant) -> Option<String> {
+    /// spool waits until `idle` unless a file is written first. A failed
+    /// pass waits the spool's doubling spacing, spread by up to a fifth
+    /// either way and never past one interval; a wait the center asked for
+    /// is the least the next try waits, up to [`MAX_RETRY_AFTER`]. Returns
+    /// the line it logged, if any.
+    fn after(&mut self, pass: Pass, now: Instant, idle: Instant) -> Option<String> {
         match pass {
             Pass::Drained => {
                 self.attempts = 0;
-                self.next_try = next_beat;
+                self.next_try = idle;
+                self.waiting_key = None;
                 let why = self.waiting.take()?;
                 let line = format!("the center takes heartbeats again (was: {why})");
                 tracing::info!("fleet member: {line}");
@@ -851,33 +1060,57 @@ impl Delivery {
             }
             Pass::Wait(why, asked) => {
                 self.attempts = self.attempts.saturating_add(1);
+                let cap = Duration::from_secs(self.cap_secs);
                 let backoff = super::spool::backoff_delay(self.attempts, 1, self.cap_secs);
+                let backoff = super::spool::jittered(backoff, (self.draw)()).min(cap);
                 let wait = asked.map_or(backoff, |asked| backoff.max(asked.min(MAX_RETRY_AFTER)));
                 self.next_try = now + wait;
-                if self.waiting.as_deref() == Some(why.as_str()) {
+                let key = reason_key(&why);
+                let repeated = self.waiting_key.as_deref() == Some(key.as_str());
+                self.waiting = Some(why.clone());
+                self.waiting_key = Some(key);
+                if repeated {
                     return None;
                 }
                 tracing::warn!("fleet member: heartbeats wait in the spool: {why}");
-                let line = format!("heartbeats wait in the spool: {why}");
-                self.waiting = Some(why);
-                Some(line)
+                Some(format!("heartbeats wait in the spool: {why}"))
             }
         }
     }
+}
+
+/// `why` with each run of digits as `#`: the reason a spool waits, without
+/// the numbers that change from one try to the next (a certificate valid
+/// "in 7193 seconds", a count of bytes), so one reason is logged once.
+fn reason_key(why: &str) -> String {
+    let mut key = String::with_capacity(why.len());
+    let mut in_digits = false;
+    for c in why.chars() {
+        if c.is_ascii_digit() {
+            if !in_digits {
+                key.push('#');
+            }
+            in_digits = true;
+        } else {
+            key.push(c);
+            in_digits = false;
+        }
+    }
+    key
 }
 
 /// The spool's stream, the TLS configuration and the token.
 fn prepare(plan: &MemberPlan) -> Result<Ready, String> {
     let stream = SpoolStream::open(&plan.spool)
         .map_err(|e| format!("--fleet-spool-dir '{}': {e}", plan.spool.display()))?;
-    std::fs::create_dir_all(plan.spool.join(FAILED_DIR))
+    super::spool::create_private_dir(&plan.spool.join(FAILED_DIR))
         .map_err(|e| format!("--fleet-spool-dir '{}': {e}", plan.spool.display()))?;
     let tls = if plan.url.tls {
         Some(trust(plan.ca_file.as_deref())?)
     } else {
         None
     };
-    let token = read_token(&plan.token_file)?;
+    let token = MemberToken::new(plan.token_file.clone(), read_token(&plan.token_file)?);
     let spool_key = plan
         .calls
         .as_ref()
@@ -927,11 +1160,43 @@ fn read_spool_key(path: &Path) -> Result<super::fleet_seal::MasterKey, String> {
 /// one the file had when it was read, by the rule every private file sipnab
 /// reads follows.
 fn read_token(path: &Path) -> Result<String, String> {
+    checked_token(
+        path,
+        crate::secret_files::mode(path),
+        crate::secret_files::read_to_string(path),
+    )
+}
+
+/// [`read_token`] from the disk as it is now, for a token file that changed
+/// since the member started: what `secret_files` read in advance is the
+/// old token.
+fn read_token_again(path: &Path) -> Result<String, String> {
+    let mode = std::fs::metadata(path).map(|meta| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            meta.permissions().mode() & 0o7777
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = meta;
+            0
+        }
+    });
+    checked_token(path, mode, std::fs::read_to_string(path))
+}
+
+/// The token `text` holds, read from `path` whose permission bits are
+/// `mode`, or why it is refused.
+fn checked_token(
+    path: &Path,
+    mode: std::io::Result<u32>,
+    text: std::io::Result<String>,
+) -> Result<String, String> {
     let shown = path.display();
     #[cfg(unix)]
     {
-        let mode = crate::secret_files::mode(path)
-            .map_err(|e| format!("--fleet-report-token-file '{shown}': {e}"))?;
+        let mode = mode.map_err(|e| format!("--fleet-report-token-file '{shown}': {e}"))?;
         if mode & 0o077 != 0 {
             return Err(format!(
                 "--fleet-report-token-file '{shown}' can be read or written by other users \
@@ -940,8 +1205,9 @@ fn read_token(path: &Path) -> Result<String, String> {
             ));
         }
     }
-    let token = crate::secret_files::read_to_string(path)
-        .map_err(|e| format!("--fleet-report-token-file '{shown}': {e}"))?;
+    #[cfg(not(unix))]
+    let _ = mode;
+    let token = text.map_err(|e| format!("--fleet-report-token-file '{shown}': {e}"))?;
     let token = token.trim().to_string();
     if token.is_empty() || token.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(format!(
@@ -949,6 +1215,206 @@ fn read_token(path: &Path) -> Result<String, String> {
         ));
     }
     Ok(token)
+}
+
+/// What a token file looked like when it was read: a write in place or a
+/// rename over it changes one of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    /// The modification time.
+    modified: Option<std::time::SystemTime>,
+    /// The length.
+    len: u64,
+    /// The inode, where there is one.
+    inode: u64,
+}
+
+impl FileStamp {
+    /// The stamp of `path` now; `None` when it cannot be read.
+    fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Self {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+            inode,
+        })
+    }
+}
+
+/// The member's token, and the file it is read from again when the file
+/// changes, so a token is replaced without a restart.
+#[derive(Debug)]
+struct MemberToken {
+    /// `--fleet-report-token-file`.
+    path: PathBuf,
+    /// The token in use.
+    token: String,
+    /// The file as it was when `token` was read.
+    stamp: Option<FileStamp>,
+    /// When `token` expires, by its own `exp`; `None` when it does not say.
+    expires: Option<DateTime<Utc>>,
+    /// Why the changed file was last not read again: logged once.
+    reread_failed: Option<String>,
+    /// The day (UTC) the expiry warning was last logged.
+    warned_on: Option<chrono::NaiveDate>,
+}
+
+impl MemberToken {
+    /// `token`, read from `path` just now.
+    fn new(path: PathBuf, token: String) -> Self {
+        let stamp = FileStamp::of(&path);
+        let expires = token_expiry(&token);
+        Self {
+            path,
+            token,
+            stamp,
+            expires,
+            reread_failed: None,
+            warned_on: None,
+        }
+    }
+
+    /// The token in use.
+    fn current(&self) -> &str {
+        &self.token
+    }
+
+    /// The token's lifetime, for the start line.
+    fn lifetime(&self) -> String {
+        match self.expires {
+            Some(at) => format!(
+                "token expires at {}",
+                at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            ),
+            None => "token without an expiry".to_string(),
+        }
+    }
+
+    /// Read the token file again when it changed since the token was read,
+    /// and use its token from then on. A file that cannot be read keeps the
+    /// token in use, and the reason is logged once. Returns the line it
+    /// logged, if any.
+    fn reread(&mut self) -> Option<String> {
+        let stamp = FileStamp::of(&self.path)?;
+        if self.stamp == Some(stamp) {
+            return None;
+        }
+        let shown = self.path.display().to_string();
+        match read_token_again(&self.path) {
+            Ok(token) => {
+                self.stamp = Some(stamp);
+                self.reread_failed = None;
+                if token == self.token {
+                    return None;
+                }
+                self.expires = token_expiry(&token);
+                self.token = token;
+                self.warned_on = None;
+                let lifetime = self.lifetime();
+                tracing::info!(
+                    "fleet member: the token file '{shown}' changed; its token is used from now \
+                     on ({lifetime})"
+                );
+                Some(format!(
+                    "the token file '{shown}' changed; its token is used from now on ({lifetime})"
+                ))
+            }
+            Err(why) => {
+                if self.reread_failed.as_deref() == Some(why.as_str()) {
+                    return None;
+                }
+                let user = crate::privilege::dropped_to().map_or_else(String::new, |user| {
+                    format!(
+                        "; this run reads it as user '{user}' now, so give that user the file \
+                         (mode 0600)"
+                    )
+                });
+                tracing::warn!(
+                    "fleet member: the token file '{shown}' changed but was not read again: \
+                     {why}{user}; the member keeps the token it has"
+                );
+                let line = format!(
+                    "the token file '{shown}' changed but was not read again: {why}{user}; the \
+                     member keeps the token it has"
+                );
+                self.reread_failed = Some(why);
+                Some(line)
+            }
+        }
+    }
+
+    /// Warn, once a day, when the token expires within
+    /// [`TOKEN_WARN_BEFORE`] of `now` or has expired. Returns the line it
+    /// logged, if any.
+    fn warn_if_expiring(&mut self, now: DateTime<Utc>) -> Option<String> {
+        let expires = self.expires?;
+        let today = now.date_naive();
+        if expires - now > TOKEN_WARN_BEFORE || self.warned_on == Some(today) {
+            return None;
+        }
+        self.warned_on = Some(today);
+        let at = expires.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let when = if expires <= now {
+            format!("expired at {at}")
+        } else {
+            let left = expires - now;
+            format!(
+                "expires at {at}, in {} d {} h",
+                left.num_days(),
+                left.num_hours() % 24
+            )
+        };
+        let shown = self.path.display();
+        tracing::warn!(
+            "fleet member: the token in '{shown}' {when}; mint a new fleet-report token with the \
+             center's key and write it to that file: the member reads it again when it changes"
+        );
+        Some(format!(
+            "the token in '{shown}' {when}; mint a new fleet-report token with the center's key \
+             and write it to that file: the member reads it again when it changes"
+        ))
+    }
+
+    /// Why the center refused this token with `status` and `text`, at
+    /// `now`, and what to do.
+    fn refusal(&self, status: u16, text: &str, now: DateTime<Utc>) -> String {
+        token_refusal(&self.path, self.expires, status, text, now)
+    }
+}
+
+/// The `exp` of a token, as a time.
+fn token_expiry(token: &str) -> Option<DateTime<Utc>> {
+    crate::auth::unverified_expiry(token).and_then(|exp| DateTime::from_timestamp(exp, 0))
+}
+
+/// Why a center refused the token from `path`, which expires at `expires`,
+/// with `status` and the answer's `text`, at `now`: expired when it has, and
+/// what to do either way.
+fn token_refusal(
+    path: &Path,
+    expires: Option<DateTime<Utc>>,
+    status: u16,
+    text: &str,
+    now: DateTime<Utc>,
+) -> String {
+    let said = detail(text);
+    let cause = match expires {
+        Some(at) if at <= now => format!(
+            "; the token expired at {}",
+            at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        ),
+        _ => "; it may be revoked, signed by another key or of another scope".to_string(),
+    };
+    format!(
+        "the center refused this member's token (HTTP {status}){said}{cause}. Mint a \
+         fleet-report token with the center's key and write it to '{}': the member reads the \
+         file again when it changes, with no restart",
+        path.display()
+    )
 }
 
 /// Write one heartbeat into the spool and apply the cap.
@@ -995,33 +1461,78 @@ fn spool_heartbeat(
 ) -> Result<usize, String> {
     let seq = stream.take(spool).map_err(|e| e.to_string())?;
     let line = heartbeat_line_with(&stream.stream, seq, now, heartbeat_secs, inventory, calls);
-    super::spool::write_atomically(&spool.join(file_name(seq)), line.as_bytes())
+    super::spool::write_private(&spool.join(file_name(seq)), line.as_bytes())
         .map_err(|e| e.to_string())?;
     enforce_cap(spool, max).map_err(|e| e.to_string())
 }
 
-/// Send the spool, oldest first, until it is empty or the center cannot
-/// take more now.
-fn deliver(
-    plan: &MemberPlan,
-    tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
-    token: &str,
-    keys: Option<&super::fleet_seal::Keys>,
-) -> Pass {
-    deliver_spool(&plan.spool, keys, |body| post(&plan.url, tls, token, body))
+/// Spool files gathered into one delivery, in position order.
+#[derive(Debug, Default)]
+struct Batch {
+    /// Each file's name and the records it holds, as sent.
+    files: Vec<(String, Vec<u8>)>,
+    /// Records in all of them.
+    records: usize,
+    /// Bytes in all of them.
+    bytes: usize,
 }
 
-/// [`deliver`]'s rules, with `send` as the one step that reaches the
-/// center: its answer, or why there was none.
+impl Batch {
+    /// Whether a file of `records` records and `bytes` bytes still fits
+    /// in one ingest body ([`super::fleet_center::MAX_BATCH_RECORDS`],
+    /// [`super::fleet_center::MAX_INGEST_BYTES`]).
+    fn fits(&self, records: usize, bytes: usize) -> bool {
+        self.records + records <= super::fleet_center::MAX_BATCH_RECORDS
+            && self.bytes + bytes <= super::fleet_center::MAX_INGEST_BYTES
+    }
+
+    /// Add the file `name`, whose records are `body`.
+    fn push(&mut self, name: String, mut body: Vec<u8>) {
+        if !body.ends_with(b"\n") {
+            body.push(b'\n');
+        }
+        self.records += records_in(&body);
+        self.bytes += body.len();
+        self.files.push((name, body));
+    }
+
+    /// The one body that carries every file.
+    fn body(&self) -> Vec<u8> {
+        let mut body = Vec::with_capacity(self.bytes);
+        for (_, records) in &self.files {
+            body.extend_from_slice(records);
+        }
+        body
+    }
+}
+
+/// The records in an ingest body: its lines that are not blank.
+fn records_in(body: &[u8]) -> usize {
+    body.split(|b| *b == b'\n')
+        .filter(|line| !line.trim_ascii().is_empty())
+        .count()
+}
+
+/// Send the spool in position order, many files to a delivery, until it is
+/// empty or the center cannot take more now.
+///
+/// Files go together up to what one ingest body holds, so a spool that
+/// waited out a long outage drains in a few requests, not one per file. A
+/// center takes a body whole or refuses it whole, so a body it refuses for
+/// good is sent again one file at a time, and only the file it refuses
+/// alone moves to `failed/`. `send` is the one step that reaches the
+/// center; `refused` says why the center refused the member's token.
 fn deliver_spool(
     spool: &Path,
     keys: Option<&super::fleet_seal::Keys>,
     mut send: impl FnMut(&[u8]) -> Result<Reply, String>,
+    refused: &dyn Fn(u16, &str) -> String,
 ) -> Pass {
     let names = match waiting(spool) {
         Ok(names) => names,
         Err(e) => return Pass::Wait(format!("the spool cannot be read: {e}"), None),
     };
+    let mut batch = Batch::default();
     for name in names {
         let path = spool.join(&name);
         let Ok(body) = std::fs::read(&path) else {
@@ -1043,40 +1554,90 @@ fn deliver_spool(
         } else {
             body
         };
-        let Reply {
-            status,
-            text,
-            retry_after,
-        } = match send(&body) {
-            Ok(got) => got,
-            Err(e) => return Pass::Wait(format!("the center did not answer: {e}"), None),
-        };
-        match step(status) {
-            Step::Delivered => {
-                let _ = std::fs::remove_file(&path);
+        if !batch.files.is_empty()
+            && !batch.fits(records_in(&body), body.len() + 1)
+            && let Some(pass) = send_batch(spool, std::mem::take(&mut batch), &mut send, refused)
+        {
+            return pass;
+        }
+        batch.push(name, body);
+    }
+    if !batch.files.is_empty()
+        && let Some(pass) = send_batch(spool, batch, &mut send, refused)
+    {
+        return pass;
+    }
+    Pass::Drained
+}
+
+/// Send `batch` as one delivery and act on the answer. Returns the pass's
+/// end when the spool must wait, `None` when the next files may go.
+fn send_batch(
+    spool: &Path,
+    batch: Batch,
+    send: &mut impl FnMut(&[u8]) -> Result<Reply, String>,
+    refused: &dyn Fn(u16, &str) -> String,
+) -> Option<Pass> {
+    let Reply {
+        status,
+        text,
+        retry_after,
+    } = match send(&batch.body()) {
+        Ok(got) => got,
+        Err(e) => return Some(Pass::Wait(format!("the center did not answer: {e}"), None)),
+    };
+    match step(status) {
+        Step::Delivered => {
+            for (name, _) in &batch.files {
+                let _ = std::fs::remove_file(spool.join(name));
             }
-            Step::Refused => {
+            None
+        }
+        Step::Refused if batch.files.len() > 1 => {
+            for (name, body) in batch.files {
+                let mut alone = Batch::default();
+                alone.push(name, body);
+                if let Some(pass) = send_batch(spool, alone, send, refused) {
+                    return Some(pass);
+                }
+            }
+            None
+        }
+        Step::Refused => {
+            for (name, _) in &batch.files {
+                let path = spool.join(name);
                 tracing::warn!(
                     "fleet member: the center refused heartbeat {name} for good (HTTP \
                      {status}): {text}; it is moved to {FAILED_DIR}/"
                 );
-                let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(&name));
+                let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(name));
             }
-            Step::Unauthorized => {
-                return Pass::Wait(
-                    format!(
-                        "the center refused this member's token (HTTP {status}); mint a \
-                         fleet-report token with the center's key and restart the member"
-                    ),
-                    None,
-                );
-            }
-            Step::Retry => {
-                return Pass::Wait(format!("the center answered HTTP {status}"), retry_after);
-            }
+            None
         }
+        Step::Unauthorized => Some(Pass::Wait(refused(status, &text), None)),
+        Step::Retry => Some(Pass::Wait(
+            format!("the center answered HTTP {status}{}", detail(&text)),
+            retry_after,
+        )),
     }
-    Pass::Drained
+}
+
+/// What a center's answer says, as a clause for a log line: its problem
+/// `detail`, else its `title`, else its text; empty when there is none.
+fn detail(text: &str) -> String {
+    let text = text.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    let said = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| {
+            ["detail", "title"]
+                .iter()
+                .find_map(|key| v.get(key).and_then(|d| d.as_str()).map(str::to_string))
+        })
+        .unwrap_or_else(|| text.to_string());
+    format!(": {said}")
 }
 
 /// The body a sealed delivery holds, opened under `keys`, or why it does
@@ -1091,38 +1652,155 @@ fn ingest_path(target: &str) -> String {
     format!("{}/v1/fleet/ingest", target.trim_end_matches('/'))
 }
 
-/// `POST /v1/fleet/ingest` with `body`: the status, the start of the
-/// answer's body and the wait its `Retry-After` asks for.
+/// `POST /v1/fleet/ingest` with `body` on a connection of its own.
+#[cfg(test)]
 fn post(
     url: &super::https_client::Endpoint,
     tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
     token: &str,
     body: &[u8],
 ) -> Result<Reply, String> {
-    let path = ingest_path(&url.target);
+    Link::default().post(url, tls, token, body)
+}
+
+/// The connection to the center, kept open between deliveries while the
+/// center keeps it: a spool that drains after an outage costs the center
+/// one TLS handshake, not one per request.
+#[derive(Default)]
+struct Link {
+    /// The open connection, when there is one.
+    open: Option<std::io::BufReader<Box<dyn super::https_client::Duplex>>>,
+}
+
+/// Why an exchange got no answer, and whether it was the time running out.
+struct NoAnswer {
+    /// What failed, for the log.
+    why: String,
+    /// The center did not answer within [`DELIVERY_TIMEOUT`].
+    timed_out: bool,
+}
+
+impl Link {
+    /// `POST /v1/fleet/ingest` with `body`: the status, the start of the
+    /// answer's body and the wait its `Retry-After` asks for. A connection
+    /// kept from an earlier delivery that the center has closed since is
+    /// replaced by a new one, once.
+    fn post(
+        &mut self,
+        url: &super::https_client::Endpoint,
+        tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
+        token: &str,
+        body: &[u8],
+    ) -> Result<Reply, String> {
+        let request = request(url, token, body);
+        if let Some(mut conn) = self.open.take() {
+            match exchange_on(&mut conn, &request) {
+                Ok((reply, keep)) => {
+                    if keep {
+                        self.open = Some(conn);
+                    }
+                    return Ok(reply);
+                }
+                Err(no) if no.timed_out => return Err(no.why),
+                // The center closed the idle connection: a new one.
+                Err(_) => {}
+            }
+        }
+        let stream = super::https_client::open(url, DELIVERY_TIMEOUT, tls)?;
+        let mut conn = std::io::BufReader::new(stream);
+        let (reply, keep) = exchange_on(&mut conn, &request).map_err(|no| no.why)?;
+        if keep {
+            self.open = Some(conn);
+        }
+        Ok(reply)
+    }
+}
+
+/// The request bytes of a delivery of `body`.
+fn request(url: &super::https_client::Endpoint, token: &str, body: &[u8]) -> Vec<u8> {
     let mut request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
-         User-Agent: {}\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n",
+        "POST {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
+         User-Agent: {}\r\nContent-Type: application/x-ndjson\r\nContent-Length: {}\r\n\r\n",
+        ingest_path(&url.target),
         url.host_header(),
         super::https_client::USER_AGENT,
         body.len()
     )
     .into_bytes();
     request.extend_from_slice(body);
-    super::https_client::exchange(url, DELIVERY_TIMEOUT, tls, &request, |reader| {
-        let head = super::https_client::read_head(reader, MAX_ANSWER_BYTES, "the center's answer")?;
-        let status = super::https_client::status_of(&head)?;
-        let retry_after = super::https_client::header_value(&head, "retry-after")
-            .and_then(|v| super::https_client::retry_after(v, Utc::now()));
-        let (bytes, _) = super::https_client::read_quoted_body(reader, &head, MAX_ANSWER_BYTES);
-        let text: String = String::from_utf8_lossy(&bytes).chars().take(200).collect();
-        Ok(Reply {
+    request
+}
+
+/// Send `request` on `conn` and read the answer. Returns the reply and
+/// whether the connection can carry the next request: the answer said how
+/// long its body is, the body was read whole and the center did not close.
+fn exchange_on(
+    conn: &mut std::io::BufReader<Box<dyn super::https_client::Duplex>>,
+    request: &[u8],
+) -> Result<(Reply, bool), NoAnswer> {
+    use std::io::{BufRead as _, Write as _};
+    let failed = |what: &str, e: &std::io::Error| NoAnswer {
+        why: if is_timeout(e) {
+            format!("no answer within {} s ({what})", DELIVERY_TIMEOUT.as_secs())
+        } else {
+            format!("{what}: {}", crate::tls_files::describe(e))
+        },
+        timed_out: is_timeout(e),
+    };
+    let out = conn.get_mut();
+    out.write_all(request)
+        .and_then(|()| out.flush())
+        .map_err(|e| failed("sending the delivery", &e))?;
+    // The first byte of the answer, waited for here, so a center that does
+    // not answer is named as such and not as the system's error number.
+    match conn.fill_buf() {
+        Ok([]) => {
+            return Err(NoAnswer {
+                why: "the center closed the connection without an answer".to_string(),
+                timed_out: false,
+            });
+        }
+        Ok(_) => {}
+        Err(e) => return Err(failed("waiting for the answer", &e)),
+    }
+    let head = super::https_client::read_head(conn, MAX_ANSWER_BYTES, "the center's answer")
+        .map_err(|why| NoAnswer {
+            why,
+            timed_out: false,
+        })?;
+    let status = super::https_client::status_of(&head).map_err(|why| NoAnswer {
+        why,
+        timed_out: false,
+    })?;
+    let retry_after = super::https_client::header_value(&head, "retry-after")
+        .and_then(|v| super::https_client::retry_after(v, Utc::now()));
+    let body = super::https_client::read_body_parts(conn, &head, MAX_ANSWER_BYTES);
+    let closes = super::https_client::header_value(&head, "connection")
+        .is_some_and(|v| v.eq_ignore_ascii_case("close"));
+    let framed = super::https_client::header_value(&head, "content-length").is_some()
+        && super::https_client::header_value(&head, "transfer-encoding").is_none();
+    let keep = !closes && framed && body.short.is_none() && !body.more;
+    let text: String = String::from_utf8_lossy(&body.bytes)
+        .chars()
+        .take(200)
+        .collect();
+    Ok((
+        Reply {
             status,
             text,
             retry_after,
-        })
-    })
+        },
+        keep,
+    ))
+}
+
+/// Whether `e` is a read or write that ran out of time: a socket timeout
+/// reads as `WouldBlock` on Unix and `TimedOut` elsewhere.
+fn is_timeout(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
 }
 
 #[cfg(test)]
@@ -1405,6 +2083,25 @@ mod behavior_tests {
         Ok(dir)
     }
 
+    /// The draw that keeps the retry spacing exact.
+    fn middle() -> u32 {
+        crate::app::spool::JITTER_MIDDLE
+    }
+
+    /// The token file the refusals in these tests name.
+    const TOKEN_FILE: &str = "/run/example/member.token";
+
+    /// [`deliver_spool`] with a token that does not say when it expires.
+    fn deliver(
+        spool: &Path,
+        keys: Option<&super::super::fleet_seal::Keys>,
+        send: impl FnMut(&[u8]) -> Answer,
+    ) -> Pass {
+        deliver_spool(spool, keys, send, &|status, text| {
+            token_refusal(Path::new(TOKEN_FILE), None, status, text, Utc::now())
+        })
+    }
+
     /// The bodies a scripted center received, in order.
     type Seen = std::rc::Rc<std::cell::RefCell<Vec<String>>>;
 
@@ -1461,7 +2158,7 @@ mod behavior_tests {
     /// The wait the next try is scheduled for after one failed pass that
     /// asked for `asked`, with heartbeats `cap_secs` apart.
     fn first_wait(cap_secs: u64, asked: Option<Duration>) -> Duration {
-        let mut d = Delivery::new(cap_secs);
+        let mut d = Delivery::new(cap_secs, middle);
         let now = Instant::now();
         d.after(
             Pass::Wait("the center answered HTTP 503".into(), asked),
@@ -1539,21 +2236,48 @@ mod behavior_tests {
 
     // ── SUCCESS ─────────────────────────────────────────────────────────
 
-    /// Every waiting heartbeat goes to the center, oldest first.
+    /// Every waiting heartbeat goes to the center in one delivery, oldest
+    /// first.
     #[test]
     fn success_the_spool_is_sent_oldest_first() -> Result<(), TestError> {
         let dir = spool_with(3)?;
-        let (send, seen) = scripted(vec![ok(200), ok(200), ok(200)]);
+        let (send, seen) = scripted(vec![ok(200)]);
         assert_eq!(
-            deliver_spool(dir.path(), None, send),
+            deliver(dir.path(), None, send),
             Pass::Drained,
             "success the spool is sent oldest first"
         );
         assert_eq!(
             *seen.borrow(),
-            ["hb 1", "hb 2", "hb 3"],
-            "in position order"
+            ["hb 1\nhb 2\nhb 3"],
+            "one delivery, in position order"
         );
+        Ok(())
+    }
+
+    /// A spool that waited out an outage drains in deliveries as large as
+    /// the center takes, not one request per file: 1001 heartbeats go in
+    /// two (OPS-12).
+    #[test]
+    fn success_a_backlog_drains_in_full_deliveries() -> Result<(), TestError> {
+        let dir = spool_with(1001)?;
+        let (send, seen) = scripted(vec![ok(200), ok(200)]);
+        assert_eq!(
+            deliver(dir.path(), None, send),
+            Pass::Drained,
+            "the backlog drains"
+        );
+        let records: Vec<usize> = seen
+            .borrow()
+            .iter()
+            .map(|body| records_in(body.as_bytes()))
+            .collect();
+        assert_eq!(
+            records,
+            [crate::app::fleet_center::MAX_BATCH_RECORDS, 1],
+            "two deliveries: one full, then the rest"
+        );
+        assert!(left(dir.path())?.is_empty(), "every file was taken");
         Ok(())
     }
 
@@ -1562,7 +2286,7 @@ mod behavior_tests {
     fn success_a_delivered_heartbeat_leaves_the_spool() -> Result<(), TestError> {
         let dir = spool_with(2)?;
         let (send, _) = scripted(vec![ok(200), ok(204)]);
-        deliver_spool(dir.path(), None, send);
+        deliver(dir.path(), None, send);
         assert!(left(dir.path())?.is_empty(), "{:?}", left(dir.path())?);
         Ok(())
     }
@@ -1641,7 +2365,7 @@ mod behavior_tests {
     /// After a drained pass, the next one waits for the next heartbeat.
     #[test]
     fn success_a_drained_pass_waits_for_the_next_heartbeat() {
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         let beat = now + Duration::from_secs(30);
         d.after(Pass::Drained, now, beat);
@@ -1651,7 +2375,7 @@ mod behavior_tests {
     /// Delivery coming back after a wait is logged once, with the reason.
     #[test]
     fn success_delivery_coming_back_is_logged_with_the_reason() {
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         d.after(
             Pass::Wait("the center answered HTTP 503".into(), None),
@@ -1728,7 +2452,7 @@ mod behavior_tests {
         let dir = spool_with(2)?;
         let (send, seen) = scripted(vec![asking(503, 5)]);
         assert_eq!(
-            deliver_spool(dir.path(), None, send),
+            deliver(dir.path(), None, send),
             Pass::Wait(
                 "the center answered HTTP 503".into(),
                 Some(Duration::from_secs(5))
@@ -1786,7 +2510,7 @@ mod behavior_tests {
         let dir = spool_with(2)?;
         let (send, seen) = scripted(vec![ok(503)]);
         assert_eq!(
-            deliver_spool(dir.path(), None, send),
+            deliver(dir.path(), None, send),
             Pass::Wait("the center answered HTTP 503".into(), None),
             "failure a 5xx keeps the heartbeat and stops"
         );
@@ -1801,7 +2525,7 @@ mod behavior_tests {
         let dir = spool_with(1)?;
         let (send, _) = scripted(vec![Err("connection timed out".into())]);
         assert_eq!(
-            deliver_spool(dir.path(), None, send),
+            deliver(dir.path(), None, send),
             Pass::Wait(
                 "the center did not answer: connection timed out".into(),
                 None
@@ -1821,7 +2545,7 @@ mod behavior_tests {
     fn failure_a_401_waits_and_names_the_token() -> Result<(), TestError> {
         let dir = spool_with(2)?;
         let (send, seen) = scripted(vec![ok(401)]);
-        let Pass::Wait(why, _) = deliver_spool(dir.path(), None, send) else {
+        let Pass::Wait(why, _) = deliver(dir.path(), None, send) else {
             return Err("a 401 must wait".into());
         };
         assert!(
@@ -1841,7 +2565,7 @@ mod behavior_tests {
     fn failure_a_403_is_a_refused_token() -> Result<(), TestError> {
         let dir = spool_with(1)?;
         let (send, _) = scripted(vec![ok(403)]);
-        let Pass::Wait(why, _) = deliver_spool(dir.path(), None, send) else {
+        let Pass::Wait(why, _) = deliver(dir.path(), None, send) else {
             return Err("a 403 must wait".into());
         };
         assert!(why.contains("HTTP 403"), "{why}");
@@ -1849,13 +2573,14 @@ mod behavior_tests {
         Ok(())
     }
 
-    /// A `400` moves that heartbeat to `failed/` and the pass goes on.
+    /// A `400` for a delivery of many files sends them again one at a time;
+    /// the file refused alone moves to `failed/` and the pass goes on.
     #[test]
     fn failure_a_400_moves_the_heartbeat_to_failed() -> Result<(), TestError> {
         let dir = spool_with(2)?;
-        let (send, _) = scripted(vec![ok(400), ok(200)]);
+        let (send, seen) = scripted(vec![ok(400), ok(400), ok(200)]);
         assert_eq!(
-            deliver_spool(dir.path(), None, send),
+            deliver(dir.path(), None, send),
             Pass::Drained,
             "failure a 400 moves the heartbeat to failed"
         );
@@ -1865,6 +2590,11 @@ mod behavior_tests {
             "failure a 400 moves the heartbeat to failed"
         );
         assert!(left(dir.path())?.is_empty(), "the next one was delivered");
+        assert_eq!(
+            *seen.borrow(),
+            ["hb 1\nhb 2", "hb 1", "hb 2"],
+            "the refused delivery, then each file alone"
+        );
         Ok(())
     }
 
@@ -1873,7 +2603,7 @@ mod behavior_tests {
     fn failure_a_413_moves_the_heartbeat_to_failed() -> Result<(), TestError> {
         let dir = spool_with(1)?;
         let (send, _) = scripted(vec![ok(413)]);
-        deliver_spool(dir.path(), None, send);
+        deliver(dir.path(), None, send);
         assert_eq!(
             failed(dir.path())?,
             [file_name(1)],
@@ -2083,7 +2813,7 @@ mod behavior_tests {
     fn failure_a_refused_token_ignores_retry_after() -> Result<(), TestError> {
         let dir = spool_with(1)?;
         let (send, _) = scripted(vec![asking(401, 120)]);
-        let Pass::Wait(_, asked) = deliver_spool(dir.path(), None, send) else {
+        let Pass::Wait(_, asked) = deliver(dir.path(), None, send) else {
             return Err("a 401 must wait".into());
         };
         assert_eq!(asked, None, "failure a refused token ignores Retry-After");
@@ -2138,7 +2868,7 @@ mod behavior_tests {
         let dir = spool_with(0)?;
         let (send, seen) = scripted(Vec::new());
         assert_eq!(
-            deliver_spool(dir.path(), None, send),
+            deliver(dir.path(), None, send),
             Pass::Drained,
             "edge an empty spool sends nothing"
         );
@@ -2195,20 +2925,28 @@ mod behavior_tests {
     #[test]
     fn edge_a_vanished_heartbeat_is_passed_over() -> Result<(), TestError> {
         let dir = spool_with(3)?;
-        let second = dir.path().join(file_name(2));
+        // The first file fills a delivery alone, so it is sent when the
+        // second is read, and the third is read only after that.
+        let full = "hb\n".repeat(crate::app::fleet_center::MAX_BATCH_RECORDS);
+        std::fs::write(dir.path().join(file_name(1)), &full)?;
+        let third = dir.path().join(file_name(3));
         let mut seen = Vec::new();
         let send = |body: &[u8]| {
             seen.push(String::from_utf8_lossy(body).trim().to_string());
             // Removed after the pass listed it, before the pass reads it.
-            let _ = std::fs::remove_file(&second);
+            let _ = std::fs::remove_file(&third);
             ok(200)
         };
         assert_eq!(
-            deliver_spool(dir.path(), None, send),
+            deliver(dir.path(), None, send),
             Pass::Drained,
             "edge a vanished heartbeat is passed over"
         );
-        assert_eq!(seen, ["hb 1", "hb 3"], "the vanished one is passed over");
+        assert_eq!(
+            seen,
+            [full.trim().to_string(), "hb 2".to_string()],
+            "the vanished one is passed over"
+        );
         Ok(())
     }
 
@@ -2219,7 +2957,7 @@ mod behavior_tests {
         std::fs::write(dir.path().join(STREAM_FILE), "abc")?;
         std::fs::write(dir.path().join("notes.txt"), "x")?;
         let (send, seen) = scripted(vec![ok(200)]);
-        deliver_spool(dir.path(), None, send);
+        deliver(dir.path(), None, send);
         assert_eq!(
             *seen.borrow(),
             ["hb 1"],
@@ -2233,10 +2971,10 @@ mod behavior_tests {
     fn edge_a_failed_heartbeat_is_not_sent_again() -> Result<(), TestError> {
         let dir = spool_with(1)?;
         let (send, _) = scripted(vec![ok(400)]);
-        deliver_spool(dir.path(), None, send);
+        deliver(dir.path(), None, send);
         let (send, seen) = scripted(Vec::new());
         assert_eq!(
-            deliver_spool(dir.path(), None, send),
+            deliver(dir.path(), None, send),
             Pass::Drained,
             "edge a failed heartbeat is not sent again"
         );
@@ -2326,7 +3064,7 @@ mod behavior_tests {
     /// it: `Retry-After` is the least the next try waits.
     #[test]
     fn edge_a_short_retry_after_does_not_shorten_the_backoff() {
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         for _ in 0..3 {
             d.after(Pass::Wait("x".into(), Some(Duration::ZERO)), now, now);
@@ -2381,7 +3119,7 @@ mod behavior_tests {
     /// The same reason with a different wait is still logged once.
     #[test]
     fn edge_a_new_wait_for_the_same_reason_is_not_logged_again() {
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         let why = || "the center answered HTTP 503".to_string();
         d.after(Pass::Wait(why(), Some(Duration::from_secs(5))), now, now);
@@ -2396,7 +3134,7 @@ mod behavior_tests {
     /// heartbeat schedule and the backoff starts over.
     #[test]
     fn edge_a_drained_pass_after_an_asked_wait_starts_over() {
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         d.after(
             Pass::Wait("x".into(), Some(Duration::from_secs(5))),
@@ -2415,7 +3153,7 @@ mod behavior_tests {
     /// The first retry after a failure comes one second later.
     #[test]
     fn edge_the_first_retry_is_one_second_later() {
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         d.after(Pass::Wait("x".into(), None), now, now);
         assert_eq!(
@@ -2428,7 +3166,7 @@ mod behavior_tests {
     /// Retries double, and never wait longer than one interval.
     #[test]
     fn edge_retries_never_wait_past_one_interval() {
-        let mut d = Delivery::new(5);
+        let mut d = Delivery::new(5, middle);
         let now = Instant::now();
         for _ in 0..20 {
             d.after(Pass::Wait("x".into(), None), now, now);
@@ -2443,7 +3181,7 @@ mod behavior_tests {
     /// One reason heartbeats wait is logged once, however many passes.
     #[test]
     fn edge_the_same_reason_is_logged_once() {
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         assert!(
             d.after(Pass::Wait("down".into(), None), now, now).is_some(),
@@ -2459,7 +3197,7 @@ mod behavior_tests {
     /// A new reason is logged again.
     #[test]
     fn edge_a_new_reason_is_logged_again() {
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         d.after(Pass::Wait("down".into(), None), now, now);
         let line = d.after(Pass::Wait("HTTP 401".into(), None), now, now);
@@ -2488,7 +3226,7 @@ mod behavior_tests {
             )?;
         }
         let (send, _) = scripted(vec![ok(200), ok(200), Err("stopped".into())]);
-        deliver_spool(dir.path(), None, send);
+        deliver(dir.path(), None, send);
         let mut again = SpoolStream::open(dir.path())?;
         assert_eq!(
             again.take(dir.path())?,
@@ -2547,17 +3285,22 @@ mod behavior_tests {
             super::super::https_client::UrlUse::FLEET_REPORT,
         )?;
         let dir = spool_with(2)?;
-        let pass = deliver_spool(dir.path(), None, |body| post(&url, None, "s2.x.y", body));
+        let pass = deliver(dir.path(), None, |body| post(&url, None, "s2.x.y", body));
         let _ = stop.send(());
         center.join().map_err(|_| "the center thread panicked")??;
         let asked = Duration::from_secs(crate::app::fleet_center::RETRY_DURING_REBUILD_SECS);
         assert_eq!(
             pass,
-            Pass::Wait("the center answered HTTP 503".into(), Some(asked)),
-            "success the rebuilding center's 503 and Retry-After reach the member"
+            Pass::Wait(
+                "the center answered HTTP 503: the center is rebuilding its member list from \
+                 the history store"
+                    .into(),
+                Some(asked)
+            ),
+            "success the rebuilding center's 503, its detail and Retry-After reach the member"
         );
         assert_eq!(left(dir.path())?.len(), 2, "success the spool is kept");
-        let mut d = Delivery::new(30);
+        let mut d = Delivery::new(30, middle);
         let now = Instant::now();
         d.after(pass, now, now);
         assert_eq!(
@@ -2950,7 +3693,7 @@ mod behavior_tests {
         spool_n(dir.path(), 2)?;
         let (send, seen) = scripted(vec![ok(200)]);
         assert_eq!(
-            deliver_spool(dir.path(), Some(&spool_keys()), send),
+            deliver(dir.path(), Some(&spool_keys()), send),
             Pass::Drained,
             "success a sealed delivery is sent as its lines and removed when taken"
         );
@@ -2981,7 +3724,7 @@ mod behavior_tests {
         spool_n(dir.path(), 2)?;
         let before = std::fs::read(dir.path().join("00000000000000000001.sealed"))?;
         let (send, _) = scripted(vec![Err("refused".to_string())]);
-        let pass = deliver_spool(dir.path(), Some(&spool_keys()), send);
+        let pass = deliver(dir.path(), Some(&spool_keys()), send);
         assert_eq!(
             pass,
             Pass::Wait("the center did not answer: refused".to_string(), None),
@@ -3008,7 +3751,7 @@ mod behavior_tests {
         std::fs::write(&path, &bytes)?;
         let (send, seen) = scripted(Vec::new());
         assert_eq!(
-            deliver_spool(dir.path(), Some(&spool_keys()), send),
+            deliver(dir.path(), Some(&spool_keys()), send),
             Pass::Drained,
             "failure a delivery that does not open goes to failed and is never sent"
         );
@@ -3031,7 +3774,7 @@ mod behavior_tests {
             spool_n(dir.path(), 1)?;
             let (send, seen) = scripted(Vec::new());
             assert_eq!(
-                deliver_spool(dir.path(), keys, send),
+                deliver(dir.path(), keys, send),
                 Pass::Drained,
                 "failure a delivery under another key or with no key goes to failed"
             );
@@ -3064,18 +3807,19 @@ mod behavior_tests {
             100,
             None,
         )?;
-        let (send, seen) = scripted(vec![ok(200), ok(200), ok(200)]);
+        let (send, seen) = scripted(vec![ok(200)]);
         assert_eq!(
-            deliver_spool(dir.path(), Some(&spool_keys()), send),
+            deliver(dir.path(), Some(&spool_keys()), send),
             Pass::Drained,
             "edge heartbeats and deliveries are sent in position order"
         );
-        let kinds: Vec<&str> = seen
-            .borrow()
-            .iter()
-            .map(|body| {
-                if body.contains("\"kind\":\"call\"") {
-                    "calls"
+        let bodies = seen.borrow();
+        assert_eq!(bodies.len(), 1, "one delivery carries them all");
+        let kinds: Vec<&str> = bodies[0]
+            .lines()
+            .map(|line| {
+                if line.contains("\"kind\":\"call\"") {
+                    "call"
                 } else {
                     "heartbeat"
                 }
@@ -3083,7 +3827,7 @@ mod behavior_tests {
             .collect();
         assert_eq!(
             kinds,
-            vec!["heartbeat", "calls", "heartbeat"],
+            vec!["heartbeat", "call", "call", "heartbeat"],
             "edge heartbeats and deliveries are sent in position order"
         );
         Ok(())
@@ -3219,6 +3963,347 @@ mod behavior_tests {
             seqs,
             vec![501],
             "and holds the one record past the first 500"
+        );
+        Ok(())
+    }
+}
+
+/// The member's operation: its token renewed in place and its expiry
+/// warned of, a private spool, spread retries, a kept connection and the
+/// state it publishes (FleetOps OPS-01, OPS-11, OPS-12, OPS-15, OPS-16).
+#[cfg(test)]
+mod operation_tests {
+    use super::*;
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// A signed member token for `id` that expires at `exp`.
+    fn token_until(id: &str, exp: DateTime<Utc>) -> String {
+        crate::auth::mint(
+            crate::test_material::key_bytes("fleet-member-token"),
+            id,
+            exp.timestamp(),
+            crate::auth::AUDIENCE_API,
+            crate::auth::SCOPE_FLEET_REPORT,
+        )
+    }
+
+    /// Write `text` to `path` with `mode`.
+    fn write_mode(path: &Path, text: &str, mode: u32) -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::write(path, text)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+        Ok(())
+    }
+
+    /// The permission bits of `path`.
+    fn mode_of(path: &Path) -> Result<u32, TestError> {
+        use std::os::unix::fs::PermissionsExt as _;
+        Ok(std::fs::metadata(path)?.permissions().mode() & 0o777)
+    }
+
+    /// A token written over the token file is used from the next delivery
+    /// on, with no restart (OPS-01).
+    #[test]
+    fn a_token_written_over_the_file_is_used_without_a_restart() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("member.token");
+        let soon = token_until("edge-a", Utc::now() + chrono::TimeDelta::hours(1));
+        write_mode(&path, &soon, 0o600)?;
+        let mut token = MemberToken::new(path.clone(), read_token(&path)?);
+        assert_eq!(token.reread(), None, "an unchanged file is not read again");
+        let later = token_until("edge-a", Utc::now() + chrono::TimeDelta::days(90));
+        write_mode(&path, &format!("{later}\n\n"), 0o600)?;
+        let line = token.reread().ok_or("the changed file is read again")?;
+        assert!(line.contains("changed; its token is used"), "{line}");
+        assert_eq!(token.current(), later, "the new token is the one in use");
+        Ok(())
+    }
+
+    /// A token file that changes into one the member refuses keeps the
+    /// token in use, and says so once.
+    #[test]
+    fn a_changed_token_file_that_is_refused_keeps_the_token() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("member.token");
+        let first = token_until("edge-a", Utc::now() + chrono::TimeDelta::hours(1));
+        write_mode(&path, &first, 0o600)?;
+        let mut token = MemberToken::new(path.clone(), read_token(&path)?);
+        write_mode(&path, "two tokens\n", 0o644)?;
+        let line = token.reread().ok_or("the refusal is logged")?;
+        assert!(
+            line.contains("was not read again") && line.contains("chmod 600"),
+            "the refusal says why and what to do: {line}"
+        );
+        assert_eq!(token.reread(), None, "the same refusal is logged once");
+        assert_eq!(token.current(), first, "the token in use stays");
+        Ok(())
+    }
+
+    /// A token that expires within a week is warned of, once a day; one
+    /// with longer left is not (OPS-01).
+    #[test]
+    fn a_token_near_its_expiry_is_warned_of_once_a_day() -> Result<(), TestError> {
+        let now = Utc::now();
+        let path = PathBuf::from("/run/example/member.token");
+        let mut far = MemberToken::new(
+            path.clone(),
+            token_until("edge-a", now + chrono::TimeDelta::days(30)),
+        );
+        assert_eq!(far.warn_if_expiring(now), None, "30 days left: no warning");
+        let mut near = MemberToken::new(
+            path,
+            token_until("edge-a", now + chrono::TimeDelta::days(3)),
+        );
+        let line = near.warn_if_expiring(now).ok_or("3 days left: a warning")?;
+        assert!(
+            line.contains("expires at") && (line.contains("in 2 d") || line.contains("in 3 d")),
+            "the warning says when: {line}"
+        );
+        assert!(
+            line.contains("/run/example/member.token"),
+            "and names the file to write: {line}"
+        );
+        assert_eq!(
+            near.warn_if_expiring(now + chrono::TimeDelta::minutes(5)),
+            None,
+            "once a day"
+        );
+        assert!(
+            near.warn_if_expiring(now + chrono::TimeDelta::days(1))
+                .is_some(),
+            "and again the next day"
+        );
+        Ok(())
+    }
+
+    /// A refused token that has expired says so, with the time, rather
+    /// than the generic refusal (OPS-01, OPS-15).
+    #[test]
+    fn a_refused_expired_token_says_it_expired() {
+        let now = Utc::now();
+        let token = MemberToken::new(
+            PathBuf::from("/run/example/member.token"),
+            token_until("edge-a", now - chrono::TimeDelta::hours(1)),
+        );
+        let why = token.refusal(401, "", now);
+        assert!(why.contains("the token expired at"), "{why}");
+        assert!(why.contains("with no restart"), "{why}");
+        let fresh = MemberToken::new(
+            PathBuf::from("/run/example/member.token"),
+            token_until("edge-a", now + chrono::TimeDelta::days(1)),
+        );
+        let why = fresh.refusal(403, "{\"detail\":\"scope\"}", now);
+        assert!(
+            !why.contains("expired") && why.contains("HTTP 403"),
+            "a live token is not called expired: {why}"
+        );
+    }
+
+    /// The spool directory is the member's alone and its files are `0600`,
+    /// whatever the umask; a spool an earlier release created open is
+    /// narrowed (OPS-16).
+    #[test]
+    fn the_spool_is_private_whatever_the_umask() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir()?;
+        let spool = dir.path().join("spool");
+        std::fs::create_dir(&spool)?;
+        std::fs::set_permissions(&spool, std::fs::Permissions::from_mode(0o775))?;
+        let mut stream = SpoolStream::open(&spool)?;
+        assert_eq!(mode_of(&spool)?, 0o700, "the spool directory is narrowed");
+        spool_heartbeat(
+            &spool,
+            &mut stream,
+            &serde_json::json!({}),
+            Utc::now(),
+            30,
+            10,
+            None,
+        )?;
+        for name in [file_name(1).as_str(), STREAM_FILE, SEQ_FILE] {
+            assert_eq!(
+                mode_of(&spool.join(name))? & 0o077,
+                0,
+                "{name} is readable by its owner alone"
+            );
+        }
+        let fresh = dir.path().join("new/spool");
+        SpoolStream::open(&fresh)?;
+        assert_eq!(mode_of(&fresh)?, 0o700, "a new spool directory is 0700");
+        Ok(())
+    }
+
+    /// Retries are spread by up to a fifth either way, and the middle draw
+    /// keeps the spacing exact (OPS-12).
+    #[test]
+    fn retries_are_spread_by_a_fifth() {
+        use crate::app::spool::{JITTER_MIDDLE, jittered};
+        let ten = Duration::from_secs(10);
+        assert_eq!(jittered(ten, 0), Duration::from_secs(8), "the low end");
+        assert_eq!(jittered(ten, 400), Duration::from_secs(12), "the high end");
+        assert_eq!(jittered(ten, JITTER_MIDDLE), ten, "the middle");
+        let spread: std::collections::BTreeSet<Duration> =
+            (0..1000).map(|_| jittered(ten, system_draw())).collect();
+        assert!(spread.len() > 10, "random draws spread: {}", spread.len());
+        assert!(
+            spread
+                .iter()
+                .all(|d| (Duration::from_secs(8)..=Duration::from_secs(12)).contains(d)),
+            "and stay within a fifth"
+        );
+    }
+
+    /// A reason whose numbers change from one try to the next (a
+    /// certificate valid "in N seconds") is logged once (OPS-15).
+    #[test]
+    fn a_reason_whose_numbers_change_is_logged_once() {
+        let mut d = Delivery::new(30, || crate::app::spool::JITTER_MIDDLE);
+        let now = Instant::now();
+        let why = |n: u32| format!("the certificate is valid only in {n} seconds");
+        assert!(
+            d.after(Pass::Wait(why(7193), None), now, now).is_some(),
+            "the first try is logged"
+        );
+        assert_eq!(
+            d.after(Pass::Wait(why(7188), None), now, now),
+            None,
+            "the same reason with another number is not logged again"
+        );
+        assert_eq!(
+            d.waiting.as_deref(),
+            Some(why(7188).as_str()),
+            "the state shows the newest text"
+        );
+    }
+
+    /// A center that does not answer is named as such, with the time it was
+    /// given, not as the system's error number (OPS-15).
+    #[test]
+    fn a_center_that_does_not_answer_is_named_as_such() -> Result<(), TestError> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let client = std::net::TcpStream::connect(addr)?;
+        let (_held, _) = listener.accept()?;
+        client.set_read_timeout(Some(Duration::from_millis(50)))?;
+        let stream: Box<dyn super::super::https_client::Duplex> = Box::new(client);
+        let mut conn = std::io::BufReader::new(stream);
+        let Err(no) = exchange_on(&mut conn, b"POST / HTTP/1.1\r\n\r\n") else {
+            return Err("a silent center is no answer".into());
+        };
+        assert!(no.timed_out, "the time ran out: {}", no.why);
+        assert!(
+            no.why.starts_with("no answer within 10 s") && !no.why.contains("os error"),
+            "{}",
+            no.why
+        );
+        Ok(())
+    }
+
+    /// A center that keeps the connection open is sent every delivery on
+    /// that one connection (OPS-12).
+    #[test]
+    fn deliveries_share_one_kept_connection() -> Result<(), TestError> {
+        use std::io::{BufRead as _, Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let center = std::thread::spawn(move || -> std::io::Result<usize> {
+            let (sock, _) = listener.accept()?;
+            sock.set_read_timeout(Some(Duration::from_secs(5)))?;
+            let mut reader = std::io::BufReader::new(sock.try_clone()?);
+            let mut writer = sock;
+            let mut answered = 0;
+            while answered < 3 {
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line)? == 0 {
+                        return Ok(answered);
+                    }
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = v.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; length];
+                reader.read_exact(&mut body)?;
+                writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")?;
+                answered += 1;
+            }
+            Ok(answered)
+        });
+        let url = super::super::https_client::Endpoint::parse(
+            &format!("http://127.0.0.1:{port}"),
+            super::super::https_client::UrlUse::FLEET_REPORT,
+        )?;
+        let mut link = Link::default();
+        for n in 0..3 {
+            let reply = link.post(&url, None, "s2.x.y", format!("hb {n}\n").as_bytes())?;
+            assert_eq!(reply.status, 200, "delivery {n} was taken");
+        }
+        drop(link);
+        let answered = center.join().map_err(|_| "the center thread panicked")??;
+        assert_eq!(answered, 3, "one connection carried all three deliveries");
+        Ok(())
+    }
+
+    /// A refused token's wait carries the center's detail; a `503` carries
+    /// its detail too (OPS-15).
+    #[test]
+    fn a_retry_names_the_centers_detail() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir_all(dir.path().join(FAILED_DIR))?;
+        std::fs::write(dir.path().join(file_name(1)), "hb 1\n")?;
+        let pass = deliver_spool(
+            dir.path(),
+            None,
+            |_| {
+                Ok(Reply {
+                    status: 503,
+                    text: "{\"detail\":\"the store is full\"}".to_string(),
+                    retry_after: None,
+                })
+            },
+            &|_, _| String::new(),
+        );
+        assert_eq!(
+            pass,
+            Pass::Wait(
+                "the center answered HTTP 503: the store is full".into(),
+                None
+            ),
+            "the detail is in the reason"
+        );
+        Ok(())
+    }
+
+    /// The census counts what waits, the call batches among it, the oldest
+    /// file's time and the failed files (OPS-11).
+    #[test]
+    fn the_census_counts_the_spool() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let failed = dir.path().join(FAILED_DIR);
+        std::fs::create_dir_all(&failed)?;
+        std::fs::write(dir.path().join(file_name(1)), "hb 1\n")?;
+        std::fs::write(
+            dir.path().join(crate::app::fleet_calls::batch_file_name(2)),
+            "sealed",
+        )?;
+        std::fs::write(failed.join(file_name(0)), "hb 0\n")?;
+        let census = Census::of(dir.path());
+        assert_eq!(
+            (census.files, census.call_batches, census.failed),
+            (2, 1, 1),
+            "{census:?}"
+        );
+        assert!(census.oldest.is_some(), "the oldest file has a time");
+        assert_eq!(
+            Census::of(&dir.path().join("absent")),
+            Census::default(),
+            "a spool that cannot be read counts nothing"
         );
         Ok(())
     }

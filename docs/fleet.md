@@ -542,12 +542,18 @@ used.
 
   ```bash
   sipnab --mint-token --token-scope fleet-report --token-id edge-a \
-    --api-signing-key-file /etc/sipnab/center.signing --api-token-ttl 2592000
+    --api-signing-key-file /etc/sipnab/center.signing --api-token-ttl 7776000
   ```
 
   It prints one token, starting `s2.`. A `fleet-report` token reaches the
   center's ingest and nothing else, on the center and on every other sipnab.
   Give each member its own token, so revoking one leaves the others working.
+
+  A `fleet-report` token needs `--api-token-ttl`: sipnab refuses to mint one
+  without it, because a member whose token expires stops reporting. 7776000
+  seconds is 90 days. Plan to renew the token before then
+  ([Renew a member's token](#renew-a-members-token)). The member warns once
+  a day during the last 7 days.
 
 - **[center]** A token that reads the members list has scope `inventory`, as
   for `sipnab fleet inventory`:
@@ -562,10 +568,29 @@ used.
 A member writes its inventory as a heartbeat every `[fleet] heartbeat_secs`
 (default 30) into its spool directory, and sends the spool to the center,
 oldest first. While the center is away the heartbeats wait, and the capture
-goes on: the member runs on a thread of its own and the capture never waits
-on it. The spool keeps at most `[fleet] spool_max_files` (default 2880, a day
+goes on: the member runs on threads of its own and the capture never waits
+on them. The spool keeps at most `[fleet] spool_max_files` (default 2880, a day
 at 30 s) and drops the oldest past that. A heartbeat the center refuses for
 good (`400`, `413`) moves to `failed/` in the spool.
+
+How the member sends its spool:
+
+- **Many files in one request.** One request carries up to 1000 records or
+  4 MiB, the most the center's ingest takes. A spool that waited out a day
+  of outage drains in a few requests, not one request per file.
+- **One connection.** The member keeps its connection to the center open
+  between requests while the center keeps it, so a draining spool costs the
+  center one TLS handshake.
+- **Its own thread.** Delivery runs beside the heartbeat, so a slow center
+  never delays the next heartbeat.
+- **Spread retries.** The member spreads each wait between tries by up to a
+  fifth either way, so members that lost the center together do not all come
+  back in the same second.
+
+The member creates its spool directory mode `0700` and its files `0600`,
+whatever the process `umask`. When the member starts, it narrows to `0700` a
+spool directory that an earlier release created with more. Heartbeats carry
+the member's inventory.
 
 The output below comes from a second run on 2026-11-07 on one host: the
 center on `127.0.0.1:8444` over HTTPS, and `edge-a` reading a capture file
@@ -592,10 +617,12 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
   plain HTTP to another machine and does not start (exit `2` for a flag, `1`
   for a key).
 
-- **[member]** Start the run as usual. It logs where it reports:
+- **[member]** Start the run as usual. It logs where it reports, what it
+  pushes and when its token expires. This line comes from a run on
+  2026-12-19 with its spool under `/tmp/FleetRun/run/var`:
 
   ```text
-  INFO sipnab::app::fleet_member: fleet member reporting to https://127.0.0.1:8444/ every 5 s, spool 'fleet-spool'
+  INFO sipnab::app::fleet_member: fleet member reporting to https://127.0.0.1:19970/ every 5 s, spool '/tmp/FleetRun/run/var/spool-r', call records: none, rollups: every 60 s, token expires at 2027-03-19T14:18:45Z
   ```
 
 - **[controller]** The center lists the member, with the member's own
@@ -640,12 +667,15 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
 
 - **`the center refused this member's token (HTTP 401)`.** The token was not
   minted with this center's key, it expired, or the center revoked its id.
-  The heartbeats wait in the spool. Mint a new token on the center (step 2),
-  put it in the token file, and restart the member: the member reads the
-  token once, at start.
+  The message says `the token expired at <time>` when it has expired. The
+  heartbeats wait in the spool. Mint a new token on the center (step 2) and
+  write it over the token file. The member reads the file again when it
+  changes, with no restart
+  ([Renew a member's token](#renew-a-members-token)).
 - **`the center did not answer`.** The center is down, or a firewall drops
   the member's connections. The heartbeats wait; nothing needs doing on the
-  member once the center is back.
+  member once the center is back. `no answer within 10 s` names a center
+  that took the connection and did not answer.
 - **`the center answered HTTP 503`.** The center is starting and rebuilds
   its member list, or its rate limit refused the member. The heartbeats
   wait, and the member tries again after 1 s, 2 s, 4 s and so on, at most
@@ -658,6 +688,93 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
 - **`the spool holds [fleet] spool_max_files`.** The center was away long
   enough to fill the spool, and the member dropped the oldest heartbeats. A newer
   heartbeat says everything an older one did.
+
+### Renew a member's token
+
+**Purpose.** A member's token expires at the time its `--api-token-ttl` set
+when the center minted it. From then on the center refuses it and the member's
+records wait in its spool. Write a new token before that time, and the
+member goes on without a restart.
+
+**Before you start.**
+
+- The center's signing key, on the center.
+- Write access to the member's token file (`[fleet] report_token_file`).
+
+**Steps:**
+
+1. **[member]** Read when the token expires. The member's inventory has it
+   as `fleet_report.token_expires_at`, and the center lists it for each
+   member under `self_reported.inventory.fleet_report`. A scrape of the member's
+   `/metrics` has it as `sipnab_fleet_report_token_expires_timestamp_seconds`.
+   From 7 days before, the member logs a warning once a day. This line and
+   the one under **Verify** come from a run on 2026-12-19 on one host, the
+   token file under `/tmp/FleetRun/run/etc`:
+
+   ```text
+   WARN sipnab::app::fleet_member: fleet member: the token in '/tmp/FleetRun/run/etc/edge-r.report.token' expires at 2026-12-25T14:17:38Z, in 5 d 23 h; mint a new fleet-report token with the center's key and write it to that file: the member reads it again when it changes
+   ```
+
+2. **[center]** Mint a new token with the same id (step 2):
+
+   ```bash
+   sipnab --mint-token --token-scope fleet-report --token-id edge-a \
+     --api-signing-key-file /etc/sipnab/center.signing --api-token-ttl 7776000
+   ```
+
+3. **[member]** Write it to a new file beside the token file, mode `0600`,
+   owned by the user the run reads it as, then rename it over the token file:
+
+   ```bash
+   # Run all of these, in order.
+   install -m 600 -o sipnab /dev/null /etc/sipnab/fleet/edge-a.report.token.new
+   printf '%s\n' "$TOKEN" > /etc/sipnab/fleet/edge-a.report.token.new
+   mv /etc/sipnab/fleet/edge-a.report.token.new /etc/sipnab/fleet/edge-a.report.token
+   ```
+
+   The rename replaces the file at once, so the member never reads half a
+   token.
+
+**Verify:** the member logs that it uses the new token, with its expiry:
+
+```text
+INFO sipnab::app::fleet_member: fleet member: the token file '/tmp/FleetRun/run/etc/edge-r.report.token' changed; its token is used from now on (token expires at 2027-03-19T14:18:51Z)
+```
+
+Its inventory's `fleet_report.token_expires_at` shows the new time at the
+next delivery.
+
+**Troubleshoot:**
+
+- **`changed but was not read again`.** The run's user
+  cannot read the new file, other users can read it, or it does not
+  hold one token on one line. The member keeps the old token. Fix the file;
+  the member reads it again when it changes again.
+- **The center still answers `401`.** Someone minted the new token with another
+  key, or its id is in the center's `--revoked-file`. Mint it with the
+  center's `--signing-key-file`, and remove the id from the revoked file.
+
+### What a member shows about its reporting
+
+A member's inventory (`GET /v1/inventory`, the MCP `fleet_inventory` tool, and
+each heartbeat it sends) has a `fleet_report` object while the run is a
+member:
+
+| Field | Meaning |
+|---|---|
+| `center` | The center's URL. |
+| `state` | `delivering`, or `waiting` while the center cannot take the spool. |
+| `waiting_reason` | Why the spool waits, as the `heartbeats wait in the spool` line says. |
+| `waiting_files` | Files waiting in the spool, of every kind. |
+| `waiting_call_batches` | Of those, sealed files of call records. |
+| `oldest_waiting_at` | When the member wrote the oldest waiting file, on the member's clock. |
+| `failed_files` | Files the center refused for good, in `failed/`. |
+| `last_delivered_at` | When the center last took a delivery. |
+| `last_status` | The HTTP status of the center's last answer. |
+| `token_expires_at` | When the member's token expires, read from the token. |
+
+The member's `/metrics` publishes the same as `sipnab_fleet_report_*` series
+([Prometheus metrics](prometheus-metrics.md#fleet-member-reporting)).
 
 ### Push call records to the center
 

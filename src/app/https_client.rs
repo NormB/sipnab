@@ -249,6 +249,36 @@ pub(crate) fn exchange<T>(
     over(rustls::StreamOwned::new(conn, sock), request, read)
 }
 
+/// A connection a caller keeps between requests: plain TCP or TLS over it.
+#[cfg(feature = "api")]
+pub(crate) trait Duplex: Read + Write + Send {}
+
+#[cfg(feature = "api")]
+impl<T: Read + Write + Send> Duplex for T {}
+
+/// Connect to `endpoint`, over TLS with `tls` when it is `https://`, and
+/// return the connection for the caller to keep.
+///
+/// # Errors
+///
+/// As [`exchange`], before anything is sent.
+#[cfg(feature = "api")]
+pub(crate) fn open(
+    endpoint: &Endpoint,
+    timeout: Duration,
+    tls: Option<&Arc<rustls::ClientConfig>>,
+) -> Result<Box<dyn Duplex>, String> {
+    let sock = connect(endpoint, timeout)?;
+    if !endpoint.tls {
+        return Ok(Box::new(sock));
+    }
+    let config = tls.cloned().ok_or("no TLS configuration")?;
+    let name = rustls::pki_types::ServerName::try_from(endpoint.host.clone())
+        .map_err(|e| format!("'{}' is not a certificate name: {e}", endpoint.host))?;
+    let conn = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
+    Ok(Box::new(rustls::StreamOwned::new(conn, sock)))
+}
+
 /// [`exchange`] over one stream.
 fn over<T>(
     stream: impl Read + Write,

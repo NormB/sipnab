@@ -113,11 +113,69 @@ pub fn classify(status: u16, can_replace: bool, delivered: (u16, u16)) -> Verdic
 /// and the error says it may not survive a crash
 /// ([`crate::capture::atomic::sync_parent_dir`]).
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_staged(path, bytes, None)
+}
+
+/// [`write_atomically`] for a file only its owner may read: created `0600`
+/// whatever the process umask, so a record waits as private as the spool
+/// directory it sits in ([`create_private_dir`]).
+///
+/// # Errors
+///
+/// As [`write_atomically`].
+#[cfg(feature = "api")]
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_staged(path, bytes, Some(0o600))
+}
+
+/// Create the spool directory `path` and those above it that are missing,
+/// for the owner alone (`0700`), and narrow it to `0700` when it exists
+/// with more: a spool created by an earlier release took the umask.
+///
+/// # Errors
+///
+/// The directory cannot be created, read or narrowed.
+#[cfg(feature = "api")]
+pub(crate) fn create_private_dir(path: &Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+        builder.mode(0o700);
+        builder.create(path)?;
+        let mode = std::fs::metadata(path)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o700))?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    builder.create(path)
+}
+
+/// The draw that leaves a delay as it is ([`jittered`]).
+#[cfg(feature = "api")]
+pub const JITTER_MIDDLE: u32 = 200;
+
+/// `delay` spread by up to a fifth either way, by `draw`, a uniformly random
+/// number: members that lost one center together do not all try it again
+/// in the same second. The spread is in thousandths, 800 to 1200 of them,
+/// so [`JITTER_MIDDLE`] keeps the delay exactly.
+#[cfg(feature = "api")]
+#[must_use]
+pub fn jittered(delay: Duration, draw: u32) -> Duration {
+    delay * (800 + draw % 401) / 1000
+}
+
+/// The one staged write: created with `mode` when one is given (then the
+/// umask is set aside by a `chmod` of the staged file before it is filled).
+fn write_staged(path: &Path, bytes: &[u8], mode: Option<u32>) -> std::io::Result<()> {
     let name = path
         .file_name()
         .map_or_else(|| "record".into(), |n| n.to_string_lossy().into_owned());
     let staged = path.with_file_name(format!(".{name}.partial"));
-    let result = std::fs::File::create(&staged)
+    let result = create_staged(&staged, mode)
         .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
         .and_then(|()| std::fs::rename(&staged, path))
         .and_then(|()| crate::capture::atomic::sync_parent_dir(path));
@@ -125,6 +183,29 @@ pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()>
         let _ = std::fs::remove_file(&staged);
     }
     result
+}
+
+/// The staged file, truncated, with `mode` when one is given.
+fn create_staged(staged: &Path, mode: Option<u32>) -> std::io::Result<std::fs::File> {
+    let Some(mode) = mode else {
+        return std::fs::File::create(staged);
+    };
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        options.mode(mode);
+        let file = options.open(staged)?;
+        // A staged file left by a crash keeps its old mode through the open.
+        file.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        options.open(staged)
+    }
 }
 
 /// Sleep for `interval` in short steps. Returns `false` as soon as `stop`

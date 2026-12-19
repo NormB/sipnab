@@ -3405,7 +3405,9 @@ The listed options let an MCP (Model Context Protocol) client act on the sipnab 
 - from `--api-token-ttl` when the configuration has a REST API signing key;
 - otherwise from `--mcp-token-ttl`.
 
-That value is 0 or negative. `{ttl}` is the value in seconds. Both flags default to 3600.
+That value is 0 or negative. `{ttl}` is the value in seconds. Both flags
+default to 3600 when not given, except that `--token-scope fleet-report`
+refuses a token with no `--api-token-ttl`.
 
 **What to do:** Give a positive number of seconds to the flag that applies, for example `--api-token-ttl 3600`.
 
@@ -5768,14 +5770,50 @@ someone else may have read it, create a new key and name that one.
 
 ### `fleet member: {what} not written to the spool: {e}`
 
-A warning. `{what}` is `call records were` or `a rollup was`. The member
-selected ended calls, or closed a rollup interval, and could not write the
-delivery to its spool: the directory does not exist, the disk is full, or
-the system random source failed. That delivery is not sent. The capture
-goes on.
+A warning. `{what}` is `a heartbeat was`, `call records were` or `a rollup
+was`. The member wrote a heartbeat, selected ended calls, or closed a rollup
+interval, and could not write it to its spool: the directory does not
+exist, the disk is full, or the system random source failed. That file is
+not sent. The member writes the next heartbeat at the next interval. The
+capture goes on.
 
 **What to do:** Check that `[fleet] spool_dir` exists, is writable by the
 sipnab user and has free space.
+
+### `fleet member: not reporting: the delivery thread did not start: {e}`
+
+The member could not start the thread that sends its spool. The system is
+short of threads or memory. The member does not report, and the capture goes
+on.
+
+**What to do:** Check the user's process and memory limits, and restart the
+run.
+
+### `fleet member: the token in '{shown}' {when}; mint a new fleet-report token with the center's key and write it to that file: the member reads it again when it changes`
+
+A warning, logged once a day from 7 days before the member's token expires.
+`{when}` is `expires at <time>, in <days> d <hours> h`, or `expired at
+<time>` once it has. The member reads the time from the token itself. The
+center refuses the token from that time on, and the member's records wait in
+its spool. The member's inventory carries the same time as
+`fleet_report.token_expires_at`.
+
+**What to do:** On the center, mint a new token for the member with
+`--api-token-ttl`, and write it over the member's token file. The member
+uses it from its next delivery, with no restart.
+[Renew a member's token](@/docs/fleet.md#renew-a-member-s-token) shows the steps.
+
+### `fleet member: the token file '{shown}' changed but was not read again: {why}{user}; the member keeps the token it has`
+
+A warning, logged once per reason. The member's token file changed, and the
+member could not use what it holds now. `{why}` says why, with the same text
+as at the start: the run cannot read the file, other users can read it, or it
+does not hold one token on one line. For a run that dropped privileges,
+`{user}` names the user that reads the file now. The member goes on with the
+token it had, and reads the file again when it changes again.
+
+**What to do:** Write one token on one line to the file, mode `0600`, owned
+by the user the run reads it as.
 
 ### `[fleet] rollup_secs {secs} is outside 0 to {MAX_ROLLUP_SECS}; 0 sends no rollup`
 
@@ -5836,37 +5874,42 @@ or memory, and the run stops.
 ### `fleet member: heartbeats wait in the spool: {why}`
 
 A warning, logged once when the member stops being able to deliver and again
-when the reason changes. `{why}` is `the center did not answer: <reason>` for
-a center that is down, unreachable or not trusted, `the center refused this
-member's token (HTTP 401)` for a token the center does not accept, or `the
-center answered HTTP <status>`. The heartbeats stay in the spool, and the
-member tries again after 1 s, then 2 s, 4 s and so on, at most one
-`[fleet] heartbeat_secs` apart. A line `the center takes heartbeats again`
-follows when the spool drains. `the center answered HTTP 503` comes, among
-other causes, from a center that is starting and
-[rebuilds its member list](#a-503-while-the-center-starts).
-The member does not read the answer's `Retry-After`.
+when the reason changes. Numbers in the reason do not count as a change.
+`{why}` is one of these:
 
-**What to do:** For a refused token, mint a new one on the center and restart
-the member. Otherwise, bring the center back or let the member reach it.
+- `the center did not answer: <reason>` for a center that is down,
+  unreachable or not trusted. `no answer within 10 s` names a center that
+  took the connection and did not answer.
+- `the center refused this member's token (HTTP 401)` for a token the center
+  does not accept, followed by the center's detail. The text adds `the token
+  expired at <time>` when the token has expired.
+- `the center answered HTTP <status>`, followed by the detail of the
+  center's answer when it has one.
+
+The files stay in the spool. The member tries again after about 1 s, then 2
+s, 4 s and so on, at most one `[fleet] heartbeat_secs` apart. The member
+spreads each wait by up to a fifth either way, so members that lost one
+center do not all come back in the same second. A wait that the answer's `Retry-After`
+asks for is the least the member waits, up to 300 s. A line `the center
+takes heartbeats again` follows when the spool drains. `the center answered
+HTTP 503` comes, among other causes, from a center that is starting and
+[rebuilds its member list](#a-503-while-the-center-starts).
+
+**What to do:** For a refused token, mint a new one on the center and write
+it over the member's token file. The member reads the file again when it
+changes. Otherwise, bring the center back or let the member reach it.
 
 ### `fleet member: the center refused heartbeat {name} for good (HTTP {status}): {text}; it is moved to {FAILED_DIR}/`
 
 A warning. The center answered a `4xx` other than `401` and `403`, such as
 `400` for a record it does not read, so sending the file again cannot help.
-`{FAILED_DIR}` is `failed`, in the spool.
+`{FAILED_DIR}` is `failed`, in the spool. The member sends many files in one
+delivery. When the center refuses such a delivery, the member sends each of
+its files again alone, and only the file the center refuses alone moves to
+`failed/`.
 
 **What to do:** Run the same sipnab version on the member and the center, or
 a newer one on the center.
-
-### `fleet member: a heartbeat was not written to the spool: {e}`
-
-A warning. The member could not write a heartbeat file, for the system's
-reason in the message, such as a full disk. It tries again at the next
-interval.
-
-**What to do:** Free space on the spool's file system, or fix its
-permissions.
 
 ### `fleet member: the spool holds [fleet] spool_max_files {}; the oldest {dropped} file(s) were dropped`
 

@@ -737,8 +737,7 @@ Read one REST API HMAC signing key from a file (contents trimmed). Prepended to 
 Revocation denylist file for REST API tokens: one revoked token id per line (blanks and \fB#\fR comments ignored). Reloaded when the file changes.
 .TP
 \fB\-\-api\-token\-ttl\fR \fISECS\fR
-TTL in seconds for a minted REST API token (used with \-\-mint\-token).
-Default: \fB3600\fR.
+TTL in seconds for a minted REST API token (used with \-\-mint\-token). 3600 when not given, except that a \fB\-\-token\-scope fleet\-report\fR token needs it given.
 .TP
 \fB\-\-api\-tls\-cert\fR \fIFILE\fR
 Serve the REST API over HTTPS with this certificate chain (PEM, leaf first). Needs \-\-api\-tls\-key. TLS 1.2 and 1.3 (TLS 1.3 alone under \fB\-\-tls\-profile cnsa2\fR); ALPN http/1.1.
@@ -790,7 +789,7 @@ REST requests one client IP may make per second (\fB0\fR = unlimited, default 10
 Report this run's heartbeat to a fleet center (\fBsipnab fleet serve\fR) at this URL: \fBhttps://HOST:PORT\fR, or \fBhttp://\fR to loopback only. Each heartbeat carries this run's inventory (\fBGET /v1/inventory\fR) and waits in \-\-fleet\-spool\-dir until the center takes it. Overrides \fB[fleet] report_url\fR. See docs/fleet.md.
 .TP
 \fB\-\-fleet\-report\-token\-file\fR \fIFILE\fR
-The file holding this member's \fBfleet\-report\fR token, minted with the center's key and the member's name as \-\-token\-id. Readable by this user only; read again for every delivery, so a new token needs no restart. Overrides \fB[fleet] report_token_file\fR.
+The file holding this member's \fBfleet\-report\fR token, minted with the center's key and the member's name as \-\-token\-id. Readable by this user only; read again when it changes, so a new token needs no restart. Overrides \fB[fleet] report_token_file\fR.
 .TP
 \fB\-\-fleet\-report\-ca\-file\fR \fIFILE\fR
 A PEM CA file to trust for the center instead of the host's CA bundle. Overrides \fB[fleet] report_ca_file\fR.
@@ -840,8 +839,7 @@ Read one HTTP MCP HMAC signing key from a file (contents trimmed). Prepended to 
 Revocation denylist file for HTTP MCP tokens: one revoked token id per line (blanks and \fB#\fR comments ignored). Reloaded when the file changes.
 .TP
 \fB\-\-mcp\-token\-ttl\fR \fISECS\fR
-TTL in seconds for a minted HTTP MCP token (used with \-\-mint\-token).
-Default: \fB3600\fR.
+TTL in seconds for a minted HTTP MCP token (used with \-\-mint\-token). 3600 when not given.
 .TP
 \fB\-\-mcp\-audit\-file\fR \fIFILE\fR
 Append every MCP tool call to this file, one JSON record per line.

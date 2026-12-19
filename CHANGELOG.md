@@ -26,12 +26,28 @@ entry that carries them.
   - Limit: a list holds 16 values of 256 bytes; the member leaves a longer value out whole and counts it in `left_out`.
   - Limit: a center of 0.5.299 or earlier ignores `keys`; this center reads its older files as rows without keys.
   - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
+- **A fleet member reads its token file again when it changes, and warns before expiry.**
+  - Effect: a token written over `report_token_file` is used from the next delivery, with no restart.
+  - Effect: from 7 days before the token's `exp`, the member warns once a day; an expired refusal names the time.
+  - Effect: the inventory's `fleet_report` and the `sipnab_fleet_report_*` gauges show delivery state and token expiry.
+  - Docs: [Renew a member's token](docs/fleet.md#renew-a-members-token)
 
 ### Changed
 
 - **The published binary size ceiling is 28 MiB, up from 27 MiB.**
   - Was: the x86_64-musl binary measured 28,229,344 bytes at 0.5.299, 82,208 bytes under 27 MiB.
   - Docs: [Install](docs/install.md).
+- **`--mint-token --token-scope fleet-report` refuses a token without `--api-token-ttl`.**
+  - Was: the 3600 s default applied, so a member minted without a lifetime stopped reporting after an hour.
+  - Do: give the lifetime, for example `--api-token-ttl 7776000` (90 days); other scopes keep the 3600 s default.
+  - Limit: an owner decision (FleetOps OPS-01); this is the stricter answer the review recommended.
+  - Docs: [Run a fleet center](docs/fleet.md#step-2-mint-a-token-for-each-member-and-for-each-reader)
+- **A fleet member sends many spool files per request over one kept connection.**
+  - Was: one file per request on a new TLS connection; 2000 heartbeats took 58.5 s to drain.
+  - Effect: up to 1000 records or 4 MiB per request, on a thread of its own; 2001 heartbeats drained in 1.9 s.
+  - Effect: retries are spread by up to a fifth; a center that does not answer reads `no answer within 10 s`.
+  - Effect: a wait reason is logged once however its numbers change, and carries the center's `detail`.
+  - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
 - **`tfps_dropped` and `GET /v1/tfps/dropped` read TFPS master's `dropped` answer.**
   - Was: sipnab read `dropped`, `rule` and `last_request`, a shape no TFPS prints.
   - Effect: Rows carry `drops`, `events`, `first_seen`, `last_seen`, `last_port`, `last_len`, `last_proto`, `last_line`, `reason`, `detail` and `source`.
@@ -46,6 +62,10 @@ entry that carries them.
   - Limit: a center of 0.5.299 or earlier refuses every call record file of 0.5.300 or later; upgrade it again to read them.
   - Limit: the owner chose this tolerant reader, as the operational review recommended.
   - Docs: [Roll a center back to an earlier release](docs/fleet.md#roll-a-center-back-to-an-earlier-release)
+- **A fleet member's spool is private whatever the process umask.**
+  - Was: the spool directory and its files took the umask: `0775` and `0664` under a common one.
+  - Effect: the directory is `0700` and its files `0600`; an existing spool directory is narrowed at start.
+  - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
 - **`generate_fail2ban_rule` no longer calls sipnab's starting values fail2ban's own defaults.**
   - Effect: Its description and caveat call `maxretry` 3, `findtime` 600 and `bantime` 3600 sipnab's choice.
   - Effect: The caveat names fail2ban's own defaults, 5, 10m and 10m.

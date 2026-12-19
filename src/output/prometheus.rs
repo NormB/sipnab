@@ -423,6 +423,9 @@ pub struct PrometheusMetrics {
     pub hep_listener: Option<crate::capture::hep_roster::HepListenerCounts>,
     /// The `--hep-send` exporter's counts, when this run exports.
     pub hep_export: Option<crate::capture::hep_export::HepExportSnapshot>,
+    /// The fleet member's delivery to its center, when this run is a member.
+    #[cfg(any(feature = "api", feature = "mcp"))]
+    pub fleet_report: Option<crate::output::inventory::FleetReportInfo>,
 }
 
 impl PrometheusMetrics {
@@ -668,6 +671,8 @@ impl PrometheusMetrics {
             capture_quality: CaptureQuality::current(),
             capture_sources: crate::capture::packet::capture_source_counts(),
             buckets: configured_buckets(),
+            #[cfg(any(feature = "api", feature = "mcp"))]
+            fleet_report: crate::output::inventory::fleet_report(),
             ..Self::default()
         };
         for t in &undecodable.reasons {
@@ -1058,6 +1063,13 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
         out.push('\n');
     }
 
+    // The fleet member's delivery, when this run reports to a center. Omitted
+    // otherwise, as the HEP series are: a zero would claim a member.
+    #[cfg(any(feature = "api", feature = "mcp"))]
+    if let Some(report) = &metrics.fleet_report {
+        write_fleet_report(&mut out, report);
+    }
+
     // The `--hep-send` exporter, when this run has one: what it delivered and
     // every kind of failure, zeros included. Over UDP "sent" means handed to
     // the kernel -- a dead collector produces no failure -- which is the
@@ -1365,6 +1377,70 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
 }
 
 // ── Internal helpers ─────────────────────────────────────────────────
+
+/// The fleet member's series: what waits, what failed, when the center last
+/// took a delivery and when the token expires. A time the member does not
+/// know (nothing delivered yet, a token without `exp`) publishes no sample.
+#[cfg(any(feature = "api", feature = "mcp"))]
+fn write_fleet_report(out: &mut String, report: &crate::output::inventory::FleetReportInfo) {
+    let epoch = |at: &Option<String>| {
+        at.as_deref()
+            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+            .map(|t| t.timestamp())
+    };
+    let oldest_age = epoch(&report.oldest_waiting_at)
+        .map(|at| chrono::Utc::now().timestamp().saturating_sub(at).max(0));
+    let rows: [(&str, &str, Option<i64>); 6] = [
+        (
+            "sipnab_fleet_report_waiting_files",
+            "Files waiting in the fleet member's spool, every kind",
+            i64::try_from(report.waiting_files).ok(),
+        ),
+        (
+            "sipnab_fleet_report_waiting_call_batches",
+            "Sealed files of call records waiting in the fleet member's spool",
+            i64::try_from(report.waiting_call_batches).ok(),
+        ),
+        (
+            "sipnab_fleet_report_failed_files",
+            "Files the fleet center refused for good, kept in the spool's failed/",
+            i64::try_from(report.failed_files).ok(),
+        ),
+        (
+            "sipnab_fleet_report_oldest_waiting_seconds",
+            "Age of the oldest file waiting in the fleet member's spool",
+            oldest_age,
+        ),
+        (
+            "sipnab_fleet_report_last_delivered_timestamp_seconds",
+            "When the fleet center last took a delivery, Unix seconds",
+            epoch(&report.last_delivered_at),
+        ),
+        (
+            "sipnab_fleet_report_token_expires_timestamp_seconds",
+            "When the fleet member's token expires, Unix seconds",
+            epoch(&report.token_expires_at),
+        ),
+    ];
+    for (name, help, value) in rows {
+        let Some(value) = value else { continue };
+        write_help_type(out, name, help, "gauge");
+        let _ = writeln!(out, "{name} {value}");
+        out.push('\n');
+    }
+    write_help_type(
+        out,
+        "sipnab_fleet_report_waiting",
+        "1 while the fleet center cannot take the member's spool, else 0",
+        "gauge",
+    );
+    let _ = writeln!(
+        out,
+        "sipnab_fleet_report_waiting {}",
+        u8::from(report.state == "waiting")
+    );
+    out.push('\n');
+}
 
 /// Append `# HELP <name> <help>` and `# TYPE <name> <metric_type>` lines
 /// to `out`.
@@ -1975,6 +2051,49 @@ mod tests {
         m.apply_meter(&rx.meter());
         assert!(!format_metrics(&m).contains("sipnab_hep_export_"));
         Ok(())
+    }
+
+    /// A fleet member scrapes what waits in its spool, what failed, when the
+    /// center last took a delivery and when its token expires; a run that
+    /// is no member scrapes none of it (OPS-11).
+    #[cfg(any(feature = "api", feature = "mcp"))]
+    #[test]
+    fn a_fleet_member_scrapes_its_delivery_state() {
+        let quiet = format_metrics(&PrometheusMetrics::default());
+        assert!(
+            !quiet.contains("sipnab_fleet_report_"),
+            "no member, no series: {quiet}"
+        );
+        let m = PrometheusMetrics {
+            fleet_report: Some(crate::output::inventory::FleetReportInfo {
+                center: "https://center.example.net:8444".to_string(),
+                state: "waiting".to_string(),
+                waiting_reason: Some("the center answered HTTP 503".to_string()),
+                waiting_files: 12,
+                waiting_call_batches: 2,
+                oldest_waiting_at: None,
+                failed_files: 1,
+                last_delivered_at: Some("2026-12-19T10:00:00Z".to_string()),
+                last_status: Some(503),
+                token_expires_at: Some("2027-03-19T10:00:00Z".to_string()),
+            }),
+            ..PrometheusMetrics::default()
+        };
+        let out = format_metrics(&m);
+        for line in [
+            "sipnab_fleet_report_waiting_files 12",
+            "sipnab_fleet_report_waiting_call_batches 2",
+            "sipnab_fleet_report_failed_files 1",
+            "sipnab_fleet_report_last_delivered_timestamp_seconds 1797674400",
+            "sipnab_fleet_report_token_expires_timestamp_seconds 1805450400",
+            "sipnab_fleet_report_waiting 1",
+        ] {
+            assert!(out.contains(&format!("\n{line}\n")), "{line}: {out}");
+        }
+        assert!(
+            !out.contains("sipnab_fleet_report_oldest_waiting_seconds"),
+            "an unknown time publishes no sample: {out}"
+        );
     }
 
     /// A run with no HEP listener publishes no HEP series at all: a zero
