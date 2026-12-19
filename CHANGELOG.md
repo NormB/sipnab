@@ -10,7 +10,7 @@ entry that carries them.
 
 ## [Unreleased]
 
-**Held:** the 2026-12-18 site-audit merge train lands first (fleet pages, code fixes, uprobe cleanup, fleet call legs); 0.5.300 follows at once.
+**Held:** the 2026-12-18 site-audit merge train lands first (fleet pages, code fixes, uprobe cleanup, fleet call legs, 28 MiB size ceiling); 0.5.300 follows at once.
 
 ### Added
 
@@ -29,6 +29,9 @@ entry that carries them.
 
 ### Changed
 
+- **The published binary size ceiling is 28 MiB, up from 27 MiB.**
+  - Was: the x86_64-musl binary measured 28,229,344 bytes at 0.5.299, 82,208 bytes under 27 MiB.
+  - Docs: [Install](docs/install.md).
 - **`tfps_dropped` and `GET /v1/tfps/dropped` read TFPS master's `dropped` answer.**
   - Was: sipnab read `dropped`, `rule` and `last_request`, a shape no TFPS prints.
   - Effect: Rows carry `drops`, `events`, `first_seen`, `last_seen`, `last_port`, `last_len`, `last_proto`, `last_line`, `reason`, `detail` and `source`.
