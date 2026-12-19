@@ -291,14 +291,10 @@ impl SipnabMcp {
     #[tool(
         name = "tfps_dropped",
         description = "Per blocked source, what it kept sending: the packets \
-                       TFPS's XDP program dropped (drops, the kernel's exact \
-                       count; events, the sample it reported), when the first \
-                       and latest drop were seen, the latest drop's port, \
-                       length, transport and request line, and why the source \
-                       is blocked (reason, detail, and source for a manual \
-                       ban). Needs a tfps_ctl with dropped, which only TFPS \
-                       master has. Bounded by --mcp-max-rows. Answers \
-                       {installed: false, reason} without TFPS.",
+                       TFPS's XDP program dropped, the latest request line, \
+                       and why TFPS blocked it. Needs TFPS master's tfps_ctl. \
+                       Bounded by --mcp-max-rows. Answers {installed: false, \
+                       reason} without TFPS.",
         output_schema = schema_for_output::<TfpsListAnswer<TfpsDropped>>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
