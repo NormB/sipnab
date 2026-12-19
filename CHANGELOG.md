@@ -52,6 +52,21 @@ entry that carries them.
 - **`--dump-config` help says it prints the loaded file's keys, not the effective configuration.**
   - Was: The help promised the effective configuration; defaults and command-line flags never appeared.
   - Docs: [Config options](docs/cli-reference.md)
+- **A root `--uprobe-tls` run removes its probes after dropping to `nobody`.**
+  - Was: At exit, removing the probes failed with `Permission denied`, leaving every probe on the library.
+  - Effect: sipnab removes them through the `uprobe_events` descriptor it opened as root.
+  - Docs: [Cleaning up](docs/uprobe-walkthrough.md#cleaning-up)
+- **A uprobe capture analyzes its SIP under the default `--portrange`.**
+  - Was: Port-0 uprobe messages counted as SIP outside `--portrange` 5060-5061, so `sipnab -N --uprobe-tls` analyzed nothing.
+  - Effect: `--portrange` does not apply to uprobe input, for either backend.
+  - Docs: [Capture](docs/uprobe-walkthrough.md#capture)
+- **The tracefs uprobe backend reports each TLS write once.**
+  - Was: Each write printed four times, once per probe size; the kernel filter never reached the perf rings.
+  - Effect: sipnab sets the filter on each ring, and drops a record from a ring whose size does not own it.
+  - Effect: A SIP write over 2048 bytes is counted and named in a warning at exit, never shown as a whole message.
+- **`--uprobe-tls` help names the capabilities that work without root.**
+  - Was: It named `CAP_SYS_ADMIN` + `CAP_PERFMON`, which a root-only `tracefs` refuses.
+  - Effect: It names `CAP_PERFMON` + `CAP_DAC_OVERRIDE`, and `CAP_SYS_PTRACE` to find other users' libraries.
 
 ## [0.5.299] - 2026-12-18
 

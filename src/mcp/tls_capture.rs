@@ -213,6 +213,7 @@ fn run(
     }
 
     let lost = reader.lost();
+    reader.report_missing();
     // `reader` drops here: rings first, then probes, which is the only order
     // the kernel accepts.
     drop(reader);

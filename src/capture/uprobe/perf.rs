@@ -97,6 +97,39 @@ struct PerfEventAttr {
     config3: u64,
 }
 
+/// `PERF_EVENT_IOC_SET_FILTER`: `_IOW('$', 6, char *)`.
+///
+/// The generic `_IOW` encoding, which both architectures sipnab probes on
+/// (x86_64 and aarch64) use: direction write in bits 30-31, the argument's
+/// size in bits 16-29, the type `'$'` in bits 8-15, the number in bits 0-7.
+const PERF_EVENT_IOC_SET_FILTER: u64 =
+    (1 << 30) | ((std::mem::size_of::<*const libc::c_char>() as u64) << 16) | (0x24 << 8) | 6;
+
+/// Set a tracepoint filter on a perf descriptor.
+///
+/// A filter written to `events/<group>/<name>/filter` governs only tracefs's
+/// own ring buffer; perf applies the one set on its descriptor. Measured on a
+/// 6.8 kernel: with the tracefs filter alone, all four bands delivered every
+/// write and non-SIP writes still woke the reader.
+fn set_filter(fd: std::os::fd::BorrowedFd<'_>, filter: &str) -> io::Result<()> {
+    let filter = std::ffi::CString::new(filter)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a filter holds no NUL"))?;
+    // SAFETY: `fd` is open for the call and `filter` is a NUL-terminated
+    // string that outlives it; the kernel copies it.
+    let rc = unsafe {
+        libc::ioctl(
+            fd.as_raw_fd(),
+            PERF_EVENT_IOC_SET_FILTER as _,
+            filter.as_ptr(),
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 /// `perf_event_mmap_page`, first two fields plus the head and tail this reads.
 ///
 /// Only the offsets sipnab touches are named; the page is far larger.
@@ -232,6 +265,16 @@ impl PerfRing {
             data_size: page * data_pages,
             lost: 0,
         })
+    }
+
+    /// Confine this ring to the records `filter` (tracefs filter syntax)
+    /// admits, evaluated in the kernel before a record is written.
+    ///
+    /// # Errors
+    ///
+    /// The kernel's refusal of the filter.
+    pub fn set_filter(&self, filter: &str) -> io::Result<()> {
+        set_filter(self.fd.as_fd(), filter)
     }
 
     /// The perf descriptor, for waiting on several rings at once.
@@ -927,6 +970,29 @@ mod tests {
             Err(e) => e,
         };
         assert_eq!(err.raw_os_error(), Some(libc::EACCES), "{err}");
+        Ok(())
+    }
+
+    /// A filter written to `events/<group>/<name>/filter` governs tracefs's
+    /// own buffer and nothing else: perf, which is how sipnab reads, applies
+    /// only a filter set on its own descriptor. Without it every band
+    /// delivered every write. A descriptor that is not a perf event must
+    /// refuse the request with the kernel's error rather than report success.
+    #[test]
+    fn a_filter_is_set_on_the_descriptor_and_refused_by_a_non_perf_one() -> Result<(), TestError> {
+        let file = tempfile::tempfile()?;
+        let err = set_filter(file.as_fd(), "len > 0")
+            .err()
+            .ok_or("a regular file is not a perf event and cannot take a filter")?;
+        assert_eq!(
+            err.raw_os_error(),
+            Some(libc::ENOTTY),
+            "the kernel's own refusal of the ioctl: {err}"
+        );
+        assert_eq!(
+            PERF_EVENT_IOC_SET_FILTER, 0x4008_2406,
+            "_IOW('$', 6, char *) on a 64-bit kernel"
+        );
         Ok(())
     }
 
