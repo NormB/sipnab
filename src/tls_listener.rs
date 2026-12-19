@@ -452,7 +452,7 @@ impl axum::extract::connect_info::Connected<axum::serve::IncomingStream<'_, TlsL
 
 /// The identity in the certificate the client of `stream` presented, which
 /// the handshake has verified; `None` when it presented none.
-fn verified_client(
+pub(crate) fn verified_client(
     stream: &tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
 ) -> Option<ClientIdentity> {
     stream

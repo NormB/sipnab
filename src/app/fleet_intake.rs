@@ -16,7 +16,11 @@
 //! # Bounds
 //!
 //! The intake keeps a record for the center's retention, and holds at most
-//! [`MAX_INTAKE_BYTES`]: past that the oldest records go first, counted and
+//! [`MAX_INTAKE_BYTES`], of which one member holds at most
+//! [`MAX_MEMBER_INTAKE_BYTES`]. An append past either bound is refused
+//! ([`Intake::append`]), so the member sends it again once a filing made
+//! room, and no member's records push another's out. A file an earlier
+//! release left over the bound loses its oldest records first, counted and
 //! logged. [`first_kept`] is that rule.
 
 use std::path::{Path, PathBuf};
@@ -35,6 +39,10 @@ use super::fleet_seal::{Keys, Kind, SealError};
 /// waits keeps a center that receives more than it was sized for from
 /// filling its disk.
 pub const MAX_INTAKE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The most bytes of records the intake holds of one member: a quarter of
+/// [`MAX_INTAKE_BYTES`], so one member token cannot fill the intake.
+pub const MAX_MEMBER_INTAKE_BYTES: u64 = MAX_INTAKE_BYTES / 4;
 
 /// What an intake record holds: a call record or a rollup.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +183,12 @@ pub struct Intake {
     /// When each record the file holds was received, and its size, oldest
     /// first.
     held: Vec<(DateTime<Utc>, usize)>,
+    /// The member of each record of `held`.
+    owners: Vec<String>,
+    /// The bytes of the records `held` holds, per member.
+    by_member: std::collections::HashMap<String, u64>,
+    /// The most bytes of records held: the `max_bytes` of [`Intake::open`].
+    max_bytes: u64,
     /// Records the bounds removed since the center started.
     dropped: u64,
     /// How many records left the front of the intake since the center
@@ -290,10 +304,18 @@ impl Intake {
             );
         }
         records.drain(..first);
+        let owners: Vec<String> = records.iter().map(|r| r.member.clone()).collect();
+        let mut by_member = std::collections::HashMap::new();
+        for (owner, (_, len)) in owners.iter().zip(&held[first..]) {
+            *by_member.entry(owner.clone()).or_insert(0) += *len as u64;
+        }
         Ok((
             Self {
                 log,
                 held: held[first..].to_vec(),
+                owners,
+                by_member,
+                max_bytes,
                 dropped: first as u64,
                 first: 0,
                 since: None,
@@ -304,10 +326,15 @@ impl Intake {
 
     /// Append `records` and wait until they are on disk.
     ///
+    /// Nothing is appended when the intake would then hold more than the
+    /// `max_bytes` it was opened with, or a member more than a quarter of
+    /// it ([`MAX_MEMBER_INTAKE_BYTES`] for the center's intake).
+    ///
     /// # Errors
     ///
-    /// A record cannot be sealed, or the file cannot be opened, written or
-    /// synced.
+    /// Past a bound: [`std::io::ErrorKind::QuotaExceeded`], naming the
+    /// bound. A record cannot be sealed, or the file cannot be opened,
+    /// written or synced.
     pub fn append(&mut self, records: &[IntakeRecord]) -> std::io::Result<()> {
         if records.is_empty() {
             return Ok(());
@@ -316,6 +343,7 @@ impl Intake {
             .iter()
             .map(|record| serde_json::to_vec(record).map_err(std::io::Error::other))
             .collect::<std::io::Result<Vec<_>>>()?;
+        self.check_room(records, &lines)?;
         self.log.append(&lines)?;
         self.held.extend(
             records
@@ -323,10 +351,59 @@ impl Intake {
                 .zip(&lines)
                 .map(|(record, line)| (record.received_at, line.len())),
         );
+        for (record, line) in records.iter().zip(&lines) {
+            *self.by_member.entry(record.member.clone()).or_insert(0) += line.len() as u64;
+            self.owners.push(record.member.clone());
+        }
         if let Some(since) = &mut self.since {
             since.extend(lines);
         }
         Ok(())
+    }
+
+    /// Whether `lines`, the records `records`, fit in the bounds.
+    fn check_room(&self, records: &[IntakeRecord], lines: &[Vec<u8>]) -> std::io::Result<()> {
+        let member_max = self.max_bytes / 4;
+        let mut adding: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
+        for (record, line) in records.iter().zip(lines) {
+            *adding.entry(record.member.as_str()).or_insert(0) += line.len() as u64;
+        }
+        for (member, bytes) in adding {
+            let holds = self.by_member.get(member).copied().unwrap_or(0);
+            if holds.saturating_add(bytes) > member_max {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::QuotaExceeded,
+                    format!(
+                        "the intake holds {holds} bytes of member '{member}', and one member \
+                         holds at most {member_max}"
+                    ),
+                ));
+            }
+        }
+        let total: u64 = lines.iter().map(|line| line.len() as u64).sum();
+        if self.bytes().saturating_add(total) > self.max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::QuotaExceeded,
+                format!(
+                    "the intake holds {} bytes, and at most {}",
+                    self.bytes(),
+                    self.max_bytes
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Forget the first `count` records held, as they left the file.
+    fn forget_first(&mut self, count: usize) {
+        for ((_, len), owner) in self.held.drain(..count).zip(self.owners.drain(..count)) {
+            if let Some(bytes) = self.by_member.get_mut(&owner) {
+                *bytes = bytes.saturating_sub(len as u64);
+                if *bytes == 0 {
+                    self.by_member.remove(&owner);
+                }
+            }
+        }
     }
 
     /// Apply the bounds at `now`: when a record is past `retention` or the
@@ -355,7 +432,7 @@ impl Intake {
         self.log
             .rewrite(lines[from..].iter().cloned().map(Ok))
             .map_err(|e| format!("the intake '{shown}': {e}"))?;
-        self.held.drain(..first);
+        self.forget_first(first);
         self.first = self.first.saturating_add(first as u64);
         self.dropped = self.dropped.saturating_add(first as u64);
         Ok(first)
@@ -450,7 +527,7 @@ impl Intake {
         self.log
             .rewrite(stay.into_iter().map(Ok))
             .map_err(|e| format!("the intake '{shown}': {e}"))?;
-        self.held.drain(..leave);
+        self.forget_first(leave);
         self.first = self.first.saturating_add(leave as u64);
         Ok(leave)
     }
@@ -1487,6 +1564,91 @@ mod tests {
             (3, 3),
             "edge a replay does not move a position back or count a record twice"
         );
+        Ok(())
+    }
+
+    /// The bytes one record of [`rec`] takes in the intake.
+    fn one() -> Result<u64, serde_json::Error> {
+        Ok(serde_json::to_vec(&rec("edge-a", 1))?.len() as u64)
+    }
+
+    /// A member at its share of the intake is refused, and another
+    /// member's records are taken and none of them leave.
+    #[test]
+    fn failure_a_member_past_its_share_is_refused_and_takes_no_room_of_another() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("center.store.intake");
+        // Room for eight records, two of them a member's.
+        let (mut intake, _) = Intake::open(&path, keys(1), at(100), KEEP, 8 * one()? + 7)?;
+        intake.append(&[rec("edge-a", 1), rec("edge-a", 2)])?;
+        let refused = intake
+            .append(&[rec("edge-a", 3)])
+            .err()
+            .ok_or("a third record of edge-a is refused")?;
+        assert_eq!(
+            refused.kind(),
+            std::io::ErrorKind::QuotaExceeded,
+            "the refusal is the member's share: {refused}"
+        );
+        assert!(
+            refused.to_string().contains("edge-a"),
+            "the refusal names the member: {refused}"
+        );
+        intake.append(&[rec("edge-b", 4), rec("edge-b", 5)])?;
+        let members: Vec<String> = intake.rows()?.into_iter().map(|r| r.member).collect();
+        assert_eq!(
+            members,
+            ["edge-a", "edge-a", "edge-b", "edge-b"],
+            "edge-a keeps its records and edge-b's are taken"
+        );
+        Ok(())
+    }
+
+    /// The intake as a whole refuses an append past its bound instead of
+    /// pushing the oldest records out.
+    #[test]
+    fn failure_an_append_past_the_intakes_bound_is_refused_and_removes_nothing() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("center.store.intake");
+        // A member's share is a quarter: one record each for four members.
+        let (mut intake, _) = Intake::open(&path, keys(1), at(100), KEEP, 4 * one()? + 3)?;
+        for (n, member) in ["edge-a", "edge-b", "edge-c"].iter().enumerate() {
+            intake.append(&[rec(member, n as u64 + 1)])?;
+        }
+        let refused = intake
+            .append(&[rec("edge-d", 4), rec("edge-d", 5)])
+            .err()
+            .ok_or("two records past a member's share are refused")?;
+        assert_eq!(
+            refused.kind(),
+            std::io::ErrorKind::QuotaExceeded,
+            "{refused}"
+        );
+        intake.append(&[rec("edge-d", 4)])?;
+        assert_eq!(intake.records(), 4, "the four records are all held");
+        let refused = intake
+            .append(&[rec("edge-e", 6)])
+            .err()
+            .ok_or("a full intake refuses a new member's record")?;
+        assert!(
+            refused.to_string().contains("the intake holds"),
+            "the refusal names the intake's bound: {refused}"
+        );
+        let (_, kept) = Intake::open(&path, keys(1), at(100), KEEP, 4 * one()? + 3)?;
+        assert_eq!(kept.len(), 4, "the file holds every record it took");
+        Ok(())
+    }
+
+    /// Records that leave the intake give their member's room back.
+    #[test]
+    fn success_a_filing_gives_a_member_its_room_back() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("center.store.intake");
+        let (mut intake, _) = Intake::open(&path, keys(1), at(100), KEEP, 8 * one()? + 7)?;
+        intake.append(&[rec("edge-a", 1), rec("edge-a", 2)])?;
+        intake.clear()?;
+        intake.append(&[rec("edge-a", 3), rec("edge-a", 4)])?;
+        assert_eq!(intake.records(), 2, "the member's share is free again");
         Ok(())
     }
 }

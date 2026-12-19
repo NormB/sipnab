@@ -16,6 +16,8 @@ pub mod fleet_calls;
 pub mod fleet_center;
 #[cfg(feature = "api")]
 pub mod fleet_correlate;
+#[cfg(feature = "api")]
+pub mod fleet_gate;
 #[cfg(feature = "fleet-store")]
 pub mod fleet_history;
 #[cfg(feature = "api")]

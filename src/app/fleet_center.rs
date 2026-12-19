@@ -65,6 +65,12 @@ pub const MAX_INGEST_BYTES: usize = 4 * 1024 * 1024;
 /// The longest member id (token id) and stream id.
 pub const MAX_ID_LEN: usize = 64;
 
+/// The most bytes of a heartbeat's `inventory`, as JSON.
+pub const MAX_INVENTORY_BYTES: usize = 64 * 1024;
+
+/// The most bytes of a call record's `call`, as JSON.
+pub const MAX_CALL_BYTES: usize = 256 * 1024;
+
 /// How often the center checks for silent members and logs a change.
 const SILENCE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -299,6 +305,7 @@ fn record(record: WireRecord) -> Result<Record, String> {
             .call
             .filter(serde_json::Value::is_object)
             .ok_or("call must be a JSON object")?;
+        check_size("call", &call, MAX_CALL_BYTES)?;
         if let Some(keys) = &record.keys {
             keys.check().map_err(|e| format!("keys: {e}"))?;
         }
@@ -324,6 +331,7 @@ fn record(record: WireRecord) -> Result<Record, String> {
         .inventory
         .filter(serde_json::Value::is_object)
         .ok_or("inventory must be a JSON object")?;
+    check_size("inventory", &inventory, MAX_INVENTORY_BYTES)?;
     Ok(Record::Heartbeat(Heartbeat {
         stream: record.stream,
         seq: record.seq,
@@ -332,6 +340,16 @@ fn record(record: WireRecord) -> Result<Record, String> {
         inventory,
         calls: record.calls,
     }))
+}
+
+/// Refuse `value`, the field `field` of a record, when its JSON is over
+/// `max` bytes.
+fn check_size(field: &str, value: &serde_json::Value, max: usize) -> Result<(), String> {
+    let len = serde_json::to_vec(value).map_or(usize::MAX, |json| json.len());
+    if len > max {
+        return Err(format!("{field} is {len} bytes of JSON; at most {max}"));
+    }
+    Ok(())
 }
 
 /// At most the first 64 characters of a value a client sent, for an error.
@@ -1233,6 +1251,9 @@ pub struct ServeArgs {
     /// `--calls-flush-secs`: how often the intake is filed into the
     /// history store.
     pub calls_flush_secs: u64,
+    /// `--history-max-gib`: the most GiB the history store holds; 0 is no
+    /// bound.
+    pub history_max_gib: u32,
     /// `--user` and `--no-priv-drop`: the user a center started as root
     /// serves as.
     pub run_as: crate::cli::fleet_args::RunAs,
@@ -1656,8 +1677,8 @@ struct CenterState {
     center: Arc<parking_lot::Mutex<Center>>,
     /// Verifies member and reader tokens.
     verifier: Arc<crate::auth::TokenVerifier>,
-    /// Requests per second per address.
-    limiter: Arc<parking_lot::Mutex<crate::output::api::RateLimiter>>,
+    /// The front door every route is behind.
+    gate: Arc<super::fleet_gate::Gate>,
     /// `--silent-after-missed`.
     missed: u32,
     /// `--retention-hours`.
@@ -1670,14 +1691,26 @@ struct CenterState {
     /// nothing and does not read it.
     #[cfg(feature = "fleet-store")]
     calls_flush: std::time::Duration,
+    /// `--history-max-gib` in bytes, when it sets a bound.
+    #[cfg(feature = "fleet-store")]
+    history_max_bytes: Option<u64>,
     /// Held while heartbeat rows are filed: the upkeep task and the stop
     /// do not file the same rows at once.
     #[cfg(feature = "fleet-store")]
     filing: Arc<parking_lot::Mutex<()>>,
 }
 
-/// The most peers the rate limiter tracks.
-const MAX_TRACKED_PEERS: usize = 4096;
+impl CenterState {
+    /// The seconds a member whose batch the intake's bounds refused waits:
+    /// until the next filing, or the next upkeep in a build that files
+    /// nothing.
+    fn intake_wait_secs(&self) -> u64 {
+        #[cfg(feature = "fleet-store")]
+        return self.calls_flush.as_secs().max(1);
+        #[cfg(not(feature = "fleet-store"))]
+        UPKEEP_EVERY.as_secs()
+    }
+}
 
 /// Run `sipnab fleet serve` until SIGINT or SIGTERM. Returns the exit code:
 /// 0 when stopped, 2 when the arguments, the key, the store or the listener
@@ -1827,6 +1860,8 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         rollups_retention_days: args.rollups_retention_days,
         #[cfg(feature = "fleet-store")]
         calls_flush_secs: args.calls_flush_secs,
+        #[cfg(feature = "fleet-store")]
+        history_max_bytes: history_max_bytes(args.history_max_gib),
     };
     Ok(ServePlan {
         listener: (addr, listener),
@@ -1868,6 +1903,15 @@ struct Opening {
     /// `--calls-flush-secs`.
     #[cfg(feature = "fleet-store")]
     calls_flush_secs: u64,
+    /// `--history-max-gib` in bytes, when it sets a bound.
+    #[cfg(feature = "fleet-store")]
+    history_max_bytes: Option<u64>,
+}
+
+/// `--history-max-gib` in bytes; `None` for 0, which sets no bound.
+#[cfg(feature = "fleet-store")]
+fn history_max_bytes(gib: u32) -> Option<u64> {
+    (gib > 0).then(|| u64::from(gib) << 30)
 }
 
 /// Open the center as `opening` describes: the store, its intake and its
@@ -1916,18 +1960,22 @@ fn open_center(
             center.intake.records()
         );
     }
+    let verifier = Arc::new(opening.verifier);
     Ok(Some(CenterState {
         center,
-        verifier: Arc::new(opening.verifier),
-        limiter: Arc::new(parking_lot::Mutex::new(
-            crate::output::api::RateLimiter::new(opening.rate_limit_per_peer, MAX_TRACKED_PEERS),
+        gate: Arc::new(super::fleet_gate::Gate::new(
+            Arc::clone(&verifier),
+            opening.rate_limit_per_peer,
         )),
+        verifier,
         missed: opening.missed,
         retention_hours: opening.retention_hours,
         calls_retention_days: opening.calls_retention_days,
         rollups_retention_days: opening.rollups_retention_days,
         #[cfg(feature = "fleet-store")]
         calls_flush: std::time::Duration::from_secs(opening.calls_flush_secs),
+        #[cfg(feature = "fleet-store")]
+        history_max_bytes: opening.history_max_bytes,
         #[cfg(feature = "fleet-store")]
         filing: Arc::new(parking_lot::Mutex::new(())),
     }))
@@ -2171,6 +2219,59 @@ fn expire_history(
     log_expired(heartbeats, "heartbeats", &past);
 }
 
+/// Keep the history store of the center behind `state` within
+/// `--history-max-gib`, removing whole days oldest first, each logged; the
+/// day `today` is never removed. `false` when it is still over the bound:
+/// the filing then waits, logged, and the intake's bounds make the members
+/// wait. Always `true` without a bound.
+#[cfg(feature = "fleet-store")]
+fn history_has_room(state: &CenterState, today: chrono::NaiveDate) -> bool {
+    let Some(max) = state.history_max_bytes else {
+        return true;
+    };
+    let _no_filing = state.filing.lock();
+    let history = state.center.lock().history.clone();
+    match history.shrink_to(max, today) {
+        Ok((removed, held)) => {
+            log_history_removed(&removed, max);
+            if held > max {
+                tracing::error!(
+                    "fleet center: the history store holds {held} bytes, over --history-max-gib \
+                     {} with no day before today left to remove: the intake is not filed, and \
+                     members are refused once it is full; raise --history-max-gib",
+                    max >> 30
+                );
+                return false;
+            }
+            true
+        }
+        Err(e) => {
+            tracing::error!(
+                "fleet center: the size of the history store could not be read, so the intake \
+                 is not filed: {e}"
+            );
+            false
+        }
+    }
+}
+
+/// Log each day `--history-max-gib` (`max` bytes) removed, and what of it
+/// was left.
+#[cfg(feature = "fleet-store")]
+fn log_history_removed(removed: &[(chrono::NaiveDate, super::fleet_history::Expired)], max: u64) {
+    for (date, expired) in removed {
+        tracing::warn!(
+            "fleet center: the history store was over --history-max-gib {}: the day {date} ({} \
+             file(s)) was removed",
+            max >> 30,
+            expired.files
+        );
+        for left in &expired.left {
+            tracing::warn!("fleet center: over --history-max-gib and not removed: {left}");
+        }
+    }
+}
+
 /// Log what a retention pass removed of `what` past the setting `past`,
 /// and what it left.
 #[cfg(feature = "fleet-store")]
@@ -2322,7 +2423,11 @@ async fn serve_through_the_rebuild<O>(
 where
     O: FnOnce(&dyn Fn() -> bool) -> Result<Option<CenterState>, String> + Send + 'static,
 {
-    let served = crate::output::api::serve_router(listener, front);
+    let served = crate::output::api::serve_router_timed(
+        listener,
+        front,
+        super::fleet_gate::HEADER_READ_TIMEOUT,
+    );
     tokio::pin!(served);
     tokio::pin!(stop);
     let (state, stop_asked) = match start(open, served.as_mut(), stop.as_mut()).await {
@@ -2477,54 +2582,44 @@ fn rewrite_on_exit(state: &CenterState) {
     }
 }
 
-/// The center's routes.
+/// The center's routes, each behind the front door
+/// ([`super::fleet_gate::front`]): no route reads a body before it.
 fn router(state: CenterState) -> axum::Router {
     use axum::routing::{get, post};
     axum::Router::new()
-        .route("/v1/fleet/ingest", post(ingest))
+        .route(super::fleet_gate::INGEST_PATH, post(ingest))
         .route("/v1/fleet/members", get(members))
         .route("/v1/fleet/members/{id}/history", get(member_history))
         .route("/v1/fleet/calls", get(calls))
         .route("/v1/fleet/correlated", get(correlated))
         .route("/v1/fleet/traffic", get(traffic))
         .route("/v1/fleet/alerts", get(alerts))
-        .layer(axum::extract::DefaultBodyLimit::max(MAX_INGEST_BYTES))
-        .with_state(state)
-}
-
-/// Charge `peer` to the rate limit: `503` when over it, before any
-/// credential is looked at, as the REST API does.
-fn limit(state: &CenterState, peer: std::net::IpAddr) -> Result<(), crate::output::api::Problem> {
-    if state.limiter.lock().check(peer) {
-        Ok(())
-    } else {
-        Err(crate::output::api::Problem::new(
-            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state.gate),
+            super::fleet_gate::front,
         ))
-    }
+        .with_state(state)
 }
 
 /// `POST /v1/fleet/ingest`: a member's heartbeats.
 ///
-/// `401` without a `fleet-report` token, `403` for one whose id cannot name
-/// a member, `400` for a batch that does not parse, `413` past
-/// [`MAX_INGEST_BYTES`], `503` over the rate limit or when the store cannot
-/// be written; else `200` with how many records were new and how many were
+/// Behind the front door ([`super::fleet_gate`]): `401` without a
+/// `fleet-report` token and `503` past a rate, the in-flight bound or the
+/// member's budget, all before the body is read. Then `403` for a token
+/// whose id cannot name a member, `413` past [`MAX_INGEST_BYTES`], `408`
+/// for a body slower than [`super::fleet_gate::BODY_READ_TIMEOUT`], `400`
+/// for a batch that does not parse, `503` with `Retry-After` past the
+/// member's budget or the intake's bounds, or when the store cannot be
+/// written; else `200` with how many records were new and how many were
 /// replays.
 async fn ingest(
     axum::extract::State(state): axum::extract::State<CenterState>,
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
-    headers: axum::http::HeaderMap,
-    body: axum::body::Bytes,
+    axum::Extension(token): axum::Extension<crate::auth::AcceptedToken>,
+    body: axum::body::Body,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    limit(&state, peer.ip())?;
-    let token = crate::output::api::verify_bearer(
-        &state.verifier,
-        &headers,
-        crate::auth::SCOPE_FLEET_REPORT,
-    )?;
     let member = token.id.filter(|id| is_valid_id(id)).ok_or_else(|| {
         Problem::detailed(
             StatusCode::FORBIDDEN,
@@ -2534,7 +2629,22 @@ async fn ingest(
             ),
         )
     })?;
+    let body =
+        super::fleet_gate::read_body(body, MAX_INGEST_BYTES, super::fleet_gate::BODY_READ_TIMEOUT)
+            .await
+            .map_err(|refusal| refusal.problem(MAX_INGEST_BYTES))?;
     let batch = parse_batch(&body).map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+    state
+        .gate
+        .budgets
+        .lock()
+        .spend(
+            &member,
+            body.len() as u64,
+            batch.len() as u64,
+            std::time::Instant::now(),
+        )
+        .map_err(super::fleet_gate::budget_spent)?;
     let now = Utc::now();
     let peer = peer.ip().to_canonical().to_string();
     let center = Arc::clone(&state.center);
@@ -2543,6 +2653,14 @@ async fn ingest(
         .await
         .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?;
     let (accepted, duplicate, calls, rollups) = done.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::QuotaExceeded {
+            tracing::warn!("fleet center: a batch of member '{member}' was refused: {e}");
+            return Problem::detailed(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("{e}; send the batch again once the center filed its intake"),
+            )
+            .retry_after(state.intake_wait_secs());
+        }
         tracing::error!("fleet center: the store could not be written: {e}");
         Problem::detailed(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -2562,10 +2680,8 @@ async fn ingest(
 /// Needs scope `inventory` (or `full`, `actions`, `admin`).
 async fn members(
     axum::extract::State(state): axum::extract::State<CenterState>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
-    limit(&state, peer.ip())?;
     crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
     let center = state.center.lock();
     let mut report = center
@@ -2609,14 +2725,12 @@ async fn members(
 /// [`NO_HISTORY_STORE`].
 async fn member_history(
     axum::extract::State(state): axum::extract::State<CenterState>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     axum::extract::Path(id): axum::extract::Path<String>,
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    limit(&state, peer.ip())?;
     crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
     #[cfg(not(feature = "fleet-store"))]
     {
@@ -2676,13 +2790,11 @@ async fn member_history(
 /// [`NO_HISTORY_STORE`].
 async fn calls(
     axum::extract::State(state): axum::extract::State<CenterState>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    limit(&state, peer.ip())?;
     crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_FULL)?;
     #[cfg(not(feature = "fleet-store"))]
     {
@@ -2753,13 +2865,11 @@ async fn calls(
 /// [`NO_HISTORY_STORE`].
 async fn correlated(
     axum::extract::State(state): axum::extract::State<CenterState>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    limit(&state, peer.ip())?;
     crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_FULL)?;
     #[cfg(not(feature = "fleet-store"))]
     {
@@ -3020,13 +3130,11 @@ fn query_pairs(
 /// [`NO_HISTORY_STORE`].
 async fn traffic(
     axum::extract::State(state): axum::extract::State<CenterState>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    limit(&state, peer.ip())?;
     crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
     let query = super::fleet_rollups::TrafficQuery::parse(&query_pairs(&uri)?, Utc::now())
         .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
@@ -3067,13 +3175,11 @@ async fn traffic(
 /// [`NO_HISTORY_STORE`].
 async fn alerts(
     axum::extract::State(state): axum::extract::State<CenterState>,
-    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    limit(&state, peer.ip())?;
     crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
     let query = super::fleet_rollups::AlertQuery::parse(&query_pairs(&uri)?)
         .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
@@ -3205,7 +3311,7 @@ fn upkeep_pass(
     #[cfg(not(feature = "fleet-store"))]
     let _ = due.filing;
     #[cfg(feature = "fleet-store")]
-    if due.filing {
+    if due.filing && history_has_room(state, now.date_naive()) {
         file_and_log(&state.center, &state.filing);
         file_heartbeats_and_log(&state.center, &state.filing);
     }
@@ -4293,25 +4399,29 @@ mod behavior_tests {
             &|| false,
         )?
         .ok_or("a center")?;
+        let verifier = Arc::new(crate::auth::TokenVerifier::new(
+            crate::auth::VerifierConfig {
+                signing_keys: vec![key().to_vec()],
+                static_keys: Vec::new(),
+                revoked_file: None,
+                audience: crate::auth::AUDIENCE_API.to_string(),
+            },
+        ));
         Ok(CenterState {
             center: Arc::new(parking_lot::Mutex::new(center)),
-            verifier: Arc::new(crate::auth::TokenVerifier::new(
-                crate::auth::VerifierConfig {
-                    signing_keys: vec![key().to_vec()],
-                    static_keys: Vec::new(),
-                    revoked_file: None,
-                    audience: crate::auth::AUDIENCE_API.to_string(),
-                },
+            gate: Arc::new(super::super::fleet_gate::Gate::new(
+                Arc::clone(&verifier),
+                rate,
             )),
-            limiter: Arc::new(parking_lot::Mutex::new(
-                crate::output::api::RateLimiter::new(rate, 64),
-            )),
+            verifier,
             missed: 3,
             retention_hours: 72,
             calls_retention_days: 90,
             rollups_retention_days: 15,
             #[cfg(feature = "fleet-store")]
             calls_flush: std::time::Duration::from_secs(60),
+            #[cfg(feature = "fleet-store")]
+            history_max_bytes: None,
             #[cfg(feature = "fleet-store")]
             filing: Arc::new(parking_lot::Mutex::new(())),
         })
@@ -4325,16 +4435,26 @@ mod behavior_tests {
         auth: Option<&str>,
         body: Vec<u8>,
     ) -> Result<(u16, String), TestError> {
+        let peer = std::net::SocketAddr::from(([127, 0, 0, 1], 40000));
+        call_from(st, peer, method, path, auth, axum::body::Body::from(body)).await
+    }
+
+    /// [`call`] from `peer`, with any body.
+    pub(super) async fn call_from(
+        st: &CenterState,
+        peer: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        auth: Option<&str>,
+        body: axum::body::Body,
+    ) -> Result<(u16, String), TestError> {
         let mut req = axum::http::Request::builder().method(method).uri(path);
         if let Some(a) = auth {
             req = req.header("authorization", a);
         }
-        let mut req = req.body(axum::body::Body::from(body))?;
+        let mut req = req.body(body)?;
         req.extensions_mut()
-            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
-                [127, 0, 0, 1],
-                40000,
-            ))));
+            .insert(axum::extract::ConnectInfo(peer));
         let resp = router(st.clone()).oneshot(req).await?;
         let status = resp.status().as_u16();
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await?;
@@ -5126,6 +5246,211 @@ mod behavior_tests {
         let (status, _) = call(&st, "POST", "/v1/fleet/ingest", None, line()).await?;
         assert_eq!(status, 503, "the second request in the second");
         Ok(())
+    }
+
+    /// A body that says when it was first read.
+    struct Watched(Arc<std::sync::atomic::AtomicBool>);
+
+    impl http_body::Body for Watched {
+        type Data = axum::body::Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+        ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::task::Poll::Ready(None)
+        }
+    }
+
+    /// A request to the ingest without a member's token is answered `401`
+    /// before a byte of its body is read; so is one with a reader's token.
+    #[tokio::test]
+    async fn failure_a_request_without_a_members_token_is_401_before_its_body_is_read()
+    -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let peer = std::net::SocketAddr::from(([192, 0, 2, 1], 40000));
+        let reader = bearer(&token(
+            "op",
+            crate::auth::SCOPE_FULL,
+            3600,
+            crate::auth::AUDIENCE_API,
+        ));
+        for auth in [None, Some(reader.as_str())] {
+            let read = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let body = axum::body::Body::new(Watched(Arc::clone(&read)));
+            let (status, _) = call_from(&st, peer, "POST", "/v1/fleet/ingest", auth, body).await?;
+            assert_eq!(status, 401, "no member's token ({auth:?})");
+            assert!(
+                !read.load(std::sync::atomic::Ordering::SeqCst),
+                "the body was not read ({auth:?})"
+            );
+        }
+        Ok(())
+    }
+
+    /// Requests from more networks than the count before login holds do
+    /// not lock a member out: the count forgets the network heard from
+    /// longest ago.
+    #[tokio::test]
+    async fn success_a_flood_from_many_networks_does_not_lock_a_member_out() -> Result<(), TestError>
+    {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 100)?;
+        for n in 0..=super::super::fleet_gate::MAX_TRACKED {
+            let network = u16::try_from(n)?;
+            let peer = std::net::SocketAddr::from(([0x2001, 0xdb8, 0, network, 0, 0, 0, 1], 40000));
+            let (status, _) = call_from(
+                &st,
+                peer,
+                "POST",
+                "/v1/fleet/ingest",
+                None,
+                axum::body::Body::empty(),
+            )
+            .await?;
+            assert_eq!(status, 401, "flood request {n} ends at the token");
+        }
+        assert_eq!(
+            st.gate.networks(),
+            super::super::fleet_gate::MAX_TRACKED,
+            "the count holds at most its bound"
+        );
+        let from = std::net::SocketAddr::from(([198, 51, 100, 7], 40000));
+        let (status, body) = call_from(
+            &st,
+            from,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("edge-a"))),
+            axum::body::Body::from(line()),
+        )
+        .await?;
+        assert_eq!(status, 200, "a member from a new network is taken: {body}");
+        Ok(())
+    }
+
+    /// One token is counted as one, from however many addresses.
+    #[tokio::test]
+    async fn failure_one_token_past_the_rate_from_two_addresses_is_503() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 1)?;
+        let auth = bearer(&member("edge-a"));
+        let mut statuses = Vec::new();
+        for last in [1, 2] {
+            let peer = std::net::SocketAddr::from(([192, 0, 2, last], 40000));
+            let body = axum::body::Body::from(line());
+            statuses.push(
+                call_from(&st, peer, "POST", "/v1/fleet/ingest", Some(&auth), body)
+                    .await?
+                    .0,
+            );
+        }
+        assert_eq!(
+            statuses,
+            [200, 503],
+            "the second request of the token in the second is over the rate"
+        );
+        Ok(())
+    }
+
+    /// Past the requests in flight: `503` with `Retry-After`, before the
+    /// token is looked at.
+    #[tokio::test]
+    async fn failure_past_the_requests_in_flight_is_503() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let permits = st.gate.in_flight();
+        let held =
+            permits.try_acquire_many(u32::try_from(super::super::fleet_gate::MAX_IN_FLIGHT)?)?;
+        let (status, body) = call(
+            &st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("edge-a"))),
+            line(),
+        )
+        .await?;
+        assert_eq!(status, 503, "every permit is held: {body}");
+        assert!(body.contains("try again"), "the answer says why: {body}");
+        drop(held);
+        let (status, body) = call(
+            &st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("edge-a"))),
+            line(),
+        )
+        .await?;
+        assert_eq!(status, 200, "with the permits back: {body}");
+        Ok(())
+    }
+
+    /// A member past its budget is answered `503` before its body is read.
+    #[tokio::test]
+    async fn failure_a_member_past_its_budget_is_503_before_its_body_is_read()
+    -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let now = std::time::Instant::now();
+        let window = super::super::fleet_gate::MEMBER_WINDOW.as_secs();
+        let spent = super::super::fleet_gate::MEMBER_RECORDS_PER_SEC * window;
+        st.gate
+            .budgets
+            .lock()
+            .spend("edge-a", 1, spent, now)
+            .map_err(|secs| format!("the first batch is taken, not {secs}"))?;
+        let read = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (status, body) = call_from(
+            &st,
+            std::net::SocketAddr::from(([127, 0, 0, 1], 40000)),
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("edge-a"))),
+            axum::body::Body::new(Watched(Arc::clone(&read))),
+        )
+        .await?;
+        assert_eq!(status, 503, "edge-a spent its records: {body}");
+        assert!(body.contains("send again"), "the answer says when: {body}");
+        assert!(
+            !read.load(std::sync::atomic::Ordering::SeqCst),
+            "the body was not read"
+        );
+        let (status, body) = call(
+            &st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("edge-b"))),
+            line(),
+        )
+        .await?;
+        assert_eq!(status, 200, "edge-b has its own budget: {body}");
+        Ok(())
+    }
+
+    /// An inventory or a call past its size refuses the batch, naming the
+    /// field and the line.
+    #[test]
+    fn failure_an_inventory_or_a_call_past_its_size_is_refused() {
+        let big = "x".repeat(MAX_INVENTORY_BYTES);
+        let body = record(serde_json::json!({"inventory": {"node_name": big}}));
+        assert!(
+            parse_batch(body.as_bytes())
+                .is_err_and(|e| e.starts_with("line 1: inventory is") && e.contains("at most")),
+            "an inventory past {MAX_INVENTORY_BYTES} bytes"
+        );
+        let body = call_with(|c| {
+            c.insert(
+                "call".into(),
+                serde_json::json!({"note": "x".repeat(MAX_CALL_BYTES)}),
+            );
+        });
+        assert!(
+            parse_batch(body.as_bytes()).is_err_and(|e| e.starts_with("line 1: call is")),
+            "a call past {MAX_CALL_BYTES} bytes"
+        );
     }
 
     /// The ingest takes `POST` only.
