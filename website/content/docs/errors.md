@@ -6546,11 +6546,19 @@ it.
 
 A reason in the `refused` list of `GET /v1/fleet/calls` or `GET
 /v1/fleet/members/{id}/history`. The file opened under the store key, and the
-Parquet in it has other columns than this build writes for a call record or
-for a heartbeat. This build did not write it.
+Parquet in it is not a file of that class this build reads: a column this
+build reads is missing or has another type, or the file holds another class.
+From release 0.5.301 on, the center skips a column this build does not know,
+and that column does not refuse the file.
 
-**What to do:** Move the file out of the directory. Tell us which release
-wrote it.
+A center of release 0.5.299 or earlier refuses every call record file that
+0.5.300 or later wrote, because 0.5.300 added the `keys` column. The files are
+intact.
+
+**What to do:** On a center of 0.5.299 or earlier, install 0.5.300 or later
+again. See [Roll a center back to an earlier
+release](@/docs/fleet.md#roll-a-center-back-to-an-earlier-release). Otherwise, move
+the file out of the directory and tell us which release wrote it.
 
 ### `parquet: column {column} is compressed with {codec}; this build reads zstd and uncompressed files`
 

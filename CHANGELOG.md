@@ -40,6 +40,12 @@ entry that carries them.
 
 ### Fixed
 
+- **A fleet center reads history files a later release wrote with an added column.**
+  - Was: a column the center did not know refused the whole file, so a rolled-back center hid every call filed since the upgrade.
+  - Effect: the center reads the columns it knows by name and skips the rest; a known column of another type still refuses the file.
+  - Limit: a center of 0.5.299 or earlier refuses every call record file of 0.5.300 or later; upgrade it again to read them.
+  - Limit: the owner chose this tolerant reader, as the operational review recommended.
+  - Docs: [Roll a center back to an earlier release](docs/fleet.md#roll-a-center-back-to-an-earlier-release)
 - **`generate_fail2ban_rule` no longer calls sipnab's starting values fail2ban's own defaults.**
   - Effect: Its description and caveat call `maxretry` 3, `findtime` 600 and `bantime` 3600 sipnab's choice.
   - Effect: The caveat names fail2ban's own defaults, 5, 10m and 10m.
