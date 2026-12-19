@@ -63,13 +63,38 @@ pub fn band_for(len: usize) -> Option<usize> {
 /// 64-byte probe filtered to `len <= 64` delivered nothing at all for a
 /// 128-byte write — which is what keeps an oversized fetch from reaching
 /// userspace in the first place.
+///
+/// The largest band has no upper bound: a write larger than every band still
+/// reaches it, so the reader can count it as one it could only partly read
+/// rather than the kernel dropping it without a trace.
 #[must_use]
 pub fn filter_for(band: usize) -> String {
-    let lower = BANDS.iter().copied().take_while(|&b| b < band).last();
-    match lower {
-        Some(prev) => format!("len > {prev} && len <= {band}"),
-        None => format!("len > 0 && len <= {band}"),
+    if band >= max_fetch() {
+        format!("len > {}", band_floor(band))
+    } else {
+        format!("len > {} && len <= {band}", band_floor(band))
     }
+}
+
+/// The largest length the band below `band` carries: 0 for the smallest.
+fn band_floor(band: usize) -> usize {
+    BANDS
+        .iter()
+        .copied()
+        .take_while(|&b| b < band)
+        .last()
+        .unwrap_or(0)
+}
+
+/// Whether a write of `len` bytes belongs to `band`: what [`filter_for`]
+/// admits, checked again where the record is read.
+///
+/// Every band's probe sits on the same symbol, so one write fires all of
+/// them. The kernel filter keeps the others from recording it; this keeps a
+/// record that reached a ring anyway from becoming a second copy of the write.
+#[must_use]
+pub fn in_band(band: usize, len: i32) -> bool {
+    usize::try_from(len).is_ok_and(|l| l > band_floor(band) && (l <= band || band >= max_fetch()))
 }
 
 /// SIP start-line tokens the kernel filter matches, so non-SIP writes never
@@ -277,6 +302,15 @@ pub struct InstalledProbes {
     names: Vec<String>,
     /// Where tracefs is mounted, so tests can point somewhere writable.
     root: std::path::PathBuf,
+    /// `uprobe_events`, opened for appending while sipnab still holds the
+    /// rights to open it.
+    ///
+    /// Removal writes through this descriptor rather than opening the path
+    /// again: a root run drops to `nobody` once the probes are attached, and
+    /// `uprobe_events` is root's alone, so a second open is refused and every
+    /// probe stays attached. The kernel checks the right to write when the
+    /// file is opened, not on each write.
+    events: std::fs::File,
 }
 
 impl InstalledProbes {
@@ -298,9 +332,13 @@ impl InstalledProbes {
         // the host-wide file: no caller can reach it with a path that would
         // inject a second command.
         discover::check_uprobe_path(library).map_err(std::io::Error::other)?;
+        let events = std::fs::OpenOptions::new()
+            .append(true)
+            .open(root.join("uprobe_events"))?;
         let mut held = Self {
             names: Vec::new(),
             root: root.to_path_buf(),
+            events,
         };
         for band in BANDS {
             let name = probe_name(pid, slot, band);
@@ -310,7 +348,7 @@ impl InstalledProbes {
                      probe here would read whatever happens to be in them",
                 ));
             };
-            held.append("uprobe_events", &line)?;
+            held.append_event(&line)?;
             held.names.push(name.clone());
             held.write(
                 &format!("events/uprobes/{name}/filter"),
@@ -336,13 +374,11 @@ impl InstalledProbes {
         &self.names
     }
 
-    /// Append a line to a tracefs control file.
-    fn append(&self, rel: &str, line: &str) -> std::io::Result<()> {
+    /// Append one command line to `uprobe_events`, through the descriptor
+    /// opened at install, in a single write so the kernel parses it whole.
+    fn append_event(&self, line: &str) -> std::io::Result<()> {
         use std::io::Write;
-        let mut f = std::fs::OpenOptions::new()
-            .append(true)
-            .open(self.root.join(rel))?;
-        writeln!(f, "{line}")
+        (&self.events).write_all(format!("{line}\n").as_bytes())
     }
 
     /// Overwrite a tracefs control file.
@@ -373,7 +409,7 @@ impl InstalledProbes {
             // something else switched on.
             let _ = self.write(&format!("events/uprobes/{name}/enable"), "0");
             // `-:name`, never a truncation of the shared file.
-            if let Err(e) = self.append("uprobe_events", &remove_line(&name)) {
+            if let Err(e) = self.append_event(&remove_line(&name)) {
                 if first_err.is_none() {
                     first_err = Some(e);
                 }
@@ -704,15 +740,12 @@ mod tests {
         }
         let mut held = InstalledProbes::install(root, 8, 0, "/lib/libssl.so.3", 0x1000)?;
 
-        // Stand in for the kernel refusing while a consumer is open.
-        let ev = root.join("uprobe_events");
-        let mut perms = std::fs::metadata(&ev)?.permissions();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            perms.set_mode(0o444);
-        }
-        std::fs::set_permissions(&ev, perms)?;
+        // Stand in for the kernel refusing while a consumer is open: a
+        // descriptor that cannot be written.
+        let writable = std::mem::replace(
+            &mut held.events,
+            std::fs::File::open(root.join("uprobe_events"))?,
+        );
 
         let err = held
             .remove()
@@ -727,13 +760,7 @@ mod tests {
         );
 
         // Let the guard clean up for real.
-        let mut perms = std::fs::metadata(&ev)?.permissions();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            perms.set_mode(0o644);
-        }
-        std::fs::set_permissions(&ev, perms)?;
+        held.events = writable;
         Ok(())
     }
 
@@ -784,6 +811,43 @@ mod tests {
             "removal is an APPEND of -:name; an empty file would mean sipnab \
              truncated shared kernel state and took other tracers with it"
         );
+        Ok(())
+    }
+
+    /// A root run drops to `nobody` once the probes are attached, and
+    /// `uprobe_events` is root's alone, so a removal that opened the file again
+    /// was refused (EACCES) and left every probe attached to the library: run
+    /// as root on 0.5.299. Removal must go through the descriptor install
+    /// opened while privileged. Here the path stops being openable at all, as
+    /// it does for `nobody`, and the probes must still be removed.
+    #[test]
+    fn removal_reuses_the_descriptor_install_opened() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        std::fs::write(root.join("uprobe_events"), "")?;
+        for band in BANDS {
+            let d = root.join(format!("events/uprobes/{}", probe_name(6, 0, band)));
+            std::fs::create_dir_all(&d)?;
+            std::fs::write(d.join("filter"), "")?;
+        }
+        let held = InstalledProbes::install(root, 6, 0, "/lib/libssl.so.3", 0x1000)?;
+
+        // The privilege drop, as far as a path lookup can tell: the control
+        // file is no longer something this process can open for writing.
+        std::fs::rename(root.join("uprobe_events"), root.join("held"))?;
+        std::fs::create_dir(root.join("uprobe_events"))?;
+
+        drop(held);
+
+        let after = std::fs::read_to_string(root.join("held"))?;
+        for band in BANDS {
+            let name = probe_name(6, 0, band);
+            assert!(
+                after.contains(&format!("-:{name}\n")),
+                "{name} must be removed through the descriptor opened at \
+                 install, or a dropped run leaves it attached: {after}"
+            );
+        }
         Ok(())
     }
 
@@ -934,11 +998,38 @@ mod tests {
         Ok(())
     }
 
+    /// The read-side check admits exactly what the kernel filter admits.
+    #[test]
+    fn in_band_agrees_with_the_filter_partition() -> Result<(), TestError> {
+        assert!(in_band(64, 1), "the smallest write is the smallest band's");
+        assert!(in_band(64, 64), "a band includes its own size");
+        assert!(!in_band(256, 64), "and no band above it does");
+        assert!(in_band(256, 65), "one past a band moves up exactly one");
+        assert!(in_band(2048, 2048));
+        assert!(
+            in_band(2048, 9000) && !in_band(1024, 9000),
+            "larger than every band is the largest band's, to be counted as truncated"
+        );
+        assert!(!in_band(64, 0) && !in_band(64, -1), "no length, no band");
+        for len in 1..=max_fetch() {
+            let owners = BANDS
+                .iter()
+                .filter(|&&b| in_band(b, i32::try_from(len).unwrap_or(i32::MAX)))
+                .count();
+            assert_eq!(owners, 1, "length {len} must belong to one band");
+        }
+        Ok(())
+    }
+
     #[test]
     fn filter_text_matches_the_band_it_guards() -> Result<(), TestError> {
         assert_eq!(filter_for(64), "len > 0 && len <= 64");
         assert_eq!(filter_for(256), "len > 64 && len <= 256");
-        assert_eq!(filter_for(2048), "len > 1024 && len <= 2048");
+        assert_eq!(
+            filter_for(2048),
+            "len > 1024",
+            "the largest band is open-ended, so an oversized write is counted, not lost"
+        );
         Ok(())
     }
 

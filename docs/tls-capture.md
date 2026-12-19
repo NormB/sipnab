@@ -189,7 +189,7 @@ production host.
 ## Plaintext **and** the peer address
 
 ```sh
-sudo sipnab -N --uprobe-tls --uprobe-backend bpf --portrange 0-65535
+sudo sipnab -N --uprobe-tls --uprobe-backend bpf
 ```
 
 This adds a kernel probe on `tcp_sendmsg`. It pairs the probe with the write
@@ -213,8 +213,9 @@ A build missing either still succeeds.
 sipnab **refuses** rather than falling back in silence. A silent downgrade
 would leave you with no peers and no reason given.
 
-Widen `--portrange`. The port a uprobe reports is whatever the socket used.
-That is usually ephemeral rather than 5061.
+`--portrange` does not apply to uprobe input. The port a uprobe reports is
+whatever the socket used, usually an ephemeral one rather than 5061, and
+sipnab keeps it either way.
 
 ## Lift keys from a daemon you cannot restart
 

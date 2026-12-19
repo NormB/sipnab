@@ -1061,6 +1061,9 @@ pub struct CaptureArgs {
     /// Live capture also turns this into the BPF filter when no explicit
     /// filter is given, so there the kernel drops the traffic and nothing
     /// downstream — this counter included — can see it was there.
+    ///
+    /// HEP input and uprobe reads (--uprobe-tls, --uprobe-library) are never
+    /// gated: their sender or probe already chose the SIP.
     //
     // An `Option` (not a clap default) so an explicit `--portrange 5060-5061`
     // still overrides a config-file range.
@@ -5090,7 +5093,10 @@ pub struct TlsArgs {
     /// OpenSSL and wolfSSL together. Narrow with --uprobe-flavor, or name
     /// libraries yourself with --uprobe-library.
     ///
-    /// Needs root (or CAP_SYS_ADMIN + CAP_PERFMON) and a mounted tracefs.
+    /// Needs root and a mounted tracefs. Without root: CAP_PERFMON +
+    /// CAP_DAC_OVERRIDE where tracefs is root's alone (mode 0700),
+    /// plus CAP_SYS_PTRACE to find libraries in other users' processes.
+    /// CAP_SYS_ADMIN + CAP_PERFMON alone are refused.
     ///
     /// The law regulates capturing or recording calls: see LEGAL at the end
     /// of this help.

@@ -120,7 +120,7 @@ sudo sipnab -N --uprobe-tls
    Example line from such a run:
 
 ```text
-12:57:47.360 0.0.0.0:0 -> 0.0.0.0:0 REGISTER TCP origin=uprobe
+17:17:12.199 0.0.0.0:0 -> 0.0.0.0:0 REGISTER TCP origin=uprobe
 ```
 
    This backend sees no network connection. So:
@@ -186,11 +186,12 @@ libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
      backend.
    - sipnab never falls back to `tracefs` on its own.
 
-   With all three in place, widen `--portrange`. The ports a uprobe reports are
-   the connection's actual ports, often not 5061:
+   With all three in place, run it. The ports a uprobe reports are the
+   connection's actual ports, often not 5061, and `--portrange` does not apply
+   to uprobe input:
 
 ```bash
-sudo sipnab -N --uprobe-tls --uprobe-backend bpf --portrange 0-65535
+sudo sipnab -N --uprobe-tls --uprobe-backend bpf
 ```
 
    Example output:

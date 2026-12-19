@@ -2624,10 +2624,16 @@ fn sip_action(
 /// A message rebuilt from a stored vCon is exempt for the same reason: its
 /// producer already chose the SIP, and the ports are the container's
 /// record of a call, not traffic this run is picking signaling out of.
+///
+/// So is a uprobe read: the probe on the TLS library chose it, and the
+/// tracefs backend observes no socket, so its ports are 0. Gating it left
+/// `sipnab -N --uprobe-tls` analyzing nothing under the default range.
 fn sip_port_ok(pp: &ParsedPacket, opts: &PipelineOptions) -> bool {
     matches!(
         pp.input_origin,
-        crate::capture::parse::InputOrigin::Hep | crate::capture::parse::InputOrigin::Vcon
+        crate::capture::parse::InputOrigin::Hep
+            | crate::capture::parse::InputOrigin::Vcon
+            | crate::capture::parse::InputOrigin::Uprobe
     ) || opts
         .sip_portrange
         .is_none_or(|range| port_in_range(pp.src_port, pp.dst_port, range))
@@ -5781,6 +5787,32 @@ mod sdp_links_of_tests {
         let before = portrange_skip_report();
         assert!(sdp_links_of(&invite(7060), &opts()).is_empty());
         assert_eq!(portrange_skip_report(), before, "no skip recorded");
+        Ok(())
+    }
+
+    /// A uprobe read was chosen by the probe on a TLS library, not picked out
+    /// of a capture holding everything, and the tracefs backend observes no
+    /// socket, so its ports are 0. Under the default `--portrange` 5060-5061
+    /// `sipnab -N --uprobe-tls` reported every message as SIP outside the
+    /// range and analyzed nothing (0.5.299, run as root).
+    #[test]
+    #[serial_test::serial(portrange_skips)]
+    fn a_uprobe_read_is_not_held_to_the_port_range() -> Result<(), TestError> {
+        let mut pp = invite(0);
+        pp.input_origin = crate::capture::parse::InputOrigin::Uprobe;
+        let before = portrange_skip_report();
+        let mut heur = crate::rtp::heuristic::RtpHeuristic::new();
+        let mut decrypt = MediaDecrypt::default();
+        let action = classify_packet(&pp, &mut heur, &opts(), &mut decrypt);
+        assert!(
+            matches!(action, PacketAction::Sip { .. }),
+            "a uprobe INVITE on port 0 must be read as SIP under the default range"
+        );
+        assert_eq!(
+            portrange_skip_report(),
+            before,
+            "and must not be counted as SIP outside --portrange"
+        );
         Ok(())
     }
 
