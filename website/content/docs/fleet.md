@@ -2496,11 +2496,10 @@ of the two gnu builds holds both changes.
 move it back to an earlier release, and how to avoid losing sight of call
 records you filed after the upgrade.
 
-- **From release 0.5.301 on, a center reads history files with columns it
+- **From release 0.5.300 on, a center reads history files with columns it
   does not know.** It reads the columns it knows by name and skips the rest.
   A later release that adds a column to a history file does not hide its
-  files from a center you roll back to 0.5.301 or later. Release 0.5.300
-  reads only the columns it writes itself.
+  files from a center you roll back to 0.5.300 or later.
 - **A center of 0.5.299 or earlier does not read the call record files of
   0.5.300 or later.** Those releases read only a file whose columns are the
   ones they write, and 0.5.300 adds the `keys` column to every call record
@@ -2517,9 +2516,8 @@ records you filed after the upgrade.
 
 **Before you start.**
 
-- **The release to go back to.** Choose 0.5.301 or later: it skips a
-  column a later release adds. Release 0.5.300 reads a file only when it
-  holds exactly the columns 0.5.300 writes.
+- **The release to go back to.** Choose 0.5.300 or later: it skips a
+  column a later release adds.
 - **0.5.299 or earlier, when you must.** The call records the center filed
   since the upgrade disappear from its answers until you upgrade the center
   again. Plan the upgrade back before the call record retention removes

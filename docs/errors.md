@@ -6543,7 +6543,7 @@ A reason in the `refused` list of `GET /v1/fleet/calls` or `GET
 /v1/fleet/members/{id}/history`. The file opened under the store key, and the
 Parquet in it is not a file of that class this build reads: a column this
 build reads is missing or has another type, or the file holds another class.
-From release 0.5.301 on, the center skips a column this build does not know,
+From release 0.5.300 on, the center skips a column this build does not know,
 and that column does not refuse the file.
 
 A center of release 0.5.299 or earlier refuses every call record file that

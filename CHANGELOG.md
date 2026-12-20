@@ -8,9 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
-
-**Held:** the 2026-12-18 site-audit merge train lands first (fleet pages, code fixes, uprobe cleanup, fleet call legs, 28 MiB size ceiling); 0.5.300 follows at once.
+## [0.5.300] - 2026-12-19
 
 ### Added
 
