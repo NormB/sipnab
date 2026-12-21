@@ -38277,7 +38277,7 @@ breaks a surface on this page is a new major version, as
 
 The site serves each report schema of the table at the URL of its `$id`,
 such as <https://sipnab.com/schemas/call_report.schema.json>. That copy is
-the schema of `main`, from which the site was last built; the schema of a
+the schema of `main`, from which the site was last built. The schema of a
 release is the file at that release's tag.
 
 The script does not yet compare the command line and its exit codes, the
