@@ -85,7 +85,7 @@ wrong at once, and one of them is a test that pins the *complement*:
   FILE by host pair, which needs the whole capture up front. This run continues
   on ONE core"*.
 - `cores_warning_is_the_exact_complement_of_the_paths_that_honor_it`
-  ([`bootstrap.rs:11678`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L11678)<!-- "fn cores_warning_is_the_exact_complement_of_the_paths_that_honor_it()" -->), which asserts the warning
+  ([`bootstrap.rs:11698`](https://github.com/NormB/sipnab/blob/main/src/app/bootstrap.rs#L11698)<!-- "fn cores_warning_is_the_exact_complement_of_the_paths_that_honor_it()" -->), which asserts the warning
   fires for exactly the four input combinations the parallel path does not take.
 
 And the two meanings really are different resources. Offline, `--cores N` buys N
@@ -232,8 +232,8 @@ distinguishable by instruments that already exist:
 
 `sipnab_capture_queue_depth_packets` and
 `sipnab_capture_backpressure_blocks_total`
-([`prometheus.rs:998`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L998)<!-- ""sipnab_capture_queue_depth_packets"," -->,
-[`:1010`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1010)<!-- ""sipnab_capture_backpressure_blocks_total"," -->) are the second and third rows'
+([`prometheus.rs:1003`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1003)<!-- ""sipnab_capture_queue_depth_packets"," -->,
+[`:1015`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1015)<!-- ""sipnab_capture_backpressure_blocks_total"," -->) are the second and third rows'
 instrument, fed from `CaptureMeter`
 ([`channel.rs:157-175`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L157-L175)<!-- "pub fn in_flight(&self)" -->), and they are scrapeable
 from a headless run — `start_servers` is called with `metrics: true` and the

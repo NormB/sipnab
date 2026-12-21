@@ -2231,20 +2231,30 @@ fn history_has_room(state: &CenterState, today: chrono::NaiveDate) -> bool {
     };
     let _no_filing = state.filing.lock();
     let history = state.center.lock().history.clone();
-    match history.shrink_to(max, today) {
-        Ok((removed, held)) => {
-            log_history_removed(&removed, max);
-            if held > max {
-                tracing::error!(
-                    "fleet center: the history store holds {held} bytes, over --history-max-gib \
-                     {} with no day before today left to remove: the intake is not filed, and \
-                     members are refused once it is full; raise --history-max-gib",
-                    max >> 30
-                );
-                return false;
-            }
-            true
+    let shrunk = history.shrink_to(max, today);
+    let held = shrunk.map(|(removed, held)| {
+        log_history_removed(&removed, max);
+        held
+    });
+    history_within(held, max)
+}
+
+/// Whether the history store, `held` bytes after `--history-max-gib`'s
+/// removals, is within `max` bytes; logs an error when it is not, or when
+/// its size could not be read.
+#[cfg(feature = "fleet-store")]
+fn history_within(held: Result<u64, String>, max: u64) -> bool {
+    match held {
+        Ok(held) if held > max => {
+            tracing::error!(
+                "fleet center: the history store holds {held} bytes, over --history-max-gib {} \
+                 with no day before today left to remove: the intake is not filed, and members \
+                 are refused once it is full; raise --history-max-gib",
+                max >> 30
+            );
+            false
         }
+        Ok(_) => true,
         Err(e) => {
             tracing::error!(
                 "fleet center: the size of the history store could not be read, so the intake \
@@ -2331,7 +2341,7 @@ fn retention(hours: u64) -> chrono::Duration {
 }
 
 /// The cause a request is answered `503` with while the center opens.
-const REBUILDING: &str = if HAS_HISTORY_STORE {
+pub(crate) const REBUILDING: &str = if HAS_HISTORY_STORE {
     "the center is rebuilding its member list from the history store"
 } else {
     "the center is opening its store"

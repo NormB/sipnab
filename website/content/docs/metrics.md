@@ -250,6 +250,23 @@ Alert on the current value or on a ratio there, never on `increase()`.
 and is absent from the scrape until the first alert. An absent series means
 no alert of that type has fired since the process started.
 
+### Fleet member reporting
+
+A run that reports to a fleet center (`[fleet] report_url`) publishes these
+gauges. A run that is no member publishes none of them. They are the
+scrape's view of the inventory's `fleet_report`
+([What a member shows about its reporting](@/docs/fleet.md#what-a-member-shows-about-its-reporting)).
+
+| Metric | Type | Description |
+|---|---|---|
+| `sipnab_fleet_report_waiting` | gauge | `1` while the center cannot take the member's spool, else `0`. |
+| `sipnab_fleet_report_waiting_files` | gauge | Files waiting in the member's spool, of every kind. |
+| `sipnab_fleet_report_waiting_call_batches` | gauge | Of those, sealed files of call records. |
+| `sipnab_fleet_report_failed_files` | gauge | Files the center refused for good, kept in the spool's `failed/`. |
+| `sipnab_fleet_report_oldest_waiting_seconds` | gauge | Age of the oldest waiting file. Absent while nothing waits. |
+| `sipnab_fleet_report_last_delivered_timestamp_seconds` | gauge | When the center last took a delivery, in Unix seconds. Absent until the first one. |
+| `sipnab_fleet_report_token_expires_timestamp_seconds` | gauge | When the member's token expires, in Unix seconds. Alert well before it: `sipnab_fleet_report_token_expires_timestamp_seconds - time() < 7 * 86400`. |
+
 
 ## Choose a scrape target
 
