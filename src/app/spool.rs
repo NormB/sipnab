@@ -112,17 +112,20 @@ pub fn classify(status: u16, can_replace: bool, delivered: (u16, u16)) -> Verdic
 /// removed), or the directory cannot be synced: then the record is at `path`
 /// and the error says it may not survive a crash
 /// ([`crate::capture::atomic::sync_parent_dir`]).
+///
+/// The vCon forwarder's: a fleet member's spool writes `write_private`.
+#[cfg(any(feature = "vcon", test))]
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_staged(path, bytes, None)
 }
 
-/// [`write_atomically`] for a file only its owner may read: created `0600`
+/// `write_atomically` for a file only its owner may read: created `0600`
 /// whatever the process umask, so a record waits as private as the spool
 /// directory it sits in ([`create_private_dir`]).
 ///
 /// # Errors
 ///
-/// As [`write_atomically`].
+/// As `write_atomically`.
 #[cfg(feature = "api")]
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_staged(path, bytes, Some(0o600))
