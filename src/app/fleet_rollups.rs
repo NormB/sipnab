@@ -1069,6 +1069,9 @@ pub struct MemberFacts {
     pub silent: bool,
     /// The version its newest heartbeat claims, if it claims one.
     pub version: Option<String>,
+    /// Whether its records came from more than one process lately
+    /// ([`super::fleet_positions::Positions::in_conflict`]).
+    pub conflict: bool,
 }
 
 /// What the alert rules read.
@@ -1089,8 +1092,8 @@ pub struct AlertInput {
 /// One alert.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Alert {
-    /// The rule that fired: `member_silent`, `version_split`, `asr_drop`,
-    /// `mos_drop` or `drops_rising`.
+    /// The rule that fired: `member_silent`, `identity_conflict`,
+    /// `version_split`, `asr_drop`, `mos_drop` or `drops_rising`.
     pub rule: &'static str,
     /// The member it is about; none for a rule about the fleet.
     pub member: Option<String>,
@@ -1106,6 +1109,8 @@ pub struct Alert {
 /// rules.
 ///
 /// - `member_silent`: the center counts the member silent.
+/// - `identity_conflict`: the member's records came from more than one
+///   stream in turn lately: two processes may report under its token.
 /// - `asr_drop`: the member's recent ASR is more than [`ASR_DROP`] below
 ///   its baseline's, with at least [`MIN_RECENT_CALLS`] recent and
 ///   [`MIN_BASELINE_CALLS`] baseline calls.
@@ -1126,6 +1131,18 @@ pub fn alerts(input: &AlertInput) -> Vec<Alert> {
                 rule: "member_silent",
                 member: Some(member.clone()),
                 detail: format!("{member} has missed its heartbeats"),
+                recent: None,
+                baseline: None,
+            });
+        }
+        if facts.conflict {
+            out.push(Alert {
+                rule: "identity_conflict",
+                member: Some(member.clone()),
+                detail: format!(
+                    "{member}: its records came from more than one stream in turn; more than \
+                     one process may report under its token"
+                ),
                 recent: None,
                 baseline: None,
             });
@@ -1361,6 +1378,7 @@ mod tests {
             member: id.to_string(),
             silent,
             version: Some(version.to_string()),
+            conflict: false,
         }
     }
 

@@ -631,6 +631,7 @@ impl Row for MemberRecord {
                     },
                     heartbeat_secs: count(long_at(intervals, row)?),
                     inventory,
+                    positions: super::fleet_positions::Positions::default(),
                     call_records: count(long_at(call_records, row)?),
                     calls,
                 })
@@ -4972,6 +4973,7 @@ mod members_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com", "count": count}),
             call_records: count + 5,
+            positions: crate::app::fleet_positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 1,
@@ -5955,6 +5957,7 @@ mod codec_tests {
                 "counters": {"capture_packets_total": count * 7919, "capture_sources_refused_total": 0},
             }),
             call_records: count,
+            positions: crate::app::fleet_positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
@@ -7393,6 +7396,7 @@ mod wanted_tests {
             heartbeat_secs: 60,
             inventory: serde_json::json!({"schema_version": 1, "node_name": member}),
             call_records: count,
+            positions: crate::app::fleet_positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
@@ -8790,6 +8794,7 @@ mod layout_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com"}),
             call_records: count,
+            positions: crate::app::fleet_positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
@@ -10324,6 +10329,7 @@ mod rebuild_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com", "count": count}),
             call_records: count,
+            positions: crate::app::fleet_positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
@@ -10915,6 +10921,7 @@ mod stop_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com"}),
             call_records: count,
+            positions: crate::app::fleet_positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,

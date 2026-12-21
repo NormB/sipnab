@@ -6278,6 +6278,30 @@ A warning. The center has had no heartbeat from the member for more than
 **What to do:** Check the member: whether it runs, whether it reaches the
 center, and whether the center refuses its token (`401`).
 
+### `fleet member '{member}': positions {} to {} of stream '{}' never arrived, and {} later gaps are open; the center stops waiting for them and counts a record at one of them as a duplicate`
+
+A warning. The center remembers which positions of each of a member's streams
+it accepted, also out of order. More than 64 gaps of one stream were open, so
+the center stopped waiting for the oldest one. A member drops spool files when
+its spool is full, and those positions never come.
+
+**What to do:** Nothing, when the member's log shows that it dropped spool
+files. Otherwise, look in the member's `failed/` directory for the positions
+the line names.
+
+### `fleet member '{}': its records came from {} streams in turn within {} s; more than one process may report under this member's token (identity_conflict)`
+
+A warning. The member's records changed stream 3 times within 3 of its
+heartbeat intervals. A member keeps one stream while its spool lives, so two
+processes send under the member's token: a copied host or container, or a
+second process started with the same configuration. The members answer shows
+`identity_conflict: true`, and `GET /v1/fleet/alerts` raises the rule
+`identity_conflict`.
+
+**What to do:** Find the second process by the `peer` and `node_name` the
+members answer shows as they change. Stop it, or mint it a token of its own
+with another `--token-id`.
+
 ### `line {n}: more than {MAX_BATCH_RECORDS} records in one batch`
 
 The center's answer to an ingest batch with more than 1000 records. It

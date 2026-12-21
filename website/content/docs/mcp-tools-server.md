@@ -597,8 +597,8 @@ Release 0.5.299 answered the same, at its own times:
 }
 ```
 
-The rules are `member_silent`, `version_split`, `asr_drop`, `mos_drop` and
-`drops_rising`. [The rule
+The rules are `member_silent`, `identity_conflict`, `version_split`,
+`asr_drop`, `mos_drop` and `drops_rising`. [The rule
 table](@/docs/fleet.md#send-rollups-and-watch-the-fleet-s-traffic) gives each one's
 threshold. `GET /v1/fleet/alerts` on the center and `sipnab fleet alerts
 --json` return the same document.

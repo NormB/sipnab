@@ -1591,6 +1591,7 @@ mod with_the_store {
                         seq: filing,
                         sent_at: received_at,
                     },
+                    positions: sipnab::app::fleet_positions::Positions::default(),
                     heartbeat_secs: 60,
                     inventory: serde_json::json!({
                         "schema_version": 1,
@@ -2062,6 +2063,7 @@ mod with_the_store {
                             seq: minute + 1,
                             sent_at: received_at,
                         },
+                        positions: sipnab::app::fleet_positions::Positions::default(),
                         heartbeat_secs: 60,
                         inventory: serde_json::json!({
                             "schema_version": 1,

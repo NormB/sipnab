@@ -28,7 +28,7 @@
 //! keeps both in two dot-files beside them, so a restarted member continues
 //! its stream. A heartbeat the center took but whose answer was lost is sent
 //! again, and the center counts it once
-//! ([`super::fleet_center::admits`]).
+//! ([`super::fleet_positions::Positions::holds`]).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

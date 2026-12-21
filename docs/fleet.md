@@ -1090,6 +1090,7 @@ and rows. Only the times differ.
    | Rule | Fires when |
    |---|---|
    | `member_silent` | The center counts the member silent, as `GET /v1/fleet/members` does |
+   | `identity_conflict` | The member's records changed stream 3 times (`CONFLICT_SWITCHES`) within 3 of its heartbeat intervals (`CONFLICT_INTERVALS`): two processes may share its token |
    | `version_split` | The members' heartbeats claim more than one version |
    | `asr_drop` | The member's recent ASR is more than 0.10 below its baseline's, with at least 20 recent (`MIN_RECENT_CALLS`) and 100 baseline (`MIN_BASELINE_CALLS`) calls |
    | `mos_drop` | Its recent median MOS is more than 0.3 below its baseline's, with at least 20 recent and 100 baseline scored calls |
@@ -1262,11 +1263,32 @@ the member's token:
 | `heartbeat_secs` | How often the member sends one, 1 to 3600. |
 | `inventory` | The member's `GET /v1/inventory` answer. |
 
-The center counts a record once. In the same stream a record is new when its
-`seq` is past the newest one the center accepted. A record of another stream
-is new when its `sent_at` is later: a member that recreates its spool starts
-a new stream. The center counts a batch sent twice once, also after it
-restarts.
+The center counts a record once, by its member, `stream` and `seq`. It
+remembers every position it accepted of a member's last 8 streams
+(`MAX_STREAMS`), in whatever order the positions arrive, so a record is a
+duplicate only when the center accepted that position of that stream before.
+A record of a stream the center does not remember is new, whatever its
+`sent_at` says: a member that recreates its spool starts a new stream, and
+its records count even when its clock was ahead before. The center counts a
+batch sent twice once, also after it restarts.
+
+When more than 64 gaps (`MAX_RUNS`) of one stream are open, the center stops
+waiting for the oldest one and logs its positions:
+
+```text
+WARN sipnab::app::fleet_center: fleet member 'edge-a': positions 3 to 7 of stream 'a1b2c3' never arrived, and 64 later gaps are open; the center stops waiting for them and counts a record at one of them as a duplicate
+```
+
+A member's records that change stream back and forth come from more than one
+process under the member's token, such as a copied host. One heartbeat sent by
+hand beside a running member changes stream twice and is no conflict. When
+the records change stream 3 times within 3 of the member's heartbeat
+intervals, the members answer sets `identity_conflict` to `true`, `GET
+/v1/fleet/alerts` raises the rule `identity_conflict`, and the center logs:
+
+```text
+WARN sipnab::app::fleet_center: fleet member 'edge-a': its records came from 2 streams in turn within 90 s; more than one process may report under this member's token (identity_conflict)
+```
 
 - **[member]** Send `edge-a`'s inventory as a heartbeat:
 
@@ -1303,6 +1325,7 @@ restarts.
   {
     "members": [
       {
+        "identity_conflict": false,
         "member": "edge-a",
         "seconds_since_heartbeat": 0,
         "self_reported": {
@@ -1312,6 +1335,7 @@ restarts.
           "stream": "edge-a-manual"
         },
         "silent": false,
+        "streams_active": 1,
         "verified": {
           "heartbeats": 1,
           "peer": "127.0.0.1",
@@ -1337,6 +1361,10 @@ restarts.
     honest can put anything there.
   - `silent` is `true` once more than `silent_after_missed` of the member's
     intervals passed with no heartbeat, measured on the center's clock.
+  - `streams_active` counts the member's streams the center accepted a
+    record of within 3 of its intervals, and `identity_conflict` is `true`
+    while its records change stream back and forth: see [Step 3: send a
+    heartbeat by hand](#step-3-send-a-heartbeat-by-hand).
 
 - **[center]** The center logs a member going silent, and coming back. In this run
   `edge-b` sent one heartbeat with a 1 s interval:

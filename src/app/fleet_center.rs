@@ -20,7 +20,7 @@
 //!
 //! # What is pure and what is not
 //!
-//! [`parse_batch`], [`admits`], [`is_silent`] and the [`Registry`] methods
+//! [`parse_batch`], [`super::fleet_positions`], [`is_silent`] and the [`Registry`] methods
 //! take their inputs, the clock included, as arguments and hold every rule:
 //! what a record must carry, when a record is a replay, when a member is
 //! silent, what retention removes. [`Store`] is the one type that touches
@@ -379,36 +379,33 @@ pub struct Cursor {
     pub sent_at: DateTime<Utc>,
 }
 
-/// Whether a record is new for a member whose newest accepted record is at
-/// `prev`.
-///
-/// In the same stream, a record is new when its position is past `prev`'s.
-/// In another stream, when it was sent after `prev`: a member whose spool
-/// was recreated starts a new stream from 1, and a replayed record of an old
-/// stream was sent before the newest one. The send time is the member's
-/// own clock, which is the member's claim about itself, like the rest of
-/// the record; it decides only which of that member's records count.
-#[must_use]
-pub fn admits(prev: Option<&Cursor>, hb: &Heartbeat) -> bool {
-    admits_at(prev, &hb.stream, hb.seq, hb.sent_at)
+/// The stream and position of `record`'s newest record, as
+/// [`super::fleet_positions::Positions`] reads it.
+fn newest_of(record: Option<&MemberRecord>) -> Option<(&str, u64)> {
+    record.map(|r| (r.cursor.stream.as_str(), r.cursor.seq))
 }
 
-/// [`admits`] for any record, by its stream, position and send time.
+/// Whether the record at position `seq` of `stream` is new for the member
+/// whose record is `record`: the center did not accept it before
+/// ([`super::fleet_positions`]). A record of a stream the center does not
+/// remember is new, whatever the member's clock says.
 #[must_use]
-pub fn admits_at(prev: Option<&Cursor>, stream: &str, seq: u64, sent_at: DateTime<Utc>) -> bool {
-    match prev {
-        None => true,
-        Some(prev) if prev.stream == stream => seq > prev.seq,
-        Some(prev) => sent_at > prev.sent_at,
-    }
+pub fn is_new(record: Option<&MemberRecord>, stream: &str, seq: u64) -> bool {
+    record.is_none_or(|r| !r.positions.holds(newest_of(Some(r)), stream, seq))
+}
+
+/// Whether a record at position `seq` of `stream` would be the member's
+/// newest: of another stream than its newest, or past it in that stream.
+fn is_newest(record: Option<&MemberRecord>, stream: &str, seq: u64) -> bool {
+    record.is_none_or(|r| r.cursor.stream != stream || seq > r.cursor.seq)
 }
 
 /// A member's record after a call record or a rollup at the given stream,
-/// position and send time: its position moves and, for a call record
-/// (`is_call`), its count of call records grows. What its heartbeats said
-/// stays: when it was last heard, from where, and its inventory. A member
-/// the center has no heartbeat from gets a record with none, received at
-/// `now` from `peer`.
+/// position and send time: for a call record (`is_call`) its count of call
+/// records grows, and its position moves when the record is its newest
+/// ([`is_newest`]). What its heartbeats said stays: when it was last heard,
+/// from where, and its inventory. A member the center has no heartbeat from
+/// gets a record with none, received at `now` from `peer`.
 fn after_call(
     current: Option<MemberRecord>,
     member: &str,
@@ -417,6 +414,7 @@ fn after_call(
     (stream, seq, sent_at): (&str, u64, DateTime<Utc>),
     is_call: bool,
 ) -> MemberRecord {
+    let newest = is_newest(current.as_ref(), stream, seq);
     let cursor = Cursor {
         stream: stream.to_string(),
         seq,
@@ -432,8 +430,11 @@ fn after_call(
         inventory: serde_json::json!({}),
         call_records: 0,
         calls: None,
+        positions: super::fleet_positions::Positions::default(),
     });
-    record.cursor = cursor;
+    if newest {
+        record.cursor = cursor;
+    }
     if is_call {
         record.call_records = record.call_records.saturating_add(1);
     }
@@ -488,6 +489,14 @@ pub struct MemberRecord {
     /// calls, when it said.
     #[serde(default)]
     pub calls: Option<super::fleet_calls::CallCounts>,
+    /// The records the center accepted of each of the member's recent
+    /// streams. A store of release 0.5.300 or earlier holds none: the
+    /// member's stream is then read as accepted up to `cursor`.
+    #[serde(
+        default,
+        skip_serializing_if = "super::fleet_positions::Positions::is_empty"
+    )]
+    pub positions: super::fleet_positions::Positions,
 }
 
 /// Every member's newest accepted heartbeat.
@@ -515,6 +524,49 @@ pub struct Plan {
     /// The member's record as it stood at each heartbeat the request
     /// added, in order: the rows the history store keeps.
     pub heartbeats: Vec<MemberRecord>,
+    /// The positions the center stopped waiting for while it took the
+    /// request ([`super::fleet_positions::GivenUp`]).
+    pub given_up: Vec<super::fleet_positions::GivenUp>,
+}
+
+/// The row of the heartbeat `hb` from `member` at `peer`, received at
+/// `now`, after the member's record `current`.
+fn heartbeat_row(
+    current: Option<&MemberRecord>,
+    member: &str,
+    peer: &str,
+    now: DateTime<Utc>,
+    hb: &Heartbeat,
+) -> MemberRecord {
+    MemberRecord {
+        member: member.to_string(),
+        received_at: now,
+        peer: peer.to_string(),
+        heartbeats: current.map_or(0, |r| r.heartbeats).saturating_add(1),
+        cursor: Cursor {
+            stream: hb.stream.clone(),
+            seq: hb.seq,
+            sent_at: hb.sent_at,
+        },
+        heartbeat_secs: hb.heartbeat_secs,
+        inventory: hb.inventory.clone(),
+        call_records: current.map_or(0, |r| r.call_records),
+        calls: hb.calls,
+        positions: super::fleet_positions::Positions::default(),
+    }
+}
+
+/// Log the positions of `member`'s stream the center stopped waiting for.
+fn log_given_up(member: &str, gap: &super::fleet_positions::GivenUp) {
+    tracing::warn!(
+        "fleet member '{member}': positions {} to {} of stream '{}' never arrived, and {} later \
+         gaps are open; the center stops waiting for them and counts a record at one of them as \
+         a duplicate",
+        gap.from,
+        gap.to,
+        gap.stream,
+        super::fleet_positions::MAX_RUNS
+    );
 }
 
 /// The records the store appends for `plan`, in order: the row of each new
@@ -680,9 +732,15 @@ impl Registry {
         self.plan_records(member, peer, now, &records)
     }
 
-    /// [`Self::plan`] for a batch of heartbeats and call records. A call
-    /// record moves the member's position as a heartbeat does, and is
-    /// returned in [`Plan::calls`] for the intake when it is new.
+    /// [`Self::plan`] for a batch of heartbeats, call records and rollups.
+    ///
+    /// A record is new when the center did not accept its stream and
+    /// position before ([`is_new`]), in whatever order the positions of a
+    /// stream arrive. A call record or a rollup that is new is returned in
+    /// [`Plan::calls`] or [`Plan::rollups`] for the intake. A heartbeat
+    /// that is new is a row of [`Plan::heartbeats`]; it becomes what the
+    /// member's record says of the member unless a later heartbeat of its
+    /// stream was accepted before it.
     #[must_use]
     pub fn plan_records(
         &self,
@@ -697,51 +755,54 @@ impl Registry {
         let mut calls = Vec::new();
         let mut rollups = Vec::new();
         let mut heartbeats = Vec::new();
+        let mut given_up = Vec::new();
         for record in batch {
-            let prev = current.as_ref().map(|r| &r.cursor);
-            let hb = match record {
-                Record::Heartbeat(hb) if admits(prev, hb) => hb,
-                Record::Call(call) if admits_at(prev, &call.stream, call.seq, call.sent_at) => {
-                    accepted += 1;
-                    let position = (call.stream.as_str(), call.seq, call.sent_at);
-                    current = Some(after_call(current, member, peer, now, position, true));
+            let (stream, seq) = match record {
+                Record::Heartbeat(hb) => (hb.stream.as_str(), hb.seq),
+                Record::Call(call) => (call.stream.as_str(), call.seq),
+                Record::Rollup(rollup) => (rollup.stream.as_str(), rollup.seq),
+            };
+            if !is_new(current.as_ref(), stream, seq) {
+                duplicate += 1;
+                continue;
+            }
+            accepted += 1;
+            let mut positions = current
+                .as_ref()
+                .map(|r| r.positions.clone())
+                .unwrap_or_default();
+            given_up.extend(positions.take(newest_of(current.as_ref()), stream, seq, now));
+            let mut next = match record {
+                Record::Heartbeat(hb) => {
+                    let newest = is_newest(current.as_ref(), stream, seq);
+                    let row = heartbeat_row(current.as_ref(), member, peer, now, hb);
+                    heartbeats.push(MemberRecord {
+                        positions: positions.clone(),
+                        ..row.clone()
+                    });
+                    match current {
+                        Some(held) if !newest => MemberRecord {
+                            received_at: now,
+                            peer: peer.to_string(),
+                            heartbeats: row.heartbeats,
+                            ..held
+                        },
+                        _ => row,
+                    }
+                }
+                Record::Call(call) => {
                     calls.push(call.clone());
-                    continue;
+                    let position = (stream, seq, call.sent_at);
+                    after_call(current, member, peer, now, position, true)
                 }
-                Record::Rollup(rollup)
-                    if admits_at(prev, &rollup.stream, rollup.seq, rollup.sent_at) =>
-                {
-                    accepted += 1;
-                    let position = (rollup.stream.as_str(), rollup.seq, rollup.sent_at);
-                    current = Some(after_call(current, member, peer, now, position, false));
+                Record::Rollup(rollup) => {
                     rollups.push(rollup.clone());
-                    continue;
-                }
-                _ => {
-                    duplicate += 1;
-                    continue;
+                    let position = (stream, seq, rollup.sent_at);
+                    after_call(current, member, peer, now, position, false)
                 }
             };
-            accepted += 1;
-            current = Some(MemberRecord {
-                member: member.to_string(),
-                received_at: now,
-                peer: peer.to_string(),
-                heartbeats: current
-                    .as_ref()
-                    .map_or(0, |r| r.heartbeats)
-                    .saturating_add(1),
-                cursor: Cursor {
-                    stream: hb.stream.clone(),
-                    seq: hb.seq,
-                    sent_at: hb.sent_at,
-                },
-                heartbeat_secs: hb.heartbeat_secs,
-                inventory: hb.inventory.clone(),
-                call_records: current.as_ref().map_or(0, |r| r.call_records),
-                calls: hb.calls,
-            });
-            heartbeats.extend(current.clone());
+            next.positions = positions;
+            current = Some(next);
         }
         Plan {
             accepted,
@@ -750,6 +811,7 @@ impl Registry {
             calls,
             rollups,
             heartbeats,
+            given_up,
         }
     }
 
@@ -767,9 +829,10 @@ impl Registry {
     }
 
     /// Note a call record (`is_call`) or a rollup the intake holds for
-    /// `member`, received at `received_at`: when the member's position is
-    /// before it, the position moves to it and a call record is counted.
-    /// Used when the center starts ([`super::fleet_intake::replay`]).
+    /// `member`, received at `received_at`: when the member's record does
+    /// not count it yet ([`is_new`]), it does now, and a call record is
+    /// counted. Used when the center starts
+    /// ([`super::fleet_intake::replay`]).
     pub fn note_stored_call(
         &mut self,
         member: &str,
@@ -778,18 +841,47 @@ impl Registry {
         is_call: bool,
     ) {
         let current = self.members.get(member).cloned();
-        let (stream, seq, sent_at) = position;
-        if admits_at(current.as_ref().map(|r| &r.cursor), stream, seq, sent_at) {
-            let record = after_call(current, member, "", received_at, position, is_call);
+        let (stream, seq, _) = position;
+        if is_new(current.as_ref(), stream, seq) {
+            let mut positions = current
+                .as_ref()
+                .map(|r| r.positions.clone())
+                .unwrap_or_default();
+            if let Some(gap) = positions.take(newest_of(current.as_ref()), stream, seq, received_at)
+            {
+                log_given_up(member, &gap);
+            }
+            let mut record = after_call(current, member, "", received_at, position, is_call);
+            record.positions = positions;
             self.members.insert(member.to_string(), record);
         }
     }
 
-    /// Apply a plan once the store holds its record.
+    /// Apply a plan once the store holds its record, and log the positions
+    /// it gave up and a member that is now in conflict
+    /// ([`super::fleet_positions::Positions::in_conflict`]).
     pub fn commit(&mut self, plan: Plan) {
-        if let Some(record) = plan.record {
-            self.members.insert(record.member.clone(), record);
+        let Some(record) = plan.record else {
+            return;
+        };
+        for gap in &plan.given_up {
+            log_given_up(&record.member, gap);
         }
+        let (at, secs) = (record.received_at, record.heartbeat_secs);
+        let was = self
+            .members
+            .get(&record.member)
+            .is_some_and(|held| held.positions.in_conflict(at, secs));
+        if !was && record.positions.in_conflict(at, secs) {
+            tracing::warn!(
+                "fleet member '{}': its records came from {} streams in turn within {} s; more \
+                 than one process may report under this member's token (identity_conflict)",
+                record.member,
+                record.positions.active(at, secs),
+                secs.saturating_mul(super::fleet_positions::CONFLICT_INTERVALS)
+            );
+        }
+        self.members.insert(record.member.clone(), record);
     }
 
     /// Remove every member last heard before `now - retention`, and return
@@ -852,6 +944,10 @@ impl Registry {
                         .num_seconds()
                         .max(0)
                 );
+                row["streams_active"] =
+                    serde_json::json!(r.positions.active(now, r.heartbeat_secs));
+                row["identity_conflict"] =
+                    serde_json::json!(r.positions.in_conflict(now, r.heartbeat_secs));
                 row
             })
             .collect();
@@ -3216,6 +3312,7 @@ async fn alerts(
                     member: r.member.clone(),
                     silent: is_silent(now, r.received_at, r.heartbeat_secs, state.missed),
                     version: r.inventory["build"]["version"].as_str().map(str::to_string),
+                    conflict: r.positions.in_conflict(now, r.heartbeat_secs),
                 })
                 .collect()
         };
@@ -3422,6 +3519,26 @@ fn test_keys(byte: u8) -> Arc<crate::app::fleet_seal::Keys> {
     ))
 }
 
+/// Whether the heartbeat `hb` is new for a member whose newest record is at
+/// `at`, as a store of release 0.5.300 or earlier holds that record: with
+/// its cursor and no positions.
+#[cfg(test)]
+fn admits(at: Option<&Cursor>, hb: &Heartbeat) -> bool {
+    let record = at.map(|at| MemberRecord {
+        member: "edge-a".to_string(),
+        received_at: at.sent_at,
+        peer: "192.0.2.1".to_string(),
+        heartbeats: 1,
+        cursor: at.clone(),
+        heartbeat_secs: 30,
+        inventory: serde_json::json!({}),
+        call_records: 0,
+        calls: None,
+        positions: super::fleet_positions::Positions::default(),
+    });
+    is_new(record.as_ref(), &hb.stream, hb.seq)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3540,10 +3657,10 @@ mod tests {
         }
     }
 
-    /// The replay rule. In one stream a record is new when its position is
-    /// past the newest accepted one. A record of another stream is new when
-    /// it was sent after the newest accepted one: a member whose spool was
-    /// recreated starts a new stream, and a replay of an old stream is older.
+    /// The replay rule. In one stream a record is new when the center did
+    /// not accept its position. A record of a stream the center does not
+    /// remember is new, whenever it was sent: a member whose spool was
+    /// recreated starts a new stream.
     #[test]
     fn a_record_is_new_once_and_a_replay_is_not() -> Result<(), TestError> {
         let at = Cursor {
@@ -3572,8 +3689,8 @@ mod tests {
             "a new stream, sent later"
         );
         assert!(
-            !admits(Some(&at), &hb("s-0", 9, "2026-11-07T12:00:00Z")?),
-            "another stream, sent no later: a replay of an old stream"
+            admits(Some(&at), &hb("s-0", 9, "2026-11-07T12:00:00Z")?),
+            "another stream the center does not remember, sent no later, is new"
         );
         Ok(())
     }
@@ -4560,6 +4677,217 @@ mod behavior_tests {
             .filter_map(|r| r["member"].as_str())
             .collect();
         assert_eq!(ids, ["edge-a", "edge-b", "edge-c"], "sorted by member id");
+        Ok(())
+    }
+
+    /// Call record `seq` of `stream`, sent at `sent_at`.
+    fn call_in(stream: &str, seq: u64, sent_at: &str) -> Result<Record, TestError> {
+        Ok(Record::Call(CallRecord {
+            stream: stream.to_string(),
+            seq,
+            sent_at: t(sent_at)?,
+            selected_by: "failed".to_string(),
+            call: serde_json::json!({"call_id": format!("{stream}-{seq}@example.com")}),
+            keys: None,
+        }))
+    }
+
+    /// The heartbeat at `seq` of `stream`, with its position in its
+    /// inventory.
+    fn beat_at(stream: &str, seq: u64, sent_at: &str) -> Result<Record, TestError> {
+        let mut beat = hb(stream, seq, sent_at)?;
+        beat.inventory = serde_json::json!({"node_name": "edge-a", "seq": seq});
+        Ok(Record::Heartbeat(beat))
+    }
+
+    /// OPS-02: a member whose clock ran two hours ahead loses its spool and
+    /// starts again with the right clock. Its new stream's heartbeats and
+    /// call records are new, and none is dropped as a duplicate.
+    #[test]
+    fn success_a_new_stream_after_a_clock_set_back_is_accepted() -> Result<(), TestError> {
+        let mut reg = Registry::default();
+        let p = reg.plan_records(
+            "edge-f",
+            "192.0.2.1",
+            t("2026-12-19T12:00:00Z")?,
+            &[beat_at("old", 116, "2026-12-19T14:00:00Z")?],
+        );
+        reg.commit(p);
+        let p = reg.plan_records(
+            "edge-f",
+            "192.0.2.1",
+            t("2026-12-19T12:01:00Z")?,
+            &[
+                beat_at("new", 1, "2026-12-19T12:01:00Z")?,
+                call_in("new", 2, "2026-12-19T12:01:00Z")?,
+            ],
+        );
+        assert_eq!(
+            (p.accepted, p.duplicate, p.calls.len()),
+            (2, 0, 1),
+            "success the new stream's heartbeat and call record are new: {p:?}"
+        );
+        reg.commit(p);
+        let record = reg.records()[0].clone();
+        assert_eq!(
+            (record.cursor.stream.as_str(), record.cursor.seq),
+            ("new", 2),
+            "success the member's position is in its new stream"
+        );
+        Ok(())
+    }
+
+    /// Records of one stream that arrive out of order are each accepted
+    /// once, and an older heartbeat does not replace a newer one's
+    /// inventory.
+    #[test]
+    fn success_records_of_a_stream_out_of_order_are_each_accepted_once() -> Result<(), TestError> {
+        let mut reg = Registry::default();
+        let now = t("2026-12-19T12:00:00Z")?;
+        let at = "2026-12-19T12:00:00Z";
+        let p = reg.plan_records(
+            "edge-a",
+            "192.0.2.1",
+            now,
+            &[
+                beat_at("s", 4, at)?,
+                call_in("s", 1, at)?,
+                call_in("s", 2, at)?,
+                beat_at("s", 3, at)?,
+            ],
+        );
+        assert_eq!(
+            (p.accepted, p.duplicate, p.calls.len(), p.heartbeats.len()),
+            (4, 0, 2, 2),
+            "success every record is new once: {p:?}"
+        );
+        reg.commit(p);
+        let record = reg.records()[0].clone();
+        assert_eq!(
+            (
+                record.cursor.seq,
+                record.inventory["seq"].as_u64(),
+                record.heartbeats
+            ),
+            (4, Some(4), 2),
+            "success the newest heartbeat stays what the member's record says"
+        );
+        let p = reg.plan_records(
+            "edge-a",
+            "192.0.2.1",
+            now,
+            &[
+                call_in("s", 2, at)?,
+                beat_at("s", 4, at)?,
+                call_in("s", 5, at)?,
+            ],
+        );
+        assert_eq!(
+            (p.accepted, p.duplicate),
+            (1, 2),
+            "success a record sent again is a duplicate, and the next one is new"
+        );
+        Ok(())
+    }
+
+    /// A record of an old stream the center remembers is a duplicate when it
+    /// was accepted, also after another stream started.
+    #[test]
+    fn success_a_replay_of_an_old_stream_is_a_duplicate() -> Result<(), TestError> {
+        let mut reg = Registry::default();
+        let now = t("2026-12-19T12:00:00Z")?;
+        let at = "2026-12-19T12:00:00Z";
+        for record in [
+            beat_at("a", 1, at)?,
+            beat_at("a", 2, at)?,
+            beat_at("b", 1, at)?,
+        ] {
+            let p = reg.plan_records("edge-a", "192.0.2.1", now, &[record]);
+            reg.commit(p);
+        }
+        let p = reg.plan_records("edge-a", "192.0.2.1", now, &[beat_at("a", 2, at)?]);
+        assert_eq!(
+            (p.accepted, p.duplicate),
+            (0, 1),
+            "success the old stream's record sent again is a duplicate"
+        );
+        Ok(())
+    }
+
+    /// The positions outlast the store file: a member record written and
+    /// read back still knows the positions accepted out of order.
+    #[test]
+    fn success_positions_outlast_the_store_file() -> Result<(), TestError> {
+        let mut reg = Registry::default();
+        let now = t("2026-12-19T12:00:00Z")?;
+        let at = "2026-12-19T12:00:00Z";
+        let p = reg.plan_records("edge-a", "192.0.2.1", now, &[beat_at("s", 3, at)?]);
+        reg.commit(p);
+        let line = serde_json::to_string(reg.records()[0])?;
+        let reg = Registry::from_records(vec![serde_json::from_str(&line)?]);
+        let p = reg.plan_records(
+            "edge-a",
+            "192.0.2.1",
+            now,
+            &[call_in("s", 1, at)?, beat_at("s", 3, at)?],
+        );
+        assert_eq!(
+            (p.accepted, p.duplicate),
+            (1, 1),
+            "success the earlier position is new and the one accepted is not"
+        );
+        Ok(())
+    }
+
+    /// FD-04: two processes that report under one member in turn are an
+    /// identity conflict in the members answer; a restart with a new
+    /// stream is not.
+    #[test]
+    fn success_two_streams_in_turn_are_an_identity_conflict() -> Result<(), TestError> {
+        let mut reg = Registry::default();
+        let start = t("2026-12-19T12:00:00Z")?;
+        for (n, stream) in ["a", "b", "a", "b"].into_iter().enumerate() {
+            let secs = i64::try_from(n)? * 15;
+            let now = start + chrono::Duration::seconds(secs);
+            let seq = u64::try_from(n)? + 1;
+            let p = reg.plan_records(
+                "edge-a",
+                "192.0.2.1",
+                now,
+                &[beat_at(stream, seq, "2026-12-19T12:00:00Z")?],
+            );
+            reg.commit(p);
+        }
+        let v = reg.report(start + chrono::Duration::seconds(45), 3, 72);
+        assert_eq!(
+            (
+                &v["members"][0]["identity_conflict"],
+                &v["members"][0]["streams_active"]
+            ),
+            (&serde_json::json!(true), &serde_json::json!(2)),
+            "success the members answer names the conflict: {v}"
+        );
+        let mut restart = Registry::default();
+        for (n, stream) in ["a", "b", "b"].into_iter().enumerate() {
+            let now = start + chrono::Duration::seconds(i64::try_from(n)? * 15);
+            let p = restart.plan_records(
+                "edge-a",
+                "192.0.2.1",
+                now,
+                &[beat_at(
+                    stream,
+                    u64::try_from(n)? + 1,
+                    "2026-12-19T12:00:00Z",
+                )?],
+            );
+            restart.commit(p);
+        }
+        let v = restart.report(start + chrono::Duration::seconds(30), 3, 72);
+        assert_eq!(
+            v["members"][0]["identity_conflict"],
+            serde_json::json!(false),
+            "success a restart with a new stream is no conflict: {v}"
+        );
         Ok(())
     }
 
@@ -5557,33 +5885,34 @@ mod behavior_tests {
         Ok(())
     }
 
-    /// A member clock far ahead holds the cursor there: another stream's
-    /// record sent "earlier" is not new until the clock passes it.
+    /// A member clock that was far ahead does not hold a new stream back:
+    /// its records are new whatever they say of their send time (OPS-02).
     #[test]
-    fn edge_a_clock_far_ahead_holds_the_cursor() -> Result<(), TestError> {
+    fn success_a_new_stream_behind_a_clock_far_ahead_is_new() -> Result<(), TestError> {
         let at = Cursor {
             stream: "s-1".into(),
             seq: 1,
             sent_at: t("2030-01-01T00:00:00Z")?,
         };
         assert!(
-            !admits(Some(&at), &hb("s-2", 1, "2026-11-07T12:00:00Z")?),
-            "behind a future send time"
+            admits(Some(&at), &hb("s-2", 1, "2026-11-07T12:00:00Z")?),
+            "success a new stream sent before the newest send time is new"
         );
         Ok(())
     }
 
-    /// A new stream sent at exactly the newest send time is not new.
+    /// A new stream sent at exactly the newest send time is new: a heartbeat
+    /// sent by hand beside a running member is not a duplicate.
     #[test]
-    fn edge_a_new_stream_at_the_same_instant_is_not_new() -> Result<(), TestError> {
+    fn edge_a_new_stream_at_the_same_instant_is_new() -> Result<(), TestError> {
         let at = Cursor {
             stream: "s-1".into(),
             seq: 1,
             sent_at: t("2026-11-07T12:00:00Z")?,
         };
         assert!(
-            !admits(Some(&at), &hb("s-2", 1, "2026-11-07T12:00:00Z")?),
-            "a tie"
+            admits(Some(&at), &hb("s-2", 1, "2026-11-07T12:00:00Z")?),
+            "edge a tie of send times is no duplicate"
         );
         Ok(())
     }
@@ -7292,6 +7621,7 @@ mod heartbeat_rows_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com"}),
             call_records: 0,
+            positions: crate::app::fleet_positions::Positions::default(),
             calls: None,
         })
     }
@@ -7383,6 +7713,8 @@ mod heartbeat_rows_tests {
         let fields = reported.as_object_mut().ok_or("an object")?;
         fields.remove("silent");
         fields.remove("seconds_since_heartbeat");
+        fields.remove("streams_active");
+        fields.remove("identity_conflict");
         assert_eq!(
             row, reported,
             "success a history row is the report's row without what is measured now"
@@ -7791,7 +8123,19 @@ mod heartbeat_rows_tests {
             let mut center = open(dir.path(), 0)?;
             take(&mut center, 1, &[beat(1)?])?;
             take(&mut center, 31, &[beat(2)?])?;
-            let held = center.registry.clone();
+            // A history row keeps no positions: the newest position stands
+            // for its stream, as in a store of release 0.5.300.
+            let held = Registry::from_records(
+                center
+                    .registry
+                    .records()
+                    .into_iter()
+                    .map(|r| MemberRecord {
+                        positions: crate::app::fleet_positions::Positions::default(),
+                        ..r.clone()
+                    })
+                    .collect(),
+            );
             let (center, filed) = file(center);
             filed?;
             drop(center);
@@ -7800,6 +8144,10 @@ mod heartbeat_rows_tests {
             assert_eq!(
                 center.registry, held,
                 "success the registry is what it was before the store file was lost"
+            );
+            assert!(
+                !is_new(center.registry.records().first().copied(), "s", 2),
+                "success the restored member still counts its newest record as a duplicate"
             );
             assert_eq!(
                 center.filing.members_restored, 1,
@@ -9671,6 +10019,7 @@ mod rebuild_window_tests {
                 heartbeat_secs: 30,
                 inventory: serde_json::json!({"host": "edge.example.com"}),
                 call_records: 0,
+                positions: crate::app::fleet_positions::Positions::default(),
                 calls: None,
             })
         }

@@ -566,6 +566,7 @@ mod tests {
             heartbeat_secs: 60,
             inventory: serde_json::json!({"schema_version": 1, "node_name": member}),
             call_records: count,
+            positions: crate::app::fleet_positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,
