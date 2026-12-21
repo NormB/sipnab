@@ -6366,6 +6366,16 @@ bytes, after the line number. A member cuts a longer value and writes
 **What to do:** Send rollups from a sipnab member, or keep each value 1 to
 128 bytes.
 
+### `bucket {n}: a value holds a control character`
+
+The center's answer to a rollup bucket whose next hop, To domain, response
+class or codec holds a control character, such as the `ESC` of a terminal
+escape, after the line number. A reader's terminal or agent shows these
+values. A member writes U+FFFD in place of each one.
+
+**What to do:** Send rollups from a sipnab member, or replace each control
+character in a value before sending.
+
 ### `answered {} <= ner_ok {} <= calls {} does not hold`
 
 The center's answer to rollup counts that no member counts, after the line
@@ -6430,6 +6440,16 @@ empty value or one longer than 256 bytes, after the line number and `keys:`.
 
 **What to do:** Send call records from a sipnab member, which leaves such a
 value out whole.
+
+### `{name} holds a value with a control character`
+
+The center's answer to a call record whose `keys` list `{name}` holds a
+value with a control character, such as the `ESC` of a terminal escape,
+after the line number and `keys:`. A member writes U+FFFD in place of each
+one, so two members that saw the same bytes still hold the same key.
+
+**What to do:** Send call records from a sipnab member, or replace each
+control character in a value before sending.
 
 ### `unknown parameter {other:?}; this route reads member, call_id and window_secs`
 

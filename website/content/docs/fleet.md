@@ -943,8 +943,10 @@ acknowledges it.
   branches, with the times of the first and last message and the first
   message's addresses. Each list holds at most 16 values (`MAX_KEY_VALUES`)
   of at most 256 bytes (`MAX_KEY_BYTES`). The member leaves a longer value
-  out whole and counts it in `left_out`. The center refuses a record over
-  either bound with `400`. `GET /v1/fleet/calls` returns `keys` with the
+  out whole and counts it in `left_out`. A member writes U+FFFD in place of
+  each control character in a value. The center refuses a record over
+  either bound, or with a control character in a value, with `400`.
+  `GET /v1/fleet/calls` returns `keys` with the
   record. A record from a member of release 0.5.299 or earlier has no
   `keys`, and a center of those releases ignores them.
 
@@ -1103,7 +1105,9 @@ and rows. Only the times differ.
 
 6. **[MCP client]** To ask over MCP, name the center file in the
    configuration of the sipnab that serves MCP, and restart it. The tools
-   `fleet_traffic` and `fleet_alerts` return the center's answers:
+   `fleet_traffic` and `fleet_alerts` return the center's answers, with
+   member and packet text fenced as on every tool that returns capture text
+   ([Untrusted capture text](@/docs/mcp-protocol.md#untrusted-capture-text)):
 
    ```toml
    [fleet]
@@ -1144,6 +1148,10 @@ and rows. Only the times differ.
 - One rollup holds at most 100 buckets (`MAX_BUCKETS`). One bucket whose values
   are all `(other)` sums the calls past them. The member cuts a value longer
   than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.
+- A SIP sender writes the `To` host, so the member writes U+FFFD in place of
+  each control character in a value, and the center refuses a rollup with
+  one. `sipnab fleet inventory`, `traffic`, `alerts` and `correlated` print
+  each control character in what a member sent as U+FFFD too.
 - Setup time and MOS count in fixed bins, so the rollups of many
   members and intervals sum without loss. A percentile is the upper bound of
   its bin. A setup time past 30 seconds counts in `over_max`.

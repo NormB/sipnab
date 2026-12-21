@@ -234,8 +234,8 @@ impl CallKeys {
     /// # Errors
     ///
     /// A list holds more than [`MAX_KEY_VALUES`] values, or an empty value,
-    /// or one over [`MAX_KEY_BYTES`]; or `last_at` is before `first_at`.
-    /// The message names the list.
+    /// one over [`MAX_KEY_BYTES`] or one holding a control character; or
+    /// `last_at` is before `first_at`. The message names the list.
     pub fn check(&self) -> Result<(), String> {
         if self.last_at < self.first_at {
             return Err("last_at is before first_at".to_string());
@@ -255,6 +255,11 @@ impl CallKeys {
                     "{name} holds a value that is empty or over {MAX_KEY_BYTES} bytes"
                 ));
             }
+            // A reader's terminal or agent is shown these values; a member
+            // sends U+FFFD in their place ([`bounded`]).
+            if values.iter().any(|v| v.contains(char::is_control)) {
+                return Err(format!("{name} holds a value with a control character"));
+            }
         }
         Ok(())
     }
@@ -262,10 +267,16 @@ impl CallKeys {
 
 /// `values` sorted, each once, without the empty ones, at most
 /// [`MAX_KEY_VALUES`] of at most [`MAX_KEY_BYTES`] bytes; each value left out
-/// for a bound is added to `left_out`.
+/// for a bound is added to `left_out`. Each control character becomes
+/// U+FFFD first, so two members that saw the same bytes hold the same key.
 fn bounded(values: impl Iterator<Item = String>, left_out: &mut u64) -> Vec<String> {
     let mut set = BTreeSet::new();
     for value in values {
+        let value = if value.contains(char::is_control) {
+            crate::output::query::clean(&value)
+        } else {
+            value
+        };
         if value.len() > MAX_KEY_BYTES {
             *left_out = left_out.saturating_add(1);
         } else if !value.is_empty() {
@@ -778,6 +789,29 @@ mod tests {
             Err("last_at is before first_at".to_string()),
             "a lifetime that ends before it starts"
         );
+    }
+
+    /// A key holding a C0 or C1 control character is refused at the
+    /// center, and a member never sends one: it cleans each value first,
+    /// so two members that saw the same bytes still hold the same key.
+    #[test]
+    fn failure_a_control_character_in_a_key_is_refused() {
+        let mut keys = CallKeys::bare(at(0));
+        keys.x_call_ids = vec!["a\u{1b}[2J".to_string()];
+        assert_eq!(
+            keys.check(),
+            Err("x_call_ids holds a value with a control character".to_string()),
+            "a C0 escape is refused"
+        );
+        keys.x_call_ids = vec!["a\u{9b}b".to_string()];
+        assert!(keys.check().is_err(), "a C1 escape is refused");
+        let mut left_out = 0;
+        assert_eq!(
+            bounded(["a\u{1b}[2J".to_string()].into_iter(), &mut left_out),
+            ["a\u{FFFD}[2J"],
+            "the member keeps the value with U+FFFD in place of the escape"
+        );
+        assert_eq!(left_out, 0, "nothing is left out");
     }
 
     #[test]
