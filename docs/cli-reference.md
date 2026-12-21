@@ -3417,7 +3417,7 @@ It exits `0` when it refuses no file, `1` when it refuses at least one, and `2` 
 
 It exits `0` when the center answered whole, `1` when it left a file of rollups unread, refused the question or did not answer, and `2` when it cannot use the center file.
 
-`sipnab fleet alerts` asks a fleet center what its alert rules find now (`GET /v1/fleet/alerts`): `member_silent`, `version_split`, `asr_drop`, `mos_drop` and `drops_rising`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and:
+`sipnab fleet alerts` asks a fleet center what its alert rules find now (`GET /v1/fleet/alerts`): `member_silent`, `identity_conflict`, `version_split`, `asr_drop`, `mos_drop` and `drops_rising`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and:
 
 - `--recent-mins <MINS>`: the recent window, ending now, 1 to 1440 minutes. Default `15`.
 - `--baseline-hours <HOURS>`: the baseline window before it, 1 to 168 hours. Default `6`.

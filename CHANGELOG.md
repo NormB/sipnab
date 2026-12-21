@@ -34,6 +34,11 @@ entry that carries them.
 
 ### Fixed
 
+- **A fleet center keeps a member's new stream when the member's clock ran ahead before.**
+  - Was: a record of another stream counted only when sent later; heartbeats, call records and rollups were dropped as duplicates, unlogged.
+  - Effect: the center counts each member, stream and position once, for 8 streams a member, in whatever order they arrive.
+  - Effect: records that change stream back and forth set `identity_conflict` in the members answer and alerts, and log a WARN.
+  - Docs: [Step 3: send a heartbeat by hand](docs/fleet.md#step-3-send-a-heartbeat-by-hand)
 - **A fleet member's spool is private whatever the process umask.**
   - Was: the spool directory and its files took the umask: `0775` and `0664` under a common one.
   - Effect: the directory is `0700` and its files `0600`; an existing spool directory is narrowed at start.
