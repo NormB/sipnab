@@ -21,6 +21,11 @@ breaks a surface on this page is a new major version, as
 | One line of an operator notes file | [tests/schemas/notes.schema.json](../tests/schemas/notes.schema.json) | `schema` |
 | One RTP stream: `GET /v1/streams/{id}` and the `streams` items of a dialog | [tests/schemas/stream.schema.json](../tests/schemas/stream.schema.json) | `schema` |
 
+The site serves each report schema of the table at the URL of its `$id`,
+such as <https://sipnab.com/schemas/call_report.schema.json>. That copy is
+the schema of `main`, from which the site was last built; the schema of a
+release is the file at that release's tag.
+
 The script does not yet compare the command line and its exit codes, the
 configuration keys, the MCP tools or the Prometheus metric names. The vCon
 output follows the IETF vCon draft, and tests/schemas/vcon.schema.json is

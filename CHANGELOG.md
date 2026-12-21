@@ -12,6 +12,10 @@ entry that carries them.
 
 ### Added
 
+- **sipnab.com serves the report schemas at the URLs their `$id` names.**
+  - Was: `https://sipnab.com/schemas/call_report.schema.json` and the other `$id` URLs answered 404.
+  - Effect: The site build copies each `tests/schemas/` schema with an `$id` under sipnab.com to that path.
+  - Docs: [The surfaces the script compares](docs/stability.md#the-surfaces-the-script-compares)
 - **A fleet member reads its token file again when it changes, and warns before expiry.**
   - Effect: a token written over `report_token_file` is used from the next delivery, with no restart.
   - Effect: from 7 days before the token's `exp`, the member warns once a day; an expired refusal names the time.
