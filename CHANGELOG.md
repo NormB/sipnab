@@ -8,6 +8,37 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **A fleet member reads its token file again when it changes, and warns before expiry.**
+  - Effect: a token written over `report_token_file` is used from the next delivery, with no restart.
+  - Effect: from 7 days before the token's `exp`, the member warns once a day; an expired refusal names the time.
+  - Effect: the inventory's `fleet_report` and the `sipnab_fleet_report_*` gauges show delivery state and token expiry.
+  - Docs: [Renew a member's token](docs/fleet.md#renew-a-members-token)
+
+### Changed
+
+- **`--mint-token --token-scope fleet-report` refuses a token without `--api-token-ttl`.**
+  - Was: the 3600 s default applied, so a member minted without a lifetime stopped reporting after an hour.
+  - Do: give the lifetime, for example `--api-token-ttl 7776000` (90 days); other scopes keep the 3600 s default.
+  - Limit: an owner decision (FleetOps OPS-01); this is the stricter answer the review recommended.
+  - Docs: [Run a fleet center](docs/fleet.md#step-2-mint-a-token-for-each-member-and-for-each-reader)
+- **A fleet member sends many spool files per request over one kept connection.**
+  - Was: one file per request on a new TLS connection; 2000 heartbeats took 58.5 s to drain.
+  - Effect: up to 1000 records or 4 MiB per request, on a thread of its own; 2001 heartbeats drained in 1.9 s.
+  - Effect: retries are spread by up to a fifth; a center that does not answer reads `no answer within 10 s`.
+  - Effect: a wait reason is logged once however its numbers change, and carries the center's `detail`.
+  - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
+
+### Fixed
+
+- **A fleet member's spool is private whatever the process umask.**
+  - Was: the spool directory and its files took the umask: `0775` and `0664` under a common one.
+  - Effect: the directory is `0700` and its files `0600`; an existing spool directory is narrowed at start.
+  - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
+
 ## [0.5.300] - 2026-12-19
 
 ### Added

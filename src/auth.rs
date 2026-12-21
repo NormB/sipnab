@@ -243,6 +243,22 @@ pub fn mint(signing_key: &[u8], id: &str, exp_unix: i64, audience: &str, scope: 
     format!("{signing_input}.{sig_b64}")
 }
 
+/// The `exp` claim of a signed token, read without verifying it: for the
+/// token's own holder, which has no key to verify with and needs only to
+/// know when the token stops working. `None` for a static secret or a token
+/// whose payload does not parse.
+#[must_use]
+pub fn unverified_expiry(token: &str) -> Option<i64> {
+    let mut parts = token.split('.');
+    let (Some(VERSION), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    let json = URL_SAFE_NO_PAD.decode(payload).ok()?;
+    serde_json::from_slice::<Payload>(&json).ok().map(|p| p.exp)
+}
+
 /// Compute HMAC-SHA256 over `msg` with `key`. Never fails (HMAC accepts keys
 /// of any length).
 fn hmac_sha256(key: &[u8], msg: &[u8]) -> Vec<u8> {

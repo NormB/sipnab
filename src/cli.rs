@@ -3459,7 +3459,7 @@ pub struct ListenerArgs {
 
     /// The file holding this member's `fleet-report` token, minted with the
     /// center's key and the member's name as --token-id. Readable by this
-    /// user only; read again for every delivery, so a new token needs no
+    /// user only; read again when it changes, so a new token needs no
     /// restart. Overrides `[fleet] report_token_file`.
     #[arg(help_heading = "Fleet", long, value_name = "FILE")]
     pub fleet_report_token_file: Option<std::path::PathBuf>,
@@ -3546,13 +3546,14 @@ pub struct ListenerArgs {
     pub api_revoked_file: Option<String>,
 
     /// TTL in seconds for a minted REST API token (used with --mint-token).
+    /// 3600 when not given, except that a `--token-scope fleet-report`
+    /// token needs it given.
     #[arg(
         help_heading = "Network listeners",
         long = "api-token-ttl",
-        value_name = "SECS",
-        default_value = "3600"
+        value_name = "SECS"
     )]
-    pub api_token_ttl: i64,
+    pub api_token_ttl: Option<i64>,
 
     /// Serve the REST API over HTTPS with this certificate chain (PEM, leaf
     /// first). Needs --api-tls-key. TLS 1.2 and 1.3 (TLS 1.3 alone under
@@ -3872,13 +3873,13 @@ pub struct McpArgs {
     pub mcp_revoked_file: Option<String>,
 
     /// TTL in seconds for a minted HTTP MCP token (used with --mint-token).
+    /// 3600 when not given.
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-token-ttl",
-        value_name = "SECS",
-        default_value = "3600"
+        value_name = "SECS"
     )]
-    pub mcp_token_ttl: i64,
+    pub mcp_token_ttl: Option<i64>,
 
     /// Append every MCP tool call to this file, one JSON record per line.
     ///

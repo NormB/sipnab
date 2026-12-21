@@ -9408,14 +9408,20 @@ fn snaplen_audio_retention_warning(cli: &Cli, config: &Config) -> Option<String>
 
 // ── Auth / token helpers ───────────────────────────────────────────
 
+/// The lifetime of a minted token whose `--api-token-ttl` or
+/// `--mcp-token-ttl` is not given, except a `fleet-report` token, which
+/// needs one.
+#[cfg(any(feature = "api", feature = "mcp"))]
+const DEFAULT_TOKEN_TTL_SECS: i64 = 3600;
+
 /// A surface's signing key, the lifetime of the tokens it mints, and the
 /// audience they are bound to.
 #[cfg(any(feature = "api", feature = "mcp"))]
 struct SigningSource {
     /// The first configured signing key.
     key: Vec<u8>,
-    /// Token lifetime in seconds.
-    ttl: i64,
+    /// Token lifetime in seconds, when the flag gave one.
+    ttl: Option<i64>,
     /// The audience the token is valid for.
     audience: &'static str,
 }
@@ -9503,12 +9509,6 @@ fn mint_token(cli: &Cli) -> Result<String, String> {
                 .to_string()
         })?;
 
-    if ttl <= 0 {
-        return Err(format!("token TTL must be positive, got {ttl}"));
-    }
-
-    let now = chrono::Utc::now().timestamp();
-    let exp = now.saturating_add(ttl);
     let id = cli
         .token_args
         .token_id
@@ -9573,6 +9573,26 @@ fn mint_token(cli: &Cli) -> Result<String, String> {
                 .to_string(),
         );
     }
+
+    // A member token that expires unnoticed silences its member, so its
+    // lifetime is a choice the operator writes down, never a default.
+    let ttl = match ttl {
+        Some(ttl) => ttl,
+        None if cli.token_args.token_scope == crate::auth::SCOPE_FLEET_REPORT => {
+            return Err(
+                "--token-scope fleet-report needs --api-token-ttl: a member whose token \
+                 expires unnoticed stops reporting. Give the lifetime in seconds, for example \
+                 --api-token-ttl 7776000 (90 days), and write a new token to the member's token \
+                 file before then: the member reads it again when it changes"
+                    .to_string(),
+            );
+        }
+        None => DEFAULT_TOKEN_TTL_SECS,
+    };
+    if ttl <= 0 {
+        return Err(format!("token TTL must be positive, got {ttl}"));
+    }
+    let exp = chrono::Utc::now().timestamp().saturating_add(ttl);
 
     Ok(crate::auth::mint(
         &key,
@@ -15373,6 +15393,57 @@ mod startup_refusal_tests {
         assert_eq!(
             mint_token(&cli).err().ok_or("a zero TTL is refused")?,
             "token TTL must be positive, got 0"
+        );
+        Ok(())
+    }
+
+    /// A `fleet-report` token needs its lifetime given: a member token that
+    /// expires unnoticed silences the member (OPS-01). Given, it mints; any
+    /// other scope still takes the hour.
+    #[cfg(feature = "api")]
+    #[test]
+    fn a_fleet_report_token_needs_its_lifetime_given() -> Result<(), TestError> {
+        let key = crate::test_material::key_str("fleet-report-ttl");
+        let base = [
+            "--mint-token",
+            "--api-signing-key",
+            key,
+            "--token-id",
+            "edge-a",
+        ];
+        let without = cli_from(&[&base[..], &["--token-scope", "fleet-report"]].concat());
+        let refusal = mint_token(&without)
+            .err()
+            .ok_or("a fleet-report token without --api-token-ttl is refused")?;
+        assert!(
+            refusal.starts_with("--token-scope fleet-report needs --api-token-ttl"),
+            "the refusal names the flag: {refusal}"
+        );
+        let with = cli_from(
+            &[
+                &base[..],
+                &[
+                    "--token-scope",
+                    "fleet-report",
+                    "--api-token-ttl",
+                    "7776000",
+                ],
+            ]
+            .concat(),
+        );
+        let token = mint_token(&with)?;
+        let exp = crate::auth::unverified_expiry(&token).ok_or("the token carries exp")?;
+        let left = exp - chrono::Utc::now().timestamp();
+        assert!(
+            (7_775_990..=7_776_000).contains(&left),
+            "the lifetime given is the one minted: {left}"
+        );
+        let full = mint_token(&cli_from(&base))?;
+        let exp = crate::auth::unverified_expiry(&full).ok_or("the token carries exp")?;
+        let left = exp - chrono::Utc::now().timestamp();
+        assert!(
+            (3_590..=3_600).contains(&left),
+            "another scope still defaults to an hour: {left}"
         );
         Ok(())
     }
