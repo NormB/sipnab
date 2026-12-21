@@ -2230,7 +2230,7 @@ fn retention(hours: u64) -> chrono::Duration {
 }
 
 /// The cause a request is answered `503` with while the center opens.
-const REBUILDING: &str = if HAS_HISTORY_STORE {
+pub(crate) const REBUILDING: &str = if HAS_HISTORY_STORE {
     "the center is rebuilding its member list from the history store"
 } else {
     "the center is opening its store"

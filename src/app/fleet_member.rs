@@ -3292,9 +3292,10 @@ mod behavior_tests {
         assert_eq!(
             pass,
             Pass::Wait(
-                "the center answered HTTP 503: the center is rebuilding its member list from \
-                 the history store"
-                    .into(),
+                format!(
+                    "the center answered HTTP 503: {}",
+                    crate::app::fleet_center::REBUILDING
+                ),
                 Some(asked)
             ),
             "success the rebuilding center's 503, its detail and Retry-After reach the member"
