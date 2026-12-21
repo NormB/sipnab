@@ -504,7 +504,10 @@ A fleet center's traffic over a window, summed from the rollups its members
 send each interval. The tool asks the center that `[fleet] center_file` names
 and returns the center's answer: the center computes the rates, once.
 The answer holds counts by member, next hop, `To` domain, response class and
-codec. It holds no number, URI or Call-ID, and no byte of a packet.
+codec, and no number, URI or Call-ID. A next hop, `To` domain or codec comes
+from a packet, and a response class is the member's word, so each arrives
+[fenced](mcp-protocol.md#untrusted-capture-text), and the provenance note
+follows the answer.
 
 | Parameter | Type | Meaning | When omitted |
 |---|---|---|---|
@@ -521,7 +524,8 @@ a center with two members, `edge-a` reading
 and `edge-b` reading
 [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap).
 Release 0.5.299, run the same way later that day, answered the same groups
-and counts. Only the times differ:
+and counts. Only the times differ. This release fences the codec values,
+as shown:
 
 ```jsonc
 // fleet_traffic {"group_by": "codec"}
@@ -532,11 +536,13 @@ and counts. Only the times differ:
   "members": 2, "rollups": 2, "capture_drops": 0,
   "complete": true, "files_read": 1, "files_not_read": 0, "refused": [],
   "groups": [
-    { "codec": "(none)", "calls": 5, "answered": 1, "asr": 0.2, "ner": 0.6, "acd_secs": 17.91,
+    { "codec": "⟦untrusted-capture-data⟧(none)⟦/untrusted-capture-data⟧",
+      "calls": 5, "answered": 1, "asr": 0.2, "ner": 0.6, "acd_secs": 17.91,
       "setup_ms": { "p50": 3000, "p95": 3000, "over_max": 0 },
       "mos": { "p05": null, "p50": null, "scored": 0 },
       "loss_pct": null, "retransmits": 0, "findings": {} },
-    { "codec": "PCMU", "calls": 1, "answered": 1, "asr": 1.0, "ner": 1.0, "acd_secs": 8.499,
+    { "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
+      "calls": 1, "answered": 1, "asr": 1.0, "ner": 1.0, "acd_secs": 8.499,
       "setup_ms": { "p50": 100, "p95": 100, "over_max": 0 },
       "mos": { "p05": 4.4, "p50": 4.4, "scored": 1 },
       "loss_pct": 0.0, "retransmits": 0, "findings": { "finding": 1, "one_way_audio": 1 } }
@@ -557,7 +563,7 @@ and counts. Only the times differ:
 - A call with no codec, or no answer, counts under `(none)`.
 
 `GET /v1/fleet/traffic` on the center and `sipnab fleet traffic --json`
-return the same document. Without `[fleet] center_file` the call fails with
+return the same document, unfenced. Without `[fleet] center_file` the call fails with
 `no fleet center`. A center without the history store answers `501`, and the
 tool fails naming it. [Send rollups and watch the fleet's
 traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) sets up the
@@ -592,8 +598,9 @@ Release 0.5.299 answered the same, at its own times:
 The rules are `member_silent`, `identity_conflict`, `version_split`,
 `asr_drop`, `mos_drop` and `drops_rising`. [The rule
 table](fleet.md#send-rollups-and-watch-the-fleets-traffic) gives each one's
-threshold. `GET /v1/fleet/alerts` on the center and `sipnab fleet alerts
---json` return the same document.
+threshold. An alert's `detail` arrives fenced: a `version_split` detail
+quotes the versions members claim. `GET /v1/fleet/alerts` on the center and
+`sipnab fleet alerts --json` return the same document, unfenced.
 
 ### `server_capabilities`
 

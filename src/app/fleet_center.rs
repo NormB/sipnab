@@ -6278,7 +6278,16 @@ mod behavior_tests {
     #[test]
     fn failure_a_call_record_must_say_what_selected_it() {
         let long = "x".repeat(65);
-        for value in [None, Some(""), Some("has space"), Some(long.as_str())] {
+        // A C0 or C1 escape a member writes never reaches a reader's
+        // terminal: the strict id refuses it.
+        for value in [
+            None,
+            Some(""),
+            Some("has space"),
+            Some(long.as_str()),
+            Some("failed\u{1b}[2J"),
+            Some("failed\u{9b}"),
+        ] {
             let body = call_with(|o| {
                 o.remove("selected_by");
                 if let Some(v) = value {

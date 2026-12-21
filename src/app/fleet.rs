@@ -326,14 +326,20 @@ pub fn merge(results: Vec<HostResult>) -> FleetReport {
     }
 }
 
-/// The report as a table, one line per instance, then the findings.
+/// The report as a table, one line per instance, then the findings. The
+/// version, an error and a finding quote what an instance claims, so each
+/// control character in them becomes U+FFFD
+/// ([`crate::output::query::clean`]).
 #[must_use]
 pub fn render_table(report: &FleetReport) -> String {
+    use crate::output::query::clean;
     use std::fmt::Write as _;
     /// The first twelve characters of a digest, or `-`.
     fn short(v: &serde_json::Value) -> String {
-        v.as_str()
-            .map_or_else(|| "-".to_string(), |d| d.chars().take(12).collect())
+        v.as_str().map_or_else(
+            || "-".to_string(),
+            |d| clean(&d.chars().take(12).collect::<String>()),
+        )
     }
     let mut out = String::new();
     let _ = writeln!(
@@ -349,7 +355,7 @@ pub fn render_table(report: &FleetReport) -> String {
                     "{:<16} {:<12} {:<12} {:<12} {:<12} {:<12} {:>6} {:>10}",
                     h.name,
                     h.state,
-                    v["build"]["version"].as_str().unwrap_or("-"),
+                    clean(v["build"]["version"].as_str().unwrap_or("-")),
                     short(&v["build"]["commit"]),
                     short(&v["binary"]["sha256"]),
                     short(&v["config"]["effective_sha256"]),
@@ -367,13 +373,13 @@ pub fn render_table(report: &FleetReport) -> String {
                     "{:<16} {:<12} {}",
                     h.name,
                     h.state,
-                    h.error.as_deref().unwrap_or("")
+                    clean(h.error.as_deref().unwrap_or(""))
                 );
             }
         }
     }
     for f in &report.findings {
-        let _ = writeln!(out, "finding {}: {}", f.kind, f.detail);
+        let _ = writeln!(out, "finding {}: {}", f.kind, clean(&f.detail));
     }
     out
 }
@@ -1674,6 +1680,39 @@ mod behavior_tests {
             .ok_or("row")?;
         let version = row.split_whitespace().nth(2);
         assert_eq!(version, Some("-"), "the VERSION column is a dash: {row}");
+        Ok(())
+    }
+
+    /// A version an instance claims with a terminal escape in it reaches
+    /// the table, its row and the mismatch finding, as U+FFFD, and the
+    /// error of a host that did not answer likewise.
+    #[test]
+    fn failure_a_claimed_version_cannot_drive_the_terminal() -> Result<(), TestError> {
+        let mut claimed = inv("a", "v1\u{1b}[2J");
+        claimed["build"]["version"] = serde_json::json!("v1\u{1b}[2J");
+        let r = merge(vec![
+            host("a", &["192.0.2.1"], Answer::Inventory(claimed))?,
+            host("b", &["192.0.2.2"], Answer::Inventory(inv("b", "v2")))?,
+            host(
+                "c",
+                &["192.0.2.3"],
+                Answer::Unreachable("refused \u{9b}31m".into()),
+            )?,
+        ]);
+        let t = render_table(&r);
+        assert!(
+            !t.contains('\u{1b}') && !t.contains('\u{9b}'),
+            "no control character reaches the terminal: {t:?}"
+        );
+        assert_eq!(
+            t.matches("v1\u{FFFD}[2J").count(),
+            2,
+            "the row and the finding show the version, the escape as U+FFFD: {t}"
+        );
+        assert!(
+            t.contains("refused \u{FFFD}31m"),
+            "the error's C1 escape is U+FFFD: {t}"
+        );
         Ok(())
     }
 }

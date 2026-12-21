@@ -32120,6 +32120,16 @@ bytes, after the line number. A member cuts a longer value and writes
 **What to do:** Send rollups from a sipnab member, or keep each value 1 to
 128 bytes.
 
+### `bucket {n}: a value holds a control character`
+
+The center's answer to a rollup bucket whose next hop, To domain, response
+class or codec holds a control character, such as the `ESC` of a terminal
+escape, after the line number. A reader's terminal or agent shows these
+values. A member writes U+FFFD in place of each one.
+
+**What to do:** Send rollups from a sipnab member, or replace each control
+character in a value before sending.
+
 ### `answered {} <= ner_ok {} <= calls {} does not hold`
 
 The center's answer to rollup counts that no member counts, after the line
@@ -32184,6 +32194,16 @@ empty value or one longer than 256 bytes, after the line number and `keys:`.
 
 **What to do:** Send call records from a sipnab member, which leaves such a
 value out whole.
+
+### `{name} holds a value with a control character`
+
+The center's answer to a call record whose `keys` list `{name}` holds a
+value with a control character, such as the `ESC` of a terminal escape,
+after the line number and `keys:`. A member writes U+FFFD in place of each
+one, so two members that saw the same bytes still hold the same key.
+
+**What to do:** Send call records from a sipnab member, or replace each
+control character in a value before sending.
 
 ### `unknown parameter {other:?}; this route reads member, call_id and window_secs`
 
@@ -45272,8 +45292,10 @@ acknowledges it.
   branches, with the times of the first and last message and the first
   message's addresses. Each list holds at most 16 values (`MAX_KEY_VALUES`)
   of at most 256 bytes (`MAX_KEY_BYTES`). The member leaves a longer value
-  out whole and counts it in `left_out`. The center refuses a record over
-  either bound with `400`. `GET /v1/fleet/calls` returns `keys` with the
+  out whole and counts it in `left_out`. A member writes U+FFFD in place of
+  each control character in a value. The center refuses a record over
+  either bound, or with a control character in a value, with `400`.
+  `GET /v1/fleet/calls` returns `keys` with the
   record. A record from a member of release 0.5.299 or earlier has no
   `keys`, and a center of those releases ignores them.
 
@@ -45432,7 +45454,9 @@ and rows. Only the times differ.
 
 6. **[MCP client]** To ask over MCP, name the center file in the
    configuration of the sipnab that serves MCP, and restart it. The tools
-   `fleet_traffic` and `fleet_alerts` return the center's answers:
+   `fleet_traffic` and `fleet_alerts` return the center's answers, with
+   member and packet text fenced as on every tool that returns capture text
+   ([Untrusted capture text](mcp-protocol.md#untrusted-capture-text)):
 
    ```toml
    [fleet]
@@ -45473,6 +45497,10 @@ and rows. Only the times differ.
 - One rollup holds at most 100 buckets (`MAX_BUCKETS`). One bucket whose values
   are all `(other)` sums the calls past them. The member cuts a value longer
   than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.
+- A SIP sender writes the `To` host, so the member writes U+FFFD in place of
+  each control character in a value, and the center refuses a rollup with
+  one. `sipnab fleet inventory`, `traffic`, `alerts` and `correlated` print
+  each control character in what a member sent as U+FFFD too.
 - Setup time and MOS count in fixed bins, so the rollups of many
   members and intervals sum without loss. A percentile is the upper bound of
   its bin. A setup time past 30 seconds counts in `over_max`.
@@ -55478,7 +55506,10 @@ A fleet center's traffic over a window, summed from the rollups its members
 send each interval. The tool asks the center that `[fleet] center_file` names
 and returns the center's answer: the center computes the rates, once.
 The answer holds counts by member, next hop, `To` domain, response class and
-codec. It holds no number, URI or Call-ID, and no byte of a packet.
+codec, and no number, URI or Call-ID. A next hop, `To` domain or codec comes
+from a packet, and a response class is the member's word, so each arrives
+[fenced](mcp-protocol.md#untrusted-capture-text), and the provenance note
+follows the answer.
 
 | Parameter | Type | Meaning | When omitted |
 |---|---|---|---|
@@ -55495,7 +55526,8 @@ a center with two members, `edge-a` reading
 and `edge-b` reading
 [`tests/pcap-samples/sip-problem-call.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-problem-call.pcap).
 Release 0.5.299, run the same way later that day, answered the same groups
-and counts. Only the times differ:
+and counts. Only the times differ. This release fences the codec values,
+as shown:
 
 ```jsonc
 // fleet_traffic {"group_by": "codec"}
@@ -55506,11 +55538,13 @@ and counts. Only the times differ:
   "members": 2, "rollups": 2, "capture_drops": 0,
   "complete": true, "files_read": 1, "files_not_read": 0, "refused": [],
   "groups": [
-    { "codec": "(none)", "calls": 5, "answered": 1, "asr": 0.2, "ner": 0.6, "acd_secs": 17.91,
+    { "codec": "⟦untrusted-capture-data⟧(none)⟦/untrusted-capture-data⟧",
+      "calls": 5, "answered": 1, "asr": 0.2, "ner": 0.6, "acd_secs": 17.91,
       "setup_ms": { "p50": 3000, "p95": 3000, "over_max": 0 },
       "mos": { "p05": null, "p50": null, "scored": 0 },
       "loss_pct": null, "retransmits": 0, "findings": {} },
-    { "codec": "PCMU", "calls": 1, "answered": 1, "asr": 1.0, "ner": 1.0, "acd_secs": 8.499,
+    { "codec": "⟦untrusted-capture-data⟧PCMU⟦/untrusted-capture-data⟧",
+      "calls": 1, "answered": 1, "asr": 1.0, "ner": 1.0, "acd_secs": 8.499,
       "setup_ms": { "p50": 100, "p95": 100, "over_max": 0 },
       "mos": { "p05": 4.4, "p50": 4.4, "scored": 1 },
       "loss_pct": 0.0, "retransmits": 0, "findings": { "finding": 1, "one_way_audio": 1 } }
@@ -55531,7 +55565,7 @@ and counts. Only the times differ:
 - A call with no codec, or no answer, counts under `(none)`.
 
 `GET /v1/fleet/traffic` on the center and `sipnab fleet traffic --json`
-return the same document. Without `[fleet] center_file` the call fails with
+return the same document, unfenced. Without `[fleet] center_file` the call fails with
 `no fleet center`. A center without the history store answers `501`, and the
 tool fails naming it. [Send rollups and watch the fleet's
 traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) sets up the
@@ -55566,8 +55600,9 @@ Release 0.5.299 answered the same, at its own times:
 The rules are `member_silent`, `identity_conflict`, `version_split`,
 `asr_drop`, `mos_drop` and `drops_rising`. [The rule
 table](fleet.md#send-rollups-and-watch-the-fleets-traffic) gives each one's
-threshold. `GET /v1/fleet/alerts` on the center and `sipnab fleet alerts
---json` return the same document.
+threshold. An alert's `detail` arrives fenced: a `version_split` detail
+quotes the versions members claim. `GET /v1/fleet/alerts` on the center and
+`sipnab fleet alerts --json` return the same document, unfenced.
 
 ### `server_capabilities`
 
@@ -58405,6 +58440,7 @@ They are attacker-chosen too, and the provenance note says so.
 | `get_sdp_timeline`, `check_codec_negotiation` | codec names from `a=rtpmap` | `media_addr`, `media_port`, `mode`, `result` |
 | `aggregate_dialogs`, `group_dialogs`, `compare_captures` | bucket values for `from.user`, `to.user`, `ua`, `rtp.codec` | bucket values for `state`, `method`, `response_code`, addresses |
 | `top_talkers` | the row `key` under `by: "ua"`, which is a banner a stranger typed | the row `key` under `by: "ip"` and `by: "prefix"` (an address sipnab read off the headers, and a bucket of digits it extracted), plus every count |
+| `fleet_traffic`, `fleet_alerts` | every string of the center's answer not named as verbatim: group values for `next_hop`, `to_domain`, `response_class` and `codec`, and alert `detail`, which quotes the versions members claim | `member`, `time`, `rule`, `group_by`, the window's times, `refused[].file` and `refused[].reason` |
 | `get_dialog_report`, `render_ladder` | note only; see below | — |
 
 A rendered report is sipnab's own diagnosis interleaved with header values the

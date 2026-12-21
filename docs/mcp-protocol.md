@@ -787,6 +787,7 @@ They are attacker-chosen too, and the provenance note says so.
 | `get_sdp_timeline`, `check_codec_negotiation` | codec names from `a=rtpmap` | `media_addr`, `media_port`, `mode`, `result` |
 | `aggregate_dialogs`, `group_dialogs`, `compare_captures` | bucket values for `from.user`, `to.user`, `ua`, `rtp.codec` | bucket values for `state`, `method`, `response_code`, addresses |
 | `top_talkers` | the row `key` under `by: "ua"`, which is a banner a stranger typed | the row `key` under `by: "ip"` and `by: "prefix"` (an address sipnab read off the headers, and a bucket of digits it extracted), plus every count |
+| `fleet_traffic`, `fleet_alerts` | every string of the center's answer not named as verbatim: group values for `next_hop`, `to_domain`, `response_class` and `codec`, and alert `detail`, which quotes the versions members claim | `member`, `time`, `rule`, `group_by`, the window's times, `refused[].file` and `refused[].reason` |
 | `get_dialog_report`, `render_ladder` | note only; see below | — |
 
 A rendered report is sipnab's own diagnosis interleaved with header values the

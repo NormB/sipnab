@@ -123,7 +123,7 @@ fn read_answer(reader: &mut dyn std::io::BufRead) -> Result<CenterAnswer, String
         let (body, _) = read_quoted_body(reader, &head, 4096);
         return Ok(CenterAnswer::Refused {
             status,
-            detail: String::from_utf8_lossy(&body).trim().to_string(),
+            detail: crate::output::query::clean(String::from_utf8_lossy(&body).trim()),
         });
     }
     let (body, more) = read_body(reader, &head, MAX_ANSWER_BYTES)?;
@@ -226,11 +226,14 @@ pub fn correlated_target(member: &str, call_id: &str, window_secs: Option<u64>) 
     )
 }
 
-/// A number of an answer as a table shows it: `-` for none.
+/// A value of an answer as a table shows it: `-` for none. A string is a
+/// member's or a SIP sender's text (a `To` domain, a claimed version, a
+/// Call-ID), so each control character in it becomes U+FFFD
+/// ([`crate::output::query::clean`]): it cannot drive the reader's terminal.
 fn cell(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => "-".to_string(),
-        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::String(s) => crate::output::query::clean(s),
         other => other.to_string(),
     }
 }
@@ -250,8 +253,19 @@ fn traffic_row(row: &serde_json::Value, dims: &[String]) -> Vec<String> {
     out
 }
 
-/// `rows` as aligned columns under `header`.
+/// `rows` as aligned columns under `header`. A cell built outside [`cell`]
+/// is cleaned here, so no table prints a control character.
 fn columns(header: &[String], rows: &[Vec<String>]) -> String {
+    let cleaned: Vec<Vec<String>>;
+    let rows = if rows.iter().flatten().any(|c| c.contains(char::is_control)) {
+        cleaned = rows
+            .iter()
+            .map(|row| row.iter().map(|c| crate::output::query::clean(c)).collect())
+            .collect();
+        cleaned.as_slice()
+    } else {
+        rows
+    };
     let mut widths: Vec<usize> = header.iter().map(String::len).collect();
     for row in rows {
         for (w, c) in widths.iter_mut().zip(row) {
@@ -769,6 +783,59 @@ mod tests {
             text.contains("3 record(s) in the window carry no keys"),
             "{text}"
         );
+    }
+
+    /// Text a member or a SIP sender wrote reaches every table as U+FFFD
+    /// for each control character: a rollup's `To` domain, an alert's
+    /// detail, a leg's Call-ID, and a cell built outside [`cell`].
+    #[test]
+    fn failure_member_and_wire_text_cannot_drive_the_terminal() {
+        let esc = "x\u{1b}[2J\u{9b}y";
+        let shown = "x\u{FFFD}[2J\u{FFFD}y";
+        let traffic = render_traffic(&serde_json::json!({
+            "group_by": ["to_domain"],
+            "groups": [{"to_domain": esc, "calls": 1}],
+            "total": {"calls": 1}, "complete": true}));
+        let alerts = render_alerts(&serde_json::json!({"now": "n", "complete": true,
+            "alerts": [{"rule": "version_split", "member": null, "detail": esc}]}));
+        let legs = render_correlated(&serde_json::json!({
+            "source": {"member": "sbc", "call_id": esc, "keyed": true},
+            "legs": [{"member": "pbx", "call_id": esc, "strategy": "call_id", "score": 1,
+                      "selected_by": "all"}],
+            "total_matched": 1, "complete": true}));
+        let table = columns(&["h".to_string()], &[vec![esc.to_string()]]);
+        for (name, text, times) in [
+            ("traffic", traffic, 1),
+            ("alerts", alerts, 1),
+            ("legs", legs, 2),
+            ("columns", table, 1),
+        ] {
+            assert!(
+                !text.contains(['\u{1b}', '\u{9b}']),
+                "{name}: no control character reaches the terminal: {text:?}"
+            );
+            assert_eq!(
+                text.matches(shown).count(),
+                times,
+                "{name}: the value is shown with U+FFFD in place of each escape: {text}"
+            );
+        }
+    }
+
+    /// The reason a center gives with a refusal is printed to stderr and
+    /// handed to an agent: its control characters are U+FFFD.
+    #[test]
+    fn failure_a_refusal_detail_cannot_drive_the_terminal() -> TestResult {
+        let got = answer_of(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 6\r\n\r\nno\x1b[2J")?;
+        assert_eq!(
+            got,
+            CenterAnswer::Refused {
+                status: 400,
+                detail: "no\u{FFFD}[2J".to_string()
+            },
+            "the escape in the refusal is U+FFFD"
+        );
+        Ok(())
     }
 
     #[test]

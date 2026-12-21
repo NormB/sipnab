@@ -383,8 +383,15 @@ fn mos_quantile(bins: &BTreeMap<u8, u64>, q: f64) -> Option<f64> {
     quantile_bin(bins, q).map(|bin| round3(1.0 + f64::from(bin) / 10.0))
 }
 
-/// At most [`MAX_VALUE_BYTES`] of `value`, cut at a character boundary.
+/// At most [`MAX_VALUE_BYTES`] of `value`, each control character (an
+/// escape a SIP sender put in the `To` URI) replaced by U+FFFD first, cut
+/// at a character boundary. The center refuses a value holding one.
 fn cut(value: &str) -> String {
+    let value: std::borrow::Cow<'_, str> = if value.contains(char::is_control) {
+        crate::output::query::clean(value).into()
+    } else {
+        value.into()
+    };
     let mut end = value.len().min(MAX_VALUE_BYTES);
     while !value.is_char_boundary(end) {
         end -= 1;
@@ -535,9 +542,9 @@ impl Rollup {
     /// # Errors
     ///
     /// `secs` outside 1 to [`MAX_ROLLUP_SECS`], more than [`MAX_BUCKETS`]
-    /// buckets besides [`OTHER`], a key given twice, a value empty or over
-    /// [`MAX_VALUE_BYTES`], or counts [`Counts::check`] refuses. The
-    /// message names the bucket.
+    /// buckets besides [`OTHER`], a key given twice, a value empty, over
+    /// [`MAX_VALUE_BYTES`] or holding a control character, or counts
+    /// [`Counts::check`] refuses. The message names the bucket.
     pub fn check(&self) -> Result<(), String> {
         if !(1..=MAX_ROLLUP_SECS).contains(&self.secs) {
             return Err(format!(
@@ -568,6 +575,16 @@ impl Rollup {
                     "bucket {n}: a value of {} bytes; each is 1 to {MAX_VALUE_BYTES}",
                     value.len()
                 ));
+            }
+            // A reader's terminal or agent is shown these values; a member
+            // sends U+FFFD in their place ([`cut`]).
+            if bucket
+                .key
+                .values()
+                .into_iter()
+                .any(|v| v.contains(char::is_control))
+            {
+                return Err(format!("bucket {n}: a value holds a control character"));
             }
             bucket
                 .counts
@@ -2081,6 +2098,29 @@ mod tests {
         for field in ["asr", "ner", "acd_secs", "loss_pct"] {
             assert!(view[field].is_null(), "{field}: {view}");
         }
+    }
+
+    /// A rollup value holding a C0 or C1 control character is refused at
+    /// the center, and a member never sends one: it cleans the `To` host a
+    /// SIP sender wrote before it cuts it.
+    #[test]
+    fn failure_a_control_character_in_a_value_is_refused() {
+        for bad in ["a\u{1b}[2J", "a\u{9b}b", "a\u{7f}"] {
+            let mut rollup = rollup_of(&[sample("a", true)], at(0));
+            rollup.buckets[0].key.to_domain = bad.to_string();
+            assert!(
+                rollup
+                    .check()
+                    .err()
+                    .is_some_and(|e| e.contains("bucket 1") && e.contains("control")),
+                "{bad:?} is refused, naming the bucket"
+            );
+        }
+        assert_eq!(
+            cut("evil\u{1b}[2J.example"),
+            "evil\u{FFFD}[2J.example",
+            "the member sends U+FFFD in place of the escape"
+        );
     }
 
     #[test]

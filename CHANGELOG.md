@@ -56,6 +56,12 @@ entry that carries them.
   - Effect: A member gets 4 MiB and 2000 records a second, and 16 MiB of the intake; past either, `503` with `Retry-After`.
   - Effect: The center refuses an inventory over 64 KiB or a call over 256 KiB; the member leaves such a call out.
   - Do: Set `--history-max-gib` to bound the history store; it removes the oldest day first.
+- **Fleet tables and fleet MCP tools no longer pass on escapes a SIP sender wrote.**
+  - Was: a `To` host or a member's claimed version reached `sipnab fleet` tables raw, and `fleet_traffic` and `fleet_alerts` returned them unfenced.
+  - Effect: the tables print each control character as U+FFFD; the MCP tools fence member and packet text and add the provenance note.
+  - Effect: the center refuses a rollup value or call key holding a control character with `400`; a member sends U+FFFD instead.
+  - Limit: `GET /v1/fleet/traffic` and `--json` still return the text unfenced; an escape from a 0.5.300 or older member gets `400`.
+  - Docs: [Untrusted capture text](docs/mcp-protocol.md#untrusted-capture-text)
 
 ## [0.5.300] - 2026-12-19
 
