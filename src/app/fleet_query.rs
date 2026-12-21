@@ -226,6 +226,54 @@ pub fn correlated_target(member: &str, call_id: &str, window_secs: Option<u64>) 
     )
 }
 
+/// The route and query of a members question.
+#[must_use]
+pub fn members_target(
+    member: Option<&str>,
+    silent: Option<bool>,
+    page: &crate::cli::fleet_args::PageFlags,
+) -> String {
+    target(
+        "/v1/fleet/members",
+        &[
+            ("member", member.map(str::to_string)),
+            ("silent", silent.map(|s| s.to_string())),
+            ("limit", page.limit.map(|l| l.to_string())),
+            ("cursor", page.cursor.clone()),
+        ],
+    )
+}
+
+/// The route and query of a question for one member's heartbeats.
+#[must_use]
+pub fn history_target(flags: &crate::cli::fleet_args::HistoryFlags) -> String {
+    target(
+        &format!("/v1/fleet/members/{}/history", encode(&flags.member)),
+        &[
+            ("from", flags.from.clone()),
+            ("to", flags.to.clone()),
+            ("limit", flags.page.limit.map(|l| l.to_string())),
+            ("cursor", flags.page.cursor.clone()),
+        ],
+    )
+}
+
+/// The route and query of a call records question.
+#[must_use]
+pub fn calls_target(flags: &crate::cli::fleet_args::CallsFlags) -> String {
+    target(
+        "/v1/fleet/calls",
+        &[
+            ("member", flags.member.clone()),
+            ("call_id", flags.call_id.clone()),
+            ("from", flags.from.clone()),
+            ("to", flags.to.clone()),
+            ("limit", flags.page.limit.map(|l| l.to_string())),
+            ("cursor", flags.page.cursor.clone()),
+        ],
+    )
+}
+
 /// A value of an answer as a table shows it: `-` for none. A string is a
 /// member's or a SIP sender's text (a `To` domain, a claimed version, a
 /// Call-ID), so each control character in it becomes U+FFFD
@@ -415,6 +463,139 @@ pub fn render_correlated(answer: &serde_json::Value) -> String {
     out
 }
 
+/// A members answer as a table: one line per member, then one line
+/// counting them, and the cursor of the next page when there is one.
+#[must_use]
+pub fn render_members(answer: &serde_json::Value) -> String {
+    let members = answer["members"].as_array().cloned().unwrap_or_default();
+    let rows: Vec<Vec<String>> = members
+        .iter()
+        .map(|m| {
+            // A version a member claims is its own text: shown as `cell` shows it.
+            let build = cell(&serde_json::json!(super::fleet_rollups::build_of(
+                &m["self_reported"]["inventory"]
+            )));
+            vec![
+                cell(&m["member"]),
+                cell(&m["silent"]),
+                cell(&m["seconds_since_heartbeat"]),
+                build,
+                cell(&m["verified"]["peer"]),
+                cell(&m["streams_active"]),
+                cell(&m["clock_offset_secs"]),
+            ]
+        })
+        .collect();
+    let mut out = columns(
+        &[
+            "member",
+            "silent",
+            "last_heard_s",
+            "build",
+            "peer",
+            "streams",
+            "clock_offset_s",
+        ]
+        .map(str::to_string),
+        &rows,
+    );
+    let silent = members.iter().filter(|m| m["silent"] == true).count();
+    out.push_str(&format!(
+        "{} member(s), {silent} silent, at {}\n",
+        members.len(),
+        cell(&answer["now"])
+    ));
+    if answer["center"]["store_writable"] == false {
+        out.push_str(&format!(
+            "the center cannot write its store since {}: {}\n",
+            cell(&answer["center"]["degraded_since"]),
+            cell(&answer["center"]["last_error"])
+        ));
+    }
+    out.push_str(&next_note(answer));
+    out
+}
+
+/// A heartbeats answer as a table: one line per heartbeat, newest first.
+#[must_use]
+pub fn render_history(answer: &serde_json::Value) -> String {
+    let rows: Vec<Vec<String>> = answer["heartbeats"]
+        .as_array()
+        .map(|beats| {
+            beats
+                .iter()
+                .map(|b| {
+                    vec![
+                        cell(&b["verified"]["received_at"]),
+                        cell(&b["self_reported"]["stream"]),
+                        cell(&b["self_reported"]["seq"]),
+                        cell(&b["self_reported"]["sent_at"]),
+                        cell(&b["verified"]["peer"]),
+                    ]
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out = format!(
+        "Heartbeats of {}: {}\n",
+        cell(&answer["member"]),
+        rows.len()
+    );
+    if !rows.is_empty() {
+        out.push_str(&columns(
+            &["received_at", "stream", "seq", "sent_at", "peer"].map(str::to_string),
+            &rows,
+        ));
+    }
+    out.push_str(&next_note(answer));
+    out.push_str(&incomplete_note(answer));
+    out
+}
+
+/// A call records answer as a table: one line per record, newest first.
+#[must_use]
+pub fn render_calls(answer: &serde_json::Value) -> String {
+    let rows: Vec<Vec<String>> = answer["calls"]
+        .as_array()
+        .map(|calls| {
+            calls
+                .iter()
+                .map(|c| {
+                    vec![
+                        cell(&c["received_at"]),
+                        cell(&c["member"]),
+                        cell(&c["selected_by"]),
+                        cell(&c["call"]["call_id"]),
+                    ]
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out = format!("Call records: {}\n", rows.len());
+    if !rows.is_empty() {
+        out.push_str(&columns(
+            &["received_at", "member", "selected_by", "call_id"].map(str::to_string),
+            &rows,
+        ));
+    }
+    out.push_str(&next_note(answer));
+    out.push_str(&incomplete_note(answer));
+    out
+}
+
+/// The line that gives the cursor of the next page, or nothing on the
+/// last one.
+fn next_note(answer: &serde_json::Value) -> String {
+    if answer["next"].is_string() {
+        format!(
+            "more: pass --cursor {} for the next page\n",
+            cell(&answer["next"])
+        )
+    } else {
+        String::new()
+    }
+}
+
 /// The line that says an answer left files unread, or nothing.
 fn incomplete_note(answer: &serde_json::Value) -> String {
     if answer["complete"].as_bool() == Some(false) {
@@ -535,6 +716,56 @@ pub fn correlated_command(flags: crate::cli::fleet_args::CorrelatedFlags) -> i32
             render_correlated,
             |_| false,
             "correlated",
+        )
+    })
+}
+
+/// `sipnab fleet members`. Returns the exit code.
+pub fn members_command(flags: crate::cli::fleet_args::MembersFlags) -> i32 {
+    let silent = match (flags.silent, flags.reporting) {
+        (true, _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
+    };
+    let target = members_target(flags.member.as_deref(), silent, &flags.page);
+    with_center(&flags.center, "fleet members", |client| {
+        ask_and_print(
+            client,
+            &target,
+            flags.center.json,
+            render_members,
+            |_| false,
+            "members",
+        )
+    })
+}
+
+/// `sipnab fleet history`. Returns the exit code.
+pub fn history_command(flags: crate::cli::fleet_args::HistoryFlags) -> i32 {
+    let target = history_target(&flags);
+    with_center(&flags.center, "fleet history", |client| {
+        ask_and_print(
+            client,
+            &target,
+            flags.center.json,
+            render_history,
+            |_| false,
+            "history",
+        )
+    })
+}
+
+/// `sipnab fleet calls`. Returns the exit code.
+pub fn calls_command(flags: crate::cli::fleet_args::CallsFlags) -> i32 {
+    let target = calls_target(&flags);
+    with_center(&flags.center, "fleet calls", |client| {
+        ask_and_print(
+            client,
+            &target,
+            flags.center.json,
+            render_calls,
+            |_| false,
+            "calls",
         )
     })
 }

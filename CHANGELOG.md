@@ -17,6 +17,21 @@ entry that carries them.
   - Effect: from 7 days before the token's `exp`, the member warns once a day; an expired refusal names the time.
   - Effect: the inventory's `fleet_report` and the `sipnab_fleet_report_*` gauges show delivery state and token expiry.
   - Docs: [Renew a member's token](docs/fleet.md#renew-a-members-token)
+- **`sipnab fleet members`, `history` and `calls` read a center's members, heartbeats and call records.**
+  - Effect: each prints one page and the cursor of the next; `--limit`, `--cursor`, and `--from`/`--to` where the route has them.
+  - Effect: `GET /v1/fleet/members` takes `member`, `silent`, `limit` and `cursor`; history and calls take `cursor` and answer `next`.
+  - Limit: without `limit` the members answer still holds every member, as before.
+  - Docs: [Verify the center](docs/fleet.md#verify-the-center)
+- **A fleet center reports its health, metrics and inventory, and runs a command on alerts.**
+  - Effect: `GET /healthz` and `GET /readyz` need no token; `/metrics` (scope `metrics`) and `/v1/inventory` (scope `inventory`) describe the center.
+  - Effect: the center evaluates its alert rules every minute; a start or end is logged, counted and passed to `--alert-exec`.
+  - Effect: refused requests are summed into one WARN line a minute naming the claimed token ids and addresses.
+  - Docs: [Watch the center](docs/fleet.md#watch-the-center)
+- **Center alerts now catch skewed clocks, expiring tokens, forgotten members and full disks.**
+  - Effect: `clock_skew` fires past 60 s, and `token_expiring` within 7 days of the member's token expiry.
+  - Effect: `member_expired` fires for 15 minutes after a member is forgotten; `center_degraded` while the store cannot be written.
+  - Effect: the members answer adds `clock_offset_secs` and the center's own `center` state.
+  - Docs: [Send rollups and watch the fleet's traffic](docs/fleet.md#steps-to-send-rollups)
 
 ### Changed
 
@@ -31,6 +46,15 @@ entry that carries them.
   - Effect: retries are spread by up to a fifth; a center that does not answer reads `no answer within 10 s`.
   - Effect: a wait reason is logged once however its numbers change, and carries the center's `detail`.
   - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
+- **A silent fleet member stays listed for `--forget-after-days` (30), not `--retention-hours`.**
+  - Was: a member past `--retention-hours` (72) vanished, its `member_silent` alert cleared, and the log named no member.
+  - Effect: the center logs the forgotten ids at WARN; `--retention-hours` still bounds the intake and the heartbeat history.
+  - Docs: [Step 1: start the center](docs/fleet.md#step-1-start-the-center)
+- **`version_split` compares version and commit, and leaves silent members out.**
+  - Was: the center compared the version alone, and `sipnab fleet inventory` compared the whole version line as `version_mismatch`.
+  - Effect: both use one rule and the name `version_split`; a retired host on an old build no longer splits the fleet.
+  - Do: a script matching `version_mismatch` in `sipnab fleet inventory --json` now matches `version_split`.
+  - Docs: [States and findings](docs/fleet.md#states-and-findings)
 
 ### Fixed
 
@@ -43,6 +67,20 @@ entry that carries them.
   - Was: the spool directory and its files took the umask: `0775` and `0664` under a common one.
   - Effect: the directory is `0700` and its files `0600`; an existing spool directory is narrowed at start.
   - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
+- **A center back from an outage or full disk no longer calls every member silent.**
+  - Was: after an outage of over 3 intervals every member was silent at once; a full disk did the same.
+  - Effect: silence counts from the center's start, and from the end of a time it could not write its store.
+  - Effect: a store write that fails answers `503` with the reason and `Retry-After: 30`, logged once, then once a minute.
+  - Effect: many members going silent at once are logged in one line, not one line each.
+  - Docs: [Troubleshoot the center](docs/fleet.md#troubleshoot-the-center)
+- **The fleet center's service unit and Step 1 name one store path.**
+  - Was: Step 1 used `/var/lib/sipnab/center.store` and the unit `/var/lib/sipnab-fleet/center.store`, so following both started empty.
+  - Effect: the unit passes `--revoked-file`; the page says members on other hosts need a routable `--listen` and `--allowed-host`.
+  - Effect: `sipnab fleet serve --help` describes every route, and hides `--store-encryption modular` and `both`, which no build runs.
+  - Docs: [Run the center as a service](docs/fleet.md#run-the-center-as-a-service)
+- **`sipnab fleet inventory` asks at most 64 instances at once.**
+  - Was: one thread per line of the hosts file, 2,000 at once for 2,000 instances.
+  - Docs: [Step 4: read the fleet](docs/fleet.md#step-4-read-the-fleet)
 
 ### Security
 

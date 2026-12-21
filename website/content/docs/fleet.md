@@ -184,6 +184,7 @@ comes from a run on 2026-11-07 on one host, with a development build of
     configurations: each has its own config file and node name.
   - `--json` prints the whole report, with every instance's full inventory.
   - `--timeout <SECS>` sets how long each instance has to answer. Default `10`.
+  - It asks at most 64 instances at once (`MAX_ASKING`).
 
 ## Verify
 
@@ -433,8 +434,8 @@ The output in this section comes from a run on 2026-11-07 on one host, with a
 development build of 0.5.236: the center on `127.0.0.1:8444` over HTTPS, and
 one instance, `edge-a`, on `127.0.0.1:18080`. The run kept its files in one
 working directory. The commands name them as a deployment would, under
-`/etc/sipnab` and `/var/lib/sipnab`, and the log lines show the names the run
-used.
+`/etc/sipnab` and `/var/lib/sipnab-fleet`, and the log lines show the names
+the run used.
 
 ### Before you start a center
 
@@ -507,10 +508,20 @@ used.
   store.key: key id ac7b02adecf75d31
   ```
 
+  It prints the `--out` path as given, `store.key` in that run, then the id.
+
+- **[center]** Create the directory the store lives in, private to the
+  center's user. [Run the center as a service](#run-the-center-as-a-service)
+  uses the same one:
+
+  ```bash
+  install -d -m 700 /var/lib/sipnab-fleet
+  ```
+
 - **[center]** Start it:
 
   ```bash
-  sipnab fleet serve --listen 127.0.0.1:8444 --store /var/lib/sipnab/center.store \
+  sipnab fleet serve --listen 127.0.0.1:8444 --store /var/lib/sipnab-fleet/center.store \
     --store-key-file /etc/sipnab/center.storekey \
     --signing-key-file /etc/sipnab/center.signing \
     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key
@@ -525,7 +536,7 @@ used.
   INFO sipnab::output::api: REST API serves HTTPS only (TLS 1.2/1.3, ALPN http/1.1)
   INFO sipnab::output::api: REST API listening on 127.0.0.1:19423
   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
-  INFO sipnab::app::fleet_center: fleet center store 'center.store': 0 member(s), 0 past --retention-hours 72 removed; 0 call record(s) in its intake
+  INFO sipnab::app::fleet_center: fleet center store 'center.store': 0 member(s), 0 not heard for --forget-after-days 30 forgotten; 0 call record(s) in its intake
   INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:19423
   ```
 
@@ -534,8 +545,11 @@ used.
   [What the center answers while it starts](#what-the-center-answers-while-it-starts)
   describes.
 
-  It creates the store with mode `0600`, encrypted. It removes a member it has not heard
-  from for `--retention-hours` (default 72), at start and every minute.
+  It creates the store with mode `0600`, encrypted. A member it has not heard
+  from stays listed, silent, for `--forget-after-days` (default 30,
+  `DEFAULT_FORGET_AFTER_DAYS`). Then the center forgets it, at start or
+  within a minute. It logs the ids it
+  forgot, and `member_expired` fires for 15 minutes.
   `--silent-after-missed` (default 3) sets how many of a member's heartbeat
   intervals may pass before it is silent. Members reaching the center by a name
   need that name in `--allowed-host`. [The CLI reference](@/docs/cli.md#fleet-inventory-sipnab-fleet)
@@ -924,7 +938,9 @@ acknowledges it.
 **What it covers and what it does not.**
 
 - A record the center acknowledged is on the center's disk before the
-  acknowledgment, and survives a `kill -9` of the center. The center counts
+  acknowledgment, and survives a `kill -9` of the center. It stays there
+  until the center files it into its history store, or for
+  `--retention-hours` when no filing takes it. The center counts
   a record that the member sends again as a duplicate and does not store it
   twice, also after a restart.
 - A member keeps no database. A call the rule did not select, or one the
@@ -1098,10 +1114,20 @@ and rows. Only the times differ.
    |---|---|
    | `member_silent` | The center counts the member silent, as `GET /v1/fleet/members` does |
    | `identity_conflict` | The member's records changed stream 3 times (`CONFLICT_SWITCHES`) within 3 of its heartbeat intervals (`CONFLICT_INTERVALS`): two processes may share its token |
-   | `version_split` | The members' heartbeats claim more than one version |
+   | `clock_skew` | The member's clock is more than 60 s (`CLOCK_SKEW_SECS`) from the center's |
+   | `token_expiring` | The member's report token expires within 7 days (`TOKEN_EXPIRING_DAYS`), or has expired |
    | `asr_drop` | The member's recent ASR is more than 0.10 below its baseline's, with at least 20 recent (`MIN_RECENT_CALLS`) and 100 baseline (`MIN_BASELINE_CALLS`) calls |
    | `mos_drop` | Its recent median MOS is more than 0.3 below its baseline's, with at least 20 recent and 100 baseline scored calls |
    | `drops_rising` | Its recent capture drops a second are at least twice its baseline's, with at least 100 recent drops (`MIN_RECENT_DROPS`) |
+   | `member_expired` | The center forgot the member in the last 15 minutes, not heard for `--forget-after-days` |
+   | `version_split` | The members that are not silent run more than one build: version and commit |
+   | `center_degraded` | The center cannot write its store and refuses what members send |
+
+   The center also evaluates these rules itself every minute. It logs an
+   alert that starts at WARN, and one that ends at INFO, one line per rule. It
+   shows `since` on each alert in this answer, and counts the alerts by rule
+   in `sipnab_fleet_center_alerts_firing`
+   ([Watch the center](#watch-the-center)).
 
 6. **[MCP client]** To ask over MCP, name the center file in the
    configuration of the sipnab that serves MCP, and restart it. The tools
@@ -1303,6 +1329,11 @@ intervals, the members answer sets `identity_conflict` to `true`, `GET
 WARN sipnab::app::fleet_center: fleet member 'edge-a': its records came from 2 streams in turn within 90 s; more than one process may report under this member's token (identity_conflict)
 ```
 
+Send it while no member runs under `edge-a`'s token. Beside a running
+member, the heartbeat by hand can come back as a duplicate: `now | todate`
+drops the fraction of a second, so its `sent_at` may not be later than the
+member's last one.
+
 - **[member]** Send `edge-a`'s inventory as a heartbeat:
 
   ```bash
@@ -1373,11 +1404,35 @@ WARN sipnab::app::fleet_center: fleet member 'edge-a': its records came from 2 s
     [GET /v1/inventory](@/docs/api.md#get-v1-inventory). A member that is not
     honest can put anything there.
   - `silent` is `true` once more than `silent_after_missed` of the member's
-    intervals passed with no heartbeat, measured on the center's clock.
+    intervals passed with no heartbeat, measured on the center's clock. A
+    center counts that time from its own start when it started after the
+    member's last heartbeat. It also counts from the end of a time it could
+    not write its store. A center that was down does not report every
+    member silent as it returns.
   - `streams_active` counts the member's streams the center accepted a
     record of within 3 of its intervals, and `identity_conflict` is `true`
     while its records change stream back and forth: see [Step 3: send a
     heartbeat by hand](#step-3-send-a-heartbeat-by-hand).
+  - `clock_offset_secs` is how far the member's clock is ahead of the
+    center's (negative: behind), read from the last 8 heartbeats the center
+    heard since it started.
+  - The answer also holds `forget_after_days`, and `center`: whether the
+    center can write its store (`store_writable`), since when it cannot
+    (`degraded_since`), the error (`last_error`), and the batches it refused
+    meanwhile (`refused`).
+  - `?member=<id>` asks for one member and `?silent=true` (or `false`) for
+    the silent members (or the others). `?limit=<n>` (at most 1000, `MAX_MEMBERS_PAGE`) cuts the
+    answer into pages by id: `more` says more members follow, and `next` is the
+    `cursor` of the next page, passed as `?cursor=<next>`. Without `limit`
+    the answer holds every member, about 2 KB each.
+
+- **[controller]** Or read them with `sipnab fleet members`, which takes
+  the same center file as `sipnab fleet traffic`, with an `inventory`
+  token. `--silent` keeps the silent members, and `--limit` and `--cursor`
+  page as above. `sipnab fleet history --member edge-a` reads a member's
+  heartbeats, and `sipnab fleet calls` the call records with a `full`
+  token; both page by `--cursor` too
+  ([the CLI reference](@/docs/cli.md#fleet-inventory-sipnab-fleet)).
 
 - **[center]** The center logs a member going silent, and coming back. In this run
   `edge-b` sent one heartbeat with a 1 s interval:
@@ -1398,7 +1453,8 @@ WARN sipnab::app::fleet_center: fleet member 'edge-a': its records came from 2 s
   ```
 
   `edge-a`'s next heartbeat gets `401`, and `edge-b`'s still gets `200`. The
-  members list keeps `edge-a`'s last heartbeat until retention removes it.
+  members list keeps `edge-a`'s last heartbeat, silent, until
+  `--forget-after-days` passes.
 
 ### Encrypt the center's store
 
@@ -1899,7 +1955,7 @@ answer with this page.
 
   ```text
   {"detail":"limit must be a number from 1 to 1000","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
-  {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id and limit","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
+  {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id, limit and cursor","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
   ```
 
 - **`501` and `this build has no history store`.** The center runs a build
@@ -2748,8 +2804,7 @@ member sends again as a duplicate.
 
 The center files the heartbeats into Parquet files under
 `<store>.parquet/members`, sealed with the store key as the call records
-are. It keeps them for `--retention-hours`, the time a member stays listed
-after its last heartbeat.
+are. It keeps them for `--retention-hours`.
 
 The outputs below come from a run on 2026-11-12 on one host, with a
 development build after 0.5.249: a center on `127.0.0.1:18449` over HTTP on
@@ -2814,8 +2869,7 @@ would.
    INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
    ```
 
-   - `--retention-hours` is how long a member stays listed after its last
-     heartbeat, and how long the center keeps heartbeats. The center removes
+   - `--retention-hours` is how long the center keeps heartbeats. The center removes
      a UTC day of heartbeats once every hour of that day is past the
      retention, at start and every minute.
    - `--calls-flush-secs` is the time between two filings, of call records
@@ -2935,7 +2989,7 @@ would.
   `call_id`:
 
   ```text
-  {"detail":"\"call_id\" is not a parameter of this route; it takes from, to and limit","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
+  {"detail":"\"call_id\" is not a parameter of this route; it takes from, to, limit and cursor","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
   ```
 
 - **`501` and `this build has no history store`.** Install a build that has
@@ -2970,10 +3024,10 @@ would.
   file alone. When the store file is also lost, the member returns to the
   list with its next heartbeat.
 - **A member is missing after a start without the store file.** The center
-  restores a member from heartbeats it filed. A member whose last heartbeat
-  is older than `--retention-hours` is not listed, with or without the store
-  file. The center no longer has the heartbeats that still waited in the
-  lost store file.
+  restores a member from heartbeats it filed. Without the store file, a
+  member whose last heartbeat is older than `--retention-hours` is not
+  listed: the history no longer holds it. The center no longer has the
+  heartbeats that still waited in the lost store file.
 - **The center logs `past --retention-hours <n> and not removed`.** The line
   names a file in an expired day that the center did not write, or one the
   system refused to remove. Remove it by hand.
@@ -3018,6 +3072,7 @@ The purpose is a center that starts at boot and never serves as root.
     --store /var/lib/sipnab-fleet/center.store \
     --store-key-file /etc/sipnab/center.storekey \
     --signing-key-file /etc/sipnab/center.signing \
+    --revoked-file /etc/sipnab/center.revoked \
     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key
   User=sipnab
   Group=sipnab
@@ -3035,6 +3090,16 @@ The purpose is a center that starts at boot and never serves as root.
   [Install]
   WantedBy=multi-user.target
   ```
+
+  - The store path is the one of [Step 1](#step-1-start-the-center): a
+    center started by hand first keeps its members.
+  - `--revoked-file` is what [Revoke a member](#revoke-a-member) writes.
+    Create it before the first start, readable by `sipnab`:
+    `install -m 640 -g sipnab /dev/null /etc/sipnab/center.revoked`.
+  - `127.0.0.1:8444` serves members on this host only. Members on other
+    hosts need a routable address in `--listen`, and the name they use for
+    the center in `--allowed-host`, such as
+    `--listen 0.0.0.0:8444 --allowed-host center.example.net`.
 
 - **[center]** Start it:
 
@@ -3093,6 +3158,64 @@ root. Since 0.5.256 it does not stay root.
 - `--no-priv-drop` keeps root, as before 0.5.256, and logs one warning line.
 - The center reads a `--revoked-file` again each time it changes, so the
   user the center serves as must be able to read it.
+
+### Watch the center
+
+The center answers four routes about itself beside the fleet's:
+
+| Route | Token | Answers |
+|---|---|---|
+| `GET /healthz` | none | `200` `{"status":"alive"}` while the process answers, while it opens too |
+| `GET /readyz` | none | `200` `{"status":"ready"}` when it serves and can write its store; `503` with the reason and `Retry-After` while it opens or cannot write |
+| `GET /metrics` | `metrics` | Its series in the Prometheus text format |
+| `GET /v1/inventory` | `inventory` | Its build (`build`, as an instance's inventory has it), process, settings, and what it holds |
+
+Name the center in a `sipnab fleet inventory` hosts file with an
+`inventory` token to see its build beside the members'.
+
+`/metrics` carries these series, each counted since the center started:
+
+| Series | Type | What it counts |
+|---|---|---|
+| `sipnab_fleet_center_requests_total{route,status}` | counter | Requests answered, by route and status |
+| `sipnab_fleet_center_records_accepted_total` | counter | Records the ingest took as new |
+| `sipnab_fleet_center_records_duplicate_total` | counter | Records it already held |
+| `sipnab_fleet_center_call_records_stored_total` | counter | Call records stored |
+| `sipnab_fleet_center_rollups_stored_total` | counter | Rollups stored |
+| `sipnab_fleet_center_members` | gauge | Members the center knows |
+| `sipnab_fleet_center_members_silent` | gauge | Members it counts silent |
+| `sipnab_fleet_center_store_writable` | gauge | `1` while it can write its store, `0` while it refuses batches |
+| `sipnab_fleet_center_store_refused_batches_total` | counter | Batches the center refused as it could not write its store |
+| `sipnab_fleet_center_intake_records` | gauge | Call records and rollups waiting in the intake |
+| `sipnab_fleet_center_intake_bytes` | gauge | Bytes of the intake |
+| `sipnab_fleet_center_heartbeats_waiting` | gauge | Heartbeat rows waiting for a filing |
+| `sipnab_fleet_center_history_files_written_total` | counter | Files written into the history store |
+| `sipnab_fleet_center_filings_failed_total` | counter | Filings into the history store that failed |
+| `sipnab_fleet_center_alerts_firing{rule}` | gauge | Alerts that fire, by rule, at the last evaluation; one series per rule |
+| `sipnab_fleet_center_alert_exec_dropped_total` | counter | Alert changes `--alert-exec` was not run for |
+| `sipnab_fleet_center_start_time_seconds` | gauge | When the center started serving, as Unix time |
+
+The center evaluates its [alert rules](#steps-to-send-rollups) every
+minute over the default windows. The center logs an alert that starts at WARN,
+one that ends at INFO, one line per rule naming up to 10 members (`MAX_NAMED`).
+`--alert-exec CMD` runs `sh -c CMD` for each alert that starts or ends,
+with the alert in its environment, never in the command line:
+
+| Variable | Value |
+|---|---|
+| `SIPNAB_FLEET_ALERT_STATE` | `firing` or `resolved` |
+| `SIPNAB_FLEET_ALERT_RULE` | The rule, such as `member_silent` |
+| `SIPNAB_FLEET_ALERT_MEMBER` | The member, empty for a rule about the fleet |
+| `SIPNAB_FLEET_ALERT_DETAIL` | What the alert says |
+| `SIPNAB_FLEET_ALERT_SINCE` | When it started firing, RFC 3339 |
+
+The command starts with the same few variables as a capture's hooks. At
+most 100 run at once (`MAX_HOOK_CHILDREN`). Past that, the center logs
+and counts the change, and its command does not run.
+
+Once a minute the center also logs the requests it refused (`400`, `401`,
+`403`, `408`, `413`) in one line. The line names the token ids the requests
+claimed and the addresses they came from.
 
 ### Troubleshoot the center
 
@@ -3154,7 +3277,33 @@ Each output below comes from the same run.
 - **A member stays `silent`.** The center has had no heartbeat from it for
   more than `silent_after_missed` of its intervals: the member is down, cannot
   reach the center, or the center refuses its token. `seconds_since_heartbeat` says
-  how long ago the last one arrived.
+  how long ago the last one arrived. A member gone for good stays listed for
+  `--forget-after-days`.
+
+- **`503` and `the center could not write its store`.** The disk under the
+  store is full or failing. The center keeps nothing of the batch, and the
+  member sends it again after `Retry-After` (30 s). The center logs the
+  first failure at ERROR, then one line a minute with the count.
+  `center_degraded` fires, `/readyz` answers `503`, and no member is
+  reported silent meanwhile. Free the space: the next write ends it, and
+  the log says how many batches the center refused.
+
+- **`identity_conflict` fires.** Two processes send under one member's
+  token, for example a host cloned with its configuration. Give the clone
+  its own token id. A member restarted with a new spool is not a conflict:
+  its old stream ended before the new one began.
+
+- **`clock_skew` fires.** The member's clock is off. The center measures
+  silence on its own clock, which the skew leaves alone. Rollups fall in
+  windows on the member's clock, so its traffic falls in other windows;
+  `GET /v1/fleet/traffic` names such members in `clock_skew`. Fix the
+  member's time source.
+
+- **The center logs `request(s) refused in the last minute`.** Requests
+  with no valid token, a bad record or too large a body, summed once a
+  minute by status. The line names the token ids they claimed and the
+  addresses they came from. The center reads a claimed id without checking
+  the token, so it says who the request said it was, not who it was.
 
 [docs/errors.md](@/docs/errors.md#fleet-center-sipnab-fleet-serve) lists every message
 the center prints.
@@ -3174,7 +3323,7 @@ the center prints.
 
 | Finding | Meaning |
 |---|---|
-| `version_mismatch` | The instances that answered do not all run the same build. The finding names each build and the instances on it. |
+| `version_split` | The instances that answered do not all run the same build: version and commit, the rule a center's `version_split` alert uses. The finding names each build and the instances on it. |
 | `unlisted_hep_sender` | A HEP collector in the list receives from an address that no listed instance's URL resolves to. |
 | `hep_sender_refused` | A HEP collector in the list refused packets from a listed instance's address for authentication, and has not admitted a packet from it since. |
 

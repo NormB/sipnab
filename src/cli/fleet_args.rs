@@ -68,10 +68,12 @@ pub enum FleetCommand {
         #[arg(long, value_name = "FILE")]
         out: PathBuf,
     },
-    /// Run a fleet center: take heartbeats from fleet members on
-    /// `POST /v1/fleet/ingest`, keep the newest per member in a store file,
-    /// and serve every member, with the ones gone silent, on
-    /// `GET /v1/fleet/members`.
+    /// Run a fleet center: take heartbeats, call records and rollups from
+    /// fleet members on `POST /v1/fleet/ingest`, keep each member's newest
+    /// heartbeat in a store file and the rest in a history store beside it,
+    /// and serve the members, their history, calls, traffic, legs and
+    /// alerts on `/v1/fleet/*`, and the center's own health, readiness,
+    /// metrics and inventory.
     ///
     /// Runs until SIGINT or SIGTERM, then exits 0. Exits 2 when an argument,
     /// the signing key, the store or the listener is refused.
@@ -111,6 +113,104 @@ pub enum FleetCommand {
     /// record, left a file unread, refused the question or could not be
     /// reached, and 2 when the center file cannot be used.
     Correlated(CorrelatedFlags),
+    /// Ask a fleet center for its members: each one's health, build and
+    /// last heartbeat, by id, a page at a time.
+    ///
+    /// Exits 0 when the center answered, 1 when it refused the question or
+    /// could not be reached, and 2 when the center file cannot be used.
+    Members(MembersFlags),
+    /// Ask a fleet center for the heartbeats it holds of one member,
+    /// newest first, a page at a time.
+    ///
+    /// Exits 0 when the center answered whole, 1 when it left a file
+    /// unread, refused the question or could not be reached, and 2 when
+    /// the center file cannot be used.
+    History(HistoryFlags),
+    /// Ask a fleet center for the call records it holds, newest first, a
+    /// page at a time. The center file's token must be of scope `full`.
+    ///
+    /// Exits 0 when the center answered whole, 1 when it left a file
+    /// unread, refused the question or could not be reached, and 2 when
+    /// the center file cannot be used.
+    Calls(CallsFlags),
+}
+
+/// How `sipnab fleet members`, `history` and `calls` page: at most
+/// `--limit` rows, after `--cursor`. The answer's `next` is the cursor of
+/// the page after it.
+#[derive(clap::Args, Debug)]
+pub struct PageFlags {
+    /// The most rows of this page, 1 to 1000. Default: every member for
+    /// `members`, 100 for `history` and `calls`.
+    #[arg(long, value_name = "N")]
+    pub limit: Option<usize>,
+    /// Start after this cursor: the `next` a page before printed.
+    #[arg(long, value_name = "CURSOR")]
+    pub cursor: Option<String>,
+}
+
+/// The flags of `sipnab fleet members`.
+#[derive(clap::Args, Debug)]
+pub struct MembersFlags {
+    /// The center.
+    #[command(flatten)]
+    pub center: CenterFlags,
+    /// One member only.
+    #[arg(long, value_name = "ID")]
+    pub member: Option<String>,
+    /// The silent members only.
+    #[arg(long, conflicts_with = "reporting")]
+    pub silent: bool,
+    /// The members that report only.
+    #[arg(long)]
+    pub reporting: bool,
+    /// The page.
+    #[command(flatten)]
+    pub page: PageFlags,
+}
+
+/// The flags of `sipnab fleet history`.
+#[derive(clap::Args, Debug)]
+pub struct HistoryFlags {
+    /// The center.
+    #[command(flatten)]
+    pub center: CenterFlags,
+    /// The member.
+    #[arg(long, value_name = "ID")]
+    pub member: String,
+    /// Heartbeats received at this RFC 3339 time or later.
+    #[arg(long, value_name = "TIME")]
+    pub from: Option<String>,
+    /// Heartbeats received before this RFC 3339 time.
+    #[arg(long, value_name = "TIME")]
+    pub to: Option<String>,
+    /// The page.
+    #[command(flatten)]
+    pub page: PageFlags,
+}
+
+/// The flags of `sipnab fleet calls`. The center file's token must be of
+/// scope `full`: the answer names calls.
+#[derive(clap::Args, Debug)]
+pub struct CallsFlags {
+    /// The center.
+    #[command(flatten)]
+    pub center: CenterFlags,
+    /// One member's call records only.
+    #[arg(long, value_name = "ID")]
+    pub member: Option<String>,
+    /// The records of the call with this Call-ID only.
+    #[arg(long, value_name = "CALL_ID")]
+    pub call_id: Option<String>,
+    /// Records received at this RFC 3339 time or later.
+    #[arg(long, value_name = "TIME")]
+    pub from: Option<String>,
+    /// Records received before this RFC 3339 time.
+    #[arg(long, value_name = "TIME")]
+    pub to: Option<String>,
+    /// The page.
+    #[command(flatten)]
+    pub page: PageFlags,
 }
 
 /// The flags of `sipnab fleet correlated`. The center file's token must be
@@ -132,13 +232,13 @@ pub struct CorrelatedFlags {
     pub window_secs: Option<u64>,
 }
 
-/// How `sipnab fleet traffic`, `sipnab fleet alerts` and `sipnab fleet
-/// correlated` reach the center.
+/// How `sipnab fleet traffic`, `alerts`, `correlated`, `members`, `history`
+/// and `calls` reach the center.
 #[derive(clap::Args, Debug)]
 pub struct CenterFlags {
     /// The center file: a hosts file with one `[[host]]`, the center, whose
     /// `token_file` holds a token of scope `inventory` (`full` for
-    /// `correlated`).
+    /// `correlated` and `calls`).
     #[arg(long, value_name = "FILE")]
     pub center: PathBuf,
     /// Print the center's answer as JSON instead of a table.
@@ -216,7 +316,8 @@ pub struct VerifyFlags {
     /// (repeatable).
     #[arg(long, value_name = "FILE")]
     pub store_old_key_file: Vec<PathBuf>,
-    /// Read one class only: call records or heartbeats. Default: both.
+    /// Read one class only: call records, heartbeats or rollups. Default:
+    /// all three.
     #[arg(long, value_name = "CLASS", value_enum)]
     pub class: Option<HistoryClass>,
     /// The first day to read, `YYYY-MM-DD` (UTC). Default: the earliest.
@@ -292,8 +393,8 @@ pub struct ServeFlags {
     /// start, so the old key is needed for one start only.
     #[arg(long, value_name = "FILE")]
     pub store_old_key_file: Vec<PathBuf>,
-    /// How the store is encrypted: sealed, modular or both. There is
-    /// no unencrypted value. This build runs under `sealed` only.
+    /// How the store is encrypted: `sealed`, each file sealed as one
+    /// object. There is no unencrypted value.
     #[arg(long, value_name = "MODE", value_enum, default_value = "sealed")]
     pub store_encryption: Encryption,
     /// The key member and reader tokens are minted with, readable by
@@ -327,11 +428,23 @@ pub struct ServeFlags {
     /// certificate and key must be ML-DSA-87).
     #[arg(long, value_name = "PROFILE")]
     pub tls_profile: Option<crate::config::TlsProfile>,
-    /// Hours a member is kept after its last heartbeat, and heartbeats
-    /// are kept in the history store.
+    /// Hours call records wait in the intake for a filing, and
+    /// heartbeats are kept in the history store.
     #[arg(long, value_name = "HOURS", default_value_t = 72,
           value_parser = clap::value_parser!(u64).range(1..=87_600))]
     pub retention_hours: u64,
+    /// Days a member is kept after its last heartbeat. Until then it is
+    /// listed, silent, and `member_silent` fires; then it is forgotten,
+    /// logged by id, and `member_expired` fires for 15 minutes.
+    #[arg(long, value_name = "DAYS", default_value_t = 30,
+          value_parser = clap::value_parser!(u32).range(1..=3650))]
+    pub forget_after_days: u32,
+    /// A command run through `sh -c` each time an alert starts or ends,
+    /// with the alert in `SIPNAB_FLEET_ALERT_STATE` (`firing` or
+    /// `resolved`), `_RULE`, `_MEMBER`, `_DETAIL` and `_SINCE`. At most
+    /// 100 run at once.
+    #[arg(long, value_name = "CMD")]
+    pub alert_exec: Option<String>,
     /// A member is silent once more than this many of its heartbeat
     /// intervals pass without one.
     #[arg(long, value_name = "N", default_value_t = 3,
@@ -401,9 +514,13 @@ pub enum Encryption {
     /// Each file sealed as one object.
     #[default]
     Sealed,
-    /// Parquet modular encryption.
+    /// Parquet modular encryption. Hidden: no build reads or writes it
+    /// yet, and the center refuses it at start.
+    #[value(hide = true)]
     Modular,
     /// Parquet modular encryption, then the file sealed as one object.
+    /// Hidden, as `Modular` is.
+    #[value(hide = true)]
     Both,
 }
 

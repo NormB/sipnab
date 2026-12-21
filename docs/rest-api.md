@@ -6102,6 +6102,30 @@ The website's API Client Examples page has full end-to-end clients: <https://sip
 >
 > Choose the API bind address and protect the key accordingly.
 
+### Fleet center routes
+
+`sipnab fleet serve` answers these routes, not the capture API's. Mint its
+tokens with the center's `--signing-key-file`.
+
+| Route | Scope | Parameters | Answers |
+|---|---|---|---|
+| `POST /v1/fleet/ingest` | `fleet-report` | NDJSON body of heartbeats, call records and rollups | `accepted`, `duplicate`, `calls`, `rollups` |
+| `GET /v1/fleet/members` | `inventory` | `member`, `silent`, `limit` (at most 1000), `cursor` | Every member, by id, with `more` and `next` |
+| `GET /v1/fleet/members/{id}/history` | `inventory` | `from`, `to`, `limit` (at most 1000), `cursor` | The member's heartbeats, newest first |
+| `GET /v1/fleet/calls` | `full` | `member`, `call_id`, `from`, `to`, `limit` (at most 1000), `cursor` | Call records, newest first |
+| `GET /v1/fleet/correlated` | `full` | `member`, `call_id`, `window_secs` | The other legs of one call |
+| `GET /v1/fleet/traffic` | `inventory` | `from`, `to`, `member`, `group_by`, `step_secs`, `limit` | Rollups grouped |
+| `GET /v1/fleet/alerts` | `inventory` | `recent_mins`, `baseline_hours` | The alerts, each with `since` |
+| `GET /v1/inventory` | `inventory` | none | The center's build, process, settings and counts |
+| `GET /metrics` | `metrics` | none | The center's series, Prometheus text format |
+| `GET /healthz` | none | none | `200` while the process answers |
+| `GET /readyz` | none | none | `200` when it serves and can write its store, else `503` |
+
+`from` and `to` are RFC 3339 times. The span includes `from` and not `to`. A
+paged answer holds `more` and `next`: pass `next` back as `cursor`, as it
+came, for the page after. [Run a fleet center](fleet.md#run-a-fleet-center)
+shows each answer.
+
 ### GET /metrics
 
 Prometheus-compatible metrics endpoint, documented on its own page:

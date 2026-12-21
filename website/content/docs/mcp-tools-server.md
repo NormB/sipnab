@@ -603,8 +603,9 @@ Release 0.5.299 answered the same, at its own times:
 }
 ```
 
-The rules are `member_silent`, `identity_conflict`, `version_split`,
-`asr_drop`, `mos_drop` and `drops_rising`. [The rule
+The rules are `member_silent`, `identity_conflict`, `clock_skew`,
+`token_expiring`, `asr_drop`, `mos_drop`, `drops_rising`, `member_expired`,
+`version_split` and `center_degraded`. [The rule
 table](@/docs/fleet.md#send-rollups-and-watch-the-fleet-s-traffic) gives each one's
 threshold. An alert's `detail` arrives fenced: a `version_split` detail
 quotes the versions members claim. `GET /v1/fleet/alerts` on the center and

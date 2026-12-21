@@ -3368,15 +3368,17 @@ It exits `0` when every instance answered and there is no finding, `1` when an i
 - `--store <FILE>`: the store file, the newest heartbeat of each member, encrypted. The center creates it with mode 0600, and refuses a store other users can read.
 - `--store-key-file <FILE>`: the key the center encrypts the store under, readable by this user only. Required: the center stores nothing in clear, and does not start without it. `sipnab fleet keygen --out <FILE>` creates one. Back the file up: without it nobody can read the store. How-to: [Encrypt the center's store](@/docs/fleet.md#encrypt-the-center-s-store).
 - `--store-old-key-file <FILE>`: an earlier `--store-key-file` the store may still be under (repeatable). The center rewrites the store under the current key when it starts, so it needs the old key for one start.
-- `--store-encryption <sealed|modular|both>`: how the center encrypts the store. Default `sealed`: the center seals the file as one object with AES-256-GCM. No value turns encryption off. This build runs under `sealed` only, and refuses `modular` and `both` at start.
+- `--store-encryption <sealed>`: how the center encrypts the store. Default `sealed`: the center seals the file as one object with AES-256-GCM. No value turns encryption off. The help lists no other value: the center refuses `modular` and `both` at start, as no build reads or writes them yet.
 - `--signing-key-file <FILE>`: the key that signs member and reader tokens, readable by this user only. Mint tokens with it: `--token-scope fleet-report --token-id <member>` for a member, `--token-scope inventory` for a reader.
 - `--revoked-file <FILE>`: token ids no longer accepted, one per line. Revoke one member by its id; sipnab re-reads the file when it changes.
 - `--tls-cert <FILE>` and `--tls-key <FILE>`: serve HTTPS with this certificate chain and key. sipnab refuses a key that every user on the host can read (`chmod 600` it, or `640` with the service account's group).
 - `--tls-client-ca <FILE>`: require each member to present a TLS client certificate from a CA in this PEM file, as well as its token (mutual TLS). Needs `--tls-cert` and `--tls-key`. Alone it means `--tls-client-auth required`. The rules are those of `--api-tls-client-ca`. How-to: [Require client certificates](@/docs/mtls.md#require-member-certificates-on-a-fleet-center).
 - `--tls-client-auth <off|optional|required>`: when the center asks for a client certificate. Default `required` with `--tls-client-ca`, else `off`. sipnab refuses `optional` or `required` without `--tls-client-ca`. `off` wins over `--tls-client-ca`.
 - `--tls-profile <hybrid|cnsa2>`: the TLS profile of the listener. Default `hybrid`. Under `cnsa2` the certificate and key must be ML-DSA-87, or the center does not start, and the center refuses a member that does not offer TLS 1.3, TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87. The command reads no configuration file, so `[tls] profile` does not apply. How-to: [Use the CNSA 2.0 TLS profile](@/docs/tls-cnsa2.md). Since 0.5.284.
-- `--retention-hours <HOURS>`: hours a member stays after its last heartbeat, 1 to 87600. Default `72`. A build with the history store keeps heartbeats that long too, by whole UTC days.
-- `--silent-after-missed <N>`: a member is silent once more than this many of its heartbeat intervals pass without one, 1 to 1000. Default `3`.
+- `--retention-hours <HOURS>`: hours call records wait in the intake for a filing, 1 to 87600. Default `72`. A build with the history store keeps heartbeats that long too, by whole UTC days.
+- `--forget-after-days <DAYS>`: days a member stays listed after its last heartbeat, silent, with `member_silent` firing, 1 to 3650. Default `30`. Then the center forgets it, logs its id, and `member_expired` fires for 15 minutes.
+- `--silent-after-missed <N>`: a member is silent once more than this many of its heartbeat intervals pass without one, 1 to 1000. Default `3`. A center counts that time from its own start, and from the end of a time it could not write its store, when those are later than the member's last heartbeat.
+- `--alert-exec <CMD>`: run `sh -c CMD` each time an alert starts or ends, with `SIPNAB_FLEET_ALERT_STATE` (`firing` or `resolved`), `SIPNAB_FLEET_ALERT_RULE`, `SIPNAB_FLEET_ALERT_MEMBER`, `SIPNAB_FLEET_ALERT_DETAIL` and `SIPNAB_FLEET_ALERT_SINCE`. The center evaluates its alert rules every minute. At most 100 commands run at once. How-to: [Watch the center](@/docs/fleet.md#watch-the-center).
 - `--allowed-host <HOST>`: a `Host` value to serve beyond the loopback names and the bound address, such as the name members use for the center (repeatable). `*` turns the check off.
 - `--rate-limit-per-peer <N>`: requests per second one network (an IPv4 address, or an IPv6 `/64`) and one token id may each make before they get `503`. `0` turns the limit off. Default `100`. The count holds 4096 networks and forgets the one heard from longest ago, so it never refuses a new one for room.
 - `--calls-retention-days <DAYS>`: days of call records the history store keeps, 1 to 548. Default `90`. The center removes the days past it at start and every minute. A build without the history store does not use it.
@@ -3419,12 +3421,22 @@ It exits `0` when it refuses no file, `1` when it refuses at least one, and `2` 
 
 It exits `0` when the center answered whole, `1` when it left a file of rollups unread, refused the question or did not answer, and `2` when it cannot use the center file.
 
-`sipnab fleet alerts` asks a fleet center what its alert rules find now (`GET /v1/fleet/alerts`): `member_silent`, `identity_conflict`, `version_split`, `asr_drop`, `mos_drop` and `drops_rising`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and:
+`sipnab fleet alerts` asks a fleet center what its alert rules find now (`GET /v1/fleet/alerts`): `member_silent`, `identity_conflict`, `clock_skew`, `token_expiring`, `asr_drop`, `mos_drop`, `drops_rising`, `member_expired`, `version_split` and `center_degraded`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and:
 
 - `--recent-mins <MINS>`: the recent window, ending now, 1 to 1440 minutes. Default `15`.
 - `--baseline-hours <HOURS>`: the baseline window before it, 1 to 168 hours. Default `6`.
 
 It exits `0` when no rule fired, `1` when one fired or the center left a file unread, refused the question or did not answer, and `2` when it cannot use the center file.
+
+`sipnab fleet members`, `sipnab fleet history` and `sipnab fleet calls` ask a fleet center for its members (`GET /v1/fleet/members`), one member's heartbeats (`GET /v1/fleet/members/{id}/history`) and its call records (`GET /v1/fleet/calls`). They take `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, and `calls` needs a center file whose token is of scope `full`. Each prints one page, and, when more rows follow, a line naming the cursor of the next one (`next` in `--json`):
+
+- `--limit <N>`: the most rows of the page, 1 to 1000. Default: every member for `members`, 100 for `history` and `calls`.
+- `--cursor <CURSOR>`: start after this cursor, the `next` of the page before.
+- `members`: `--member <ID>` for one member, `--silent` for the silent members only, `--reporting` for those that report.
+- `history`: `--member <ID>` (required), `--from <TIME>` and `--to <TIME>`, RFC 3339 receive times.
+- `calls`: `--member <ID>`, `--call-id <CALL_ID>`, `--from <TIME>` and `--to <TIME>`.
+
+They exit `0` when the center answered whole, `1` when it left a file unread, refused the question or did not answer, and `2` when they cannot use the center file.
 
 `sipnab fleet correlated` asks a fleet center for the other legs of one call (`GET /v1/fleet/correlated`): the call records it holds, of any member, that the `keys` they carry tie to the call, each with the strategy that joined it. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, with a center file whose token is of scope `full`, and:
 

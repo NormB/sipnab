@@ -249,6 +249,20 @@ pub fn mint(signing_key: &[u8], id: &str, exp_unix: i64, audience: &str, scope: 
 /// whose payload does not parse.
 #[must_use]
 pub fn unverified_expiry(token: &str) -> Option<i64> {
+    unverified_payload(token).map(|p| p.exp)
+}
+
+/// The `id` a minted token's payload claims, read WITHOUT checking its
+/// signature, expiry or revocation: for a log line about a refused request
+/// only, never to admit one. `None` for a static secret or a payload that
+/// does not parse.
+#[must_use]
+pub fn unverified_id(token: &str) -> Option<String> {
+    unverified_payload(token).map(|p| p.id)
+}
+
+/// A signed token's payload, read without verifying it.
+fn unverified_payload(token: &str) -> Option<Payload> {
     let mut parts = token.split('.');
     let (Some(VERSION), Some(payload), Some(_), None) =
         (parts.next(), parts.next(), parts.next(), parts.next())
@@ -256,7 +270,7 @@ pub fn unverified_expiry(token: &str) -> Option<i64> {
         return None;
     };
     let json = URL_SAFE_NO_PAD.decode(payload).ok()?;
-    serde_json::from_slice::<Payload>(&json).ok().map(|p| p.exp)
+    serde_json::from_slice::<Payload>(&json).ok()
 }
 
 /// Compute HMAC-SHA256 over `msg` with `key`. Never fails (HMAC accepts keys

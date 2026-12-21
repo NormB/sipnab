@@ -91,7 +91,7 @@ const fn row(
 
 /// Every way a run ends before `bootstrap::launch`, in the order of `main`'s
 /// steps.
-pub const EARLY_EXITS: [EarlyExit; 40] = [
+pub const EARLY_EXITS: [EarlyExit; 43] = [
     row(
         "--internal-kill-worker",
         "0",
@@ -159,6 +159,24 @@ pub const EARLY_EXITS: [EarlyExit; 40] = [
     ),
     row(
         "fleet correlated",
+        "0c",
+        Plan::NetworkClient,
+        "reads the center file and its token file as root, then drops before it asks the center",
+    ),
+    row(
+        "fleet members",
+        "0c",
+        Plan::NetworkClient,
+        "reads the center file and its token file as root, then drops before it asks the center",
+    ),
+    row(
+        "fleet history",
+        "0c",
+        Plan::NetworkClient,
+        "reads the center file and its token file as root, then drops before it asks the center",
+    ),
+    row(
+        "fleet calls",
         "0c",
         Plan::NetworkClient,
         "reads the center file and its token file as root, then drops before it asks the center",

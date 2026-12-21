@@ -1078,24 +1078,74 @@ impl Window {
 }
 
 /// What the alert rules read of one member besides its rollups.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MemberFacts {
     /// The member.
     pub member: String,
     /// Whether the center counts it silent.
     pub silent: bool,
-    /// The version its newest heartbeat claims, if it claims one.
+    /// The build its newest heartbeat claims ([`build_of`]), if it claims
+    /// one.
     pub version: Option<String>,
     /// Whether its records came from more than one process lately
     /// ([`super::fleet_positions::Positions::in_conflict`]).
     pub conflict: bool,
+    /// When its report token expires, as its newest heartbeat says.
+    pub token_expires_at: Option<DateTime<Utc>>,
+    /// How far the member's clock is ahead of the center's, in seconds;
+    /// negative when it is behind.
+    pub clock_offset_secs: Option<i64>,
+}
+
+/// The build an inventory claims, as the version rule compares it: the
+/// version and, when the build recorded one, the first 12 characters of
+/// its commit. `None` when the inventory claims no version.
+///
+/// One rule for the center's `version_split` and `sipnab fleet
+/// inventory`'s: a development build of a release's version is a
+/// different build.
+#[must_use]
+pub fn build_of(inventory: &serde_json::Value) -> Option<String> {
+    let version = inventory["build"]["version"].as_str()?;
+    let commit: String = inventory["build"]["commit"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .take(12)
+        .collect();
+    Some(if commit.is_empty() {
+        version.to_string()
+    } else {
+        format!("{version} ({commit})")
+    })
+}
+
+/// How long before a member's report token expires `token_expiring`
+/// fires: the week the member itself warns in.
+pub const TOKEN_EXPIRING_DAYS: i64 = 7;
+
+/// How far a member's clock may be from the center's before `clock_skew`
+/// fires, in seconds.
+pub const CLOCK_SKEW_SECS: i64 = 60;
+
+/// What the center says of itself to the alert rules.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CenterFacts {
+    /// Why the center cannot write its store, when it cannot.
+    pub degraded: Option<String>,
+    /// The members forgotten within the recent window, each with when.
+    pub expired: Vec<(String, DateTime<Utc>)>,
 }
 
 /// What the alert rules read.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AlertInput {
+    /// When the rules are evaluated.
+    pub now: DateTime<Utc>,
     /// Every member the center knows.
     pub members: Vec<MemberFacts>,
+    /// The center's own state.
+    pub center: CenterFacts,
     /// Each member's rollups of the recent window.
     pub recent: BTreeMap<String, Window>,
     /// Each member's rollups of the baseline window before it.
@@ -1110,7 +1160,9 @@ pub struct AlertInput {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Alert {
     /// The rule that fired: `member_silent`, `identity_conflict`,
-    /// `version_split`, `asr_drop`, `mos_drop` or `drops_rising`.
+    /// `clock_skew`, `token_expiring`, `asr_drop`, `mos_drop`,
+    /// `drops_rising`, `member_expired`, `version_split` or
+    /// `center_degraded`.
     pub rule: &'static str,
     /// The member it is about; none for a rule about the fleet.
     pub member: Option<String>,
@@ -1128,6 +1180,10 @@ pub struct Alert {
 /// - `member_silent`: the center counts the member silent.
 /// - `identity_conflict`: the member's records came from more than one
 ///   stream in turn lately: two processes may report under its token.
+/// - `clock_skew`: the member's clock is more than [`CLOCK_SKEW_SECS`]
+///   from the center's.
+/// - `token_expiring`: the member's report token expires within
+///   [`TOKEN_EXPIRING_DAYS`] days, or expired.
 /// - `asr_drop`: the member's recent ASR is more than [`ASR_DROP`] below
 ///   its baseline's, with at least [`MIN_RECENT_CALLS`] recent and
 ///   [`MIN_BASELINE_CALLS`] baseline calls.
@@ -1136,21 +1192,61 @@ pub struct Alert {
 /// - `drops_rising`: its recent rate of capture drops is at least
 ///   [`DROPS_FACTOR`] times its baseline's, with at least
 ///   [`MIN_RECENT_DROPS`] recent drops.
-/// - `version_split`: the members claim more than one version.
+/// - `member_expired`: the center forgot the member, not heard for
+///   `--forget-after-days`, within the recent window.
+/// - `version_split`: the members that are not silent claim more than one
+///   build ([`build_of`]).
+/// - `center_degraded`: the center cannot write its store, and refuses
+///   what members send.
 #[must_use]
 pub fn alerts(input: &AlertInput) -> Vec<Alert> {
     let mut out = Vec::new();
     let empty = Window::default();
+    let secs = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     for facts in &input.members {
         let member = &facts.member;
+        let about = |rule: &'static str, detail: String| Alert {
+            rule,
+            member: Some(member.clone()),
+            detail,
+            recent: None,
+            baseline: None,
+        };
         if facts.silent {
-            out.push(Alert {
-                rule: "member_silent",
-                member: Some(member.clone()),
-                detail: format!("{member} has missed its heartbeats"),
-                recent: None,
-                baseline: None,
-            });
+            out.push(about(
+                "member_silent",
+                format!("{member} has missed its heartbeats"),
+            ));
+        }
+        if let Some(offset) = facts.clock_offset_secs
+            && offset.abs() > CLOCK_SKEW_SECS
+        {
+            let way = if offset > 0 { "ahead of" } else { "behind" };
+            out.push(about(
+                "clock_skew",
+                format!(
+                    "{member}: its clock is {} s {way} the center's; its rollups fall in other \
+                     windows",
+                    offset.abs()
+                ),
+            ));
+        }
+        if let Some(expires) = facts.token_expires_at
+            && expires - input.now <= chrono::TimeDelta::days(TOKEN_EXPIRING_DAYS)
+        {
+            let when = if expires <= input.now {
+                "expired at"
+            } else {
+                "expires at"
+            };
+            out.push(about(
+                "token_expiring",
+                format!(
+                    "{member}: its report token {when} {}; mint a new one into its \
+                     report_token_file",
+                    secs(expires)
+                ),
+            ));
         }
         if facts.conflict {
             out.push(Alert {
@@ -1170,8 +1266,20 @@ pub fn alerts(input: &AlertInput) -> Vec<Alert> {
         out.extend(mos_drop(member, recent, baseline));
         out.extend(drops_rising(member, recent, baseline, input));
     }
+    for (member, at) in &input.center.expired {
+        out.push(Alert {
+            rule: "member_expired",
+            member: Some(member.clone()),
+            detail: format!(
+                "{member} was forgotten at {}: not heard for --forget-after-days",
+                secs(*at)
+            ),
+            recent: None,
+            baseline: None,
+        });
+    }
     let mut versions: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for facts in &input.members {
+    for facts in input.members.iter().filter(|facts| !facts.silent) {
         if let Some(version) = &facts.version {
             versions
                 .entry(version.as_str())
@@ -1188,10 +1296,19 @@ pub fn alerts(input: &AlertInput) -> Vec<Alert> {
             rule: "version_split",
             member: None,
             detail: format!(
-                "the members run {} versions; {}",
+                "the members run {} builds; {}",
                 versions.len(),
                 parts.join("; ")
             ),
+            recent: None,
+            baseline: None,
+        });
+    }
+    if let Some(why) = &input.center.degraded {
+        out.push(Alert {
+            rule: "center_degraded",
+            member: None,
+            detail: format!("the center cannot write its store and refuses batches: {why}"),
             recent: None,
             baseline: None,
         });
@@ -1276,6 +1393,17 @@ pub struct AlertQuery {
     /// `baseline_hours`: the baseline window, ending where the recent one
     /// starts.
     pub baseline_hours: u64,
+}
+
+impl Default for AlertQuery {
+    /// The windows a question without parameters asks, and the center's
+    /// own evaluation uses.
+    fn default() -> Self {
+        Self {
+            recent_mins: DEFAULT_RECENT_MINS,
+            baseline_hours: DEFAULT_BASELINE_HOURS,
+        }
+    }
 }
 
 impl AlertQuery {
@@ -1395,7 +1523,7 @@ mod tests {
             member: id.to_string(),
             silent,
             version: Some(version.to_string()),
-            conflict: false,
+            ..MemberFacts::default()
         }
     }
 
@@ -1703,6 +1831,7 @@ mod tests {
             baseline: BTreeMap::from([("edge-a".to_string(), window(400, 360, 30, 0))]),
             recent_secs: 900,
             baseline_secs: 21_600,
+            ..AlertInput::default()
         };
         let fired = alerts(&input);
         assert_eq!(fired.len(), 1, "{fired:?}");
@@ -1718,6 +1847,7 @@ mod tests {
             baseline: BTreeMap::from([("edge-a".to_string(), window(400, 400, 32, 0))]),
             recent_secs: 900,
             baseline_secs: 21_600,
+            ..AlertInput::default()
         };
         let fired = alerts(&input);
         assert_eq!(
@@ -1736,6 +1866,7 @@ mod tests {
             baseline: BTreeMap::from([("edge-a".to_string(), window(0, 0, 0, 2160))]),
             recent_secs: 900,
             baseline_secs: 21_600,
+            ..AlertInput::default()
         };
         let fired = alerts(&input);
         assert_eq!(
@@ -1748,11 +1879,134 @@ mod tests {
     #[test]
     fn success_silence_and_version_split_fire() {
         let input = AlertInput {
-            members: vec![member("a", true, "0.5.298"), member("b", false, "0.5.299")],
+            members: vec![
+                member("a", true, "0.5.298"),
+                member("b", false, "0.5.299"),
+                member("c", false, "0.5.300"),
+            ],
             ..AlertInput::default()
         };
         let rules: Vec<&str> = alerts(&input).iter().map(|a| a.rule).collect();
-        assert_eq!(rules, vec!["member_silent", "version_split"], "{rules:?}");
+        assert_eq!(
+            rules,
+            vec!["member_silent", "version_split"],
+            "a silent member and a split between those that report: {rules:?}"
+        );
+    }
+
+    /// A member that went silent on an old build (a host retired during an
+    /// upgrade) splits nothing: the members that report run one build.
+    #[test]
+    fn edge_a_silent_member_on_another_build_is_no_version_split() {
+        let input = AlertInput {
+            members: vec![
+                member("old", true, "0.5.298"),
+                member("new", false, "0.5.299"),
+            ],
+            ..AlertInput::default()
+        };
+        let rules: Vec<&str> = alerts(&input).iter().map(|a| a.rule).collect();
+        assert_eq!(
+            rules,
+            vec!["member_silent"],
+            "only the silence fires: {rules:?}"
+        );
+    }
+
+    /// A development build of a release's version is another build: the
+    /// commit is part of what the rule compares.
+    #[test]
+    fn success_the_build_is_the_version_and_the_commit() {
+        let release =
+            serde_json::json!({"build": {"version": "0.5.300", "commit": "0123456789abcdef"}});
+        let dev =
+            serde_json::json!({"build": {"version": "0.5.300", "commit": "fedcba9876543210"}});
+        let bare = serde_json::json!({"build": {"version": "0.5.300", "commit": ""}});
+        assert_eq!(
+            build_of(&release).as_deref(),
+            Some("0.5.300 (0123456789ab)"),
+            "version and 12 characters of the commit"
+        );
+        assert_ne!(
+            build_of(&release),
+            build_of(&dev),
+            "two commits, two builds"
+        );
+        assert_eq!(
+            build_of(&bare).as_deref(),
+            Some("0.5.300"),
+            "no commit recorded"
+        );
+        assert_eq!(build_of(&serde_json::json!({})), None, "no version claimed");
+    }
+
+    /// The member rules besides silence and the center's own: a clone, a
+    /// skewed clock, a token near its end, a forgotten member and a store
+    /// that cannot be written each fire once, and a member within every
+    /// bound fires nothing.
+    #[test]
+    fn success_the_member_and_center_rules_fire() {
+        let now = at(0);
+        let input = AlertInput {
+            now,
+            members: vec![
+                MemberFacts {
+                    member: "fine".to_string(),
+                    token_expires_at: Some(now + chrono::TimeDelta::days(30)),
+                    clock_offset_secs: Some(-59),
+                    ..MemberFacts::default()
+                },
+                MemberFacts {
+                    member: "bad".to_string(),
+                    token_expires_at: Some(now + chrono::TimeDelta::days(6)),
+                    clock_offset_secs: Some(-61),
+                    conflict: true,
+                    ..MemberFacts::default()
+                },
+            ],
+            center: CenterFacts {
+                degraded: Some("No space left on device".to_string()),
+                expired: vec![("gone".to_string(), now)],
+            },
+            ..AlertInput::default()
+        };
+        let fired: Vec<(String, Option<String>)> = alerts(&input)
+            .into_iter()
+            .map(|a| (a.rule.to_string(), a.member))
+            .collect();
+        let want: Vec<(String, Option<String>)> = [
+            ("clock_skew", Some("bad")),
+            ("token_expiring", Some("bad")),
+            ("identity_conflict", Some("bad")),
+            ("member_expired", Some("gone")),
+            ("center_degraded", None),
+        ]
+        .iter()
+        .map(|(r, m)| ((*r).to_string(), m.map(str::to_string)))
+        .collect();
+        assert_eq!(fired, want, "each rule once, the member within bounds none");
+    }
+
+    /// An expired token says so, and names the time.
+    #[test]
+    fn edge_an_expired_token_is_named_expired() {
+        let now = at(0);
+        let input = AlertInput {
+            now,
+            members: vec![MemberFacts {
+                member: "late".to_string(),
+                token_expires_at: Some(at(-60)),
+                ..MemberFacts::default()
+            }],
+            ..AlertInput::default()
+        };
+        let fired = alerts(&input);
+        assert_eq!(fired.len(), 1, "one alert: {fired:?}");
+        assert!(
+            fired[0].detail.contains("expired at"),
+            "the detail says expired: {}",
+            fired[0].detail
+        );
     }
 
     #[test]
@@ -2185,6 +2439,7 @@ mod tests {
             baseline: BTreeMap::from([("a".to_string(), window(1000, 1000, 40, 0))]),
             recent_secs: 900,
             baseline_secs: 21_600,
+            ..AlertInput::default()
         };
         assert!(alerts(&input).is_empty(), "too few recent calls to judge");
     }
@@ -2197,6 +2452,7 @@ mod tests {
             baseline: BTreeMap::from([("a".to_string(), window(100, 60, 30, 0))]),
             recent_secs: 900,
             baseline_secs: 21_600,
+            ..AlertInput::default()
         };
         assert!(
             alerts(&input).is_empty(),
@@ -2212,6 +2468,7 @@ mod tests {
             baseline: BTreeMap::new(),
             recent_secs: 900,
             baseline_secs: 21_600,
+            ..AlertInput::default()
         };
         assert_eq!(alerts(&input).len(), 1, "drops where there were none");
     }
