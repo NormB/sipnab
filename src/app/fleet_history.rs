@@ -2527,6 +2527,78 @@ impl History {
         Ok(out)
     }
 
+    /// The bytes of the files of every class, per day, oldest day first.
+    ///
+    /// # Errors
+    ///
+    /// A directory of the store cannot be read.
+    pub fn bytes_by_day(&self) -> std::io::Result<BTreeMap<NaiveDate, u64>> {
+        fn walk(path: &Path) -> std::io::Result<u64> {
+            let mut total = 0;
+            for (name, is_dir) in names(path)? {
+                let entry = path.join(name);
+                total += if is_dir {
+                    walk(&entry)?
+                } else {
+                    match std::fs::symlink_metadata(&entry) {
+                        Ok(meta) => meta.len(),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
+                        Err(e) => return Err(e),
+                    }
+                };
+            }
+            Ok(total)
+        }
+        let mut out = BTreeMap::new();
+        for class in CLASSES {
+            for (date_dir, day) in self.day_dirs(class)? {
+                if let Some(date) = parse_date_dir(&date_dir) {
+                    *out.entry(date).or_insert(0) += walk(&day)?;
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Remove whole days, oldest first and of every class, until the files
+    /// hold at most `max_bytes`. The day of `today` is never removed.
+    /// Returns the days removed and the bytes the store holds after.
+    ///
+    /// # Errors
+    ///
+    /// A directory of the store cannot be read.
+    pub fn shrink_to(
+        &self,
+        max_bytes: u64,
+        today: NaiveDate,
+    ) -> Result<(Vec<(NaiveDate, Expired)>, u64), String> {
+        let refused = |e: std::io::Error| format!("the history store: {e}");
+        let days = self.bytes_by_day().map_err(refused)?;
+        let mut held: u64 = days.values().sum();
+        let mut removed = Vec::new();
+        for (date, bytes) in days {
+            if held <= max_bytes || date >= today {
+                break;
+            }
+            let Some(next) = date.succ_opt() else {
+                break;
+            };
+            let mut expired = Expired::default();
+            for class in CLASSES {
+                let done = self.expire_before(class, next)?;
+                expired.days += done.days;
+                expired.files += done.files;
+                expired.left.extend(done.left);
+            }
+            held = held.saturating_sub(bytes);
+            removed.push((date, expired));
+        }
+        if removed.iter().any(|(_, expired)| !expired.left.is_empty()) {
+            held = self.bytes_by_day().map_err(refused)?.values().sum();
+        }
+        Ok((removed, held))
+    }
+
     /// Every row of `files` that answers `query`, each given to `each`,
     /// with at most `max_files` files opened. A file that was removed
     /// since it was listed is passed over.
@@ -3131,6 +3203,37 @@ mod store_tests {
         assert!(
             !history.dir().join("calls/date=2026-11-11").exists(),
             "success the expired day's directory is gone"
+        );
+        Ok(())
+    }
+
+    /// Over `--history-max-gib`, whole days go oldest first until the
+    /// store is within it, and today stays even over it.
+    #[test]
+    fn success_over_its_bound_the_store_loses_its_oldest_days_and_never_today() -> TestResult {
+        let (_dir, history) = store()?;
+        let mut all = rows("edge-a", 1, 2);
+        all.push(row("edge-a", DAY + 1000, 3));
+        all.push(row("edge-b", 2 * DAY + 1000, 4));
+        all.push(row("edge-a", 3 * DAY + 1000, 5));
+        history.file(&all)?;
+        let today = at_ms(3 * DAY).date_naive();
+        let days = history.bytes_by_day()?;
+        assert_eq!(days.len(), 4, "four days hold files: {days:?}");
+        let newest_two: u64 = days.values().rev().take(2).sum();
+        let (removed, held) = history.shrink_to(newest_two, today)?;
+        assert_eq!(
+            removed.iter().map(|(date, _)| *date).collect::<Vec<_>>(),
+            days.keys().take(2).copied().collect::<Vec<_>>(),
+            "the two oldest days go, oldest first"
+        );
+        assert_eq!(held, newest_two, "what is left is within the bound");
+        let (removed, held) = history.shrink_to(0, today)?;
+        assert_eq!(removed.len(), 1, "only the day before today goes");
+        assert_eq!(
+            held,
+            days.values().last().copied().unwrap_or(0),
+            "today's files stay over the bound"
         );
         Ok(())
     }

@@ -217,6 +217,20 @@ fn mcp_auth() -> String {
     format!("Bearer {MCP_TOKEN}")
 }
 
+/// `Authorization` for the fleet center: a token of `scope` signed with
+/// [`FLEET_KEY`]. The center checks the token before it reads a body, so a
+/// request that should reach the body carries one.
+fn fleet_auth(scope: &str) -> String {
+    let token = sipnab::auth::mint(
+        FLEET_KEY.as_bytes(),
+        "edge-a",
+        chrono::Utc::now().timestamp() + 3600,
+        sipnab::auth::AUDIENCE_API,
+        scope,
+    );
+    format!("Bearer {token}")
+}
+
 /// `Authorization` for the metrics endpoint.
 fn metrics_auth() -> String {
     use base64::Engine as _;
@@ -622,11 +636,15 @@ fn mcp_tls_method_not_allowed() -> Result<(), TestError> {
 
 // ── Failure: the fleet center ────────────────────────────────────────────
 
-/// `413`: a declared batch over the 4 MiB ingest limit.
+/// `413`: a member's declared batch over the 4 MiB ingest limit.
 #[test]
 fn fleet_plain_body_over_the_limit() -> Result<(), TestError> {
     let req = Request::new("POST /v1/fleet/ingest", Body::Length(4 * 1024 * 1024 + 1))
-        .header("Content-Type", "application/x-ndjson");
+        .header("Content-Type", "application/x-ndjson")
+        .header(
+            "Authorization",
+            &fleet_auth(sipnab::auth::SCOPE_FLEET_REPORT),
+        );
     check(Listener::Fleet, false, req, 413)
 }
 
@@ -634,17 +652,39 @@ fn fleet_plain_body_over_the_limit() -> Result<(), TestError> {
 #[test]
 fn fleet_tls_body_over_the_limit() -> Result<(), TestError> {
     let req = Request::new("POST /v1/fleet/ingest", Body::Length(4 * 1024 * 1024 + 1))
-        .header("Content-Type", "application/x-ndjson");
+        .header("Content-Type", "application/x-ndjson")
+        .header(
+            "Authorization",
+            &fleet_auth(sipnab::auth::SCOPE_FLEET_REPORT),
+        );
     check(Listener::Fleet, true, req, 413)
 }
 
-/// `405`: a body sent to the members list.
+/// `401` before the body: an ingest without a token is refused from its
+/// headers, the body unread.
+#[test]
+fn fleet_plain_no_token() -> Result<(), TestError> {
+    let req = Request::new("POST /v1/fleet/ingest", Body::Length(BODY))
+        .header("Content-Type", "application/x-ndjson");
+    check(Listener::Fleet, false, req, 401)
+}
+
+/// `401` before the body on the fleet center, over TLS.
+#[test]
+fn fleet_tls_no_token() -> Result<(), TestError> {
+    let req = Request::new("POST /v1/fleet/ingest", Body::Length(BODY))
+        .header("Content-Type", "application/x-ndjson");
+    check(Listener::Fleet, true, req, 401)
+}
+
+/// `405`: a reader's body sent to the members list.
 #[test]
 fn fleet_plain_method_not_allowed() -> Result<(), TestError> {
     check(
         Listener::Fleet,
         false,
-        Request::new("POST /v1/fleet/members", Body::Length(BODY)),
+        Request::new("POST /v1/fleet/members", Body::Length(BODY))
+            .header("Authorization", &fleet_auth(sipnab::auth::SCOPE_INVENTORY)),
         405,
     )
 }
@@ -655,7 +695,8 @@ fn fleet_tls_method_not_allowed() -> Result<(), TestError> {
     check(
         Listener::Fleet,
         true,
-        Request::new("POST /v1/fleet/members", Body::Length(BODY)),
+        Request::new("POST /v1/fleet/members", Body::Length(BODY))
+            .header("Authorization", &fleet_auth(sipnab::auth::SCOPE_INVENTORY)),
         405,
     )
 }
@@ -823,21 +864,29 @@ fn mcp_plain_initialize_keeps_the_connection() -> Result<(), TestError> {
     check_kept(Listener::Mcp, false, with_json(req, &body), 200)
 }
 
-/// A fleet ingest without a token reads its body first, so its `401`
+/// A member's ingest whose body is read and refused (`400`, not a record)
 /// keeps the connection.
 #[test]
 fn fleet_plain_a_read_body_keeps_the_connection() -> Result<(), TestError> {
     let req = Request::new("POST /v1/fleet/ingest", Body::None)
-        .header("Content-Type", "application/x-ndjson");
-    check_kept(Listener::Fleet, false, with_json(req, "{}\n"), 401)
+        .header("Content-Type", "application/x-ndjson")
+        .header(
+            "Authorization",
+            &fleet_auth(sipnab::auth::SCOPE_FLEET_REPORT),
+        );
+    check_kept(Listener::Fleet, false, with_json(req, "{}\n"), 400)
 }
 
 /// The same over TLS.
 #[test]
 fn fleet_tls_a_read_body_keeps_the_connection() -> Result<(), TestError> {
     let req = Request::new("POST /v1/fleet/ingest", Body::None)
-        .header("Content-Type", "application/x-ndjson");
-    check_kept(Listener::Fleet, true, with_json(req, "{}\n"), 401)
+        .header("Content-Type", "application/x-ndjson")
+        .header(
+            "Authorization",
+            &fleet_auth(sipnab::auth::SCOPE_FLEET_REPORT),
+        );
+    check_kept(Listener::Fleet, true, with_json(req, "{}\n"), 400)
 }
 
 /// A scrape of the metrics endpoint is answered and the connection ends
@@ -1026,13 +1075,14 @@ fn mcp_plain_a_chunked_body() -> Result<(), TestError> {
     check(Listener::Mcp, false, mcp_post(Body::Chunked(BODY)), 401)
 }
 
-/// A chunked body sent to the fleet center's members list.
+/// A chunked body a reader sent to the fleet center's members list.
 #[test]
 fn fleet_plain_a_chunked_body() -> Result<(), TestError> {
     check(
         Listener::Fleet,
         false,
-        Request::new("POST /v1/fleet/members", Body::Chunked(BODY)),
+        Request::new("POST /v1/fleet/members", Body::Chunked(BODY))
+            .header("Authorization", &fleet_auth(sipnab::auth::SCOPE_INVENTORY)),
         405,
     )
 }

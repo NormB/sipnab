@@ -39,6 +39,19 @@ entry that carries them.
   - Effect: the directory is `0700` and its files `0600`; an existing spool directory is narrowed at start.
   - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
 
+### Security
+
+- **A fleet center checks the token and limits before it reads a request body.**
+  - Was: The center read a 4 MiB body before the token check; 4096 addresses filled its peer table and locked members out.
+  - Effect: `401` comes before the body; the per-network count forgets the oldest network; the center counts tokens per id.
+  - Effect: At most 256 requests in flight; headers and ingest bodies get 30 seconds each.
+  - Docs: [Before you start a center](docs/fleet.md#before-you-start-a-center)
+- **One fleet member can no longer fill the center's disk or push out others' records.**
+  - Was: Any member token could append without bound, and the intake's bound removed every member's oldest records.
+  - Effect: A member gets 4 MiB and 2000 records a second, and 16 MiB of the intake; past either, `503` with `Retry-After`.
+  - Effect: The center refuses an inventory over 64 KiB or a call over 256 KiB; the member leaves such a call out.
+  - Do: Set `--history-max-gib` to bound the history store; it removes the oldest day first.
+
 ## [0.5.300] - 2026-12-19
 
 ### Added

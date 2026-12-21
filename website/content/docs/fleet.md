@@ -457,10 +457,32 @@ used.
 - **Disk.** The store file holds the newest heartbeat of each member: 1,884
   and 1,883 bytes of JSON for the two members of this run. Encryption adds 21
   bytes to each record and 120 bytes to the file.
-- **Bounds.** The center reads at most 4 MiB of one request
-  (`MAX_INGEST_BYTES`) and answers `413` past it. Its rate limit counts at most
-  4096 addresses in one second (`MAX_TRACKED_PEERS`); a further address in
-  that second gets `503`, with `--rate-limit-per-peer` above `0`.
+- **Bounds.** Each request passes these checks before the center reads its
+  body:
+  - The center handles at most 256 requests at once (`MAX_IN_FLIGHT`); past that
+    the answer is `503` with `Retry-After: 1`.
+  - `--rate-limit-per-peer` counts requests per address for IPv4 and per
+    `/64` for IPv6. The count holds 4096 networks (`MAX_TRACKED`) and drops
+    the one heard from longest ago to take a new one, so a flood from many
+    addresses cannot lock a member out.
+  - A request without a token the center accepts gets `401`. The ingest
+    takes a `fleet-report` token only.
+  - `--rate-limit-per-peer` counts requests per token id too, however many
+    addresses use the token.
+  - A member that sent more than 4 MiB (`MEMBER_BYTES_PER_SEC`) or 2000
+    records (`MEMBER_RECORDS_PER_SEC`) a second, counted over 10 seconds
+    (`MEMBER_WINDOW`), gets `503` with `Retry-After` until the 10 seconds
+    end.
+
+  A request's line and headers must arrive within 30 seconds
+  (`HEADER_READ_TIMEOUT`), and an ingest body within 30 seconds
+  (`BODY_READ_TIMEOUT`, `408` past it). The center reads at most 4 MiB of
+  one request (`MAX_INGEST_BYTES`) and answers `413` past it. It refuses a
+  heartbeat whose `inventory` is over 64 KiB of JSON (`MAX_INVENTORY_BYTES`),
+  and a call record whose `call` is over 256 KiB (`MAX_CALL_BYTES`), with
+  `400`. A center reachable from outside your
+  network should also require member certificates
+  ([Require client certificates](@/docs/mtls.md#require-member-certificates-on-a-fleet-center)).
 - **Other systems.** No change. OpenSIPS, Kamailio, Homer and any HEP collector
   keep their configuration.
 
@@ -809,11 +831,16 @@ that the callee answered and that then ended.
   collector. The member uses the connection to the center that its
   heartbeats already use.
 - **Room at the center.** The center keeps the records in one sealed file
-  beside its store, `<store>.intake`, for `--retention-hours`, and holds at
-  most 64 MiB there (`MAX_INTAKE_BYTES`); past that the oldest records go
-  first. A center with the history store moves them from there into files
-  it keeps for days, as
-  [Keep call history at the center](#keep-call-history-at-the-center) shows.
+  beside its store, `<store>.intake`, for `--retention-hours`. It holds at
+  most 64 MiB there (`MAX_INTAKE_BYTES`), and at most 16 MiB of one member
+  (`MAX_MEMBER_INTAKE_BYTES`). Past either bound it answers the member `503`
+  with `Retry-After`, and the member keeps the records and sends them again;
+  no member's records push out those of other members. A center with the history store
+  moves them from there into files it keeps for days, as
+  [Keep call history at the center](#keep-call-history-at-the-center) shows,
+  at most `--history-max-gib` of them when you set it. A call record whose
+  line is over 256 KiB (`MAX_CALL_LINE_BYTES`) is not sent, and `left_out`
+  counts it.
 
 **Steps.**
 
@@ -870,7 +897,7 @@ acknowledges it.
   what the member says it did. `verified.call_records` is the center's own
   count for the member. `self_reported.calls` is the member's: `selected`
   calls passed the rule and the cap, `dropped_by_cap` did not pass the cap,
-  `left_out` were too large for a delivery, and the member wrote `spooled`
+  `left_out` were too large for a delivery or over 256 KiB, and the member wrote `spooled`
   of them for delivery:
 
   ```text
@@ -947,8 +974,12 @@ acknowledges it.
   `exception_max_per_sec` lets through. Raise the cap, or read the calls on
   the member, which still holds them in memory.
 - **The center logs `call record(s) past --retention-hours`.** The intake
-  removed its oldest records, by age or because it held 64 MiB. Lower the
-  members' cap, or shorten `--retention-hours`.
+  removed its oldest records past their age. Shorten `--retention-hours`, or
+  run a build with the history store.
+- **The center logs that it refused a batch of a member.** The member
+  holds 16 MiB of the intake, or the intake is full. The member sends the
+  batch again after the next filing. Lower the member's cap, or
+  `--calls-flush-secs`.
 
 ### Send rollups and watch the fleet's traffic
 
@@ -1687,6 +1718,11 @@ answer with this page.
    - `--calls-flush-secs` takes 1 to 3600. It is the time between two
      filings of the intake. The center also files when it starts and when it
      stops on a signal.
+   - `--history-max-gib` bounds the store's size; `0`, the default, sets
+     no bound. Past it the center removes whole days, oldest first, and logs
+     each. It never removes today's files: when they alone are over the
+     bound it files nothing more, and the members wait once the intake is
+     full.
 
 2. **[center]** Mint a token that reads calls:
 

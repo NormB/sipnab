@@ -360,6 +360,14 @@ pub struct ServeFlags {
     #[arg(long, value_name = "SECS", default_value_t = 60,
           value_parser = clap::value_parser!(u64).range(1..=3600))]
     pub calls_flush_secs: u64,
+    /// The most GiB the history store holds; 0 (the default) sets no
+    /// bound. Past it the oldest day of every class is removed, then the
+    /// next, and today's files are never removed: when they alone are over
+    /// it, the center stops filing and members wait. A build without the
+    /// history store has no use for it.
+    #[arg(long, value_name = "GIB", default_value_t = 0,
+          value_parser = clap::value_parser!(u32).range(0..=1_048_576))]
+    pub history_max_gib: u32,
     /// The user to run as when started as root.
     #[command(flatten)]
     pub run_as: RunAs,
