@@ -15,7 +15,7 @@
 //! word, and an alert's detail quotes the version a member claims. So every
 //! string of an answer is fenced as a field ([`crate::mcp::shape::fence_field`])
 //! and the provenance note follows the answer, as on every tool that returns
-//! capture text. Only [`VERBATIM`] is left as the center wrote it: its times
+//! capture text. Only `VERBATIM` is left as the center wrote it: its times
 //! and dimension names, and identifiers it checked or that are passed back
 //! to another tool. A route a new tool asks is fenced whole until its
 //! identifiers are named there.
