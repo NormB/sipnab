@@ -31892,10 +31892,10 @@ A warning. The intake holds as much of this member's call records and
 rollups as one member may hold (16 MiB, a quarter of the intake), or the
 intake is full (64 MiB). The center answered the member `503` with
 `Retry-After`, and the member sends the batch again after the next filing.
-No other member's records were removed to make room.
+The center removed no other member's records to make room.
 
 **What to do:** Nothing when it passes after a filing. When it repeats,
-lower `--calls-flush-secs` so the intake is filed more often, lower the
+lower `--calls-flush-secs` so the center files the intake more often, lower the
 member's `[fleet] exception_max_per_sec`, or look at why the filing fails
 (`fleet center: the call records and rollups were not filed`).
 
@@ -31929,7 +31929,7 @@ permissions.
 
 An error. Today's files alone are over `--history-max-gib`. The center files
 nothing more until the store is within the bound, so the intake grows, and
-once it is full the members are answered `503` and keep their records.
+once it is full the center answers the members `503` and they keep their records.
 
 **What to do:** Raise `--history-max-gib`.
 
@@ -44704,7 +44704,7 @@ used.
   bytes to each record and 120 bytes to the file.
 - **Bounds.** Each request passes these checks before the center reads its
   body:
-  - At most 256 requests are handled at once (`MAX_IN_FLIGHT`); past that
+  - The center handles at most 256 requests at once (`MAX_IN_FLIGHT`); past that
     the answer is `503` with `Retry-After: 1`.
   - `--rate-limit-per-peer` counts requests per address for IPv4 and per
     `/64` for IPv6. The count holds 4096 networks (`MAX_TRACKED`) and drops
@@ -44713,7 +44713,7 @@ used.
   - A request without a token the center accepts gets `401`. The ingest
     takes a `fleet-report` token only.
   - `--rate-limit-per-peer` counts requests per token id too, however many
-    addresses the token is used from.
+    addresses use the token.
   - A member that sent more than 4 MiB (`MEMBER_BYTES_PER_SEC`) or 2000
     records (`MEMBER_RECORDS_PER_SEC`) a second, counted over 10 seconds
     (`MEMBER_WINDOW`), gets `503` with `Retry-After` until the 10 seconds
@@ -44963,7 +44963,7 @@ that the callee answered and that then ended.
   most 64 MiB there (`MAX_INTAKE_BYTES`), and at most 16 MiB of one member
   (`MAX_MEMBER_INTAKE_BYTES`). Past either bound it answers the member `503`
   with `Retry-After`, and the member keeps the records and sends them again;
-  no member's records push another's out. A center with the history store
+  no member's records push out those of other members. A center with the history store
   moves them from there into files it keeps for days, as
   [Keep call history at the center](#keep-call-history-at-the-center) shows,
   at most `--history-max-gib` of them when you set it. A call record whose

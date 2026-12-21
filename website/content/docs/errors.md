@@ -6155,10 +6155,10 @@ A warning. The intake holds as much of this member's call records and
 rollups as one member may hold (16 MiB, a quarter of the intake), or the
 intake is full (64 MiB). The center answered the member `503` with
 `Retry-After`, and the member sends the batch again after the next filing.
-No other member's records were removed to make room.
+The center removed no other member's records to make room.
 
 **What to do:** Nothing when it passes after a filing. When it repeats,
-lower `--calls-flush-secs` so the intake is filed more often, lower the
+lower `--calls-flush-secs` so the center files the intake more often, lower the
 member's `[fleet] exception_max_per_sec`, or look at why the filing fails
 (`fleet center: the call records and rollups were not filed`).
 
@@ -6192,7 +6192,7 @@ permissions.
 
 An error. Today's files alone are over `--history-max-gib`. The center files
 nothing more until the store is within the bound, so the intake grows, and
-once it is full the members are answered `503` and keep their records.
+once it is full the center answers the members `503` and they keep their records.
 
 **What to do:** Raise `--history-max-gib`.
 

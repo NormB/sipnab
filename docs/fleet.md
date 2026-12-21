@@ -454,7 +454,7 @@ used.
   bytes to each record and 120 bytes to the file.
 - **Bounds.** Each request passes these checks before the center reads its
   body:
-  - At most 256 requests are handled at once (`MAX_IN_FLIGHT`); past that
+  - The center handles at most 256 requests at once (`MAX_IN_FLIGHT`); past that
     the answer is `503` with `Retry-After: 1`.
   - `--rate-limit-per-peer` counts requests per address for IPv4 and per
     `/64` for IPv6. The count holds 4096 networks (`MAX_TRACKED`) and drops
@@ -463,7 +463,7 @@ used.
   - A request without a token the center accepts gets `401`. The ingest
     takes a `fleet-report` token only.
   - `--rate-limit-per-peer` counts requests per token id too, however many
-    addresses the token is used from.
+    addresses use the token.
   - A member that sent more than 4 MiB (`MEMBER_BYTES_PER_SEC`) or 2000
     records (`MEMBER_RECORDS_PER_SEC`) a second, counted over 10 seconds
     (`MEMBER_WINDOW`), gets `503` with `Retry-After` until the 10 seconds
@@ -713,7 +713,7 @@ that the callee answered and that then ended.
   most 64 MiB there (`MAX_INTAKE_BYTES`), and at most 16 MiB of one member
   (`MAX_MEMBER_INTAKE_BYTES`). Past either bound it answers the member `503`
   with `Retry-After`, and the member keeps the records and sends them again;
-  no member's records push another's out. A center with the history store
+  no member's records push out those of other members. A center with the history store
   moves them from there into files it keeps for days, as
   [Keep call history at the center](#keep-call-history-at-the-center) shows,
   at most `--history-max-gib` of them when you set it. A call record whose
