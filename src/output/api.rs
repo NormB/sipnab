@@ -1612,6 +1612,99 @@ pub(crate) async fn serve_router(
     served.map_err(|e| crate::Error::Server(format!("API server error: {e}")))
 }
 
+/// [`serve_router`] for a listener that must not wait on a slow client: a
+/// connection whose request line and headers have not all arrived within
+/// `header_timeout` is closed, while it is idle between requests too. The
+/// fleet center serves through here; `axum::serve` has no such bound.
+///
+/// Each request carries `ConnectInfo<SocketAddr>` and, over HTTPS with a
+/// verified client certificate, a [`crate::tls_listener::ClientIdentity`],
+/// as through [`serve_router`]. HTTP/1.1 only, as there.
+///
+/// # Errors
+///
+/// `crate::Error::Server` if the listener cannot be registered with tokio or
+/// the TLS listener cannot start.
+///
+/// # Side effects
+///
+/// Logs the bound address, then accepts until the future is dropped.
+pub(crate) async fn serve_router_timed(
+    listener: ApiListener,
+    router: Router,
+    header_timeout: std::time::Duration,
+) -> Result<(), crate::Error> {
+    let ApiListener { tcp, tls } = listener;
+    let router = crate::early_answer::close_after_early_answers(router);
+    let listener = tokio::net::TcpListener::from_std(tcp)
+        .map_err(|e| crate::Error::Server(format!("failed to register the API listener: {e}")))?;
+    log_listening(&listener, tls.is_some());
+    match tls {
+        None => loop {
+            match listener.accept().await {
+                Ok((io, addr)) => serve_timed_connection(io, addr, None, &router, header_timeout),
+                Err(e) => accept_failed(&e).await,
+            }
+        },
+        Some(config) => {
+            let mut tls_listener = api_tls_listener(listener, config)?;
+            loop {
+                let (io, addr) = axum::serve::Listener::accept(&mut tls_listener).await;
+                let client = crate::tls_listener::verified_client(&io);
+                serve_timed_connection(io, addr, client, &router, header_timeout);
+            }
+        }
+    }
+}
+
+/// After a failed `accept`: wait a second when the process is out of file
+/// descriptors or memory, as `axum::serve` does, so the loop does not spin;
+/// a failure of one connection is passed over.
+async fn accept_failed(e: &std::io::Error) {
+    use std::io::ErrorKind;
+    if !matches!(
+        e.kind(),
+        ErrorKind::ConnectionRefused | ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset
+    ) {
+        tracing::warn!("API listener: accept failed: {e}; trying again in a second");
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+/// Serve one connection of [`serve_router_timed`] on a task of its own.
+fn serve_timed_connection<I>(
+    io: I,
+    addr: SocketAddr,
+    client: Option<crate::tls_listener::ClientIdentity>,
+    router: &Router,
+    header_timeout: std::time::Duration,
+) where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let router = router.clone();
+    let service = hyper::service::service_fn(
+        move |mut request: axum::http::Request<hyper::body::Incoming>| {
+            request
+                .extensions_mut()
+                .insert(axum::extract::ConnectInfo(addr));
+            if let Some(client) = &client {
+                request.extensions_mut().insert(client.clone());
+            }
+            tower::ServiceExt::oneshot(router.clone(), request.map(axum::body::Body::new))
+        },
+    );
+    tokio::spawn(async move {
+        let served = hyper::server::conn::http1::Builder::new()
+            .timer(hyper_util::rt::TokioTimer::new())
+            .header_read_timeout(header_timeout)
+            .serve_connection(hyper_util::rt::TokioIo::new(io), service)
+            .await;
+        if let Err(e) = served {
+            tracing::debug!("API connection from {addr} ended: {e}");
+        }
+    });
+}
+
 /// Log what the REST API listener serves and the address it is bound to.
 fn log_listening(listener: &tokio::net::TcpListener, serves_tls: bool) {
     if serves_tls {
@@ -1724,25 +1817,29 @@ pub(crate) fn verify_bearer(
     headers: &HeaderMap,
     required_scope: &str,
 ) -> Result<crate::auth::AcceptedToken, Problem> {
-    let Some(auth_header) = headers.get("authorization") else {
-        return Err(Problem::new(StatusCode::UNAUTHORIZED));
-    };
+    bearer_claims(verifier, headers)
+        .filter(|accepted| crate::auth::scope_satisfies(&accepted.scope, required_scope))
+        .ok_or_else(|| Problem::new(StatusCode::UNAUTHORIZED))
+}
 
-    let auth_str = auth_header.to_str().map_err(|_| StatusCode::UNAUTHORIZED)?;
-
+/// The credential in `headers`' `Authorization: Bearer` header, verified by
+/// `verifier` in all but its scope ([`crate::auth::TokenVerifier::verify_claims`]);
+/// `None` when the header is missing, is not `Bearer`, or the credential is
+/// invalid, expired or revoked.
+pub(crate) fn bearer_claims(
+    verifier: &crate::auth::TokenVerifier,
+    headers: &HeaderMap,
+) -> Option<crate::auth::AcceptedToken> {
+    let auth_str = headers.get("authorization")?.to_str().ok()?;
     // RFC 7235 section 2.1 makes the auth-scheme case-insensitive, so match
     // `Bearer` without regard to case (a spec-legal `bearer <token>` was
     // rejected before). The token is everything after the first space, exactly
     // as `strip_prefix("Bearer ")` took it.
-    if let Some((scheme, token)) = auth_str.split_once(' ')
-        && scheme.eq_ignore_ascii_case("Bearer")
-        && let Some(accepted) =
-            verifier.verify_for(token, chrono::Utc::now().timestamp(), required_scope)
-    {
-        return Ok(accepted);
+    let (scheme, token) = auth_str.split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("Bearer") {
+        return None;
     }
-
-    Err(Problem::new(StatusCode::UNAUTHORIZED))
+    verifier.verify_claims(token, chrono::Utc::now().timestamp())
 }
 
 /// Check rate limit. Returns `Err(StatusCode)` if over limit.

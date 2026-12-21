@@ -44,6 +44,10 @@ pub const MAX_DELIVERY_RECORDS: usize = 500;
 /// The most bytes of records in one delivery: half the center's body limit.
 pub const MAX_DELIVERY_BYTES: usize = 2 * 1024 * 1024;
 
+/// The most bytes of one call record's line: the center refuses a `call`
+/// past [`super::fleet_center::MAX_CALL_BYTES`], and the line holds it.
+pub const MAX_CALL_LINE_BYTES: usize = super::fleet_center::MAX_CALL_BYTES;
+
 /// What the name of a sealed delivery in a spool ends in.
 const BATCH_SUFFIX: &str = ".sealed";
 
@@ -345,8 +349,8 @@ pub struct CallCounts {
     pub selected: u64,
     /// Exceptions the cap refused.
     pub dropped_by_cap: u64,
-    /// Calls left out because one record is over a delivery's size, or
-    /// would not serialize.
+    /// Calls left out because one record is over a delivery's size or
+    /// [`MAX_CALL_LINE_BYTES`], or would not serialize.
     pub left_out: u64,
     /// Calls written to the spool.
     pub spooled: u64,

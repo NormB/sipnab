@@ -6187,6 +6187,61 @@ open.
 permissions. The rewrite creates a file beside the one it rewrites, so the
 directory needs space and write permission too.
 
+### `fleet center: a batch of member '{member}' was refused: {e}`
+
+A warning. The intake holds as much of this member's call records and
+rollups as one member may hold (16 MiB, a quarter of the intake), or the
+intake is full (64 MiB). The center answered the member `503` with
+`Retry-After`, and the member sends the batch again after the next filing.
+The center removed no other member's records to make room.
+
+**What to do:** Nothing when it passes after a filing. When it repeats,
+lower `--calls-flush-secs` so the center files the intake more often, lower the
+member's `[fleet] exception_max_per_sec`, or look at why the filing fails
+(`fleet center: the call records and rollups were not filed`).
+
+### `{field} is {len} bytes of JSON; at most {max}`
+
+Printed after `line {n}:` in the `400` the center answers a batch with. A
+heartbeat's `inventory` holds at most 64 KiB of JSON, and a call record's
+`call` at most 256 KiB. The center refuses the whole batch.
+
+**What to do:** Upgrade the member: a sipnab member sends records within
+these bounds. A record from anything else must stay within them.
+
+### `fleet center: the history store was over --history-max-gib {}: the day {date} ({} file(s)) was removed`
+
+A warning. The history store held more than `--history-max-gib`, so the
+center removed its oldest day of call records, rollups and heartbeats, before
+`--calls-retention-days` would have.
+
+**What to do:** Raise `--history-max-gib`, or lower the retention settings
+so the store stays within it.
+
+### `fleet center: over --history-max-gib and not removed: {left}`
+
+A warning. A file of a day the center removed for `--history-max-gib` is not
+one the history store wrote, or the system refused to remove it.
+
+**What to do:** Move the file out of the history directory, or fix its
+permissions.
+
+### `fleet center: the history store holds {held} bytes, over --history-max-gib {} with no day before today left to remove: the intake is not filed, and members are refused once it is full; raise --history-max-gib`
+
+An error. Today's files alone are over `--history-max-gib`. The center files
+nothing more until the store is within the bound, so the intake grows, and
+once it is full the center answers the members `503` and they keep their records.
+
+**What to do:** Raise `--history-max-gib`.
+
+### `fleet center: the size of the history store could not be read, so the intake is not filed: {e}`
+
+An error. With `--history-max-gib` set, the center reads the size of the
+history store before each filing, and could not.
+
+**What to do:** Fix the permissions of the history directory beside
+`--store`.
+
 ### `sealed layer: the file holds {} record(s) where {} were written; it was changed while the center ran`
 
 Printed after `fleet center: the store could not be written:`. An append had

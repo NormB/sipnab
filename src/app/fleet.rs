@@ -662,6 +662,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 calls_retention_days,
                 rollups_retention_days,
                 calls_flush_secs,
+                history_max_gib,
                 run_as,
             } = *flags;
             crate::app::bootstrap::init_logging_at("info");
@@ -690,6 +691,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 calls_retention_days,
                 rollups_retention_days,
                 calls_flush_secs,
+                history_max_gib,
                 run_as,
             });
         }

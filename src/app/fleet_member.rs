@@ -28,7 +28,7 @@
 //! keeps both in two dot-files beside them, so a restarted member continues
 //! its stream. A heartbeat the center took but whose answer was lost is sent
 //! again, and the center counts it once
-//! ([`super::fleet_center::admits`]).
+//! ([`super::fleet_positions::Positions::holds`]).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -473,8 +473,14 @@ pub fn spool_calls(
             )
         })
         .collect();
+    // A line the center would refuse for its size would refuse the whole
+    // delivery: it is left out and counted, as a line over a delivery is.
+    let (lines, too_large): (Vec<String>, Vec<String>) = lines
+        .into_iter()
+        .partition(|line| line.len() <= super::fleet_calls::MAX_CALL_LINE_BYTES);
     let (batches, left_out) =
         super::fleet_calls::batches(lines, MAX_DELIVERY_RECORDS, MAX_DELIVERY_BYTES);
+    let left_out = left_out + too_large.len();
     let mut spooled = 0u64;
     let mut seq = first;
     for batch in batches {
@@ -3656,6 +3662,28 @@ mod behavior_tests {
             1,
             "edge a call over the size of a delivery is left out and the rest written"
         );
+        Ok(())
+    }
+
+    /// A call past the center's bound on one call is left out, so it does
+    /// not make the center refuse the delivery it would be in.
+    #[test]
+    fn edge_a_call_past_the_centers_bound_is_left_out_and_the_rest_written() -> Result<(), TestError>
+    {
+        let dir = tempfile::tempdir()?;
+        let mut calls = selected(2);
+        calls[0].call["note"] =
+            serde_json::json!("x".repeat(crate::app::fleet_center::MAX_CALL_BYTES));
+        let mut stream = SpoolStream::open(dir.path())?;
+        let got = spool_calls(
+            dir.path(),
+            &mut stream,
+            &calls,
+            Utc::now(),
+            spool_keys().current(),
+            &crate::app::fleet_seal::system_draw,
+        )?;
+        assert_eq!(got, (1, 1), "one call written and one left out");
         Ok(())
     }
 
