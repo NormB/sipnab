@@ -31,10 +31,13 @@ lists the tests that pin each guarantee.
 A malformed SIP message, SDP body or RTP header does not stop the run. sipnab
 marks the message as a parse error and continues with the next packet.
 
-The project fuzzes every parser reachable from packet or file bytes, with 20 targets: sip, sdp, rtp, rtcp, hep, websocket,
+The project fuzzes every parser reachable from packet or file bytes, with 28 targets: sip, sdp, rtp, rtcp, hep, websocket,
 filter-dsl, stir-shaken, tls-records, srtp-keys, keylog-line,
 pcap-reader, dtls, tcp-reassembly, siprec, rtpengine-ng, stun, llmnr,
-archive-password, g729-decode.
+archive-password, g729-decode, fleet-batch, fleet-rollup, fleet-call-keys,
+fleet-seal, fleet-files, fleet-history, fleet-token, fleet-answer.
+The eight fleet targets cover what a fleet center reads from members and
+from its own disk.
 
 Each parser has fixed upper bounds on what it reads:
 

@@ -370,8 +370,10 @@ pub(crate) fn read_head(
     let mut total = 0usize;
     loop {
         let mut line = Vec::new();
-        let n = reader
-            .read_until(b'\n', &mut line)
+        // One byte past what is left is enough to know the head is over
+        // `max`; a line that never ends is not read to its end.
+        let room = max.saturating_sub(total).saturating_add(1);
+        let n = read_line_within(reader, room, &mut line)
             .map_err(|e| format!("reading the answer: {e}"))?;
         if n == 0 {
             return Err("the store closed the connection without an answer".into());
@@ -529,25 +531,51 @@ pub(crate) fn read_body_parts(
     Body { bytes, more, short }
 }
 
+/// The longest line of a chunked body's framing a reader takes: a chunk's
+/// size line with its extensions, or the end of a chunk. A peer that sends
+/// a longer one is refused, not read to its end.
+const CHUNK_LINE_BYTES: usize = 4096;
+
+/// Read one line of `reader` into `line`, newline included, taking at most
+/// `limit` bytes: a line longer than that is cut there, not read to its end.
+/// Returns the bytes read.
+fn read_line_within(
+    reader: &mut (impl BufRead + ?Sized),
+    limit: usize,
+    line: &mut Vec<u8>,
+) -> std::io::Result<usize> {
+    reader
+        .take(u64::try_from(limit).unwrap_or(u64::MAX))
+        .read_until(b'\n', line)
+}
+
 /// [`read_body_parts`] for `Transfer-Encoding: chunked`.
 fn read_chunked(reader: &mut (impl BufRead + ?Sized), keep: usize) -> Body {
     let mut bytes = Vec::new();
     let end = |bytes: Vec<u8>, more: bool, short: Option<String>| Body { bytes, more, short };
+    let too_long = |got: usize| {
+        format!(
+            "the chunked answer has a framing line longer than {CHUNK_LINE_BYTES} bytes after \
+             {got} bytes"
+        )
+    };
     loop {
         let got = bytes.len();
-        let mut size_line = String::new();
-        match reader.read_line(&mut size_line) {
+        let mut raw = Vec::new();
+        match read_line_within(reader, CHUNK_LINE_BYTES + 1, &mut raw) {
             Ok(0) => {
                 let why =
                     format!("the chunked answer ended after {got} bytes, before its last chunk");
                 return end(bytes, false, Some(why));
             }
+            Ok(n) if n > CHUNK_LINE_BYTES => return end(bytes, false, Some(too_long(got))),
             Ok(_) => {}
             Err(e) => {
                 let why = format!("the chunked answer ended after {got} bytes: {e}");
                 return end(bytes, false, Some(why));
             }
         }
+        let size_line = String::from_utf8_lossy(&raw);
         let hex = size_line.split(';').next().unwrap_or_default().trim();
         let Ok(size) = usize::from_str_radix(hex, 16) else {
             let why = format!(
@@ -577,10 +605,17 @@ fn read_chunked(reader: &mut (impl BufRead + ?Sized), keep: usize) -> Body {
         if size > room {
             return end(bytes, true, None);
         }
-        let mut crlf = String::new();
-        if let Err(e) = reader.read_line(&mut crlf) {
-            let why = format!("the chunked answer ended after {} bytes: {e}", bytes.len());
-            return end(bytes, false, Some(why));
+        let mut crlf = Vec::new();
+        match read_line_within(reader, CHUNK_LINE_BYTES + 1, &mut crlf) {
+            Ok(n) if n > CHUNK_LINE_BYTES => {
+                let why = too_long(bytes.len());
+                return end(bytes, false, Some(why));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                let why = format!("the chunked answer ended after {} bytes: {e}", bytes.len());
+                return end(bytes, false, Some(why));
+            }
         }
     }
 }
@@ -1000,6 +1035,53 @@ mod tests {
         assert!(
             e.contains("after 5 bytes: the wire failed once"),
             "names the bytes and the read error, not a later parse: {e}"
+        );
+    }
+
+    // BOUNDS: a peer that sends one line and never ends it cannot make the
+    // reader hold more than the bound (FD-19).
+
+    #[test]
+    fn edge_a_head_line_that_never_ends_is_read_no_further_than_the_bound() {
+        let mut peer = std::io::Cursor::new(vec![b'a'; 1 << 20]);
+        let got = read_head(&mut peer, 1024, "the limit");
+        assert!(got.is_err(), "a head over its bound is refused: {got:?}");
+        assert!(
+            peer.position() <= 1025,
+            "the reader stops one byte past the bound, not at the line's end: read {}",
+            peer.position()
+        );
+    }
+
+    #[test]
+    fn edge_a_chunk_size_line_that_never_ends_is_read_no_further_than_its_bound() {
+        let mut peer = std::io::Cursor::new(vec![b'5'; 1 << 20]);
+        let got = read_body(&mut peer, &chunked(), 1000);
+        assert!(
+            got.is_err(),
+            "a size line over its bound is refused: {got:?}"
+        );
+        assert!(
+            peer.position() <= CHUNK_LINE_BYTES as u64 + 1,
+            "the reader stops one byte past the size line's bound: read {}",
+            peer.position()
+        );
+    }
+
+    #[test]
+    fn edge_a_chunk_end_that_never_ends_is_read_no_further_than_its_bound() {
+        let mut wire = b"5\r\nhello".to_vec();
+        wire.extend(vec![b'x'; 1 << 20]);
+        let mut peer = std::io::Cursor::new(wire);
+        let got = read_body(&mut peer, &chunked(), 1000);
+        assert!(
+            got.is_err(),
+            "a chunk end over its bound is refused: {got:?}"
+        );
+        assert!(
+            peer.position() <= 8 + CHUNK_LINE_BYTES as u64 + 1,
+            "the reader stops one byte past the chunk end's bound: read {}",
+            peer.position()
         );
     }
 

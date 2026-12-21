@@ -1384,6 +1384,42 @@ fn codecs_read(metadata: &parquet::file::metadata::ParquetMetaData) -> Result<()
         })
 }
 
+/// Whether every column chunk `metadata` lists lies within the file of
+/// `len` bytes it came from. The Parquet reader asserts this when it opens
+/// a column and panics on a file that breaks it, so such a file is refused
+/// whole before a column is opened.
+///
+/// # Errors
+///
+/// The first column, in file order, that starts before the file or ends
+/// past it.
+fn columns_within(
+    metadata: &parquet::file::metadata::ParquetMetaData,
+    len: usize,
+) -> Result<(), String> {
+    let len = u64::try_from(len).unwrap_or(u64::MAX);
+    metadata
+        .row_groups()
+        .iter()
+        .flat_map(|group| group.columns())
+        .try_for_each(|column| {
+            let start = column
+                .dictionary_page_offset()
+                .unwrap_or_else(|| column.data_page_offset());
+            let fits = u64::try_from(start)
+                .ok()
+                .zip(u64::try_from(column.compressed_size()).ok())
+                .and_then(|(start, size)| start.checked_add(size))
+                .is_some_and(|end| end <= len);
+            if fits {
+                Ok(())
+            } else {
+                let column = column.column_path().string();
+                Err(format!("parquet: column {column} lies outside the file"))
+            }
+        })
+}
+
 /// [`encode`] with row groups of `least` to `most` rows ([`group_cuts`]),
 /// every column compressed with `codec`.
 fn encode_cut<R: Row>(
@@ -1662,8 +1698,10 @@ fn decode_by<R: Row>(
                 .build(),
         )
         .build();
+    let len = bytes.len();
     let reader = SerializedFileReader::new_with_options(bytes::Bytes::from(bytes), options)
         .map_err(parquet_error)?;
+    columns_within(reader.metadata(), len)?;
     let expected = parquet::schema::parser::parse_message_type(R::SCHEMA).map_err(parquet_error)?;
     let places = columns_in::<R>(reader.metadata().file_metadata().schema_descr())?;
     codecs_read(reader.metadata())?;
@@ -6543,6 +6581,25 @@ mod codec_tests {
                 row
             })
             .collect()
+    }
+
+    /// A file whose metadata places a column before the file's start is
+    /// refused, not a panic of the reader (found by `fuzz_fleet_history`).
+    #[test]
+    fn failure_a_file_with_a_column_outside_it_is_refused() {
+        let file = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/fleet/history-column-before-the-file.parquet"
+        ));
+        for got in [
+            decode::<MemberRecord>(file.to_vec(), &every()).map(|d| d.rows.len()),
+            decode::<IntakeRecord>(file.to_vec(), &every()).map(|d| d.rows.len()),
+        ] {
+            assert!(
+                got.is_err(),
+                "a column outside the file is refused: {got:?}"
+            );
+        }
     }
 
     #[test]

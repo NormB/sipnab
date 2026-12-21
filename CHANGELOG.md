@@ -42,6 +42,12 @@ entry that carries them.
   - Effect: `members_waiting` names members whose spool still holds call records, so a missing leg may still arrive.
   - Effect: each history file indexes its call keys per row group; a question skips other groups and never decodes call JSON.
   - Docs: [Follow a call to its other legs on other members](docs/fleet.md#follow-a-call-to-its-other-legs-on-other-members)
+- **An HTTP answer line that never ends is refused at its limit.**
+  - Was: fleet commands, members, vCon clients and the G.729 download read a header or chunk line to its end.
+  - Effect: A head stops past its limit; a chunk size or chunk end line stops past 4,096 bytes.
+- **A fleet history file with a column outside the file is refused, not a crash.**
+  - Was: The Parquet reader panicked on such a file.
+  - Effect: The file is named as refused in the answer, like any other unreadable file.
 
 ## [0.5.301] - 2026-12-22
 

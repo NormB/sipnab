@@ -526,13 +526,15 @@ pub(crate) fn get_with<T>(
 }
 
 /// An instance's answer to `GET /v1/inventory`, read from `reader`.
+/// Public for the fuzz target `fuzz_fleet_answer`: the answer is what a
+/// member sends.
 ///
 /// # Errors
 ///
 /// The answer is not HTTP, its headers or body are over their limits, its
 /// body did not arrive whole (a timeout or a close in the middle, named as
 /// such), or the body is not JSON.
-fn read_inventory(reader: &mut dyn std::io::BufRead) -> Result<Answer, String> {
+pub fn read_inventory(reader: &mut dyn std::io::BufRead) -> Result<Answer, String> {
     let head = super::https_client::read_head(reader, MAX_HEAD_BYTES, "the answer's headers")?;
     let status = super::https_client::status_of(&head)?;
     if status != 200 {

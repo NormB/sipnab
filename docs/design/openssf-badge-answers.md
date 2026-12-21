@@ -143,10 +143,12 @@ protection, and sipnab does not.
 | `static_analysis_fixed` | Met | Both gate the merge, so findings block rather than accumulate |
 
 The SUGGESTED dynamic-analysis items are met beyond what the level asks:
-20 fuzz targets under [`fuzz/fuzz_targets/`](https://github.com/NormB/sipnab/tree/main/fuzz/fuzz_targets) — `sip_parser`, `sdp_parser`,
+28 fuzz targets under [`fuzz/fuzz_targets/`](https://github.com/NormB/sipnab/tree/main/fuzz/fuzz_targets) — `sip_parser`, `sdp_parser`,
 `rtp_parser`, `rtcp_parser`, `hep_parser`, `dtls`, `tls_records`, `srtp_keys`,
 `stir_shaken`, `siprec`, `tcp_reassembly`, `websocket_frame`, `pcap_reader`,
-`keylog_line`, `filter_dsl`, `rtpengine_ng`, `stun`, `llmnr`, `archive_password` and `g729_decode` — with `fuzz-check` keeping them compiling in CI
+`keylog_line`, `filter_dsl`, `rtpengine_ng`, `stun`, `llmnr`, `archive_password`, `g729_decode`,
+`fleet_batch`, `fleet_rollup`, `fleet_call_keys`, `fleet_seal`, `fleet_files`, `fleet_history`,
+`fleet_token` and `fleet_answer` — with `fuzz-check` keeping them compiling in CI
 and [`tests/smoke_fuzz_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/smoke_fuzz_test.rs) running a no-nightly smoke tier.
 
 Every one of those targets sits on an attack surface that eats

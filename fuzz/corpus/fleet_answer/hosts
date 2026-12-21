@@ -1,0 +1,4 @@
+[[host]]
+name = "edge-a"
+url = "https://edge-a.example:8443"
+token_file = "/etc/sipnab/edge-a.token"

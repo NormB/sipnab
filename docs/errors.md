@@ -6970,6 +6970,16 @@ holds text.
 **What to do:** Move the file out of the directory. Tell us which release
 wrote it.
 
+### `parquet: column {column} lies outside the file`
+
+A reason in the `refused` list of `GET /v1/fleet/calls`, `GET /v1/fleet/traffic`
+or a member's history, after the file's path, and a refusal of
+`sipnab fleet verify`. The Parquet in the file says a column starts before
+the file or ends past it. No release writes such a file.
+
+**What to do:** Move the file out of the directory. Tell us which release
+wrote it, with the center's version.
+
 ### `parquet: column {column} holds {} of its {rows} rows`
 
 A reason in the `refused` list of `GET /v1/fleet/calls`, after the file's

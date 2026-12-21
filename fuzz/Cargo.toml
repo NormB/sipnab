@@ -19,9 +19,11 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [dependencies]
 libfuzzer-sys = "0.4"
-sipnab = { path = "..", default-features = false, features = ["native", "hep", "tls", "archive"] }
+sipnab = { path = "..", default-features = false, features = ["native", "hep", "tls", "archive", "api", "fleet-store"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 bytes = "1"
+serde_json = "1"
+zeroize = "1"
 g729 = { package = "sipnab-g729", path = "../crates/g729", features = ["std"] }
 
 [[bin]]
@@ -103,3 +105,35 @@ path = "fuzz_targets/archive_password.rs"
 [[bin]]
 name = "fuzz_g729_decode"
 path = "fuzz_targets/g729_decode.rs"
+
+[[bin]]
+name = "fuzz_fleet_batch"
+path = "fuzz_targets/fleet_batch.rs"
+
+[[bin]]
+name = "fuzz_fleet_rollup"
+path = "fuzz_targets/fleet_rollup.rs"
+
+[[bin]]
+name = "fuzz_fleet_call_keys"
+path = "fuzz_targets/fleet_call_keys.rs"
+
+[[bin]]
+name = "fuzz_fleet_seal"
+path = "fuzz_targets/fleet_seal.rs"
+
+[[bin]]
+name = "fuzz_fleet_files"
+path = "fuzz_targets/fleet_files.rs"
+
+[[bin]]
+name = "fuzz_fleet_history"
+path = "fuzz_targets/fleet_history.rs"
+
+[[bin]]
+name = "fuzz_fleet_token"
+path = "fuzz_targets/fleet_token.rs"
+
+[[bin]]
+name = "fuzz_fleet_answer"
+path = "fuzz_targets/fleet_answer.rs"
