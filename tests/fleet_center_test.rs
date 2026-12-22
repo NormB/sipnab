@@ -483,7 +483,8 @@ fn the_ingest_and_the_members_list_take_only_their_scopes() -> Result<(), TestEr
 
 /// A store an earlier release wrote in clear is imported and sealed at start.
 /// The store is created 0600, a store other users can read is refused, and
-/// retention removes a member past it at start, from the answer and the file.
+/// a member past `--forget-after-days` is forgotten at start, from the
+/// answer and the file.
 #[cfg(unix)]
 #[test]
 fn the_store_is_private_and_retention_is_enforced() -> Result<(), TestError> {
@@ -510,10 +511,13 @@ fn the_store_is_private_and_retention_is_enforced() -> Result<(), TestError> {
         "inventory": {"node_name": "edge-kept"},
     });
     private_file(dir.path(), "center.store", &format!("{old}\n{recent}\n"))?;
-    let c = center(dir.path(), &["--retention-hours", "72"])?;
+    let c = center(
+        dir.path(),
+        &["--retention-hours", "72", "--forget-after-days", "4"],
+    )?;
     let m = members(&c.addr)?;
-    assert!(row(&m, "edge-gone").is_none(), "past retention: {m}");
-    assert!(row(&m, "edge-kept").is_some(), "inside retention: {m}");
+    assert!(row(&m, "edge-gone").is_none(), "past the 4 days: {m}");
+    assert!(row(&m, "edge-kept").is_some(), "inside them: {m}");
     assert!(sealed(&store)?, "the store written in clear is sealed now");
     for name in ["edge-gone", "edge-kept"] {
         assert!(!holds(&store, name)?, "{name} is not in the file in clear");
@@ -1170,7 +1174,8 @@ fn failure_modular_and_both_are_refused_at_start_until_this_build_has_them() -> 
 }
 
 /// `--store-encryption sealed` is the default spelled out, and there is no
-/// value that turns encryption off.
+/// value that turns encryption off. The refusal offers `sealed` alone:
+/// `modular` and `both`, which no build runs, are hidden.
 #[test]
 fn edge_sealed_can_be_named_and_no_value_turns_encryption_off() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
@@ -1184,8 +1189,8 @@ fn edge_sealed_can_be_named_and_no_value_turns_encryption_off() -> Result<(), Te
             serve_refused(dir.path(), &store, Some(&key), &["--store-encryption", off])?;
         assert_eq!(code, 2, "{off:?}: {log}");
         assert!(
-            log.contains("sealed") && log.contains("both"),
-            "{off:?}: {log}"
+            log.contains("[possible values: sealed]"),
+            "{off:?}: the refusal offers sealed alone: {log}"
         );
     }
     Ok(())
@@ -1494,7 +1499,7 @@ fn success_a_killed_center_leaves_a_format_2_store_that_restarts_whole() -> Resu
 /// writes the store again as format 2.
 ///
 /// The fixture's heartbeats were received on 2026-11-07, so the test runs
-/// with the longest retention the flag takes, ten years.
+/// with the longest retention and forgetting the flags take, ten years.
 #[test]
 fn success_a_center_starts_on_a_store_a_release_up_to_0_5_245_wrote() -> Result<(), TestError> {
     let dir = tempfile::tempdir()?;
@@ -1515,7 +1520,12 @@ fn success_a_center_starts_on_a_store_a_release_up_to_0_5_245_wrote() -> Result<
         "the fixture is a format 1 file"
     );
     let key = store_key_file(dir.path())?;
-    let c = serve(dir.path(), &store, &key, &["--retention-hours", "87600"])?;
+    let c = serve(
+        dir.path(),
+        &store,
+        &key,
+        &["--retention-hours", "87600", "--forget-after-days", "3650"],
+    )?;
     assert_eq!(
         member_names(&c.addr)?,
         vec!["edge-a".to_string(), "edge-b".to_string()],

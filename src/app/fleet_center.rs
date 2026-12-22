@@ -80,6 +80,27 @@ const SILENCE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
 /// and a rewrite costs one file of the newest record per member.
 const UPKEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// How often the center evaluates its alert rules, logs what started and
+/// ended, and runs `--alert-exec`.
+const EVALUATE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `--forget-after-days`' default: a member not heard for 30 days is
+/// forgotten.
+pub const DEFAULT_FORGET_AFTER_DAYS: u32 = 30;
+
+/// How long `member_expired` fires after the center forgets a member: the
+/// default recent window of the alert rules.
+pub const EXPIRED_ALERT_FOR: chrono::TimeDelta =
+    chrono::TimeDelta::minutes(super::fleet_rollups::DEFAULT_RECENT_MINS as i64);
+
+/// The heartbeats a member's clock offset is read from
+/// ([`Registry::clock_offset_secs`]).
+pub const CLOCK_SAMPLES: usize = 8;
+
+/// The seconds a member waits after a `503` for a store that could not be
+/// written.
+pub const STORE_RETRY_SECS: u64 = 30;
+
 /// One heartbeat, as a member sent it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Heartbeat {
@@ -499,11 +520,37 @@ pub struct MemberRecord {
     pub positions: super::fleet_positions::Positions,
 }
 
-/// Every member's newest accepted heartbeat.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// Every member's newest accepted heartbeat, and what the center saw of
+/// each since it started.
+///
+/// Two registries are equal when they hold the same records: what the
+/// center heard since it started is not part of what a store describes.
+#[derive(Debug, Clone, Default)]
 pub struct Registry {
     /// By member id.
     members: BTreeMap<String, MemberRecord>,
+    /// By member id: the streams and clock offsets heard since the center
+    /// started. Kept in memory only.
+    seen: BTreeMap<String, Seen>,
+    /// Silence is measured from this time when it is later than a
+    /// member's last heartbeat: the center's start, and the newest time
+    /// it could not write its store. A member cannot be heard while the
+    /// center is down or refuses it.
+    quiet_from: Option<DateTime<Utc>>,
+}
+
+impl PartialEq for Registry {
+    fn eq(&self, other: &Self) -> bool {
+        self.members == other.members
+    }
+}
+
+/// What the center heard of one member's clock since it started.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Seen {
+    /// `sent_at - received_at` of its newest heartbeats, in seconds, at
+    /// most [`CLOCK_SAMPLES`].
+    offsets: std::collections::VecDeque<i64>,
 }
 
 /// What one ingest request does to the registry, before it is written.
@@ -718,7 +765,50 @@ impl Registry {
         for record in records {
             members.insert(record.member.clone(), record);
         }
-        Self { members }
+        Self {
+            members,
+            ..Self::default()
+        }
+    }
+
+    /// Measure silence from `at` for every member last heard before it
+    /// (OPS-09): the center's start, or a time it could not write its
+    /// store.
+    pub fn quiet_from(&mut self, at: DateTime<Utc>) {
+        self.quiet_from = Some(self.quiet_from.map_or(at, |was| was.max(at)));
+    }
+
+    /// Whether `r` is silent at `now`: [`is_silent`] measured from its last
+    /// heartbeat or the registry's quiet time, whichever is later.
+    #[must_use]
+    pub fn is_member_silent(&self, r: &MemberRecord, now: DateTime<Utc>, missed: u32) -> bool {
+        let heard = self
+            .quiet_from
+            .map_or(r.received_at, |q| q.max(r.received_at));
+        is_silent(now, heard, r.heartbeat_secs, missed)
+    }
+
+    /// Note a heartbeat row the registry takes: its clock offset.
+    fn saw(&mut self, row: &MemberRecord) {
+        let seen = self.seen.entry(row.member.clone()).or_default();
+        seen.offsets.push_back(
+            row.cursor
+                .sent_at
+                .signed_duration_since(row.received_at)
+                .num_seconds(),
+        );
+        if seen.offsets.len() > CLOCK_SAMPLES {
+            seen.offsets.pop_front();
+        }
+    }
+
+    /// How far `member`'s clock is ahead of the center's, in seconds (OPS-17):
+    /// the largest `sent_at - received_at` of its last [`CLOCK_SAMPLES`]
+    /// heartbeats, the one the network delayed least. Negative when it is
+    /// behind; `None` before the center heard a heartbeat of it.
+    #[must_use]
+    pub fn clock_offset_secs(&self, member: &str) -> Option<i64> {
+        self.seen.get(member)?.offsets.iter().copied().max()
     }
 
     /// What `batch` from `member` at `peer`, received at `now`, would change.
@@ -861,6 +951,9 @@ impl Registry {
     /// it gave up and a member that is now in conflict
     /// ([`super::fleet_positions::Positions::in_conflict`]).
     pub fn commit(&mut self, plan: Plan) {
+        for row in &plan.heartbeats {
+            self.saw(row);
+        }
         let Some(record) = plan.record else {
             return;
         };
@@ -884,10 +977,10 @@ impl Registry {
         self.members.insert(record.member.clone(), record);
     }
 
-    /// Remove every member last heard before `now - retention`, and return
+    /// Forget every member last heard before `now - forget`, and return
     /// their ids.
-    pub fn expire(&mut self, now: DateTime<Utc>, retention: chrono::Duration) -> Vec<String> {
-        let cutoff = now - retention;
+    pub fn expire(&mut self, now: DateTime<Utc>, forget: chrono::Duration) -> Vec<String> {
+        let cutoff = now - forget;
         let gone: Vec<String> = self
             .members
             .values()
@@ -896,6 +989,7 @@ impl Registry {
             .collect();
         for member in &gone {
             self.members.remove(member);
+            self.seen.remove(member);
         }
         gone
     }
@@ -911,7 +1005,7 @@ impl Registry {
     pub fn silent(&self, now: DateTime<Utc>, missed: u32) -> Vec<String> {
         self.members
             .values()
-            .filter(|r| is_silent(now, r.received_at, r.heartbeat_secs, missed))
+            .filter(|r| self.is_member_silent(r, now, missed))
             .map(|r| r.member.clone())
             .collect()
     }
@@ -923,7 +1017,9 @@ impl Registry {
     /// many it accepted) apart from what the member says about itself
     /// (`self_reported`: its stream, position, send time, interval and
     /// inventory). `silent` and `seconds_since_heartbeat` are measured on the
-    /// center's clock.
+    /// center's clock, `streams_active` and `identity_conflict` from the
+    /// member's positions, and `clock_offset_secs` from the heartbeats it
+    /// heard since it started.
     #[must_use]
     pub fn report(
         &self,
@@ -931,14 +1027,48 @@ impl Registry {
         missed: u32,
         retention_hours: u64,
     ) -> serde_json::Value {
+        self.report_page(now, missed, retention_hours, &MembersQuery::default())
+    }
+
+    /// [`Self::report`] of the members `query` asks for, by id, at most its
+    /// `limit` after its `cursor`. `more` says whether members are left
+    /// past the page, and `next` is the cursor of the page after it.
+    #[must_use]
+    pub fn report_page(
+        &self,
+        now: DateTime<Utc>,
+        missed: u32,
+        retention_hours: u64,
+        query: &MembersQuery,
+    ) -> serde_json::Value {
+        use std::ops::Bound;
         let secs = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let members: Vec<serde_json::Value> = self
+        let start = query
+            .after
+            .as_ref()
+            .map_or(Bound::Unbounded, |after| Bound::Excluded(after.clone()));
+        let mut selected = self
             .members
-            .values()
+            .range::<String, _>((start, Bound::Unbounded))
+            .map(|(_, r)| r)
+            .filter(|r| query.member.as_ref().is_none_or(|m| *m == r.member))
+            .filter(|r| {
+                query
+                    .silent
+                    .is_none_or(|silent| self.is_member_silent(r, now, missed) == silent)
+            });
+        let page: Vec<&MemberRecord> = selected.by_ref().take(query.limit).collect();
+        let more = selected.next().is_some();
+        let next = page
+            .last()
+            .filter(|_| more)
+            .map(|last| members_cursor(&last.member));
+        let members: Vec<serde_json::Value> = page
+            .into_iter()
             .map(|r| {
                 let mut row = member_json(r);
-                row["silent"] =
-                    serde_json::json!(is_silent(now, r.received_at, r.heartbeat_secs, missed));
+                row["silent"] = serde_json::json!(self.is_member_silent(r, now, missed));
+                row["clock_offset_secs"] = serde_json::json!(self.clock_offset_secs(&r.member));
                 row["seconds_since_heartbeat"] = serde_json::json!(
                     now.signed_duration_since(r.received_at)
                         .num_seconds()
@@ -957,7 +1087,107 @@ impl Registry {
             "silent_after_missed": missed,
             "retention_hours": retention_hours,
             "members": members,
+            "more": more,
+            "next": next,
         })
+    }
+}
+
+/// What `GET /v1/fleet/members` was asked: every member when nothing was.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MembersQuery {
+    /// `member`: this member only.
+    pub member: Option<String>,
+    /// `silent`: the silent members only (`true`), or those that report
+    /// (`false`).
+    pub silent: Option<bool>,
+    /// `limit`: the most members in the answer.
+    pub limit: usize,
+    /// `cursor`: the members after this id, the `next` of the page before.
+    pub after: Option<String>,
+}
+
+impl Default for MembersQuery {
+    fn default() -> Self {
+        Self {
+            member: None,
+            silent: None,
+            limit: usize::MAX,
+            after: None,
+        }
+    }
+}
+
+/// The most members one page of `GET /v1/fleet/members` holds.
+pub const MAX_MEMBERS_PAGE: usize = 1000;
+
+/// The `cursor` of the members after `member`: opaque to a client.
+fn members_cursor(member: &str) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(member)
+}
+
+impl MembersQuery {
+    /// The question the query string's `pairs` ask.
+    ///
+    /// # Errors
+    ///
+    /// A parameter is not one of `member`, `silent`, `limit` and `cursor`,
+    /// is given twice, or has a value outside what it accepts. The message
+    /// names the parameter.
+    pub fn parse(pairs: &[(String, String)]) -> Result<Self, String> {
+        use base64::Engine as _;
+        let mut query = Self::default();
+        let mut seen = BTreeSet::new();
+        for (name, value) in pairs {
+            if !seen.insert(name.as_str()) {
+                return Err(format!("parameter {:?} is given twice", cut(name)));
+            }
+            match name.as_str() {
+                "member" if is_valid_id(value) => query.member = Some(value.clone()),
+                "member" => {
+                    return Err(format!(
+                        "member must be 1 to {MAX_ID_LEN} letters, digits, '.', '_' or '-'"
+                    ));
+                }
+                "silent" => {
+                    query.silent = Some(match value.as_str() {
+                        "true" => true,
+                        "false" => false,
+                        _ => return Err("silent must be true or false".to_string()),
+                    });
+                }
+                "limit" => {
+                    query.limit = value
+                        .parse()
+                        .ok()
+                        .filter(|n| (1..=MAX_MEMBERS_PAGE).contains(n))
+                        .ok_or_else(|| {
+                            format!("limit must be a number from 1 to {MAX_MEMBERS_PAGE}")
+                        })?;
+                }
+                "cursor" => {
+                    query.after = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                        .decode(value)
+                        .ok()
+                        .and_then(|bytes| String::from_utf8(bytes).ok())
+                        .filter(|id| is_valid_id(id))
+                        .map(Some)
+                        .ok_or_else(|| {
+                            "cursor must be the `next` of an earlier answer, passed as it came"
+                                .to_string()
+                        })?;
+                }
+                _ => {
+                    return Err(format!(
+                        "parameter {:?} is not one of this route; it takes member, silent, \
+                         limit and cursor",
+                        cut(name)
+                    ));
+                }
+            }
+        }
+        Ok(query)
     }
 }
 
@@ -1328,11 +1558,17 @@ pub struct ServeArgs {
     /// `--tls-client-ca` and `--tls-client-auth`: the member certificates
     /// the HTTPS handshake asks for.
     pub client_auth: crate::config::ClientCertAuth,
-    /// `--retention-hours`: how long a member nobody heard from is kept.
+    /// `--retention-hours`: how long call records wait in the intake and
+    /// heartbeats are kept in the history store.
     pub retention_hours: u64,
+    /// `--forget-after-days`: how long a member nobody heard from is kept,
+    /// silent, before it is forgotten.
+    pub forget_after_days: u32,
     /// `--silent-after-missed`: how many heartbeat intervals make a member
     /// silent.
     pub silent_after_missed: u32,
+    /// `--alert-exec`: the command run when an alert starts or ends.
+    pub alert_exec: Option<String>,
     /// `--allowed-host`: `Host` values served beyond loopback and the bound
     /// address.
     pub allowed_hosts: Vec<String>,
@@ -1406,6 +1642,13 @@ struct Center {
     /// The heartbeat rows the history store has not yet filed. A build
     /// without the history store holds none.
     waiting: Waiting,
+    /// Whether the store can be written.
+    health: super::fleet_watch::Health,
+    /// `--forget-after-days`: a member not heard for this long is
+    /// forgotten.
+    forget_after: chrono::Duration,
+    /// The members forgotten within [`EXPIRED_ALERT_FOR`], each with when.
+    forgotten: Vec<(String, DateTime<Utc>)>,
     /// Called at each step of a filing of call records, by a test.
     #[cfg(all(test, feature = "fleet-store"))]
     hook: Option<FilingHook>,
@@ -1413,10 +1656,11 @@ struct Center {
 
 impl Center {
     /// The center whose store is the file `store`, with its intake beside
-    /// it, as both stand at `now`: members and call records past
-    /// `retention` are removed, and each member's position is past the
-    /// call records the intake holds. Returns the center and the members
-    /// removed.
+    /// it, as both stand at `now`: members not heard for `forget` are
+    /// forgotten, call records past `retention` are removed, and each
+    /// member's position is past the call records the intake holds.
+    /// Silence is measured from `now` for every member heard before it.
+    /// Returns the center and the members forgotten.
     ///
     /// The rebuild of the member registry from the history store asks
     /// `stopped` before each file it reads. When it answers yes, the open
@@ -1431,7 +1675,7 @@ impl Center {
         store: &Path,
         keys: Arc<crate::app::fleet_seal::Keys>,
         now: DateTime<Utc>,
-        retention: chrono::Duration,
+        (retention, forget): (chrono::Duration, chrono::Duration),
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<(Self, Vec<String>)>, String> {
         use super::fleet_intake::{Intake, MAX_INTAKE_BYTES, path_for, replay};
@@ -1459,7 +1703,10 @@ impl Center {
             },
             ..FilingCounts::default()
         };
-        let gone = registry.expire(now, retention);
+        let gone = registry.expire(now, forget);
+        // A member could not reach a center that was not running: its
+        // silence is measured from now (OPS-09).
+        registry.quiet_from(now);
         let (intake, stored) =
             Intake::open(&path_for(store), keys, now, retention, MAX_INTAKE_BYTES)?;
         replay(&mut registry, &stored);
@@ -1491,6 +1738,9 @@ impl Center {
                 history,
                 filing,
                 waiting,
+                health: super::fleet_watch::Health::default(),
+                forget_after: forget,
+                forgotten: gone.iter().map(|member| (member.clone(), now)).collect(),
                 #[cfg(all(test, feature = "fleet-store"))]
                 hook: None,
             },
@@ -1646,6 +1896,34 @@ impl Center {
         now: DateTime<Utc>,
         batch: &[Record],
     ) -> std::io::Result<(usize, usize, usize, usize)> {
+        let taken = self.take_records(member, peer, now, batch);
+        match &taken {
+            Ok(_) => {
+                if self.health.written(now) {
+                    // Members were refused until now: their silence is
+                    // measured from now.
+                    self.registry.quiet_from(now);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::QuotaExceeded => {}
+            Err(e) => {
+                self.health.failed(now, &e.to_string());
+                // While the store cannot be written no member is heard;
+                // the center says so (`center_degraded`), not each member.
+                self.registry.quiet_from(now);
+            }
+        }
+        taken
+    }
+
+    /// [`Self::take`] without the note of the store's health.
+    fn take_records(
+        &mut self,
+        member: &str,
+        peer: &str,
+        now: DateTime<Utc>,
+        batch: &[Record],
+    ) -> std::io::Result<(usize, usize, usize, usize)> {
         let mut plan = self.registry.plan_records(member, peer, now, batch);
         // The intake first: a record it holds is a duplicate after a
         // restart whether or not the store got the position.
@@ -1673,9 +1951,15 @@ impl Center {
             }
         };
         let counts = (plan.accepted, plan.duplicate, call_count, rollups.len());
+        // The rows are noted here, as the plan's commit would, and leave the
+        // plan before it: the history store takes them.
+        let rows = std::mem::take(&mut plan.heartbeats);
+        for row in &rows {
+            self.registry.saw(row);
+        }
         if HAS_HISTORY_STORE {
             // The store file holds each heartbeat's row first, in order.
-            for (row, bytes) in std::mem::take(&mut plan.heartbeats).into_iter().zip(sizes) {
+            for (row, bytes) in rows.into_iter().zip(sizes) {
                 self.waiting.push(row, bytes, MAX_WAITING_BYTES);
             }
         }
@@ -1765,12 +2049,65 @@ impl CallsTaken {
     }
 }
 
+/// What the center watches of itself, apart from the center's lock: a
+/// request is counted without waiting for a filing.
+struct Watch {
+    /// The answers, and the refusals since the last summary.
+    requests: parking_lot::Mutex<super::fleet_watch::Requests>,
+    /// The alerts that fire.
+    monitor: parking_lot::Mutex<super::fleet_watch::Monitor>,
+    /// `--alert-exec`.
+    hook: parking_lot::Mutex<Option<super::fleet_watch::Hook>>,
+    /// What the ingest took since the center started.
+    ingest: parking_lot::Mutex<IngestCounts>,
+    /// When the center started serving.
+    started_at: DateTime<Utc>,
+    /// The settings `/v1/inventory` shows.
+    settings: serde_json::Value,
+}
+
+impl Watch {
+    /// The watch of a center started at `started_at` with `settings`,
+    /// running `alert_exec` on each alert change.
+    fn new(
+        started_at: DateTime<Utc>,
+        settings: serde_json::Value,
+        alert_exec: Option<String>,
+    ) -> Self {
+        Self {
+            requests: parking_lot::Mutex::default(),
+            monitor: parking_lot::Mutex::default(),
+            hook: parking_lot::Mutex::new(alert_exec.map(super::fleet_watch::Hook::new)),
+            ingest: parking_lot::Mutex::default(),
+            started_at,
+            settings,
+        }
+    }
+}
+
+/// What the ingest took since the center started.
+#[derive(Debug, Clone, Copy, Default)]
+struct IngestCounts {
+    /// Records new to the center.
+    accepted: u64,
+    /// Records it already held.
+    duplicate: u64,
+    /// Call records stored.
+    calls: u64,
+    /// Rollups stored.
+    rollups: u64,
+}
+
 /// What every request handler shares.
 #[derive(Clone)]
 struct CenterState {
     /// The members and the store, behind one lock: a heartbeat is written
     /// and applied as one step.
     center: Arc<parking_lot::Mutex<Center>>,
+    /// What the center watches of itself.
+    watch: Arc<Watch>,
+    /// `--forget-after-days`.
+    forget_after_days: u32,
     /// Verifies member and reader tokens.
     verifier: Arc<crate::auth::TokenVerifier>,
     /// The front door every route is behind.
@@ -1952,6 +2289,22 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         rate_limit_per_peer: args.rate_limit_per_peer,
         missed: args.silent_after_missed,
         retention_hours: args.retention_hours,
+        forget_after_days: args.forget_after_days,
+        alert_exec: args.alert_exec.clone(),
+        settings: serde_json::json!({
+            "listen": args.listen,
+            "tls": tls,
+            "retention_hours": args.retention_hours,
+            "forget_after_days": args.forget_after_days,
+            "silent_after_missed": args.silent_after_missed,
+            "calls_retention_days": args.calls_retention_days,
+            "rollups_retention_days": args.rollups_retention_days,
+            "calls_flush_secs": args.calls_flush_secs,
+            "history_max_gib": args.history_max_gib,
+            "history_store": HAS_HISTORY_STORE,
+            "alert_exec": args.alert_exec.is_some(),
+            "revoked_file": args.revoked_file.is_some(),
+        }),
         calls_retention_days: args.calls_retention_days,
         rollups_retention_days: args.rollups_retention_days,
         #[cfg(feature = "fleet-store")]
@@ -1992,6 +2345,12 @@ struct Opening {
     missed: u32,
     /// `--retention-hours`.
     retention_hours: u64,
+    /// `--forget-after-days`.
+    forget_after_days: u32,
+    /// `--alert-exec`.
+    alert_exec: Option<String>,
+    /// The settings `/v1/inventory` shows.
+    settings: serde_json::Value,
     /// `--calls-retention-days`.
     calls_retention_days: u32,
     /// `--rollups-retention-days`.
@@ -2027,7 +2386,10 @@ fn open_center(
         &opening.store,
         opening.keys,
         Utc::now(),
-        retention(opening.retention_hours),
+        (
+            retention(opening.retention_hours),
+            forget_after(opening.forget_after_days),
+        ),
         stopped,
     )?
     else {
@@ -2047,18 +2409,21 @@ fn open_center(
     {
         let center = center.lock();
         tracing::info!(
-            "fleet center store '{}': {} member(s), {} past --retention-hours {} removed; {} \
-             call record(s) in its intake",
+            "fleet center store '{}': {} member(s), {} not heard for --forget-after-days {} \
+             forgotten; {} call record(s) in its intake",
             opening.store.display(),
             center.registry.records().len(),
             gone.len(),
-            opening.retention_hours,
+            opening.forget_after_days,
             center.intake.records()
         );
     }
+    log_forgotten(&gone, opening.forget_after_days);
     let verifier = Arc::new(opening.verifier);
     Ok(Some(CenterState {
         center,
+        watch: Arc::new(Watch::new(Utc::now(), opening.settings, opening.alert_exec)),
+        forget_after_days: opening.forget_after_days,
         gate: Arc::new(super::fleet_gate::Gate::new(
             Arc::clone(&verifier),
             opening.rate_limit_per_peer,
@@ -2431,6 +2796,24 @@ fn store_keys(args: &ServeArgs) -> Result<Arc<crate::app::fleet_seal::Keys>, Str
     Ok(Arc::new(Keys::new(current, old)))
 }
 
+/// `--forget-after-days` as a span.
+fn forget_after(days: u32) -> chrono::Duration {
+    chrono::Duration::days(i64::from(days))
+}
+
+/// Log the members forgotten, by id, in one line.
+fn log_forgotten(gone: &[String], days: u32) {
+    if !gone.is_empty() {
+        tracing::warn!(
+            "fleet center: {} member(s) not heard for --forget-after-days {days} were forgotten: \
+             {}; their alerts end, and member_expired fires for {} minutes",
+            gone.len(),
+            super::fleet_watch::named(gone.iter().map(String::as_str)),
+            EXPIRED_ALERT_FOR.num_minutes()
+        );
+    }
+}
+
 /// `--retention-hours` as a duration.
 fn retention(hours: u64) -> chrono::Duration {
     chrono::Duration::hours(i64::try_from(hours).unwrap_or(i64::MAX / 3600))
@@ -2481,10 +2864,58 @@ async fn run(plan: ServePlan) -> i32 {
 /// The routes of the center behind `slot`: each request goes to the
 /// router `slot` holds, or, while it holds none, is answered `503` with
 /// `Retry-After` and [`REBUILDING`].
+///
+/// `GET /healthz` is answered here, without a token, while the center
+/// opens too: the process is alive. `GET /readyz` is the center's own
+/// once it serves ([`readyz`]); before, it is the `503` above.
 pub(crate) fn front_router(slot: Arc<std::sync::OnceLock<axum::Router>>) -> axum::Router {
     axum::Router::new()
+        .route("/healthz", axum::routing::get(healthz))
         .fallback(answer_or_wait)
         .with_state(slot)
+}
+
+/// `GET /healthz`: `200` while the process answers. No token: it says
+/// nothing but that.
+async fn healthz() -> axum::Json<serde_json::Value> {
+    axum::Json(serde_json::json!({"status": "alive"}))
+}
+
+/// `GET /readyz`: `200` when the center serves and can write its store;
+/// `503` with the error and `Retry-After` when it cannot. No token: it
+/// says no more than a member's `503` does. While the center opens, the
+/// front answers it `503` ([`REBUILDING`]).
+async fn readyz(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
+    let health = with_center(&state, |center| center.health.json()).await?;
+    if health["store_writable"] == serde_json::json!(true) {
+        return Ok(axum::Json(serde_json::json!({"status": "ready"})));
+    }
+    Err(crate::output::api::Problem::detailed(
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        format!(
+            "the center cannot write its store since {}: {}",
+            health["degraded_since"].as_str().unwrap_or_default(),
+            health["last_error"].as_str().unwrap_or_default()
+        ),
+    )
+    .retry_after(STORE_RETRY_SECS))
+}
+
+/// `f` of the center, run on a thread that may block: the center's lock is
+/// held while a store is written, and a request does not hold a thread of
+/// the runtime while it waits for it (FD-18).
+async fn with_center<T: Send + 'static>(
+    state: &CenterState,
+    f: impl FnOnce(&mut Center) -> T + Send + 'static,
+) -> Result<T, crate::output::api::Problem> {
+    let center = Arc::clone(&state.center);
+    tokio::task::spawn_blocking(move || f(&mut center.lock()))
+        .await
+        .map_err(|_| {
+            crate::output::api::Problem::new(axum::http::StatusCode::INTERNAL_SERVER_ERROR)
+        })
 }
 
 /// The answer of the router `slot` holds, or the `503` of a center that is
@@ -2690,6 +3121,10 @@ fn rewrite_on_exit(state: &CenterState) {
 
 /// The center's routes, each behind the front door
 /// ([`super::fleet_gate::front`]): no route reads a body before it.
+///
+/// Every answer of these routes is counted by route and status
+/// ([`observe`]). `GET /readyz` is outside the front door: it needs no
+/// token.
 fn router(state: CenterState) -> axum::Router {
     use axum::routing::{get, post};
     axum::Router::new()
@@ -2700,11 +3135,265 @@ fn router(state: CenterState) -> axum::Router {
         .route("/v1/fleet/correlated", get(correlated))
         .route("/v1/fleet/traffic", get(traffic))
         .route("/v1/fleet/alerts", get(alerts))
+        .route("/metrics", get(metrics))
+        .route("/v1/inventory", get(inventory))
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state.gate),
             super::fleet_gate::front,
         ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            Arc::clone(&state.watch),
+            observe,
+        ))
+        .route("/readyz", get(readyz))
         .with_state(state)
+}
+
+/// Count the answer to each request by route and status; a refusal also
+/// notes the token id the request claimed, unverified, and its address,
+/// for the summary line a minute ([`super::fleet_watch::Requests`]).
+async fn observe(
+    axum::extract::State(watch): axum::extract::State<Arc<Watch>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(|| "other".to_string(), |p| p.as_str().to_string());
+    let claimed = request
+        .headers()
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split_once(' '))
+        .and_then(|(_, token)| crate::auth::unverified_id(token));
+    let answer = next.run(request).await;
+    let status = answer.status().as_u16();
+    watch.requests.lock().answered(
+        &route,
+        status,
+        claimed,
+        peer.ip().to_canonical().to_string(),
+    );
+    answer
+}
+
+/// `GET /metrics`: the center's series in the Prometheus text format.
+/// Needs scope `metrics` (or one that includes it).
+async fn metrics(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::response::Response, crate::output::api::Problem> {
+    use super::fleet_watch::Series;
+    use axum::response::IntoResponse as _;
+    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_METRICS)?;
+    let missed = state.missed;
+    let now = Utc::now();
+    let held = with_center(&state, move |center| {
+        let records = center.registry.records();
+        (
+            records.len(),
+            records
+                .iter()
+                .filter(|r| center.registry.is_member_silent(r, now, missed))
+                .count(),
+            center.health.degraded.is_none(),
+            center.health.refused_total,
+            center.intake.records(),
+            center.intake.bytes(),
+            center.waiting.len(),
+            center.filing,
+        )
+    })
+    .await?;
+    let (members, silent, writable, refused, intake_records, intake_bytes, waiting, filing) = held;
+    let requests: Vec<(Vec<(&str, String)>, f64)> = state
+        .watch
+        .requests
+        .lock()
+        .answered
+        .iter()
+        .map(|((route, status), n)| {
+            (
+                vec![("route", route.clone()), ("status", status.to_string())],
+                *n as f64,
+            )
+        })
+        .collect();
+    let ingest = *state.watch.ingest.lock();
+    let firing: Vec<(Vec<(&str, String)>, f64)> = {
+        let monitor = state.watch.monitor.lock();
+        RULES
+            .iter()
+            .map(|rule| {
+                let n = monitor.firing_by_rule().get(rule).copied().unwrap_or(0);
+                (vec![("rule", (*rule).to_string())], n as f64)
+            })
+            .collect()
+    };
+    let hook_dropped = state.watch.hook.lock().as_ref().map_or(0, |h| h.dropped);
+    let one = |v: f64| vec![(Vec::new(), v)];
+    let text = super::fleet_watch::exposition(&[
+        Series {
+            name: "sipnab_fleet_center_requests_total",
+            kind: "counter",
+            help: "Requests the center answered, by route and status.",
+            samples: requests,
+        },
+        Series {
+            name: "sipnab_fleet_center_records_accepted_total",
+            kind: "counter",
+            help: "Records the ingest took as new.",
+            samples: one(ingest.accepted as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_records_duplicate_total",
+            kind: "counter",
+            help: "Records the ingest already held.",
+            samples: one(ingest.duplicate as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_call_records_stored_total",
+            kind: "counter",
+            help: "Call records the ingest stored.",
+            samples: one(ingest.calls as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_rollups_stored_total",
+            kind: "counter",
+            help: "Rollups the ingest stored.",
+            samples: one(ingest.rollups as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_members",
+            kind: "gauge",
+            help: "Members the center knows.",
+            samples: one(members as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_members_silent",
+            kind: "gauge",
+            help: "Members the center counts silent.",
+            samples: one(silent as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_store_writable",
+            kind: "gauge",
+            help: "1 while the center can write its store, 0 while it refuses batches.",
+            samples: one(if writable { 1.0 } else { 0.0 }),
+        },
+        Series {
+            name: "sipnab_fleet_center_store_refused_batches_total",
+            kind: "counter",
+            help: "Batches refused because the store could not be written.",
+            samples: one(refused as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_intake_records",
+            kind: "gauge",
+            help: "Call records and rollups waiting in the intake.",
+            samples: one(intake_records as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_intake_bytes",
+            kind: "gauge",
+            help: "Bytes of the intake.",
+            samples: one(intake_bytes as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_heartbeats_waiting",
+            kind: "gauge",
+            help: "Heartbeat rows waiting for a filing.",
+            samples: one(waiting as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_history_files_written_total",
+            kind: "counter",
+            help: "Files the center wrote into its history store.",
+            samples: one((filing.files_written + filing.heartbeat_files) as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_filings_failed_total",
+            kind: "counter",
+            help: "Filings into the history store that failed.",
+            samples: one(filing.failed as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_alerts_firing",
+            kind: "gauge",
+            help: "Alerts that fire, by rule, at the last evaluation.",
+            samples: firing,
+        },
+        Series {
+            name: "sipnab_fleet_center_alert_exec_dropped_total",
+            kind: "counter",
+            help: "Alert changes --alert-exec was not run for.",
+            samples: one(hook_dropped as f64),
+        },
+        Series {
+            name: "sipnab_fleet_center_start_time_seconds",
+            kind: "gauge",
+            help: "When the center started serving, as Unix time.",
+            samples: one(state.watch.started_at.timestamp() as f64),
+        },
+    ]);
+    Ok((
+        [(
+            axum::http::header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        text,
+    )
+        .into_response())
+}
+
+/// The rules the alert gauge carries a series for, firing or not.
+const RULES: [&str; 10] = [
+    "member_silent",
+    "identity_conflict",
+    "clock_skew",
+    "token_expiring",
+    "asr_drop",
+    "mos_drop",
+    "drops_rising",
+    "member_expired",
+    "version_split",
+    "center_degraded",
+];
+
+/// `GET /v1/inventory`: the center's own inventory, read as an instance's
+/// is (`build`), with what it serves under and holds. Needs scope
+/// `inventory` (or one that includes it).
+async fn inventory(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
+    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
+    let missed = state.missed;
+    let now = Utc::now();
+    let held = with_center(&state, move |center| {
+        serde_json::json!({
+            "members": center.registry.records().len(),
+            "members_silent": center.registry.silent(now, missed).len(),
+            "center": center.health.json(),
+            "filing": center.filing,
+        })
+    })
+    .await?;
+    let secs = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    Ok(axum::Json(serde_json::json!({
+        "schema_version": 1,
+        "role": "fleet-center",
+        "build": crate::output::inventory::build_info(),
+        "process": {
+            "pid": std::process::id(),
+            "started_at": secs(state.watch.started_at),
+            "uptime_seconds": now.signed_duration_since(state.watch.started_at).num_seconds().max(0),
+        },
+        "settings": state.watch.settings,
+        "held": held,
+    })))
 }
 
 /// `POST /v1/fleet/ingest`: a member's heartbeats.
@@ -2767,12 +3456,24 @@ async fn ingest(
             )
             .retry_after(state.intake_wait_secs());
         }
-        tracing::error!("fleet center: the store could not be written: {e}");
+        // Logged once per degraded time, then once a minute, by the
+        // center's health (`Center::take`).
         Problem::detailed(
             StatusCode::SERVICE_UNAVAILABLE,
-            "the center could not write its store; send the batch again",
+            format!(
+                "the center could not write its store ({e}); it keeps nothing of this batch: \
+                 send it again in {STORE_RETRY_SECS} seconds"
+            ),
         )
+        .retry_after(STORE_RETRY_SECS)
     })?;
+    {
+        let mut counts = state.watch.ingest.lock();
+        counts.accepted = counts.accepted.saturating_add(accepted as u64);
+        counts.duplicate = counts.duplicate.saturating_add(duplicate as u64);
+        counts.calls = counts.calls.saturating_add(calls as u64);
+        counts.rollups = counts.rollups.saturating_add(rollups as u64);
+    }
     Ok(axum::Json(serde_json::json!({
         "member": member,
         "accepted": accepted,
@@ -2784,33 +3485,50 @@ async fn ingest(
 
 /// `GET /v1/fleet/members`: every member, its health and its heartbeat.
 /// Needs scope `inventory` (or `full`, `actions`, `admin`).
+///
+/// Parameters ([`MembersQuery`]): `member`, `silent` (`true` or `false`),
+/// `limit` (every member when absent, at most [`MAX_MEMBERS_PAGE`]) and
+/// `cursor`, the `next` of the page before. `400` names a parameter that
+/// is refused.
 async fn members(
     axum::extract::State(state): axum::extract::State<CenterState>,
     headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
-    let center = state.center.lock();
-    let mut report = center
-        .registry
-        .report(Utc::now(), state.missed, state.retention_hours);
-    report["intake"] = serde_json::json!({
-        "call_records": center.intake.records(),
-        "bytes": center.intake.bytes(),
-        "removed": center.intake.dropped(),
-    });
-    report["history"] = serde_json::json!({
-        "available": HAS_HISTORY_STORE,
-        "retention_days": state.calls_retention_days,
-        "rollups_retention_days": state.rollups_retention_days,
-        "files_written": center.filing.files_written,
-        "rows_filed": center.filing.rows_filed,
-        "failed_filings": center.filing.failed,
-        "heartbeat_files_written": center.filing.heartbeat_files,
-        "heartbeats_filed": center.filing.heartbeats_filed,
-        "heartbeats_waiting": center.waiting.len(),
-        "heartbeats_removed": center.waiting.removed(),
-        "members_restored": center.filing.members_restored,
-    });
+    let query = MembersQuery::parse(&query_pairs(&uri)?).map_err(|e| {
+        crate::output::api::Problem::detailed(axum::http::StatusCode::BAD_REQUEST, e)
+    })?;
+    let (missed, retention_hours, forget_after_days) =
+        (state.missed, state.retention_hours, state.forget_after_days);
+    let (calls_days, rollups_days) = (state.calls_retention_days, state.rollups_retention_days);
+    let report = with_center(&state, move |center| {
+        let mut report = center
+            .registry
+            .report_page(Utc::now(), missed, retention_hours, &query);
+        report["forget_after_days"] = serde_json::json!(forget_after_days);
+        report["center"] = center.health.json();
+        report["intake"] = serde_json::json!({
+            "call_records": center.intake.records(),
+            "bytes": center.intake.bytes(),
+            "removed": center.intake.dropped(),
+        });
+        report["history"] = serde_json::json!({
+            "available": HAS_HISTORY_STORE,
+            "retention_days": calls_days,
+            "rollups_retention_days": rollups_days,
+            "files_written": center.filing.files_written,
+            "rows_filed": center.filing.rows_filed,
+            "failed_filings": center.filing.failed,
+            "heartbeat_files_written": center.filing.heartbeat_files,
+            "heartbeats_filed": center.filing.heartbeats_filed,
+            "heartbeats_waiting": center.waiting.len(),
+            "heartbeats_removed": center.waiting.removed(),
+            "members_restored": center.filing.members_restored,
+        });
+        report
+    })
+    .await?;
     Ok(axum::Json(report))
 }
 
@@ -2856,11 +3574,12 @@ async fn member_history(
             .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
         // As for call records: the rows that wait and the list of files
         // are taken as one step, and the files are read without the lock.
-        let (history, files, waiting) = {
-            let center = state.center.lock();
-            let files = center.history.list(CLASS_MEMBERS, &query);
+        let asked = query.clone();
+        let (history, files, waiting) = with_center(&state, move |center| {
+            let files = center.history.list(CLASS_MEMBERS, &asked);
             (center.history.clone(), files, center.waiting.rows())
-        };
+        })
+        .await?;
         let files = files.map_err(|e| {
             tracing::error!("fleet center: the heartbeats could not be read: {e}");
             Problem::detailed(
@@ -2922,14 +3641,15 @@ async fn calls(
         // step, so a filing between the two cannot hide a row. The intake
         // is only opened under the lock: its records, and the files, are
         // read after, without the lock, on a thread that may block.
-        let (history, files, waiting) = {
-            let center = state.center.lock();
+        let asked = query.clone();
+        let (history, files, waiting) = with_center(&state, move |center| {
             let waiting = center.intake.snapshot();
             let files = center
                 .history
-                .list(super::fleet_history::CLASS_CALLS, &query);
+                .list(super::fleet_history::CLASS_CALLS, &asked);
             (center.history.clone(), files, waiting)
-        };
+        })
+        .await?;
         let unreadable = |e: String| {
             tracing::error!("fleet center: the call records could not be read: {e}");
             Problem::detailed(
@@ -3069,12 +3789,13 @@ async fn held_calls(
     use super::fleet_intake::IntakeRecord;
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    let (history, files, waiting) = {
-        let center = state.center.lock();
+    let asked = query.clone();
+    let (history, files, waiting) = with_center(state, move |center| {
         let waiting = center.intake.snapshot();
-        let files = center.history.list(CLASS_CALLS, &query);
+        let files = center.history.list(CLASS_CALLS, &asked);
         (center.history.clone(), files, waiting)
-    };
+    })
+    .await?;
     let unreadable = |e: String| {
         tracing::error!("fleet center: the call records could not be read: {e}");
         Problem::detailed(
@@ -3144,12 +3865,13 @@ async fn rollups_since(
         from: Some(from - ROLLUP_SKEW),
         ..Query::all()
     };
-    let (history, files, waiting) = {
-        let center = state.center.lock();
+    let asked = query.clone();
+    let (history, files, waiting) = with_center(state, move |center| {
         let waiting = center.intake.snapshot();
-        let files = center.history.list(CLASS_ROLLUPS, &query);
+        let files = center.history.list(CLASS_ROLLUPS, &asked);
         (center.history.clone(), files, waiting)
-    };
+    })
+    .await?;
     let unreadable = |e: String| {
         tracing::error!("fleet center: the rollups could not be read: {e}");
         Problem::detailed(
@@ -3261,24 +3983,131 @@ async fn traffic(
         }
         let mut answer = traffic.json(&query);
         scan_json(&mut answer, &scanned);
+        // A rollup's interval is on its member's clock: a member far off
+        // the center's falls in other windows (OPS-17).
+        answer["clock_skew"] = with_center(&state, |center| {
+            let registry = &center.registry;
+            registry
+                .records()
+                .into_iter()
+                .filter_map(|r| {
+                    let offset = registry.clock_offset_secs(&r.member)?;
+                    (offset.abs() > super::fleet_rollups::CLOCK_SKEW_SECS).then(
+                        || serde_json::json!({"member": r.member, "clock_offset_secs": offset}),
+                    )
+                })
+                .collect::<Vec<_>>()
+        })
+        .await?
+        .into();
         Ok(axum::Json(answer))
     }
 }
 
+/// The alert rules' facts of every member and of the center at `now`,
+/// from what the center holds in memory.
+fn alert_facts(
+    center: &mut Center,
+    now: DateTime<Utc>,
+    missed: u32,
+) -> (
+    Vec<super::fleet_rollups::MemberFacts>,
+    super::fleet_rollups::CenterFacts,
+) {
+    use super::fleet_rollups::{CenterFacts, MemberFacts, build_of};
+    center
+        .forgotten
+        .retain(|(_, at)| now.signed_duration_since(*at) < EXPIRED_ALERT_FOR);
+    let registry = &center.registry;
+    let members = registry
+        .records()
+        .into_iter()
+        .map(|r| MemberFacts {
+            member: r.member.clone(),
+            silent: registry.is_member_silent(r, now, missed),
+            version: build_of(&r.inventory),
+            token_expires_at: r.inventory["fleet_report"]["token_expires_at"]
+                .as_str()
+                .and_then(|t| DateTime::parse_from_rfc3339(t).ok())
+                .map(|t| t.with_timezone(&Utc)),
+            conflict: r.positions.in_conflict(now, r.heartbeat_secs),
+            clock_offset_secs: registry.clock_offset_secs(&r.member),
+        })
+        .collect();
+    let facts = CenterFacts {
+        degraded: center
+            .health
+            .degraded
+            .as_ref()
+            .map(|d| d.last_error.clone()),
+        expired: center.forgotten.clone(),
+    };
+    (members, facts)
+}
+
+/// What the alert rules find at `now` over `query`'s windows
+/// ([`super::fleet_rollups::alerts`]), with the answer's other members:
+/// the windows, and what reading the rollups found. A build without the
+/// history store has no rollups: the rules that read them find nothing.
+async fn evaluate(
+    state: &CenterState,
+    now: DateTime<Utc>,
+    query: super::fleet_rollups::AlertQuery,
+) -> Result<(Vec<super::fleet_rollups::Alert>, serde_json::Value), crate::output::api::Problem> {
+    use super::fleet_rollups::{AlertInput, alerts};
+    let (recent_start, baseline_start) = query.starts(now);
+    let missed = state.missed;
+    let (members, center) = with_center(state, move |c| alert_facts(c, now, missed)).await?;
+    let input = AlertInput {
+        now,
+        members,
+        center,
+        recent_secs: query.recent_mins * 60,
+        baseline_secs: query.baseline_hours * 3600,
+        ..AlertInput::default()
+    };
+    let secs = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let answer = serde_json::json!({
+        "schema_version": 1,
+        "now": secs(now),
+        "recent_from": secs(recent_start),
+        "baseline_from": secs(baseline_start),
+        "history_store": HAS_HISTORY_STORE,
+    });
+    #[cfg(feature = "fleet-store")]
+    let (input, answer) = {
+        let (mut input, mut answer) = (input, answer);
+        let (rollups, scanned) = rollups_since(state, None, baseline_start).await?;
+        for (member, rollup) in &rollups {
+            let window = if rollup.start >= recent_start {
+                &mut input.recent
+            } else if rollup.start >= baseline_start {
+                &mut input.baseline
+            } else {
+                continue;
+            };
+            window.entry(member.clone()).or_default().add(rollup);
+        }
+        scan_json(&mut answer, &scanned);
+        (input, answer)
+    };
+    Ok((alerts(&input), answer))
+}
+
 /// `GET /v1/fleet/alerts`: what the alert rules find now
-/// ([`super::fleet_rollups::alerts`]): members silent, members on more
-/// than one version, and members whose ASR, median MOS or capture drops
-/// moved against their own baseline. Needs scope `inventory` (or `full`,
-/// `actions`, `admin`).
+/// ([`super::fleet_rollups::alerts`]): members silent, cloned, with a
+/// skewed clock or a token near its end, forgotten, on more than one
+/// build, members whose ASR, median MOS or capture drops moved against
+/// their own baseline, and a center that cannot write its store. Needs
+/// scope `inventory` (or `full`, `actions`, `admin`).
 ///
 /// Parameters ([`super::fleet_rollups::AlertQuery`]): `recent_mins`, the
 /// window that ends now (15 when absent), and `baseline_hours`, the window
-/// before it (6 when absent). The answer holds the `alerts`, their
-/// `count`, and `complete`: `false` when a file of rollups could not be
-/// read.
-///
-/// A build without the history store answers `501` with
-/// [`NO_HISTORY_STORE`].
+/// before it (6 when absent). The answer holds the `alerts`, each with
+/// `since` when the center's own evaluation, every minute, found it too,
+/// their `count`, and `complete`: `false` when a file of rollups could not
+/// be read. A build without the history store has no rollups: the rules
+/// that read them find nothing, and `history_store` is `false`.
 async fn alerts(
     axum::extract::State(state): axum::extract::State<CenterState>,
     headers: axum::http::HeaderMap,
@@ -3289,74 +4118,62 @@ async fn alerts(
     crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
     let query = super::fleet_rollups::AlertQuery::parse(&query_pairs(&uri)?)
         .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
-    #[cfg(not(feature = "fleet-store"))]
-    {
-        let _ = query;
-        Err(Problem::detailed(
-            StatusCode::NOT_IMPLEMENTED,
-            NO_HISTORY_STORE,
-        ))
-    }
-    #[cfg(feature = "fleet-store")]
-    {
-        use super::fleet_rollups::{AlertInput, MemberFacts, Window, alerts};
-        let now = Utc::now();
-        let (recent_start, baseline_start) = query.starts(now);
-        let members: Vec<MemberFacts> = {
-            let center = state.center.lock();
-            center
-                .registry
-                .records()
-                .into_iter()
-                .map(|r| MemberFacts {
-                    member: r.member.clone(),
-                    silent: is_silent(now, r.received_at, r.heartbeat_secs, state.missed),
-                    version: r.inventory["build"]["version"].as_str().map(str::to_string),
-                    conflict: r.positions.in_conflict(now, r.heartbeat_secs),
-                })
-                .collect()
-        };
-        let (rollups, scanned) = rollups_since(&state, None, baseline_start).await?;
-        let mut input = AlertInput {
-            members,
-            recent_secs: query.recent_mins * 60,
-            baseline_secs: query.baseline_hours * 3600,
-            ..AlertInput::default()
-        };
-        for (member, rollup) in &rollups {
-            let window = if rollup.start >= recent_start {
-                &mut input.recent
-            } else if rollup.start >= baseline_start {
-                &mut input.baseline
-            } else {
-                continue;
-            };
-            window
-                .entry(member.clone())
-                .or_insert_with(Window::default)
-                .add(rollup);
+    let (fired, mut answer) = evaluate(&state, Utc::now(), query).await?;
+    let rows: Vec<serde_json::Value> = {
+        let monitor = state.watch.monitor.lock();
+        fired
+            .iter()
+            .map(|alert| {
+                let mut row = serde_json::json!(alert);
+                row["since"] = serde_json::json!(
+                    monitor
+                        .since(alert.rule, alert.member.as_deref())
+                        .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+                );
+                row
+            })
+            .collect()
+    };
+    answer["count"] = serde_json::json!(rows.len());
+    answer["alerts"] = serde_json::Value::Array(rows);
+    Ok(axum::Json(answer))
+}
+
+/// Evaluate the alert rules at `now` over the default windows, log what
+/// started and ended, run `--alert-exec` for each change, and say the
+/// minute's lines: the refused requests, and a store that still cannot be
+/// written.
+async fn evaluate_and_tell(state: &CenterState, now: DateTime<Utc>) {
+    let query = super::fleet_rollups::AlertQuery::default();
+    match evaluate(state, now, query).await {
+        Ok((fired, _)) => {
+            let changes = state.watch.monitor.lock().update(now, &fired);
+            super::fleet_watch::log_changes(&changes);
+            if !changes.is_empty()
+                && let Some(hook) = state.watch.hook.lock().as_mut()
+            {
+                hook.run(&changes);
+            }
         }
-        let fired = alerts(&input);
-        let secs = |t: DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let mut answer = serde_json::json!({
-            "schema_version": 1,
-            "now": secs(now),
-            "recent_from": secs(recent_start),
-            "baseline_from": secs(baseline_start),
-            "count": fired.len(),
-            "alerts": fired,
-        });
-        scan_json(&mut answer, &scanned);
-        Ok(axum::Json(answer))
+        Err(problem) => tracing::warn!(
+            "fleet center: the alert rules were not evaluated: {}",
+            problem.detail.unwrap_or_default()
+        ),
     }
+    state.watch.requests.lock().log_refusals();
+    let _ = with_center(state, |center| center.health.log_minute()).await;
 }
 
 /// Log members going silent and coming back, every [`SILENCE_CHECK`]; apply
 /// retention and rewrite the store every [`UPKEEP_EVERY`].
+///
+/// Every [`EVALUATE_EVERY`], evaluate the alert rules and say what changed
+/// ([`evaluate_and_tell`]).
 async fn upkeep(state: CenterState) {
     let mut silent: BTreeSet<String> = BTreeSet::new();
     let mut tick = tokio::time::interval(SILENCE_CHECK);
     let mut last_upkeep = tokio::time::Instant::now();
+    let mut last_evaluation = tokio::time::Instant::now();
     #[cfg(feature = "fleet-store")]
     let mut last_filing = tokio::time::Instant::now();
     loop {
@@ -3388,6 +4205,10 @@ async fn upkeep(state: CenterState) {
                 tracing::error!("fleet center: an upkeep pass did not finish: {e}");
                 BTreeSet::new()
             });
+        if last_evaluation.elapsed() >= EVALUATE_EVERY {
+            last_evaluation = tokio::time::Instant::now();
+            evaluate_and_tell(&state, now).await;
+        }
     }
 }
 
@@ -3449,21 +4270,50 @@ fn log_silence_changes(
     before: &BTreeSet<String>,
 ) -> BTreeSet<String> {
     let silent_now: BTreeSet<String> = registry.silent(now, missed).into_iter().collect();
-    for r in registry.records() {
-        if silent_now.contains(&r.member) && !before.contains(&r.member) {
-            tracing::warn!(
-                "fleet member '{}' is silent: no heartbeat for {} s, more than {missed} of \
-                 its {} s intervals",
-                r.member,
-                now.signed_duration_since(r.received_at).num_seconds(),
-                r.heartbeat_secs
-            );
-        }
-    }
-    for member in before.difference(&silent_now) {
-        tracing::info!("fleet member '{member}' is heard again");
-    }
+    let went: Vec<&MemberRecord> = registry
+        .records()
+        .into_iter()
+        .filter(|r| silent_now.contains(&r.member) && !before.contains(&r.member))
+        .collect();
+    log_went_silent(&went, now, missed);
+    let back: Vec<&String> = before.difference(&silent_now).collect();
+    log_heard_again(&back);
     silent_now
+}
+
+/// Log the members that went silent: one line for many, so a center that
+/// was down, or a site that went dark, does not fill the log with a line
+/// per member (FD-17).
+fn log_went_silent(went: &[&MemberRecord], now: DateTime<Utc>, missed: u32) {
+    match went {
+        [] => {}
+        [r] => tracing::warn!(
+            "fleet member '{}' is silent: no heartbeat for {} s, more than {missed} of its {} s \
+             intervals",
+            r.member,
+            now.signed_duration_since(r.received_at).num_seconds(),
+            r.heartbeat_secs
+        ),
+        many => tracing::warn!(
+            "fleet center: {} members went silent, each missing more than {missed} of its \
+             heartbeat intervals: {}",
+            many.len(),
+            super::fleet_watch::named(many.iter().map(|r| r.member.as_str()))
+        ),
+    }
+}
+
+/// Log the members heard again, one line for many.
+fn log_heard_again(back: &[&String]) {
+    match back {
+        [] => {}
+        [member] => tracing::info!("fleet member '{member}' is heard again"),
+        many => tracing::info!(
+            "fleet center: {} members are heard again: {}",
+            many.len(),
+            super::fleet_watch::named(many.iter().map(|m| m.as_str()))
+        ),
+    }
 }
 
 /// Remove the call records past retention or the intake's size, and log
@@ -3483,24 +4333,27 @@ fn trim_intake(intake: &mut super::fleet_intake::Intake, now: DateTime<Utc>, ret
     }
 }
 
-/// Remove the members and the call records past retention, rewrite the
-/// store when anything changed, and return the members removed.
+/// Remove the call records and heartbeat rows past retention, forget the
+/// members not heard for `--forget-after-days`, rewrite the store when
+/// anything changed, and return the members forgotten.
 fn apply_retention(center: &mut Center, now: DateTime<Utc>, retention_hours: u64) -> Vec<String> {
     let Center {
         registry,
         store,
         intake,
         waiting,
+        forget_after,
+        forgotten,
         ..
     } = center;
     trim_intake(intake, now, retention_hours);
-    let gone = registry.expire(now, retention(retention_hours));
+    let gone = registry.expire(now, *forget_after);
     waiting.expire(now - retention(retention_hours));
-    for member in &gone {
-        tracing::info!(
-            "fleet member '{member}' removed: not heard for --retention-hours {retention_hours}"
-        );
-    }
+    log_forgotten(
+        &gone,
+        u32::try_from(forget_after.num_days()).unwrap_or(u32::MAX),
+    );
+    forgotten.extend(gone.iter().map(|member| (member.clone(), now)));
     if (store.appended() > 0 || !gone.is_empty())
         && let Err(e) = store.compact_with(registry, &waiting.rows())
     {
@@ -4364,7 +5217,7 @@ mod tests {
             &path,
             test_keys(1),
             t("2026-11-01T00:00:00Z")?,
-            keep,
+            (keep, keep),
             &|| false,
         )?
         .ok_or("a center")?;
@@ -4439,6 +5292,13 @@ mod tests {
     }
 }
 
+/// How the center runs: forgetting, silence after an outage, a store that
+/// cannot be written, the routes about the center, clocks and the
+/// alert evaluation.
+#[cfg(test)]
+#[path = "fleet_center_ops_tests.rs"]
+mod ops_tests;
+
 /// One behavior each, by category, for the center's rules (SUCCESS, FAILURE,
 /// EDGE). The routes are driven in process through the router the center
 /// serves, with no socket; the rules through their functions.
@@ -4451,7 +5311,7 @@ mod behavior_tests {
 
     /// The key tokens are minted with in these tests, derived at run time
     /// (a literal here is a hard-coded cryptographic value to CodeQL).
-    fn key() -> &'static [u8] {
+    pub(super) fn key() -> &'static [u8] {
         crate::test_material::key_bytes("fleet-center-behavior")
     }
 
@@ -4522,7 +5382,7 @@ mod behavior_tests {
             &dir.join("center.store"),
             test_keys(1),
             Utc::now(),
-            chrono::Duration::hours(72),
+            (chrono::Duration::hours(72), chrono::Duration::hours(72)),
             &|| false,
         )?
         .ok_or("a center")?;
@@ -4536,6 +5396,8 @@ mod behavior_tests {
         ));
         Ok(CenterState {
             center: Arc::new(parking_lot::Mutex::new(center)),
+            watch: Arc::new(Watch::new(Utc::now(), serde_json::json!({}), None)),
+            forget_after_days: DEFAULT_FORGET_AFTER_DAYS,
             gate: Arc::new(super::super::fleet_gate::Gate::new(
                 Arc::clone(&verifier),
                 rate,
@@ -6585,7 +7447,7 @@ mod behavior_tests {
             &dir.join("center.store"),
             test_keys(1),
             t(now)?,
-            keep,
+            (keep, keep),
             &|| false,
         )?
         .ok_or("a center")?
@@ -7720,10 +8582,15 @@ mod heartbeat_rows_tests {
             "success the row names the member and the count the center verified"
         );
         let fields = reported.as_object_mut().ok_or("an object")?;
-        fields.remove("silent");
-        fields.remove("seconds_since_heartbeat");
-        fields.remove("streams_active");
-        fields.remove("identity_conflict");
+        for measured in [
+            "silent",
+            "seconds_since_heartbeat",
+            "streams_active",
+            "identity_conflict",
+            "clock_offset_secs",
+        ] {
+            fields.remove(measured);
+        }
         assert_eq!(
             row, reported,
             "success a history row is the report's row without what is measured now"
@@ -7845,7 +8712,7 @@ mod heartbeat_rows_tests {
             &path,
             test_keys(1),
             now,
-            chrono::Duration::hours(72),
+            (chrono::Duration::hours(72), chrono::Duration::hours(72)),
             &|| false,
         )?
         .ok_or("a center")?;
@@ -8049,13 +8916,15 @@ mod heartbeat_rows_tests {
         fn open(dir: &Path, secs: i64) -> Result<Center, TestError> {
             let now = t("2026-11-11T12:00:00Z")? + chrono::Duration::seconds(secs);
             let keep = chrono::Duration::hours(72);
-            Ok(
-                Center::open(&dir.join("center.store"), test_keys(1), now, keep, &|| {
-                    false
-                })?
-                .ok_or("a center")?
-                .0,
-            )
+            Ok(Center::open(
+                &dir.join("center.store"),
+                test_keys(1),
+                now,
+                (keep, keep),
+                &|| false,
+            )?
+            .ok_or("a center")?
+            .0)
         }
 
         /// Take `batch` as edge-a, `secs` seconds after 12:00.
@@ -8162,10 +9031,17 @@ mod heartbeat_rows_tests {
                 center.filing.members_restored, 1,
                 "success and the start counts the member it took from the history store"
             );
+            assert!(
+                center
+                    .registry
+                    .silent(t("2026-11-11T12:10:00Z")?, 3)
+                    .is_empty(),
+                "success a member is not silent the moment the center starts"
+            );
             assert_eq!(
-                center.registry.silent(t("2026-11-11T12:10:00Z")?, 3),
+                center.registry.silent(t("2026-11-11T12:11:31Z")?, 3),
                 ["edge-a"],
-                "success a member silent before the stop is silent after it"
+                "success it is silent once its intervals passed since the start"
             );
             Ok(())
         }
@@ -10057,7 +10933,7 @@ mod rebuild_window_tests {
                 store,
                 test_keys(1),
                 at(3600)?,
-                chrono::Duration::hours(72),
+                (chrono::Duration::hours(72), chrono::Duration::hours(72)),
                 stopped,
             )?)
         }

@@ -28,6 +28,10 @@ use serde::{Deserialize, Serialize};
 /// Wire-format version of [`FleetReport`].
 pub const REPORT_SCHEMA_VERSION: u32 = 1;
 
+/// The most instances `sipnab fleet inventory` asks at once: a hosts file
+/// of 2,000 lines starts 64 threads at a time, not 2,000.
+pub const MAX_ASKING: usize = 64;
+
 /// The highest inventory `schema_version` this build reads.
 pub const INVENTORY_SCHEMA_VERSION: u64 = 1;
 
@@ -143,7 +147,7 @@ pub struct HostRow {
 /// One finding across the fleet.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Finding {
-    /// `version_mismatch`, `unlisted_hep_sender` or `hep_sender_refused`.
+    /// `version_split`, `unlisted_hep_sender` or `hep_sender_refused`.
     pub kind: String,
     /// What was found, naming the instances.
     pub detail: String,
@@ -264,11 +268,8 @@ pub fn merge(results: Vec<HostResult>) -> FleetReport {
             },
         };
         if let Some(v) = &inventory {
-            let line = v["build"]["version_line"].as_str().unwrap_or("unknown");
-            versions
-                .entry(line.to_string())
-                .or_default()
-                .push(r.name.clone());
+            let build = super::fleet_rollups::build_of(v).unwrap_or_else(|| "unknown".to_string());
+            versions.entry(build).or_default().push(r.name.clone());
             let senders = v["hep_listener"]["senders"].as_array().map(Vec::as_slice);
             for peer in senders.unwrap_or_default() {
                 let Some(text) = peer["peer"].as_str() else {
@@ -312,7 +313,7 @@ pub fn merge(results: Vec<HostResult>) -> FleetReport {
         findings.insert(
             0,
             Finding {
-                kind: "version_mismatch".to_string(),
+                kind: "version_split".to_string(),
                 detail,
             },
         );
@@ -662,6 +663,8 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 tls_client_auth,
                 tls_profile,
                 retention_hours,
+                forget_after_days,
+                alert_exec,
                 silent_after_missed,
                 allowed_host,
                 rate_limit_per_peer,
@@ -691,6 +694,8 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                     mode: tls_client_auth,
                 },
                 retention_hours,
+                forget_after_days,
+                alert_exec,
                 silent_after_missed,
                 allowed_hosts: allowed_host,
                 rate_limit_per_peer,
@@ -710,6 +715,15 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
         }
         crate::cli::fleet_args::FleetCommand::Correlated(flags) => {
             return super::fleet_query::correlated_command(flags);
+        }
+        crate::cli::fleet_args::FleetCommand::Members(flags) => {
+            return super::fleet_query::members_command(flags);
+        }
+        crate::cli::fleet_args::FleetCommand::History(flags) => {
+            return super::fleet_query::history_command(flags);
+        }
+        crate::cli::fleet_args::FleetCommand::Calls(flags) => {
+            return super::fleet_query::calls_command(flags);
         }
     };
     let mut err = std::io::stderr();
@@ -737,27 +751,30 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
         let _ = writeln!(err, "sipnab {e}");
         return 2;
     }
-    // One thread per instance, so one slow host costs one timeout, not one
-    // per host after it. The order of the report is the file's order.
-    let results: Vec<HostResult> = std::thread::scope(|scope| {
-        let handles: Vec<_> = entries
-            .iter()
-            .zip(files)
-            .map(|(e, files)| scope.spawn(move || fetch_with(e, files, timeout)))
-            .collect();
-        handles
-            .into_iter()
-            .zip(&entries)
-            .map(|(h, e)| {
+    // One thread per instance, at most MAX_ASKING at once, so one slow host
+    // costs one timeout, not one per host after it, and a long hosts file
+    // does not start a thread per line. The order of the report is the
+    // file's order.
+    let mut results: Vec<HostResult> = Vec::with_capacity(entries.len());
+    let mut files = files.into_iter();
+    for batch in entries.chunks(MAX_ASKING) {
+        let batch_files: Vec<_> = files.by_ref().take(batch.len()).collect();
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = batch
+                .iter()
+                .zip(batch_files)
+                .map(|(e, files)| scope.spawn(move || fetch_with(e, files, timeout)))
+                .collect();
+            results.extend(handles.into_iter().zip(batch).map(|(h, e)| {
                 h.join().unwrap_or_else(|_| HostResult {
                     name: e.name.clone(),
                     url: e.url.clone(),
                     addresses: Vec::new(),
                     answer: Answer::Unreachable("the request thread failed".to_string()),
                 })
-            })
-            .collect()
-    });
+            }));
+        });
+    }
     let report = merge(results);
     let text = if json {
         match serde_json::to_string_pretty(&report) {
@@ -835,7 +852,7 @@ mod tests {
         serde_json::json!({
             "schema_version": 1,
             "node_name": node,
-            "build": {"version_line": version_line, "version": "0.0.0", "commit": "abc"},
+            "build": {"version_line": version_line, "version": version_line, "commit": "abc"},
             "binary": {"sha256": "00"},
             "config": {
                 "parsed_sha256": "parsedparsedparsed",
@@ -1206,12 +1223,53 @@ mod tests {
         assert!(!r.ok, "two builds make the fleet not ok");
         assert_eq!(r.findings.len(), 1, "{:?}", r.findings);
         assert_eq!(
-            r.findings[0].kind, "version_mismatch",
+            r.findings[0].kind, "version_split",
             "the finding is the build mismatch"
         );
         assert!(
             r.findings[0].detail.contains("0.5.130") && r.findings[0].detail.contains("0.5.131"),
             "the finding names both builds"
+        );
+        Ok(())
+    }
+
+    /// One version built from two commits is two builds, as the center's
+    /// `version_split` counts them; one version and one commit with other
+    /// features is one.
+    #[test]
+    fn one_version_from_two_commits_is_a_split() -> Result<(), TestError> {
+        let at = |line: &str, commit: &str| {
+            let mut v = inv("edge", line, &[]);
+            v["build"]["version"] = serde_json::json!("0.5.300");
+            v["build"]["commit"] = serde_json::json!(commit);
+            v
+        };
+        let split = merge(vec![
+            host("edge-a", "192.0.2.10", Answer::Inventory(at("a", "1111")))?,
+            host("edge-b", "192.0.2.11", Answer::Inventory(at("b", "2222")))?,
+        ]);
+        assert_eq!(
+            split
+                .findings
+                .iter()
+                .map(|f| f.kind.as_str())
+                .collect::<Vec<_>>(),
+            vec!["version_split"],
+            "two commits of one version: {:?}",
+            split.findings
+        );
+        let one = merge(vec![
+            host(
+                "edge-a",
+                "192.0.2.10",
+                Answer::Inventory(at("a +tui", "1111")),
+            )?,
+            host("edge-b", "192.0.2.11", Answer::Inventory(at("b", "1111")))?,
+        ]);
+        assert!(
+            one.findings.is_empty(),
+            "one version and one commit: {:?}",
+            one.findings
         );
         Ok(())
     }
@@ -1274,7 +1332,7 @@ mod tests {
             "edge-c",
             "unreachable",
             "timed out",
-            "version_mismatch",
+            "version_split",
         ] {
             assert!(t.contains(want), "{want} missing from:\n{t}");
         }
@@ -1304,7 +1362,7 @@ mod behavior_tests {
         serde_json::json!({
             "schema_version": 1,
             "node_name": node,
-            "build": {"version_line": line, "version": "0.0.0", "commit": "abc"},
+            "build": {"version_line": line, "version": line, "commit": "abc"},
             "binary": {"sha256": "00"},
             "config": {"effective_sha256": "eff0123456789abc"},
             "privilege": {"uid": 1000},

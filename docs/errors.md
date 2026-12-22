@@ -6169,11 +6169,13 @@ center tries again a minute later.
 **What to do:** Check that the directory of `--store` is writable and has
 free space.
 
-### `fleet center: the store could not be written: {e}`
+### `fleet center: the store could not be written: {error}; the center answers members 503 until it can, and logs the refused batches once a minute`
 
 The center could not append a heartbeat to its store, or call records to its
-intake, for the system's reason in the message, such as a full disk. It
-answers the member `503`, so the member sends the batch again. The intake
+intake, for the system's reason in the message, such as a full disk. Logged
+once when the center becomes degraded. It answers the member `503` with the
+reason and `Retry-After: 30`, so the member sends the batch again.
+`center_degraded` fires and `/readyz` answers `503`. The intake
 holds once each call record it took before the store failed: the center
 answers those records as duplicates when they arrive again.
 
@@ -6268,6 +6270,82 @@ of its directory: the rewrite creates a file beside the store.
 A warning, as the one above, from the rewrite the center makes when it stops.
 
 **What to do:** As above. The next start rewrites the store.
+
+### `fleet center: the store still cannot be written ({}); {new} batch(es) refused in the last minute, {} since {}`
+
+A warning, once a minute while the center cannot write its store and it
+refused batches since the last such line: the newest error, the batches refused in
+the minute, and all of them since the first failure. A line `the store is
+written again` ends it.
+
+**What to do:** As for `the store could not be written`, above.
+
+### `fleet center: {total} request(s) refused in the last minute ({by_status}); token ids claimed: {ids}; from: {peers}`
+
+A warning, once a minute when the center refused requests with `400`, `401`,
+`403`, `408` or `413`: the count by status, the token ids the requests
+claimed (`-` for none), and the addresses, at most 10 of each named. A
+center reads a claimed id without checking the token.
+
+**What to do:** A `401` from a member's address: renew its token, or
+remove it from `--revoked-file` if it should report. A `400`: the member
+and the center run releases that disagree on a record: upgrade the older.
+Addresses that are no member's: block them before the center.
+
+### `fleet center: {} member(s) not heard for --forget-after-days {days} were forgotten: {}; their alerts end, and member_expired fires for {} minutes`
+
+A warning. The center forgot these members, at start or at the minute's
+upkeep: none sent a heartbeat for `--forget-after-days` (default 30). Their
+history stays until its own retention.
+
+**What to do:** Nothing for a member retired on purpose. A member that
+should report: start it, and the center lists it again at its next heartbeat.
+
+### `fleet center: {} members went silent, each missing more than {missed} of its heartbeat intervals: {}`
+
+A warning: more than one member went silent between two checks, named in
+one line (at most 10, then a count).
+
+**What to do:** Many members at once is the path between them and the
+center, or the center's own clock: check those before each member.
+
+### `fleet alert {rule} firing: {}`
+
+A warning: the center's evaluation, every minute, found an alert that was
+not firing before. A line `fleet alert <rule> resolved` follows when it
+ends.
+
+**What to do:** As the rule's row in
+[the alert rules](fleet.md#steps-to-send-rollups) says.
+
+### `fleet alert {rule} firing for {} member(s): {}`
+
+A warning: as above, for many members of one rule at once.
+
+**What to do:** As above.
+
+### `fleet center: the alert rules were not evaluated: {}`
+
+A warning: the minute's evaluation could not read the rollups it needs.
+The next minute tries again.
+
+**What to do:** Read the line before it, which names the file.
+
+### `fleet center: --alert-exec did not start: {e}`
+
+A warning: the system refused to start `sh` for `--alert-exec`.
+
+**What to do:** Check that `sh` is on the center's `PATH` and that the
+process may start one.
+
+### `fleet center: --alert-exec was not run for {not_run} alert change(s): {MAX_HOOK_CHILDREN} commands still run or the command did not start; the changes are logged above`
+
+A warning: 100 commands of `--alert-exec` still ran, or one did not start,
+so these alert changes ran none. The changes are in the log, and
+`sipnab_fleet_center_alert_exec_dropped_total` counts them.
+
+**What to do:** Make the command return quickly: send the alert to a queue
+and return.
 
 ### `fleet member '{}' is silent: no heartbeat for {} s, more than {missed} of its {} s intervals`
 
@@ -6787,20 +6865,35 @@ the named parameter more than once.
 
 **What to do:** Give each parameter once.
 
-### `{} is not a parameter of this route; it takes member, from, to, call_id and limit`
+### `{} is not a parameter of this route; it takes member, from, to, call_id, limit and cursor`
 
 The `detail` of a `400` from `GET /v1/fleet/calls`: the query string holds a
 parameter the route does not take.
 
-**What to do:** Use `member`, `from`, `to`, `call_id` and `limit`.
+**What to do:** Use `member`, `from`, `to`, `call_id`, `limit` and `cursor`.
 
-### `{} is not a parameter of this route; it takes from, to and limit`
+### `{} is not a parameter of this route; it takes from, to, limit and cursor`
 
 The `detail` of a `400` from `GET /v1/fleet/members/{id}/history`: the query
 string holds a parameter the route does not take. The member is the id in
 the path, and a heartbeat has no Call-ID.
 
-**What to do:** Use `from`, `to` and `limit`.
+**What to do:** Use `from`, `to`, `limit` and `cursor`.
+
+### `parameter {:?} is not one of this route; it takes member, silent, limit and cursor`
+
+The `detail` of a `400` from `GET /v1/fleet/members`: the query string holds
+a parameter the route does not take, or gives one twice
+(`parameter {:?} is given twice`).
+
+**What to do:** Use `member`, `silent`, `limit` and `cursor`, each once.
+
+### `member must be 1 to {MAX_ID_LEN} letters, digits, '.', '_' or '-'`
+
+The `detail` of a `400` from `GET /v1/fleet/members`: `member` is no member
+id.
+
+**What to do:** Give the id the member's token carries.
 
 ## Fleet verify (`sipnab fleet verify`)
 

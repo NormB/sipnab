@@ -42,12 +42,13 @@ const MEMBER_KEY: &str = "fleet-rollups-e2e-member-key-0123456789abcdef";
 /// once it has stood 5 seconds in its sight, and looks every 5 seconds.
 const ROLLUP_WAIT: Duration = Duration::from_secs(60);
 
-/// A token of the center's key.
+/// A token of the center's key, valid for 30 days: one within 7 days of
+/// its expiry fires `token_expiring`.
 fn token(id: &str, scope: &str) -> String {
     sipnab::auth::mint(
         CENTER_KEY.as_bytes(),
         id,
-        chrono::Utc::now().timestamp() + 3600,
+        chrono::Utc::now().timestamp() + 30 * 86_400,
         sipnab::auth::AUDIENCE_API,
         scope,
     )

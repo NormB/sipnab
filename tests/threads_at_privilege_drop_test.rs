@@ -385,6 +385,9 @@ mod before_the_launch {
                 "fleet traffic",
                 "fleet alerts",
                 "fleet correlated",
+                "fleet members",
+                "fleet history",
+                "fleet calls",
             ],
         ),
         // A subcommand word after an option the subcommand does not take:
@@ -580,6 +583,9 @@ mod before_the_launch {
                     "Traffic",
                     "Alerts",
                     "Correlated",
+                    "Members",
+                    "History",
+                    "Calls",
                 ],
             ),
             (
@@ -785,7 +791,7 @@ mod before_the_launch {
 
     /// For each row that drops in `early_exit::confine`: the file that carries
     /// out its plan and the text that names the row there.
-    const CONFINE_SITES: [(&str, &str, &str); 18] = [
+    const CONFINE_SITES: [(&str, &str, &str); 21] = [
         (
             "--show-frame",
             "src/app/bootstrap.rs",
@@ -842,6 +848,21 @@ mod before_the_launch {
             "fleet correlated",
             "src/app/fleet_query.rs",
             "with_center(&flags.center, \"fleet correlated\"",
+        ),
+        (
+            "fleet members",
+            "src/app/fleet_query.rs",
+            "with_center(&flags.center, \"fleet members\"",
+        ),
+        (
+            "fleet history",
+            "src/app/fleet_query.rs",
+            "with_center(&flags.center, \"fleet history\"",
+        ),
+        (
+            "fleet calls",
+            "src/app/fleet_query.rs",
+            "with_center(&flags.center, \"fleet calls\"",
         ),
         (
             "--vcon-forward",

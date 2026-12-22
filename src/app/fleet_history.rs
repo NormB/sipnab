@@ -74,6 +74,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::{DateTime, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
 
 use super::fleet_center::{MemberRecord, is_valid_id};
 use super::fleet_intake::IntakeRecord;
@@ -998,6 +999,81 @@ pub struct Query {
     pub call_id: Option<String>,
     /// `limit`: the most rows to return, newest first.
     pub limit: usize,
+    /// `cursor`: rows after this one in the answer's order, the `next` of
+    /// the page before.
+    pub after: Option<Position>,
+}
+
+/// Where a row is in an answer's order, newest first ([`newest`]): what a
+/// `cursor` names. The receive time first, then the member, stream,
+/// position and send time, so two rows received in one instant have an
+/// order too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Position {
+    /// The receive time.
+    received_at: DateTime<Utc>,
+    /// The member.
+    member: String,
+    /// The stream.
+    stream: String,
+    /// The position in the stream.
+    seq: u64,
+    /// The send time.
+    sent_at: DateTime<Utc>,
+}
+
+impl Position {
+    /// Where `row` is.
+    #[must_use]
+    pub fn of<R: Row>(row: &R) -> Self {
+        let (stream, seq, sent_at) = row.identity();
+        Self {
+            received_at: row.received_at(),
+            member: row.member().to_string(),
+            stream: stream.to_string(),
+            seq,
+            sent_at,
+        }
+    }
+
+    /// Whether `row` comes after this position in an answer.
+    #[must_use]
+    pub fn precedes<R: Row>(&self, row: &R) -> bool {
+        let (stream, seq, sent_at) = row.identity();
+        row.received_at()
+            .cmp(&self.received_at)
+            .reverse()
+            .then_with(|| row.member().cmp(&self.member))
+            .then_with(|| stream.cmp(&self.stream))
+            .then_with(|| seq.cmp(&self.seq).reverse())
+            .then_with(|| sent_at.cmp(&self.sent_at).reverse())
+            .is_gt()
+    }
+
+    /// The position as a `cursor`: opaque to a client, which passes it
+    /// back as it got it.
+    #[must_use]
+    pub fn cursor(&self) -> String {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(self).unwrap_or_default())
+    }
+
+    /// The position a `cursor` names.
+    ///
+    /// # Errors
+    ///
+    /// `text` is no cursor a center gave.
+    pub fn from_cursor(text: &str) -> Result<Self, String> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(text)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or_else(|| {
+                "cursor must be the `next` of an earlier answer, passed as it came".to_string()
+            })
+    }
 }
 
 impl Query {
@@ -1010,6 +1086,7 @@ impl Query {
             to: None,
             call_id: None,
             limit: usize::MAX,
+            after: None,
         }
     }
 
@@ -1055,10 +1132,11 @@ impl Query {
                         .filter(|limit| (1..=MAX_LIMIT).contains(limit))
                         .ok_or_else(|| format!("limit must be a number from 1 to {MAX_LIMIT}"))?;
                 }
+                "cursor" => query.after = Some(Position::from_cursor(value)?),
                 _ => {
                     return Err(format!(
                         "{} is not a parameter of this route; it takes member, from, to, \
-                         call_id and limit",
+                         call_id, limit and cursor",
                         shown(name)
                     ));
                 }
@@ -1083,10 +1161,10 @@ impl Query {
     pub fn parse_heartbeats(member: &str, pairs: &[(String, String)]) -> Result<Self, String> {
         if let Some((name, _)) = pairs
             .iter()
-            .find(|(name, _)| !matches!(name.as_str(), "from" | "to" | "limit"))
+            .find(|(name, _)| !matches!(name.as_str(), "from" | "to" | "limit" | "cursor"))
         {
             return Err(format!(
-                "{} is not a parameter of this route; it takes from, to and limit",
+                "{} is not a parameter of this route; it takes from, to, limit and cursor",
                 shown(name)
             ));
         }
@@ -1131,6 +1209,9 @@ impl Query {
             && self
                 .to
                 .is_none_or(|to| i128::from(first_ms) <= i128::from(to.timestamp_millis()))
+            && self.after.as_ref().is_none_or(|after| {
+                i128::from(first_ms) <= i128::from(after.received_at.timestamp_millis())
+            })
     }
 
     /// Whether `record` is an answer.
@@ -1141,6 +1222,10 @@ impl Query {
             .is_none_or(|member| member == record.member())
             && self.from.is_none_or(|from| record.received_at() >= from)
             && self.to.is_none_or(|to| record.received_at() < to)
+            && self
+                .after
+                .as_ref()
+                .is_none_or(|after| after.precedes(record))
             && record.answers(self)
     }
 }
@@ -1980,10 +2065,11 @@ pub struct Answer<R> {
     pub groups_read: usize,
 }
 
-impl<R> Answer<R> {
+impl<R: Row> Answer<R> {
     /// The answer as a route returns it, with the rows under `key`, each
     /// as `row` shows it. `complete` is true when every file the question
-    /// needed was read.
+    /// needed was read. `next`, when `more` is true, is the `cursor` of the
+    /// page after this one; `null` on the last page.
     #[must_use]
     pub fn json_as(&self, key: &str, row: impl Fn(&R) -> serde_json::Value) -> serde_json::Value {
         let refused: Vec<serde_json::Value> = self
@@ -1992,9 +2078,15 @@ impl<R> Answer<R> {
             .map(|(file, reason)| serde_json::json!({"file": file, "reason": reason}))
             .collect();
         let rows: Vec<serde_json::Value> = self.rows.iter().map(row).collect();
+        let next = self
+            .rows
+            .last()
+            .filter(|_| self.more)
+            .map(|last| Position::of(last).cursor());
         let mut answer = serde_json::json!({
             "count": self.rows.len(),
             "more": self.more,
+            "next": next,
             "complete": self.refused.is_empty() && self.files_not_read == 0,
             "refused": refused,
             "files_read": self.files_read,
@@ -4129,7 +4221,8 @@ mod tests {
                 from: None,
                 to: None,
                 call_id: None,
-                limit: DEFAULT_LIMIT
+                limit: DEFAULT_LIMIT,
+                after: None,
             },
             "success an empty query string is every row, up to the default limit"
         );
@@ -4152,7 +4245,8 @@ mod tests {
                 from: Some(at_ms(1000)),
                 to: Some(at_ms(3000)),
                 call_id: Some("call-2@example.com".to_string()),
-                limit: 7
+                limit: 7,
+                after: None,
             },
             "success member, from, to, call_id and limit are read"
         );
@@ -5202,6 +5296,7 @@ mod members_tests {
                 to: Some(at_ms(DAY)),
                 call_id: None,
                 limit: 7,
+                after: None,
             },
             "success the member of the path and every parameter"
         );
@@ -5401,8 +5496,9 @@ mod members_tests {
         ] {
             let got = Query::parse_heartbeats("edge-a", &pairs(&[(name, value)]));
             assert!(
-                got.as_ref()
-                    .is_err_and(|e| e.contains(name) && e.contains("it takes from, to and limit")),
+                got.as_ref().is_err_and(
+                    |e| e.contains(name) && e.contains("it takes from, to, limit and cursor")
+                ),
                 "failure {name} is refused by name with what the route takes: {got:?}"
             );
         }
