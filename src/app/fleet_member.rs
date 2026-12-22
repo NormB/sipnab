@@ -4073,7 +4073,13 @@ mod operation_tests {
     /// with longer left is not (OPS-01).
     #[test]
     fn a_token_near_its_expiry_is_warned_of_once_a_day() -> Result<(), TestError> {
-        let now = Utc::now();
+        // Noon, so the five minutes later below are the same UTC day
+        // whenever the test runs.
+        let now = Utc::now()
+            .date_naive()
+            .and_hms_opt(12, 0, 0)
+            .ok_or("noon")?
+            .and_utc();
         let path = PathBuf::from("/run/example/member.token");
         let mut far = MemberToken::new(
             path.clone(),

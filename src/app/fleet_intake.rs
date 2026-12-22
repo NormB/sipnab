@@ -15,13 +15,16 @@
 //!
 //! # Bounds
 //!
-//! The intake keeps a record for the center's retention, and holds at most
-//! [`MAX_INTAKE_BYTES`], of which one member holds at most
-//! [`MAX_MEMBER_INTAKE_BYTES`]. An append past either bound is refused
-//! ([`Intake::append`]), so the member sends it again once a filing made
-//! room, and no member's records push another's out. A file an earlier
-//! release left over the bound loses its oldest records first, counted and
-//! logged. [`first_kept`] is that rule.
+//! The intake holds at most the bytes it is opened with
+//! (`--intake-high-water-mib`, [`DEFAULT_INTAKE_BYTES`] by default), of
+//! which one member holds at most a quarter. An append past either bound is
+//! refused ([`Intake::append`]), so the member keeps the records and sends
+//! them again once a filing made room, and no member's records push
+//! another's out. No record is removed for the intake's size: a file over
+//! the bound, which an earlier release or a lower setting left, keeps every
+//! record and takes no append until a filing empties it. A record goes
+//! unfiled only once it is past the center's retention ([`first_kept`]),
+//! and the center logs that at ERROR.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,16 +36,11 @@ use super::fleet_center::{CallRecord, Registry, RollupRecord};
 use super::fleet_log::AppendLog;
 use super::fleet_seal::{Keys, Kind, SealError};
 
-/// The most bytes of records the intake holds.
-///
-/// Not a setting: the intake is where records wait, and a bound on what
-/// waits keeps a center that receives more than it was sized for from
-/// filling its disk.
-pub const MAX_INTAKE_BYTES: u64 = 64 * 1024 * 1024;
-
-/// The most bytes of records the intake holds of one member: a quarter of
-/// [`MAX_INTAKE_BYTES`], so one member token cannot fill the intake.
-pub const MAX_MEMBER_INTAKE_BYTES: u64 = MAX_INTAKE_BYTES / 4;
+/// The most bytes of records the intake holds unless
+/// `--intake-high-water-mib` says otherwise: past it the center refuses
+/// call records and rollups with `503` and keeps taking heartbeats, so a
+/// center that receives more than it was sized for does not fill its disk.
+pub const DEFAULT_INTAKE_BYTES: u64 = 64 * 1024 * 1024;
 
 /// What an intake record holds: a call record or a rollup.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,35 +143,17 @@ pub fn path_for(store: &Path) -> PathBuf {
 }
 
 /// The index of the first record the intake keeps, of records received at
-/// the times and of the sizes in `records`, oldest first.
-///
-/// A record received before `now - retention` goes. When what is left is
-/// over `max_bytes`, the oldest go until the rest is at most half of
-/// `max_bytes`, so a full intake is not rewritten at every append.
+/// the times and of the sizes in `records`, oldest first: a record received
+/// before `now - retention` goes. The size of the intake removes none: the
+/// center acknowledged each of them.
 #[must_use]
 pub fn first_kept(
     records: &[(DateTime<Utc>, usize)],
     now: DateTime<Utc>,
     retention: chrono::Duration,
-    max_bytes: u64,
 ) -> usize {
     let cutoff = now - retention;
-    let fresh = records.partition_point(|(received_at, _)| *received_at < cutoff);
-    let total: u64 = records[fresh..].iter().map(|(_, len)| *len as u64).sum();
-    if total <= max_bytes {
-        return fresh;
-    }
-    let mut kept = 0u64;
-    let mut first = records.len();
-    while first > fresh {
-        let len = records[first - 1].1 as u64;
-        if kept + len > max_bytes / 2 {
-            break;
-        }
-        kept += len;
-        first -= 1;
-    }
-    first
+    records.partition_point(|(received_at, _)| *received_at < cutoff)
 }
 
 /// The center's intake file.
@@ -189,8 +169,11 @@ pub struct Intake {
     by_member: std::collections::HashMap<String, u64>,
     /// The most bytes of records held: the `max_bytes` of [`Intake::open`].
     max_bytes: u64,
-    /// Records the bounds removed since the center started.
+    /// Records past the retention removed since the center started.
     dropped: u64,
+    /// Appends the bounds refused since the center started, and the
+    /// records they held.
+    refused: (u64, u64),
     /// How many records left the front of the intake since the center
     /// started, removed or filed: the number of the first record held.
     first: u64,
@@ -269,8 +252,9 @@ impl std::fmt::Debug for Intake {
 impl Intake {
     /// Open the intake at `path`, creating it when absent, and return it
     /// with the records it holds. The file is written again under a new
-    /// data key, without the records past `retention` at `now` or over
-    /// `max_bytes` ([`first_kept`]).
+    /// data key, without the records past `retention` at `now`
+    /// ([`first_kept`]). It then takes appends while it holds at most
+    /// `max_bytes`.
     ///
     /// # Errors
     ///
@@ -292,14 +276,14 @@ impl Intake {
             .zip(&lines)
             .map(|(record, line)| (record.received_at, line.len()))
             .collect();
-        let first = first_kept(&held, now, retention, max_bytes);
+        let first = first_kept(&held, now, retention);
         let kept = lines[first..].iter().cloned().map(Ok);
         let log = AppendLog::create(path, keys, Kind::Intake, kept)
             .map_err(|e| format!("the intake '{}': {e}", path.display()))?;
         if first > 0 {
-            tracing::warn!(
-                "the intake '{}': {first} call record(s) past the retention or the intake's \
-                 size were removed",
+            tracing::error!(
+                "the intake '{}': {first} acknowledged call record(s) and rollup(s) waited past \
+                 the retention without being filed and were removed",
                 path.display()
             );
         }
@@ -317,6 +301,7 @@ impl Intake {
                 by_member,
                 max_bytes,
                 dropped: first as u64,
+                refused: (0, 0),
                 first: 0,
                 since: None,
             },
@@ -328,7 +313,7 @@ impl Intake {
     ///
     /// Nothing is appended when the intake would then hold more than the
     /// `max_bytes` it was opened with, or a member more than a quarter of
-    /// it ([`MAX_MEMBER_INTAKE_BYTES`] for the center's intake).
+    /// it. A refused append is counted ([`Intake::refused`]).
     ///
     /// # Errors
     ///
@@ -343,7 +328,11 @@ impl Intake {
             .iter()
             .map(|record| serde_json::to_vec(record).map_err(std::io::Error::other))
             .collect::<std::io::Result<Vec<_>>>()?;
-        self.check_room(records, &lines)?;
+        if let Err(e) = self.check_room(records, &lines) {
+            self.refused.0 += 1;
+            self.refused.1 += records.len() as u64;
+            return Err(e);
+        }
         self.log.append(&lines)?;
         self.held.extend(
             records
@@ -406,9 +395,9 @@ impl Intake {
         }
     }
 
-    /// Apply the bounds at `now`: when a record is past `retention` or the
-    /// file is over `max_bytes`, rewrite it without the records
-    /// [`first_kept`] leaves out. Returns how many went.
+    /// Apply the retention at `now`: when a record is past `retention`,
+    /// rewrite the file without the records [`first_kept`] leaves out.
+    /// Returns how many went.
     ///
     /// # Errors
     ///
@@ -417,9 +406,8 @@ impl Intake {
         &mut self,
         now: DateTime<Utc>,
         retention: chrono::Duration,
-        max_bytes: u64,
     ) -> Result<usize, String> {
-        let first = first_kept(&self.held, now, retention, max_bytes);
+        let first = first_kept(&self.held, now, retention);
         if first == 0 {
             return Ok(0);
         }
@@ -566,10 +554,25 @@ impl Intake {
         self.held.iter().map(|(_, len)| *len as u64).sum()
     }
 
-    /// Records the bounds removed since the center started.
+    /// Records past the retention removed unfiled since the center
+    /// started.
     #[must_use]
     pub fn dropped(&self) -> u64 {
         self.dropped
+    }
+
+    /// Appends the bounds refused since the center started, and the
+    /// records they held.
+    #[must_use]
+    pub fn refused(&self) -> (u64, u64) {
+        self.refused
+    }
+
+    /// The most bytes of records the intake holds: the `max_bytes` it was
+    /// opened with.
+    #[must_use]
+    pub fn max_bytes(&self) -> u64 {
+        self.max_bytes
     }
 
     /// The file, for a test that makes its appends fail.
@@ -713,7 +716,7 @@ mod tests {
     /// The intake at `path` under key 1, opened at `at(100)` with the
     /// tests' bounds.
     fn open(path: &Path) -> Result<(Intake, Vec<IntakeRecord>), String> {
-        Intake::open(path, keys(1), at(100), KEEP, MAX_INTAKE_BYTES)
+        Intake::open(path, keys(1), at(100), KEEP, DEFAULT_INTAKE_BYTES)
     }
 
     /// An intake in a new directory that took records 1 and 2 of `edge-a`
@@ -803,7 +806,7 @@ mod tests {
         // The second sync failed: record 3 is whole in the file, and the
         // center never acknowledged it.
         let (_dir, path, mut intake) = intake_after_a_failure(sync_fails(1), &[rec("edge-a", 3)])?;
-        let gone = intake.trim(at(3602), chrono::Duration::hours(1), MAX_INTAKE_BYTES)?;
+        let gone = intake.trim(at(3602), chrono::Duration::hours(1))?;
         assert_eq!(gone, 1, "the trim removes the record past the retention");
         drop(intake);
         assert_eq!(
@@ -1152,7 +1155,7 @@ mod tests {
         // Record 1 was received at `at(1)` and record 2 at `at(2)`: an
         // hour of retention at `at(3602)` keeps what came at `at(2)` or
         // later.
-        let gone = intake.trim(at(3602), chrono::Duration::hours(1), MAX_INTAKE_BYTES)?;
+        let gone = intake.trim(at(3602), chrono::Duration::hours(1))?;
         assert_eq!(gone, 1, "the trim removed the first record");
         let kept = usize::try_from(std::fs::metadata(&path)?.len())?;
         intake.append(&[rec("edge-a", 3)])?;
@@ -1189,7 +1192,7 @@ mod tests {
     fn failure_an_intake_under_a_key_that_is_not_loaded_names_the_key_and_the_flag() -> TestResult {
         let (_dir, path) = filled(1)?;
         let before = std::fs::read(&path)?;
-        let e = Intake::open(&path, keys(2), at(100), KEEP, MAX_INTAKE_BYTES)
+        let e = Intake::open(&path, keys(2), at(100), KEEP, DEFAULT_INTAKE_BYTES)
             .err()
             .unwrap_or_default();
         let id = keys(1).current().id().to_string();
@@ -1289,12 +1292,12 @@ mod tests {
     }
 
     #[test]
-    fn success_records_inside_the_bounds_are_all_kept() {
+    fn success_records_inside_the_retention_are_all_kept() {
         let held = [(at(0), 10), (at(1), 10), (at(2), 10)];
         assert_eq!(
-            first_kept(&held, at(60), KEEP, 30),
+            first_kept(&held, at(60), KEEP),
             0,
-            "success records inside the bounds are all kept"
+            "success records inside the retention are all kept"
         );
     }
 
@@ -1303,48 +1306,62 @@ mod tests {
         let day = 86_400;
         let held = [(at(0), 10), (at(day), 10), (at(2 * day), 10)];
         assert_eq!(
-            first_kept(&held, at(3 * day), KEEP, 1000),
+            first_kept(&held, at(3 * day), KEEP),
             0,
             "exactly three days old"
         );
         assert_eq!(
-            first_kept(&held, at(3 * day + 1), KEEP, 1000),
+            first_kept(&held, at(3 * day + 1), KEEP),
             1,
             "edge records past the retention go and one at it stays"
         );
-        assert_eq!(first_kept(&held, at(9 * day), KEEP, 1000), 3, "all of them");
+        assert_eq!(first_kept(&held, at(9 * day), KEEP), 3, "all of them");
+        assert_eq!(first_kept(&[], at(60), KEEP), 0, "edge none held, none go");
     }
 
     #[test]
-    fn edge_an_intake_over_its_bytes_keeps_the_newest_half() {
-        let held = [(at(0), 40), (at(1), 40), (at(2), 40), (at(3), 40)];
+    fn failure_an_intake_over_its_bytes_removes_no_acknowledged_record() -> TestResult {
+        let (_dir, path) = filled(4)?;
+        let (intake, _) = open(&path)?;
+        let full = intake.bytes();
+        drop(intake);
+        // Opened again with room for one record of the four: as after a
+        // lower --intake-high-water-mib, or a file an earlier release left.
+        let (mut intake, records) = Intake::open(&path, keys(1), at(100), KEEP, full / 4)?;
         assert_eq!(
-            first_kept(&held, at(60), KEEP, 160),
+            (records.len(), intake.records(), intake.dropped()),
+            (4, 4, 0),
+            "failure opening an intake over its bound keeps every acknowledged record"
+        );
+        assert_eq!(
+            intake.trim(at(100), KEEP)?,
             0,
-            "exactly at the bound"
+            "failure retention removes no record inside it, whatever the size"
         );
+        let e = intake
+            .append(&[rec("edge-b", 9)])
+            .err()
+            .ok_or("an append past the bound was taken")?;
         assert_eq!(
-            first_kept(&held, at(60), KEEP, 159),
-            3,
-            "the newest that fit in 79"
+            (e.kind(), intake.refused()),
+            (std::io::ErrorKind::QuotaExceeded, (1, 1)),
+            "failure an append to a full intake is refused and counted: {e}"
         );
+        drop(intake);
+        let seqs: Vec<u64> = open(&path)?.1.iter().map(|r| r.seq).collect();
         assert_eq!(
-            first_kept(&held, at(60), KEEP, 30),
-            4,
-            "no record fits in half the bound"
+            seqs,
+            vec![1, 2, 3, 4],
+            "failure the file still holds all four"
         );
-        assert_eq!(
-            first_kept(&[], at(60), KEEP, 0),
-            0,
-            "edge an intake over its bytes keeps the newest half"
-        );
+        Ok(())
     }
 
     #[test]
     fn edge_opening_drops_the_records_past_the_retention() -> TestResult {
         let (_dir, path) = filled(3)?;
         let later = at(3) + KEEP;
-        let (intake, records) = Intake::open(&path, keys(1), later, KEEP, MAX_INTAKE_BYTES)?;
+        let (intake, records) = Intake::open(&path, keys(1), later, KEEP, DEFAULT_INTAKE_BYTES)?;
         let seqs: Vec<u64> = records.iter().map(|r| r.seq).collect();
         assert_eq!(seqs, vec![3], "received exactly three days before");
         assert_eq!(
@@ -1354,33 +1371,6 @@ mod tests {
         );
         drop(intake);
         assert_eq!(open(&path)?.1.len(), 1, "and they are gone from the file");
-        Ok(())
-    }
-
-    #[test]
-    fn success_trimming_rewrites_a_full_intake_to_its_newest_records() -> TestResult {
-        let (_dir, path) = filled(4)?;
-        let (mut intake, _) = open(&path)?;
-        let one = intake.bytes() / 4;
-        assert_eq!(
-            intake.trim(at(100), KEEP, intake.bytes())?,
-            0,
-            "at the bound"
-        );
-        assert_eq!(
-            intake.trim(at(100), KEEP, 4 * one - 1)?,
-            3,
-            "success trimming rewrites a full intake to its newest records"
-        );
-        assert_eq!(
-            (intake.records(), intake.dropped()),
-            (1, 3),
-            "success trimming rewrites a full intake to its newest records"
-        );
-        intake.append(&[rec("edge-a", 5)])?;
-        drop(intake);
-        let seqs: Vec<u64> = open(&path)?.1.iter().map(|r| r.seq).collect();
-        assert_eq!(seqs, vec![4, 5], "appends after a trim are kept");
         Ok(())
     }
 
@@ -1704,7 +1694,7 @@ mod filing_tests {
 
     /// The intake at `path`, opened at `at(100)`.
     fn open(path: &Path) -> Result<(Intake, Vec<IntakeRecord>), String> {
-        Intake::open(path, keys(), at(100), KEEP, MAX_INTAKE_BYTES)
+        Intake::open(path, keys(), at(100), KEEP, DEFAULT_INTAKE_BYTES)
     }
 
     /// An intake in a directory of its own that took the records 1 to `n`:
@@ -2235,11 +2225,7 @@ mod filing_tests {
     fn edge_records_the_bounds_removed_during_a_filing_are_not_counted_twice() -> TestResult {
         let (_dir, path, mut intake) = holding(4)?;
         let snapshot = intake.filing()?;
-        assert_eq!(
-            intake.trim(at(3) + KEEP, KEEP, MAX_INTAKE_BYTES)?,
-            2,
-            "edge two are removed"
-        );
+        assert_eq!(intake.trim(at(3) + KEEP, KEEP)?, 2, "edge two are removed");
         intake.append(&recs(5..=5))?;
         assert_eq!(
             intake.filed(snapshot.first(), snapshot.count())?,
@@ -2265,11 +2251,7 @@ mod filing_tests {
         let (_dir, path, mut intake) = holding(2)?;
         let snapshot = intake.filing()?;
         intake.append(&recs(3..=4))?;
-        assert_eq!(
-            intake.trim(at(4) + KEEP, KEEP, MAX_INTAKE_BYTES)?,
-            3,
-            "edge three removed"
-        );
+        assert_eq!(intake.trim(at(4) + KEEP, KEEP)?, 3, "edge three removed");
         assert_eq!(
             intake.filed(snapshot.first(), snapshot.count())?,
             0,
@@ -2296,11 +2278,7 @@ mod filing_tests {
         let (_dir, path, mut intake) = holding(2)?;
         let snapshot = intake.filing()?;
         intake.append(&recs(3..=5))?;
-        assert_eq!(
-            intake.trim(at(2) + KEEP, KEEP, MAX_INTAKE_BYTES)?,
-            1,
-            "edge one removed"
-        );
+        assert_eq!(intake.trim(at(2) + KEEP, KEEP)?, 1, "edge one removed");
         assert_eq!(
             intake.filed(snapshot.first(), snapshot.count())?,
             1,
