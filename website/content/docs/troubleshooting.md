@@ -1854,7 +1854,7 @@ A revocation list is different, because sipnab reads it again whenever it
 changes, as the user it dropped to:
 
 ```text
---api-revoked-file '/etc/sipnab/revoked': Permission denied (os error 13). user 'nobody', which this run dropped privileges to, cannot read it, and a revocation list sipnab cannot read revokes nothing. Make it readable by that user (for example root:<its group> 0640)
+--api-revoked-file '/etc/sipnab/revoked': Permission denied (os error 13). user 'nobody', which this run dropped privileges to, cannot read it, and sipnab refuses every token until it has read the list once. Make it readable by that user (for example root:<its group> 0640)
 ```
 
 The run stops with exit status 2. Make the file readable by the `--user`

@@ -4192,8 +4192,9 @@ fn confine_unprivileged(cli: &Cli, config: &Config) -> Result<(), PlanError> {
     unwritable_output_refusal(cli)?;
 
     // 16a''. A revocation list is re-read whenever it changes, so it cannot be
-    // read once before the drop, and an unreadable one revokes nothing: the
-    // verifier treats it as empty. Refuse the run instead.
+    // read once before the drop, and the verifier refuses every token until
+    // it has read the list once, so a list the dropped user cannot read would
+    // lock every client out. Refuse the run instead.
     revocation_file_refusal(cli)?;
 
     // 16b. Initialize syslog if --syslog is set
@@ -4593,9 +4594,9 @@ fn revocation_refusal(
         |user| format!("user '{user}', which this run dropped privileges to,"),
     );
     Some(format!(
-        "{flag} '{path}': {e}. {who} cannot read it, and a revocation list \
-         sipnab cannot read revokes nothing. Make it readable by that user \
-         (for example root:<its group> 0640)"
+        "{flag} '{path}': {e}. {who} cannot read it, and sipnab refuses \
+         every token until it has read the list once. Make it readable by that \
+         user (for example root:<its group> 0640)"
     ))
 }
 
@@ -17350,7 +17351,7 @@ mod secret_read_tests {
     }
 
     /// A revocation list the dropped user cannot open stops the run; a
-    /// missing one does not, because no list yet means nothing is revoked.
+    /// missing one does not, because an operator may create it later.
     #[test]
     fn an_unreadable_revocation_list_is_refused_and_a_missing_one_is_not() {
         let denied = Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
@@ -17358,12 +17359,19 @@ mod secret_read_tests {
         let text = refusal.unwrap_or_default();
         assert!(text.starts_with("--api-revoked-file '/etc/r': "), "{text}");
         assert!(text.contains("user 'nobody'"), "{text}");
-        assert!(text.contains("revokes nothing"), "{text}");
+        assert!(
+            text.contains("sipnab refuses every token until it has read the list once"),
+            "the refusal says what an unreadable list does since 0.5.301: {text}"
+        );
+        assert!(
+            !text.contains("revokes nothing"),
+            "an unreadable list no longer revokes nothing: {text}"
+        );
         let missing = Err(std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(
             revocation_refusal("--mcp-revoked-file", "/r", Some("nobody"), &missing),
             None,
-            "a list that does not exist yet revokes nothing and is accepted"
+            "a list that does not exist yet passes the check: the verifier refuses every token until it is created"
         );
         assert_eq!(
             revocation_refusal("--mcp-revoked-file", "/r", None, &Ok(())),

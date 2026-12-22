@@ -484,8 +484,9 @@ MCP, metrics and HEP certificates and keys, the HEP CA files and
 The exception is a revocation list, `--api-revoked-file` or
 `--mcp-revoked-file`. sipnab reads it again whenever it changes, as the user
 it dropped to, so that user must be able to read it. When it cannot, the run
-stops with exit status 2 right after the drop, because a list sipnab cannot
-read revokes nothing.
+stops with exit status 2 right after the drop: sipnab refuses every token
+until it has read the list once, so a list it cannot read would lock every
+client out. Before 0.5.301 such a list revoked nothing.
 
 A systemd unit with `User=sipnab` starts as `sipnab` and drops nothing, so
 there every file must be readable by `sipnab`. Give the service its own
