@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** the fleet token-identity fix (#1112) lands first; 0.5.301 follows at once.
+
 ### Added
 
 - **A fleet member reads its token file again when it changes, and warns before expiry.**
