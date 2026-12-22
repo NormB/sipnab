@@ -8,6 +8,22 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Fixed
+
+- **A fleet center no longer joins legs by a reused SDP origin or Via branch.**
+  - Was: a gateway's constant `o=` line or a phone's constant branch joined unrelated calls on two members at score 90 or 80.
+  - Effect: members flag origins and branches their own calls reuse; the center joins by neither when any record flags it.
+  - Effect: a branch ties legs only with the [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) `z9hG4bK` cookie and eight more characters, on members too.
+  - Docs: [Follow a call to its other legs on other members](docs/fleet.md#follow-a-call-to-its-other-legs-on-other-members)
+- **A fleet center searches a call's legs by call time and reads only matching records.**
+  - Was: it searched an hour of receive time around the source, so it silently missed a leg delivered late.
+  - Effect: `window_secs` is now the delivery delay searched after the call ended: default a day, up to a week.
+  - Effect: `members_waiting` names members whose spool still holds call records, so a missing leg may still arrive.
+  - Effect: each history file indexes its call keys per row group; a question skips other groups and never decodes call JSON.
+  - Docs: [Follow a call to its other legs on other members](docs/fleet.md#follow-a-call-to-its-other-legs-on-other-members)
+
 ## [0.5.301] - 2026-12-22
 
 ### Added

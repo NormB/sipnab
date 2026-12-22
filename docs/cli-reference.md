@@ -3444,7 +3444,7 @@ They exit `0` when the center answered whole, `1` when it left a file unread, re
 
 - `--member <ID>`: the member that pushed the call. Required.
 - `--call-id <CALL_ID>`: the call's Call-ID on that member. Required.
-- `--window-secs <SECS>`: the receive time searched on each side of the call's record, 60 to 86400 seconds. Default `3600`.
+- `--window-secs <SECS>`: how long after the call ended the center still searches for a leg's record, 60 to 604800 seconds. Default `86400`. The center searches by the call's own time, so it finds a record delivered late.
 
 It exits `0` when the center answered whole, `1` when it holds no such record, left a file unread, refused the question or did not answer, and `2` when it cannot use the center file. [Follow a call to its other legs on other members](fleet.md#follow-a-call-to-its-other-legs-on-other-members) is the how-to.
 

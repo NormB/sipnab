@@ -6938,6 +6938,26 @@ way.
 **What to do:** Move the file out of the directory and tell us, with the
 center's version.
 
+### `parquet: the key index {} does not parse`
+
+A reason in the `refused` list of `GET /v1/fleet/correlated`, after the
+file's path. The footer of the file holds a key index for a row group that
+is not whole: its name has no group number, its bits are not Base64, or
+they are not whole 32-byte blocks. The sealed layer authenticated the file,
+so the center wrote it this way. The center reads no record of the file for
+the question, rather than miss a leg the index would have pointed to.
+
+**What to do:** Move the file out of the directory and tell us, with the
+center's version.
+
+### `parquet: the file holds {} of the 7 columns a join reads`
+
+A reason in the `refused` list of `GET /v1/fleet/correlated`. The center
+checks a file's schema before this, so this does not happen. The message
+counts the columns of the call record schema the file holds.
+
+**What to do:** Tell us, with the center's version.
+
 ### `member must be 1 to {} letters, digits, '.', '_' or '-'`
 
 The `detail` of a `400` from `GET /v1/fleet/calls`: the `member` parameter is

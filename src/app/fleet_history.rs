@@ -161,6 +161,11 @@ pub trait Row: Clone + Sized {
     ///
     /// A row holds a value the schema cannot carry.
     fn columns(rows: &[Self]) -> Result<Vec<Column>, String>;
+    /// The values the key index of a file holds for this row
+    /// ([`INDEX_ENTRY_PREFIX`]); none for a class without one.
+    fn index_values(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
     /// The rows at the positions `rows` of one row group, in that order,
     /// from the group's `columns`. No value of another row is parsed or
     /// copied.
@@ -372,6 +377,10 @@ impl Row for IntakeRecord {
             .call_id
             .as_ref()
             .is_none_or(|call_id| call_id == call_id_of(self))
+    }
+
+    fn index_values(&self) -> Vec<Vec<u8>> {
+        super::fleet_correlate::index_of(call_id_of(self), self.keys.as_ref())
     }
 
     fn columns(rows: &[Self]) -> Result<Vec<Column>, String> {
@@ -1416,6 +1425,9 @@ fn encode_schema<R: Row>(
     if rows.is_empty() {
         return Err("no rows: a file holds at least one".to_string());
     }
+    // A file in an earlier release's schema is written as that release
+    // wrote it, without a key index.
+    let indexed = schema == R::SCHEMA;
     let schema = parquet::schema::parser::parse_message_type(schema).map_err(parquet_error)?;
     let mut properties = WriterProperties::builder()
         .set_created_by("sipnab".to_string())
@@ -1432,6 +1444,12 @@ fn encode_schema<R: Row>(
     for (index, cut) in group_cuts(&members, least, most).into_iter().enumerate() {
         let (chunk, after) = rest.split_at(cut.min(rest.len()));
         rest = after;
+        if indexed && let Some(filter) = key_index(chunk)? {
+            writer.append_key_value_metadata(parquet::file::metadata::KeyValue::new(
+                format!("{INDEX_ENTRY_PREFIX}{index}"),
+                filter,
+            ));
+        }
         let mut group = writer.next_row_group().map_err(parquet_error)?;
         let mut columns = R::columns(chunk)?;
         edit(index, &mut columns);
@@ -1446,6 +1464,41 @@ fn encode_schema<R: Row>(
         group.close().map_err(parquet_error)?;
     }
     writer.into_inner().map_err(parquet_error)
+}
+
+/// The prefix of the name of the footer entry that holds one row group's
+/// key index; the row group's number, from 0, follows it.
+///
+/// A key index is a split-block Bloom filter, the one Parquet writes for
+/// a column, over every value the group's rows give
+/// ([`Row::index_values`]), with its bit set in standard Base64. A
+/// question about a call's legs reads only the row groups whose index may
+/// hold a value the call carries ([`decode_keyed`]). It is kept in the
+/// footer, not in a column, so the file keeps the schema earlier releases
+/// read.
+pub const INDEX_ENTRY_PREFIX: &str = "sipnab.key_index.";
+
+/// The share of the values a key index answers "may hold" for when it
+/// does not.
+pub const KEY_INDEX_FPP: f64 = 0.01;
+
+/// The key index of the rows `rows` of one row group, as its footer
+/// entry holds it; `None` when they give no value.
+fn key_index<R: Row>(rows: &[R]) -> Result<Option<String>, String> {
+    use base64::Engine as _;
+    let values: Vec<Vec<u8>> = rows.iter().flat_map(Row::index_values).collect();
+    if values.is_empty() {
+        return Ok(None);
+    }
+    let distinct = u64::try_from(values.len()).unwrap_or(u64::MAX);
+    let mut filter = parquet::bloom_filter::Sbbf::new_with_ndv_fpp(distinct, KEY_INDEX_FPP)
+        .map_err(parquet_error)?;
+    for value in &values {
+        filter.insert(value.as_slice());
+    }
+    let mut bits = Vec::new();
+    filter.write_bitset(&mut bits).map_err(parquet_error)?;
+    Ok(Some(base64::engine::general_purpose::STANDARD.encode(bits)))
 }
 
 /// A send time as the file holds it: RFC 3339 in UTC with nine digits of
@@ -1810,6 +1863,184 @@ fn group_answers_where<R: Row>(
     let mut built = R::from_columns(&columns, &picked)?;
     built.retain(|row| query.wants_row(row));
     Ok(built)
+}
+
+/// One call record as a question about a call's legs reads it: what tells
+/// it from another record of its member, and what the join reads of it.
+/// The call's JSON is not read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyRow {
+    /// The member's delivery stream.
+    pub stream: String,
+    /// The record's position in that stream.
+    pub seq: u64,
+    /// When the member wrote it, on the member's clock.
+    pub sent_at: DateTime<Utc>,
+    /// What the join reads.
+    pub held: super::fleet_correlate::Held,
+}
+
+impl KeyRow {
+    /// The record `row` as a join reads it.
+    #[must_use]
+    pub fn of(row: IntakeRecord) -> Self {
+        Self {
+            held: super::fleet_correlate::Held {
+                call_id: call_id_of(&row).to_string(),
+                member: row.member,
+                received_at: row.received_at,
+                selected_by: row.selected_by,
+                keys: row.keys,
+            },
+            stream: row.stream,
+            seq: row.seq,
+            sent_at: row.sent_at,
+        }
+    }
+}
+
+/// What [`decode_keyed`] read.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct KeyedRead {
+    /// The records that answer the question, in the file's order.
+    pub rows: Vec<KeyRow>,
+    /// The row groups the file holds.
+    pub groups: usize,
+    /// The row groups that were read: those whose receive times and key
+    /// index do not rule out an answer.
+    pub groups_read: usize,
+}
+
+/// The key index of each row group of a file whose footer holds `entries`,
+/// by the group's number; a group without one is not in the map.
+fn key_indexes(
+    entries: &[parquet::file::metadata::KeyValue],
+) -> Result<BTreeMap<usize, parquet::bloom_filter::Sbbf>, String> {
+    use base64::Engine as _;
+    let mut out = BTreeMap::new();
+    for entry in entries {
+        let Some(group) = entry.key.strip_prefix(INDEX_ENTRY_PREFIX) else {
+            continue;
+        };
+        let bits = base64::engine::general_purpose::STANDARD
+            .decode(entry.value.as_deref().unwrap_or_default())
+            .ok()
+            // A split-block filter is whole blocks of 32 bytes, at least one.
+            .filter(|bits| !bits.is_empty() && bits.len() % 32 == 0);
+        let Some((group, bits)) = group.parse::<usize>().ok().zip(bits) else {
+            return Err(format!(
+                "parquet: the key index {} does not parse",
+                entry.key
+            ));
+        };
+        out.insert(group, parquet::bloom_filter::Sbbf::new(&bits));
+    }
+    Ok(out)
+}
+
+/// The call records of the Parquet file `bytes` that a join of a call reads:
+/// those received in the window of `query` that carry a value of `lookups`
+/// ([`super::fleet_correlate::CallKeys::lookups`]) or no keys at all
+/// ([`super::fleet_correlate::wanted`]).
+///
+/// A row group is read only when its receive times and its key index
+/// ([`INDEX_ENTRY_PREFIX`]) may hold such a record; a group without an index,
+/// of a file of release 0.5.300 or earlier, is read. Of a group that is
+/// read, only the columns a join needs are, never the call's JSON.
+///
+/// # Errors
+///
+/// `bytes` is not a Parquet file of the call records' schema, a key index
+/// does not parse, or a row that is read does not.
+pub fn decode_keyed(
+    bytes: Vec<u8>,
+    query: &Query,
+    lookups: &super::fleet_correlate::Lookups,
+) -> Result<KeyedRead, String> {
+    use parquet::file::reader::FileReader as _;
+    use parquet::file::serialized_reader::SerializedFileReader;
+    let reader = SerializedFileReader::new(bytes::Bytes::from(bytes)).map_err(parquet_error)?;
+    let places = columns_in::<IntakeRecord>(reader.metadata().file_metadata().schema_descr())?;
+    codecs_read(reader.metadata())?;
+    // The columns a join reads, by their place in CALLS_SCHEMA: every
+    // column before the call's JSON, at 7.
+    // `columns_in` refuses a file without them first.
+    let Some(columns) = places.get(..7) else {
+        return Err(format!(
+            "parquet: the file holds {} of the 7 columns a join reads",
+            places.len()
+        ));
+    };
+    let keys_column = places.get(COL_KEYS).copied();
+    let indexes = key_indexes(
+        reader
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .map_or(&[], Vec::as_slice),
+    )?;
+    let mut out = KeyedRead {
+        groups: reader.num_row_groups(),
+        ..KeyedRead::default()
+    };
+    for index in 0..reader.num_row_groups() {
+        let group = reader.get_row_group(index).map_err(parquet_error)?;
+        if !may_answer(&*group, query, None, &places) {
+            continue;
+        }
+        if let Some(filter) = indexes.get(&index)
+            && !lookups.iter().any(|value| filter.check(value.as_slice()))
+        {
+            continue;
+        }
+        out.groups_read += 1;
+        let rows = usize::try_from(group.metadata().num_rows())
+            .map_err(|_| "parquet: a row group has a negative row count".to_string())?;
+        let read = columns
+            .iter()
+            .chain(keys_column.as_ref())
+            .map(|&column| read_column(&*group, column, rows))
+            .collect::<Result<Vec<GroupColumn>, String>>()?;
+        let received = longs(&read, 0)?;
+        let members = texts(&read, 1)?;
+        let streams = texts(&read, 2)?;
+        let positions = longs(&read, 3)?;
+        let sent = texts(&read, 4)?;
+        let selected = texts(&read, 5)?;
+        let call_ids = texts(&read, 6)?;
+        let keys = keys_column.map(|_| texts(&read, 7)).transpose()?;
+        for row in 0..rows {
+            let received_at = DateTime::from_timestamp_nanos(long_at(received, row)?);
+            if query.from.is_some_and(|from| received_at < from)
+                || query.to.is_some_and(|to| received_at >= to)
+            {
+                continue;
+            }
+            let call_id = text(call_ids, row)?;
+            let keys: Option<super::fleet_correlate::CallKeys> = match keys {
+                Some(keys) => serde_json::from_slice(bytes_at(keys, row)?).map_err(|e| {
+                    format!("parquet: row {} has keys that are not keys: {e}", row + 1)
+                })?,
+                None => None,
+            };
+            if !super::fleet_correlate::wanted(&call_id, keys.as_ref(), lookups) {
+                continue;
+            }
+            out.rows.push(KeyRow {
+                stream: text(streams, row)?,
+                seq: count(long_at(positions, row)?),
+                sent_at: sent_time(sent, row)?,
+                held: super::fleet_correlate::Held {
+                    member: text(members, row)?,
+                    call_id,
+                    received_at,
+                    selected_by: text(selected, row)?,
+                    keys,
+                },
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// The `rows` values of column `column` of `group`, a column of 64-bit
@@ -2714,6 +2945,45 @@ impl History {
                     decoded.rows.into_iter().for_each(&mut *each);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => out.refused.push((file.rel.clone(), reason(&file.rel, &e))),
+            }
+        }
+        out
+    }
+
+    /// The call records of `files` that a join of a call with the index
+    /// lookups `lookups` reads ([`decode_keyed`]), each given to `each`,
+    /// with at most `max_files` files opened. A file that was removed since
+    /// it was listed is passed over.
+    pub fn scan_keyed(
+        &self,
+        files: &[Listed],
+        query: &Query,
+        lookups: &super::fleet_correlate::Lookups,
+        max_files: usize,
+        each: &mut dyn FnMut(KeyRow),
+    ) -> Scanned {
+        let mut out = Scanned::default();
+        for (index, file) in files.iter().enumerate() {
+            if out.files_read + out.refused.len() >= max_files {
+                out.files_not_read = files.len() - index;
+                break;
+            }
+            let read = match read_history_file(&self.dir.join(&file.rel)) {
+                Ok(bytes) => unseal(&file.rel, &bytes, &self.keys, Kind::Calls)
+                    .and_then(|parquet| {
+                        decode_keyed(parquet, query, lookups)
+                            .map_err(|e| format!("{}: {e}", file.rel))
+                    })
+                    .map_err(std::io::Error::other),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => Err(std::io::Error::other(format!("{}: {e}", file.rel))),
+            };
+            match read {
+                Ok(read) => {
+                    out.files_read += 1;
+                    read.rows.into_iter().for_each(&mut *each);
+                }
                 Err(e) => out.refused.push((file.rel.clone(), reason(&file.rel, &e))),
             }
         }
@@ -6286,6 +6556,344 @@ mod codec_tests {
         Ok(())
     }
 
+    /// `rows`, each with keys that name the Session-ID UUID
+    /// `<member>-<seq>`, one per call.
+    fn uniquely_keyed(rows: Vec<IntakeRecord>) -> Vec<IntakeRecord> {
+        rows.into_iter()
+            .map(|mut row| {
+                let mut keys = crate::app::fleet_correlate::CallKeys::bare(row.sent_at);
+                keys.session_ids = vec![format!("{}-{}", row.member, row.seq)];
+                row.keys = Some(keys);
+                row
+            })
+            .collect()
+    }
+
+    /// The lookups of a call that carries the Session-ID UUID `value`.
+    fn lookups_for(value: &str) -> crate::app::fleet_correlate::Lookups {
+        let mut keys = crate::app::fleet_correlate::CallKeys::bare(at_ms(0));
+        keys.session_ids = vec![value.to_string()];
+        keys.lookups("source@example.com")
+    }
+
+    /// The (member, seq) of each record `read` gave.
+    fn read_ids(read: &KeyedRead) -> Vec<(&str, u64)> {
+        read.rows
+            .iter()
+            .map(|r| (r.held.member.as_str(), r.seq))
+            .collect()
+    }
+
+    #[test]
+    fn success_the_key_index_reads_only_the_row_group_that_holds_the_value() -> TestResult {
+        // Ten members of 128 calls each: ten row groups.
+        let rows = uniquely_keyed(calls(10, 128));
+        let read = decode_keyed(encode(&rows)?, &every(), &lookups_for("edge-0007-5"))?;
+        assert_eq!(
+            (read.groups, read.groups_read),
+            (10, 1),
+            "one row group of ten may hold the value"
+        );
+        assert_eq!(
+            read_ids(&read),
+            [("edge-0007", 5)],
+            "of that group, only the record that shares it; its 127 neighbors are decoys"
+        );
+        let held = &read.rows[0].held;
+        assert_eq!(
+            (
+                held.call_id.as_str(),
+                held.keys.as_ref(),
+                held.selected_by.as_str()
+            ),
+            (
+                "call-edge-0007-5@example.com",
+                rows.iter()
+                    .find(|r| r.member == "edge-0007" && r.seq == 5)
+                    .and_then(|r| r.keys.as_ref()),
+                "failed"
+            ),
+            "the record as the join reads it"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_filed_history_is_searched_through_its_key_index() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let history = History::open(&dir.path().join("center.store"), keys(1))?;
+        let rows = uniquely_keyed(calls(4, 200));
+        history.file(&rows)?;
+        let files = history.list(CLASS_CALLS, &every())?;
+        let mut got = Vec::new();
+        let scanned = history.scan_keyed(
+            &files,
+            &every(),
+            &lookups_for("edge-0002-17"),
+            MAX_FILES_PER_QUESTION,
+            &mut |row| got.push((row.held.member, row.seq)),
+        );
+        assert!(scanned.complete(), "every file read: {scanned:?}");
+        assert_eq!(
+            got,
+            [("edge-0002".to_string(), 17)],
+            "the one record of 800 that shares the value"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_value_no_record_carries_reads_no_row_group() -> TestResult {
+        let rows = uniquely_keyed(calls(10, 128));
+        let read = decode_keyed(encode(&rows)?, &every(), &lookups_for("nobody"))?;
+        assert_eq!(
+            (read.groups_read, read.rows.len()),
+            (0, 0),
+            "no group is read for a value no record carries (the filter's \
+             false positives are 1 in 100 a group; this value is not one)"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_the_key_index_never_misses_a_value_a_record_carries() -> TestResult {
+        let rows = uniquely_keyed(calls(3, 300));
+        let file = encode(&rows)?;
+        for row in &rows {
+            let shared = format!("{}-{}", row.member, row.seq);
+            let read = decode_keyed(file.clone(), &every(), &lookups_for(&shared))?;
+            assert_eq!(
+                read_ids(&read),
+                [(row.member.as_str(), row.seq)],
+                "the record of {} at {} is found by its value",
+                row.member,
+                row.seq
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn edge_records_without_keys_are_always_read_so_they_are_counted() -> TestResult {
+        let mut rows = uniquely_keyed(calls(3, 128));
+        // The middle member is of release 0.5.299: no keys.
+        for row in rows.iter_mut().filter(|r| r.member == "edge-0001") {
+            row.keys = None;
+        }
+        let read = decode_keyed(encode(&rows)?, &every(), &lookups_for("nobody"))?;
+        assert_eq!(
+            (read.groups_read, read.rows.len()),
+            (1, 128),
+            "the group of the records without keys is read, and they are given"
+        );
+        assert!(
+            read.rows.iter().all(|r| r.held.keys.is_none()),
+            "every record given carries no keys"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_file_of_release_0_5_299_has_no_index_and_is_read_whole() -> TestResult {
+        let rows = calls(2, 128);
+        let read = decode_keyed(
+            encode_uncompressed(&rows)?,
+            &every(),
+            &lookups_for("nobody"),
+        )?;
+        assert_eq!(
+            (read.groups, read.groups_read, read.rows.len()),
+            (2, 2, 256),
+            "every group is read and every record is one without keys"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_the_key_index_reads_only_the_receive_window() -> TestResult {
+        let rows = uniquely_keyed(calls(1, 10));
+        let mut lookups = lookups_for("edge-0000-2");
+        lookups.extend(lookups_for("edge-0000-8"));
+        let window = Query {
+            from: Some(at_ms(5_000)),
+            ..every()
+        };
+        let read = decode_keyed(encode(&rows)?, &window, &lookups)?;
+        assert_eq!(
+            read_ids(&read),
+            [("edge-0000", 8)],
+            "the record received before the window is left out"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_a_key_index_that_does_not_parse_refuses_the_file() -> TestResult {
+        use parquet::file::metadata::KeyValue;
+        use parquet::file::reader::FileReader as _;
+        let file = encode(&uniquely_keyed(calls(1, 3)))?;
+        let reader =
+            parquet::file::serialized_reader::SerializedFileReader::new(bytes::Bytes::from(file))?;
+        let written = reader
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(
+            key_indexes(&written)?.len(),
+            1,
+            "a group of keyed records has an index"
+        );
+        // A writer that lost the bits, or wrote no Base64, or another name.
+        for (key, value) in [
+            (format!("{INDEX_ENTRY_PREFIX}0"), "AAAA"),
+            (format!("{INDEX_ENTRY_PREFIX}0"), "not base64!"),
+            (format!("{INDEX_ENTRY_PREFIX}x"), "AAAA"),
+        ] {
+            let entry = KeyValue::new(key.clone(), value.to_string());
+            assert_eq!(
+                key_indexes(&[entry]).err(),
+                Some(format!("parquet: the key index {key} does not parse")),
+                "refused, not read as if the index were empty: {key} = {value}"
+            );
+        }
+        let other = KeyValue::new("ARROW:schema".to_string(), "x".to_string());
+        assert!(
+            key_indexes(&[other])?.is_empty(),
+            "another entry of the footer is not an index"
+        );
+        Ok(())
+    }
+
+    /// FD-09's measure: a question about a call's legs over a history of
+    /// 1,000,000 call records, 2,000 members of 500 each over two hours,
+    /// read as release 0.5.300 read it (every record in the receive window
+    /// decoded whole, `call` JSON included) and through the key index.
+    /// Run it optimized:
+    /// `cargo test --profile corpus --lib --features fleet-store -- --ignored
+    /// a_legs_question_over_a_million_records`.
+    #[test]
+    #[ignore = "a measurement of about a minute; run it optimized, by name"]
+    fn a_legs_question_over_a_million_records() -> TestResult {
+        use crate::app::fleet_correlate::{CallKeys, DEFAULT_WINDOW_SECS, Held, legs, search_span};
+        const MEMBERS: usize = 2000;
+        const STEPS: i64 = 500;
+        // 14.4 s between a member's records: 500 of them span two hours.
+        const STEP_MS: i64 = 14_400;
+        let dir = tempfile::tempdir()?;
+        let history = History::open(&dir.path().join("center.store"), keys(1))?;
+        let keys_of = |member: usize, step: i64, at: DateTime<Utc>| {
+            let mut keys = CallKeys::bare(at - chrono::TimeDelta::seconds(2));
+            // The PBX's leg of the SBC's call shares its Session-ID.
+            let shared = if (member, step) == (1, 250) {
+                0
+            } else {
+                member
+            };
+            keys.session_ids = vec![format!("{shared:08x}{step:024x}")];
+            keys.via_branches = vec![format!("z9hG4bK-{member}-{step}-a1b2c3")];
+            keys.sdp_origins = vec![format!("- {} 1 IN IP4 192.0.2.10", member * 1000 + 7)];
+            let octet = |n: usize| u8::try_from(n % 250).unwrap_or_default();
+            keys.hop.dst = std::net::IpAddr::from([10, 0, octet(member / 250), octet(member)]);
+            keys
+        };
+        let started = std::time::Instant::now();
+        let mut batch = Vec::with_capacity(10_000);
+        for step in 0..STEPS {
+            for member in 0..MEMBERS {
+                let ms = step * STEP_MS + i64::try_from(member)?;
+                let mut row = call(&id(member), ms, u64::try_from(step)? + 1);
+                row.call["call_id"] = serde_json::json!(format!("c-{member}-{step}@example.com"));
+                row.keys = Some(keys_of(member, step, row.received_at));
+                batch.push(row);
+            }
+            if batch.len() >= 10_000 {
+                history.file(&std::mem::take(&mut batch))?;
+            }
+        }
+        history.file(&batch)?;
+        let files = history.list(CLASS_CALLS, &Query::all())?;
+        stderr_line!(
+            "filed 1,000,000 records in {} files in {:.1?}",
+            files.len(),
+            started.elapsed()
+        );
+        let source_at = at_ms(250 * STEP_MS);
+        let source = keys_of(0, 250, source_at);
+        let source_id = "c-0-250@example.com";
+        let want = [("edge-0001".to_string(), "c-1-250@example.com".to_string())];
+        let got = |held: &[Held]| -> Vec<(String, String)> {
+            legs(source_id, &id(0), &source, held)
+                .legs
+                .into_iter()
+                .map(|l| (l.member, l.call_id))
+                .collect()
+        };
+
+        // Release 0.5.300: the receive window of an hour on each side,
+        // every record in it decoded whole.
+        let window = chrono::TimeDelta::seconds(3600);
+        let before = Query {
+            from: Some(source_at - window),
+            to: Some(source_at + window),
+            ..Query::all()
+        };
+        let started = std::time::Instant::now();
+        let listed = history.list(CLASS_CALLS, &before)?;
+        let mut held = Vec::new();
+        let scanned = history.scan(&listed, &before, usize::MAX, &mut |row: IntakeRecord| {
+            held.push(KeyRow::of(row).held);
+        });
+        let before_legs = got(&held);
+        let before_took = started.elapsed();
+        assert!(scanned.complete(), "every file read: {scanned:?}");
+        assert_eq!(before_legs, want, "the old read finds the PBX's leg");
+        stderr_line!(
+            "before: {} records read in {} files, {before_took:.1?}",
+            held.len(),
+            scanned.files_read
+        );
+
+        // This release: the call's own time and a day of delivery delay,
+        // through the key index.
+        let (from, to) = search_span(&source, DEFAULT_WINDOW_SECS);
+        let after = Query {
+            from: Some(from),
+            to: Some(to),
+            ..Query::all()
+        };
+        let lookups = source.lookups(source_id);
+        let started = std::time::Instant::now();
+        let listed = history.list(CLASS_CALLS, &after)?;
+        let mut held = Vec::new();
+        let mut groups = (0, 0);
+        let mut read = 0;
+        for file in &listed {
+            let sealed = std::fs::read(history.dir().join(&file.rel))?;
+            let parquet = unseal(&file.rel, &sealed, &history.keys, Kind::Calls)?;
+            let got = decode_keyed(parquet, &after, &lookups)?;
+            groups.0 += got.groups;
+            groups.1 += got.groups_read;
+            read += 1;
+            held.extend(got.rows.into_iter().map(|r| r.held));
+        }
+        let after_legs = got(&held);
+        let after_took = started.elapsed();
+        assert_eq!(after_legs, want, "the key index finds the PBX's leg");
+        stderr_line!(
+            "after: {} records read in {read} files, {} of {} row groups, {after_took:.1?}",
+            held.len(),
+            groups.1,
+            groups.0
+        );
+        assert!(
+            after_took < before_took,
+            "the key index reads faster: {after_took:?} against {before_took:?}"
+        );
+        Ok(())
+    }
+
     #[test]
     fn edge_a_calls_file_of_release_0_5_299_reads_without_keys() -> TestResult {
         let rows = calls(1, 3);
@@ -6369,6 +6977,20 @@ mod codec_tests {
             (read.rows, read.groups_read < read.groups),
             (vec![rows[4].clone()], true),
             "success a point question finds its row by the known columns' statistics and filter"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_legs_question_reads_a_later_file_by_its_known_columns() -> TestResult {
+        let rows = uniquely_keyed(calls(2, 3));
+        let schema = widened(CALLS_SCHEMA, Some("member"), "required int64 shard;")?;
+        let file = written_later(&rows, &schema, COL_MEMBER, &Column::Longs(vec![7, 8]))?;
+        let read = decode_keyed(file, &every(), &lookups_for("edge-0001-2"))?;
+        assert_eq!(
+            read_ids(&read),
+            [("edge-0001", 2)],
+            "the record that shares the value, read by column name past the unknown column"
         );
         Ok(())
     }

@@ -31,6 +31,16 @@
 //! must come within [`MAX_CLOCK_SKEW_SECS`] of the source's. A record
 //! without keys is counted, never guessed at.
 //!
+//! The center holds only the calls members pushed, so it cannot see that a
+//! device reuses an SDP origin or a Via branch on calls it was never sent.
+//! Each member flags the values its own calls reuse ([`mark_reused`]), and
+//! the center joins by no flagged value.
+//!
+//! The center reads, for one question, only the records that share a value
+//! with the source ([`CallKeys::lookups`]), found through the key index of
+//! its history files, in the span the source's call time sets
+//! ([`search_span`]).
+//!
 //! # Bounds
 //!
 //! A list holds at most [`MAX_KEY_VALUES`] values of at most
@@ -96,9 +106,23 @@ pub struct CallKeys {
     /// nettype, addrtype and unicast address, separated by one space.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sdp_origins: Vec<String>,
-    /// The `branch` parameters of the Via headers of the dialog's INVITEs.
+    /// The `branch` parameters of the Via headers of the dialog's INVITEs
+    /// that can identify one transaction
+    /// ([`crate::sip::dialog_store::is_unique_branch`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub via_branches: Vec<String>,
+    /// The values of `sdp_origins` the member saw reused among the dialogs
+    /// it holds, by the rule of [`crate::sip::sdp_origin`]: two calls on
+    /// one hop at one time. The center joins by none of them. Empty from a
+    /// member of release 0.5.300 or earlier.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reused_sdp_origins: Vec<String>,
+    /// The values of `via_branches` the member saw on another of its
+    /// dialogs on the same hop, or on one that was not open at the same
+    /// time ([`branch_reused`]). The center joins by none of them. Empty
+    /// from a member of release 0.5.300 or earlier.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reused_via_branches: Vec<String>,
     /// Values left out: over [`MAX_KEY_BYTES`], or past [`MAX_KEY_VALUES`]
     /// in their list.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -157,13 +181,8 @@ impl CallKeys {
         );
         let sdp_origins = bounded(
             crate::sip::dialog_store::dialog_origin_keys(dialog)
-                .into_iter()
-                .map(|k| {
-                    format!(
-                        "{} {} {} {} {}",
-                        k.username, k.sess_id, k.nettype, k.addrtype, k.unicast_address
-                    )
-                }),
+                .iter()
+                .map(origin_text),
             &mut left_out,
         );
         let via_branches = bounded(
@@ -172,6 +191,7 @@ impl CallKeys {
                 .filter(|m| m.is_request && m.method.as_ref() == Some(&SipMethod::Invite))
                 .flat_map(|m| m.via_headers())
                 .filter_map(crate::sip::dialog_store::extract_via_branch)
+                .filter(|b| crate::sip::dialog_store::is_unique_branch(b))
                 .map(str::to_string),
             &mut left_out,
         );
@@ -190,6 +210,8 @@ impl CallKeys {
             related_icids,
             sdp_origins,
             via_branches,
+            reused_sdp_origins: Vec::new(),
+            reused_via_branches: Vec::new(),
             left_out,
         }
     }
@@ -212,12 +234,14 @@ impl CallKeys {
             related_icids: Vec::new(),
             sdp_origins: Vec::new(),
             via_branches: Vec::new(),
+            reused_sdp_origins: Vec::new(),
+            reused_via_branches: Vec::new(),
             left_out: 0,
         }
     }
 
     /// The lists, each with its name, in the order of the JSON.
-    fn lists(&self) -> [(&'static str, &[String]); 6] {
+    fn lists(&self) -> [(&'static str, &[String]); 8] {
         [
             ("session_ids", &self.session_ids),
             ("x_call_ids", &self.x_call_ids),
@@ -225,7 +249,40 @@ impl CallKeys {
             ("related_icids", &self.related_icids),
             ("sdp_origins", &self.sdp_origins),
             ("via_branches", &self.via_branches),
+            ("reused_sdp_origins", &self.reused_sdp_origins),
+            ("reused_via_branches", &self.reused_via_branches),
         ]
+    }
+
+    /// Every identifier value of the keys, each with the list it is in, as
+    /// the center's key index holds them ([`index_value`]): the reuse
+    /// flags are left out, as they join nothing.
+    pub fn index_values(&self) -> impl Iterator<Item = Vec<u8>> + '_ {
+        self.lists()
+            .into_iter()
+            .take(6)
+            .flat_map(|(name, values)| values.iter().map(move |v| index_value(name, v)))
+    }
+
+    /// The values the center looks up in its key index ([`index_of`]) to
+    /// find every record a join of the keys of the call `call_id` reads
+    /// ([`legs`]): each identifier, under the list or lists that a record
+    /// joined by it holds it in, and [`UNKEYED_INDEX`], so records without
+    /// keys are counted.
+    #[must_use]
+    pub fn lookups(&self, call_id: &str) -> Lookups {
+        let mut out: Lookups = [UNKEYED_INDEX.to_vec(), index_value("x_call_ids", call_id)].into();
+        let mut add = |list: &str, values: &[String]| {
+            out.extend(values.iter().map(|v| index_value(list, v)));
+        };
+        add("call_id", &self.x_call_ids);
+        add("session_ids", &self.session_ids);
+        add("icids", &self.icids);
+        add("icids", &self.related_icids);
+        add("related_icids", &self.icids);
+        add("sdp_origins", &self.sdp_origins);
+        add("via_branches", &self.via_branches);
+        out
     }
 
     /// Check keys a member sent: the bounds of [`CallKeys::of`], and a last
@@ -265,6 +322,160 @@ impl CallKeys {
     }
 }
 
+/// What the center's key index holds for a call record without keys, so a
+/// question about a call's legs reads, and counts, such records.
+pub const UNKEYED_INDEX: &[u8] = b"\0unkeyed";
+
+/// The values a question looks up in the center's key index.
+pub type Lookups = std::collections::HashSet<Vec<u8>>;
+
+/// The values the center's key index holds for the call record of the call
+/// `call_id` with `keys`: its Call-ID under `call_id` and
+/// [`CallKeys::index_values`], or [`UNKEYED_INDEX`] when it has no keys.
+#[must_use]
+pub fn index_of(call_id: &str, keys: Option<&CallKeys>) -> Vec<Vec<u8>> {
+    match keys {
+        Some(keys) => std::iter::once(index_value("call_id", call_id))
+            .chain(keys.index_values())
+            .collect(),
+        None => vec![UNKEYED_INDEX.to_vec()],
+    }
+}
+
+/// Whether the record of the call `call_id` with `keys` is one a join of a
+/// call with the index lookups `lookups` ([`CallKeys::lookups`]) reads: it
+/// carries no keys, so is counted, or holds one of the values looked up.
+#[must_use]
+pub fn wanted(call_id: &str, keys: Option<&CallKeys>, lookups: &Lookups) -> bool {
+    match keys {
+        None => true,
+        Some(keys) => {
+            lookups.contains(&index_value("call_id", call_id))
+                || keys.index_values().any(|v| lookups.contains(&v))
+        }
+    }
+}
+
+/// One identifier `value` of the list `list` as the center's key index
+/// holds it: the list's name, a zero byte, and the value. The list is part
+/// of it because only some lists join each other.
+#[must_use]
+pub fn index_value(list: &str, value: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(list.len() + 1 + value.len());
+    out.extend_from_slice(list.as_bytes());
+    out.push(0);
+    out.extend_from_slice(value.as_bytes());
+    out
+}
+
+/// An origin tuple as [`CallKeys::sdp_origins`] holds it.
+fn origin_text(k: &crate::sip::sdp::SdpOriginKey) -> String {
+    format!(
+        "{} {} {} {} {}",
+        k.username, k.sess_id, k.nettype, k.addrtype, k.unicast_address
+    )
+}
+
+/// Whether `carriers`, every dialog or record that carries one Via
+/// branch, show the branch reused: two of them on the same hop, or two
+/// whose lifetimes come no nearer than `slack` of each other.
+///
+/// RFC 3261 makes a branch unique to one transaction, across space and
+/// time. The legs one transaction crosses are on different hops and open
+/// at the same time; a user agent that repeats a branch sends its calls
+/// on one hop, or one after another.
+#[must_use]
+pub fn branch_reused(
+    carriers: &[crate::sip::sdp_origin::OriginCarrier],
+    slack: chrono::TimeDelta,
+) -> bool {
+    let mut hops: Vec<_> = carriers.iter().map(|c| c.hop()).collect();
+    hops.sort_unstable();
+    if hops.windows(2).any(|w| w[0] == w[1]) {
+        return true;
+    }
+    // Some two lifetimes are apart exactly when the latest start is past
+    // the earliest end.
+    let latest_start = carriers.iter().map(|c| c.start).max();
+    let earliest_end = carriers.iter().map(|c| c.end).min();
+    matches!((latest_start, earliest_end), (Some(s), Some(e)) if s > e + slack)
+}
+
+/// Set the reuse flags ([`CallKeys::reused_sdp_origins`] and
+/// [`CallKeys::reused_via_branches`]) of each of `keys`, which a member
+/// built from dialogs of `store`, from one pass over every dialog `store`
+/// holds. A dialog's SDP is read only when some of `keys` carries an
+/// origin.
+pub fn mark_reused<'k>(
+    store: &crate::sip::dialog_store::DialogStore,
+    keys: impl IntoIterator<Item = &'k mut CallKeys>,
+) {
+    use crate::sip::sdp_origin::OriginCarrier;
+    use std::collections::HashMap;
+    let mut keys: Vec<&mut CallKeys> = keys.into_iter().collect();
+    let mut origins: HashMap<String, Vec<OriginCarrier>> = keys
+        .iter()
+        .flat_map(|k| k.sdp_origins.iter().cloned())
+        .map(|o| (o, Vec::new()))
+        .collect();
+    let mut branches: HashMap<String, Vec<OriginCarrier>> = keys
+        .iter()
+        .flat_map(|k| k.via_branches.iter().cloned())
+        .map(|b| (b, Vec::new()))
+        .collect();
+    if origins.is_empty() && branches.is_empty() {
+        return;
+    }
+    for dialog in store.iter() {
+        let carrier = OriginCarrier::of(dialog);
+        if !origins.is_empty() {
+            for key in crate::sip::dialog_store::dialog_origin_keys(dialog) {
+                if let Some(list) = origins.get_mut(&origin_text(&key)) {
+                    list.push(carrier);
+                }
+            }
+        }
+        if !branches.is_empty() {
+            let mut seen = BTreeSet::new();
+            for branch in dialog
+                .messages
+                .iter()
+                .filter(|m| m.is_request && m.method.as_ref() == Some(&SipMethod::Invite))
+                .flat_map(|m| m.via_headers())
+                .filter_map(crate::sip::dialog_store::extract_via_branch)
+            {
+                if seen.insert(branch)
+                    && let Some(list) = branches.get_mut(branch)
+                {
+                    list.push(carrier);
+                }
+            }
+        }
+    }
+    for k in &mut keys {
+        k.reused_sdp_origins = k
+            .sdp_origins
+            .iter()
+            .filter(|o| {
+                origins
+                    .get(*o)
+                    .is_some_and(|c| crate::sip::sdp_origin::origin_reused(c))
+            })
+            .cloned()
+            .collect();
+        k.reused_via_branches = k
+            .via_branches
+            .iter()
+            .filter(|b| {
+                branches
+                    .get(*b)
+                    .is_some_and(|c| branch_reused(c, chrono::TimeDelta::zero()))
+            })
+            .cloned()
+            .collect();
+    }
+}
+
 /// `values` sorted, each once, without the empty ones, at most
 /// [`MAX_KEY_VALUES`] of at most [`MAX_KEY_BYTES`] bytes; each value left out
 /// for a bound is added to `left_out`. Each control character becomes
@@ -293,12 +504,101 @@ fn bounded(values: impl Iterator<Item = String>, left_out: &mut u64) -> Vec<Stri
 /// come within this of the source's (`within_skew`).
 pub const MAX_CLOCK_SKEW_SECS: i64 = 300;
 
-/// The receive-time window searched on each side of the source's receipt,
-/// in seconds, when a question gives none.
-pub const DEFAULT_WINDOW_SECS: i64 = 3600;
+/// How long after the source's call ended a leg's record may have been
+/// received and still be searched, in seconds, when a question gives none
+/// ([`search_span`]): a day, so a member that delivered late after an
+/// outage of the center or of its link is still read.
+pub const DEFAULT_WINDOW_SECS: i64 = 86_400;
 
 /// The narrowest and the widest `window_secs` a question may give.
-pub const WINDOW_SECS_RANGE: std::ops::RangeInclusive<i64> = 60..=86_400;
+pub const WINDOW_SECS_RANGE: std::ops::RangeInclusive<i64> = 60..=604_800;
+
+/// The receive times, on the center's clock, searched for the legs of the
+/// call whose keys are `source`, with `window_secs` of delivery delay
+/// allowed: from `2 ×` [`MAX_CLOCK_SKEW_SECS`] before the call's first
+/// message to [`MAX_CLOCK_SKEW_SECS`] plus `window_secs` after its last.
+///
+/// The span is set by the call's own time, not by when the center received
+/// the source, so a source or a leg delivered late is found alike. A leg
+/// joins only when it ends no earlier than the skew before the source
+/// starts ([`legs`]), and a member pushes a call once it has ended, on a
+/// clock up to the skew from the center's: so no leg's record is received
+/// before the span starts.
+#[must_use]
+pub fn search_span(source: &CallKeys, window_secs: i64) -> (DateTime<Utc>, DateTime<Utc>) {
+    let skew = chrono::TimeDelta::seconds(MAX_CLOCK_SKEW_SECS);
+    (
+        source.first_at - skew - skew,
+        source.last_at + skew + chrono::TimeDelta::seconds(window_secs),
+    )
+}
+
+/// The receive times searched for the legs of the call whose keys are
+/// `source`, whose record the center received at `received_at`: the span
+/// its call time sets ([`search_span`]), and `window_secs` on each side of
+/// its receipt. One span when the two meet, else both, the call time's
+/// first.
+///
+/// The second span holds the legs of a call whose time is not the
+/// center's: a member that reads a capture file or a replay pushes calls
+/// whose messages are days or years older than their receipt, and their
+/// other legs arrive at the same time.
+#[must_use]
+pub fn search_spans(
+    source: &CallKeys,
+    received_at: DateTime<Utc>,
+    window_secs: i64,
+) -> Vec<(DateTime<Utc>, DateTime<Utc>)> {
+    let window = chrono::TimeDelta::seconds(window_secs);
+    let by_call = search_span(source, window_secs);
+    let by_receipt = (received_at - window, received_at + window);
+    if by_call.0 <= by_receipt.1 && by_receipt.0 <= by_call.1 {
+        vec![(by_call.0.min(by_receipt.0), by_call.1.max(by_receipt.1))]
+    } else {
+        vec![by_call, by_receipt]
+    }
+}
+
+/// The most members one answer lists in `members_waiting`, in member order;
+/// `total_waiting` counts all.
+pub const MAX_WAITING: usize = 100;
+
+/// A member whose newest heartbeat says call records are waiting in its
+/// spool: legs it holds may not have reached the center yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Waiting {
+    /// The member.
+    pub member: String,
+    /// Sealed files of call records waiting to be delivered, as it said.
+    pub waiting_call_batches: u64,
+    /// When the oldest waiting file was written, on the member's clock,
+    /// as it said; `None` when it did not say.
+    pub oldest_waiting_at: Option<String>,
+}
+
+/// The members of `members` (each its id and the inventory its newest
+/// heartbeat carried) that report call records waiting in their spool
+/// (`fleet_report.waiting_call_batches` above 0). A member that does not
+/// report it, of an earlier release, is not listed.
+#[must_use]
+pub fn waiting<'a>(
+    members: impl IntoIterator<Item = (&'a str, &'a serde_json::Value)>,
+) -> Vec<Waiting> {
+    members
+        .into_iter()
+        .filter_map(|(member, inventory)| {
+            let report = &inventory["fleet_report"];
+            let batches = report["waiting_call_batches"].as_u64().filter(|n| *n > 0)?;
+            Some(Waiting {
+                member: member.to_string(),
+                waiting_call_batches: batches,
+                oldest_waiting_at: report["oldest_waiting_at"]
+                    .as_str()
+                    .map(|at| at.chars().take(64).collect()),
+            })
+        })
+        .collect()
+}
 
 /// The most legs one answer lists, the strongest first.
 pub const MAX_LEGS: usize = 100;
@@ -376,7 +676,8 @@ fn share(a: &[String], b: &[String]) -> bool {
 /// `candidate_id`) to the source `source` (Call-ID `source_id`), in the
 /// order of the member's own correlation, with the timing guess and the
 /// topology-hiding strategies left out; `None` when none does.
-/// `origin_joins` is the SDP origin rule's answer for the pair.
+/// `origin_joins` and `branch_joins` say whether the pair shares an SDP
+/// origin, and a Via branch, that [`legs`] lets join.
 #[must_use]
 pub fn strongest(
     source_id: &str,
@@ -384,6 +685,7 @@ pub fn strongest(
     candidate_id: &str,
     candidate: &CallKeys,
     origin_joins: bool,
+    branch_joins: bool,
 ) -> Option<CorrelationReason> {
     // RFC 7989: set intersection of the correlatable UUIDs.
     if share(&source.session_ids, &candidate.session_ids) {
@@ -405,7 +707,7 @@ pub fn strongest(
     if share(&source.icids, &candidate.icids) {
         return Some(CorrelationReason::ChargingVectorIcid);
     }
-    if share(&source.via_branches, &candidate.via_branches) {
+    if branch_joins {
         return Some(CorrelationReason::ViaBranch);
     }
     None
@@ -415,8 +717,18 @@ pub fn strongest(
 /// whose lifetime comes within [`MAX_CLOCK_SKEW_SECS`] of the source's and
 /// that [`strongest`] joins. A member's record of one call held twice (it
 /// changed after it was pushed) counts once, its newest. The source's own
-/// records are left out. A shared SDP origin joins only by the rule of
-/// [`crate::sip::sdp_origin`] over every record in `held` that carries it.
+/// records are left out.
+///
+/// `held` must hold every record that carries a value the source carries
+/// ([`CallKeys::lookups`]), so the reuse rules below see every carrier:
+/// - A shared SDP origin joins only when no record that carries it, the
+///   source's included, flags it reused ([`CallKeys::reused_sdp_origins`]),
+///   and by the rule of [`crate::sip::sdp_origin`] over every record in
+///   `held` that carries it.
+/// - A shared Via branch joins only when it has the RFC 3261 cookie and
+///   eight characters after it, no record that carries it flags it reused,
+///   and [`branch_reused`] does not find it reused, with the clock skew as
+///   slack, over every record in `held` that carries it.
 #[must_use]
 pub fn legs(source_id: &str, source_member: &str, source: &CallKeys, held: &[Held]) -> Found {
     use std::collections::BTreeMap;
@@ -445,18 +757,42 @@ pub fn legs(source_id: &str, source_member: &str, source: &CallKeys, held: &[Hel
         })
         .collect();
     found.keyed = keyed.len();
-    // The origins of the source that the rule lets join: not reused among
-    // every keyed record and the source.
+    let every = || std::iter::once(source).chain(keyed.iter().map(|(_, keys)| *keys));
+    // The origins of the source that the rules let join: flagged by no
+    // record that carries them, and not reused among those records.
     let joinable: Vec<&String> = source
         .sdp_origins
         .iter()
         .filter(|origin| {
-            let carriers: Vec<_> = std::iter::once(source)
-                .chain(keyed.iter().map(|(_, keys)| *keys))
+            let carrying: Vec<&CallKeys> = every()
                 .filter(|keys| keys.sdp_origins.contains(origin))
-                .map(carrier)
                 .collect();
-            !crate::sip::sdp_origin::origin_reused(&carriers)
+            !carrying
+                .iter()
+                .any(|keys| keys.reused_sdp_origins.contains(origin))
+                && !crate::sip::sdp_origin::origin_reused(
+                    &carrying.iter().map(|k| carrier(k)).collect::<Vec<_>>(),
+                )
+        })
+        .collect();
+    let skew = chrono::TimeDelta::seconds(MAX_CLOCK_SKEW_SECS);
+    let branches: Vec<&String> = source
+        .via_branches
+        .iter()
+        .filter(|branch| {
+            if !crate::sip::dialog_store::is_unique_branch(branch) {
+                return false;
+            }
+            let carrying: Vec<&CallKeys> = every()
+                .filter(|keys| keys.via_branches.contains(branch))
+                .collect();
+            !carrying
+                .iter()
+                .any(|keys| keys.reused_via_branches.contains(branch))
+                && !branch_reused(
+                    &carrying.iter().map(|k| carrier(k)).collect::<Vec<_>>(),
+                    skew,
+                )
         })
         .collect();
     let mut legs: Vec<Leg> = keyed
@@ -465,7 +801,15 @@ pub fn legs(source_id: &str, source_member: &str, source: &CallKeys, held: &[Hel
         .filter_map(|(record, keys)| {
             let origin_joins = joinable.iter().any(|o| keys.sdp_origins.contains(o))
                 && crate::sip::sdp_origin::lifetimes_overlap(&carrier(source), &carrier(keys));
-            let reason = strongest(source_id, source, &record.call_id, keys, origin_joins)?;
+            let branch_joins = branches.iter().any(|b| keys.via_branches.contains(b));
+            let reason = strongest(
+                source_id,
+                source,
+                &record.call_id,
+                keys,
+                origin_joins,
+                branch_joins,
+            )?;
             Some(Leg {
                 member: record.member.clone(),
                 call_id: record.call_id.clone(),
@@ -497,14 +841,16 @@ pub fn legs(source_id: &str, source_member: &str, source: &CallKeys, held: &[Hel
 }
 
 /// What `GET /v1/fleet/correlated` asks: the source record, by its member
-/// and its Call-ID, and the receive-time window searched around it.
+/// and its Call-ID, and the delivery delay searched past its call
+/// ([`search_span`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegQuery {
     /// `member`: the member that pushed the source record.
     pub member: String,
     /// `call_id`: the source's Call-ID on that member.
     pub call_id: String,
-    /// `window_secs`: searched on each side of the source's receipt.
+    /// `window_secs`: how long after the source's call ended a leg's
+    /// record may have been received ([`search_span`]).
     pub window_secs: i64,
 }
 
@@ -897,11 +1243,11 @@ mod tests {
     fn failure_a_decoy_with_similar_timing_and_no_shared_identifier_is_not_joined() {
         let source = keys(0, |k| {
             k.session_ids = owned(&[U1]);
-            k.via_branches = owned(&["z9hG4bKa"]);
+            k.via_branches = owned(&["z9hG4bK-a-123456"]);
         });
         let decoy = keys(0, |k| {
             k.session_ids = owned(&[U2]);
-            k.via_branches = owned(&["z9hG4bKd"]);
+            k.via_branches = owned(&["z9hG4bK-d-123456"]);
         });
         let found = legs(
             "a@sbc",
@@ -941,12 +1287,19 @@ mod tests {
             ),
             (
                 "via_branch",
-                keys(0, |k| k.via_branches = owned(&["z9hG4bK1"])),
-                keys(0, |k| k.via_branches = owned(&["z9hG4bK1"])),
+                keys(0, |k| k.via_branches = owned(&[BRANCH])),
+                keys(0, |k| {
+                    k.via_branches = owned(&[BRANCH]);
+                    k.hop.dst = IpAddr::from([192, 0, 2, 30]);
+                }),
             ),
         ];
         let scores = [100, 100, 95, 85, 80];
         for ((strategy, source, other), score) in cases.into_iter().zip(scores) {
+            assert!(
+                wanted("b@pbx", Some(&other), &source.lookups("a@sbc")),
+                "the key index finds the {strategy} leg"
+            );
             let found = legs(
                 "a@sbc",
                 "sbc",
@@ -965,7 +1318,7 @@ mod tests {
     fn success_the_strongest_shared_identifier_names_the_leg() {
         let source = keys(0, |k| {
             k.icids = owned(&["i1"]);
-            k.via_branches = owned(&["z9hG4bK1"]);
+            k.via_branches = owned(&["z9hG4bK-1-123456"]);
             k.session_ids = owned(&[U1]);
         });
         let found = legs(
@@ -1015,6 +1368,247 @@ mod tests {
             found.legs.is_empty(),
             "two calls on one hop reuse the origin: {found:?}"
         );
+    }
+
+    #[test]
+    fn failure_a_constant_origin_on_two_members_joins_nothing_when_one_flags_it() {
+        // A gateway writes one o= line into every call. The SBC member sees
+        // two of its calls at once on one hop, so flags the origin; the
+        // center holds one call of each member, which alone look like one
+        // session on two hops.
+        let flagged = |start, dst| {
+            let mut k = origin(start, dst, ORIGIN);
+            k.reused_sdp_origins = owned(&[ORIGIN]);
+            k
+        };
+        let plain = origin(0, [192, 0, 2, 30], ORIGIN);
+        let found = legs(
+            "a",
+            "sbc",
+            &flagged(0, [192, 0, 2, 20]),
+            &[held("pbx", "b", 1, Some(plain.clone()))],
+        );
+        assert!(
+            found.legs.is_empty(),
+            "the source's member flags the origin: {found:?}"
+        );
+        let found = legs(
+            "b",
+            "pbx",
+            &plain,
+            &[held("sbc", "a", 1, Some(flagged(0, [192, 0, 2, 20])))],
+        );
+        assert!(
+            found.legs.is_empty(),
+            "the candidate's member flags the origin: {found:?}"
+        );
+    }
+
+    #[test]
+    fn failure_an_origin_a_third_record_flags_joins_nothing() {
+        let source = origin(0, [192, 0, 2, 20], ORIGIN);
+        let mut third = origin(0, [192, 0, 2, 40], ORIGIN);
+        third.reused_sdp_origins = owned(&[ORIGIN]);
+        let held = [
+            held("pbx", "b", 1, Some(origin(0, [192, 0, 2, 30], ORIGIN))),
+            held("gw", "c", 1, Some(third)),
+        ];
+        let found = legs("a", "sbc", &source, &held);
+        assert!(
+            found.legs.is_empty(),
+            "a member that saw the origin reused rules it out for every join: {found:?}"
+        );
+    }
+
+    /// A branch of the RFC 3261 cookie and enough characters to tie.
+    const BRANCH: &str = "z9hG4bK-776asdhds";
+
+    /// Keys carrying the branch `b` on the hop to `dst`, open from
+    /// `at(start)`.
+    fn branch(start: i64, dst: [u8; 4], b: &str) -> CallKeys {
+        keys(start, |k| {
+            k.via_branches = owned(&[b]);
+            k.hop.dst = IpAddr::from(dst);
+        })
+    }
+
+    #[test]
+    fn success_a_via_branch_joins_legs_on_two_hops_at_one_time() {
+        let found = legs(
+            "a",
+            "sbc",
+            &branch(0, [192, 0, 2, 20], BRANCH),
+            &[held(
+                "pbx",
+                "b",
+                1,
+                Some(branch(0, [192, 0, 2, 30], BRANCH)),
+            )],
+        );
+        assert_eq!(
+            named(&found),
+            [("pbx", "b", "via_branch", 80)],
+            "one transaction, two hops"
+        );
+    }
+
+    #[test]
+    fn failure_a_via_branch_without_the_cookie_or_too_short_joins_nothing() {
+        // A member of release 0.5.300 or earlier sent every branch.
+        for weak in ["z9hG4bK1", "z9hG4bK1234567", "a1b2c3d4e5f6a7b8"] {
+            let found = legs(
+                "a",
+                "sbc",
+                &branch(0, [192, 0, 2, 20], weak),
+                &[held("pbx", "b", 1, Some(branch(0, [192, 0, 2, 30], weak)))],
+            );
+            assert!(found.legs.is_empty(), "{weak} ties nothing: {found:?}");
+        }
+    }
+
+    #[test]
+    fn failure_a_via_branch_a_member_flags_joins_nothing() {
+        let mut flagged = branch(0, [192, 0, 2, 30], BRANCH);
+        flagged.reused_via_branches = owned(&[BRANCH]);
+        let found = legs(
+            "a",
+            "sbc",
+            &branch(0, [192, 0, 2, 20], BRANCH),
+            &[held("pbx", "b", 1, Some(flagged))],
+        );
+        assert!(found.legs.is_empty(), "flagged reused: {found:?}");
+    }
+
+    #[test]
+    fn failure_a_constant_via_branch_the_center_sees_reused_joins_nothing() {
+        let source = branch(0, [192, 0, 2, 20], BRANCH);
+        // Two calls on the PBX's one hop: the branch is a constant.
+        let held_on_one_hop = [
+            held("pbx", "b", 1, Some(branch(0, [192, 0, 2, 30], BRANCH))),
+            held("pbx", "c", 1, Some(branch(0, [192, 0, 2, 30], BRANCH))),
+        ];
+        let found = legs("a", "sbc", &source, &held_on_one_hop);
+        assert!(found.legs.is_empty(), "two calls on one hop: {found:?}");
+        // A call an hour later carries it too: one transaction is not
+        // open an hour apart.
+        let later = [
+            held("pbx", "b", 1, Some(branch(0, [192, 0, 2, 30], BRANCH))),
+            held("gw", "c", 3601, Some(branch(3600, [192, 0, 2, 40], BRANCH))),
+        ];
+        let found = legs("a", "sbc", &source, &later);
+        assert!(found.legs.is_empty(), "an hour apart: {found:?}");
+    }
+
+    #[test]
+    fn edge_branch_reuse_allows_the_clock_skew_as_slack() {
+        let c = |start: i64, dst: u8| carrier(&branch(start, [192, 0, 2, dst], BRANCH));
+        let skew = chrono::TimeDelta::seconds(MAX_CLOCK_SKEW_SECS);
+        // The first ends at at(1); the second starts at the bound.
+        assert!(
+            !branch_reused(&[c(0, 20), c(1 + MAX_CLOCK_SKEW_SECS, 30)], skew),
+            "apart by the skew: not reused"
+        );
+        assert!(
+            branch_reused(&[c(0, 20), c(2 + MAX_CLOCK_SKEW_SECS, 30)], skew),
+            "apart by more than the skew: reused"
+        );
+        assert!(
+            branch_reused(&[c(0, 20), c(0, 20)], chrono::TimeDelta::zero()),
+            "one hop: reused"
+        );
+        assert!(
+            !branch_reused(&[c(0, 20)], chrono::TimeDelta::zero()),
+            "one carrier: not reused"
+        );
+    }
+
+    /// A store holding the INVITEs `calls`, each (Call-ID, Via branch,
+    /// origin, receiving address, second it was sent).
+    fn member_store(
+        calls: &[(&str, &str, &str, [u8; 4], i64)],
+    ) -> crate::sip::dialog_store::DialogStore {
+        let mut store = crate::sip::dialog_store::DialogStore::new(100, false);
+        for (call_id, branch, origin, dst, secs) in calls {
+            let via = format!("Via: SIP/2.0/UDP 192.0.2.10:5060;branch={branch}");
+            let body = sdp(origin);
+            let length = format!("Content-Length: {}", body.len());
+            let raw = crate::test_utils::build_sip_message(
+                "INVITE sip:+12025550102@example.com SIP/2.0",
+                &[
+                    via.as_str(),
+                    "From: <sip:+12025550101@example.com>;tag=a",
+                    "To: <sip:+12025550102@example.com>",
+                    &format!("Call-ID: {call_id}"),
+                    "CSeq: 1 INVITE",
+                    "Content-Type: application/sdp",
+                    length.as_str(),
+                ],
+                body.as_bytes(),
+            );
+            let message = crate::sip::parser::parse_sip(
+                &raw,
+                at(*secs),
+                IpAddr::from([192, 0, 2, 10]),
+                IpAddr::from(*dst),
+                5060,
+                5060,
+                crate::net::TransportProto::Udp,
+            )
+            .unwrap_or_else(|e| panic!("the test's own message parses: {e:?}"));
+            store.process_message(message);
+        }
+        store
+    }
+
+    #[test]
+    fn success_a_member_flags_an_origin_and_a_branch_its_own_calls_reuse() -> TestResult {
+        const O: &str = "gw 1 1 IN IP4 192.0.2.10";
+        let store = member_store(&[
+            ("a@m", BRANCH, O, [192, 0, 2, 20], 0),
+            ("b@m", BRANCH, O, [192, 0, 2, 20], 0),
+            (
+                "c@m",
+                "z9hG4bK-unique-c1",
+                "gw 9 1 IN IP4 192.0.2.10",
+                [192, 0, 2, 20],
+                0,
+            ),
+        ]);
+        let mut a = CallKeys::of(store.get("a@m").ok_or("a")?, &[]);
+        let mut c = CallKeys::of(store.get("c@m").ok_or("c")?, &[]);
+        mark_reused(&store, [&mut a, &mut c]);
+        assert_eq!(
+            (&a.reused_sdp_origins, &a.reused_via_branches),
+            (&owned(&["gw 1 IN IP4 192.0.2.10"]), &owned(&[BRANCH])),
+            "two calls on one hop at once share the origin and the branch"
+        );
+        assert_eq!(
+            (
+                a.check(),
+                c.reused_sdp_origins.len(),
+                c.reused_via_branches.len()
+            ),
+            (Ok(()), 0, 0),
+            "a call alone with its values flags nothing, and flags pass the check"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_a_member_does_not_flag_a_branch_two_hops_carry_at_one_time() -> TestResult {
+        // A proxy forwards the transaction: the branch is on both legs, on
+        // two hops, at one time.
+        let store = member_store(&[
+            ("a@m", BRANCH, "u 1 1 IN IP4 192.0.2.10", [192, 0, 2, 20], 0),
+            ("b@m", BRANCH, "u 2 1 IN IP4 192.0.2.10", [192, 0, 2, 30], 0),
+        ]);
+        let mut a = CallKeys::of(store.get("a@m").ok_or("a")?, &[]);
+        mark_reused(&store, [&mut a]);
+        assert!(
+            a.reused_via_branches.is_empty(),
+            "two hops at one time is one transaction: {a:?}"
+        );
+        Ok(())
     }
 
     #[test]
@@ -1178,7 +1772,7 @@ mod tests {
             "call_id is longer than 8 bytes",
             "a long Call-ID"
         );
-        for window in ["59", "86401", "x", "-60"] {
+        for window in ["59", "604801", "x", "-60"] {
             assert!(
                 refused(&[("member", "m"), ("call_id", "a"), ("window_secs", window)])
                     .starts_with("window_secs must be"),
@@ -1189,13 +1783,116 @@ mod tests {
 
     #[test]
     fn edge_the_narrowest_and_widest_windows_are_taken() -> TestResult {
-        for window in ["60", "86400"] {
+        for window in ["60", "604800"] {
             let ask = LegQuery::parse(
                 &pairs(&[("member", "m"), ("call_id", "a"), ("window_secs", window)]),
                 8,
             )?;
             assert_eq!(ask.window_secs.to_string(), window, "window {window}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn success_the_search_is_set_by_the_calls_time_not_its_receipt() {
+        let mut source = CallKeys::bare(at(0));
+        source.last_at = at(60);
+        let (from, to) = search_span(&source, 3600);
+        assert_eq!(
+            (from, to),
+            (
+                at(-2 * MAX_CLOCK_SKEW_SECS),
+                at(60 + MAX_CLOCK_SKEW_SECS + 3600)
+            ),
+            "two skews before the first message, a skew and the window after the last"
+        );
+    }
+
+    #[test]
+    fn success_a_call_from_a_replayed_capture_is_also_searched_around_its_receipt() {
+        // The call happened at at(0); the member replayed it a year later.
+        let source = keys(0, |k| k.session_ids = owned(&[U1]));
+        let year = 365 * 86_400;
+        let spans = search_spans(&source, at(year), 3600);
+        assert_eq!(
+            spans,
+            [
+                search_span(&source, 3600),
+                (at(year - 3600), at(year + 3600))
+            ],
+            "the call's time and the hour each side of its receipt"
+        );
+    }
+
+    #[test]
+    fn edge_spans_that_meet_are_searched_as_one() {
+        let source = keys(0, |k| k.session_ids = owned(&[U1]));
+        let spans = search_spans(&source, at(30), 3600);
+        assert_eq!(
+            spans,
+            // From an hour before the receipt to the skew and an hour
+            // after the call's last message, at(1).
+            [(at(30 - 3600), at(1 + MAX_CLOCK_SKEW_SECS + 3600))],
+            "a live call is read once"
+        );
+    }
+
+    #[test]
+    fn edge_a_leg_received_late_inside_the_span_joins() {
+        // The PBX's record reached the center 20 hours after the call,
+        // after an outage; the default window still searches it.
+        let source = keys(0, |k| k.session_ids = owned(&[U1]));
+        let late_receipt = 20 * 3600;
+        let (from, to) = search_span(&source, DEFAULT_WINDOW_SECS);
+        assert!(
+            from <= at(late_receipt) && at(late_receipt) < to,
+            "the late record is searched: {from}..{to}"
+        );
+        let leg = held(
+            "pbx",
+            "b",
+            late_receipt,
+            Some(keys(0, |k| k.session_ids = owned(&[U1]))),
+        );
+        assert_eq!(
+            named(&legs("a", "sbc", &source, &[leg])),
+            [("pbx", "b", "session_id", 100)],
+            "and joined"
+        );
+    }
+
+    #[test]
+    fn success_members_with_call_records_waiting_are_listed() {
+        let waiting_report = serde_json::json!({"fleet_report": {
+            "waiting_call_batches": 3, "oldest_waiting_at": "2027-01-15T07:00:00Z"}});
+        let delivered = serde_json::json!({"fleet_report": {"waiting_call_batches": 0}});
+        let older = serde_json::json!({"version": "0.5.299"});
+        let got = waiting([
+            ("pbx", &waiting_report),
+            ("sbc", &delivered),
+            ("old", &older),
+        ]);
+        assert_eq!(
+            got,
+            [Waiting {
+                member: "pbx".to_string(),
+                waiting_call_batches: 3,
+                oldest_waiting_at: Some("2027-01-15T07:00:00Z".to_string()),
+            }],
+            "only the member that says records wait"
+        );
+    }
+
+    #[test]
+    fn success_keys_from_a_member_without_reuse_flags_read_with_none() -> TestResult {
+        let json = r#"{"first_at":"2027-01-15T08:00:00Z","last_at":"2027-01-15T08:00:01Z",
+            "hop":{"src":"192.0.2.10","dst":"192.0.2.20","dst_port":5060},
+            "sdp_origins":["u 1 IN IP4 192.0.2.10"]}"#;
+        let keys: CallKeys = serde_json::from_str(json)?;
+        assert!(
+            keys.reused_sdp_origins.is_empty() && keys.reused_via_branches.is_empty(),
+            "a member of release 0.5.300 sends no flags: {keys:?}"
+        );
         Ok(())
     }
 
