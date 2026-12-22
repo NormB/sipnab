@@ -15483,7 +15483,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.5.300 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.5.301 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -24779,7 +24779,7 @@ This applies to root runs and to unprivileged runs set up with
 | `--mint-token` | -- | off | 0.4.3 | Mint a signed bearer token from the first configured signing key (API or MCP), print it to stdout, and exit (no capture/servers). See [`auth.md`](./auth.md). |
 | `--token-id` | `<ID>` | -- | 0.4.3 | Token id for `--mint-token`, used for revocation. Defaults to a generated id. Each token also carries its mint time (`iat`) and a `jti` of its own, which a revocation entry `jti:<jti>` names. |
 | `--token-scope` | `<full\|metrics\|read\|actions\|admin\|audio\|inventory\|fleet-report\|fleet-admin>` | `full` | 0.5.59 | Scope for `--mint-token`. `metrics` reaches `GET /metrics` and returns `401` everywhere else — mint one for a scrape job rather than a credential that also reads `/v1/dialogs` and the message bodies underneath. `read` is the MCP counterpart: it reaches the tools annotated read-only and refuses every tool that writes or replaces state (`export_capture`, `open_capture`, `shutdown_server`, `tfps_ban` and the rest; `tools/list` marks each one with `readOnlyHint: false`). `actions` reaches everything `full` does plus the actions that change another system, such as TFPS ban and unban, where the server enabled them with [`--allow-action`](#security); a `full` token never reaches an action. A ban belongs to the caller that placed it, so an `actions` token lifts only its own bans; `admin` reaches everything `actions` does and also lifts a ban another caller placed. `audio` reaches the REST API's live call audio routes (`GET /v1/calls/live`, `GET /v1/calls/live/events` and `GET /v1/calls/{call_id}/audio`) and nothing else, and no other scope reaches them. `inventory` reaches the REST API's `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, and nothing else, for [`sipnab fleet inventory`](fleet.md). `fleet-report` reaches a fleet center's `POST /v1/fleet/ingest` and nothing else, and no other scope reaches it: the token's `--token-id` is the member's name ([Run a fleet center](fleet.md#run-a-fleet-center)). A cross-surface mint fails at mint time, so sipnab refuses `metrics`, `audio`, `inventory` and `fleet-report` with MCP and `read` with the REST API rather than issuing them and then rejecting them. |
-| `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | Unreleased | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory` or `full` reader needs it. An instance's REST API refuses a `fleet` token. |
+| `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | 0.5.301 | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory` or `full` reader needs it. An instance's REST API refuses a `fleet` token. |
 
 **Examples**
 - `sipnab -N -I capture.pcap --no-hep-parse --report` — read HEP datagrams as plain UDP when your config file sets `[capture] hep_parse = true`
@@ -40998,7 +40998,7 @@ that's the laptop itself):
    host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
-   sipnab 0.5.300 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.5.301 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -41704,7 +41704,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.300"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.301"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -42400,7 +42400,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.5.300",
+  "version": "0.5.301",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
                "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
                "tls", "tui", "vcon"],
@@ -43331,7 +43331,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.300"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.301"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -45099,17 +45099,17 @@ the run used.
     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key
   ```
 
-  Release 0.5.299 logged these lines, in this order, on 2026-12-18. That
-  run listened on `127.0.0.1:19423`, under a key of its own:
+  A development build after 0.5.300 logged these lines, in this order, on
+  2026-12-22. That run listened on `127.0.0.1:19820`, under a key of its own:
 
   ```text
-  INFO sipnab::app::fleet_center: fleet center store encryption sealed, key id ee7cd604a64caa8b, 0 old key(s)
-  INFO sipnab::app::fleet_center: fleet center answering 503 on 127.0.0.1:19423 until it serves: the center is rebuilding its member list from the history store
+  INFO sipnab::app::fleet_center: fleet center store encryption sealed, key id 6236b355b3b8319b, 0 old key(s)
+  INFO sipnab::app::fleet_center: fleet center answering 503 on 127.0.0.1:19820 until it serves: the center is rebuilding its member list from the history store
   INFO sipnab::output::api: REST API serves HTTPS only (TLS 1.2/1.3, ALPN http/1.1)
-  INFO sipnab::output::api: REST API listening on 127.0.0.1:19423
+  INFO sipnab::output::api: REST API listening on 127.0.0.1:19820
   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
   INFO sipnab::app::fleet_center: fleet center store 'center.store': 0 member(s), 0 not heard for --forget-after-days 30 forgotten; 0 call record(s) in its intake
-  INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:19423
+  INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:19820
   ```
 
   The first line names the key the center encrypts the store under (0.5.244
@@ -45127,7 +45127,7 @@ the run used.
   need that name in `--allowed-host`. [The CLI reference](cli-reference.md#fleet-inventory-sipnab-fleet)
   lists every flag.
 
-- **[center]** Start it as the user that owns `/var/lib/sipnab`, not as
+- **[center]** Start it as the user that owns `/var/lib/sipnab-fleet`, not as
   root. Since 0.5.256 a center that root starts reads its key files and
   binds, then serves as `--user`, else `nobody`.
   [Run the center as a service](#run-the-center-as-a-service) has the unit
@@ -47358,12 +47358,30 @@ of the two gnu builds holds both changes.
 
 **Purpose.** This section says which history files a center reads after you
 move it back to an earlier release, and how to avoid losing sight of call
-records you filed after the upgrade.
+records you filed after the upgrade. It also says what an earlier center does
+with the tokens, the revocation file and the flags of this release. The
+statements about 0.5.300 come from runs on 2026-12-22, with the released
+0.5.300 on files that a development build after it had written.
 
 - **From release 0.5.300 on, a center reads history files with columns it
   does not know.** It reads the columns it knows by name and skips the rest.
   A later release that adds a column to a history file does not hide its
   files from a center you roll back to 0.5.300 or later.
+- **A center of 0.5.300 reads every file 0.5.301 writes.** It lists the
+  members, answers their call records with an empty `refused`, and `sipnab
+  fleet verify` refuses no file.
+- **A center of 0.5.300 refuses a token with the audience `fleet`.** Every
+  `fleet-report` token 0.5.301 mints has it, and so does a reader's token
+  minted with `--token-audience fleet`. The center answers `401`, and the
+  records of a member with such a token wait in its spool.
+- **A center of 0.5.300 reads only plain ids in `--revoked-file`.** A line
+  with `not-before=` or `jti:` revokes nothing there, so the center takes
+  the token you revoked with it. A single byte in the file that is not
+  UTF-8 turns off the whole list.
+- **A center of 0.5.300 removes call records from an intake over 64 MiB.**
+  The intake gets that large only with `--intake-high-water-mib` over 64.
+  The center files the intake into the history store when it stops, so a
+  clean stop leaves nothing there to remove.
 - **A center of 0.5.299 or earlier does not read the call record files of
   0.5.300 or later.** Those releases read only a file whose columns are the
   ones they write, and 0.5.300 adds the `keys` column to every call record
@@ -47389,8 +47407,30 @@ records you filed after the upgrade.
 
 **Steps.**
 
-1. **[center]** Stop the center, install the earlier release, and start it
-   with the same command line.
+1. **[center]** For 0.5.300 or earlier, list the revocation entries it
+   cannot read:
+
+   ```bash
+   grep -E '^[[:space:]]*jti:|not-before=' /etc/sipnab/center.revoked
+   ```
+
+   Replace each one with the token id alone. That id then has no working
+   token: give that member or reader a token with another id in step 4.
+
+2. **[center]** Take the flags the earlier release does not have out of the
+   command line. 0.5.300 exits 2 on `--forget-after-days`, `--alert-exec`,
+   `--history-max-gib`, `--intake-high-water-mib` and
+   `--tls-bind-token-to-cert`.
+
+3. **[center]** Stop the center with SIGTERM, as `systemctl stop` does.
+   Install the earlier release and start it.
+
+4. **[center]** For 0.5.300 or earlier, mint a new token with that release
+   for each member and reader whose token has the audience `fleet`, as
+   [step 2](#step-2-mint-a-token-for-each-member-and-for-each-reader) shows,
+   without `--token-audience`. 0.5.301 takes these tokens too. A member of
+   0.5.301 reads its token file again when it changes; restart a member of
+   0.5.300 or earlier.
 
 **Verify.**
 
@@ -47405,6 +47445,9 @@ records you filed after the upgrade.
 
 **Troubleshoot.**
 
+- **Every member logs `the center refused this member's token (HTTP 401)`.**
+  The center runs 0.5.300 or earlier and the tokens have the audience
+  `fleet`. Do step 4.
 - **`refused` names every call record file since the upgrade, each with
   `parquet: the file's schema is not the call record schema this build
   reads`.** The center runs 0.5.299 or earlier. Install 0.5.300 or later
@@ -56039,7 +56082,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.300",
+  "version": "0.5.301",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
@@ -71348,6 +71391,13 @@ When sipnab cannot read the file, it keeps the list it last read, and logs
 `cannot be read` once for each new error. Before it has read any list, sipnab
 refuses every token. Removing the file or its permissions never takes a
 revoked token back.
+
+Release 0.5.300 and earlier took a missing file as an empty list. Before you
+upgrade a run whose revocation file does not exist, create the file empty:
+
+```bash
+install -m 640 -g sipnab /dev/null /etc/sipnab/revoked.txt
+```
 
 It is **re-read when its mtime changes**.
 
