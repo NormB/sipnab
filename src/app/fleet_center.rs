@@ -6757,18 +6757,12 @@ mod behavior_tests {
         ));
         let auth = bearer(&member("edge-a"));
         let (status, body) = ingest_with_cert(&st, Some("edge-b"), &auth).await?;
-        assert_eq!(
-            status, 403,
-            "edge-b's certificate with edge-a's token: {body}"
-        );
-        assert!(
-            body.contains("edge-a"),
-            "the answer names the token's id: {body}"
-        );
+        assert_eq!(status, 403, "edge-b's certificate with edge-a's token");
+        assert!(body.contains("edge-a"), "the answer names the token's id");
         let (status, _) = ingest_with_cert(&st, None, &auth).await?;
         assert_eq!(status, 403, "no certificate");
-        let (status, body) = ingest_with_cert(&st, Some("edge-a"), &auth).await?;
-        assert_eq!(status, 200, "edge-a's own certificate: {body}");
+        let (status, _) = ingest_with_cert(&st, Some("edge-a"), &auth).await?;
+        assert_eq!(status, 200, "edge-a's own certificate");
         Ok(())
     }
 

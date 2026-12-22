@@ -9644,6 +9644,13 @@ fn token_audience(
             ));
         }
     }
+    if surface != AUDIENCE_API && asked.is_none() {
+        return Err(format!(
+            "--token-scope {scope} applies to the REST API only: it is a credential for a \
+             fleet center (sipnab fleet serve), minted from the center's key given as \
+             --api-signing-key-file"
+        ));
+    }
     if surface != AUDIENCE_API {
         return Err(format!(
             "--token-audience {AUDIENCE_FLEET} takes the fleet center's key as \
@@ -15516,7 +15523,7 @@ mod startup_refusal_tests {
         /// The key's surface, `--token-audience`, the scope, and the audience or a
         /// part of the refusal.
         type Case<'a> = (&'a str, Option<&'a str>, &'a str, Result<&'a str, &'a str>);
-        let cases: [Case<'_>; 9] = [
+        let cases: [Case<'_>; 10] = [
             (AUDIENCE_API, None, "fleet-report", Ok(AUDIENCE_FLEET)),
             (AUDIENCE_API, None, "fleet-admin", Ok(AUDIENCE_FLEET)),
             (AUDIENCE_API, Some("fleet"), "inventory", Ok(AUDIENCE_FLEET)),
@@ -15534,7 +15541,19 @@ mod startup_refusal_tests {
                 "metrics",
                 Err("serves no route for metrics"),
             ),
-            (AUDIENCE_MCP, None, "fleet-report", Err("not an MCP key")),
+            // Each refusal is about the flag that was given.
+            (
+                AUDIENCE_MCP,
+                None,
+                "fleet-report",
+                Err("--token-scope fleet-report applies to the REST API only"),
+            ),
+            (
+                AUDIENCE_MCP,
+                Some("fleet"),
+                "inventory",
+                Err("not an MCP key"),
+            ),
             (
                 AUDIENCE_MCP,
                 Some("api"),

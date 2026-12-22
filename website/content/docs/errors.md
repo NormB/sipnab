@@ -3434,6 +3434,16 @@ leave out `--token-audience`.
 
 **Exit code:** 2.
 
+### `--token-scope {scope} applies to the REST API only: it is a credential for a fleet center (sipnab fleet serve), minted from the center's key given as --api-signing-key-file`
+
+A `--mint-token` run asked for a `fleet-report` or `fleet-admin` token with an
+MCP signing key. The MCP surface takes neither.
+
+**What to do:** Give the center's `--signing-key-file` as
+`--api-signing-key-file`.
+
+**Exit code:** 2.
+
 ### `--token-audience {AUDIENCE_FLEET} takes the fleet center's key as --api-signing-key-file, not an MCP key`
 
 A `--mint-token` run asked for a fleet center's token with an MCP signing key.
