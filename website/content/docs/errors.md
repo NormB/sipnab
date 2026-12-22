@@ -6980,7 +6980,8 @@ wrote it.
 A reason in the `refused` list of `GET /v1/fleet/calls`, `GET /v1/fleet/traffic`
 or a member's history, after the file's path, and a refusal of
 `sipnab fleet verify`. The Parquet in the file says a column starts before
-the file or ends past it. No release writes such a file.
+the file or ends past it. No release writes such a file. This refusal is
+from 0.5.302: an earlier center stopped on such a file.
 
 **What to do:** Move the file out of the directory. Tell us which release
 wrote it, with the center's version.

@@ -49,17 +49,25 @@ fuzz_target!(|data: &[u8]| {
                 member: "edge-a".to_string(),
                 silent: false,
                 version: Some("1".to_string()),
+                conflict: false,
+                token_expires_at: None,
+                clock_offset_secs: Some(0),
             },
             MemberFacts {
                 member: "edge-b".to_string(),
                 silent: true,
                 version: Some("2".to_string()),
+                conflict: true,
+                token_expires_at: Some(rollup.start),
+                clock_offset_secs: Some(-3600),
             },
         ],
         recent: [("edge-a".to_string(), window.clone())].into(),
         baseline: [("edge-a".to_string(), window)].into(),
         recent_secs: rollup.secs,
         baseline_secs: rollup.secs.saturating_mul(4),
+        now: rollup.start,
+        ..AlertInput::default()
     };
     let _ = alerts(&input);
 });

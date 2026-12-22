@@ -68,7 +68,7 @@ fuzz_target!(|data: &[u8]| {
                 row
             }
             Record::Call(call) => {
-                let row = IntakeRecord::new("edge-a", now, call);
+                let row = IntakeRecord::new("edge-a", now, *call);
                 held.push(Held {
                     member: row.member.clone(),
                     call_id: format!("call-{}", row.seq),
@@ -95,11 +95,14 @@ fuzz_target!(|data: &[u8]| {
             member: "edge-a".to_string(),
             silent: false,
             version: None,
+            ..MemberFacts::default()
         }],
         recent: [("edge-a".to_string(), window.clone())].into(),
         baseline: [("edge-a".to_string(), window)].into(),
         recent_secs: 900,
         baseline_secs: 86_400,
+        now,
+        ..AlertInput::default()
     };
     let _ = alerts(&input);
     for source in held.iter().take(8) {

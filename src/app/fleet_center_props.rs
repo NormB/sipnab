@@ -54,14 +54,14 @@ fn record(kind: Kind, seq: u64) -> Record {
             inventory: serde_json::json!({"host": "edge.example.com"}),
             calls: None,
         }),
-        Kind::Call => Record::Call(CallRecord {
+        Kind::Call => Record::Call(Box::new(CallRecord {
             stream: "s".to_string(),
             seq,
             sent_at,
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("call-{seq}@example.com")}),
             keys: None,
-        }),
+        })),
         Kind::Rollup => Record::Rollup(RollupRecord {
             stream: "s".to_string(),
             seq,
@@ -165,7 +165,8 @@ impl Run<'_> {
             &self.dir.join("center.store"),
             test_keys(1),
             at(self.now),
-            chrono::Duration::hours(72),
+            (chrono::Duration::hours(72), chrono::Duration::hours(72)),
+            crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
             &|| false,
         )
         .map_err(TestCaseError::fail)?
@@ -362,5 +363,24 @@ fn failure_a_heartbeat_before_a_call_is_stored_after_a_store_failure() -> Result
     stored_once(
         &[Kind::Heartbeat, Kind::Call],
         &[send(Some(Fault::Refuse)), send(None)],
+    )
+}
+
+/// The store fails after the intake took two rollups, the intake is filed
+/// and the center restarts. The positions of the two rollups were only in
+/// the intake; the store must hold them before the intake lets them go, or
+/// the member's resend files them a second time.
+#[test]
+fn failure_a_record_filed_after_a_store_failure_is_not_taken_again_after_a_restart()
+-> Result<(), TestCaseError> {
+    let send = |files, store| Step::Send {
+        files,
+        intake: None,
+        store,
+        lost: false,
+    };
+    stored_once(
+        &[Kind::Heartbeat, Kind::Rollup, Kind::Rollup],
+        &[send(3, Some(Fault::Refuse)), Step::File, Step::FileAndStop],
     )
 }

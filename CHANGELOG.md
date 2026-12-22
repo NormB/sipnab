@@ -48,6 +48,9 @@ entry that carries them.
 - **A fleet history file with a column outside the file is refused, not a crash.**
   - Was: The Parquet reader panicked on such a file.
   - Effect: The file is named as refused in the answer, like any other unreadable file.
+- **A center restarted after a store failure and a filing no longer files records twice.**
+  - Was: records the intake took while the store failed lost their positions once filed; a restart filed the member's resend again.
+  - Effect: the center rewrites its store before a filing lets those records leave the intake.
 
 ## [0.5.301] - 2026-12-22
 

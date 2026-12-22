@@ -18,7 +18,7 @@ use libfuzzer_sys::fuzz_target;
 
 use chrono::{DateTime, Utc};
 use sipnab::app::fleet_center::Store;
-use sipnab::app::fleet_intake::{Intake, MAX_INTAKE_BYTES};
+use sipnab::app::fleet_intake::{DEFAULT_INTAKE_BYTES, Intake};
 use sipnab::app::fleet_member::SpoolStream;
 use sipnab::app::fleet_seal::{Draw, Keys, Kind, LogSealer, MasterKey};
 use zeroize::Zeroizing;
@@ -91,9 +91,9 @@ fn intake(bytes: &[u8]) -> Result<(), String> {
     private(&path, bytes)?;
     let now = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap_or_default();
     let keep = chrono::Duration::days(365 * 1000);
-    if let Ok((_, records)) = Intake::open(&path, keys(), now, keep, MAX_INTAKE_BYTES) {
+    if let Ok((_, records)) = Intake::open(&path, keys(), now, keep, DEFAULT_INTAKE_BYTES) {
         let again =
-            Intake::open(&path, keys(), now, keep, MAX_INTAKE_BYTES).map(|(_, again)| again);
+            Intake::open(&path, keys(), now, keep, DEFAULT_INTAKE_BYTES).map(|(_, again)| again);
         assert_eq!(
             again,
             Ok(records),

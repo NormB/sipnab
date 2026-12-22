@@ -236,7 +236,7 @@ fn call_keys() -> impl Strategy<Value = CallKeys> {
     (
         (0i64..3600, 0i64..900, 0u8..2),
         (values("sid"), values("x"), values("icid"), values("ricid")),
-        (values("o"), values("z9hG4bK")),
+        (values("o"), values("z9hG4bKbranch")),
     )
         .prop_map(
             |(
@@ -258,6 +258,8 @@ fn call_keys() -> impl Strategy<Value = CallKeys> {
                     related_icids,
                     sdp_origins,
                     via_branches,
+                    reused_sdp_origins: Vec::new(),
+                    reused_via_branches: Vec::new(),
                     left_out: 0,
                 }
             },
@@ -460,6 +462,8 @@ proptest! {
             related_icids: Vec::new(),
             sdp_origins: Vec::new(),
             via_branches: Vec::new(),
+            reused_sdp_origins: Vec::new(),
+            reused_via_branches: Vec::new(),
             left_out: 0,
         };
         let values = list(n, len);

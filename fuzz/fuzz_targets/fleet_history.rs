@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // SPDX-FileCopyrightText: The sipnab contributors
 
-//! Fuzz the center's history store readers: the Parquet decoder of each
-//! class (call records, heartbeats, rollups), the sealed layer around a
-//! file ([`unseal`]), and the names of its days, members and files. Any
-//! bytes must decode or be refused cleanly, never panic.
+//! Fuzz the center's history store readers: the sealed layer around a file
+//! ([`unseal`]), the Parquet decoder of each class (call records,
+//! heartbeats, rollups) behind it, and the names of its days, members and
+//! files. Any bytes must be read or refused cleanly, never panic.
+//!
+//! The decoder is fed only what the sealed layer opens, as the center
+//! feeds it: the center reads no Parquet it did not seal. The `parquet`
+//! crate itself still panics on some malformed pages (apache/arrow-rs
+//! issue 9742), so raw bytes straight to the decoder would report its
+//! crashes, not this crate's.
 //!
 //! One mode builds its files here: the input is an ingest body, and what
 //! the center accepts of it is filed as the center files it and read
@@ -18,6 +24,7 @@ use sipnab::app::fleet_history::{
     FileName, IntervalName, Partition, Query, RollupRow, Row, decode, encode, sorted, unseal,
 };
 use sipnab::app::fleet_intake::IntakeRecord;
+use sipnab::app::fleet_positions::Positions;
 use sipnab::app::fleet_seal::{Keys, Kind, MasterKey};
 
 /// The kinds of the history store's sealed files.
@@ -64,12 +71,22 @@ fn filed(body: &[u8]) {
     };
     let now = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap_or_default();
     let plan = Registry::default().plan_records("edge-a", "192.0.2.10", now, &batch);
-    round_trip(plan.heartbeats);
+    // A heartbeat row does not hold the center's record of the member's
+    // stream positions: that is the store's, not the history's.
+    round_trip(
+        plan.heartbeats
+            .into_iter()
+            .map(|row| MemberRecord {
+                positions: Positions::default(),
+                ..row
+            })
+            .collect(),
+    );
     let mut calls = Vec::new();
     let mut rollups = Vec::new();
     for record in batch {
         match record {
-            Record::Call(call) => calls.push(IntakeRecord::new("edge-a", now, call)),
+            Record::Call(call) => calls.push(IntakeRecord::new("edge-a", now, *call)),
             Record::Rollup(rollup) => {
                 rollups.push(RollupRow(IntakeRecord::rollup("edge-a", now, &rollup)));
             }
@@ -106,12 +123,11 @@ fuzz_target!(|data: &[u8]| {
     let Some((&mode, rest)) = data.split_first() else {
         return;
     };
-    match mode % 4 {
-        0 => decode_all(rest),
-        1 => filed(rest),
-        2 => {
+    match mode % 3 {
+        0 => filed(rest),
+        1 => {
             let keys = Keys::new(MasterKey::from_bytes([1; 32]), Vec::new());
-            let kind = KINDS[usize::from(mode / 4) % KINDS.len()];
+            let kind = KINDS[usize::from(mode / 3) % KINDS.len()];
             if let Ok(parquet) = unseal("calls/2026-11-11/edge-a/f.parquet", rest, &keys, kind) {
                 decode_all(&parquet);
             }
