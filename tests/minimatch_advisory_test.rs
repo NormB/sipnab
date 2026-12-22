@@ -8,8 +8,8 @@
 //! 2026-11-03, `e2e/package-lock.json` resolved minimatch 3.1.5 through the
 //! Lighthouse CI tooling (`@lhci/cli` -> `chrome-launcher` 0.13 -> `rimraf` 3 ->
 //! `glob` 7 -> `minimatch` 3), and `osv-scanner.toml` excepted the advisory.
-//! `e2e/package.json` now overrides `chrome-launcher` to 1.x under `@lhci/cli`,
-//! which has no `rimraf`, so that chain is gone. These tests keep it gone:
+//! `chrome-launcher` 1.x has no `rimraf`, and `@lhci/cli` 0.17 asks for it
+//! itself, so that chain is gone. These tests keep it gone:
 //!
 //! - every `minimatch` any tracked npm lockfile resolves is 11.0.1 or later;
 //! - `osv-scanner.toml` carries no exception for the advisory.
