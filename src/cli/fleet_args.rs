@@ -481,6 +481,14 @@ pub struct ServeFlags {
     #[arg(long, value_name = "GIB", default_value_t = 0,
           value_parser = clap::value_parser!(u32).range(0..=1_048_576))]
     pub history_max_gib: u32,
+    /// The most MiB of call records and rollups the intake holds while
+    /// they wait to be filed. Past it the center answers `503` with
+    /// `Retry-After` to a batch that holds any, keeps taking heartbeats,
+    /// and removes no record it acknowledged; one member holds at most a
+    /// quarter of it.
+    #[arg(long, value_name = "MIB", default_value_t = 64,
+          value_parser = clap::value_parser!(u32).range(1..=65_536))]
+    pub intake_high_water_mib: u32,
     /// The user to run as when started as root.
     #[command(flatten)]
     pub run_as: RunAs,

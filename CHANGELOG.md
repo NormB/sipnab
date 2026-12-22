@@ -63,6 +63,12 @@ entry that carries them.
   - Effect: the center counts each member, stream and position once, for 8 streams a member, in whatever order they arrive.
   - Effect: records that change stream back and forth set `identity_conflict` in the members answer and alerts, and log a WARN.
   - Docs: [Step 3: send a heartbeat by hand](docs/fleet.md#step-3-send-a-heartbeat-by-hand)
+- **A fleet center never removes call records or rollups it acknowledged to make room.**
+  - Was: past 64 MiB the intake removed its oldest records unlogged; a build without the history store acknowledged records and dropped them.
+  - Effect: past `--intake-high-water-mib` (default 64) the center answers `503` for call records and rollups; members keep them.
+  - Effect: a record not filed within `--retention-hours` is removed with an ERROR line; a build without the store answers `422`.
+  - Effect: `intake` in `GET /v1/fleet/members` shows `high_water_bytes`, `refused_batches` and `refused_records`.
+  - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
 - **A fleet member's spool is private whatever the process umask.**
   - Was: the spool directory and its files took the umask: `0775` and `0664` under a common one.
   - Effect: the directory is `0700` and its files `0600`; an existing spool directory is narrowed at start.

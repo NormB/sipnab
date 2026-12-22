@@ -393,7 +393,14 @@ mod without_the_store {
             "failure the start says the build has no history store: {:?}",
             c.early
         );
-        push(&c.addr, "edge-a", 1, 2)?;
+        let pushed = push(&c.addr, "edge-a", 1, 2).map_err(|e| e.to_string());
+        assert!(
+            pushed
+                .as_ref()
+                .is_err_and(|e| e.contains("422") && e.contains("takes heartbeats only")),
+            "failure a call record it cannot keep is refused, not acknowledged: {pushed:?}"
+        );
+        send(&c.addr, "edge-a", &[beat_line(3, 30)])?;
         let (status, answer) = calls(&c.addr, "")?;
         assert_eq!(
             status, 501,

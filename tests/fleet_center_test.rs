@@ -1372,6 +1372,7 @@ fn report(addr: &str, node: &str) -> Result<(), TestError> {
 }
 
 /// One call record of `node` at `seq`, as a member pushes it.
+#[cfg(feature = "fleet-store")]
 fn call_record(seq: u64) -> String {
     serde_json::json!({
         "schema_version": 1,
@@ -1424,7 +1425,9 @@ fn failure_a_store_with_its_last_heartbeat_removed_refuses_the_start() -> Result
 }
 
 /// The same for the intake: a call record the center acknowledged and
-/// that was then removed from the end of the intake refuses the start.
+/// that was then removed from the end of the intake refuses the start. A
+/// build without the history store takes no call record into its intake.
+#[cfg(feature = "fleet-store")]
 #[test]
 fn failure_an_intake_with_its_last_call_record_removed_refuses_the_start() -> Result<(), TestError>
 {
