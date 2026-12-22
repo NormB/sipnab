@@ -1586,6 +1586,9 @@ pub struct ServeArgs {
     /// `--history-max-gib`: the most GiB the history store holds; 0 is no
     /// bound.
     pub history_max_gib: u32,
+    /// `--tls-bind-token-to-cert`: the name in a member's certificate its
+    /// token's id must be, when set.
+    pub bind_token_to_cert: Option<super::fleet_gate::CertBinding>,
     /// `--user` and `--no-priv-drop`: the user a center started as root
     /// serves as.
     pub run_as: crate::cli::fleet_args::RunAs,
@@ -2256,12 +2259,16 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
             args.signing_key_file.display()
         ));
     }
-    let verifier = crate::auth::TokenVerifier::new(crate::auth::VerifierConfig {
-        signing_keys: vec![key.as_bytes().to_vec()],
-        static_keys: Vec::new(),
-        revoked_file: args.revoked_file.clone(),
-        audience: crate::auth::AUDIENCE_API.to_string(),
-    });
+    let verifier = center_verifier(key.as_bytes(), args.revoked_file.clone());
+    if args.bind_token_to_cert.is_some()
+        && args.client_auth.effective_mode() != crate::config::ClientAuthMode::Required
+    {
+        return Err(
+            "--tls-bind-token-to-cert needs --tls-client-ca with --tls-client-auth required: \
+             a token is bound to the certificate of every request"
+                .to_string(),
+        );
+    }
     let keys = store_keys(args)?;
     let server_config = crate::output::api::ApiServerConfig {
         max_conn: 0,
@@ -2287,6 +2294,7 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         keys,
         verifier,
         rate_limit_per_peer: args.rate_limit_per_peer,
+        bind_token_to_cert: args.bind_token_to_cert,
         missed: args.silent_after_missed,
         retention_hours: args.retention_hours,
         forget_after_days: args.forget_after_days,
@@ -2319,6 +2327,21 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
     })
 }
 
+/// The verifier of a center whose tokens are signed with `key`, under the
+/// revocation file `revoked`: tokens of the audience
+/// [`crate::auth::AUDIENCE_FLEET`], and, for this release, those of
+/// [`crate::auth::AUDIENCE_API`] minted before it, which the front door
+/// warns of ([`super::fleet_gate::front`]).
+fn center_verifier(key: &[u8], revoked: Option<PathBuf>) -> crate::auth::TokenVerifier {
+    crate::auth::TokenVerifier::new(crate::auth::VerifierConfig {
+        signing_keys: vec![key.to_vec()],
+        static_keys: Vec::new(),
+        revoked_file: revoked,
+        audience: crate::auth::AUDIENCE_FLEET.to_string(),
+    })
+    .accepting_legacy_audience(crate::auth::AUDIENCE_API)
+}
+
 /// What `sipnab fleet serve` holds once it is bound and has dropped
 /// privileges: the listener, the server's settings, and what the center is
 /// opened with.
@@ -2341,6 +2364,8 @@ struct Opening {
     verifier: crate::auth::TokenVerifier,
     /// `--rate-limit-per-peer`.
     rate_limit_per_peer: u32,
+    /// `--tls-bind-token-to-cert`.
+    bind_token_to_cert: Option<super::fleet_gate::CertBinding>,
     /// `--silent-after-missed`.
     missed: u32,
     /// `--retention-hours`.
@@ -2427,6 +2452,7 @@ fn open_center(
         gate: Arc::new(super::fleet_gate::Gate::new(
             Arc::clone(&verifier),
             opening.rate_limit_per_peer,
+            opening.bind_token_to_cert,
         )),
         verifier,
         missed: opening.missed,
@@ -5372,7 +5398,7 @@ mod behavior_tests {
             id,
             crate::auth::SCOPE_FLEET_REPORT,
             3600,
-            crate::auth::AUDIENCE_API,
+            crate::auth::AUDIENCE_FLEET,
         )
     }
 
@@ -5386,14 +5412,7 @@ mod behavior_tests {
             &|| false,
         )?
         .ok_or("a center")?;
-        let verifier = Arc::new(crate::auth::TokenVerifier::new(
-            crate::auth::VerifierConfig {
-                signing_keys: vec![key().to_vec()],
-                static_keys: Vec::new(),
-                revoked_file: None,
-                audience: crate::auth::AUDIENCE_API.to_string(),
-            },
-        ));
+        let verifier = Arc::new(center_verifier(key(), None));
         Ok(CenterState {
             center: Arc::new(parking_lot::Mutex::new(center)),
             watch: Arc::new(Watch::new(Utc::now(), serde_json::json!({}), None)),
@@ -5401,6 +5420,7 @@ mod behavior_tests {
             gate: Arc::new(super::super::fleet_gate::Gate::new(
                 Arc::clone(&verifier),
                 rate,
+                None,
             )),
             verifier,
             missed: 3,
@@ -6651,6 +6671,112 @@ mod behavior_tests {
             parse_batch(body.as_bytes()).is_err_and(|e| e.starts_with("line 1: call is")),
             "a call past {MAX_CALL_BYTES} bytes"
         );
+    }
+
+    /// An ingest from a client whose verified certificate names `dns`.
+    async fn ingest_with_cert(
+        st: &CenterState,
+        dns: Option<&str>,
+        auth: &str,
+    ) -> Result<(u16, String), TestError> {
+        let mut req = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/fleet/ingest")
+            .header("authorization", auth)
+            .body(axum::body::Body::from(line()))?;
+        req.extensions_mut()
+            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+                [127, 0, 0, 1],
+                40000,
+            ))));
+        if let Some(dns) = dns {
+            req.extensions_mut()
+                .insert(crate::tls_listener::ClientIdentity {
+                    subject: format!("CN={dns}"),
+                    dns_names: vec![dns.to_string()],
+                    uris: Vec::new(),
+                });
+        }
+        let resp = router(st.clone()).oneshot(req).await?;
+        let status = resp.status().as_u16();
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await?;
+        Ok((status, String::from_utf8_lossy(&bytes).into_owned()))
+    }
+
+    /// With `--tls-bind-token-to-cert`, a member reports only with the
+    /// certificate that names its token's id.
+    #[tokio::test]
+    async fn failure_a_token_on_another_members_certificate_is_403() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let mut st = state(dir.path(), 0)?;
+        st.gate = Arc::new(crate::app::fleet_gate::Gate::new(
+            Arc::clone(&st.verifier),
+            0,
+            Some(crate::config::CertBinding::SanDns),
+        ));
+        let auth = bearer(&member("edge-a"));
+        let (status, body) = ingest_with_cert(&st, Some("edge-b"), &auth).await?;
+        assert_eq!(
+            status, 403,
+            "edge-b's certificate with edge-a's token: {body}"
+        );
+        assert!(
+            body.contains("edge-a"),
+            "the answer names the token's id: {body}"
+        );
+        let (status, _) = ingest_with_cert(&st, None, &auth).await?;
+        assert_eq!(status, 403, "no certificate");
+        let (status, body) = ingest_with_cert(&st, Some("edge-a"), &auth).await?;
+        assert_eq!(status, 200, "edge-a's own certificate: {body}");
+        Ok(())
+    }
+
+    /// A `fleet-admin` token is refused by a center that binds no token to
+    /// a certificate, and `admin` does not reach what it reaches.
+    #[tokio::test]
+    async fn failure_a_fleet_admin_token_without_binding_is_403() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let tok = token(
+            "op",
+            crate::auth::SCOPE_FLEET_ADMIN,
+            3600,
+            crate::auth::AUDIENCE_FLEET,
+        );
+        let (status, body) = call(
+            &st,
+            "GET",
+            "/v1/fleet/members",
+            Some(&bearer(&tok)),
+            Vec::new(),
+        )
+        .await?;
+        assert_eq!(status, 403, "fleet-admin needs the binding: {body}");
+        assert!(
+            body.contains("--tls-bind-token-to-cert"),
+            "the answer names the setting: {body}"
+        );
+        Ok(())
+    }
+
+    /// The center takes its own audience and, for this release, an `api`
+    /// token; it refuses an MCP token and an instance's REST API refuses
+    /// the center's.
+    #[tokio::test]
+    async fn success_the_center_takes_fleet_and_for_now_api_tokens() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        for (audience, want) in [
+            (crate::auth::AUDIENCE_FLEET, 200),
+            (crate::auth::AUDIENCE_API, 200),
+            (crate::auth::AUDIENCE_MCP, 401),
+        ] {
+            let tok = token("edge-a", crate::auth::SCOPE_FLEET_REPORT, 3600, audience);
+            let (status, body) =
+                call(&st, "POST", "/v1/fleet/ingest", Some(&bearer(&tok)), line()).await?;
+            assert_eq!(status, want, "audience {audience}: {body}");
+        }
+        Ok(())
     }
 
     /// The ingest takes `POST` only.

@@ -573,8 +573,8 @@ the run used.
 ### Step 2: mint a token for each member and for each reader
 
 - **[center]** A member's token has scope `fleet-report`, and its id is the
-  member's name. The center vouches for that name, and for nothing else the
-  member says:
+  member's name. Its audience is `fleet`, so no instance's REST API takes it.
+  The center vouches for that name, and for nothing else the member says:
 
   ```bash
   sipnab --mint-token --token-scope fleet-report --token-id edge-a \
@@ -592,12 +592,20 @@ the run used.
   a day during the last 7 days.
 
 - **[center]** A token that reads the members list has scope `inventory`, as
-  for `sipnab fleet inventory`:
+  for `sipnab fleet inventory`, and the audience `fleet`:
 
   ```bash
-  sipnab --mint-token --token-scope inventory --token-id fleet-reader \
+  sipnab --mint-token --token-scope inventory --token-audience fleet \
+    --token-id fleet-reader \
     --api-signing-key-file /etc/sipnab/center.signing --api-token-ttl 2592000
   ```
+
+  The center refuses an instance's REST API token, and no instance takes a
+  center's token, even when both come from the same key. A center
+  token minted by an earlier release has the audience `api`. This release
+  still takes it, and logs `was minted for the audience 'api'` once for each
+  token id. Mint it again with `--token-audience fleet` before you upgrade
+  to the next release, which refuses it.
 
 ### Make an instance a fleet member
 
@@ -1451,6 +1459,34 @@ member's last one.
   members list keeps `edge-a`'s last heartbeat, silent, until
   `--forget-after-days` passes.
 
+- **[center]** To take `edge-a` back under the same name without taking its
+  old token back, replace its line with a `not-before` time, then mint
+  `edge-a` a new token:
+
+  ```text
+  edge-a not-before=2026-12-19T15:00:00Z
+  ```
+
+  The center refuses every `edge-a` token minted before that time, and every
+  token from an earlier release, which does not carry its mint time.
+  It takes the tokens minted after.
+
+- **[center]** To refuse one token and no other token of its id, add its
+  `jti` as `jti:<value>`. The `jti` is in the token's payload, the part
+  between the two dots:
+
+  ```bash
+  cut -d. -f2 <<<"$TOKEN" | basenc --base64url -d 2>/dev/null; echo
+  ```
+
+  A token minted again for the same id has another `jti`, and the center
+  takes it.
+
+- **When the center cannot read the file.** It keeps the list it last read,
+  and logs `cannot be read` once for each new error. When it has read no list
+  since it started, it refuses every token until it can read one. Removing
+  the file or its permissions never takes a revoked token back.
+
 ### Encrypt the center's store
 
 **Purpose.** The center's store holds every member's inventory: node names,
@@ -1814,7 +1850,7 @@ answer with this page.
 2. **[center]** Mint a token that reads calls:
 
    ```bash
-   sipnab --mint-token --token-scope full --token-id fleet-ops \
+   sipnab --mint-token --token-scope full --token-audience fleet --token-id fleet-ops \
      --api-signing-key-file /etc/sipnab/center.signing --api-token-ttl 86400
    ```
 

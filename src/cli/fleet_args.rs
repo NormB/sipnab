@@ -423,6 +423,12 @@ pub struct ServeFlags {
     /// required. Default: required with `--tls-client-ca`, else off.
     #[arg(long, value_name = "MODE")]
     pub tls_client_auth: Option<crate::config::ClientAuthMode>,
+    /// Take a member's report only when its verified client certificate
+    /// names its token's id: san-uri (the last part of a URI SAN), san-dns
+    /// (a DNS SAN) or cn (the subject's CN). Needs `--tls-client-ca` with
+    /// `--tls-client-auth required`. A `fleet-admin` token needs it always.
+    #[arg(long, value_name = "NAME")]
+    pub tls_bind_token_to_cert: Option<crate::config::CertBinding>,
     /// TLS profile of the listener: hybrid (default) or cnsa2 (TLS 1.3,
     /// TLS_AES_256_GCM_SHA384, ML-KEM-1024 and ML-DSA-87 only; the
     /// certificate and key must be ML-DSA-87).

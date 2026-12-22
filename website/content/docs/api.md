@@ -238,9 +238,10 @@ only.
 | `--api-signing-key-file <FILE>` | Read one key from a file (contents trimmed). Prepended to any `--api-signing-key`, so it becomes the minting key. |
 | `--api-token-ttl <SECS>` | Lifetime of a minted token. Default `3600`. |
 | `--mint-token` | Sign a token with the first configured key, print it, and exit. Starts no capture and no server. |
-| `--token-id <ID>` | The token's `id` (`jti`), used later for revocation. Defaults to a generated id. |
-| `--token-scope <SCOPE>` | `full` (default), `metrics`, `actions`, `admin`, `audio`, `inventory` or `fleet-report` for the REST API. See **Scope** below. |
-| `--api-revoked-file <FILE>` | Denylist of revoked token ids, one per line (blanks and `#` comments ignored). |
+| `--token-id <ID>` | The token's `id`, used later for revocation. Defaults to a generated id. Each token also carries its mint time and a `jti` of its own. |
+| `--token-scope <SCOPE>` | `full` (default), `metrics`, `actions`, `admin`, `audio` or `inventory` for the REST API; `fleet-report`, `fleet-admin`, `inventory` or `full` for a fleet center. See **Scope** below. |
+| `--token-audience <AUDIENCE>` | `fleet` for a fleet center's token; `fleet-report` and `fleet-admin` are always `fleet`. Without it, the audience of the signing key's surface. |
+| `--api-revoked-file <FILE>` | Denylist, one entry per line: a token id, `jti:<jti>`, or `<id> not-before=<RFC 3339 time>` (blanks and `#` comments ignored). See [Revocation](@/docs/auth.md#revocation). |
 
 **Scope.** Mint each client a token for the routes it needs:
 
@@ -252,7 +253,7 @@ only.
 | `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. | An operator who must be able to lift any ban. |
 | `audio` | The live-audio routes a `live_audio` vCon rule serves, and nothing else. | A speech-to-text consumer. |
 | `inventory` | `GET /v1/inventory` only. Every other route returns `401`. `full` reaches the inventory too. On a fleet center it also reads `GET /v1/fleet/members` and a member's heartbeats, `GET /v1/fleet/members/{id}/history`, the traffic and alerts from its members' rollups, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and not the call records: `GET /v1/fleet/calls` answers it `401`. | A fleet controller running [`sipnab fleet inventory`](@/docs/fleet.md). |
-| `fleet-report` | Nothing on this API: every route returns `401`. A fleet center's `POST /v1/fleet/ingest`, which no other scope reaches. | A fleet member reporting to [a fleet center](@/docs/fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
+| `fleet-report` | Nothing on this API: every route returns `401`, and the token's audience is `fleet`. A fleet center's `POST /v1/fleet/ingest`, which no other scope reaches. | A fleet member reporting to [a fleet center](@/docs/fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
 
 The `read` scope is for MCP tokens. Minting it with `--api-signing-key`
 refuses.

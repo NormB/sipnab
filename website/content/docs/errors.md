@@ -3413,6 +3413,45 @@ refuses a token with no `--api-token-ttl`.
 
 **Exit code:** 2.
 
+### `--token-scope {scope} is a fleet center's credential: its audience is {AUDIENCE_FLEET}, not {asked}`
+
+`--token-scope fleet-report` and `--token-scope fleet-admin` mint a fleet
+center's tokens, whose audience is `fleet`, and `--token-audience` named
+another.
+
+**What to do:** Leave out `--token-audience`, or give `--token-audience fleet`.
+
+**Exit code:** 2.
+
+### `--token-audience {asked} does not match the key: a token minted from the {surface} signing key is of the audience {surface} or {AUDIENCE_FLEET}`
+
+`--token-audience api` with only an MCP signing key, or `mcp` with a REST API
+key. A token's audience is the surface of the key that signs it, or `fleet`
+for a fleet center.
+
+**What to do:** Give the signing key of the surface the token is for, or
+leave out `--token-audience`.
+
+**Exit code:** 2.
+
+### `--token-audience {AUDIENCE_FLEET} takes the fleet center's key as --api-signing-key-file, not an MCP key`
+
+A `--mint-token` run asked for a fleet center's token with an MCP signing key.
+
+**What to do:** Give the center's `--signing-key-file` as
+`--api-signing-key-file`.
+
+**Exit code:** 2.
+
+### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_FULL} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
+
+A fleet center has no route the asked scope reaches.
+
+**What to do:** Mint `fleet-report` for a member, `inventory` or `full` for a
+reader.
+
+**Exit code:** 2.
+
 ### `{flag} '{path}': {e}`
 
 sipnab could not read the signing-key file. `{flag}` is `--api-signing-key-file` or `--mcp-signing-key-file`, `{path}` is the file, and `{e}` is the operating system's reason.
@@ -6193,6 +6232,25 @@ open.
 **What to do:** Free space on the store's file system, or fix its
 permissions. The rewrite creates a file beside the one it rewrites, so the
 directory needs space and write permission too.
+
+### `fleet center: token '{id}' from {} was refused: its client certificate does not name it`
+
+A warning. The center runs with `--tls-bind-token-to-cert`, and a member sent
+a report with a token whose id its verified client certificate does not name,
+or with no certificate, or a `fleet-admin` token reached a center without the
+setting. The center answered `403`. It can be a member using a token someone
+stole from another member.
+
+**What to do:** Give each member the certificate issued to its name. When
+someone stole the token, revoke it ([Revoke a member](@/docs/fleet.md#revoke-a-member)).
+
+### `fleet center: token '{id}' was minted for the audience '{audience}'; this release takes it and the next refuses it: mint it again with --token-audience {}`
+
+A warning, once for each token id. The token's mint named an instance's
+REST API (audience `api`), as center tokens did before the audience `fleet`.
+
+**What to do:** Mint the token again: `fleet-report` tokens are `fleet`
+without a flag. Give a reader's mint `--token-audience fleet`.
 
 ### `fleet center: a batch of member '{member}' was refused: {e}`
 

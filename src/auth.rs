@@ -76,6 +76,12 @@ pub const AUDIENCE_API: &str = "api";
 /// Audience value for HTTP MCP tokens.
 pub const AUDIENCE_MCP: &str = "mcp";
 
+/// Audience value for fleet center tokens (`sipnab fleet serve`): a member's
+/// `fleet-report` token and the center's readers. An instance's REST API
+/// refuses it, and the center refuses an instance's REST token, even when
+/// both were minted with the same key.
+pub const AUDIENCE_FLEET: &str = "fleet";
+
 /// Full access: every endpoint of the bound surface. The default for a token
 /// minted without an explicit scope, and what every pre-scope token is treated
 /// as — so adding this claim cannot revoke access a live token already had.
@@ -153,6 +159,13 @@ pub const SCOPE_INVENTORY: &str = "inventory";
 /// verified, so only a credential minted to name a member may report as one.
 pub const SCOPE_FLEET_REPORT: &str = "fleet-report";
 
+/// Changing the fleet from its center: the write routes of a fleet center,
+/// none of which exist yet. Exclusive like [`SCOPE_FLEET_REPORT`]: `admin`
+/// does not reach it, and it reaches nothing else. A center refuses it unless
+/// the request's verified client certificate names the token's id
+/// (`--tls-bind-token-to-cert`).
+pub const SCOPE_FLEET_ADMIN: &str = "fleet-admin";
+
 /// Whether a token holding `held` may reach something that requires `required`.
 ///
 /// One rule for every surface. `admin` satisfies everything; `actions`
@@ -162,7 +175,7 @@ pub const SCOPE_FLEET_REPORT: &str = "fleet-report";
 /// reading must not imply changing another system.
 #[must_use]
 pub fn scope_satisfies(held: &str, required: &str) -> bool {
-    if required == SCOPE_AUDIO || required == SCOPE_FLEET_REPORT {
+    if required == SCOPE_AUDIO || required == SCOPE_FLEET_REPORT || required == SCOPE_FLEET_ADMIN {
         return held == required;
     }
     match held {
@@ -204,6 +217,16 @@ struct Payload {
     /// them working exactly as they did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scope: Option<String>,
+    /// When the token was minted, Unix epoch seconds. A revocation entry
+    /// `<id> not-before=<time>` refuses the tokens of `<id>` minted before
+    /// `<time>`, and a token without it. Absent in tokens minted before it
+    /// existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    iat: Option<i64>,
+    /// A value no other token carries: a revocation entry `jti:<value>`
+    /// refuses this one token and no other token of its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jti: Option<String>,
 }
 
 /// Mint a signed token from `signing_key`, with id `id`, absolute expiry
@@ -215,7 +238,42 @@ struct Payload {
 /// `{"id":...,"exp":...,"aud":...}` with no spaces. The version prefix is part
 /// of the signed input, so it cannot be rewritten to `s1` to shed the audience
 /// binding without invalidating the signature.
+///
+/// The token carries the time it was minted (`iat`, now) and a `jti` no other
+/// token carries, which revocation entries name ([`mint_at`]).
 pub fn mint(signing_key: &[u8], id: &str, exp_unix: i64, audience: &str, scope: &str) -> String {
+    mint_at(
+        signing_key,
+        id,
+        chrono::Utc::now().timestamp(),
+        exp_unix,
+        audience,
+        scope,
+    )
+}
+
+/// [`mint`], minted at `iat_unix` (Unix epoch seconds).
+///
+/// The `jti` is the HMAC under `signing_key` of the id, the time in
+/// nanoseconds and a count of the tokens this process minted: distinct for
+/// every token, and not one another key holder can predict.
+pub fn mint_at(
+    signing_key: &[u8],
+    id: &str,
+    iat_unix: i64,
+    exp_unix: i64,
+    audience: &str,
+    scope: &str,
+) -> String {
+    static MINTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let count = MINTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
+    let seed = format!("jti\0{id}\0{nanos}\0{count}\0{}", std::process::id());
+    let jti = URL_SAFE_NO_PAD.encode(
+        hmac_sha256(signing_key, seed.as_bytes())
+            .get(..16)
+            .unwrap_or_default(),
+    );
     let payload = Payload {
         id: id.to_string(),
         exp: exp_unix,
@@ -224,6 +282,8 @@ pub fn mint(signing_key: &[u8], id: &str, exp_unix: i64, audience: &str, scope: 
         // byte-identical to a pre-scope one, so the claim costs nothing on the
         // common path and its presence always means "restricted".
         scope: (scope != SCOPE_FULL).then(|| scope.to_string()),
+        iat: Some(iat_unix),
+        jti: Some(jti),
     };
     // serde_json::to_string produces compact JSON (no spaces) by default, and
     // serializing this concrete `{id: String, exp: i64}` into an in-memory
@@ -289,10 +349,22 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Revocation denylist backed by a text file: one revoked token `id` per line.
+/// Revocation denylist backed by a text file, one entry per line:
+///
+/// * `<id>` refuses every token of that id;
+/// * `jti:<jti>` refuses the one token that carries that `jti`;
+/// * `<id> not-before=<RFC 3339 time>` refuses the tokens of that id minted
+///   before the time, and those that do not say when they were minted, so a
+///   member re-admitted under its old name gets a new token while a stolen
+///   one stays refused.
+///
 /// Blank lines and `#` comments are ignored. The file is re-read whenever its
 /// mtime changes (stat per check, reparse only on change), so revocation takes
 /// effect without restarting the process.
+///
+/// A file that cannot be read keeps the list last read from it, with an error
+/// logged; before any list was read, every token is refused. A revoked token
+/// is never admitted because the file went away or lost its permissions.
 struct RevocationList {
     /// Backing denylist file; `None` disables revocation (nothing revoked).
     path: Option<PathBuf>,
@@ -300,16 +372,47 @@ struct RevocationList {
     cache: Mutex<RevocationCache>,
 }
 
+/// The entries of a revocation file ([`RevocationList`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Revoked {
+    /// Ids whose every token is refused.
+    ids: HashSet<String>,
+    /// The `jti` values of single tokens refused.
+    jtis: HashSet<String>,
+    /// Per id, the time (Unix epoch seconds) before which its tokens are
+    /// refused.
+    not_before: std::collections::HashMap<String, i64>,
+}
+
+impl Revoked {
+    /// Whether these entries refuse the token `payload`.
+    fn refuses(&self, payload: &Payload) -> bool {
+        self.ids.contains(&payload.id)
+            || payload
+                .jti
+                .as_ref()
+                .is_some_and(|jti| self.jtis.contains(jti))
+            || self
+                .not_before
+                .get(&payload.id)
+                .is_some_and(|&not_before| payload.iat.is_none_or(|iat| iat < not_before))
+    }
+}
+
 /// Cached parse of the revocation file plus the mtime it was read at,
 /// so unchanged files are not re-read on every verification.
 #[derive(Default)]
 struct RevocationCache {
-    /// The mtime observed when `ids` was last loaded.
+    /// The mtime observed when the file was last looked at.
     mtime: Option<SystemTime>,
-    /// Whether we have loaded at least once (so a missing/empty file is cached).
+    /// Whether the file was looked at since that mtime.
     loaded: bool,
-    /// The set of revoked token ids parsed from the file.
-    ids: HashSet<String>,
+    /// The entries last read from the file; `None` until one read succeeds,
+    /// and every token is refused until then.
+    revoked: Option<Revoked>,
+    /// The error of the last read, while the file cannot be read: logged
+    /// once per error, not once per request.
+    failing: Option<String>,
 }
 
 impl RevocationList {
@@ -322,40 +425,110 @@ impl RevocationList {
         }
     }
 
-    /// Return `true` if `id` is currently revoked. Reloads the backing file
-    /// when its mtime has changed since the last check.
-    fn is_revoked(&self, id: &str) -> bool {
+    /// Return `true` if the token `payload` is currently revoked. Reloads the
+    /// backing file when its mtime has changed since the last check, and
+    /// tries again at each check while it cannot be read.
+    fn is_revoked(&self, payload: &Payload) -> bool {
         let Some(ref path) = self.path else {
             return false;
         };
-
-        // Stat the file. If it cannot be stat'd, treat as "no revocations"
-        // (fail open ONLY for the denylist — a missing denylist file means
-        // nothing is revoked; auth itself still requires a valid signature).
         let current_mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-
         let mut cache = self.cache.lock();
-        if !cache.loaded || cache.mtime != current_mtime {
-            cache.ids = match std::fs::read_to_string(path) {
-                Ok(contents) => parse_revocation_file(&contents),
-                Err(_) => HashSet::new(),
-            };
+        if !cache.loaded || cache.mtime != current_mtime || cache.failing.is_some() {
+            reload(&mut cache, path);
             cache.mtime = current_mtime;
             cache.loaded = true;
         }
-        cache.ids.contains(id)
+        cache
+            .revoked
+            .as_ref()
+            .is_none_or(|revoked| revoked.refuses(payload))
     }
 }
 
-/// Parse a revocation file: one id per line, ignoring blank lines and lines
-/// whose first non-whitespace character is `#`.
-fn parse_revocation_file(contents: &str) -> HashSet<String> {
-    contents
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| line.to_string())
-        .collect()
+/// Read the revocation file at `path` into `cache`: the new entries when it
+/// reads, else the error, logged once per error, with the entries last read
+/// kept.
+fn reload(cache: &mut RevocationCache, path: &std::path::Path) {
+    // Bytes, not a string: a byte that is not UTF-8 must not make the
+    // file unreadable, which kept no list at all before.
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let contents = String::from_utf8_lossy(&bytes);
+            if cache.failing.take().is_some() {
+                tracing::info!("the revocation file '{}' is read again", path.display());
+            }
+            cache.revoked = Some(parse_revocation_file(&contents, &path.display()));
+        }
+        Err(e) => {
+            let why = e.to_string();
+            if cache.failing.as_deref() != Some(why.as_str()) {
+                log_unreadable(path, &why, cache.revoked.is_some());
+            }
+            cache.failing = Some(why);
+        }
+    }
+}
+
+/// Log that the revocation file at `path` cannot be read, `why`, and what
+/// stays in force: the list last read when there is one (`kept`), else
+/// nothing, so every token is refused.
+fn log_unreadable(path: &std::path::Path, why: &str, kept: bool) {
+    if kept {
+        tracing::error!(
+            "the revocation file '{}' cannot be read ({why}): the list last read from it stays \
+             in force until it can",
+            path.display()
+        );
+    } else {
+        tracing::error!(
+            "the revocation file '{}' cannot be read ({why}): every token is refused until it \
+             can; create it empty to revoke nothing",
+            path.display()
+        );
+    }
+}
+
+/// Parse a revocation file ([`RevocationList`]), ignoring blank lines and
+/// lines whose first non-whitespace character is `#`. A `not-before` that
+/// is not an RFC 3339 time refuses every token of its id, with a warning
+/// naming `shown`, the file.
+fn parse_revocation_file(contents: &str, shown: &dyn std::fmt::Display) -> Revoked {
+    let mut out = Revoked::default();
+    for line in contents.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(jti) = line.strip_prefix("jti:") {
+            out.jtis.insert(jti.trim().to_string());
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        let id = words.next().unwrap_or_default().to_string();
+        let Some(rest) = words.next() else {
+            out.ids.insert(id);
+            continue;
+        };
+        let time = rest
+            .strip_prefix("not-before=")
+            .filter(|_| words.next().is_none())
+            .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok());
+        match time {
+            Some(time) => {
+                let at = time.timestamp();
+                let kept = out.not_before.entry(id).or_insert(at);
+                *kept = (*kept).max(at);
+            }
+            None => {
+                tracing::warn!(
+                    "the revocation file '{shown}': {line:?} is not `<id>`, `jti:<jti>` or \
+                     `<id> not-before=<RFC 3339 time>`; every token of '{id}' is refused"
+                );
+                out.ids.insert(id);
+            }
+        }
+    }
+    out
 }
 
 /// Resolved authentication configuration for one surface (API or MCP).
@@ -433,6 +606,11 @@ pub struct AcceptedToken {
     /// therefore has no id. Absent rather than an empty string on purpose:
     /// a blank id would be indistinguishable from a token minted with one.
     pub id: Option<String>,
+    /// The audience the token was accepted under when it is the verifier's
+    /// legacy one ([`TokenVerifier::accepting_legacy_audience`]), so the
+    /// caller can warn; `None` for the verifier's own audience and for a
+    /// static secret.
+    pub legacy_audience: Option<String>,
 }
 
 /// Outcome of the signed-token path, before the static-secret fallback.
@@ -464,6 +642,9 @@ pub struct TokenVerifier {
     revocation: RevocationList,
     /// The surface this verifier guards; a token's `aud` must equal it.
     audience: String,
+    /// An audience accepted too, for one release, while tokens move to
+    /// `audience` ([`Self::accepting_legacy_audience`]).
+    legacy_audience: Option<String>,
 }
 
 impl TokenVerifier {
@@ -474,7 +655,17 @@ impl TokenVerifier {
             static_keys: config.static_keys,
             revocation: RevocationList::new(config.revoked_file),
             audience: config.audience,
+            legacy_audience: None,
         }
+    }
+
+    /// This verifier, accepting tokens of `audience` too, each marked
+    /// ([`AcceptedToken::legacy_audience`]): the fleet center takes the
+    /// `api` tokens minted before [`AUDIENCE_FLEET`] for one release.
+    #[must_use]
+    pub fn accepting_legacy_audience(mut self, audience: &str) -> Self {
+        self.legacy_audience = Some(audience.to_string());
+        self
     }
 
     /// `true` if neither signing keys nor static secrets are configured.
@@ -545,6 +736,7 @@ impl TokenVerifier {
                 scope: SCOPE_FULL.to_string(),
                 // No claims at all means no id to report. See `AcceptedToken::id`.
                 id: None,
+                legacy_audience: None,
             }),
         }
     }
@@ -610,7 +802,14 @@ impl TokenVerifier {
         // HTTP MCP cannot grant cross-surface access. An empty configured
         // audience matches nothing, which fails closed. This is unconditional:
         // there is no version of the format that skips it.
-        if payload.aud.as_deref() != Some(self.audience.as_str()) || self.audience.is_empty() {
+        let legacy_audience = self
+            .legacy_audience
+            .as_ref()
+            .filter(|legacy| payload.aud.as_ref() == Some(*legacy))
+            .cloned();
+        if (payload.aud.as_deref() != Some(self.audience.as_str()) && legacy_audience.is_none())
+            || self.audience.is_empty()
+        {
             return SignedOutcome::Rejected;
         }
 
@@ -620,7 +819,7 @@ impl TokenVerifier {
         }
 
         // Revocation denylist.
-        if self.revocation.is_revoked(&payload.id) {
+        if self.revocation.is_revoked(&payload) {
             return SignedOutcome::Rejected;
         }
 
@@ -635,6 +834,7 @@ impl TokenVerifier {
         SignedOutcome::Accepted(AcceptedToken {
             scope: payload.scope.unwrap_or_else(|| SCOPE_FULL.to_string()),
             id: Some(payload.id),
+            legacy_audience,
         })
     }
 
@@ -906,18 +1106,31 @@ mod tests {
 
     // ── token format ──────────────────────────────────────────────────
 
-    /// A minted token is `s1.<payload>.<sig>` with the payload decoding to the
-    /// expected compact `{"id":...,"exp":...}` JSON.
+    /// A minted token is `s2.<payload>.<sig>` with the payload decoding to
+    /// compact `{"id":...,"exp":...,"aud":...,"iat":...,"jti":...}` JSON, the
+    /// `jti` 16 bytes in unpadded base64url.
     #[test]
     fn minted_token_has_expected_shape() -> Result<(), TestError> {
-        let token = mint(key_a(), "abc", 9999999999, AUDIENCE_API, SCOPE_FULL);
+        let token = mint_at(key_a(), "abc", 1_000, 9999999999, AUDIENCE_API, SCOPE_FULL);
         let parts: Vec<&str> = token.split('.').collect();
         assert_eq!(parts.len(), 3, "token should have 3 dot-parts: {token}");
-        assert_eq!(parts[0], "s2");
-        // Payload decodes to compact JSON with id+exp+aud.
-        let payload = URL_SAFE_NO_PAD.decode(parts[1])?;
-        let s = String::from_utf8(payload)?;
-        assert_eq!(s, "{\"id\":\"abc\",\"exp\":9999999999,\"aud\":\"api\"}");
+        assert_eq!(parts[0], "s2", "the version prefix");
+        let s = String::from_utf8(URL_SAFE_NO_PAD.decode(parts[1])?)?;
+        let (head, jti) = s
+            .split_once(",\"jti\":\"")
+            .ok_or("the payload carries a jti")?;
+        assert_eq!(
+            head, "{\"id\":\"abc\",\"exp\":9999999999,\"aud\":\"api\",\"iat\":1000",
+            "compact JSON, the claims in order: {s}"
+        );
+        let jti = jti
+            .strip_suffix("\"}")
+            .ok_or("the jti closes the payload")?;
+        assert_eq!(
+            URL_SAFE_NO_PAD.decode(jti)?.len(),
+            16,
+            "the jti is 16 bytes: {s}"
+        );
         Ok(())
     }
 
@@ -1107,6 +1320,234 @@ mod tests {
             "after removing from denylist, id should be accepted (reload)"
         );
         Ok(())
+    }
+
+    /// The verifier of `key_a` under the revocation file `path`.
+    fn revoking(path: &std::path::Path) -> TokenVerifier {
+        verifier(VerifierConfig {
+            signing_keys: vec![key_a().to_vec()],
+            revoked_file: Some(path.to_path_buf()),
+            ..Default::default()
+        })
+    }
+
+    /// Revoking a `jti` refuses that one token and leaves a token minted
+    /// again for the same id valid.
+    #[test]
+    fn success_a_revoked_jti_refuses_its_token_and_not_a_new_one() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("revoked.txt");
+        let stolen = mint(key_a(), "edge-a", 1_000_000, AUDIENCE_API, SCOPE_FULL);
+        let payload = URL_SAFE_NO_PAD.decode(stolen.split('.').nth(1).ok_or("a payload")?)?;
+        let payload: Payload = serde_json::from_slice(&payload)?;
+        let jti = payload.jti.ok_or("a minted token carries a jti")?;
+        std::fs::write(&path, format!("jti:{jti}\n"))?;
+        let v = revoking(&path);
+        assert!(
+            !v.verify(&stolen, 1, SCOPE_FULL),
+            "the revoked jti is refused"
+        );
+        let again = mint(key_a(), "edge-a", 1_000_000, AUDIENCE_API, SCOPE_FULL);
+        assert!(
+            v.verify(&again, 1, SCOPE_FULL),
+            "a token minted again for edge-a carries another jti and is taken"
+        );
+        Ok(())
+    }
+
+    /// `<id> not-before=<time>` refuses the id's tokens minted before the
+    /// time and those that carry no `iat`, and takes those minted after.
+    #[test]
+    fn success_not_before_refuses_older_tokens_only() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("revoked.txt");
+        std::fs::write(&path, "edge-a not-before=2026-12-19T12:00:00Z\n")?;
+        let v = revoking(&path);
+        let at = |rfc: &str| chrono::DateTime::parse_from_rfc3339(rfc).map(|t| t.timestamp());
+        let before = mint_at(
+            key_a(),
+            "edge-a",
+            at("2026-12-19T11:59:59Z")?,
+            2_000_000_000,
+            AUDIENCE_API,
+            SCOPE_FULL,
+        );
+        let after = mint_at(
+            key_a(),
+            "edge-a",
+            at("2026-12-19T12:00:00Z")?,
+            2_000_000_000,
+            AUDIENCE_API,
+            SCOPE_FULL,
+        );
+        let other = mint_at(
+            key_a(),
+            "edge-b",
+            at("2026-12-19T11:00:00Z")?,
+            2_000_000_000,
+            AUDIENCE_API,
+            SCOPE_FULL,
+        );
+        assert!(
+            !v.verify(&before, 1, SCOPE_FULL),
+            "a token minted before is refused"
+        );
+        assert!(
+            v.verify(&after, 1, SCOPE_FULL),
+            "a token minted at the time is taken"
+        );
+        assert!(v.verify(&other, 1, SCOPE_FULL), "another id is not touched");
+        let no_iat = signed_payload(r#"{"id":"edge-a","exp":2000000000,"aud":"api"}"#);
+        assert!(
+            !v.verify(&no_iat, 1, SCOPE_FULL),
+            "a token that does not say when it was minted is refused"
+        );
+        Ok(())
+    }
+
+    /// A `not-before` that does not parse refuses every token of its id.
+    #[test]
+    fn failure_a_not_before_that_does_not_parse_refuses_the_id() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("revoked.txt");
+        std::fs::write(&path, "edge-a not-before=yesterday\n")?;
+        let v = revoking(&path);
+        let token = mint(key_a(), "edge-a", 2_000_000_000, AUDIENCE_API, SCOPE_FULL);
+        assert!(!v.verify(&token, 1, SCOPE_FULL), "edge-a is refused");
+        Ok(())
+    }
+
+    /// A revocation file that cannot be read keeps the list last read, so
+    /// a revoked token stays refused; before any read, every token is
+    /// refused.
+    #[cfg(unix)]
+    #[test]
+    fn failure_an_unreadable_revocation_file_admits_no_revoked_token() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("revoked.txt");
+        std::fs::write(&path, "edge-a\n")?;
+        let v = revoking(&path);
+        let revoked = mint(key_a(), "edge-a", 2_000_000_000, AUDIENCE_API, SCOPE_FULL);
+        let fresh = mint(key_a(), "edge-b", 2_000_000_000, AUDIENCE_API, SCOPE_FULL);
+        assert!(!v.verify(&revoked, 1, SCOPE_FULL), "revoked while readable");
+        std::fs::remove_file(&path)?;
+        assert!(
+            !v.verify(&revoked, 1, SCOPE_FULL),
+            "a removed file keeps the list last read"
+        );
+        assert!(
+            v.verify(&fresh, 1, SCOPE_FULL),
+            "and what it did not revoke"
+        );
+        let missing = revoking(&dir.path().join("absent.txt"));
+        assert!(
+            !missing.verify(&fresh, 1, SCOPE_FULL),
+            "no list read yet: every token is refused"
+        );
+        std::fs::write(&path, "edge-a\n")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))?;
+        let unreadable = revoking(&path);
+        // Root reads a file of mode 000; the rule is then the readable one.
+        if std::fs::read(&path).is_err() {
+            assert!(
+                !unreadable.verify(&fresh, 1, SCOPE_FULL),
+                "a file of mode 000 refuses every token before a read"
+            );
+        }
+        Ok(())
+    }
+
+    /// A byte that is not UTF-8 does not make the file unreadable: the ids
+    /// around it stay revoked.
+    #[test]
+    fn failure_a_revocation_file_with_a_non_utf8_byte_still_revokes() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("revoked.txt");
+        std::fs::write(&path, b"edge-a\n\xff\xfe\nedge-b\n")?;
+        let v = revoking(&path);
+        for id in ["edge-a", "edge-b"] {
+            let token = mint(key_a(), id, 2_000_000_000, AUDIENCE_API, SCOPE_FULL);
+            assert!(!v.verify(&token, 1, SCOPE_FULL), "{id} stays revoked");
+        }
+        let fresh = mint(key_a(), "edge-c", 2_000_000_000, AUDIENCE_API, SCOPE_FULL);
+        assert!(v.verify(&fresh, 1, SCOPE_FULL), "edge-c is taken");
+        Ok(())
+    }
+
+    /// The token `payload` signed with `key_a`, as a release that wrote no
+    /// `iat` or `jti` minted it.
+    fn signed_payload(payload: &str) -> String {
+        let input = format!("{VERSION}.{}", URL_SAFE_NO_PAD.encode(payload));
+        let sig = URL_SAFE_NO_PAD.encode(hmac_sha256(key_a(), input.as_bytes()));
+        format!("{input}.{sig}")
+    }
+
+    /// A legacy audience is taken and marked; another is refused; without
+    /// the legacy setting only the verifier's own audience is taken.
+    #[test]
+    fn success_a_legacy_audience_is_taken_and_marked() -> Result<(), TestError> {
+        let config = VerifierConfig {
+            signing_keys: vec![key_a().to_vec()],
+            audience: AUDIENCE_FLEET.to_string(),
+            ..Default::default()
+        };
+        let strict = TokenVerifier::new(config.clone());
+        let center = TokenVerifier::new(config).accepting_legacy_audience(AUDIENCE_API);
+        let api = mint(key_a(), "edge-a", 2_000_000_000, AUDIENCE_API, SCOPE_FULL);
+        let fleet = mint(key_a(), "edge-a", 2_000_000_000, AUDIENCE_FLEET, SCOPE_FULL);
+        let mcp = mint(key_a(), "edge-a", 2_000_000_000, AUDIENCE_MCP, SCOPE_FULL);
+        assert_eq!(
+            center
+                .verify_claims(&api, 1)
+                .and_then(|t| t.legacy_audience),
+            Some(AUDIENCE_API.to_string()),
+            "an api token is taken at the center and marked"
+        );
+        assert_eq!(
+            center.verify_claims(&fleet, 1).map(|t| t.legacy_audience),
+            Some(None),
+            "a fleet token is taken unmarked"
+        );
+        assert!(
+            center.verify_claims(&mcp, 1).is_none(),
+            "an mcp token is refused"
+        );
+        assert!(
+            strict.verify_claims(&api, 1).is_none(),
+            "no legacy: api refused"
+        );
+        let rest = verifier(VerifierConfig {
+            signing_keys: vec![key_a().to_vec()],
+            ..Default::default()
+        });
+        assert!(
+            rest.verify_claims(&fleet, 1).is_none(),
+            "an instance's REST API refuses a fleet token"
+        );
+        Ok(())
+    }
+
+    /// `fleet-admin` is exclusive: `admin` does not reach it, and it reaches
+    /// nothing else.
+    #[test]
+    fn only_fleet_admin_reaches_fleet_admin() {
+        for held in [SCOPE_ADMIN, SCOPE_ACTIONS, SCOPE_FULL, SCOPE_FLEET_REPORT] {
+            assert!(
+                !scope_satisfies(held, SCOPE_FLEET_ADMIN),
+                "{held} reaches fleet-admin"
+            );
+        }
+        assert!(
+            scope_satisfies(SCOPE_FLEET_ADMIN, SCOPE_FLEET_ADMIN),
+            "fleet-admin reaches itself"
+        );
+        for required in [SCOPE_FULL, SCOPE_INVENTORY, SCOPE_ADMIN, SCOPE_FLEET_REPORT] {
+            assert!(
+                !scope_satisfies(SCOPE_FLEET_ADMIN, required),
+                "fleet-admin reaches {required}"
+            );
+        }
     }
 
     // ── backward compat (static secrets) ────────────────────────────────
@@ -1457,6 +1898,7 @@ mod tests {
             Some(AcceptedToken {
                 scope: SCOPE_READ.to_string(),
                 id: Some("agent".to_string()),
+                legacy_audience: None,
             }),
             "the scope claim must come back exactly as minted"
         );
@@ -1525,6 +1967,7 @@ mod tests {
             Some(AcceptedToken {
                 scope: SCOPE_READ.to_string(),
                 id: Some("ci-runner-1".to_string()),
+                legacy_audience: None,
             }),
             "the id must come back exactly as minted, beside the scope"
         );
@@ -1533,6 +1976,7 @@ mod tests {
             Some(AcceptedToken {
                 scope: SCOPE_FULL.to_string(),
                 id: None,
+                legacy_audience: None,
             }),
             "a static secret carries no id at all — absent, not empty"
         );

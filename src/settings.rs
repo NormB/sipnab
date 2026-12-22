@@ -819,6 +819,7 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("tls-profile", Link::Key("tls", "profile", Merge::Override)),
     ("tls-lockon-window", Link::Pending),
     ("to", Link::Key("filter", "to", Merge::Override)),
+    ("token-audience", Link::PerRun),
     ("token-id", Link::PerRun),
     ("token-scope", Link::PerRun),
     ("top", Link::PerRun),

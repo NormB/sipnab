@@ -51,6 +51,11 @@ type TestError = Box<dyn std::error::Error>;
 /// would still fail this guard instead of being silently whitelisted. The
 /// label is the first element of each `docs` tuple in `readme_long_flags_exist_in_cli`.
 const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
+    // "Revoke a member" decodes a token's payload with coreutils' `basenc`.
+    (
+        "base64url",
+        &["docs/fleet.md", "website/content/docs/fleet.md"],
+    ),
     // scripts/scheduled-runs.py reads saved runs in place of GitHub.
     (
         "runs-file",

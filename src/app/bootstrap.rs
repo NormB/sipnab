@@ -9501,13 +9501,23 @@ fn mint_token(cli: &Cli) -> Result<String, String> {
     // whichever surface supplied the key, so a token minted from
     // --api-signing-key is rejected by HTTP MCP (and vice versa) even when both
     // surfaces share one secret.
-    let SigningSource { key, ttl, audience } = api_signing_source(cli)
+    let SigningSource {
+        key,
+        ttl,
+        audience: surface,
+    } = api_signing_source(cli)
         .or_else(|| mcp_signing_source(cli))
         .ok_or_else(|| {
             "--mint-token requires at least one --api-signing-key/--api-signing-key-file \
              or --mcp-signing-key/--mcp-signing-key-file"
                 .to_string()
         })?;
+
+    let audience = token_audience(
+        surface,
+        cli.token_args.token_audience.as_deref(),
+        &cli.token_args.token_scope,
+    )?;
 
     let id = cli
         .token_args
@@ -9547,16 +9557,6 @@ fn mint_token(cli: &Cli) -> Result<String, String> {
         return Err(
             "--token-scope inventory applies to the REST API only; on the MCP surface \
              a `read` token reaches the fleet_inventory tool"
-                .to_string(),
-        );
-    }
-    // Nor a member credential: the fleet center is a REST API surface.
-    if cli.token_args.token_scope == crate::auth::SCOPE_FLEET_REPORT
-        && audience == crate::auth::AUDIENCE_MCP
-    {
-        return Err(
-            "--token-scope fleet-report applies to the REST API only: it is a fleet \
-             member's credential for a fleet center (sipnab fleet serve)"
                 .to_string(),
         );
     }
@@ -9601,6 +9601,63 @@ fn mint_token(cli: &Cli) -> Result<String, String> {
         audience,
         &cli.token_args.token_scope,
     ))
+}
+
+/// The audience of a token minted from the key of `surface` (`api` or `mcp`),
+/// with `--token-audience` `asked` and `--token-scope` `scope`.
+///
+/// A fleet center's tokens are of the audience `fleet`: `fleet-report` and
+/// `fleet-admin` always, and `inventory` or `full` with `--token-audience
+/// fleet`. They are minted from the center's key given as the REST API's.
+///
+/// # Errors
+///
+/// `--token-audience` names another surface than the key's, `fleet` from an
+/// MCP key, or a scope `fleet` does not take; `fleet-report` or
+/// `fleet-admin` of another audience.
+#[cfg(any(feature = "api", feature = "mcp"))]
+fn token_audience(
+    surface: &'static str,
+    asked: Option<&str>,
+    scope: &str,
+) -> Result<&'static str, String> {
+    use crate::auth::{
+        AUDIENCE_API, AUDIENCE_FLEET, SCOPE_FLEET_ADMIN, SCOPE_FLEET_REPORT, SCOPE_FULL,
+        SCOPE_INVENTORY,
+    };
+    let center_only = scope == SCOPE_FLEET_REPORT || scope == SCOPE_FLEET_ADMIN;
+    match asked {
+        None if center_only => {}
+        None => return Ok(surface),
+        Some(asked) if asked == surface && !center_only => return Ok(surface),
+        Some(asked) if asked == AUDIENCE_FLEET => {}
+        Some(asked) if center_only => {
+            return Err(format!(
+                "--token-scope {scope} is a fleet center's credential: its audience is \
+                 {AUDIENCE_FLEET}, not {asked}"
+            ));
+        }
+        Some(asked) => {
+            return Err(format!(
+                "--token-audience {asked} does not match the key: a token minted from the \
+                 {surface} signing key is of the audience {surface} or {AUDIENCE_FLEET}"
+            ));
+        }
+    }
+    if surface != AUDIENCE_API {
+        return Err(format!(
+            "--token-audience {AUDIENCE_FLEET} takes the fleet center's key as \
+             --api-signing-key-file, not an MCP key"
+        ));
+    }
+    if !(center_only || scope == SCOPE_INVENTORY || scope == SCOPE_FULL) {
+        return Err(format!(
+            "--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, \
+             {SCOPE_INVENTORY}, {SCOPE_FULL} or {SCOPE_FLEET_ADMIN}: a fleet center serves no \
+             route for {scope}"
+        ));
+    }
+    Ok(AUDIENCE_FLEET)
 }
 
 // ── Unit tests for the binary's pure helpers ────────────────────────────
@@ -15446,6 +15503,59 @@ mod startup_refusal_tests {
             "another scope still defaults to an hour: {left}"
         );
         Ok(())
+    }
+
+    /// The audience of a minted token: `fleet` for a member's and a
+    /// fleet-admin's token whatever is asked, `fleet` for a center reader
+    /// when asked, the key's otherwise; the mixes that name nothing are
+    /// refused.
+    #[cfg(any(feature = "api", feature = "mcp"))]
+    #[test]
+    fn success_a_fleet_centers_tokens_are_of_the_audience_fleet() {
+        use crate::auth::{AUDIENCE_API, AUDIENCE_FLEET, AUDIENCE_MCP};
+        /// The key's surface, `--token-audience`, the scope, and the audience or a
+        /// part of the refusal.
+        type Case<'a> = (&'a str, Option<&'a str>, &'a str, Result<&'a str, &'a str>);
+        let cases: [Case<'_>; 9] = [
+            (AUDIENCE_API, None, "fleet-report", Ok(AUDIENCE_FLEET)),
+            (AUDIENCE_API, None, "fleet-admin", Ok(AUDIENCE_FLEET)),
+            (AUDIENCE_API, Some("fleet"), "inventory", Ok(AUDIENCE_FLEET)),
+            (AUDIENCE_API, None, "inventory", Ok(AUDIENCE_API)),
+            (AUDIENCE_API, Some("api"), "full", Ok(AUDIENCE_API)),
+            (
+                AUDIENCE_API,
+                Some("api"),
+                "fleet-report",
+                Err("its audience is fleet"),
+            ),
+            (
+                AUDIENCE_API,
+                Some("fleet"),
+                "metrics",
+                Err("serves no route for metrics"),
+            ),
+            (AUDIENCE_MCP, None, "fleet-report", Err("not an MCP key")),
+            (
+                AUDIENCE_MCP,
+                Some("api"),
+                "full",
+                Err("does not match the key"),
+            ),
+        ];
+        for (surface, asked, scope, want) in cases {
+            let got = token_audience(surface, asked, scope);
+            match want {
+                Ok(audience) => assert_eq!(
+                    got.as_deref(),
+                    Ok(audience),
+                    "{surface} key, {asked:?}, {scope}"
+                ),
+                Err(part) => assert!(
+                    got.as_ref().is_err_and(|e| e.contains(part)),
+                    "{surface} key, {asked:?}, {scope}: {got:?}"
+                ),
+            }
+        }
     }
 
     // ── The two-clocks notice ─────────────────────────────────────────

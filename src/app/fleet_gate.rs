@@ -20,7 +20,11 @@
 //!    `fleet-report` token only. A route still checks the scope it needs.
 //! 4. **After login.** Requests are counted per token id against
 //!    `--rate-limit-per-peer`: one token cannot spend its allowance from
-//!    many addresses.
+//!    many addresses. With `--tls-bind-token-to-cert`, an ingest whose
+//!    verified client certificate does not name the token's id gets `403`
+//!    ([`CertBinding`]); a `fleet-admin` token always needs that binding.
+//!    A token of the audience `api`, minted before the audience `fleet`,
+//!    is taken for this release and warned of once per id.
 //! 5. **A member's budget** ([`Budgets`]): the ingest of a member that
 //!    spent [`MEMBER_BYTES_PER_SEC`] bytes or [`MEMBER_RECORDS_PER_SEC`]
 //!    records a second, over [`MEMBER_WINDOW`], is answered `503` with
@@ -252,6 +256,52 @@ impl Budgets {
     }
 }
 
+pub use crate::config::CertBinding;
+
+/// Whether `client`'s certificate names `id` the way `binding` says.
+#[must_use]
+pub(crate) fn binds(
+    binding: CertBinding,
+    client: &crate::tls_listener::ClientIdentity,
+    id: &str,
+) -> bool {
+    match binding {
+        CertBinding::SanUri => client
+            .uris
+            .iter()
+            .any(|uri| uri.trim_end_matches('/').rsplit('/').next() == Some(id)),
+        CertBinding::SanDns => client
+            .dns_names
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(id)),
+        CertBinding::Cn => client
+            .subject
+            .split(',')
+            .filter_map(|rdn| rdn.trim().strip_prefix("CN="))
+            .any(|cn| cn == id),
+    }
+}
+
+/// The `403` of a request whose certificate does not name its token's id,
+/// or that holds no verified certificate.
+fn not_bound(binding: Option<CertBinding>, id: &str) -> Problem {
+    Problem::detailed(
+        StatusCode::FORBIDDEN,
+        match binding {
+            Some(binding) => format!(
+                "the client certificate does not name the token's id '{id}' \
+                 (--tls-bind-token-to-cert {}): use the certificate issued to it",
+                binding.name()
+            ),
+            None => format!(
+                "a {} token is taken only when the center binds tokens to certificates \
+                 (--tls-bind-token-to-cert)",
+                crate::auth::SCOPE_FLEET_ADMIN
+            ),
+        },
+    )
+}
+
 /// The front door of one center ([`front`]).
 pub struct Gate {
     /// The center's token verifier.
@@ -264,14 +314,23 @@ pub struct Gate {
     by_token: parking_lot::Mutex<Window<String>>,
     /// Each member's budget.
     pub(crate) budgets: parking_lot::Mutex<Budgets>,
+    /// `--tls-bind-token-to-cert`.
+    binding: Option<CertBinding>,
+    /// The token ids a token of a legacy audience was warned of, so each is
+    /// warned of once.
+    warned: parking_lot::Mutex<LruMap<String, ()>>,
 }
 
 impl Gate {
     /// The front door of a center whose tokens `verifier` checks, counting
     /// `per_sec` requests a second per network and per token id (`0`:
-    /// none).
+    /// none), and binding tokens to certificates as `binding` says.
     #[must_use]
-    pub fn new(verifier: Arc<crate::auth::TokenVerifier>, per_sec: u32) -> Self {
+    pub fn new(
+        verifier: Arc<crate::auth::TokenVerifier>,
+        per_sec: u32,
+        binding: Option<CertBinding>,
+    ) -> Self {
         let now = Instant::now();
         Self {
             verifier,
@@ -279,6 +338,8 @@ impl Gate {
             before_login: parking_lot::Mutex::new(Window::new(per_sec, MAX_TRACKED, now)),
             by_token: parking_lot::Mutex::new(Window::new(per_sec, MAX_TRACKED, now)),
             budgets: parking_lot::Mutex::new(Budgets::new(now)),
+            binding,
+            warned: parking_lot::Mutex::new(LruMap::new(MAX_TRACKED)),
         }
     }
 
@@ -326,6 +387,33 @@ pub async fn front(
     let id = token.id.clone().unwrap_or_default();
     if !gate.by_token.lock().check(id.clone(), now) {
         return Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
+    }
+    let admin = token.scope == crate::auth::SCOPE_FLEET_ADMIN;
+    if ingest || admin {
+        let bound = match gate.binding {
+            Some(binding) => request
+                .extensions()
+                .get::<crate::tls_listener::ClientIdentity>()
+                .is_some_and(|client| binds(binding, client, &id)),
+            None => !admin,
+        };
+        if !bound {
+            tracing::warn!(
+                "fleet center: token '{id}' from {} was refused: its client certificate does \
+                 not name it",
+                peer.ip().to_canonical()
+            );
+            return not_bound(gate.binding, &id).into_response();
+        }
+    }
+    if let Some(audience) = &token.legacy_audience
+        && gate.warned.lock().insert(id.clone(), ()).is_none()
+    {
+        tracing::warn!(
+            "fleet center: token '{id}' was minted for the audience '{audience}'; this release \
+             takes it and the next refuses it: mint it again with --token-audience {}",
+            crate::auth::AUDIENCE_FLEET
+        );
     }
     if ingest && let Some(wait) = gate.budgets.lock().exhausted(&id, now) {
         return budget_spent(wait).into_response();
