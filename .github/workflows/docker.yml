@@ -532,7 +532,20 @@ jobs:
           done | sort)
           own=$(jq -er 'first(.tags[] | select(test(":sha-"))) // first(.tags[] | select(test(":[0-9]+[.][0-9]+[.][0-9]+")))' <<< "$DOCKER_METADATA_OUTPUT_JSON")
           echo "read back by: $own"
-          docker buildx imagetools inspect --raw "$own" > "$RUNNER_TEMP/list.json"
+          # GHCR can answer `not found` for a list it took a moment before: on
+          # 0.5.301 the read came 2 s after the push, failed the run, and the
+          # list was there minutes later. That answer alone is asked again,
+          # after 2, 4, 8, 16 and 30 s; any other error fails at once.
+          for wait in 2 4 8 16 30 stop; do
+            if docker buildx imagetools inspect --raw "$own" \
+              > "$RUNNER_TEMP/list.json" 2> "$RUNNER_TEMP/read.err"; then break; fi
+            cat "$RUNNER_TEMP/read.err" >&2
+            if [ "$wait" = stop ] || ! grep -q 'not found' "$RUNNER_TEMP/read.err"; then
+              echo "::error::$own could not be read back"
+              exit 1
+            fi
+            sleep "$wait"
+          done
           have=$(jq -r '.manifests[].digest' "$RUNNER_TEMP/list.json" | sort)
           if [ "$have" != "$want" ]; then
             echo "::error::$own no longer names this run's images; another run moved it"
@@ -550,9 +563,9 @@ jobs:
           PLATFORMS: linux/amd64 linux/arm64
         run: |
           set -euo pipefail
-          have=$(docker buildx imagetools inspect --raw "${IMAGE}@${DIGEST}" \
-            | jq -r '.manifests[] | select(.platform.os != "unknown")
-                     | "\(.platform.os)/\(.platform.architecture)"')
+          # The bytes the step above read back: DIGEST is their sha256.
+          have=$(jq -r '.manifests[] | select(.platform.os != "unknown")
+                     | "\(.platform.os)/\(.platform.architecture)"' "$RUNNER_TEMP/list.json")
           printf 'the manifest list holds: %s\n' "$(tr '\n' ' ' <<< "$have")"
           for p in $PLATFORMS; do
             if ! grep -qx "$p" <<< "$have"; then

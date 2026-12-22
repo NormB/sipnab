@@ -41,6 +41,10 @@ type TestError = Box<dyn std::error::Error>;
 mod repo;
 use repo::repo;
 
+#[cfg(target_os = "linux")]
+#[path = "support/executable.rs"]
+mod executable;
+
 fn read(rel: &str) -> Result<String, TestError> {
     Ok(std::fs::read_to_string(repo().join(rel)).map_err(|e| format!("read {rel}: {e}"))?)
 }
@@ -1215,6 +1219,116 @@ fn the_list_is_read_back_by_a_tag_each_run_alone_writes() -> Result<(), TestErro
         p.is_empty(),
         "the manifest job reads its list back by a tag of its own run:\n  {}",
         p.join("\n  ")
+    );
+    Ok(())
+}
+
+/// Run the `Create the manifest list` step's own script against a registry
+/// that answers the first `misses` reads of the pushed list with `refusal`.
+/// Returns whether the step passed, how often it read the list, the seconds
+/// it slept, and the digest it output.
+#[cfg(target_os = "linux")]
+fn run_readback(
+    misses: usize,
+    refusal: &str,
+) -> Result<(bool, usize, Vec<String>, String), TestError> {
+    let wf = read(".github/workflows/docker.yml")?;
+    let create = job(&wf, "manifest")
+        .and_then(|j| step(j, "Create the manifest list"))
+        .ok_or("no `Create the manifest list` step in a `manifest` job")?;
+    let script = block(&create, "run").ok_or("the step has no run block")?;
+    let dir = tempfile::tempdir()?;
+    let at = |name: &str| dir.path().join(name);
+    std::fs::create_dir(at("bin"))?;
+    std::fs::create_dir(at("digests"))?;
+    std::fs::write(at("digests/aa"), "")?;
+    std::fs::write(at("digests/bb"), "")?;
+    std::fs::write(
+        at("pushed.json"),
+        r#"{"manifests":[{"digest":"sha256:aa"},{"digest":"sha256:bb"}]}"#,
+    )?;
+    let docker = "#!/bin/sh\ncase \"$*\" in\n*' create '*) exit 0 ;;\n*@sha256:*) echo '{}' ;;\n*)\n\
+         echo read >> \"$RUNNER_TEMP/reads\"\n\
+         if [ \"$(wc -l < \"$RUNNER_TEMP/reads\")\" -le \"$MISSES\" ]; then echo \"$REFUSAL\" >&2; exit 1; fi\n\
+         cat \"$RUNNER_TEMP/pushed.json\" ;;\nesac\n";
+    let sleep = "#!/bin/sh\necho \"$1\" >> \"$RUNNER_TEMP/slept\"\n";
+    for (name, text) in [("docker", docker), ("sleep", sleep)] {
+        executable::write_executable(&at("bin").join(name), text)?;
+    }
+    let path = std::env::var("PATH")?;
+    let run = std::process::Command::new("bash")
+        .args(["-c", &script.join("\n")])
+        .current_dir(at("digests"))
+        .env("PATH", format!("{}:{path}", at("bin").display()))
+        .env("RUNNER_TEMP", dir.path())
+        .env("GITHUB_OUTPUT", at("output"))
+        .env("IMAGE", "ghcr.io/normb/sipnab")
+        .env(
+            "DOCKER_METADATA_OUTPUT_JSON",
+            r#"{"tags":["ghcr.io/normb/sipnab:0.5.301"]}"#,
+        )
+        .env("MISSES", misses.to_string())
+        .env("REFUSAL", refusal)
+        .output()?;
+    let lines = |name: &str| -> Vec<String> {
+        std::fs::read_to_string(at(name))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    };
+    Ok((
+        run.status.success(),
+        lines("reads").len(),
+        lines("slept"),
+        lines("output").concat(),
+    ))
+}
+
+/// What buildx printed on 0.5.301, for a list GHCR had taken 2 s before.
+#[cfg(target_os = "linux")]
+const NOT_THERE_YET: &str = "ERROR: httpReadSeeker: failed open: content at \
+     https://ghcr.io/v2/normb/sipnab/manifests/sha256:6eaf59fe not found: not found";
+
+/// GIVEN a registry that serves the pushed list only at the third read
+/// WHEN the manifest job reads it back
+/// THEN the step waits, reads it, and outputs its digest.
+#[cfg(target_os = "linux")]
+#[test]
+fn success_a_list_the_registry_serves_late_is_read_back() -> Result<(), TestError> {
+    let (passed, reads, slept, output) = run_readback(2, NOT_THERE_YET)?;
+    assert!(passed, "the step gave up on a list that came");
+    assert_eq!(
+        (reads, slept),
+        (3, vec!["2".into(), "4".into()]),
+        "success the list is read a third time after 2 s and 4 s"
+    );
+    assert!(
+        output.starts_with("digest=sha256:"),
+        "success the step outputs the list's digest: {output}"
+    );
+    Ok(())
+}
+
+/// GIVEN a registry that never serves the list, and one that refuses the read
+/// WHEN the manifest job reads it back
+/// THEN the first is asked six times and the second once, and both fail
+/// without a digest.
+#[cfg(target_os = "linux")]
+#[test]
+fn failure_a_list_that_never_comes_or_a_refused_read_fails_the_step() -> Result<(), TestError> {
+    let (passed, reads, slept, output) = run_readback(99, NOT_THERE_YET)?;
+    assert_eq!(
+        (passed, reads, output.as_str()),
+        (false, 6, ""),
+        "failure a list that never comes fails the step after six reads"
+    );
+    assert_eq!(slept, ["2", "4", "8", "16", "30"], "the waits are bounded");
+    let (passed, reads, slept, output) = run_readback(99, "ERROR: unauthorized: denied")?;
+    assert_eq!(
+        (passed, reads, slept.len(), output.as_str()),
+        (false, 1, 0, ""),
+        "an error that is not `not found` is not asked again"
     );
     Ok(())
 }
