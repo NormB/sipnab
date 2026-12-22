@@ -21,6 +21,7 @@
 //! identifiers are named there.
 
 use crate::app::fleet_query::{CenterAnswer, TrafficAsk, alerts_target, traffic_target};
+use crate::mcp::schema::schema_for_input;
 use crate::mcp::server::SipnabMcp;
 use crate::mcp::shape::{fence_field, untrusted_note};
 use rmcp::handler::server::wrapper::Parameters;
@@ -72,6 +73,7 @@ impl SipnabMcp {
                        calls, ASR, NER, ACD, setup, MOS, loss, findings. \
                        As GET /v1/fleet/traffic. Needs [fleet] \
                        center_file.",
+        input_schema = schema_for_input::<FleetTrafficParams>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     pub async fn fleet_traffic(
@@ -99,6 +101,7 @@ impl SipnabMcp {
         description = "A fleet center's alerts now: silent members, a version \
                        split, ASR, MOS or drops off a member's baseline. As \
                        GET /v1/fleet/alerts. Needs [fleet] center_file.",
+        input_schema = schema_for_input::<FleetAlertsParams>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     pub async fn fleet_alerts(

@@ -16,10 +16,13 @@ name: Binary size
 # symbols are split off with scripts/split-debuginfo.sh before measuring, as
 # in the artifact that ships.
 #
-# On pull requests that change what the size depends on beyond the source:
-# the manifests and the lockfile (a new or bumped dependency), the build
-# scripts and cargo configuration, the ceiling, and the workflows that build
-# and measure. Weekly for growth in src/, and on demand.
+# On pull requests that change what the size depends on: the source, the
+# manifests and the lockfile (a new or bumped dependency), the build scripts
+# and cargo configuration, the ceiling, and the workflows that build and
+# measure. The size step prints the bytes left under the ceiling as an
+# annotation and in the job summary. Until 0.5.301 a change to src/ alone did
+# not run it, and pull requests that each fitted left no room together. Weekly
+# too, for what merges add up to, and on demand.
 on:
   schedule:
     # Fridays 05:17 UTC: clear of reproducible.yml (Thu 04:37) and the
@@ -30,6 +33,8 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'src/**'
+      - 'crates/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'build.rs'

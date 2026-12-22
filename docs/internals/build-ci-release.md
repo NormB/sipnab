@@ -109,7 +109,7 @@ That is exactly why CI has a feature matrix.
 | `pr-closed.yml` | PR closed or merged | Ends the `CI` run of a closed pull request. `ci.yml` groups a pull request's runs as `ci-CI-<number>`; this workflow enters that group with `cancel-in-progress`, so GitHub cancels the run still in progress. Before it, a closed pull request's run went on to its end and held the self-hosted runners other pull requests waited for. It checks out nothing, calls no action and asks for no permission. A merge also sends `closed`; GitHub creates the run and marks its job skipped (`merged == false`), since a merged pull request's run is already over. GitHub's documentation has not stated whether a skipped job's run still enters the group; the group names only the pull request's number, so it is never main's group `ci-CI-refs/heads/main`. Limit: GitHub runs no `pull_request` workflow for a pull request with a merge conflict, so closing such a pull request leaves its run going. [`scripts/tests/test_ci_cancel_on_close.py`](../../scripts/tests/test_ci_cancel_on_close.py) holds the two group names together. |
 | `osv-scanner.yml` | push to main, PR, weekly cron (Wednesdays 05:41 UTC) + manual | Vulnerability matching against osv.dev for EVERY lockfile, not just the crate graph. Not redundant with `cargo audit`: that reads Cargo.lock and RustSec only, so advisories against the Actions pins, the Dockerfiles or the fuzz workspace are invisible to it. It also queries a service rather than keeping a local advisory clone, so it does not share the stale-cache failure that broke every `cargo audit` for a day on 2026-08-09. |
 | `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](../../bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. |
-| `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
+| `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
 | `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, on the self-hosted runner, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
 | `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
@@ -3056,6 +3056,22 @@ So all of these see the file that ships:
 
 The size ceiling in [`website/config.toml`](../../website/config.toml) measures the binary alone.
 The symbol files are separate downloads and count against no published size.
+
+**The x86_64 musl link.** `scripts/reproducible-build.sh --link-flags <target>` prints the flags `build` adds for it.
+No other target has any.
+
+- `-fuse-ld=lld`, with `-B` naming the directory of the `lld` in the Rust toolchain.
+  The GNU `ld` 2.33 in the image `cross` runs supports neither of the two flags below.
+- `--pack-dyn-relocs=relr` packs the records a static PIE reads to relocate itself at start.
+  In 0.5.301 they took 779,360 bytes, 24 for each pointer. Packed, they take about 9,000. No code changes.
+- `--icf=all` keeps one copy of functions with the same machine code, and never folds data.
+  A symbol file then has several names at one address, so a resolved frame can name another function of the group.
+
+To measure what a change does to the size, run `binary-size.yml` on the branch and read the last step:
+
+```bash
+gh workflow run binary-size.yml --ref <branch>
+```
 
 The script refuses a binary with no build ID or no line tables.
 It does not publish a symbol file nothing can use.

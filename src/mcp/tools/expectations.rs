@@ -23,6 +23,7 @@
 
 use crate::expect::{ExpectRule, Inputs, RuleError, Suite, evaluate};
 use crate::mcp::errors::{self, Reason};
+use crate::mcp::schema::schema_for_input;
 use crate::mcp::server::SipnabMcp;
 use crate::text::shell_quote;
 use rmcp::handler::server::wrapper::Parameters;
@@ -183,6 +184,7 @@ impl SipnabMcp {
                        not_evaluated with exit code 2, distinct from a pass. \
                        Rules arrive either as a JSON array or as the verbatim \
                        text of a sipnab.expect.toml file.",
+        input_schema = schema_for_input::<EvaluateExpectationsParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn evaluate_expectations(
@@ -304,6 +306,7 @@ impl SipnabMcp {
                        caveats that apply; writes the file too when 'filename' \
                        is given. Header values and SDP come from the packet's \
                        sender.",
+        input_schema = schema_for_input::<GenerateReproParams>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -438,6 +441,7 @@ impl SipnabMcp {
                        include_media is false, and the tshark command line that \
                        applies it. The Call-ID is escaped for a display-filter \
                        string literal.",
+        input_schema = schema_for_input::<GenerateWiresharkFilterParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn generate_wireshark_filter(
@@ -545,6 +549,7 @@ impl SipnabMcp {
                        starting values sipnab chose, not fail2ban's defaults, \
                        and are not measurements sipnab made. The detail line carries text \
                        the packet's sender wrote.",
+        input_schema = schema_for_input::<GenerateFail2banRuleParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn generate_fail2ban_rule(

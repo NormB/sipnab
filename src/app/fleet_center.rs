@@ -247,8 +247,10 @@ pub fn parse_batch(body: &[u8]) -> Result<Vec<Record>, String> {
                 "line {n}: more than {MAX_BATCH_RECORDS} records in one batch"
             ));
         }
-        let record: WireRecord =
-            serde_json::from_str(raw).map_err(|e| format!("line {n}: not a record: {e}"))?;
+        // `from_slice`, like every reader of these types: `from_str` would
+        // compile a second copy of each record's deserializer.
+        let record: WireRecord = serde_json::from_slice(raw.as_bytes())
+            .map_err(|e| format!("line {n}: not a record: {e}"))?;
         out.push(self::record(record).map_err(|e| format!("line {n}: {e}"))?);
     }
     if out.is_empty() {
@@ -1459,7 +1461,7 @@ fn plaintext_records(bytes: &[u8]) -> Result<Vec<MemberRecord>, String> {
         if line.trim().is_empty() {
             continue;
         }
-        match serde_json::from_str::<MemberRecord>(line) {
+        match serde_json::from_slice::<MemberRecord>(line.as_bytes()) {
             Ok(record) => records.push(record),
             Err(_) if index + 1 == lines.len() => {
                 tracing::warn!(

@@ -39,9 +39,9 @@
 //! run enforced, and one row per omission.
 
 use crate::mcp::errors::{self, Reason};
+use crate::mcp::schema::{schema_for_input, schema_for_output};
 use crate::mcp::server::SipnabMcp;
 use crate::mcp::shape::resolve_limit_with_cap;
-use rmcp::handler::server::tool::schema_for_output;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::JsonSchema;
@@ -452,6 +452,7 @@ impl SipnabMcp {
                        version without stopping the analysis; a container \
                        with no readable SIP returns verdict unreadable and \
                        the reason. Bounded by limit.",
+        input_schema = schema_for_input::<AnalyzeVconParams>(),
         output_schema = schema_for_output::<crate::output::vcon_analysis::VconAnalysis>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -523,6 +524,7 @@ impl SipnabMcp {
                        Read-only; rebuilt apart from this server's capture. \
                        Rows are paged by limit and cursor and cut whole to \
                        max_response_bytes.",
+        input_schema = schema_for_input::<VconDirectoryReportParams>(),
         output_schema = schema_for_output::<VconDirectoryReportResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -612,6 +614,7 @@ impl SipnabMcp {
                        The failed list is bounded by limit and paged with \
                        cursor. Returns an error when this run was started \
                        without --export-vcon-dir.",
+        input_schema = schema_for_input::<VconSpoolStatusParams>(),
         output_schema = schema_for_output::<crate::app::vcon_spool::SpoolStatus>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -688,6 +691,7 @@ impl SipnabMcp {
                        signature verified. Returns stored_form, decrypted, \
                        signature_verified, signer_sha256, schema_findings \
                        and container.",
+        input_schema = schema_for_input::<FetchVconParams>(),
         output_schema = schema_for_output::<crate::app::vcon_fetch::InlineVcon>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]
@@ -762,6 +766,7 @@ impl SipnabMcp {
                        in the active store, when call_id and filter are both \
                        given, or when this binary was built without the \
                        'vcon' feature.",
+        input_schema = schema_for_input::<ExportVconParams>(),
         output_schema = schema_for_output::<ExportVconResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -834,6 +839,7 @@ impl SipnabMcp {
                        was wrong. Use it before handing containers to a \
                        conserver: a store that refuses one tells whoever \
                        POSTed it, not whoever built it.",
+        input_schema = schema_for_input::<ValidateVconParams>(),
         output_schema = schema_for_output::<ValidateVconResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]

@@ -7,8 +7,9 @@
 #
 #   scripts/check-binary-size.sh <binary> [<config.toml>]
 #
-# Exit 0: at or under the ceiling; prints the size and a ::notice:: with the
-#         bytes left.
+# Exit 0: at or under the ceiling; prints the size and the bytes left, as a
+#         ::notice::, or as a ::warning:: under 262144 bytes, the margin
+#         tests/release_gate_visibility_test.rs refuses a release for.
 # Exit 1: over the ceiling; prints a ::error:: naming the bytes and what to
 #         change.
 # Exit 2: nothing to judge: no such file, an empty file, no readable ceiling,
@@ -20,6 +21,9 @@
 # makes it, so a change that grows the binary fails on its pull request and
 # not at the tag (backlog GATE-SIZE1: the first v0.5.228 Release run failed
 # this step at 22,685,568 bytes against 20 MB, after GHCR had the image).
+#
+# In a workflow the verdict also goes to the job summary
+# ($GITHUB_STEP_SUMMARY), where a pull request shows it without the log.
 #
 # Integer arithmetic only: `bc` is not guaranteed on a runner. The musl
 # artifacts are measured on Linux runners; the test suite also runs the
@@ -65,11 +69,26 @@ if [ "$bytes" -eq 0 ]; then
 	exit 2
 fi
 limit=$((ceiling * 1024 * 1024))
+# THIN_MARGIN in tests/release_gate_visibility_test.rs; the tests of this
+# script hold the two equal.
+thin=262144
+
+# The verdict, for the pull request's reader.
+summary() {
+	[ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf '%s\n' "$1" >>"$GITHUB_STEP_SUMMARY"
+}
 
 printf '%s is %s bytes (%s.%02d MB), ceiling %s MB\n' \
 	"$bin" "$bytes" "$((bytes / 1048576))" "$((bytes % 1048576 * 100 / 1048576))" "$ceiling"
 if [ "$bytes" -gt "$limit" ]; then
+	summary "**$((bytes - limit)) bytes over** the ${ceiling} MB ceiling: $bytes of $limit bytes."
 	echo "::error::$bin is $bytes bytes, over the ${ceiling} MB published on the homepage and in the build docs: shrink it, or raise binary_size_ceiling_mb in website/config.toml (and the claims it feeds)"
 	exit 1
 fi
-echo "::notice::$bin is $((limit - bytes)) bytes under the ${ceiling} MB ceiling"
+left=$((limit - bytes))
+summary "**$left bytes left** under the ${ceiling} MB ceiling: $bytes of $limit bytes."
+if [ "$left" -lt "$thin" ]; then
+	echo "::warning::$bin is $left bytes under the ${ceiling} MB ceiling: fewer than $thin, so the release records refuse it. Make room before the next release"
+	exit 0
+fi
+echo "::notice::$bin is $left bytes under the ${ceiling} MB ceiling"

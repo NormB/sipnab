@@ -225,6 +225,48 @@ fn build_runs_the_release_command_with_every_flag() -> Result<(), TestError> {
     Ok(())
 }
 
+/// The x86_64 musl link packs its relative relocations, 779,360 bytes of the
+/// 0.5.301 binary, and folds identical functions. Both need the lld of the
+/// Rust toolchain: the GNU ld of cross's image does neither. The other release
+/// targets keep their linker.
+#[test]
+fn only_the_x86_64_musl_link_uses_the_toolchains_lld() -> Result<(), TestError> {
+    let flags = stdout(&script(
+        &["--link-flags", "x86_64-unknown-linux-musl"],
+        "/opt/some-cargo-home",
+    )?);
+    let args: Vec<&str> = flags
+        .split_whitespace()
+        .filter_map(|f| f.strip_prefix("link-arg="))
+        .collect();
+    assert!(
+        args.contains(&"-fuse-ld=lld")
+            && args.contains(&"-Wl,--pack-dyn-relocs=relr")
+            && args.contains(&"-Wl,--icf=all"),
+        "{flags}"
+    );
+    // Two statics may not share an address, so data is never folded.
+    assert!(!flags.contains("ignore-data-address-equality"), "{flags}");
+    let dir = args
+        .iter()
+        .find_map(|a| a.strip_prefix("-B"))
+        .ok_or_else(|| format!("no -B directory for gcc to find lld in: {flags}"))?;
+    assert!(
+        Path::new(dir).join("ld.lld").is_file(),
+        "the toolchain has no ld.lld in {dir}"
+    );
+    for target in [
+        "aarch64-unknown-linux-musl",
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+    ] {
+        let other = stdout(&script(&["--link-flags", target], "/opt/some-cargo-home")?);
+        assert_eq!(other, "", "{target} must keep its own linker");
+    }
+    Ok(())
+}
+
 /// `compare` is the verdict of the check: identical files pass, and differing
 /// ones fail with evidence (where they first differ) rather than a bare no.
 #[test]

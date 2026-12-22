@@ -1121,6 +1121,8 @@ The reviewer checks the rest:
   one pull request for both lock files. The two lock
   files must agree on the crates they share; see
   [Keeping fuzz/Cargo.lock aligned with Cargo.lock](#keeping-fuzzcargolock-aligned-with-cargolock).
+- **Dependabot does not rebase an open pull request by itself.** When main has moved,
+  comment `@dependabot rebase` on it.
 - **CI scans every pull request to `main`.**
   - The `Security audit` job in
     [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `cargo audit`
