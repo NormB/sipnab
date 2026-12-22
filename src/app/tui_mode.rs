@@ -937,6 +937,11 @@ impl TuiRunEnd {
         signals::request_shutdown();
         join_tui_threads(self.processing_thread, self.relay_thread);
 
+        // The stores are final: what the fleet member still holds goes to
+        // its center, or waits in its spool for the next start.
+        #[cfg(feature = "api")]
+        crate::app::fleet_member::finish(crate::app::fleet_member::FINAL_FLUSH);
+
         drop(self.handle);
 
         // eprintln (not only tracing) so the reason survives logging being off:

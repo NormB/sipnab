@@ -619,8 +619,13 @@ A member writes its inventory as a heartbeat every `[fleet] heartbeat_secs`
 oldest first. While the center is away the heartbeats wait, and the capture
 goes on: the member runs on threads of its own and the capture never waits
 on them. The spool keeps at most `[fleet] spool_max_files` (default 2880, a day
-at 30 s) and drops the oldest past that. A heartbeat the center refuses for
-good (`400`, `413`) moves to `failed/` in the spool.
+at 30 s). Past that it drops the oldest heartbeats first, then rollups, and
+call records only when the spool holds nothing else. A file the center refuses for
+good (`400`, `413`) moves to `failed/` in the spool, which keeps the newest
+1000. A `408` or `429`, often from a proxy before the center, waits and
+tries again, as a `503` does. When the center cannot take call records now,
+the member sends the heartbeats that waited with them again alone, so the
+center does not see the member go silent.
 
 How the member sends its spool:
 
@@ -736,7 +741,11 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
   the certificate of the issuing CA.
 - **`the spool holds [fleet] spool_max_files`.** The center was away long
   enough to fill the spool, and the member dropped the oldest heartbeats. A newer
-  heartbeat says everything an older one did.
+  heartbeat says everything an older one did. The ERROR that names sealed
+  deliveries means the member lost call records too.
+- **`as duplicates it held already`.** The center held records the member
+  sent. After a lost answer that is the resend. Otherwise another host sends
+  under this member's token: give each host its own.
 
 ### Renew a member's token
 
@@ -918,6 +927,13 @@ stands. One delivery holds at most 500 records (`MAX_DELIVERY_RECORDS`) and
 2 MiB (`MAX_DELIVERY_BYTES`). The member deletes a delivery when the center
 acknowledges it.
 
+When the member stops, on `SIGTERM`, `Ctrl-C` or the end of its input, it
+does not wait for calls to settle. It writes the calls that have ended, its
+open rollup interval and a last heartbeat to the spool, and tries once to
+deliver the spool, for at most 5 seconds (`FINAL_FLUSH`). What the center did
+not acknowledge by then stays in the spool, and the next start sends it. A
+call still in progress at the stop has no record.
+
 **Verify.**
 
 - **[center]** `GET /v1/fleet/members` counts what the center stored and
@@ -961,8 +977,9 @@ acknowledges it.
 - The summary of a call measured over three checked-in captures is 583,
   1,283 and 2,592 bytes of JSON. Raw SIP, RTCP and rtpengine control
   messages are not in the record.
-- When the spool is past `[fleet] spool_max_files`, the oldest file goes
-  first, a delivery of call records like a heartbeat.
+- When the spool is past `[fleet] spool_max_files`, heartbeats go first,
+  then rollups. A delivery of call records goes only when the spool holds
+  nothing else, logged at ERROR.
 - A record's `sent_at` and its `call` are the member's claim. The member's
   name comes from its token, which the center verified.
 - Beside `call`, a record carries `keys`: the identifiers that can tie the
@@ -1185,7 +1202,8 @@ and rows. Only the times differ.
 
 - A member counts each `INVITE` dialog once, when it has ended and stood
   unchanged for 5 seconds, in the interval it settled in. An interval
-  with no call and no capture drop sends nothing.
+  with no call and no capture drop sends nothing. A member that stops sends
+  its open interval as it stands.
 - One rollup holds at most 100 buckets (`MAX_BUCKETS`). One bucket whose values
   are all `(other)` sums the calls past them. The member cuts a value longer
   than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.

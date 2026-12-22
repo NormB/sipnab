@@ -408,19 +408,85 @@ pub fn file_name(seq: u64) -> String {
     format!("{seq:020}.json")
 }
 
-/// Remove the oldest heartbeats past `max`, and return how many.
+/// What the spool's cap removed ([`enforce_cap`]), by kind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Dropped {
+    /// Heartbeats.
+    pub heartbeats: usize,
+    /// Rollups.
+    pub rollups: usize,
+    /// Sealed deliveries of call records.
+    pub call_batches: usize,
+}
+
+impl Dropped {
+    /// The files removed.
+    #[must_use]
+    pub fn total(&self) -> usize {
+        self.heartbeats + self.rollups + self.call_batches
+    }
+}
+
+/// What a spool file holds, by the order the cap removes them in: a
+/// heartbeat first, as a newer one says everything an older one did, then
+/// a rollup, and a sealed delivery of call records last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SpoolKind {
+    /// A heartbeat, or a file whose kind does not read.
+    Heartbeat,
+    /// A rollup.
+    Rollup,
+    /// A sealed delivery of call records.
+    Calls,
+}
+
+/// The kind of the spool file `name` in `spool`. A `.json` file is read for
+/// its `kind`; one that does not read counts as a heartbeat.
+fn spool_kind(spool: &Path, name: &str) -> SpoolKind {
+    if super::fleet_calls::is_batch_file(name) {
+        return SpoolKind::Calls;
+    }
+    let is_rollup = std::fs::read(spool.join(name))
+        .ok()
+        .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+        .is_some_and(|record| record["kind"] == super::fleet_rollups::KIND_ROLLUP);
+    if is_rollup {
+        SpoolKind::Rollup
+    } else {
+        SpoolKind::Heartbeat
+    }
+}
+
+/// Hold the spool to `max` files, and return what went. Heartbeats go
+/// first, the oldest first, then rollups, and sealed deliveries of call
+/// records only when no heartbeat or rollup is left to remove (OPS-03).
 ///
 /// # Errors
 ///
 /// The spool cannot be listed, or a file cannot be removed.
-pub fn enforce_cap(spool: &Path, max: u64) -> std::io::Result<usize> {
+pub fn enforce_cap(spool: &Path, max: u64) -> std::io::Result<Dropped> {
     let names = waiting(spool)?;
     let keep = usize::try_from(max).unwrap_or(usize::MAX);
     let over = names.len().saturating_sub(keep);
-    for name in &names[..over] {
-        std::fs::remove_file(spool.join(name))?;
+    let mut dropped = Dropped::default();
+    if over == 0 {
+        return Ok(dropped);
     }
-    Ok(over)
+    let mut ranked: Vec<(SpoolKind, &String)> = names
+        .iter()
+        .map(|name| (spool_kind(spool, name), name))
+        .collect();
+    // Stable: within a kind, the oldest stays first.
+    ranked.sort_by_key(|(kind, _)| *kind);
+    for (kind, name) in ranked.into_iter().take(over) {
+        std::fs::remove_file(spool.join(name))?;
+        match kind {
+            SpoolKind::Heartbeat => dropped.heartbeats += 1,
+            SpoolKind::Rollup => dropped.rollups += 1,
+            SpoolKind::Calls => dropped.call_batches += 1,
+        }
+    }
+    Ok(dropped)
 }
 
 /// The files waiting in `spool`, heartbeats and sealed deliveries of call
@@ -512,10 +578,15 @@ pub enum Step {
 ///
 /// A refused token is waited out rather than ending the member as the
 /// forwarder ends: the member is part of a capture run that goes on, and a
-/// center that is given the token back takes the spool then.
+/// center that is given the token back takes the spool then. A `408` or
+/// `429`, a timeout or a rate limit, often of a proxy before the center,
+/// is waited out too: the same delivery may be taken later.
 #[must_use]
 pub fn step(status: u16) -> Step {
     use super::spool::Verdict;
+    if matches!(status, 408 | 429) {
+        return Step::Retry;
+    }
     match super::spool::classify(status, false, (200, 299)) {
         Verdict::Delivered => Step::Delivered,
         Verdict::Halt => Step::Unauthorized,
@@ -539,15 +610,62 @@ pub struct Sources {
     pub streams: std::sync::Arc<parking_lot::RwLock<crate::rtp::stream_store::StreamStore>>,
 }
 
+/// The longest the end of a run waits for its member's last delivery
+/// ([`finish`]).
+pub const FINAL_FLUSH: Duration = Duration::from_secs(5);
+
+/// The member this process runs, until [`finish`] stops it.
+static MEMBER: parking_lot::Mutex<Option<Running>> = parking_lot::Mutex::new(None);
+
+/// A member's thread, and the way to stop it.
+struct Running {
+    /// Its spool, which the line about an unfinished delivery names.
+    spool: PathBuf,
+    /// Tells the thread to flush and end.
+    stop: std::sync::mpsc::Sender<()>,
+    /// Closes when the thread has ended.
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
 /// Start the member on a thread of its own.
 ///
 /// # Errors
 ///
 /// The thread cannot be started.
-pub fn spawn(plan: MemberPlan, sources: Sources) -> std::io::Result<std::thread::JoinHandle<()>> {
+pub fn spawn(plan: MemberPlan, sources: Sources) -> std::io::Result<()> {
+    let (stop, stopped) = std::sync::mpsc::channel();
+    let (ending, ended) = std::sync::mpsc::channel::<()>();
+    let spool = plan.spool.clone();
     std::thread::Builder::new()
         .name("fleet-member".to_string())
-        .spawn(move || run(&plan, &sources))
+        .spawn(move || {
+            let _ending = ending;
+            run(&plan, &sources, &stopped);
+        })?;
+    *MEMBER.lock() = Some(Running { spool, stop, ended });
+    Ok(())
+}
+
+/// End the member as the run ends, waiting at most `bound`.
+///
+/// The member writes the ended calls it has not pushed, its open rollup and
+/// one more heartbeat to the spool, and tries once to deliver them. What the
+/// center did not acknowledge by then stays in the spool, and the next start
+/// sends it. Does nothing in a run that is no member.
+pub fn finish(bound: Duration) {
+    let Some(member) = MEMBER.lock().take() else {
+        return;
+    };
+    // A closed channel is a member that never started reporting.
+    let _ = member.stop.send(());
+    if member.ended.recv_timeout(bound) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+        tracing::warn!(
+            "fleet member: the last delivery did not end within {} s; what the center did not \
+             acknowledge stays in the spool '{}'",
+            bound.as_secs(),
+            member.spool.display()
+        );
+    }
 }
 
 /// How a delivery pass ended.
@@ -580,7 +698,7 @@ pub fn spool_rollup(
     rollup: &super::fleet_rollups::Rollup,
     now: DateTime<Utc>,
     max: u64,
-) -> Result<usize, String> {
+) -> Result<Dropped, String> {
     let seq = stream.take(spool).map_err(|e| e.to_string())?;
     let line = super::fleet_rollups::rollup_line(&stream.stream, seq, now, rollup);
     super::spool::write_private(&spool.join(file_name(seq)), line.as_bytes())
@@ -625,8 +743,9 @@ struct CallState {
 /// calls and the rollup every [`CALL_LOOK`] when the member pushes them.
 /// Each file it writes wakes the delivery thread ([`Courier`]), which sends
 /// the spool on its own, so a slow center never delays a heartbeat. Returns
-/// only when the member cannot start.
-fn run(plan: &MemberPlan, sources: &Sources) {
+/// when the member cannot start, or after a last flush ([`final_flush`])
+/// once `stop` says so.
+fn run(plan: &MemberPlan, sources: &Sources, stop: &std::sync::mpsc::Receiver<()>) {
     let Some(ready) = start(plan) else {
         return;
     };
@@ -666,14 +785,14 @@ fn run(plan: &MemberPlan, sources: &Sources) {
             && now >= state.next_look
         {
             state.next_look = now + CALL_LOOK;
-            let wrote = roll(plan, sources, &mut stream, &mut state.roller);
+            let wrote = roll(plan, sources, &mut stream, &mut state.roller, false);
             courier.spooled(wrote.map(u64::from), "a rollup was");
         }
         if let Some(state) = calls.as_mut()
             && now >= state.next_look
         {
             state.next_look = now + CALL_LOOK;
-            let spooled = push_calls(plan, sources, &mut stream, state);
+            let spooled = push_calls(plan, sources, &mut stream, state, CALL_SETTLE);
             courier.spooled(spooled, "call records were");
         }
         if now >= next_beat {
@@ -685,8 +804,37 @@ fn run(plan: &MemberPlan, sources: &Sources) {
         let look = calls.as_ref().map_or(next_beat, |state| state.next_look);
         let roll_look = rollups.as_ref().map_or(next_beat, |state| state.next_look);
         let until = next_beat.min(look).min(roll_look);
-        std::thread::sleep(until.saturating_duration_since(Instant::now()));
+        let wait = until.saturating_duration_since(Instant::now());
+        if stop.recv_timeout(wait) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+            break;
+        }
     }
+    final_flush(plan, sources, &mut stream, calls, rollups, courier);
+}
+
+/// The member's last writes as the run ends: the ended calls, without the
+/// wait for them to settle, the open rollup interval as it stands, and a
+/// heartbeat with the final counts. Then one last delivery pass.
+fn final_flush(
+    plan: &MemberPlan,
+    sources: &Sources,
+    stream: &mut SpoolStream,
+    mut calls: Option<CallState>,
+    rollups: Option<RollupState>,
+    courier: Courier,
+) {
+    if let Some(state) = calls.as_mut() {
+        let spooled = push_calls(plan, sources, stream, state, chrono::TimeDelta::zero());
+        courier.spooled(spooled, "call records were");
+    }
+    if let Some(mut state) = rollups {
+        let wrote = roll(plan, sources, stream, &mut state.roller, true);
+        courier.spooled(wrote.map(u64::from), "a rollup was");
+    }
+    let counts = calls.as_ref().map(|state| state.pusher.counts());
+    let wrote = write_heartbeat(plan, sources, stream, counts).map(|()| 1);
+    courier.spooled(wrote, "a heartbeat was");
+    courier.finish();
 }
 
 /// A member's rollups while it runs.
@@ -704,23 +852,30 @@ fn drops(sources: &Sources) -> u64 {
 }
 
 /// One look for the rollup: the ended calls are counted, and when the
-/// interval has ended its rollup is written to the spool. Returns whether
-/// one was written.
+/// interval has ended its rollup is written to the spool. The `last` look of
+/// a run counts the calls that ended just now too, and closes the interval
+/// before its end. Returns whether a rollup was written.
 fn roll(
     plan: &MemberPlan,
     sources: &Sources,
     stream: &mut SpoolStream,
     roller: &mut super::fleet_rollups::Roller,
+    last: bool,
 ) -> Result<bool, String> {
     let now = Utc::now();
+    let settle = if last {
+        chrono::TimeDelta::zero()
+    } else {
+        CALL_SETTLE
+    };
     {
         // Dialogs, then streams: the order the REST API takes them in.
         let dialogs = sources.dialogs.read();
         let streams = sources.streams.read();
-        roller.look(&dialogs, &streams, now, CALL_SETTLE);
+        roller.look(&dialogs, &streams, now, settle);
     }
     roller.note_drops(drops(sources));
-    if !roller.is_due(now) {
+    if !last && !roller.is_due(now) {
         return Ok(false);
     }
     let Some(rollup) = roller.close(now) else {
@@ -731,13 +886,15 @@ fn roll(
     Ok(true)
 }
 
-/// One look at the run's dialogs: the ended calls the rule selects are
-/// sealed into the spool. Returns how many were written.
+/// One look at the run's dialogs: the calls that ended and stood unchanged
+/// for `settle`, and that the rule selects, are sealed into the spool.
+/// Returns how many were written.
 fn push_calls(
     plan: &MemberPlan,
     sources: &Sources,
     stream: &mut SpoolStream,
     state: &mut CallState,
+    settle: chrono::TimeDelta,
 ) -> Result<u64, String> {
     let selected = {
         // Dialogs, then streams: the order the REST API takes them in.
@@ -748,7 +905,7 @@ fn push_calls(
             &streams,
             Utc::now(),
             sources.started.elapsed(),
-            CALL_SETTLE,
+            settle,
         )
     };
     if selected.is_empty() {
@@ -768,13 +925,25 @@ fn push_calls(
     Ok(spooled)
 }
 
-/// Log that the spool's cap removed `dropped` files, when it removed any.
-fn warn_capped(plan: &MemberPlan, dropped: usize) {
-    if dropped > 0 {
+/// Log that the spool's cap removed files, by kind, when it removed any.
+/// A sealed delivery removed loses its call records: that is an ERROR.
+fn warn_capped(plan: &MemberPlan, dropped: Dropped) {
+    if dropped.call_batches > 0 {
+        tracing::error!(
+            "fleet member: the spool holds [fleet] spool_max_files {} and holds no heartbeat \
+             or rollup left to remove; {} sealed delivery(ies) of call records were dropped \
+             unsent",
+            plan.spool_max_files,
+            dropped.call_batches
+        );
+    }
+    if dropped.heartbeats + dropped.rollups > 0 {
         tracing::warn!(
-            "fleet member: the spool holds [fleet] spool_max_files {}; the oldest {dropped} \
-             file(s) were dropped",
-            plan.spool_max_files
+            "fleet member: the spool holds [fleet] spool_max_files {}; the oldest {} \
+             heartbeat(s) and {} rollup(s) were dropped",
+            plan.spool_max_files,
+            dropped.heartbeats,
+            dropped.rollups
         );
     }
 }
@@ -823,8 +992,19 @@ fn start(plan: &MemberPlan) -> Option<Ready> {
 /// token file again when it changes, and publishes what it last did for
 /// the inventory ([`crate::output::inventory::record_fleet_report`]).
 struct Courier {
-    /// Wakes the thread: a file was written.
-    wake: std::sync::mpsc::Sender<()>,
+    /// Wakes the thread.
+    wake: std::sync::mpsc::Sender<Wake>,
+    /// The thread.
+    thread: std::thread::JoinHandle<()>,
+}
+
+/// What the delivery thread is woken for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    /// A file was written to the spool.
+    Spooled,
+    /// The run ends: one last pass, whatever the wait for the center.
+    Stop,
 }
 
 impl Courier {
@@ -844,7 +1024,7 @@ impl Courier {
         // Published before the first heartbeat is written, so even the first
         // one says where this member reports and when its token expires.
         publish(&plan, &delivery, &Seen::default(), &token);
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("fleet-delivery".to_string())
             .spawn(move || {
                 deliver_loop(
@@ -856,7 +1036,16 @@ impl Courier {
                     &woken,
                 );
             })?;
-        Ok(Self { wake })
+        Ok(Self { wake, thread })
+    }
+
+    /// One last delivery pass, and the end of the thread.
+    fn finish(self) {
+        // A closed channel is a delivery thread that ended.
+        let _ = self.wake.send(Wake::Stop);
+        if self.thread.join().is_err() {
+            tracing::error!("fleet member: the delivery thread panicked");
+        }
     }
 
     /// After a look wrote `spooled` files to the spool: the delivery thread
@@ -868,7 +1057,7 @@ impl Courier {
             Ok(_) => {
                 // A closed channel is a delivery thread that ended; nothing
                 // is left to wake.
-                let _ = self.wake.send(());
+                let _ = self.wake.send(Wake::Spooled);
             }
             Err(e) => tracing::warn!("fleet member: {what} not written to the spool: {e}"),
         }
@@ -886,21 +1075,24 @@ struct Seen {
 
 /// The delivery thread: a pass over the spool, then a wait until the next
 /// one is due. A wake brings the next pass forward unless the center is
-/// being waited for. Returns when the member's loop has ended.
+/// being waited for. Returns after the pass that follows [`Wake::Stop`].
 fn deliver_loop(
     plan: &MemberPlan,
     tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
     mut token: MemberToken,
     keys: Option<&super::fleet_seal::Keys>,
     mut delivery: Delivery,
-    woken: &std::sync::mpsc::Receiver<()>,
+    woken: &std::sync::mpsc::Receiver<Wake>,
 ) {
     use std::sync::mpsc::RecvTimeoutError;
+    let mut stopping = false;
     let mut link = Link::default();
     let mut seen = Seen::default();
     loop {
         // Every wake that came in so far is answered by this one pass.
-        while woken.try_recv().is_ok() {}
+        while let Ok(wake) = woken.try_recv() {
+            stopping |= wake == Wake::Stop;
+        }
         let now = Utc::now();
         token.reread();
         token.warn_if_expiring(now);
@@ -928,14 +1120,21 @@ fn deliver_loop(
         let idle = ended + Duration::from_secs(plan.heartbeat_secs);
         delivery.after(pass, ended, idle);
         publish(plan, &delivery, &seen, &token);
+        if stopping {
+            return;
+        }
         loop {
             let left = delivery.next_try.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 break;
             }
             match woken.recv_timeout(left) {
-                Ok(()) if delivery.waiting.is_none() => break,
-                Ok(()) => {}
+                Ok(Wake::Stop) => {
+                    stopping = true;
+                    break;
+                }
+                Ok(Wake::Spooled) if delivery.waiting.is_none() => break,
+                Ok(Wake::Spooled) => {}
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -1464,7 +1663,7 @@ fn spool_heartbeat(
     heartbeat_secs: u64,
     max: u64,
     calls: Option<super::fleet_calls::CallCounts>,
-) -> Result<usize, String> {
+) -> Result<Dropped, String> {
     let seq = stream.take(spool).map_err(|e| e.to_string())?;
     let line = heartbeat_line_with(&stream.stream, seq, now, heartbeat_secs, inventory, calls);
     super::spool::write_private(&spool.join(file_name(seq)), line.as_bytes())
@@ -1554,6 +1753,7 @@ fn deliver_spool(
                          and not sent"
                     );
                     let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(&name));
+                    cap_failed(spool);
                     continue;
                 }
             }
@@ -1594,6 +1794,7 @@ fn send_batch(
     };
     match step(status) {
         Step::Delivered => {
+            warn_duplicates(&text, batch.records);
             for (name, _) in &batch.files {
                 let _ = std::fs::remove_file(spool.join(name));
             }
@@ -1610,21 +1811,102 @@ fn send_batch(
             None
         }
         Step::Refused => {
-            for (name, _) in &batch.files {
+            for (name, body) in &batch.files {
                 let path = spool.join(name);
                 tracing::warn!(
-                    "fleet member: the center refused heartbeat {name} for good (HTTP \
-                     {status}): {text}; it is moved to {FAILED_DIR}/"
+                    "fleet member: the center refused the {} {name} for good (HTTP \
+                     {status}): {text}; it is moved to {FAILED_DIR}/",
+                    kind_of(name, body)
                 );
                 let _ = std::fs::rename(&path, spool.join(FAILED_DIR).join(name));
             }
+            cap_failed(spool);
             None
         }
         Step::Unauthorized => Some(Pass::Wait(refused(status, &text), None)),
-        Step::Retry => Some(Pass::Wait(
-            format!("the center answered HTTP {status}{}", detail(&text)),
-            retry_after,
-        )),
+        Step::Retry => {
+            let wait = Pass::Wait(
+                format!("the center answered HTTP {status}{}", detail(&text)),
+                retry_after,
+            );
+            // A center that cannot take call records or rollups now still
+            // takes heartbeats: they go alone, so the member is not
+            // reported silent while the rest waits.
+            let (beats, rest): (Vec<_>, Vec<_>) = batch
+                .files
+                .into_iter()
+                .partition(|(name, body)| kind_of(name, body) == KIND_NAME_HEARTBEAT);
+            if !beats.is_empty() && !rest.is_empty() {
+                let mut alone = Batch::default();
+                for (name, body) in beats {
+                    alone.push(name, body);
+                }
+                // The rest waits whatever the heartbeats' answer.
+                let _ = send_batch(spool, alone, send, refused);
+            }
+            Some(wait)
+        }
+    }
+}
+
+/// What a spool file's name in a message calls a heartbeat.
+const KIND_NAME_HEARTBEAT: &str = "heartbeat";
+
+/// What the spool file `name`, whose records are `body`, holds, as a
+/// message names it: `call records` for a sealed delivery, else the first
+/// record's `kind`, `heartbeat` when it names none.
+fn kind_of(name: &str, body: &[u8]) -> &'static str {
+    if super::fleet_calls::is_batch_file(name) {
+        return "call records";
+    }
+    let first = body.split(|b| *b == b'\n').next().unwrap_or_default();
+    let is_rollup = serde_json::from_slice::<serde_json::Value>(first)
+        .is_ok_and(|record| record["kind"] == super::fleet_rollups::KIND_ROLLUP);
+    if is_rollup {
+        "rollup"
+    } else {
+        KIND_NAME_HEARTBEAT
+    }
+}
+
+/// Log a WARN when the center answered some of a delivery's `records` as
+/// duplicates: records it held already. After an answer that was lost on
+/// the way, that is the resend; otherwise another host sends under this
+/// member's token, or the center lost its store (FD-04).
+fn warn_duplicates(text: &str, records: usize) {
+    let duplicate = serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|answer| answer["duplicate"].as_u64())
+        .unwrap_or(0);
+    if duplicate > 0 {
+        tracing::warn!(
+            "fleet member: the center answered {duplicate} of {records} record(s) as \
+             duplicates it held already: a resend after a lost answer, or another host \
+             sending under this member's token"
+        );
+    }
+}
+
+/// The most files `failed/` keeps: past it the oldest go, logged.
+pub const MAX_FAILED_FILES: usize = 1000;
+
+/// Hold `failed/` of `spool` to [`MAX_FAILED_FILES`], removing the oldest
+/// and logging how many went.
+fn cap_failed(spool: &Path) {
+    let dir = spool.join(FAILED_DIR);
+    let Ok(names) = super::spool::pending_with(&dir, |_| true) else {
+        return;
+    };
+    let over = names.len().saturating_sub(MAX_FAILED_FILES);
+    let gone = names[..over]
+        .iter()
+        .filter(|name| std::fs::remove_file(dir.join(name)).is_ok())
+        .count();
+    if gone > 0 {
+        tracing::warn!(
+            "fleet member: {FAILED_DIR}/ holds at most {MAX_FAILED_FILES} files; the oldest \
+             {gone} were removed"
+        );
     }
 }
 
@@ -1883,7 +2165,7 @@ mod tests {
             std::fs::write(dir.path().join(file_name(n)), "x\n")?;
         }
         std::fs::write(dir.path().join(".stream"), "kept")?;
-        assert_eq!(enforce_cap(dir.path(), 3)?, 2, "two over the cap");
+        assert_eq!(enforce_cap(dir.path(), 3)?.total(), 2, "two over the cap");
         let left = crate::app::spool::pending(dir.path())?;
         assert_eq!(
             left,
@@ -1894,7 +2176,11 @@ mod tests {
             dir.path().join(".stream").exists(),
             "the spool's own files stay"
         );
-        assert_eq!(enforce_cap(dir.path(), 3)?, 0, "at the cap, nothing goes");
+        assert_eq!(
+            enforce_cap(dir.path(), 3)?.total(),
+            0,
+            "at the cap, nothing goes"
+        );
         Ok(())
     }
 
@@ -1911,6 +2197,8 @@ mod tests {
             (403, Step::Unauthorized),
             (500, Step::Retry),
             (503, Step::Retry),
+            (408, Step::Retry),
+            (429, Step::Retry),
         ] {
             assert_eq!(step(status), want, "{status}");
         }
@@ -2890,7 +3178,7 @@ mod behavior_tests {
     fn edge_a_spool_at_its_cap_keeps_all() -> Result<(), TestError> {
         let dir = spool_with(3)?;
         assert_eq!(
-            enforce_cap(dir.path(), 3)?,
+            enforce_cap(dir.path(), 3)?.total(),
             0,
             "edge a spool at its cap keeps all"
         );
@@ -3767,6 +4055,82 @@ mod behavior_tests {
         Ok(())
     }
 
+    /// A center that cannot take call records now still takes the
+    /// heartbeats that waited with them, sent alone.
+    #[test]
+    fn failure_a_503_to_call_records_still_delivers_the_heartbeats() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir_all(dir.path().join(FAILED_DIR))?;
+        spool_n(dir.path(), 2)?;
+        std::fs::write(
+            dir.path().join(file_name(3)),
+            "{\"kind\":\"heartbeat\",\"seq\":3}\n",
+        )?;
+        let (send, seen) = scripted(vec![ok(503), ok(200)]);
+        assert_eq!(
+            deliver(dir.path(), Some(&spool_keys()), send),
+            Pass::Wait("the center answered HTTP 503".into(), None),
+            "failure the call records wait out the 503"
+        );
+        let bodies = seen.borrow();
+        assert_eq!(
+            bodies.get(1).map(String::as_str),
+            Some("{\"kind\":\"heartbeat\",\"seq\":3}"),
+            "failure the heartbeat is sent again alone: {bodies:?}"
+        );
+        assert_eq!(
+            waiting(dir.path())?,
+            ["00000000000000000001.sealed".to_string()],
+            "failure the taken heartbeat goes; the call records stay"
+        );
+        Ok(())
+    }
+
+    /// A refusal names what the file held.
+    #[test]
+    fn success_each_spool_file_is_named_by_its_kind() {
+        for (name, body, want) in [
+            ("00000000000000000001.sealed", "x", "call records"),
+            (
+                "00000000000000000002.json",
+                "{\"kind\":\"rollup\"}\n",
+                "rollup",
+            ),
+            (
+                "00000000000000000003.json",
+                "{\"kind\":\"heartbeat\"}\n",
+                "heartbeat",
+            ),
+            ("00000000000000000004.json", "hb 4\n", "heartbeat"),
+        ] {
+            assert_eq!(kind_of(name, body.as_bytes()), want, "{name}: {body}");
+        }
+    }
+
+    /// `failed/` keeps the newest files up to its cap.
+    #[test]
+    fn edge_failed_keeps_at_most_its_cap() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let failed_dir = dir.path().join(FAILED_DIR);
+        std::fs::create_dir_all(&failed_dir)?;
+        for seq in 1..=(MAX_FAILED_FILES as u64 + 2) {
+            std::fs::write(failed_dir.join(file_name(seq)), "x\n")?;
+        }
+        cap_failed(dir.path());
+        let kept = failed(dir.path())?;
+        assert_eq!(
+            kept.len(),
+            MAX_FAILED_FILES,
+            "edge failed/ is held to its cap"
+        );
+        assert_eq!(
+            kept.first(),
+            Some(&file_name(3)),
+            "edge the two oldest went"
+        );
+        Ok(())
+    }
+
     #[test]
     fn failure_a_delivery_that_does_not_open_goes_to_failed_and_is_never_sent()
     -> Result<(), TestError> {
@@ -3868,7 +4232,7 @@ mod behavior_tests {
         SpoolStream::open(dir.path())?.take_n(dir.path(), 2)?;
         spool_n(dir.path(), 1)?;
         assert_eq!(
-            enforce_cap(dir.path(), 2)?,
+            enforce_cap(dir.path(), 2)?.total(),
             1,
             "edge the spool cap counts deliveries with heartbeats"
         );
@@ -3877,6 +4241,44 @@ mod behavior_tests {
         assert!(
             left[1].ends_with(".sealed"),
             "the oldest heartbeat went: {left:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failure_the_cap_drops_heartbeats_and_rollups_before_call_records() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        spool_n(dir.path(), 2)?;
+        std::fs::write(
+            dir.path().join(file_name(10)),
+            "{\"kind\":\"rollup\",\"seq\":10}\n",
+        )?;
+        for seq in 11..=13 {
+            std::fs::write(dir.path().join(file_name(seq)), format!("hb {seq}\n"))?;
+        }
+        assert_eq!(
+            enforce_cap(dir.path(), 2)?,
+            Dropped {
+                heartbeats: 3,
+                rollups: 0,
+                call_batches: 0
+            },
+            "failure the three heartbeats go before the older rollup and call records"
+        );
+        let kept = waiting(dir.path())?;
+        assert!(
+            kept.len() == 2 && kept[0].ends_with(".sealed") && kept[1] == file_name(10),
+            "failure the call records and the rollup stay: {kept:?}"
+        );
+        assert_eq!(
+            enforce_cap(dir.path(), 1)?.rollups,
+            1,
+            "failure the rollup goes before the call records"
+        );
+        assert_eq!(
+            enforce_cap(dir.path(), 0)?.call_batches,
+            1,
+            "edge call records go only when nothing else is left, and are counted"
         );
         Ok(())
     }

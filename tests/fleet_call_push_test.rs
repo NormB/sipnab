@@ -499,6 +499,82 @@ fn records_wait_sealed_while_the_center_is_away_and_drain_when_it_comes() -> Res
     Ok(())
 }
 
+/// A member stopped with SIGTERM moments after its calls ended, before it
+/// would have looked at them settled and long before its rollup interval
+/// ends, hands both to the center before it exits.
+#[test]
+fn a_stopped_member_delivers_its_last_calls_and_its_open_rollup() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let pcap = capture(dir.path(), 1, 1)?;
+    let c = center(dir.path(), "127.0.0.1:0")?;
+    let m = member(
+        dir.path(),
+        "edge-a",
+        &c.addr,
+        &pcap,
+        "call_push = \"all\"\nrollup_secs = 3600",
+    )?;
+    let read = wait_until(PUSH_WAIT, || {
+        Ok(rest_answer(&m, "busy-0@192.0.2.10").is_ok()
+            && rest_answer(&m, "answered-0@192.0.2.10").is_ok())
+    })?;
+    assert!(read, "the member read both calls of its capture");
+    let status = m.srv.stop()?;
+    assert!(status.success(), "a stop is a clean exit: {status}");
+    let at_center = row(&c.addr, "edge-a")?;
+    assert_eq!(
+        at_center["verified"]["call_records"], 2,
+        "the stopped member's calls are at the center: {at_center}"
+    );
+    assert_eq!(
+        at_center["self_reported"]["calls"]["spooled"], 2,
+        "its last heartbeat carries the final counts: {at_center}"
+    );
+    let reader = token("reader", sipnab::auth::SCOPE_INVENTORY);
+    let (status, body) = http(&c.addr, "GET", "/v1/fleet/traffic", &reader, b"")?;
+    assert_eq!(
+        status, 200,
+        "the center answers the traffic question: {body}"
+    );
+    let traffic: serde_json::Value = serde_json::from_str(&body)?;
+    assert_eq!(
+        traffic["total"]["calls"], 2,
+        "its open rollup interval is at the center: {traffic}"
+    );
+    let left = files_under(&m.spool)?
+        .into_iter()
+        .filter(|(p, _)| p.extension().is_some_and(|e| e == "sealed" || e == "json"))
+        .count();
+    assert_eq!(
+        left, 0,
+        "nothing the center acknowledged stays in the spool"
+    );
+    Ok(())
+}
+
+/// A member stopped while its center is away still exits, and its last
+/// calls wait sealed in its spool: the next start delivers them.
+#[test]
+fn a_member_stopped_without_its_center_keeps_its_last_calls_in_the_spool() -> Result<(), TestError>
+{
+    let dir = tempfile::tempdir()?;
+    let pcap = capture(dir.path(), 1, 0)?;
+    let away = ports::refused_tcp_port()?;
+    let m = member(dir.path(), "edge-a", &away.addr().to_string(), &pcap, "")?;
+    let read = wait_until(PUSH_WAIT, || {
+        Ok(rest_answer(&m, "busy-0@192.0.2.10").is_ok())
+    })?;
+    assert!(read, "the member read the call of its capture");
+    let status = m.srv.stop()?;
+    assert!(status.success(), "a stop is a clean exit: {status}");
+    let sealed = files_under(&m.spool)?
+        .into_iter()
+        .filter(|(p, _)| p.extension().is_some_and(|e| e == "sealed"))
+        .count();
+    assert_eq!(sealed, 1, "the failed call waits in the spool");
+    Ok(())
+}
+
 /// Thirty failed calls and a cap of one exception a second: the member
 /// pushes what the cap lets through, counts the rest, and the center
 /// stores exactly what the member says it pushed.

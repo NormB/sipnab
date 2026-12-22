@@ -5824,6 +5824,25 @@ capture goes on.
 **What to do:** Check that `[fleet] spool_dir` exists, is writable by the
 sipnab user and has free space.
 
+### `fleet member: the last delivery did not end within {} s; what the center did not acknowledge stays in the spool '{}'`
+
+A warning as the run stops. The member wrote its last calls, its open rollup
+and a heartbeat to the spool, and the center did not take them all within 5
+seconds.
+
+**What to do:** Nothing when the member starts again: it sends what the spool
+holds. For a member that does not start again, check why the center answers
+slowly, then start the member once more so the spool drains.
+
+### `fleet member: the delivery thread panicked`
+
+An error, and a bug in sipnab. The thread that sends the spool ended on a
+panic, which the log shows before this line. The spool keeps what the center
+did not acknowledge.
+
+**What to do:** Report the panic with its log lines, and start the member
+again: it sends what the spool holds.
+
 ### `fleet member: not reporting: the delivery thread did not start: {e}`
 
 The member could not start the thread that sends its spool. The system is
@@ -5943,10 +5962,12 @@ HTTP 503` comes, among other causes, from a center that is starting and
 it over the member's token file. The member reads the file again when it
 changes. Otherwise, bring the center back or let the member reach it.
 
-### `fleet member: the center refused heartbeat {name} for good (HTTP {status}): {text}; it is moved to {FAILED_DIR}/`
+### `fleet member: the center refused the {} {name} for good (HTTP {status}): {text}; it is moved to {FAILED_DIR}/`
 
-A warning. The center answered a `4xx` other than `401` and `403`, such as
-`400` for a record it does not read, so sending the file again cannot help.
+A warning. The `{}` names what the file holds: a `heartbeat`, a `rollup` or
+`call records`. The center answered a `4xx` other than `401`, `403`, `408`
+and `429`, such as `400` for a record it does not read, so sending the file
+again cannot help. `failed/` keeps the newest 1000 files.
 `{FAILED_DIR}` is `failed`, in the spool. The member sends many files in one
 delivery. When the center refuses such a delivery, the member sends each of
 its files again alone, and only the file the center refuses alone moves to
@@ -5955,16 +5976,42 @@ its files again alone, and only the file the center refuses alone moves to
 **What to do:** Run the same sipnab version on the member and the center, or
 a newer one on the center.
 
-### `fleet member: the spool holds [fleet] spool_max_files {}; the oldest {dropped} file(s) were dropped`
+### `fleet member: the spool holds [fleet] spool_max_files {}; the oldest {} heartbeat(s) and {} rollup(s) were dropped`
 
 A warning. The center has been away long enough to fill the spool, and the
-member removed its oldest files to stay under the cap, heartbeats and
-deliveries of call records alike. A newer heartbeat carries everything an
-older one did. The member does not send the call records of a removed
-delivery.
+member removed its oldest heartbeats to stay under the cap, then its oldest
+rollups when it held no heartbeat. A newer heartbeat carries everything an
+older one did. Releases before 0.5.301 removed deliveries of call records
+alike.
 
 **What to do:** Bring the center back. Raise `[fleet] spool_max_files` to keep
 more of the history while it is away.
+
+### `fleet member: the spool holds [fleet] spool_max_files {} and holds no heartbeat or rollup left to remove; {} sealed delivery(ies) of call records were dropped unsent`
+
+An error. The spool held only deliveries of call records past its cap, and
+the member removed the oldest of them. Their call records never reach the
+center.
+
+**What to do:** Bring the center back. Raise `[fleet] spool_max_files`, or
+push fewer calls with `[fleet] call_push`.
+
+### `fleet member: the center answered {duplicate} of {records} record(s) as duplicates it held already: a resend after a lost answer, or another host sending under this member's token`
+
+A warning. The center already held some records of a delivery. When the
+member lost the center's answer to the delivery before, it sent the delivery
+again, and the center counts it once. Otherwise another host sends under this member's token
+and the same stream.
+
+**What to do:** When it repeats, find the other host: give each host its own
+token and spool.
+
+### `fleet member: {FAILED_DIR}/ holds at most {MAX_FAILED_FILES} files; the oldest {gone} were removed`
+
+A warning. `failed/` in the spool keeps the files the center refused for good,
+the newest 1000, and the member removed older ones.
+
+**What to do:** Read the refusals logged before it, and fix their cause.
 
 ## Fleet center (`sipnab fleet serve`)
 

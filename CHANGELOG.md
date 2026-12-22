@@ -12,6 +12,18 @@ entry that carries them.
 
 ### Fixed
 
+- **A fleet member that stops hands its last calls and open rollup to the center.**
+  - Was: a stop lost the calls ended in the last 5 seconds and the rollup interval still open.
+  - Effect: on `SIGTERM`, `Ctrl-C` or end of input it writes them to the spool and delivers for at most 5 seconds.
+  - Effect: what the center did not acknowledge waits in the spool, and the next start sends it.
+  - Limit: a call still in progress at the stop has no record.
+  - Docs: [Push call records to the center](docs/fleet.md#push-call-records-to-the-center)
+- **A fleet member's full spool drops heartbeats before call records, and logs each kind.**
+  - Was: the oldest file went first, call records like heartbeats; `failed/` grew without bound and refusals said "heartbeat" for any file.
+  - Effect: heartbeats go first, then rollups; call records go last, logged at ERROR; `failed/` keeps the newest 1000.
+  - Effect: `408` and `429` wait and retry; when a `503` holds back call records, waiting heartbeats are sent alone.
+  - Effect: a delivery the center answers with duplicates is logged at WARN, naming the count.
+  - Docs: [Make an instance a fleet member](docs/fleet.md#make-an-instance-a-fleet-member)
 - **A fleet center no longer joins legs by a reused SDP origin or Via branch.**
   - Was: a gateway's constant `o=` line or a phone's constant branch joined unrelated calls on two members at score 90 or 80.
   - Effect: members flag origins and branches their own calls reuse; the center joins by neither when any record flags it.
