@@ -10,6 +10,16 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Changed
+
+- **Reading 7z archives moves to `sevenz-rust2` 0.28.0.**
+  - Effect: the reader checks an encrypted header's checksum, so a wrong password cannot pass for the right one.
+  - Limit: its two advisories do not reach sipnab, which never extracts to disk or uses `ExtractLimits`.
+- **Dependencies move to their latest compatible releases, except `rustls`.**
+  - Effect: `rmcp` 3.16.0, `tokio` 1.54.2, `aws-lc-rs` 1.20.0, `zip` 9.10.0, `wasmi` 2.0.6, `tracing` 0.1.45 and `chrono` 0.4.46, among others.
+  - Effect: the HTTP MCP server refuses a request that repeats `Mcp-Session-Id` or `MCP-Protocol-Version`, and answers `404` for an unknown session's `DELETE`.
+  - Limit: `rustls` stays at 0.23.48; a 0.23.49 server prefers secp384r1 to the client's order, against [SECURITY.md](SECURITY.md).
+
 ### Security
 
 - **The Python client examples pin `urllib3` 2.8.1, past four advisories.**

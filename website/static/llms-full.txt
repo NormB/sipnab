@@ -72569,8 +72569,8 @@ The project records two more options and has built neither:
 - **A FIPS build.** A separate build with aws-lc-rs's `fips` feature, so that
   TLS runs in AWS-LC's FIPS module, in its approved mode. The project has to
   check first which validated module that is. On Linux x86_64 and aarch64
-  that feature links the module statically, and `aws-lc-fips-sys` 0.14.4
-  builds AWS-LC 4.2.0 (its README still names AWS-LC-FIPS 3.0.x). The NIST
+  that feature links the module statically, and `aws-lc-fips-sys` 0.14.5
+  builds AWS-LC 4.3.0 (its README still names AWS-LC-FIPS 3.0.x). The NIST
   CMVP
   [certificate #5596](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5596),
   "AWS-LC 4 Cryptographic Module (static)" (FIPS 140-3, validated
@@ -72581,9 +72581,10 @@ The project records two more options and has built neither:
   would add build tooling, build time and binary size. Today's releases do
   not use FIPS mode.
 - **SecP384r1MLKEM1024.** RFC 10024 also defines this hybrid of P-384 and
-  ML-KEM-1024. rustls 0.23.48 does not have it. When
-  rustls has it, the project measures it and then decides whether to offer
-  it by default.
+  ML-KEM-1024. rustls 0.23.48 does not have it; 0.23.49 does. sipnab stays
+  on 0.23.48 for now, because a 0.23.49 server prefers secp384r1 to the
+  client's order. When sipnab moves past 0.23.48, the project measures the
+  hybrid and then decides whether to offer it by default.
 
 ## What each connection uses
 
