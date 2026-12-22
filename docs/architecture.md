@@ -106,5 +106,6 @@ Live capture and a file read without `--cores` use one processing thread.
 
 A malformed packet or capture file never stops the run: sipnab marks the
 message as a parse error and continues. The project fuzzes the parsers that
-read captured bytes, with 20 targets. [Fault model](fault-model.md) describes each
+read captured bytes and the fleet's member records and files, with 28 targets.
+[Fault model](fault-model.md) describes each
 failure class and how sipnab behaves under it.

@@ -51,6 +51,14 @@ jobs:
           - fuzz_llmnr
           - fuzz_archive_password
           - fuzz_g729_decode
+          - fuzz_fleet_batch
+          - fuzz_fleet_rollup
+          - fuzz_fleet_call_keys
+          - fuzz_fleet_seal
+          - fuzz_fleet_files
+          - fuzz_fleet_history
+          - fuzz_fleet_token
+          - fuzz_fleet_answer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

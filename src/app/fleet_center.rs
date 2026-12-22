@@ -1658,6 +1658,10 @@ struct Center {
     waiting: Waiting,
     /// Whether the store can be written.
     health: super::fleet_watch::Health,
+    /// Whether the store may lack positions only the intake holds: a store
+    /// append failed after the intake took the records. A filing rewrites
+    /// the store before the intake lets those records go.
+    store_behind: bool,
     /// `--forget-after-days`: a member not heard for this long is
     /// forgotten.
     forget_after: chrono::Duration,
@@ -1754,6 +1758,7 @@ impl Center {
                 filing,
                 waiting,
                 health: super::fleet_watch::Health::default(),
+                store_behind: false,
                 forget_after: forget,
                 forgotten: gone.iter().map(|member| (member.clone(), now)).collect(),
                 #[cfg(all(test, feature = "fleet-store"))]
@@ -1859,6 +1864,15 @@ impl Center {
         written: Result<CallsWritten, String>,
     ) -> Result<super::fleet_history::Filed, String> {
         let filed = written.and_then(|written| {
+            // The records leaving the intake may carry the only note of a
+            // member's position; the store takes it first, or a restart
+            // takes the member's resend of them as new.
+            if self.store_behind {
+                self.store
+                    .compact_with(&self.registry, &self.waiting.rows())
+                    .map_err(|e| format!("the store was not rewritten before a filing: {e}"))?;
+                self.store_behind = false;
+            }
             self.intake
                 .filed(written.first, written.count)
                 .map(|_| written.filed)
@@ -1962,6 +1976,7 @@ impl Center {
                 // its next try does not put them in the intake a second
                 // time.
                 super::fleet_intake::replay(&mut self.registry, &calls);
+                self.store_behind = true;
                 return Err(e);
             }
         };
@@ -4449,6 +4464,7 @@ fn apply_retention(center: &mut Center, now: DateTime<Utc>, retention_hours: u64
         waiting,
         forget_after,
         forgotten,
+        store_behind,
         ..
     } = center;
     trim_intake(intake, now, retention_hours);
@@ -4459,10 +4475,13 @@ fn apply_retention(center: &mut Center, now: DateTime<Utc>, retention_hours: u64
         u32::try_from(forget_after.num_days()).unwrap_or(u32::MAX),
     );
     forgotten.extend(gone.iter().map(|member| (member.clone(), now)));
-    if (store.appended() > 0 || !gone.is_empty())
-        && let Err(e) = store.compact_with(registry, &waiting.rows())
-    {
-        tracing::warn!("fleet center: the store was not rewritten: {e}");
+    // A failed append leaves `appended` at 0 but the store behind the
+    // registry ([`Center::store_behind`]); the rewrite catches it up.
+    if store.appended() > 0 || !gone.is_empty() || *store_behind {
+        match store.compact_with(registry, &waiting.rows()) {
+            Ok(()) => *store_behind = false,
+            Err(e) => tracing::warn!("fleet center: the store was not rewritten: {e}"),
+        }
     }
     gone
 }
@@ -4496,6 +4515,11 @@ fn admits(at: Option<&Cursor>, hb: &Heartbeat) -> bool {
     });
     is_new(record.as_ref(), &hb.stream, hb.seq)
 }
+
+/// The center's idempotency as a property test.
+#[cfg(all(test, feature = "fleet-store"))]
+#[path = "fleet_center_props.rs"]
+mod props;
 
 #[cfg(test)]
 mod tests {
