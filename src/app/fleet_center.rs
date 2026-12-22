@@ -4497,6 +4497,11 @@ fn admits(at: Option<&Cursor>, hb: &Heartbeat) -> bool {
     is_new(record.as_ref(), &hb.stream, hb.seq)
 }
 
+/// The center's idempotency as a property test.
+#[cfg(all(test, feature = "fleet-store"))]
+#[path = "fleet_center_props.rs"]
+mod props;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -15,6 +15,10 @@
 //!   center's check and parses as an ingest record, whatever calls it
 //!   counted; deliveries keep to their record and byte bounds; and the
 //!   center's checks refuse exactly the keys and rollups over their bounds.
+//!
+//! The center's idempotency (a record is stored once across resends,
+//! restarts and failures) needs the center's private state, so it is a
+//! property test beside it: `src/app/fleet_center_props.rs`.
 
 #![cfg(feature = "api")]
 
