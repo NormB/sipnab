@@ -31623,6 +31623,25 @@ capture goes on.
 **What to do:** Check that `[fleet] spool_dir` exists, is writable by the
 sipnab user and has free space.
 
+### `fleet member: the last delivery did not end within {} s; what the center did not acknowledge stays in the spool '{}'`
+
+A warning as the run stops. The member wrote its last calls, its open rollup
+and a heartbeat to the spool, and the center did not take them all within 5
+seconds.
+
+**What to do:** Nothing when the member starts again: it sends what the spool
+holds. For a member that does not start again, check why the center answers
+slowly, then start the member once more so the spool drains.
+
+### `fleet member: the delivery thread panicked`
+
+An error, and a bug in sipnab. The thread that sends the spool ended on a
+panic, which the log shows before this line. The spool keeps what the center
+did not acknowledge.
+
+**What to do:** Report the panic with its log lines, and start the member
+again: it sends what the spool holds.
+
 ### `fleet member: not reporting: the delivery thread did not start: {e}`
 
 The member could not start the thread that sends its spool. The system is
@@ -31742,10 +31761,12 @@ HTTP 503` comes, among other causes, from a center that is starting and
 it over the member's token file. The member reads the file again when it
 changes. Otherwise, bring the center back or let the member reach it.
 
-### `fleet member: the center refused heartbeat {name} for good (HTTP {status}): {text}; it is moved to {FAILED_DIR}/`
+### `fleet member: the center refused the {} {name} for good (HTTP {status}): {text}; it is moved to {FAILED_DIR}/`
 
-A warning. The center answered a `4xx` other than `401` and `403`, such as
-`400` for a record it does not read, so sending the file again cannot help.
+A warning. The `{}` names what the file holds: a `heartbeat`, a `rollup` or
+`call records`. The center answered a `4xx` other than `401`, `403`, `408`
+and `429`, such as `400` for a record it does not read, so sending the file
+again cannot help. `failed/` keeps the newest 1000 files.
 `{FAILED_DIR}` is `failed`, in the spool. The member sends many files in one
 delivery. When the center refuses such a delivery, the member sends each of
 its files again alone, and only the file the center refuses alone moves to
@@ -31754,16 +31775,42 @@ its files again alone, and only the file the center refuses alone moves to
 **What to do:** Run the same sipnab version on the member and the center, or
 a newer one on the center.
 
-### `fleet member: the spool holds [fleet] spool_max_files {}; the oldest {dropped} file(s) were dropped`
+### `fleet member: the spool holds [fleet] spool_max_files {}; the oldest {} heartbeat(s) and {} rollup(s) were dropped`
 
 A warning. The center has been away long enough to fill the spool, and the
-member removed its oldest files to stay under the cap, heartbeats and
-deliveries of call records alike. A newer heartbeat carries everything an
-older one did. The member does not send the call records of a removed
-delivery.
+member removed its oldest heartbeats to stay under the cap, then its oldest
+rollups when it held no heartbeat. A newer heartbeat carries everything an
+older one did. Releases before 0.5.301 removed deliveries of call records
+alike.
 
 **What to do:** Bring the center back. Raise `[fleet] spool_max_files` to keep
 more of the history while it is away.
+
+### `fleet member: the spool holds [fleet] spool_max_files {} and holds no heartbeat or rollup left to remove; {} sealed delivery(ies) of call records were dropped unsent`
+
+An error. The spool held only deliveries of call records past its cap, and
+the member removed the oldest of them. Their call records never reach the
+center.
+
+**What to do:** Bring the center back. Raise `[fleet] spool_max_files`, or
+push fewer calls with `[fleet] call_push`.
+
+### `fleet member: the center answered {duplicate} of {records} record(s) as duplicates it held already: a resend after a lost answer, or another host sending under this member's token`
+
+A warning. The center already held some records of a delivery. When the
+member lost the center's answer to the delivery before, it sent the delivery
+again, and the center counts it once. Otherwise another host sends under this member's token
+and the same stream.
+
+**What to do:** When it repeats, find the other host: give each host its own
+token and spool.
+
+### `fleet member: {FAILED_DIR}/ holds at most {MAX_FAILED_FILES} files; the oldest {gone} were removed`
+
+A warning. `failed/` in the spool keeps the files the center refused for good,
+the newest 1000, and the member removed older ones.
+
+**What to do:** Read the refusals logged before it, and fix their cause.
 
 ## Fleet center (`sipnab fleet serve`)
 
@@ -45211,8 +45258,13 @@ A member writes its inventory as a heartbeat every `[fleet] heartbeat_secs`
 oldest first. While the center is away the heartbeats wait, and the capture
 goes on: the member runs on threads of its own and the capture never waits
 on them. The spool keeps at most `[fleet] spool_max_files` (default 2880, a day
-at 30 s) and drops the oldest past that. A heartbeat the center refuses for
-good (`400`, `413`) moves to `failed/` in the spool.
+at 30 s). Past that it drops the oldest heartbeats first, then rollups, and
+call records only when the spool holds nothing else. A file the center refuses for
+good (`400`, `413`) moves to `failed/` in the spool, which keeps the newest
+1000. A `408` or `429`, often from a proxy before the center, waits and
+tries again, as a `503` does. When the center cannot take call records now,
+the member sends the heartbeats that waited with them again alone, so the
+center does not see the member go silent.
 
 How the member sends its spool:
 
@@ -45328,7 +45380,11 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
   the certificate of the issuing CA.
 - **`the spool holds [fleet] spool_max_files`.** The center was away long
   enough to fill the spool, and the member dropped the oldest heartbeats. A newer
-  heartbeat says everything an older one did.
+  heartbeat says everything an older one did. The ERROR that names sealed
+  deliveries means the member lost call records too.
+- **`as duplicates it held already`.** The center held records the member
+  sent. After a lost answer that is the resend. Otherwise another host sends
+  under this member's token: give each host its own.
 
 ### Renew a member's token
 
@@ -45510,6 +45566,13 @@ stands. One delivery holds at most 500 records (`MAX_DELIVERY_RECORDS`) and
 2 MiB (`MAX_DELIVERY_BYTES`). The member deletes a delivery when the center
 acknowledges it.
 
+When the member stops, on `SIGTERM`, `Ctrl-C` or the end of its input, it
+does not wait for calls to settle. It writes the calls that have ended, its
+open rollup interval and a last heartbeat to the spool, and tries once to
+deliver the spool, for at most 5 seconds (`FINAL_FLUSH`). What the center did
+not acknowledge by then stays in the spool, and the next start sends it. A
+call still in progress at the stop has no record.
+
 **Verify.**
 
 - **[center]** `GET /v1/fleet/members` counts what the center stored and
@@ -45553,8 +45616,9 @@ acknowledges it.
 - The summary of a call measured over three checked-in captures is 583,
   1,283 and 2,592 bytes of JSON. Raw SIP, RTCP and rtpengine control
   messages are not in the record.
-- When the spool is past `[fleet] spool_max_files`, the oldest file goes
-  first, a delivery of call records like a heartbeat.
+- When the spool is past `[fleet] spool_max_files`, heartbeats go first,
+  then rollups. A delivery of call records goes only when the spool holds
+  nothing else, logged at ERROR.
 - A record's `sent_at` and its `call` are the member's claim. The member's
   name comes from its token, which the center verified.
 - Beside `call`, a record carries `keys`: the identifiers that can tie the
@@ -45777,7 +45841,8 @@ and rows. Only the times differ.
 
 - A member counts each `INVITE` dialog once, when it has ended and stood
   unchanged for 5 seconds, in the interval it settled in. An interval
-  with no call and no capture drop sends nothing.
+  with no call and no capture drop sends nothing. A member that stops sends
+  its open interval as it stands.
 - One rollup holds at most 100 buckets (`MAX_BUCKETS`). One bucket whose values
   are all `(other)` sums the calls past them. The member cuts a value longer
   than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.

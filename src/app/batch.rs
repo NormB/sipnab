@@ -4508,6 +4508,11 @@ impl BatchRunner {
             serve_until_shutdown(&self.cli, &servers);
         }
 
+        // The stores are final: what the fleet member still holds goes to
+        // its center, or waits in its spool for the next start.
+        #[cfg(feature = "api")]
+        crate::app::fleet_member::finish(crate::app::fleet_member::FINAL_FLUSH);
+
         // A clean stop, journaled if no action is in flight; one that is
         // stays in doubt for the next start, and is not waited for.
         self.actions.stop(
