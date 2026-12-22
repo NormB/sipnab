@@ -35,6 +35,14 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    ignore:
+      # A rustls 0.23.49 server ranks the key-exchange groups itself, with
+      # secp384r1 above X25519, and has no setting for it. SECURITY.md says a
+      # sipnab listener takes the first group in the client's list, and nine
+      # tests fail on it. The release fixes no advisory. This version only: a
+      # later one is offered, and the choice is made again with it.
+      - dependency-name: "rustls"
+        versions: ["0.23.49"]
     groups:
       # Batch low-risk patch/minor bumps into a single PR to cut noise.
       cargo-minor-patch:
