@@ -849,11 +849,16 @@ that the callee answered and that then ended.
   heartbeats already use.
 - **Room at the center.** The center keeps the records in one sealed file
   beside its store, `<store>.intake`, for `--retention-hours`. It holds at
-  most 64 MiB there (`MAX_INTAKE_BYTES`), and at most 16 MiB of one member
-  (`MAX_MEMBER_INTAKE_BYTES`). Past either bound it answers the member `503`
-  with `Retry-After`, and the member keeps the records and sends them again;
-  no member's records push out those of other members. A center with the history store
-  moves them from there into files it keeps for days, as
+  most `--intake-high-water-mib` there (default 64 MiB), and at most a
+  quarter of that of one member. Past either bound it answers the member
+  `503` with `Retry-After` and keeps taking heartbeats, and the member keeps
+  the records and sends them again; no member's records push out those of
+  other members, and the center removes no record it acknowledged for room.
+  `intake` in `GET /v1/fleet/members` shows `high_water_bytes`, and counts
+  the batches and the records the bound refused in `refused_batches` and
+  `refused_records`. A center without the history store refuses call
+  records and rollups with `422`: it could not keep them. A center with the
+  history store moves them from there into files it keeps for days, as
   [Keep call history at the center](#keep-call-history-at-the-center) shows,
   at most `--history-max-gib` of them when you set it. A call record whose
   line is over 256 KiB (`MAX_CALL_LINE_BYTES`) is not sent, and `left_out`
@@ -918,7 +923,7 @@ acknowledges it.
   of them for delivery:
 
   ```text
-  "intake": {"bytes": 944, "call_records": 1, "removed": 0}
+  "intake": {"bytes": 944, "call_records": 1, "high_water_bytes": 67108864, "refused_batches": 0, "refused_records": 0, "removed": 0}
   "verified": {"call_records": 1, "heartbeats": 3, "peer": "127.0.0.1", "received_at": "2026-11-10T15:44:12Z"}
   "calls": {"dropped_by_cap": 0, "left_out": 0, "selected": 1, "spooled": 1}
   ```
@@ -994,12 +999,14 @@ acknowledges it.
 - **`dropped_by_cap` grows.** The member sees more exceptions than
   `exception_max_per_sec` lets through. Raise the cap, or read the calls on
   the member, which still holds them in memory.
-- **The center logs `call record(s) past --retention-hours`.** The intake
-  removed its oldest records past their age. Shorten `--retention-hours`, or
-  run a build with the history store.
+- **The center logs `waited past --retention-hours`.** The filings into the
+  history store failed for that long, and the center removed records it had
+  acknowledged. Fix the cause the filing warnings name, and raise
+  `--retention-hours` while you do.
 - **The center logs that it refused a batch of a member.** The member
-  holds 16 MiB of the intake, or the intake is full. The member sends the
-  batch again after the next filing. Lower the member's cap, or
+  holds a quarter of `--intake-high-water-mib`, or the intake is full. The
+  member sends the batch again after the next filing. Raise
+  `--intake-high-water-mib`, or lower the member's cap or
   `--calls-flush-secs`.
 
 ### Send rollups and watch the fleet's traffic
@@ -1795,7 +1802,7 @@ answer with this page.
   answers `501`:
 
   ```text
-  WARN sipnab::app::fleet_center: fleet center: this build has no history store (cargo feature fleet-store): call records wait in the intake, which holds at most 64 MiB and --retention-hours of them, no heartbeat history is kept, and GET /v1/fleet/calls and GET /v1/fleet/members/{id}/history answer 501. The gnu tarballs, the .deb and .rpm packages that are not -noaudio, the macOS builds and the container image have the history store; the static musl tarballs and the -noaudio packages do not
+  WARN sipnab::app::fleet_center: fleet center: this build has no history store (cargo feature fleet-store): it refuses call records and rollups with 422, keeps no heartbeat history, and GET /v1/fleet/calls and GET /v1/fleet/members/{id}/history answer 501. The gnu tarballs, the .deb and .rpm packages that are not -noaudio, the macOS builds and the container image have the history store; the static musl tarballs and the -noaudio packages do not
   ```
 
 - **A center that takes call records, and members that push them**, as
@@ -1937,7 +1944,7 @@ answer with this page.
 
   ```json
   {"available":true,"failed_filings":0,"files_written":1,"heartbeat_files_written":1,"heartbeats_filed":2,"heartbeats_removed":0,"heartbeats_waiting":0,"members_restored":0,"retention_days":90,"rollups_retention_days":15,"rows_filed":1}
-  {"bytes":0,"call_records":0,"removed":0}
+  {"bytes":0,"call_records":0,"high_water_bytes":67108864,"refused_batches":0,"refused_records":0,"removed":0}
   ```
 
   `files_written` and `rows_filed` count call records. The `heartbeat`
@@ -2032,8 +2039,11 @@ answer with this page.
   write, a full disk, or a file of the same day that it cannot read. The
   records wait in the intake, and the center tries again after
   `--calls-flush-secs`. `failed_filings` in `GET /v1/fleet/members` counts
-  the tries that failed. Fix the cause before the intake reaches its 64 MiB:
-  past that the oldest waiting records go first.
+  the tries that failed. Fix the cause before the intake reaches
+  `--intake-high-water-mib`: past that the center answers members `503`
+  for call records and rollups, which wait on the members. The center
+  removes a record still not filed after `--retention-hours`, and logs that
+  at ERROR.
 - **The center logs `past --calls-retention-days <n> and not removed`.** The
   line names a file in an expired day that the center did not write, or one
   the system refused to remove. The center leaves such a file and its
@@ -2397,7 +2407,8 @@ center that runs out of them cannot file.
 - **The center logs `the call records and rollups were not filed and stay in the
   intake` with `No space left on device` while `df -h` shows free space.**
   The file system has no free inode. Do step 3. The records wait in the
-  intake, at most 64 MiB of them, and the center files them when it can.
+  intake, at most `--intake-high-water-mib` of them, and the center files
+  them when it can; past that, members keep them.
 - **A listing still shows `member=` directories after the upgrade.** They
   are the files of release 0.5.249. The center reads them and removes them
   when their day passes the retention.

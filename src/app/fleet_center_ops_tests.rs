@@ -106,8 +106,15 @@ fn success_silence_is_measured_from_the_centers_start() -> Result<(), TestError>
     let keep = (chrono::Duration::hours(72), chrono::Duration::days(30));
     let heard = t("2026-11-07T12:00:00Z")?;
     {
-        let (mut center, _) =
-            Center::open(&path, test_keys(1), heard, keep, &|| false)?.ok_or("a center")?;
+        let (mut center, _) = Center::open(
+            &path,
+            test_keys(1),
+            heard,
+            keep,
+            crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
+            &|| false,
+        )?
+        .ok_or("a center")?;
         center.take(
             "edge-a",
             "192.0.2.1",
@@ -119,8 +126,15 @@ fn success_silence_is_measured_from_the_centers_start() -> Result<(), TestError>
             .compact_with(&center.registry, &center.waiting.rows())?;
     }
     let started = heard + chrono::TimeDelta::minutes(10);
-    let (center, _) =
-        Center::open(&path, test_keys(1), started, keep, &|| false)?.ok_or("a center")?;
+    let (center, _) = Center::open(
+        &path,
+        test_keys(1),
+        started,
+        keep,
+        crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
+        &|| false,
+    )?
+    .ok_or("a center")?;
     assert!(
         center
             .registry
@@ -148,8 +162,15 @@ fn success_a_member_is_forgotten_after_the_forget_days_not_the_retention() -> Re
     let path = dir.path().join("center.store");
     let keep = (chrono::Duration::hours(72), chrono::Duration::days(30));
     let heard = t("2026-11-01T00:00:00Z")?;
-    let (mut center, _) =
-        Center::open(&path, test_keys(1), heard, keep, &|| false)?.ok_or("a center")?;
+    let (mut center, _) = Center::open(
+        &path,
+        test_keys(1),
+        heard,
+        keep,
+        crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
+        &|| false,
+    )?
+    .ok_or("a center")?;
     center.take(
         "edge-a",
         "192.0.2.1",

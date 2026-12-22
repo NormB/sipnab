@@ -1589,6 +1589,9 @@ pub struct ServeArgs {
     /// `--tls-bind-token-to-cert`: the name in a member's certificate its
     /// token's id must be, when set.
     pub bind_token_to_cert: Option<super::fleet_gate::CertBinding>,
+    /// `--intake-high-water-mib`: the most MiB of call records and rollups
+    /// the intake holds before the center refuses more with `503`.
+    pub intake_high_water_mib: u32,
     /// `--user` and `--no-priv-drop`: the user a center started as root
     /// serves as.
     pub run_as: crate::cli::fleet_args::RunAs,
@@ -1597,11 +1600,18 @@ pub struct ServeArgs {
 /// What a build without the `fleet-store` feature says where a build with
 /// it keeps call history: at start, and on `GET /v1/fleet/calls`.
 pub const NO_HISTORY_STORE: &str = "this build has no history store (cargo feature \
-    fleet-store): call records wait in the intake, which holds at most 64 MiB and \
-    --retention-hours of them, no heartbeat history is kept, and GET /v1/fleet/calls and \
+    fleet-store): it refuses call records and rollups with 422, keeps no heartbeat history, \
+    and GET /v1/fleet/calls and \
     GET /v1/fleet/members/{id}/history answer 501. The gnu tarballs, the \
     .deb and .rpm packages that are not -noaudio, the macOS builds and the container image \
     have the history store; the static musl tarballs and the -noaudio packages do not";
+
+/// What a build without the history store answers, with `422`, to a batch
+/// that holds a call record or a rollup.
+#[cfg(not(feature = "fleet-store"))]
+pub const NO_STORE_REFUSAL: &str = "this center has no history store (cargo feature \
+    fleet-store) and takes heartbeats only: it keeps no call records or rollups. Send them to \
+    a center built with the history store";
 
 /// Whether this build has the history store.
 pub const HAS_HISTORY_STORE: bool = cfg!(feature = "fleet-store");
@@ -1679,9 +1689,10 @@ impl Center {
         keys: Arc<crate::app::fleet_seal::Keys>,
         now: DateTime<Utc>,
         (retention, forget): (chrono::Duration, chrono::Duration),
+        intake_max_bytes: u64,
         stopped: &dyn Fn() -> bool,
     ) -> Result<Option<(Self, Vec<String>)>, String> {
-        use super::fleet_intake::{Intake, MAX_INTAKE_BYTES, path_for, replay};
+        use super::fleet_intake::{Intake, path_for, replay};
         let (mut file, records) = Store::open(store, Arc::clone(&keys))?;
         let mut registry = Registry::from_records(records.clone());
         #[cfg(not(feature = "fleet-store"))]
@@ -1711,7 +1722,7 @@ impl Center {
         // silence is measured from now (OPS-09).
         registry.quiet_from(now);
         let (intake, stored) =
-            Intake::open(&path_for(store), keys, now, retention, MAX_INTAKE_BYTES)?;
+            Intake::open(&path_for(store), keys, now, retention, intake_max_bytes)?;
         replay(&mut registry, &stored);
         // Every heartbeat the store file held may be one no history file
         // holds: the center may have stopped before it filed them. They
@@ -2319,6 +2330,7 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         calls_flush_secs: args.calls_flush_secs,
         #[cfg(feature = "fleet-store")]
         history_max_bytes: history_max_bytes(args.history_max_gib),
+        intake_max_bytes: u64::from(args.intake_high_water_mib) << 20,
     };
     Ok(ServePlan {
         listener: (addr, listener),
@@ -2386,6 +2398,8 @@ struct Opening {
     /// `--history-max-gib` in bytes, when it sets a bound.
     #[cfg(feature = "fleet-store")]
     history_max_bytes: Option<u64>,
+    /// `--intake-high-water-mib` in bytes.
+    intake_max_bytes: u64,
 }
 
 /// `--history-max-gib` in bytes; `None` for 0, which sets no bound.
@@ -2415,6 +2429,7 @@ fn open_center(
             retention(opening.retention_hours),
             forget_after(opening.forget_after_days),
         ),
+        opening.intake_max_bytes,
         stopped,
     )?
     else {
@@ -3429,7 +3444,8 @@ async fn inventory(
 /// member's budget, all before the body is read. Then `403` for a token
 /// whose id cannot name a member, `413` past [`MAX_INGEST_BYTES`], `408`
 /// for a body slower than [`super::fleet_gate::BODY_READ_TIMEOUT`], `400`
-/// for a batch that does not parse, `503` with `Retry-After` past the
+/// for a batch that does not parse, `422` for a call record or a rollup
+/// in a build without the history store, `503` with `Retry-After` past the
 /// member's budget or the intake's bounds, or when the store cannot be
 /// written; else `200` with how many records were new and how many were
 /// replays.
@@ -3455,6 +3471,19 @@ async fn ingest(
             .await
             .map_err(|refusal| refusal.problem(MAX_INGEST_BYTES))?;
     let batch = parse_batch(&body).map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+    // A center that cannot file call records or rollups does not take
+    // them: an acknowledged record would be lost, and the member would
+    // have deleted its copy.
+    #[cfg(not(feature = "fleet-store"))]
+    if batch
+        .iter()
+        .any(|record| !matches!(record, Record::Heartbeat(_)))
+    {
+        return Err(Problem::detailed(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            NO_STORE_REFUSAL,
+        ));
+    }
     state
         .gate
         .budgets
@@ -3529,6 +3558,7 @@ async fn members(
         (state.missed, state.retention_hours, state.forget_after_days);
     let (calls_days, rollups_days) = (state.calls_retention_days, state.rollups_retention_days);
     let report = with_center(&state, move |center| {
+        let (refused_batches, refused_records) = center.intake.refused();
         let mut report = center
             .registry
             .report_page(Utc::now(), missed, retention_hours, &query);
@@ -3537,6 +3567,9 @@ async fn members(
         report["intake"] = serde_json::json!({
             "call_records": center.intake.records(),
             "bytes": center.intake.bytes(),
+            "high_water_bytes": center.intake.max_bytes(),
+            "refused_batches": refused_batches,
+            "refused_records": refused_records,
             "removed": center.intake.dropped(),
         });
         report["history"] = serde_json::json!({
@@ -4342,18 +4375,15 @@ fn log_heard_again(back: &[&String]) {
     }
 }
 
-/// Remove the call records past retention or the intake's size, and log
-/// how many went.
+/// Remove the call records and rollups past retention, and log how many
+/// went.
 fn trim_intake(intake: &mut super::fleet_intake::Intake, now: DateTime<Utc>, retention_hours: u64) {
-    match intake.trim(
-        now,
-        retention(retention_hours),
-        super::fleet_intake::MAX_INTAKE_BYTES,
-    ) {
+    match intake.trim(now, retention(retention_hours)) {
         Ok(0) => {}
-        Ok(removed) => tracing::info!(
-            "fleet center: {removed} call record(s) past --retention-hours {retention_hours} \
-             or the intake's size were removed"
+        Ok(removed) => tracing::error!(
+            "fleet center: {removed} acknowledged call record(s) and rollup(s) waited past \
+             --retention-hours {retention_hours} without being filed and were removed; \
+             failed_filings in GET /v1/fleet/members counts the filings that failed"
         ),
         Err(e) => tracing::warn!("fleet center: the intake was not rewritten: {e}"),
     }
@@ -5244,6 +5274,7 @@ mod tests {
             test_keys(1),
             t("2026-11-01T00:00:00Z")?,
             (keep, keep),
+            crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
             &|| false,
         )?
         .ok_or("a center")?;
@@ -5404,11 +5435,21 @@ mod behavior_tests {
 
     /// A center state over a store in `dir`, `rate` requests per second.
     pub(super) fn state(dir: &Path, rate: u32) -> Result<CenterState, TestError> {
+        state_with_intake(dir, rate, crate::app::fleet_intake::DEFAULT_INTAKE_BYTES)
+    }
+
+    /// [`state`] with an intake that holds at most `intake_bytes`.
+    pub(super) fn state_with_intake(
+        dir: &Path,
+        rate: u32,
+        intake_bytes: u64,
+    ) -> Result<CenterState, TestError> {
         let (center, _) = Center::open(
             &dir.join("center.store"),
             test_keys(1),
             Utc::now(),
             (chrono::Duration::hours(72), chrono::Duration::hours(72)),
+            intake_bytes,
             &|| false,
         )?
         .ok_or("a center")?;
@@ -7574,6 +7615,7 @@ mod behavior_tests {
             test_keys(1),
             t(now)?,
             (keep, keep),
+            crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
             &|| false,
         )?
         .ok_or("a center")?
@@ -7767,6 +7809,7 @@ mod behavior_tests {
         Ok(())
     }
 
+    #[cfg(feature = "fleet-store")]
     #[tokio::test]
     async fn success_the_ingest_answers_with_the_call_records_it_stored() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
@@ -7827,6 +7870,7 @@ mod behavior_tests {
         Ok(())
     }
 
+    #[cfg(feature = "fleet-store")]
     #[tokio::test]
     async fn success_the_members_answer_counts_the_intake() -> Result<(), TestError> {
         let dir = tempfile::tempdir()?;
@@ -8141,11 +8185,11 @@ mod behavior_tests {
         for needle in [
             "fleet-store",
             "GET /v1/fleet/calls and GET /v1/fleet/members/{id}/history answer 501",
-            "no heartbeat history is kept",
+            "keeps no heartbeat history",
             "musl",
             "-noaudio",
             "container image",
-            "64 MiB",
+            "refuses call records and rollups with 422",
         ] {
             assert!(
                 NO_HISTORY_STORE.contains(needle),
@@ -8306,9 +8350,8 @@ mod behavior_tests {
             "success and how many call records it filed"
         );
         assert_eq!(
-            report["intake"]["call_records"],
-            3 - filed,
-            "success the rest wait in the intake"
+            report["intake"]["call_records"], 0,
+            "success none waits: filed, or refused by a build without the store"
         );
         assert_eq!(
             report["history"]["retention_days"], 90,
@@ -8343,6 +8386,97 @@ mod behavior_tests {
                 "failure a {scope} token does not read call records: {body}"
             );
         }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "fleet-store"))]
+    #[tokio::test]
+    async fn failure_a_build_without_the_store_refuses_call_records_and_takes_heartbeats()
+    -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let mut body = call_line("s", 1, &Utc::now().to_rfc3339(), "call-1@example.com")?;
+        body.push('\n');
+        let (status, answer) = call(
+            &st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("edge-a"))),
+            body.into_bytes(),
+        )
+        .await?;
+        assert_eq!(
+            status, 422,
+            "failure a call record is refused, not acknowledged: {answer}"
+        );
+        let answer: serde_json::Value = serde_json::from_str(&answer)?;
+        assert_eq!(
+            answer["detail"], NO_STORE_REFUSAL,
+            "failure the refusal says the center keeps no call records"
+        );
+        assert_eq!(
+            st.center.lock().intake.records(),
+            0,
+            "failure the intake took nothing"
+        );
+        let (status, answer) = call(
+            &st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("edge-a"))),
+            line(),
+        )
+        .await?;
+        assert_eq!(status, 200, "success a heartbeat alone is taken: {answer}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failure_a_full_intake_refuses_call_records_and_the_members_report_counts_it()
+    -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state_with_intake(dir.path(), 0, 64)?;
+        let status = push_calls(&st, "edge-a", 1, 3).await?;
+        #[cfg(feature = "fleet-store")]
+        assert_eq!(
+            status, 503,
+            "failure three call records do not fit in 64 bytes"
+        );
+        #[cfg(not(feature = "fleet-store"))]
+        assert_eq!(
+            status, 422,
+            "failure a build without the store refuses them first"
+        );
+        let (status, answer) = call(
+            &st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("edge-a"))),
+            line(),
+        )
+        .await?;
+        assert_eq!(
+            status, 200,
+            "success a heartbeat is taken past the bound: {answer}"
+        );
+        let (_, report) = get_json(&st, "/v1/fleet/members").await?;
+        let intake = &report["intake"];
+        #[cfg(feature = "fleet-store")]
+        assert_eq!(
+            (
+                intake["high_water_bytes"].clone(),
+                intake["refused_batches"].clone(),
+                intake["refused_records"].clone(),
+                intake["removed"].clone()
+            ),
+            (64.into(), 1.into(), 3.into(), 0.into()),
+            "failure the members report counts the refused batch and removes nothing: {intake}"
+        );
+        #[cfg(not(feature = "fleet-store"))]
+        assert_eq!(
+            intake["high_water_bytes"], 64,
+            "edge the members report shows the bound: {intake}"
+        );
         Ok(())
     }
 
@@ -8839,6 +8973,7 @@ mod heartbeat_rows_tests {
             test_keys(1),
             now,
             (chrono::Duration::hours(72), chrono::Duration::hours(72)),
+            crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
             &|| false,
         )?
         .ok_or("a center")?;
@@ -9047,6 +9182,7 @@ mod heartbeat_rows_tests {
                 test_keys(1),
                 now,
                 (keep, keep),
+                crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
                 &|| false,
             )?
             .ok_or("a center")?
@@ -11060,6 +11196,7 @@ mod rebuild_window_tests {
                 test_keys(1),
                 at(3600)?,
                 (chrono::Duration::hours(72), chrono::Duration::hours(72)),
+                crate::app::fleet_intake::DEFAULT_INTAKE_BYTES,
                 stopped,
             )?)
         }

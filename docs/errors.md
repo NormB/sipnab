@@ -6190,19 +6190,32 @@ it again.
 
 **What to do:** Nothing.
 
-### `the intake '{}': {first} call record(s) past the retention or the intake's size were removed`
+### `the intake '{}': {first} acknowledged call record(s) and rollup(s) waited past the retention without being filed and were removed`
 
-A warning at start. The intake held call records older than
-`--retention-hours`, or more than 64 MiB of them, and the center removed
-the oldest.
+An error at start. The intake held call records and rollups the center had
+acknowledged and not filed into the history store for longer than
+`--retention-hours`, so the center removed them. The members deleted their
+copies when the center acknowledged them, so no copy of these records
+remains. The size of the intake never removes a record.
 
-**What to do:** Nothing, if that is the retention you want. Otherwise raise
-`--retention-hours`, or lower the members' `[fleet] exception_max_per_sec`.
+**What to do:** Find why the filings failed: the center logged `the call
+records and rollups were not filed and stay in the intake` with the reason.
+Fix it, or raise `--retention-hours` so that records wait longer.
+
+### `fleet center: {removed} acknowledged call record(s) and rollup(s) waited past --retention-hours {retention_hours} without being filed and were removed; failed_filings in GET /v1/fleet/members counts the filings that failed`
+
+An error. As the one above, while the center runs: the filings into the
+history store failed for longer than `--retention-hours`, and the center
+removed records it had acknowledged and not filed. `removed` in the
+`intake` of `GET /v1/fleet/members` counts them.
+
+**What to do:** Fix the cause the filing warnings name, and raise
+`--retention-hours` while you do.
 
 ### `fleet center: the intake was not rewritten: {e}`
 
 A warning. The center could not rewrite its intake to remove records past
-the retention or the intake's size. The intake is as it was, and the
+the retention. The intake is as it was, and the
 center tries again a minute later.
 
 **What to do:** Check that the directory of `--store` is writable and has
@@ -6250,14 +6263,16 @@ without a flag. Give a reader's mint `--token-audience fleet`.
 ### `fleet center: a batch of member '{member}' was refused: {e}`
 
 A warning. The intake holds as much of this member's call records and
-rollups as one member may hold (16 MiB, a quarter of the intake), or the
-intake is full (64 MiB). The center answered the member `503` with
+rollups as one member may hold (a quarter of the intake), or the intake
+holds `--intake-high-water-mib` (default 64 MiB). `refused_batches` and
+`refused_records` in the `intake` of `GET /v1/fleet/members` count these. The center answered the member `503` with
 `Retry-After`, and the member sends the batch again after the next filing.
 The center removed no other member's records to make room.
 
 **What to do:** Nothing when it passes after a filing. When it repeats,
-lower `--calls-flush-secs` so the center files the intake more often, lower the
-member's `[fleet] exception_max_per_sec`, or look at why the filing fails
+lower `--calls-flush-secs` so the center files the intake more often, raise
+`--intake-high-water-mib`, lower the member's
+`[fleet] exception_max_per_sec`, or look at why the filing fails
 (`fleet center: the call records and rollups were not filed`).
 
 ### `{field} is {len} bytes of JSON; at most {max}`
@@ -6614,15 +6629,21 @@ The center's answer to a record whose interval is under 1 second or over
 
 A warning at start, from a center built without the history store. The text
 after `fleet center:` is `this build has no history store (cargo feature
-fleet-store)`, with what follows from it: call records wait in the intake,
-which holds at most 64 MiB and `--retention-hours` of them, and
-`GET /v1/fleet/calls` answers `501`. The text names the builds that have the
+fleet-store)`, with what follows from it: it refuses call records and
+rollups with `422`, keeps no heartbeat history, and `GET /v1/fleet/calls`
+answers `501`. The `422` of `POST /v1/fleet/ingest` to a batch that holds a call record
+or a rollup says `this center has no history store (cargo feature
+fleet-store) and takes heartbeats only`. Releases before 0.5.301
+acknowledged such records and removed them without filing them. A member
+that sends each spool file alone after a refused batch still delivers its
+heartbeats. The text names the builds that have the
 store. The route's `501` carries the same text as its `detail`.
 
 **What to do:** To keep call history, install a build whose `--version` lists
 `fleet-store` and start the center on the same store.
 [Keep call history at the center](fleet.md#keep-call-history-at-the-center)
-lists the builds.
+lists the builds. To stop the members sending what this center refuses, set their
+`[fleet] call_push` to `"none"` and `[fleet] rollup_secs` to `0`.
 
 ### `fleet center: the call records and rollups were not filed and stay in the intake: {e}`
 
@@ -6633,8 +6654,9 @@ stay in the intake and the center tries again after `--calls-flush-secs`.
 
 **What to do:** Fix the cause the line ends with: a directory under
 `<store>.parquet` that the center cannot write, a full disk, or a file it
-cannot read. The intake holds at most 64 MiB, and past that the oldest
-waiting records go first.
+cannot read. The intake holds at most `--intake-high-water-mib`. Past that
+the center answers members `503` for call records and rollups, and they
+wait on the members.
 
 ### `fleet center: the call records could not be read: {e}`
 
