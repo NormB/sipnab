@@ -10,6 +10,12 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Security
+
+- **The Python client examples pin `urllib3` 2.8.1, past four advisories.**
+  - Effect: past [GHSA-rhw4-jf8v-p749](https://osv.dev/vulnerability/GHSA-rhw4-jf8v-p749), [GHSA-8qhf-47q9-4g2j](https://osv.dev/vulnerability/GHSA-8qhf-47q9-4g2j), [GHSA-3964-798m-7ccq](https://osv.dev/vulnerability/GHSA-3964-798m-7ccq) and [GHSA-c576-wqhc-7pm8](https://osv.dev/vulnerability/GHSA-c576-wqhc-7pm8).
+  - Do: Reinstall with `python3 -m pip install --require-hashes -r clients/python/requirements-examples.txt`.
+
 ### Fixed
 
 - **A run that cannot read its revocation list no longer says the list revokes nothing.**
