@@ -1267,25 +1267,64 @@ joined each leg.
    returns the same answer, with `window_secs` optional.
 
 2. **[operator]** Read the strategy. The names and scores are those of
-   `GET /v1/dialogs/{call_id}/correlated` on one member: `session_id` and
-   `x_call_id` 100, `charging_vector_related_icid` 95, `sdp_origin` 90,
-   `charging_vector_icid` 85, `via_branch` 80.
+   `GET /v1/dialogs/{call_id}/correlated` on one member. The first
+   strategy that matches names the leg:
+
+   | Strategy | Score | Joins when the two records share |
+   |---|---|---|
+   | `session_id` | 100 | an [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) `Session-ID` UUID |
+   | `x_call_id` | 100 | a configured header that names the other leg's Call-ID |
+   | `charging_vector_related_icid` | 95 | a `related-icid` equal to the other's `icid-value` |
+   | `sdp_origin` | 90 | an SDP origin, by the rule below |
+   | `charging_vector_icid` | 85 | an `icid-value` |
+   | `via_branch` | 80 | a Via branch, by the rule below |
+
+   Each strategy has one fixed score. It says how strong the identifier
+   is, not how likely this pair is one call: the center weighs no other
+   evidence, such as the numbers in To and From.
 
 #### Verify the legs
 
 - The PBX's leg appears with the strategy that joined it. Another call on
   the PBX at the same instant, with no identifier in common, does not.
-- `keyed` counts the records compared; `unkeyed` counts records in the
-  window that carry no keys.
+- `keyed` counts the records compared: those that share a value with the
+  call. `unkeyed` counts records in the searched span that carry no keys.
 
 #### What following a call covers and what it does not
 
-- The center searches records received up to `window_secs` (default 3600,
-  60 to 86400) on each side of the source's record. A leg's first and last
-  message must come within 300 seconds (`MAX_CLOCK_SKEW_SECS`) of the
-  source's, on the members' clocks.
-- A shared SDP origin joins two legs only when they overlap in time and no
-  two records on one hop carry it, the rule each member applies.
+- The center searches by the call's own time. It reads records received
+  from 600 seconds before the call's first message to 300 seconds plus
+  `window_secs` after its last. It also reads records received
+  `window_secs` on each side of the source's own receipt, for a member that
+  pushes calls from a capture file or a replay, whose times are older than
+  their receipt. `searched` in the answer lists the spans it read: one when
+  they meet. `window_secs` is how late a leg's record may arrive: default
+  86400, 60 to 604800. A leg's first and last message must
+  come within 300 seconds (`MAX_CLOCK_SKEW_SECS`) of the source's, on the
+  members' clocks.
+- A shared SDP origin joins two legs only when they overlap in time, no
+  two records on one hop carry it, and no member flagged it reused. A member
+  flags an origin when two of its own calls on one hop at one time carry it
+  (`reused_sdp_origins` in the record's `keys`). The center holds only the
+  records members pushed, so it cannot see that reuse itself.
+- A Via branch joins only when it starts with the [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) cookie `z9hG4bK`
+  and has at least eight more characters (`MIN_BRANCH_TAIL`). No member may have flagged it,
+  and the center must not see it reused: on two records of one hop, or on two records more than
+  300 seconds apart. A member flags a branch it saw that way among its own
+  calls (`reused_via_branches`). Each member's own correlation applies the
+  same cookie and length rule.
+- `members_waiting` lists the members whose newest heartbeat reports call
+  records waiting in their spool (`fleet_report.waiting_call_batches`).
+  The leg you look for may not have reached the center yet. Ask again
+  after they deliver. `total_waiting` counts them all; the list holds at
+  most 100 (`MAX_WAITING`).
+- The center reads only the records that share a value with the call, and
+  records without keys. Each file holds a key index for each row group.
+  A row group that cannot hold a value of the call is not read, and the
+  call's JSON is never read. `keyed` counts the records compared.
+  Measured on 1,000,000 records of 2,000 members over two hours, in an
+  optimized build: 0.5.300 decoded all of them in 22.3 s; this release read
+  71 of 4,543 row groups in 98 ms.
 - The center never joins legs by timing alone, and the OpenSIPS
   topology-hiding strategies stay on the member that holds the secret.
 - The center joins only the legs it holds: it does not find a leg its member

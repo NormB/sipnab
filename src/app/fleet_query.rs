@@ -459,6 +459,23 @@ pub fn render_correlated(answer: &serde_json::Value) -> String {
             "{n} record(s) in the window carry no keys and were not compared\n"
         ));
     }
+    let waiting = answer["members_waiting"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    if !waiting.is_empty() {
+        let names: Vec<String> = waiting.iter().map(|m| cell(&m["member"])).collect();
+        let more = answer["total_waiting"]
+            .as_u64()
+            .and_then(|total| total.checked_sub(waiting.len() as u64))
+            .filter(|more| *more > 0)
+            .map(|more| format!(" and {more} more"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "call records still wait in the spool of {}{more}: a leg may not have arrived yet\n",
+            names.join(", ")
+        ));
+    }
     out.push_str(&incomplete_note(answer));
     out
 }
@@ -1067,6 +1084,25 @@ mod tests {
             "the escape in the refusal is U+FFFD"
         );
         Ok(())
+    }
+
+    #[test]
+    fn success_members_whose_call_records_wait_are_named() {
+        let answer = serde_json::json!({
+            "source": {"member": "sbc", "call_id": "a", "keyed": true},
+            "legs": [], "total_matched": 0, "unkeyed": 0, "complete": true, "refused": [],
+            "files_not_read": 0,
+            "members_waiting": [{"member": "pbx", "waiting_call_batches": 2},
+                                {"member": "gw", "waiting_call_batches": 1}],
+            "total_waiting": 3});
+        let text = render_correlated(&answer);
+        assert!(
+            text.contains(
+                "call records still wait in the spool of pbx, gw and 1 more: a leg may not have \
+                 arrived yet"
+            ),
+            "no leg is not read as no other leg: {text}"
+        );
     }
 
     #[test]

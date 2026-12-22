@@ -261,8 +261,8 @@ fn an_exception_on_the_sbc_is_followed_to_the_pbx_leg_and_not_to_the_decoy() -> 
         "the PBX's leg by Session-ID, and not the decoy: {answer}"
     );
     assert_eq!(
-        answer["keyed"], 2,
-        "the PBX's two records were compared: {answer}"
+        answer["keyed"], 1,
+        "only the PBX record that shares a value was compared; the decoy shares none: {answer}"
     );
 
     let token_file = private_file(dir.path(), "ops.token", &full)?;

@@ -42,13 +42,13 @@ first match wins:
 
 | Strategy | Score | Code | Reported `identifier_match` |
 |---|---|---|---|
-| `session_id` — [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) `Session-ID` | 100 | [`:2802`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2802)<!-- "// Strategy 0: RFC 7989 Session-ID (score=100)" --> | `true` |
-| `x_call_id` — a configured header, none by default | 100 | [`:2858`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2858)<!-- "// Strategy 1: correlation-header match (score=100)" --> | `true` |
-| `charging_vector_related_icid` — [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) `related-icid` | 95 | [`:2874`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2874)<!-- "// Strategy 1.2: RFC 7315 `related-icid` (score=95)" --> | `true` |
-| `sdp_origin` — the [RFC 8866](https://www.rfc-editor.org/rfc/rfc8866.html) origin tuple | 90 | [`:2907`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2907)<!-- "// Strategy 1.5: SDP origin tuple (score=90)" --> | `true` |
-| `charging_vector_icid` — a shared [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) `icid-value` | 85 | [`:2926`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2926)<!-- "// Strategy 1.7: plain RFC 7315 `icid-value` equality (score=85)" --> | `true` |
-| `via_branch` — a shared INVITE branch | 80 | [`:2946`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2946)<!-- "// Strategy 2: Via branch overlap (score=80)" --> | `true` |
-| `timing_heuristic` — endpoint overlap plus a 2 s window | 50 | [`:2967`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2967)<!-- "// Strategy 3: Timing heuristic (score=50)" --> | `false` |
+| `session_id` — [RFC 7989](https://www.rfc-editor.org/rfc/rfc7989.html) `Session-ID` | 100 | [`:2803`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2803)<!-- "// Strategy 0: RFC 7989 Session-ID (score=100)" --> | `true` |
+| `x_call_id` — a configured header, none by default | 100 | [`:2859`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2859)<!-- "// Strategy 1: correlation-header match (score=100)" --> | `true` |
+| `charging_vector_related_icid` — [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) `related-icid` | 95 | [`:2875`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2875)<!-- "// Strategy 1.2: RFC 7315 `related-icid` (score=95)" --> | `true` |
+| `sdp_origin` — the [RFC 8866](https://www.rfc-editor.org/rfc/rfc8866.html) origin tuple | 90 | [`:2908`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2908)<!-- "// Strategy 1.5: SDP origin tuple (score=90)" --> | `true` |
+| `charging_vector_icid` — a shared [RFC 7315](https://www.rfc-editor.org/rfc/rfc7315.html) `icid-value` | 85 | [`:2927`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2927)<!-- "// Strategy 1.7: plain RFC 7315 `icid-value` equality (score=85)" --> | `true` |
+| `via_branch` — a shared INVITE branch | 80 | [`:2947`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2947)<!-- "// Strategy 2: Via branch overlap (score=80)" --> | `true` |
+| `timing_heuristic` — endpoint overlap plus a 2 s window | 50 | [`:2969`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2969)<!-- "// Strategy 3: Timing heuristic (score=50)" --> | `false` |
 
 The middle two rows are what this document proposed, and they are here because
 it was adopted. Evaluation order follows score, so `related-icid` sits ABOVE
@@ -207,7 +207,7 @@ The consequence for a naive design is severe and worth stating plainly:
 
 | Hop | What plain `icid-value` equality means |
 |---|---|
-| Transparent proxy, Call-ID preserved | Nothing new — the two observations already share a Call-ID and sipnab merges them into one dialog, so `find_correlated_scored` skips the candidate at [`:2798`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2798)<!-- "if candidate.call_id == call_id {" --> before any strategy runs |
+| Transparent proxy, Call-ID preserved | Nothing new — the two observations already share a Call-ID and sipnab merges them into one dialog, so `find_correlated_scored` skips the candidate at [`:2799`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2799)<!-- "if candidate.call_id == call_id {" --> before any strategy runs |
 | B2BUA, conformant | **No match** — two dialogs, so two ICIDs; the link, if any, is in `related-icid` |
 | B2BUA that copies the header verbatim onto the new leg | A match, but it is an observation about that vendor's implementation, not a property the RFC grants |
 | Call-ID-rewriting proxy that forwards the header | A match, and a useful one |
@@ -333,7 +333,7 @@ score keeps it distinguishable in the sort at
 **85, between `sdp_origin` (90) and `via_branch` (80), for plain icid.** Below
 `sdp_origin` because the SDP origin tuple is an identifier whose uniqueness is
 structural — the whole tuple, which
-[`dialog_store.rs:2908-2909`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2908-L2909)<!-- "it is a real identifier" --> already records as *"a
+[`dialog_store.rs:2909-2910`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2909-L2910)<!-- "it is a real identifier" --> already records as *"a
 real identifier that the RFC defines as globally unique"* — and whose failure
 mode (an SBC re-originating SDP) is a *silence*, not a false match.
 Plain icid equality is a value the next hop MAY rewrite, whose semantic scope
@@ -432,7 +432,7 @@ tempting: [`config.rs:1665`](https://github.com/NormB/sipnab/blob/main/src/confi
 [`with_xcid_headers`](../../src/sip/dialog_store.rs) at
 [`:1435`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1435)<!-- "pub fn with_xcid_headers(mut self" --> accepts any header name, so
 `xcid_headers = ["P-Charging-Vector"]` looks like a zero-code answer. It is not.
-The strategy at [`:2858`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2858)<!-- "// Strategy 1: correlation-header match (score=100)" --> compares the header's
+The strategy at [`:2859`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2859)<!-- "// Strategy 1: correlation-header match (score=100)" --> compares the header's
 **value** against the candidate's **Call-ID**. A `P-Charging-Vector` value is
 `icid-value=…;icid-generated-at=…`, which is never equal to a Call-ID, so the
 configuration would be accepted, would never match, and would look like "we
@@ -441,7 +441,7 @@ value of writing the section.
 
 **Message retention is not a hazard here, which is not obvious.** The header is
 usually on the initial INVITE, and sipnab drops messages in two places. The
-per-dialog cap at [`:3571-3573`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3571-L3573)<!-- "// Record the message (move instead of clone, capped per D17)" --> drops the *newest*
+per-dialog cap at [`:3573-3575`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3573-L3575)<!-- "// Record the message (move instead of clone, capped per D17)" --> drops the *newest*
 message when full, never the first. `compact_idle`'s
 [`retained_indices`](../../src/sip/dialog_store.rs) at
 [`:1058`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1058)<!-- "fn retained_indices(" --> treats the opening request as an anchor
@@ -585,7 +585,7 @@ answerable only with access this page did not have.
    preserves information about which leg came first. Not decided.
 8. **Whether an icid match should ever be allowed to correlate dialogs whose
    Call-IDs are equal.** Today the candidate loop skips same-Call-ID dialogs at
-   [`:2798`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2798)<!-- "if candidate.call_id == call_id {" --> and the store merges them anyway, so
+   [`:2799`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2799)<!-- "if candidate.call_id == call_id {" --> and the store merges them anyway, so
    the question is theoretical until capture provenance exists —
    [`multi-capture-comparison.md` section 3, *The prerequisite, restated in one line*](multi-capture-comparison.md#3-the-prerequisite-restated-in-one-line).
 9. **Whether the two reasons should be one.** This page argues two because they

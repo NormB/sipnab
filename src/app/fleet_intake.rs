@@ -1382,14 +1382,14 @@ mod tests {
             &mut registry,
             &[rec("edge-a", 1), rec("edge-a", 2), rec("edge-b", 7)],
         );
-        let again = Record::Call(CallRecord {
+        let again = Record::Call(Box::new(CallRecord {
             stream: "s".to_string(),
             seq: 2,
             sent_at: at(1),
             selected_by: "failed".to_string(),
             call: serde_json::json!({}),
             keys: None,
-        });
+        }));
         let plan = registry.plan_records("edge-a", "192.0.2.7", at(50), &[again]);
         assert_eq!(
             (plan.accepted, plan.duplicate),

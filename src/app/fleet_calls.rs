@@ -459,6 +459,7 @@ impl CallPusher {
                 Err(_) => self.counts.left_out = self.counts.left_out.saturating_add(1),
             }
         }
+        super::fleet_correlate::mark_reused(dialogs, out.iter_mut().map(|s| &mut s.keys));
         out
     }
 }
@@ -1347,7 +1348,7 @@ mod tests {
         let raw = crate::test_utils::build_sip_message(
             first_line,
             &[
-                "Via: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK1",
+                &format!("Via: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-{call_id}"),
                 "From: <sip:+12025550101@example.com>;tag=a",
                 "To: <sip:+12025550102@example.com>;tag=b",
                 &format!("Call-ID: {call_id}"),
@@ -1467,7 +1468,7 @@ mod tests {
         );
         assert_eq!(
             want.via_branches,
-            ["z9hG4bK1"],
+            ["z9hG4bK-busy@example.com"],
             "the INVITE's branch is a key"
         );
         let line = call_line("s-1", 1, at(0), "failed", &got[0].call, Some(&got[0].keys));

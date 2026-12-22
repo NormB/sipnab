@@ -2749,6 +2749,7 @@ impl DialogStore {
             .filter(|m| m.is_request && m.method.as_ref() == Some(&SipMethod::Invite))
             .flat_map(|m| m.via_headers())
             .filter_map(|v| extract_via_branch(v))
+            .filter(|b| is_unique_branch(b))
             .collect();
 
         // Strategy 3 data: endpoint IPs and creation time
@@ -2945,7 +2946,8 @@ impl DialogStore {
 
         // Strategy 2: Via branch overlap (score=80). Scan the candidate's
         // INVITE branches directly, short-circuiting on the first hit —
-        // no per-candidate Vec allocation.
+        // no per-candidate Vec allocation. The source's branches are those
+        // `is_unique_branch` accepts, so a candidate's hit is one too.
         if !src_branches.is_empty() {
             let branch_overlap = candidate
                 .messages
@@ -3931,6 +3933,26 @@ pub(crate) fn extract_via_branch(via_header: &str) -> Option<&str> {
     via_header
         .split(';')
         .find_map(|param| param.trim().strip_prefix("branch="))
+}
+
+/// The RFC 3261 magic cookie that starts every branch an RFC 3261 element
+/// writes ([section 8.1.1.7](https://www.rfc-editor.org/rfc/rfc3261.html#section-8.1.1.7)).
+pub const BRANCH_COOKIE: &str = "z9hG4bK";
+
+/// The fewest characters after [`BRANCH_COOKIE`] that a branch needs to
+/// tie two dialogs together.
+pub const MIN_BRANCH_TAIL: usize = 8;
+
+/// Whether `branch` can identify one transaction: it starts with
+/// [`BRANCH_COOKIE`], which RFC 3261 requires of a branch that is unique
+/// across space and time, and has at least [`MIN_BRANCH_TAIL`] characters
+/// after it. A branch of an RFC 2543 element, or a short constant one
+/// that a broken user agent repeats, ties nothing.
+#[must_use]
+pub fn is_unique_branch(branch: &str) -> bool {
+    branch
+        .strip_prefix(BRANCH_COOKIE)
+        .is_some_and(|tail| tail.chars().count() >= MIN_BRANCH_TAIL)
 }
 
 /// The most intervals one call-volume histogram holds: 100,000, which is
@@ -8389,6 +8411,57 @@ mod tests {
         Ok(())
     }
 
+    /// A shared branch that lacks the RFC 3261 magic cookie, or has fewer
+    /// than eight characters after it, ties nothing: a broken user agent
+    /// repeats such a branch on unrelated calls.
+    #[test]
+    fn failure_a_via_branch_without_the_cookie_or_too_short_ties_nothing() -> Result<(), TestError>
+    {
+        for (n, branch) in ["a1b2c3d4e5f6a7b8", "z9hG4bK1234567"].iter().enumerate() {
+            let mut store = DialogStore::new(100, false);
+            let t0 = base_ts()?;
+            let (a, b) = (format!("weak-a{n}@test"), format!("weak-b{n}@test"));
+            store.process_message(make_invite_with_via_branch(&a, branch, t0)?);
+            // Past the timing heuristic's window, so only a branch could join.
+            store.process_message(make_invite_with_via_branch(
+                &b,
+                branch,
+                t0 + TimeDelta::seconds(5),
+            )?);
+            let results = store.find_correlated_scored(&a);
+            assert!(
+                results.is_empty(),
+                "branch {branch} ties nothing: {:?}",
+                results.iter().map(|r| &r.reason).collect::<Vec<_>>()
+            );
+        }
+        Ok(())
+    }
+
+    /// A branch of the cookie and exactly eight more characters ties.
+    #[test]
+    fn edge_a_via_branch_of_the_cookie_and_eight_characters_ties() -> Result<(), TestError> {
+        let mut store = DialogStore::new(100, false);
+        let t0 = base_ts()?;
+        store.process_message(make_invite_with_via_branch(
+            "edge-a@test",
+            "z9hG4bK12345678",
+            t0,
+        )?);
+        store.process_message(make_invite_with_via_branch(
+            "edge-b@test",
+            "z9hG4bK12345678",
+            t0 + TimeDelta::seconds(5),
+        )?);
+        let results = store.find_correlated_scored("edge-a@test");
+        assert_eq!(
+            results.iter().map(|r| &r.reason).collect::<Vec<_>>(),
+            [&CorrelationReason::ViaBranch],
+            "eight characters after the cookie are enough"
+        );
+        Ok(())
+    }
+
     /// Two INVITE dialogs sharing an endpoint IP and created within 2 s
     /// score 50 with the TimingHeuristic reason.
     #[test]
@@ -8437,7 +8510,7 @@ mod tests {
         // A-leg: INVITE with a Via branch
         store.process_message(make_invite_with_via_branch(
             "dedup-a@test",
-            "z9hG4bK-shared",
+            "z9hG4bK-shared-1",
             t0,
         )?);
 
@@ -8445,7 +8518,7 @@ mod tests {
         let raw = build_sip(
             "INVITE sip:bob@example.com SIP/2.0",
             &[
-                "Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-shared",
+                "Via: SIP/2.0/UDP 10.0.0.1:5060;branch=z9hG4bK-shared-1",
                 "From: <sip:alice@example.com>;tag=t1",
                 "To: <sip:bob@example.com>",
                 "Call-ID: dedup-b@test",

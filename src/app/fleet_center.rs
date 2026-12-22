@@ -157,8 +157,9 @@ pub struct RollupRecord {
 pub enum Record {
     /// A heartbeat.
     Heartbeat(Heartbeat),
-    /// A call record.
-    Call(CallRecord),
+    /// A call record, boxed: its keys make it several times the size of
+    /// the other records.
+    Call(Box<CallRecord>),
     /// A rollup.
     Rollup(RollupRecord),
 }
@@ -177,7 +178,7 @@ impl Record {
     #[must_use]
     pub fn call(&self) -> Option<&CallRecord> {
         match self {
-            Self::Call(call) => Some(call),
+            Self::Call(call) => Some(call.as_ref()),
             Self::Heartbeat(_) | Self::Rollup(_) => None,
         }
     }
@@ -330,14 +331,14 @@ fn record(record: WireRecord) -> Result<Record, String> {
         if let Some(keys) = &record.keys {
             keys.check().map_err(|e| format!("keys: {e}"))?;
         }
-        return Ok(Record::Call(CallRecord {
+        return Ok(Record::Call(Box::new(CallRecord {
             stream: record.stream,
             seq: record.seq,
             sent_at,
             selected_by,
             call,
             keys: record.keys,
-        }));
+        })));
     }
     let heartbeat_secs = record
         .heartbeat_secs
@@ -881,7 +882,7 @@ impl Registry {
                     }
                 }
                 Record::Call(call) => {
-                    calls.push(call.clone());
+                    calls.push(call.as_ref().clone());
                     let position = (stream, seq, call.sent_at);
                     after_call(current, member, peer, now, position, true)
                 }
@@ -3740,11 +3741,14 @@ async fn calls(
 /// `GET /v1/fleet/calls` does.
 ///
 /// Parameters ([`super::fleet_correlate::LegQuery`]): `member` and
-/// `call_id` name the source record, `window_secs` (3600 when absent, 60
-/// to 86400) the receive time searched on each side of it. `404` when the
-/// center holds no record of that call from that member. A source without
-/// keys (pushed by release 0.5.299 or earlier) is answered with no legs and
-/// `source.keyed` false.
+/// `call_id` name the source record, `window_secs` (86400 when absent, 60
+/// to 604800) how long after the source's call ended a leg's record may
+/// have been received ([`super::fleet_correlate::search_spans`]). `404` when
+/// the center holds no record of that call from that member. A source
+/// without keys (pushed by release 0.5.299 or earlier) is answered with no
+/// legs and `source.keyed` false. `members_waiting` names the members whose
+/// newest heartbeat says call records wait in their spool, so a leg may not
+/// have arrived yet.
 ///
 /// A build without the history store answers `501` with
 /// [`NO_HISTORY_STORE`].
@@ -3776,6 +3780,7 @@ async fn correlated(
                 call_id: Some(ask.call_id.clone()),
                 ..Query::all()
             },
+            None,
         )
         .await?;
         let Some(source) = records.into_iter().max_by_key(|r| r.received_at) else {
@@ -3788,6 +3793,18 @@ async fn correlated(
             }
             return Err(Problem::detailed(StatusCode::NOT_FOUND, detail));
         };
+        let mut members_waiting = {
+            let center = state.center.lock();
+            super::fleet_correlate::waiting(
+                center
+                    .registry
+                    .records()
+                    .into_iter()
+                    .map(|r| (r.member.as_str(), &r.inventory)),
+            )
+        };
+        let total_waiting = members_waiting.len();
+        members_waiting.truncate(super::fleet_correlate::MAX_WAITING);
         let mut answer = serde_json::json!({
             "schema_version": 1,
             "source": {
@@ -3803,21 +3820,38 @@ async fn correlated(
             "total_matched": 0,
             "keyed": 0,
             "unkeyed": 0,
+            "members_waiting": members_waiting,
+            "total_waiting": total_waiting,
         });
         let Some(keys) = source.keys.clone() else {
             scan_json(&mut answer, &found_scan);
             return Ok(axum::Json(answer));
         };
-        let window = chrono::TimeDelta::seconds(ask.window_secs);
-        let (held, scanned) = held_calls(
-            &state,
-            Query {
-                from: Some(source.received_at - window),
-                to: Some(source.received_at + window),
-                ..Query::all()
-            },
-        )
-        .await?;
+        let spans =
+            super::fleet_correlate::search_spans(&keys, source.received_at, ask.window_secs);
+        answer["searched"] = spans
+            .iter()
+            .map(|(from, to)| serde_json::json!({"from": from, "to": to}))
+            .collect();
+        let lookups = keys.lookups(&source.call_id);
+        let mut held = Vec::new();
+        let mut scanned = super::fleet_history::Scanned::default();
+        for (from, to) in spans {
+            let (more, read) = held_calls(
+                &state,
+                Query {
+                    from: Some(from),
+                    to: Some(to),
+                    ..Query::all()
+                },
+                Some(lookups.clone()),
+            )
+            .await?;
+            held.extend(more);
+            scanned.refused.extend(read.refused);
+            scanned.files_read += read.files_read;
+            scanned.files_not_read += read.files_not_read;
+        }
         let found = super::fleet_correlate::legs(&source.call_id, &source.member, &keys, &held);
         answer["legs"] = serde_json::to_value(&found.legs)
             .map_err(|_| Problem::new(StatusCode::INTERNAL_SERVER_ERROR))?;
@@ -3831,12 +3865,16 @@ async fn correlated(
 
 /// The call records `query` selects, from the intake and the history
 /// files, as a join reads them ([`super::fleet_correlate::Held`]): the
-/// call's JSON is not kept. A record both in a file and still in the
-/// intake, during a filing, is taken once.
+/// call's JSON is not kept. With `lookups`, only the records a join of a
+/// call with those index lookups reads ([`super::fleet_correlate::wanted`]),
+/// through the files' key index, never reading a call's JSON
+/// ([`super::fleet_history::History::scan_keyed`]). A record both in a file
+/// and still in the intake, during a filing, is taken once.
 #[cfg(feature = "fleet-store")]
 async fn held_calls(
     state: &CenterState,
     query: super::fleet_history::Query,
+    lookups: Option<super::fleet_correlate::Lookups>,
 ) -> Result<
     (
         Vec<super::fleet_correlate::Held>,
@@ -3844,7 +3882,7 @@ async fn held_calls(
     ),
     crate::output::api::Problem,
 > {
-    use super::fleet_history::{CLASS_CALLS, MAX_FILES_PER_QUESTION, call_id_of};
+    use super::fleet_history::{CLASS_CALLS, KeyRow, MAX_FILES_PER_QUESTION};
     use super::fleet_intake::IntakeRecord;
     use crate::output::api::Problem;
     use axum::http::StatusCode;
@@ -3867,24 +3905,35 @@ async fn held_calls(
     tokio::task::spawn_blocking(move || {
         let mut seen = BTreeSet::new();
         let mut out = Vec::new();
-        let mut take = |row: IntakeRecord| {
-            if row.kind.is_call()
-                && query.wants_row(&row)
-                && seen.insert((row.member.clone(), row.stream.clone(), row.seq, row.sent_at))
+        let mut take = |row: KeyRow| {
+            let held = &row.held;
+            if lookups.as_ref().is_none_or(|lookups| {
+                super::fleet_correlate::wanted(&held.call_id, held.keys.as_ref(), lookups)
+            }) && seen.insert((held.member.clone(), row.stream, row.seq, row.sent_at))
             {
-                out.push(super::fleet_correlate::Held {
-                    call_id: call_id_of(&row).to_string(),
-                    member: row.member,
-                    received_at: row.received_at,
-                    selected_by: row.selected_by,
-                    keys: row.keys,
-                });
+                out.push(row.held);
             }
         };
         for row in waiting.rows()? {
-            take(row);
+            if row.kind.is_call() && query.wants_row(&row) {
+                take(KeyRow::of(row));
+            }
         }
-        let scanned = history.scan(&files, &query, MAX_FILES_PER_QUESTION, &mut take);
+        let scanned = match &lookups {
+            Some(lookups) => {
+                history.scan_keyed(&files, &query, lookups, MAX_FILES_PER_QUESTION, &mut take)
+            }
+            None => history.scan(
+                &files,
+                &query,
+                MAX_FILES_PER_QUESTION,
+                &mut |row: IntakeRecord| {
+                    if row.kind.is_call() && query.wants_row(&row) {
+                        take(KeyRow::of(row));
+                    }
+                },
+            ),
+        };
         Ok((out, scanned))
     })
     .await
@@ -5605,14 +5654,14 @@ mod behavior_tests {
 
     /// Call record `seq` of `stream`, sent at `sent_at`.
     fn call_in(stream: &str, seq: u64, sent_at: &str) -> Result<Record, TestError> {
-        Ok(Record::Call(CallRecord {
+        Ok(Record::Call(Box::new(CallRecord {
             stream: stream.to_string(),
             seq,
             sent_at: t(sent_at)?,
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("{stream}-{seq}@example.com")}),
             keys: None,
-        }))
+        })))
     }
 
     /// The heartbeat at `seq` of `stream`, with its position in its
@@ -7175,7 +7224,7 @@ mod behavior_tests {
         };
         assert_eq!(
             got,
-            vec![Record::Call(want)],
+            vec![Record::Call(Box::new(want))],
             "success a call line is what the center reads"
         );
         Ok(())
@@ -8719,14 +8768,14 @@ mod heartbeat_rows_tests {
 
     /// The call record at `seq` of stream `s`, sent as [`beat`] sends.
     fn call(seq: u64) -> Result<Record, TestError> {
-        Ok(Record::Call(CallRecord {
+        Ok(Record::Call(Box::new(CallRecord {
             stream: "s".to_string(),
             seq,
             sent_at: t("2026-11-11T12:00:00Z")? + chrono::Duration::seconds(seq.cast_signed()),
             selected_by: "failed".to_string(),
             call: serde_json::json!({"call_id": format!("call-{seq}@example.com")}),
             keys: None,
-        }))
+        })))
     }
 
     /// A member's record with `count` heartbeats, received `secs` seconds
@@ -11706,11 +11755,11 @@ mod correlated_route_tests {
                 &answer["source"]["keyed"]
             ),
             (
-                &serde_json::json!(2),
+                &serde_json::json!(1),
                 &serde_json::json!(true),
                 &serde_json::json!(true)
             ),
-            "two records compared: {answer}"
+            "only the record that shares a value is compared; the decoy shares none: {answer}"
         );
         Ok(())
     }
@@ -11735,6 +11784,65 @@ mod correlated_route_tests {
         )
         .await?;
         assert_eq!(status, 400, "a window under 60 s is refused: {answer}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn success_an_answer_names_the_members_whose_call_records_wait() -> Result<(), TestError>
+    {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        let inventory = serde_json::json!({"fleet_report": {
+            "waiting_call_batches": 4, "oldest_waiting_at": "2026-12-19T07:00:00Z"}});
+        let line = crate::app::fleet_member::heartbeat_line("s", 1, Utc::now(), 30, &inventory);
+        let (status, _) = call(
+            &st,
+            "POST",
+            "/v1/fleet/ingest",
+            Some(&bearer(&member("pbx"))),
+            line.into_bytes(),
+        )
+        .await?;
+        assert_eq!(status, 200, "the PBX's heartbeat");
+        let source = keys(&[U1]);
+        assert_eq!(
+            push(&st, "sbc", 1, "a@sbc", Some(&source)).await?,
+            200,
+            "sbc"
+        );
+        let (status, answer) = get(
+            &st,
+            "/v1/fleet/correlated?member=sbc&call_id=a%40sbc&window_secs=600",
+            crate::auth::SCOPE_FULL,
+        )
+        .await?;
+        assert_eq!(status, 200, "answered: {answer}");
+        assert_eq!(
+            (&answer["members_waiting"], &answer["total_waiting"]),
+            (
+                &serde_json::json!([{"member": "pbx", "waiting_call_batches": 4,
+                    "oldest_waiting_at": "2026-12-19T07:00:00Z"}]),
+                &serde_json::json!(1)
+            ),
+            "no leg from the PBX may mean its leg has not arrived: {answer}"
+        );
+        let spans = crate::app::fleet_correlate::search_spans(
+            &source,
+            answer["source"]["received_at"]
+                .as_str()
+                .ok_or("a receive time")?
+                .parse()?,
+            600,
+        );
+        let want: Vec<serde_json::Value> = spans
+            .iter()
+            .map(|(from, to)| serde_json::json!({"from": from, "to": to}))
+            .collect();
+        assert_eq!(
+            answer["searched"],
+            serde_json::Value::Array(want),
+            "the search is set by the call's time and its receipt: {answer}"
+        );
         Ok(())
     }
 

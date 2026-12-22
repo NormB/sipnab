@@ -226,8 +226,8 @@ pub struct CorrelatedFlags {
     /// The call's Call-ID on that member.
     #[arg(long, value_name = "CALL_ID")]
     pub call_id: String,
-    /// The receive time searched on each side of the call's record, 60 to
-    /// 86400 seconds. Default: 3600.
+    /// How long after the call ended a leg's record may have reached the
+    /// center and still be searched, 60 to 604800 seconds. Default: 86400.
     #[arg(long, value_name = "SECS")]
     pub window_secs: Option<u64>,
 }

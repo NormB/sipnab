@@ -37,6 +37,16 @@ type TestError = Box<dyn std::error::Error>;
 /// tests it excuses.
 const MANUAL_ONLY: &[(&str, &str, &str)] = &[
     (
+        "src/app/fleet_history.rs",
+        "a_legs_question_over_a_million_records",
+        "a measurement and not a check: it files 1,000,000 call records and prints \
+         how long a question about a call's legs takes as release 0.5.300 read it \
+         and through the key index, the figures docs/fleet.md quotes. It takes about \
+         a minute optimized. Run by hand with `cargo test --profile corpus --lib \
+         --features fleet-store -- --ignored --nocapture \
+         a_legs_question_over_a_million_records`.",
+    ),
+    (
         "src/tui/terminal_input.rs",
         "record_crossterm_events",
         "a recorder and not a check: it prints the events crossterm's own reader \
