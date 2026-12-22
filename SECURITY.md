@@ -233,6 +233,11 @@ this repository, after the fixed release is out. GitHub lists them all at
   published 2026-11-25: RSA-OAEP decryption of vCon containers, reachable
   over the network, used a non-constant-time RSA implementation (the Marvin
   attack, CVE-2023-49092). Affects 0.5.218 to 0.5.247; fixed in 0.5.248.
+- [GHSA-qr23-rwf2-p458](https://github.com/NormB/sipnab/security/advisories/GHSA-qr23-rwf2-p458),
+  published 2026-12-22: a revocation file that was missing, or held a byte
+  that is not UTF-8, revoked nothing, so revoked REST API and MCP tokens
+  stayed valid until they expired. Affects 0.4.3 to 0.5.300; fixed in
+  0.5.301.
 
 Maintainers: when you publish an advisory, add its line to
 `.config/published-advisories.txt` and its entry here in the same change. A

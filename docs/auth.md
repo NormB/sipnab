@@ -290,19 +290,65 @@ When sipnab cannot read the file, it keeps the list it last read, and logs
 refuses every token. Removing the file or its permissions never takes a
 revoked token back.
 
-Release 0.5.300 and earlier took a missing file as an empty list. Before you
-upgrade a run whose revocation file does not exist, create the file empty:
-
-```bash
-install -m 640 -g sipnab /dev/null /etc/sipnab/revoked.txt
-```
-
 It is **re-read when its mtime changes**.
 
 - So appending an id revokes that token within the next request.
 - It needs no restart.
 - (Signed tokens are otherwise valid until `exp`. So a denylist is the revocation mechanism for the
   stateless model.)
+
+### Check the revocation file on an older release
+
+**Purpose.** In releases 0.4.3 to 0.5.300, a revocation file that sipnab
+cannot read revokes nothing: every token in it works until it expires, and
+sipnab logs no line about it. A missing file does this, and so does a file
+with one byte that is not UTF-8, such as an `é` in a comment saved as Latin-1.
+It concerns `--api-revoked-file`, `--mcp-revoked-file` and a fleet center's
+`--revoked-file`. From 0.5.301 on, sipnab reads such a file and keeps the
+last list when a read fails. The advisory is
+[GHSA-qr23-rwf2-p458](https://github.com/NormB/sipnab/security/advisories/GHSA-qr23-rwf2-p458).
+
+**Before you start.** You need a shell on the host, and the name of the user
+sipnab runs as, `sipnab` below.
+
+**Steps:**
+
+- Read the file as that user, as UTF-8:
+
+   ```bash
+   sudo -u sipnab iconv -f UTF-8 -t UTF-8 /etc/sipnab/revoked.txt > /dev/null && echo valid
+   ```
+
+   `valid` means that sipnab reads the list. `cannot open input file` means
+   that the file is missing, or that this user cannot read it. `illegal input
+   sequence at position 17` names the byte to correct.
+
+- Correct the file. An older release reads it again when it changes, with no
+  restart.
+
+- Before you upgrade to 0.5.301 or later, create the file when it does not
+  exist. Without it sipnab refuses every token:
+
+   ```bash
+   install -m 640 -g sipnab /dev/null /etc/sipnab/revoked.txt
+   ```
+
+**Verify** with a token of its own, which nobody uses:
+
+```bash
+# Run all of these, in order.
+TOKEN="$(sipnab --mint-token --token-id revocation-test --api-token-ttl 600 --api-signing-key-file /etc/sipnab/api-signing.key)"
+printf '\nrevocation-test\n' >> /etc/sipnab/revoked.txt
+curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/dialogs
+```
+
+`401` means that the list is in force. `200` means that the server accepts
+every token in it.
+
+**When a revoked token was in use.** Start sipnab with a new signing key and
+without the old one. Every token of the old key then gets `401`, whatever the
+revocation file holds, so mint the tokens you still need again. With both keys
+given, the old tokens keep working.
 
 ## Check that it worked
 
@@ -346,6 +392,8 @@ sends its requests from Rust, not with `curl`.
 | `401` with a token you minted a moment ago | The token carries the signature of a key the server does not hold: the server started with another key, or with a fresh `$(openssl rand -hex 32)` | Mint with the key the server started with. The first key mints, and every key verifies: [Rotation](#rotation) |
 | `401` on one route, `200` on another | The scope of the token does not cover the route | [Scope: what a token may reach](#scope-what-a-token-may-reach) |
 | `401` after a time with no other change | The token passed its expiry. The default life is one hour | Mint a new token, with `--api-token-ttl` for a longer life: [Expiry](#expiry) |
+| `401` for every token, and the log says `the revocation file '<path>' cannot be read` and `every token is refused until it can` | The file of `--api-revoked-file`, `--mcp-revoked-file` or `--revoked-file` is missing, or the user sipnab runs as cannot read it | Create it, empty when you revoke nothing, readable by that user. sipnab reads it at the next request |
+| `200` for a token you revoked | A release from 0.4.3 to 0.5.300 cannot read the file, or the file holds a byte that is not UTF-8 | [Check the revocation file on an older release](#check-the-revocation-file-on-an-older-release) |
 | `401` for one token, `200` for another from the same key | The id of the token is in the file of `--api-revoked-file` | Mint a token with another id: [Revocation](#revocation) |
 | `401` for an API token on the MCP server, or the reverse | A token binds to one audience | [Audience binding](#audience-binding) |
 | `403` or `503` | The server did not look at the token | The table in [Use a token](#use-a-token) |

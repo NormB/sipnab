@@ -176,8 +176,7 @@ rustls 0.23.48, which sipnab uses, already has ML-KEM-1024 alone as a key
 exchange, the TLS_AES_256_GCM_SHA384 suite, and ML-DSA-87 signing and
 verification.
 
-The project records two more options. The owner has not approved building
-either:
+The project records two more options and has built neither:
 
 - **A FIPS build.** A separate build with aws-lc-rs's `fips` feature, so that
   TLS runs in AWS-LC's FIPS module, in its approved mode. The project has to

@@ -12,3 +12,4 @@
 #   patched          the first release with the fix
 #   cves             the CVE ids it references, comma-separated, or `-`
 GHSA-vjqw-738j-4chx  2026-11-25  0.5.218  0.5.247  0.5.248  CVE-2023-49092
+GHSA-qr23-rwf2-p458  2026-12-22  0.4.3  0.5.300  0.5.301  -

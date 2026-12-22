@@ -66,7 +66,6 @@ entry that carries them.
 - **`--mint-token --token-scope fleet-report` refuses a token without `--api-token-ttl`.**
   - Was: the 3600 s default applied, so a member minted without a lifetime stopped reporting after an hour.
   - Do: give the lifetime, for example `--api-token-ttl 7776000` (90 days); other scopes keep the 3600 s default.
-  - Limit: an owner decision (FleetOps OPS-01); this is the stricter answer the review recommended.
   - Docs: [Run a fleet center](docs/fleet.md#step-2-mint-a-token-for-each-member-and-for-each-reader)
 - **A fleet member sends many spool files per request over one kept connection.**
   - Was: one file per request on a new TLS connection; 2000 heartbeats took 58.5 s to drain.
@@ -118,6 +117,12 @@ entry that carries them.
 
 ### Security
 
+- **An unreadable revocation file no longer leaves every revoked token valid.**
+  - Was: in 0.4.3 to 0.5.300, a missing file or one non-UTF-8 byte in it revoked nothing, on REST and MCP, with no log line.
+  - Effect: `--api-revoked-file`, `--mcp-revoked-file` and a fleet center's `--revoked-file` keep the last list read; a revoked token gets `401`.
+  - Effect: until sipnab has read the file once, it refuses every token and logs an ERROR line.
+  - Do: create the file, empty, before you upgrade a run that names one that does not exist; check older releases as the page shows.
+  - Docs: [Check the revocation file on an older release](https://sipnab.com/docs/auth/#check-the-revocation-file-on-an-older-release), [GHSA-qr23-rwf2-p458](https://github.com/NormB/sipnab/security/advisories/GHSA-qr23-rwf2-p458)
 - **A fleet center checks the token and limits before it reads a request body.**
   - Was: The center read a 4 MiB body before the token check; 4096 addresses filled its peer table and locked members out.
   - Effect: `401` comes before the body; the per-network count forgets the oldest network; the center counts tokens per id.
@@ -135,15 +140,13 @@ entry that carries them.
   - Limit: `GET /v1/fleet/traffic` and `--json` still return the text unfenced; an escape from a 0.5.300 or older member gets `400`.
   - Docs: [Untrusted capture text](docs/mcp-protocol.md#untrusted-capture-text)
 - **A member can be re-admitted under its name without reviving its stolen token.**
-  - Was: Revocation matched token ids only, and an unreadable revocation file (or one non-UTF-8 byte) revoked nothing.
+  - Was: Revocation matched token ids only, so an id revoked for a stolen token also refused every new token of that id.
   - Effect: Tokens carry `iat` and `jti`; entries take `id`, `jti:<jti>` and `<id> not-before=<RFC 3339 time>`.
-  - Effect: An unreadable file keeps the last list; before any read, every token is refused.
-  - Do: Create the file, empty, before you upgrade a run whose `--revoked-file`, `--api-revoked-file` or `--mcp-revoked-file` does not exist.
   - Docs: [Revoke a member](docs/fleet.md#revoke-a-member)
 - **A fleet center's tokens have their own audience, `fleet`.**
   - Was: Center tokens had audience `api`, so a shared key let REST and center tokens cross.
   - Effect: `--token-audience fleet`; `fleet-report` and `fleet-admin` are always `fleet`; instances refuse `fleet` tokens.
-  - Limit: Accepted by the coordinator under the owner's standing rule: the center takes `api` tokens this release, warning once per id.
+  - Limit: The center still takes `api` tokens this release, and warns once per token id.
   - Do: Mint center tokens again with `--token-audience fleet` before the next release.
   - Limit: a center rolled back to 0.5.300 refuses `fleet` tokens; see [Roll a center back](docs/fleet.md#roll-a-center-back-to-an-earlier-release).
 - **A fleet center can bind a member's token to its client certificate.**
@@ -186,7 +189,6 @@ entry that carries them.
   - Was: a column the center did not know refused the whole file, so a rolled-back center hid every call filed since the upgrade.
   - Effect: the center reads the columns it knows by name and skips the rest; a known column of another type still refuses the file.
   - Limit: a center of 0.5.299 or earlier refuses every call record file of 0.5.300 or later; upgrade it again to read them.
-  - Limit: the owner chose this tolerant reader, as the operational review recommended.
   - Docs: [Roll a center back to an earlier release](docs/fleet.md#roll-a-center-back-to-an-earlier-release)
 - **`generate_fail2ban_rule` no longer calls sipnab's starting values fail2ban's own defaults.**
   - Effect: Its description and caveat call `maxretry` 3, `findtime` 600 and `bantime` 3600 sipnab's choice.
