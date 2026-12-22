@@ -1721,8 +1721,8 @@ fn a_chroot_run_with_a_missing_drop_user_stops_naming_it() -> Result<(), TestErr
 /// privileges, with exit 2 and the reason.
 ///
 /// The list is re-read whenever it changes, so it cannot be read once before
-/// the drop like the other credential files. The verifier treats a list it
-/// cannot read as empty, so a run that went on would accept a revoked token.
+/// the drop like the other credential files. The verifier refuses every token
+/// until it has read the list once, so a run that went on would serve nobody.
 #[cfg(feature = "api")]
 #[test]
 fn a_root_only_revocation_list_stops_a_root_run_after_the_drop() -> Result<(), TestError> {
@@ -1757,7 +1757,10 @@ fn a_root_only_revocation_list_stops_a_root_run_after_the_drop() -> Result<(), T
     );
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("--api-revoked-file"), "{stderr}");
-    assert!(stderr.contains("revokes nothing"), "{stderr}");
+    assert!(
+        stderr.contains("refuses every token until it has read the list once"),
+        "the reason says what an unread list does: {stderr}"
+    );
     Ok(())
 }
 
