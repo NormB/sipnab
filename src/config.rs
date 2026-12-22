@@ -762,6 +762,34 @@ pub enum ClientAuthMode {
     Required,
 }
 
+/// Which name in a fleet member's verified client certificate its token's
+/// id must be (`sipnab fleet serve --tls-bind-token-to-cert`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CertBinding {
+    /// The last `/`-separated part of a URI subject alternative name, such
+    /// as `edge-a` in `spiffe://example.org/fleet/edge-a`.
+    SanUri,
+    /// A DNS subject alternative name, compared without regard to case.
+    SanDns,
+    /// The subject's common name (`CN`).
+    Cn,
+}
+
+impl CertBinding {
+    /// Every binding, in the order `--help` lists them.
+    pub const ALL: [Self; 3] = [Self::SanUri, Self::SanDns, Self::Cn];
+
+    /// The name the flag takes.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::SanUri => "san-uri",
+            Self::SanDns => "san-dns",
+            Self::Cn => "cn",
+        }
+    }
+}
+
 impl ClientAuthMode {
     /// Every mode, in the order `--help` lists them.
     pub const ALL: [Self; 3] = [Self::Off, Self::Optional, Self::Required];

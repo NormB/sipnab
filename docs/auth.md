@@ -103,7 +103,8 @@ Distribute the printed token to clients.
 ### Scope: what a token may reach
 
 `--token-scope` sets what a token may reach. It takes `full` (the default),
-`metrics`, `read`, `actions`, `admin`, `audio`, `inventory` or `fleet-report`:
+`metrics`, `read`, `actions`, `admin`, `audio`, `inventory`, `fleet-report` or
+`fleet-admin`:
 
 | Scope | Surface | What it reaches |
 |---|---|---|
@@ -114,7 +115,8 @@ Distribute the printed token to clients.
 | `admin` | either | Everything `actions` reaches, and it also lifts a ban another caller placed, for example one placed by a token since lost. |
 | `audio` | REST API | The live-audio routes under `/v1/calls/`, and nothing else. No other scope reaches them. |
 | `inventory` | REST API | `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and nothing else. It does not read a center's call records: `GET /v1/fleet/calls` answers it `401`. `full`, `actions` and `admin` reach what it reaches. For [`sipnab fleet inventory`](fleet.md). |
-| `fleet-report` | REST API | A fleet center's `POST /v1/fleet/ingest`, and nothing else; no other scope reaches it. Its `--token-id` is the member's name. For [a fleet center](fleet.md#run-a-fleet-center). |
+| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest`, and nothing else; no other scope reaches it. Its `--token-id` is the member's name. Audience `fleet`. For [a fleet center](fleet.md#run-a-fleet-center). |
+| `fleet-admin` | fleet center | A fleet center's write routes, which no release serves yet, and nothing else; `admin` does not reach them. A center takes it only with `--tls-bind-token-to-cert`, from a client whose certificate names its id. Audience `fleet`. |
 
 Give each client the narrowest scope that does its job:
 
@@ -271,7 +273,22 @@ with this challenge:
 www-authenticate: Bearer realm="sipnab", error="invalid_token", error_description="The access token is invalid or has expired"
 ```
 
-The file is one token `id` per line (blank lines and `#` comments ignored).
+The file holds one entry per line (blank lines and `#` comments ignored):
+
+| Entry | Refuses |
+|---|---|
+| `ci-runner-1` | every token whose `id` is `ci-runner-1` |
+| `jti:<jti>` | the one token that carries this `jti`, and no token minted again for its id |
+| `ci-runner-1 not-before=2026-12-19T15:00:00Z` | the tokens of `ci-runner-1` minted before that [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) time, and those of earlier releases, which carry no mint time |
+
+Every token this release mints carries its mint time (`iat`) and a
+`jti` no other token carries. A `not-before` that is not an RFC 3339 time
+refuses every token of its id, with a warning.
+
+When sipnab cannot read the file, it keeps the list it last read, and logs
+`cannot be read` once for each new error. Before it has read any list, sipnab
+refuses every token. Removing the file or its permissions never takes a
+revoked token back.
 
 It is **re-read when its mtime changes**.
 
@@ -571,7 +588,11 @@ A malformed token loses (fail-closed).
 
 ## Audience binding
 
-`aud` names the surface a token belongs to.
+`aud` names the surface a token belongs to: `api`, `mcp`, or `fleet` for a
+fleet center (`--token-audience fleet`, and always for `fleet-report` and
+`fleet-admin`). A fleet center still takes an `api` token in this release, minted before
+the audience `fleet`, and logs a warning for each token id. The next release
+refuses it.
 
 - The HTTP MCP endpoint turns away a token minted from `--api-signing-key`.
 - The REST API turns away one minted from `--mcp-signing-key`.

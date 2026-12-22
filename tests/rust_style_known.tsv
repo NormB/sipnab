@@ -34,7 +34,7 @@ AssertWithoutMessage	src/app/vcon_forward.rs	106
 AssertWithoutMessage	src/app/vcon_hash.rs	4
 AssertWithoutMessage	src/app/vcon_scitt.rs	18
 AssertWithoutMessage	src/app/vcon_spool.rs	5
-AssertWithoutMessage	src/auth.rs	16
+AssertWithoutMessage	src/auth.rs	14
 AssertWithoutMessage	src/capture/archive/codepage.rs	9
 AssertWithoutMessage	src/capture/archive/mod.rs	54
 AssertWithoutMessage	src/capture/archive/password.rs	52

@@ -2698,6 +2698,7 @@ static SPECS: &[Spec] = &[
         &[],
     ),
     ("token-scope", Kind::Choice, &[]),
+    ("token-audience", Kind::Choice, &[]),
     (
         "vcon-forward",
         Kind::Text {

@@ -10,6 +10,8 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** the fleet token-identity fix (#1112) lands first; 0.5.301 follows at once.
+
 ### Added
 
 - **A fleet member reads its token file again when it changes, and warns before expiry.**
@@ -106,6 +108,21 @@ entry that carries them.
   - Effect: the center refuses a rollup value or call key holding a control character with `400`; a member sends U+FFFD instead.
   - Limit: `GET /v1/fleet/traffic` and `--json` still return the text unfenced; an escape from a 0.5.300 or older member gets `400`.
   - Docs: [Untrusted capture text](docs/mcp-protocol.md#untrusted-capture-text)
+- **A member can be re-admitted under its name without reviving its stolen token.**
+  - Was: Revocation matched token ids only, and an unreadable revocation file (or one non-UTF-8 byte) revoked nothing.
+  - Effect: Tokens carry `iat` and `jti`; entries take `id`, `jti:<jti>` and `<id> not-before=<RFC 3339 time>`.
+  - Effect: An unreadable file keeps the last list; before any read, every token is refused.
+  - Docs: [Revoke a member](docs/fleet.md#revoke-a-member)
+- **A fleet center's tokens have their own audience, `fleet`.**
+  - Was: Center tokens had audience `api`, so a shared key let REST and center tokens cross.
+  - Effect: `--token-audience fleet`; `fleet-report` and `fleet-admin` are always `fleet`; instances refuse `fleet` tokens.
+  - Limit: Accepted by the coordinator under the owner's standing rule: the center takes `api` tokens this release, warning once per id.
+  - Do: Mint center tokens again with `--token-audience fleet` before the next release.
+- **A fleet center can bind a member's token to its client certificate.**
+  - Effect: `--tls-bind-token-to-cert san-uri|san-dns|cn` answers `403` when the certificate does not name the token's id.
+  - Effect: New exclusive scope `fleet-admin`, which `admin` does not reach; a center needs the binding to take it.
+  - Limit: Opt-in this release; a later release turns it on with `--tls-client-auth required`.
+  - Docs: [Require member certificates on a fleet center](docs/mtls.md#require-member-certificates-on-a-fleet-center)
 
 ## [0.5.300] - 2026-12-19
 

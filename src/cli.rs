@@ -4971,6 +4971,20 @@ impl clap::ValueEnum for crate::config::ClientAuthMode {
     }
 }
 
+/// `sipnab fleet serve --tls-bind-token-to-cert` takes the names in
+/// [`CertBinding::ALL`].
+///
+/// [`CertBinding::ALL`]: crate::config::CertBinding::ALL
+impl clap::ValueEnum for crate::config::CertBinding {
+    fn value_variants<'a>() -> &'a [Self] {
+        &Self::ALL
+    }
+
+    fn to_possible_value(&self) -> Option<clap::builder::PossibleValue> {
+        Some(clap::builder::PossibleValue::new(self.name()))
+    }
+}
+
 /// `--tls-profile` takes the names in [`TlsProfile::ALL`], the names the
 /// `[tls] profile` key takes.
 ///
@@ -5397,15 +5411,33 @@ pub struct TokenArgs {
     ///
     /// A `fleet-report` token reaches a fleet center's `POST
     /// /v1/fleet/ingest` and nothing else, and no other scope reaches it:
-    /// its `--token-id` is the member's name. REST API tokens only.
+    /// its `--token-id` is the member's name. Audience `fleet`.
+    ///
+    /// A `fleet-admin` token reaches a fleet center's write routes, which no
+    /// release serves yet, and nothing else; `admin` does not reach them.
+    /// Audience `fleet`.
     #[arg(
         help_heading = "Token minting",
         long = "token-scope",
         value_name = "SCOPE",
         default_value = "full",
-        value_parser = ["full", "metrics", "read", "actions", "admin", "audio", "inventory", "fleet-report"]
+        value_parser = ["full", "metrics", "read", "actions", "admin", "audio", "inventory", "fleet-report", "fleet-admin"]
     )]
     pub token_scope: String,
+    /// The surface the token is for: `api` or `mcp`, which the signing key
+    /// sets when this is absent, or `fleet`, a fleet center
+    /// (`sipnab fleet serve`), minted from the center's key given as
+    /// `--api-signing-key-file`. `fleet-report` and `fleet-admin` tokens are
+    /// always `fleet`; a center's `inventory` or `full` reader needs
+    /// `--token-audience fleet`. An instance's REST API refuses a `fleet`
+    /// token, and a center an instance's.
+    #[arg(
+        help_heading = "Token minting",
+        long = "token-audience",
+        value_name = "AUDIENCE",
+        value_parser = ["api", "mcp", "fleet"]
+    )]
+    pub token_audience: Option<String>,
 }
 
 /// `vCon forwarder` flags: the mode that delivers an `--export-vcon-dir`

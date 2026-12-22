@@ -278,8 +278,27 @@ curl --cacert ca.pem --cert edge-a.pem --key edge-a.key \
 ```
 
 The token's id is still the member's name the center records. The center logs
-the verified certificate of each connection, so you can compare the two. A
-center refuses a heartbeat without a certificate at the handshake, as in
+the verified certificate of each connection, so you can compare the two.
+
+To make the center check that they match, add `--tls-bind-token-to-cert` with
+the name in each member's certificate that is its token's id:
+
+- `san-uri`: the last `/`-separated part of a URI subject alternative name,
+  such as `edge-a` in `spiffe://example.org/fleet/edge-a`;
+- `san-dns`: a DNS subject alternative name, without regard to case;
+- `cn`: the subject's common name.
+
+It needs `--tls-client-ca` with `--tls-client-auth required`, and the center
+does not start without them. A member whose certificate does not name its
+token's id then gets `403`, and the center logs `its client certificate does
+not name it`. A member holding its own certificate and another member's
+stolen token can no longer report as that member. The setting does not bind
+readers. A center without the setting refuses a `fleet-admin` token. The
+setting is off by default in this release. A later release turns it on by
+default with `--tls-client-auth required`, so issue each member's certificate
+with its name now.
+
+A center refuses a heartbeat without a certificate at the handshake, as in
 [Troubleshooting](#troubleshooting). `sipnab fleet serve` names the settings it
 refuses with its own flags (`--tls-client-ca`, `--tls-client-auth`,
 `--tls-cert`, `--tls-key`). The center's refusal of a member without a

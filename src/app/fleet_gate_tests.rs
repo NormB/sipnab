@@ -3,7 +3,9 @@
 
 //! Tests of the fleet center's front door.
 
-use super::{BodyRefusal, Budgets, MEMBER_WINDOW, Window, network_of, read_body};
+use super::{
+    BodyRefusal, Budgets, CertBinding, MEMBER_WINDOW, Window, binds, network_of, read_body,
+};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -185,4 +187,35 @@ impl http_body::Body for Never {
     ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
         std::task::Poll::Pending
     }
+}
+
+/// The names each binding reads off a certificate.
+#[test]
+fn success_each_binding_reads_its_own_name() {
+    let client = crate::tls_listener::ClientIdentity {
+        subject: "CN=edge-c,O=Example".to_string(),
+        dns_names: vec!["Edge-B".to_string()],
+        uris: vec!["spiffe://example.org/fleet/edge-a".to_string()],
+    };
+    let named = |binding| {
+        ["edge-a", "edge-b", "edge-c"]
+            .into_iter()
+            .filter(|id| binds(binding, &client, id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        named(CertBinding::SanUri),
+        ["edge-a"],
+        "san-uri reads the URI's last part"
+    );
+    assert_eq!(
+        named(CertBinding::SanDns),
+        ["edge-b"],
+        "san-dns reads the DNS name without regard to case"
+    );
+    assert_eq!(
+        named(CertBinding::Cn),
+        ["edge-c"],
+        "cn reads the subject's CN"
+    );
 }

@@ -2592,10 +2592,22 @@ fn token_scope_flag_mints_a_scope_the_verifier_honors() -> Result<(), TestError>
         "a full token reads the inventory too"
     );
 
+    // A fleet center's tokens have an audience of their own: the center
+    // takes a fleet-report token, and an instance's REST API does not.
+    let center = TokenVerifier::new(VerifierConfig {
+        signing_keys: vec![key.to_vec()],
+        static_keys: vec![],
+        revoked_file: None,
+        audience: sipnab::auth::AUDIENCE_FLEET.to_string(),
+    });
     let report = mint("fleet-report")?;
     assert!(
-        verifier.verify(&report, now, sipnab::auth::SCOPE_FLEET_REPORT),
+        center.verify(&report, now, sipnab::auth::SCOPE_FLEET_REPORT),
         "--token-scope fleet-report must mint a token a fleet center's ingest accepts"
+    );
+    assert!(
+        !verifier.verify(&report, now, sipnab::auth::SCOPE_FLEET_REPORT),
+        "an instance's REST API must refuse a fleet center's token, the same key or not"
     );
     for other in [
         sipnab::auth::SCOPE_FULL,
@@ -2603,7 +2615,7 @@ fn token_scope_flag_mints_a_scope_the_verifier_honors() -> Result<(), TestError>
         sipnab::auth::SCOPE_METRICS,
     ] {
         assert!(
-            !verifier.verify(&report, now, other),
+            !center.verify(&report, now, other),
             "a fleet-report token reads nothing, {other} included"
         );
     }
@@ -2613,6 +2625,60 @@ fn token_scope_flag_mints_a_scope_the_verifier_honors() -> Result<(), TestError>
             "no other scope reaches the ingest"
         );
     }
+    Ok(())
+}
+
+/// `--token-audience fleet` mints a fleet center's reader: the center takes
+/// it for the inventory, and an instance's REST API with the same key does
+/// not. Without the flag the token is the instance's.
+#[test]
+fn token_audience_fleet_mints_a_reader_only_a_fleet_center_takes() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let key_path = dir.path().join("center.key");
+    let key = b"audience-flag-signing-key-0123456789";
+    secret_file::write(&key_path, key)?;
+    let key_file = key_path.to_str().ok_or("utf-8 key path")?;
+    let mint = |more: &[&str]| -> Result<String, TestError> {
+        let base = [
+            "--mint-token",
+            "--token-scope",
+            "inventory",
+            "--api-signing-key-file",
+            key_file,
+        ];
+        Ok(run(&[&base[..], more].concat())?.trim().to_string())
+    };
+    let verifier = |audience: &str| {
+        TokenVerifier::new(VerifierConfig {
+            signing_keys: vec![key.to_vec()],
+            static_keys: vec![],
+            revoked_file: None,
+            audience: audience.to_string(),
+        })
+    };
+    let center = verifier(sipnab::auth::AUDIENCE_FLEET);
+    let instance = verifier(sipnab::auth::AUDIENCE_API);
+    let now = chrono::Utc::now().timestamp();
+    let scope = sipnab::auth::SCOPE_INVENTORY;
+
+    let fleet = mint(&["--token-audience", "fleet"])?;
+    assert!(
+        center.verify(&fleet, now, scope),
+        "--token-audience fleet must mint a reader a fleet center takes"
+    );
+    assert!(
+        !instance.verify(&fleet, now, scope),
+        "an instance must refuse a fleet center's reader"
+    );
+    let plain = mint(&[])?;
+    assert!(
+        instance.verify(&plain, now, scope),
+        "without the flag the token is the instance's"
+    );
+    assert!(
+        !center.verify(&plain, now, scope),
+        "and not of the audience fleet"
+    );
     Ok(())
 }
 
