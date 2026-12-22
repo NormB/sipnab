@@ -5,10 +5,10 @@
 //! acceptance must not outlive the problem it accepts.
 //!
 //! Adding `@lhci/cli` for the Lighthouse gate pulled three vulnerable packages
-//! into `e2e/`: `tmp`, `uuid` and `extract-zip`. `uuid` is pinned out through
-//! npm `overrides`, and the lockfile is where that is checked. `@lhci/cli`
-//! 0.16 no longer depends on `tmp`, so its override went with it; a test below
-//! still refuses a vulnerable `tmp` at any path.
+//! into `e2e/`: `tmp`, `uuid` and `extract-zip`. `@lhci/cli` 0.16 dropped
+//! `tmp` and 0.17 dropped `uuid` and `glob`, so their overrides and floors went
+//! with them; `DROPPED` below still refuses a vulnerable copy that comes back,
+//! at any path of any lockfile.
 //!
 //! `extract-zip` was the hard one, and it is why this file used to carry an
 //! ACCEPTANCE table. Its newest published release IS the vulnerable one — no
@@ -19,11 +19,10 @@
 //!
 //! The package is gone instead. It reached the tree through
 //! `@lhci/cli -> lighthouse -> puppeteer-core -> @puppeteer/browsers`, and
-//! `@puppeteer/browsers` 3.0.2 replaced it with `tar-fs`. An override to that
-//! major removes `extract-zip` from the lockfile entirely, and Lighthouse
-//! still collects: every symbol `puppeteer-core` imports from that package is
-//! present in 3.x, and a real collection run was made against the override
-//! before it was committed.
+//! `@puppeteer/browsers` 3.0.2 replaced it with `tar-fs`. An override held that
+//! major until `@lhci/cli` 0.17, whose `puppeteer-core` asks for 3.3.3 itself.
+//! The floor in `MUST_BE_PATCHED` and the two `extract-zip` tests below hold
+//! the property now.
 //!
 //! The acceptance mechanism went with it, on the instruction its own test
 //! carried: an acceptance table with nothing in it is an untested mechanism,
@@ -156,9 +155,6 @@ fn overrides_in(rel: &str) -> Result<Vec<(String, String)>, TestError> {
 /// asks npm at run time fails offline and passes when the registry is having a
 /// bad day, which is the opposite of a gate.
 const MUST_BE_PATCHED: &[(&str, &str)] = &[
-    // CVE-2026-41907: missing buffer bounds check in v3/v5/v6 when `buf` is
-    // provided. First patched in 11.1.1.
-    ("uuid", "11.1.1"),
     // Not a flaw in this package: it is the last hop that could choose. Every
     // release at or below 2.13.2 unpacks a browser download with
     // `extract-zip`, which has two symlink advisories and no fixed version at
@@ -167,13 +163,6 @@ const MUST_BE_PATCHED: &[(&str, &str)] = &[
     // `the_lockfile_no_longer_contains_extract_zip` below states the real
     // property instead of trusting this number to imply it.
     ("@puppeteer/browsers", "3.0.2"),
-    // GHSA-3g3m-2fjr-6pw4 (CVE-2026-118773): an aborted `glob` walk keeps
-    // reading the filesystem after its AbortSignal fires. Affects 9.0.0 up to
-    // 14.0.2. `@lhci/cli` 0.16 brought `glob` in through
-    // `lighthouse -> @sentry/node -> @sentry/bundler-plugins`; 11.10.0 asks
-    // for `glob` 13, and 11.11.0 for `glob` 14 (which also takes `minimatch`
-    // 11, past GHSA-g3hv-75wg-m249; tests/minimatch_advisory_test.rs).
-    ("glob", "14.0.2"),
     // GHSA-5pm8-86m8-9m6r (CVE-2026-126345): a `__proto__` fact name in an
     // MLSD directory listing makes `Client.list()` throw. Every release
     // before 6.2.4 is affected.
@@ -183,6 +172,23 @@ const MUST_BE_PATCHED: &[(&str, &str)] = &[
     // before 6.0.7). The TypeScript client gets it through
     // `@modelcontextprotocol/client`, which asks for `^7.0.5`.
     ("cross-spawn", "7.1.0"),
+];
+
+/// Packages an advisory covers that no lockfile holds any more, with the first
+/// fixed release: `(package, first_patched)`. One that comes back, at any path,
+/// must be at or past it.
+const DROPPED: &[(&str, &str)] = &[
+    // GHSA on `tmp`: arbitrary file write via symlink. Dropped by `@lhci/cli`
+    // 0.16.
+    ("tmp", "0.2.7"),
+    // CVE-2026-41907: missing buffer bounds check in v3/v5/v6 when `buf` is
+    // provided. Dropped by `@lhci/cli` 0.17.
+    ("uuid", "11.1.1"),
+    // GHSA-3g3m-2fjr-6pw4 (CVE-2026-118773): an aborted `glob` walk keeps
+    // reading the filesystem after its AbortSignal fires. Affects 9.0.0 up to
+    // 14.0.2. Left the tree with the `@sentry/node` of `lighthouse` when
+    // `@lhci/cli` moved to 0.17.
+    ("glob", "14.0.2"),
 ];
 
 /// The first `basic-ftp` release past GHSA-5pm8-86m8-9m6r.
@@ -294,45 +300,22 @@ fn the_typescript_lockfile_is_read() -> Result<(), TestError> {
     Ok(())
 }
 
-/// `tmp` specifically, because its failure blocked a release.
-///
-/// GHSA on `tmp`: arbitrary file write via symlink, fixed in 0.2.7.
-/// `@lhci/cli` 0.16 dropped the dependency, so the lockfile has no `tmp` and
-/// `MUST_BE_PATCHED` and the override no longer name it. A `tmp` that comes
-/// back at any path must still be 0.2.7 or later.
-#[test]
-fn no_tmp_below_the_advisory_fix_is_in_the_lockfile() -> Result<(), TestError> {
-    let found = versions_of("tmp")?;
-    for v in &found {
-        assert!(
-            at_least(v, "0.2.7"),
-            "tmp {v} is still installed. Dependabot could not resolve this and \
-             errored, which turned its workflow red on the 0.5.131 release \
-             commit and blocked the tag — the pre-push tag gate counts every \
-             completed non-success run."
-        );
-    }
-    Ok(())
-}
-
-/// `uuid` specifically, and at every path it appears.
+/// A dropped package that comes back is past its advisory, at every path.
 ///
 /// Checked per path rather than once: npm can install a second copy nested
 /// under a dependency that pinned an older range, and a check that looked at
 /// only the top-level copy would call that patched.
 #[test]
-fn the_lockfile_pins_uuid_past_the_advisory_everywhere_it_appears() -> Result<(), TestError> {
-    let paths: Vec<(String, String)> = lockfile_packages()?
-        .into_iter()
-        .filter(|(p, _)| p.rsplit("node_modules/").next() == Some("uuid"))
-        .collect();
-    assert!(!paths.is_empty(), "uuid is absent from the lockfile");
-    for (path, v) in &paths {
-        assert!(
-            at_least(v, "11.1.1"),
-            "uuid {v} at {path} is below the patched 11.1.1; a nested copy is \
-             as exploitable as the top-level one"
-        );
+fn no_dropped_package_is_back_below_its_fix() -> Result<(), TestError> {
+    for (pkg, patched) in DROPPED {
+        for rel in NPM_LOCKFILES {
+            for v in versions_in(rel, pkg)? {
+                assert!(
+                    at_least(&v, patched),
+                    "{pkg} {v} is back in {rel}; the advisory is fixed in {patched}"
+                );
+            }
+        }
     }
     Ok(())
 }
