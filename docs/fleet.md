@@ -614,13 +614,15 @@ A member writes its inventory as a heartbeat every `[fleet] heartbeat_secs`
 oldest first. While the center is away the heartbeats wait, and the capture
 goes on: the member runs on threads of its own and the capture never waits
 on them. The spool keeps at most `[fleet] spool_max_files` (default 2880, a day
-at 30 s). Past that it drops the oldest heartbeats first, then rollups, and
-call records only when the spool holds nothing else. A file the center refuses for
-good (`400`, `413`) moves to `failed/` in the spool, which keeps the newest
-1000. A `408` or `429`, often from a proxy before the center, waits and
-tries again, as a `503` does. When the center cannot take call records now,
-the member sends the heartbeats that waited with them again alone, so the
-center does not see the member go silent.
+at 30 s). From 0.5.302 on, past that it drops the oldest heartbeats first,
+then rollups, and call records only when the spool holds nothing else. A file
+the center refuses for good (`400`, `413`) moves to `failed/` in the spool,
+which keeps the newest 1000. A `408` or `429`, often from a proxy before the
+center, waits and tries again, as a `503` does. When the center cannot take
+call records now, the member sends the heartbeats that waited with them again
+alone, so the center does not see the member go silent. Release 0.5.301 drops
+the oldest file past the limit, call records included, moves only a refused
+heartbeat to `failed/`, and does not retry a `408` or `429`.
 
 How the member sends its spool:
 
@@ -737,7 +739,8 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
 - **`the spool holds [fleet] spool_max_files`.** The center was away long
   enough to fill the spool, and the member dropped the oldest heartbeats. A newer
   heartbeat says everything an older one did. The ERROR that names sealed
-  deliveries means the member lost call records too.
+  deliveries means the member lost call records too. Release 0.5.301 drops
+  the oldest file, whatever it holds.
 - **`as duplicates it held already`.** The center held records the member
   sent. After a lost answer that is the resend. Otherwise another host sends
   under this member's token: give each host its own.
@@ -922,12 +925,14 @@ stands. One delivery holds at most 500 records (`MAX_DELIVERY_RECORDS`) and
 2 MiB (`MAX_DELIVERY_BYTES`). The member deletes a delivery when the center
 acknowledges it.
 
-When the member stops, on `SIGTERM`, `Ctrl-C` or the end of its input, it
-does not wait for calls to settle. It writes the calls that have ended, its
+From 0.5.302 on, when the member stops, on `SIGTERM`, `Ctrl-C` or the end
+of its input, it does not wait for calls to settle. It writes the calls that have ended, its
 open rollup interval and a last heartbeat to the spool, and tries once to
 deliver the spool, for at most 5 seconds (`FINAL_FLUSH`). What the center did
 not acknowledge by then stays in the spool, and the next start sends it. A
-call still in progress at the stop has no record.
+call still in progress at the stop has no record. Release 0.5.301 writes
+nothing at the stop: it loses the calls that had not settled and the open
+rollup interval.
 
 **Verify.**
 
@@ -972,9 +977,10 @@ call still in progress at the stop has no record.
 - The summary of a call measured over three checked-in captures is 583,
   1,283 and 2,592 bytes of JSON. Raw SIP, RTCP and rtpengine control
   messages are not in the record.
-- When the spool is past `[fleet] spool_max_files`, heartbeats go first,
-  then rollups. A delivery of call records goes only when the spool holds
-  nothing else, logged at ERROR.
+- From 0.5.302 on, when the spool is past `[fleet] spool_max_files`,
+  heartbeats go first, then rollups. A delivery of call records goes only
+  when the spool holds nothing else, logged at ERROR. Release 0.5.301 drops
+  the oldest file first, call records like heartbeats.
 - A record's `sent_at` and its `call` are the member's claim. The member's
   name comes from its token, which the center verified.
 - Beside `call`, a record carries `keys`: the identifiers that can tie the
@@ -1197,8 +1203,8 @@ and rows. Only the times differ.
 
 - A member counts each `INVITE` dialog once, when it has ended and stood
   unchanged for 5 seconds, in the interval it settled in. An interval
-  with no call and no capture drop sends nothing. A member that stops sends
-  its open interval as it stands.
+  with no call and no capture drop sends nothing. From 0.5.302 on, a member
+  that stops sends its open interval as it stands.
 - One rollup holds at most 100 buckets (`MAX_BUCKETS`). One bucket whose values
   are all `(other)` sums the calls past them. The member cuts a value longer
   than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.
@@ -1300,12 +1306,15 @@ joined each leg.
 
 - The PBX's leg appears with the strategy that joined it. Another call on
   the PBX at the same instant, with no identifier in common, does not.
-- `keyed` counts the records compared: those that share a value with the
-  call. `unkeyed` counts records in the searched span that carry no keys.
+- `keyed` counts the records compared: from 0.5.302 on, those that share
+  a value with the call, and in 0.5.301 every keyed record in the window. `unkeyed` counts records in the searched span that carry no keys.
 
 #### What following a call covers and what it does not
 
-- The center searches by the call's own time. It reads records received
+- From 0.5.302 on, the center searches by the call's own time. Release
+  0.5.301 searches records received `window_secs` (default 3600, 60 to
+  86400) on each side of the source's record, and misses a leg delivered
+  later. From 0.5.302 on, it reads records received
   from 600 seconds before the call's first message to 300 seconds plus
   `window_secs` after its last. It also reads records received
   `window_secs` on each side of the source's own receipt, for a member that
@@ -1316,28 +1325,30 @@ joined each leg.
   come within 300 seconds (`MAX_CLOCK_SKEW_SECS`) of the source's, on the
   members' clocks.
 - A shared SDP origin joins two legs only when they overlap in time, no
-  two records on one hop carry it, and no member flagged it reused. A member
+  two records on one hop carry it, and, from 0.5.302 on, no member flagged
+  it reused. A member
   flags an origin when two of its own calls on one hop at one time carry it
   (`reused_sdp_origins` in the record's `keys`). The center holds only the
   records members pushed, so it cannot see that reuse itself.
-- A Via branch joins only when it starts with the [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) cookie `z9hG4bK`
+- From 0.5.302 on, a Via branch joins only when it starts with the [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) cookie `z9hG4bK`
   and has at least eight more characters (`MIN_BRANCH_TAIL`). No member may have flagged it,
   and the center must not see it reused: on two records of one hop, or on two records more than
   300 seconds apart. A member flags a branch it saw that way among its own
   calls (`reused_via_branches`). Each member's own correlation applies the
-  same cookie and length rule.
-- `members_waiting` lists the members whose newest heartbeat reports call
+  same cookie and length rule. Release 0.5.301 joins by any shared branch.
+- From 0.5.302 on, `members_waiting` lists the members whose newest heartbeat reports call
   records waiting in their spool (`fleet_report.waiting_call_batches`).
   The leg you look for may not have reached the center yet. Ask again
   after they deliver. `total_waiting` counts them all; the list holds at
   most 100 (`MAX_WAITING`).
-- The center reads only the records that share a value with the call, and
-  records without keys. Each file holds a key index for each row group.
+- From 0.5.302 on, the center reads only the records that share a value
+  with the call, and records without keys. Release 0.5.301 decodes every
+  record in its window. Each file holds a key index for each row group.
   A row group that cannot hold a value of the call is not read, and the
   call's JSON is never read. `keyed` counts the records compared.
   Measured on 1,000,000 records of 2,000 members over two hours, in an
-  optimized build: 0.5.300 decoded all of them in 22.3 s; this release read
-  71 of 4,543 row groups in 98 ms.
+  optimized build: 0.5.300 decoded all of them in 22.3 s; 0.5.302 read 71 of
+  4,543 row groups in 98 ms.
 - The center never joins legs by timing alone, and the OpenSIPS
   topology-hiding strategies stay on the member that holds the secret.
 - The center joins only the legs it holds: it does not find a leg its member

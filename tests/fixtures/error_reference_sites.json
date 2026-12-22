@@ -448,7 +448,7 @@
       "call": "PlanError::new(2, refusal)",
       "count": 1,
       "carries": [
-        "{flag} '{path}': {e}. {who} cannot read it, and a revocation list sipnab cannot read revokes nothing. Make it readable by that user (for example root:<its group> 0640)"
+        "{flag} '{path}': {e}. {who} cannot read it, and sipnab refuses every token until it has read the list once. Make it readable by that user (for example root:<its group> 0640)"
       ],
       "why": "revocation_file_refusal in bootstrap.rs returns revocation_refusal's one format! literal."
     },

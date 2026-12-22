@@ -356,9 +356,9 @@ A secret file given with `--hep-auth-file` or `--metrics-auth-file` is empty or 
 
 **Exit code:** 2.
 
-### `{flag} '{path}': {e}. {who} cannot read it, and a revocation list sipnab cannot read revokes nothing. Make it readable by that user (for example root:<its group> 0640)`
+### `{flag} '{path}': {e}. {who} cannot read it, and sipnab refuses every token until it has read the list once. Make it readable by that user (for example root:<its group> 0640)`
 
-A run started as root dropped privileges, and the user it dropped to cannot open the revocation list named by `--api-revoked-file` or `--mcp-revoked-file`. `{flag}` is the flag, `{path}` the path and `{e}` the reason, such as `Permission denied (os error 13)`. `{who}` names the user, for example `user 'nobody', which this run dropped privileges to,`. sipnab reads the list again whenever it changes, as that user, so it stops at the start rather than run with a list it cannot follow. Up to release 0.5.300 a list that sipnab could not read revoked nothing, which is what the message says. This check lets a list that does not exist pass, and sipnab then refuses every token until you create it. In releases 0.4.3 to 0.5.300 a missing list, or one with a byte that is not UTF-8, revoked nothing and sipnab logged no line about it: [Check the revocation file on an older release](@/docs/auth.md#check-the-revocation-file-on-an-older-release) shows how to tell.
+A run started as root dropped privileges, and the user it dropped to cannot open the revocation list named by `--api-revoked-file` or `--mcp-revoked-file`. `{flag}` is the flag, `{path}` the path and `{e}` the reason, such as `Permission denied (os error 13)`. `{who}` names the user, for example `user 'nobody', which this run dropped privileges to,`. sipnab reads the list again whenever it changes, as that user, so it stops at the start rather than run with a list it cannot follow. Up to release 0.5.300 a list that sipnab could not read revoked nothing. The message of release 0.5.301 still said so. This check lets a list that does not exist pass, and sipnab then refuses every token until you create it. In releases 0.4.3 to 0.5.300 a missing list, or one with a byte that is not UTF-8, revoked nothing and sipnab logged no line about it: [Check the revocation file on an older release](@/docs/auth.md#check-the-revocation-file-on-an-older-release) shows how to tell.
 
 **What to do:** Make the file readable by the `--user` account, for example `chown root:sipnab` and `chmod 640` with `--user sipnab`.
 
@@ -5831,7 +5831,7 @@ sipnab user and has free space.
 
 ### `fleet member: the last delivery did not end within {} s; what the center did not acknowledge stays in the spool '{}'`
 
-A warning as the run stops. The member wrote its last calls, its open rollup
+From 0.5.302 on. A warning as the run stops. The member wrote its last calls, its open rollup
 and a heartbeat to the spool, and the center did not take them all within 5
 seconds.
 
@@ -5841,7 +5841,7 @@ slowly, then start the member once more so the spool drains.
 
 ### `fleet member: the delivery thread panicked`
 
-An error, and a bug in sipnab. The thread that sends the spool ended on a
+From 0.5.302 on. An error, and a bug in sipnab. The thread that sends the spool ended on a
 panic, which the log shows before this line. The spool keeps what the center
 did not acknowledge.
 
@@ -5969,7 +5969,7 @@ changes. Otherwise, bring the center back or let the member reach it.
 
 ### `fleet member: the center refused the {} {name} for good (HTTP {status}): {text}; it is moved to {FAILED_DIR}/`
 
-A warning. The `{}` names what the file holds: a `heartbeat`, a `rollup` or
+From 0.5.302 on. A warning. The `{}` names what the file holds: a `heartbeat`, a `rollup` or
 `call records`. The center answered a `4xx` other than `401`, `403`, `408`
 and `429`, such as `400` for a record it does not read, so sending the file
 again cannot help. `failed/` keeps the newest 1000 files.
@@ -5983,7 +5983,7 @@ a newer one on the center.
 
 ### `fleet member: the spool holds [fleet] spool_max_files {}; the oldest {} heartbeat(s) and {} rollup(s) were dropped`
 
-A warning. The center has been away long enough to fill the spool, and the
+From 0.5.302 on. A warning. The center has been away long enough to fill the spool, and the
 member removed its oldest heartbeats to stay under the cap, then its oldest
 rollups when it held no heartbeat. A newer heartbeat carries everything an
 older one did. Releases before 0.5.301 removed deliveries of call records
@@ -5994,7 +5994,7 @@ more of the history while it is away.
 
 ### `fleet member: the spool holds [fleet] spool_max_files {} and holds no heartbeat or rollup left to remove; {} sealed delivery(ies) of call records were dropped unsent`
 
-An error. The spool held only deliveries of call records past its cap, and
+From 0.5.302 on. An error. The spool held only deliveries of call records past its cap, and
 the member removed the oldest of them. Their call records never reach the
 center.
 
@@ -6003,7 +6003,7 @@ push fewer calls with `[fleet] call_push`.
 
 ### `fleet member: the center answered {duplicate} of {records} record(s) as duplicates it held already: a resend after a lost answer, or another host sending under this member's token`
 
-A warning. The center already held some records of a delivery. When the
+From 0.5.302 on. A warning. The center already held some records of a delivery. When the
 member lost the center's answer to the delivery before, it sent the delivery
 again, and the center counts it once. Otherwise another host sends under this member's token
 and the same stream.
@@ -6013,7 +6013,7 @@ token and spool.
 
 ### `fleet member: {FAILED_DIR}/ holds at most {MAX_FAILED_FILES} files; the oldest {gone} were removed`
 
-A warning. `failed/` in the spool keeps the files the center refused for good,
+From 0.5.302 on. A warning. `failed/` in the spool keeps the files the center refused for good,
 the newest 1000, and the member removed older ones.
 
 **What to do:** Read the refusals logged before it, and fix their cause.
@@ -6987,7 +6987,7 @@ center's version.
 
 ### `parquet: the key index {} does not parse`
 
-A reason in the `refused` list of `GET /v1/fleet/correlated`, after the
+From 0.5.302 on. A reason in the `refused` list of `GET /v1/fleet/correlated`, after the
 file's path. The footer of the file holds a key index for a row group that
 is not whole: its name has no group number, its bits are not Base64, or
 they are not whole 32-byte blocks. The sealed layer authenticated the file,
@@ -6999,7 +6999,7 @@ center's version.
 
 ### `parquet: the file holds {} of the 7 columns a join reads`
 
-A reason in the `refused` list of `GET /v1/fleet/correlated`. The center
+From 0.5.302 on. A reason in the `refused` list of `GET /v1/fleet/correlated`. The center
 checks a file's schema before this, so this does not happen. The message
 counts the columns of the call record schema the file holds.
 

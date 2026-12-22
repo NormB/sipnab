@@ -18524,7 +18524,7 @@ A revocation list is different, because sipnab reads it again whenever it
 changes, as the user it dropped to:
 
 ```text
---api-revoked-file '/etc/sipnab/revoked': Permission denied (os error 13). user 'nobody', which this run dropped privileges to, cannot read it, and a revocation list sipnab cannot read revokes nothing. Make it readable by that user (for example root:<its group> 0640)
+--api-revoked-file '/etc/sipnab/revoked': Permission denied (os error 13). user 'nobody', which this run dropped privileges to, cannot read it, and sipnab refuses every token until it has read the list once. Make it readable by that user (for example root:<its group> 0640)
 ```
 
 The run stops with exit status 2. Make the file readable by the `--user`
@@ -25592,7 +25592,7 @@ They exit `0` when the center answered whole, `1` when it left a file unread, re
 
 - `--member <ID>`: the member that pushed the call. Required.
 - `--call-id <CALL_ID>`: the call's Call-ID on that member. Required.
-- `--window-secs <SECS>`: how long after the call ended the center still searches for a leg's record, 60 to 604800 seconds. Default `86400`. The center searches by the call's own time, so it finds a record delivered late.
+- `--window-secs <SECS>`: how long after the call ended the center still searches for a leg's record, 60 to 604800 seconds. Default `86400`. The center searches by the call's own time, so it finds a record delivered late. From 0.5.302 on: a 0.5.301 center reads it as the receive time searched on each side of the call's record, 60 to 86400 seconds, default `3600`.
 
 It exits `0` when the center answered whole, `1` when it holds no such record, left a file unread, refused the question or did not answer, and `2` when it cannot use the center file. [Follow a call to its other legs on other members](fleet.md#follow-a-call-to-its-other-legs-on-other-members) is the how-to.
 
@@ -26155,9 +26155,9 @@ A secret file given with `--hep-auth-file` or `--metrics-auth-file` is empty or 
 
 **Exit code:** 2.
 
-### `{flag} '{path}': {e}. {who} cannot read it, and a revocation list sipnab cannot read revokes nothing. Make it readable by that user (for example root:<its group> 0640)`
+### `{flag} '{path}': {e}. {who} cannot read it, and sipnab refuses every token until it has read the list once. Make it readable by that user (for example root:<its group> 0640)`
 
-A run started as root dropped privileges, and the user it dropped to cannot open the revocation list named by `--api-revoked-file` or `--mcp-revoked-file`. `{flag}` is the flag, `{path}` the path and `{e}` the reason, such as `Permission denied (os error 13)`. `{who}` names the user, for example `user 'nobody', which this run dropped privileges to,`. sipnab reads the list again whenever it changes, as that user, so it stops at the start rather than run with a list it cannot follow. Up to release 0.5.300 a list that sipnab could not read revoked nothing, which is what the message says. This check lets a list that does not exist pass, and sipnab then refuses every token until you create it. In releases 0.4.3 to 0.5.300 a missing list, or one with a byte that is not UTF-8, revoked nothing and sipnab logged no line about it: [Check the revocation file on an older release](auth.md#check-the-revocation-file-on-an-older-release) shows how to tell.
+A run started as root dropped privileges, and the user it dropped to cannot open the revocation list named by `--api-revoked-file` or `--mcp-revoked-file`. `{flag}` is the flag, `{path}` the path and `{e}` the reason, such as `Permission denied (os error 13)`. `{who}` names the user, for example `user 'nobody', which this run dropped privileges to,`. sipnab reads the list again whenever it changes, as that user, so it stops at the start rather than run with a list it cannot follow. Up to release 0.5.300 a list that sipnab could not read revoked nothing. The message of release 0.5.301 still said so. This check lets a list that does not exist pass, and sipnab then refuses every token until you create it. In releases 0.4.3 to 0.5.300 a missing list, or one with a byte that is not UTF-8, revoked nothing and sipnab logged no line about it: [Check the revocation file on an older release](auth.md#check-the-revocation-file-on-an-older-release) shows how to tell.
 
 **What to do:** Make the file readable by the `--user` account, for example `chown root:sipnab` and `chmod 640` with `--user sipnab`.
 
@@ -31630,7 +31630,7 @@ sipnab user and has free space.
 
 ### `fleet member: the last delivery did not end within {} s; what the center did not acknowledge stays in the spool '{}'`
 
-A warning as the run stops. The member wrote its last calls, its open rollup
+From 0.5.302 on. A warning as the run stops. The member wrote its last calls, its open rollup
 and a heartbeat to the spool, and the center did not take them all within 5
 seconds.
 
@@ -31640,7 +31640,7 @@ slowly, then start the member once more so the spool drains.
 
 ### `fleet member: the delivery thread panicked`
 
-An error, and a bug in sipnab. The thread that sends the spool ended on a
+From 0.5.302 on. An error, and a bug in sipnab. The thread that sends the spool ended on a
 panic, which the log shows before this line. The spool keeps what the center
 did not acknowledge.
 
@@ -31768,7 +31768,7 @@ changes. Otherwise, bring the center back or let the member reach it.
 
 ### `fleet member: the center refused the {} {name} for good (HTTP {status}): {text}; it is moved to {FAILED_DIR}/`
 
-A warning. The `{}` names what the file holds: a `heartbeat`, a `rollup` or
+From 0.5.302 on. A warning. The `{}` names what the file holds: a `heartbeat`, a `rollup` or
 `call records`. The center answered a `4xx` other than `401`, `403`, `408`
 and `429`, such as `400` for a record it does not read, so sending the file
 again cannot help. `failed/` keeps the newest 1000 files.
@@ -31782,7 +31782,7 @@ a newer one on the center.
 
 ### `fleet member: the spool holds [fleet] spool_max_files {}; the oldest {} heartbeat(s) and {} rollup(s) were dropped`
 
-A warning. The center has been away long enough to fill the spool, and the
+From 0.5.302 on. A warning. The center has been away long enough to fill the spool, and the
 member removed its oldest heartbeats to stay under the cap, then its oldest
 rollups when it held no heartbeat. A newer heartbeat carries everything an
 older one did. Releases before 0.5.301 removed deliveries of call records
@@ -31793,7 +31793,7 @@ more of the history while it is away.
 
 ### `fleet member: the spool holds [fleet] spool_max_files {} and holds no heartbeat or rollup left to remove; {} sealed delivery(ies) of call records were dropped unsent`
 
-An error. The spool held only deliveries of call records past its cap, and
+From 0.5.302 on. An error. The spool held only deliveries of call records past its cap, and
 the member removed the oldest of them. Their call records never reach the
 center.
 
@@ -31802,7 +31802,7 @@ push fewer calls with `[fleet] call_push`.
 
 ### `fleet member: the center answered {duplicate} of {records} record(s) as duplicates it held already: a resend after a lost answer, or another host sending under this member's token`
 
-A warning. The center already held some records of a delivery. When the
+From 0.5.302 on. A warning. The center already held some records of a delivery. When the
 member lost the center's answer to the delivery before, it sent the delivery
 again, and the center counts it once. Otherwise another host sends under this member's token
 and the same stream.
@@ -31812,7 +31812,7 @@ token and spool.
 
 ### `fleet member: {FAILED_DIR}/ holds at most {MAX_FAILED_FILES} files; the oldest {gone} were removed`
 
-A warning. `failed/` in the spool keeps the files the center refused for good,
+From 0.5.302 on. A warning. `failed/` in the spool keeps the files the center refused for good,
 the newest 1000, and the member removed older ones.
 
 **What to do:** Read the refusals logged before it, and fix their cause.
@@ -32786,7 +32786,7 @@ center's version.
 
 ### `parquet: the key index {} does not parse`
 
-A reason in the `refused` list of `GET /v1/fleet/correlated`, after the
+From 0.5.302 on. A reason in the `refused` list of `GET /v1/fleet/correlated`, after the
 file's path. The footer of the file holds a key index for a row group that
 is not whole: its name has no group number, its bits are not Base64, or
 they are not whole 32-byte blocks. The sealed layer authenticated the file,
@@ -32798,7 +32798,7 @@ center's version.
 
 ### `parquet: the file holds {} of the 7 columns a join reads`
 
-A reason in the `refused` list of `GET /v1/fleet/correlated`. The center
+From 0.5.302 on. A reason in the `refused` list of `GET /v1/fleet/correlated`. The center
 checks a file's schema before this, so this does not happen. The message
 counts the columns of the call record schema the file holds.
 
@@ -45263,13 +45263,15 @@ A member writes its inventory as a heartbeat every `[fleet] heartbeat_secs`
 oldest first. While the center is away the heartbeats wait, and the capture
 goes on: the member runs on threads of its own and the capture never waits
 on them. The spool keeps at most `[fleet] spool_max_files` (default 2880, a day
-at 30 s). Past that it drops the oldest heartbeats first, then rollups, and
-call records only when the spool holds nothing else. A file the center refuses for
-good (`400`, `413`) moves to `failed/` in the spool, which keeps the newest
-1000. A `408` or `429`, often from a proxy before the center, waits and
-tries again, as a `503` does. When the center cannot take call records now,
-the member sends the heartbeats that waited with them again alone, so the
-center does not see the member go silent.
+at 30 s). From 0.5.302 on, past that it drops the oldest heartbeats first,
+then rollups, and call records only when the spool holds nothing else. A file
+the center refuses for good (`400`, `413`) moves to `failed/` in the spool,
+which keeps the newest 1000. A `408` or `429`, often from a proxy before the
+center, waits and tries again, as a `503` does. When the center cannot take
+call records now, the member sends the heartbeats that waited with them again
+alone, so the center does not see the member go silent. Release 0.5.301 drops
+the oldest file past the limit, call records included, moves only a refused
+heartbeat to `failed/`, and does not retry a `408` or `429`.
 
 How the member sends its spool:
 
@@ -45386,7 +45388,8 @@ with its REST API on `127.0.0.1:18080`, reporting every 5 seconds.
 - **`the spool holds [fleet] spool_max_files`.** The center was away long
   enough to fill the spool, and the member dropped the oldest heartbeats. A newer
   heartbeat says everything an older one did. The ERROR that names sealed
-  deliveries means the member lost call records too.
+  deliveries means the member lost call records too. Release 0.5.301 drops
+  the oldest file, whatever it holds.
 - **`as duplicates it held already`.** The center held records the member
   sent. After a lost answer that is the resend. Otherwise another host sends
   under this member's token: give each host its own.
@@ -45571,12 +45574,14 @@ stands. One delivery holds at most 500 records (`MAX_DELIVERY_RECORDS`) and
 2 MiB (`MAX_DELIVERY_BYTES`). The member deletes a delivery when the center
 acknowledges it.
 
-When the member stops, on `SIGTERM`, `Ctrl-C` or the end of its input, it
-does not wait for calls to settle. It writes the calls that have ended, its
+From 0.5.302 on, when the member stops, on `SIGTERM`, `Ctrl-C` or the end
+of its input, it does not wait for calls to settle. It writes the calls that have ended, its
 open rollup interval and a last heartbeat to the spool, and tries once to
 deliver the spool, for at most 5 seconds (`FINAL_FLUSH`). What the center did
 not acknowledge by then stays in the spool, and the next start sends it. A
-call still in progress at the stop has no record.
+call still in progress at the stop has no record. Release 0.5.301 writes
+nothing at the stop: it loses the calls that had not settled and the open
+rollup interval.
 
 **Verify.**
 
@@ -45621,9 +45626,10 @@ call still in progress at the stop has no record.
 - The summary of a call measured over three checked-in captures is 583,
   1,283 and 2,592 bytes of JSON. Raw SIP, RTCP and rtpengine control
   messages are not in the record.
-- When the spool is past `[fleet] spool_max_files`, heartbeats go first,
-  then rollups. A delivery of call records goes only when the spool holds
-  nothing else, logged at ERROR.
+- From 0.5.302 on, when the spool is past `[fleet] spool_max_files`,
+  heartbeats go first, then rollups. A delivery of call records goes only
+  when the spool holds nothing else, logged at ERROR. Release 0.5.301 drops
+  the oldest file first, call records like heartbeats.
 - A record's `sent_at` and its `call` are the member's claim. The member's
   name comes from its token, which the center verified.
 - Beside `call`, a record carries `keys`: the identifiers that can tie the
@@ -45846,8 +45852,8 @@ and rows. Only the times differ.
 
 - A member counts each `INVITE` dialog once, when it has ended and stood
   unchanged for 5 seconds, in the interval it settled in. An interval
-  with no call and no capture drop sends nothing. A member that stops sends
-  its open interval as it stands.
+  with no call and no capture drop sends nothing. From 0.5.302 on, a member
+  that stops sends its open interval as it stands.
 - One rollup holds at most 100 buckets (`MAX_BUCKETS`). One bucket whose values
   are all `(other)` sums the calls past them. The member cuts a value longer
   than 128 bytes (`MAX_VALUE_BYTES`). A call with no codec, or no answer, is `(none)`.
@@ -45949,12 +45955,15 @@ joined each leg.
 
 - The PBX's leg appears with the strategy that joined it. Another call on
   the PBX at the same instant, with no identifier in common, does not.
-- `keyed` counts the records compared: those that share a value with the
-  call. `unkeyed` counts records in the searched span that carry no keys.
+- `keyed` counts the records compared: from 0.5.302 on, those that share
+  a value with the call, and in 0.5.301 every keyed record in the window. `unkeyed` counts records in the searched span that carry no keys.
 
 #### What following a call covers and what it does not
 
-- The center searches by the call's own time. It reads records received
+- From 0.5.302 on, the center searches by the call's own time. Release
+  0.5.301 searches records received `window_secs` (default 3600, 60 to
+  86400) on each side of the source's record, and misses a leg delivered
+  later. From 0.5.302 on, it reads records received
   from 600 seconds before the call's first message to 300 seconds plus
   `window_secs` after its last. It also reads records received
   `window_secs` on each side of the source's own receipt, for a member that
@@ -45965,28 +45974,30 @@ joined each leg.
   come within 300 seconds (`MAX_CLOCK_SKEW_SECS`) of the source's, on the
   members' clocks.
 - A shared SDP origin joins two legs only when they overlap in time, no
-  two records on one hop carry it, and no member flagged it reused. A member
+  two records on one hop carry it, and, from 0.5.302 on, no member flagged
+  it reused. A member
   flags an origin when two of its own calls on one hop at one time carry it
   (`reused_sdp_origins` in the record's `keys`). The center holds only the
   records members pushed, so it cannot see that reuse itself.
-- A Via branch joins only when it starts with the [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) cookie `z9hG4bK`
+- From 0.5.302 on, a Via branch joins only when it starts with the [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) cookie `z9hG4bK`
   and has at least eight more characters (`MIN_BRANCH_TAIL`). No member may have flagged it,
   and the center must not see it reused: on two records of one hop, or on two records more than
   300 seconds apart. A member flags a branch it saw that way among its own
   calls (`reused_via_branches`). Each member's own correlation applies the
-  same cookie and length rule.
-- `members_waiting` lists the members whose newest heartbeat reports call
+  same cookie and length rule. Release 0.5.301 joins by any shared branch.
+- From 0.5.302 on, `members_waiting` lists the members whose newest heartbeat reports call
   records waiting in their spool (`fleet_report.waiting_call_batches`).
   The leg you look for may not have reached the center yet. Ask again
   after they deliver. `total_waiting` counts them all; the list holds at
   most 100 (`MAX_WAITING`).
-- The center reads only the records that share a value with the call, and
-  records without keys. Each file holds a key index for each row group.
+- From 0.5.302 on, the center reads only the records that share a value
+  with the call, and records without keys. Release 0.5.301 decodes every
+  record in its window. Each file holds a key index for each row group.
   A row group that cannot hold a value of the call is not read, and the
   call's JSON is never read. `keyed` counts the records compared.
   Measured on 1,000,000 records of 2,000 members over two hours, in an
-  optimized build: 0.5.300 decoded all of them in 22.3 s; this release read
-  71 of 4,543 row groups in 98 ms.
+  optimized build: 0.5.300 decoded all of them in 22.3 s; 0.5.302 read 71 of
+  4,543 row groups in 98 ms.
 - The center never joins legs by timing alone, and the OpenSIPS
   topology-hiding strategies stay on the member that holds the secret.
 - The center joins only the legs it holds: it does not find a leg its member
@@ -71715,8 +71726,9 @@ MCP, metrics and HEP certificates and keys, the HEP CA files and
 The exception is a revocation list, `--api-revoked-file` or
 `--mcp-revoked-file`. sipnab reads it again whenever it changes, as the user
 it dropped to, so that user must be able to read it. When it cannot, the run
-stops with exit status 2 right after the drop, because a list sipnab cannot
-read revokes nothing.
+stops with exit status 2 right after the drop: sipnab refuses every token
+until it has read the list once, so a list it cannot read would lock every
+client out. Before 0.5.301 such a list revoked nothing.
 
 A systemd unit with `User=sipnab` starts as `sipnab` and drops nothing, so
 there every file must be readable by `sipnab`. Give the service its own

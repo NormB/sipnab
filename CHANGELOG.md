@@ -12,6 +12,13 @@ entry that carries them.
 
 ### Fixed
 
+- **A run that cannot read its revocation list no longer says the list revokes nothing.**
+  - Was: the refusal said an unreadable list revokes nothing; since 0.5.301 sipnab refuses every token until it reads the list.
+  - Effect: the message says that sipnab refuses every token until it has read the list once.
+  - Docs: [errors](docs/errors.md)
+- **The fleet pages label what 0.5.302 changes, and say what 0.5.301 does instead.**
+  - Effect: spool eviction, the stop flush, `408`/`429` retries, `failed/`, and the legs search name the release they start in.
+  - Docs: [Fleet](docs/fleet.md)
 - **A fleet member that stops hands its last calls and open rollup to the center.**
   - Was: a stop lost the calls ended in the last 5 seconds and the rollup interval still open.
   - Effect: on `SIGTERM`, `Ctrl-C` or end of input it writes them to the spool and delivers for at most 5 seconds.
