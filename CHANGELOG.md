@@ -8,9 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
-
-**Held:** the fleet token-identity fix (#1112) lands first; 0.5.301 follows at once.
+## [0.5.301] - 2026-12-22
 
 ### Added
 
@@ -112,12 +110,14 @@ entry that carries them.
   - Was: Revocation matched token ids only, and an unreadable revocation file (or one non-UTF-8 byte) revoked nothing.
   - Effect: Tokens carry `iat` and `jti`; entries take `id`, `jti:<jti>` and `<id> not-before=<RFC 3339 time>`.
   - Effect: An unreadable file keeps the last list; before any read, every token is refused.
+  - Do: Create the file, empty, before you upgrade a run whose `--revoked-file`, `--api-revoked-file` or `--mcp-revoked-file` does not exist.
   - Docs: [Revoke a member](docs/fleet.md#revoke-a-member)
 - **A fleet center's tokens have their own audience, `fleet`.**
   - Was: Center tokens had audience `api`, so a shared key let REST and center tokens cross.
   - Effect: `--token-audience fleet`; `fleet-report` and `fleet-admin` are always `fleet`; instances refuse `fleet` tokens.
   - Limit: Accepted by the coordinator under the owner's standing rule: the center takes `api` tokens this release, warning once per id.
   - Do: Mint center tokens again with `--token-audience fleet` before the next release.
+  - Limit: a center rolled back to 0.5.300 refuses `fleet` tokens; see [Roll a center back](docs/fleet.md#roll-a-center-back-to-an-earlier-release).
 - **A fleet center can bind a member's token to its client certificate.**
   - Effect: `--tls-bind-token-to-cert san-uri|san-dns|cn` answers `403` when the certificate does not name the token's id.
   - Effect: New exclusive scope `fleet-admin`, which `admin` does not reach; a center needs the binding to take it.

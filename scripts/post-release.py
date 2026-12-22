@@ -127,6 +127,22 @@ def bpf_attached(rc: int, out: str) -> bool:
     return rc == 0 and any(line.startswith("ATTACHED: ") for line in out.splitlines())
 
 
+# The verifier's last line, printed only after ATTACHED: what the ledger row in
+# docs/internals/uprobe-capture.md records about the run.
+BPF_RECORD = re.compile(r"^  version \S+, artifact \S+, (\S+), kernel (\S+), (\d{4}-\d{2}-\d{2})$", re.M)
+
+
+def bpf_host(out: str) -> str:
+    """Where and when the verifier ran, for the check's OK line. The next
+    release's ledger row names this kernel, and the train log is where it is
+    read: 0.5.300's log did not hold it."""
+    m = BPF_RECORD.search(out)
+    if m is None:
+        return "kernel not recorded"
+    machine, kernel, date = m.groups()
+    return f"kernel {kernel}, {machine}, {date}"
+
+
 APT_INST = re.compile(r"^Inst (\S+)(?: \[([^\]]*)\])? \((\S+) ")
 APT_REMOVE = re.compile(r"^(?:Remv|Purg) (\S+)")
 
@@ -265,7 +281,7 @@ def _verify_bpf(cfg, run) -> tuple[bool, str]:
         remove_remote(cfg, run, d)
     verdict = [line for line in r.out.splitlines() if line.startswith(("ATTACHED: ", "REFUSED: ", "NO VERDICT: "))]
     if bpf_attached(r.rc, r.out):
-        return True, verdict[0] + "\n" + r.out
+        return True, f"{bpf_host(r.out)}; {verdict[0]}\n{r.out}"
     tail = verdict[-1] if verdict else "\n".join(r.out.splitlines()[-5:])
     return False, f"the verifier exited {r.rc} without ATTACHED: {tail}"
 

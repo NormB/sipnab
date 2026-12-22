@@ -2887,6 +2887,8 @@ It runs four checks at once:
   - Copies [`scripts/verify-bpf-load.sh`](https://github.com/NormB/sipnab/blob/main/scripts/verify-bpf-load.sh) to a fresh `/tmp/sipnab-post.*` directory on the VM and runs it there under `sudo`.
   - Removes the directory afterwards.
   - Passes only when the verifier exits 0 and prints its `ATTACHED:` line.
+  - Its `OK` line starts with the kernel, the machine and the date of the run.
+    The next release's ledger row takes them from the train's log.
 - **deb.**
   - Downloads `sipnab_<version>_amd64.deb` and `SHA256SUMS.txt` into the git directory and checks the sha256.
   - Simulates the install on the VM; the plan may install sipnab `<version>` and nothing else, and remove nothing.

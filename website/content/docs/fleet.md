@@ -527,17 +527,17 @@ the run used.
     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key
   ```
 
-  Release 0.5.299 logged these lines, in this order, on 2026-12-18. That
-  run listened on `127.0.0.1:19423`, under a key of its own:
+  A development build after 0.5.300 logged these lines, in this order, on
+  2026-12-22. That run listened on `127.0.0.1:19820`, under a key of its own:
 
   ```text
-  INFO sipnab::app::fleet_center: fleet center store encryption sealed, key id ee7cd604a64caa8b, 0 old key(s)
-  INFO sipnab::app::fleet_center: fleet center answering 503 on 127.0.0.1:19423 until it serves: the center is rebuilding its member list from the history store
+  INFO sipnab::app::fleet_center: fleet center store encryption sealed, key id 6236b355b3b8319b, 0 old key(s)
+  INFO sipnab::app::fleet_center: fleet center answering 503 on 127.0.0.1:19820 until it serves: the center is rebuilding its member list from the history store
   INFO sipnab::output::api: REST API serves HTTPS only (TLS 1.2/1.3, ALPN http/1.1)
-  INFO sipnab::output::api: REST API listening on 127.0.0.1:19423
+  INFO sipnab::output::api: REST API listening on 127.0.0.1:19820
   INFO sipnab::app::fleet_center: fleet center history store 'center.store.parquet': call records are kept 90 day(s), rollups 15 day(s), heartbeats 72 hour(s)
   INFO sipnab::app::fleet_center: fleet center store 'center.store': 0 member(s), 0 not heard for --forget-after-days 30 forgotten; 0 call record(s) in its intake
-  INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:19423
+  INFO sipnab::app::fleet_center: fleet center serving HTTPS on 127.0.0.1:19820
   ```
 
   The first line names the key the center encrypts the store under (0.5.244
@@ -555,7 +555,7 @@ the run used.
   need that name in `--allowed-host`. [The CLI reference](@/docs/cli.md#fleet-inventory-sipnab-fleet)
   lists every flag.
 
-- **[center]** Start it as the user that owns `/var/lib/sipnab`, not as
+- **[center]** Start it as the user that owns `/var/lib/sipnab-fleet`, not as
   root. Since 0.5.256 a center that root starts reads its key files and
   binds, then serves as `--user`, else `nobody`.
   [Run the center as a service](#run-the-center-as-a-service) has the unit
@@ -2786,12 +2786,30 @@ of the two gnu builds holds both changes.
 
 **Purpose.** This section says which history files a center reads after you
 move it back to an earlier release, and how to avoid losing sight of call
-records you filed after the upgrade.
+records you filed after the upgrade. It also says what an earlier center does
+with the tokens, the revocation file and the flags of this release. The
+statements about 0.5.300 come from runs on 2026-12-22, with the released
+0.5.300 on files that a development build after it had written.
 
 - **From release 0.5.300 on, a center reads history files with columns it
   does not know.** It reads the columns it knows by name and skips the rest.
   A later release that adds a column to a history file does not hide its
   files from a center you roll back to 0.5.300 or later.
+- **A center of 0.5.300 reads every file 0.5.301 writes.** It lists the
+  members, answers their call records with an empty `refused`, and `sipnab
+  fleet verify` refuses no file.
+- **A center of 0.5.300 refuses a token with the audience `fleet`.** Every
+  `fleet-report` token 0.5.301 mints has it, and so does a reader's token
+  minted with `--token-audience fleet`. The center answers `401`, and the
+  records of a member with such a token wait in its spool.
+- **A center of 0.5.300 reads only plain ids in `--revoked-file`.** A line
+  with `not-before=` or `jti:` revokes nothing there, so the center takes
+  the token you revoked with it. A single byte in the file that is not
+  UTF-8 turns off the whole list.
+- **A center of 0.5.300 removes call records from an intake over 64 MiB.**
+  The intake gets that large only with `--intake-high-water-mib` over 64.
+  The center files the intake into the history store when it stops, so a
+  clean stop leaves nothing there to remove.
 - **A center of 0.5.299 or earlier does not read the call record files of
   0.5.300 or later.** Those releases read only a file whose columns are the
   ones they write, and 0.5.300 adds the `keys` column to every call record
@@ -2817,8 +2835,30 @@ records you filed after the upgrade.
 
 **Steps.**
 
-1. **[center]** Stop the center, install the earlier release, and start it
-   with the same command line.
+1. **[center]** For 0.5.300 or earlier, list the revocation entries it
+   cannot read:
+
+   ```bash
+   grep -E '^[[:space:]]*jti:|not-before=' /etc/sipnab/center.revoked
+   ```
+
+   Replace each one with the token id alone. That id then has no working
+   token: give that member or reader a token with another id in step 4.
+
+2. **[center]** Take the flags the earlier release does not have out of the
+   command line. 0.5.300 exits 2 on `--forget-after-days`, `--alert-exec`,
+   `--history-max-gib`, `--intake-high-water-mib` and
+   `--tls-bind-token-to-cert`.
+
+3. **[center]** Stop the center with SIGTERM, as `systemctl stop` does.
+   Install the earlier release and start it.
+
+4. **[center]** For 0.5.300 or earlier, mint a new token with that release
+   for each member and reader whose token has the audience `fleet`, as
+   [step 2](#step-2-mint-a-token-for-each-member-and-for-each-reader) shows,
+   without `--token-audience`. 0.5.301 takes these tokens too. A member of
+   0.5.301 reads its token file again when it changes; restart a member of
+   0.5.300 or earlier.
 
 **Verify.**
 
@@ -2833,6 +2873,9 @@ records you filed after the upgrade.
 
 **Troubleshoot.**
 
+- **Every member logs `the center refused this member's token (HTTP 401)`.**
+  The center runs 0.5.300 or earlier and the tokens have the audience
+  `fleet`. Do step 4.
 - **`refused` names every call record file since the upgrade, each with
   `parquet: the file's schema is not the call record schema this build
   reads`.** The center runs 0.5.299 or earlier. Install 0.5.300 or later

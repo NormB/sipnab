@@ -290,6 +290,13 @@ When sipnab cannot read the file, it keeps the list it last read, and logs
 refuses every token. Removing the file or its permissions never takes a
 revoked token back.
 
+Release 0.5.300 and earlier took a missing file as an empty list. Before you
+upgrade a run whose revocation file does not exist, create the file empty:
+
+```bash
+install -m 640 -g sipnab /dev/null /etc/sipnab/revoked.txt
+```
+
 It is **re-read when its mtime changes**.
 
 - So appending an id revokes that token within the next request.

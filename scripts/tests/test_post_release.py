@@ -22,7 +22,9 @@ These tests drive every command through a fake runner. No host, no GitHub.
 
 import hashlib
 import json
+import os
 import pathlib
+import subprocess
 import threading
 import time
 
@@ -247,6 +249,26 @@ def test_success_the_verifier_is_copied_to_a_fresh_remote_directory(cfg):
 def test_success_the_attached_line_is_kept_for_the_ledger(cfg):
     r = pr.check_bpf(cfg, healthy(cfg))
     assert "ATTACHED: BPF capture attached to 2 libraries plus tcp_sendmsg" in r.detail
+
+
+def test_success_the_ok_line_names_the_kernel_the_verifier_ran_on(cfg):
+    # The line verify-bpf-load.sh itself prints, run here, so the two files
+    # cannot drift apart: the train log keeps only the first line of a passed
+    # check, and the next release's ledger row takes its kernel from there.
+    script = (pr.SCRIPTS / "verify-bpf-load.sh").read_text(encoding="utf-8")
+    echo = next(line for line in script.splitlines() if "kernel $(uname -r)" in line)
+    record = subprocess.run(["bash", "-c", echo], capture_output=True, text=True, check=True,
+                            env={**os.environ, "version": VERSION, "target": "x86_64-unknown-linux-gnu"}).stdout
+    r = pr.check_bpf(cfg, healthy(cfg, bpf=(0, ATTACH_OUT + record)))
+    first = r.detail.splitlines()[0]
+    assert r.ok
+    assert first.startswith(f"kernel {os.uname().release}, {os.uname().machine}, "), first
+    assert first.endswith("; ATTACHED: BPF capture attached to 2 libraries plus tcp_sendmsg"), first
+
+
+def test_edge_an_attached_run_without_its_kernel_passes_and_says_so(cfg):
+    r = pr.check_bpf(cfg, healthy(cfg))
+    assert r.ok and r.detail.startswith("kernel not recorded; ATTACHED: "), r.detail
 
 
 def test_failure_a_refusal_marks_the_release_a_prerelease(cfg):
