@@ -2833,18 +2833,31 @@ pub fn export_dialog_and_completeness(
 /// (core-05 section 4.1.6). `amended_from` is not written: core-05 section
 /// 4.1.9 has it name the vCon with another `uuid` that this one was made from.
 pub fn note_replaced(container: &mut Vcon, written: DateTime<Utc>, because: &str) {
+    note_completeness(
+        container,
+        "replaces",
+        serde_json::json!({
+            "written_at": written.to_rfc3339(),
+            "because": because,
+        }),
+    );
+}
+
+/// Say in `container` that a `live = true` rule wrote it of a call in progress
+/// and its next version takes its place: `in_progress` in the
+/// capture-completeness attachment.
+pub fn note_in_progress(container: &mut Vcon) {
+    note_completeness(container, "in_progress", serde_json::Value::Bool(true));
+}
+
+/// Set `member` of the capture-completeness attachment of `container`.
+fn note_completeness(container: &mut Vcon, member: &str, value: serde_json::Value) {
     let completeness = container
         .attachments
         .iter_mut()
         .find(|a| a.purpose == COMPLETENESS_PURPOSE);
     if let Some(body) = completeness.and_then(|a| a.body.as_object_mut()) {
-        body.insert(
-            "replaces".to_owned(),
-            serde_json::json!({
-                "written_at": written.to_rfc3339(),
-                "because": because,
-            }),
-        );
+        body.insert(member.to_owned(), value);
     }
 }
 

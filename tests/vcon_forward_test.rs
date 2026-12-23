@@ -1123,6 +1123,89 @@ fn a_later_version_with_less_never_replaces_the_first() -> Result<(), TestError>
     Ok(())
 }
 
+/// A version a `live = true` rule wrote of a call in progress gives way to the
+/// next one, which can have fewer of a long call's messages: the final version
+/// always reaches the store. An older version in progress does not replace it.
+#[test]
+fn a_version_in_progress_gives_way_to_the_final_one() -> Result<(), TestError> {
+    let of_call = |messages, seconds, ended, at: &str| -> Result<String, TestError> {
+        let mut doc: serde_json::Value = serde_json::from_str(&version(messages, seconds, ended)?)?;
+        doc["updated_at"] = at.into();
+        let last = doc["attachments"].as_array_mut().and_then(|a| a.last_mut());
+        if !ended {
+            last.ok_or("a completeness attachment")?["body"]["in_progress"] = true.into();
+        }
+        Ok(doc.to_string())
+    };
+    let running = of_call(42, 0.0, false, "2026-10-07T12:00:50Z")?;
+    let last = of_call(20, 9.58, true, "2026-10-07T12:30:00Z")?;
+    // The store's first answer is enough, and without it the stored vCon is.
+    for forget in [false, true] {
+        let (store, held) = versioned_store(true)?;
+        let rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+        let mut fwd = rig.forwarder()?;
+        rig.drop_in("v.vcon.json", &running)?;
+        fwd.pass(Instant::now(), &never);
+        if forget {
+            std::fs::remove_file(rig.settings.done_dir.join(format!("{VERSION_UUID}.etag")))?;
+        }
+        rig.drop_in("v.vcon.json", &last)?;
+        let report = fwd.pass(Instant::now(), &never);
+        assert_eq!(report.delivered, ["v.vcon.json"], "forget {forget}");
+        assert_eq!(
+            held.lock().first(),
+            Some(&(last.clone().into_bytes(), 2)),
+            "the store holds the final version"
+        );
+        rig.drop_in("v.vcon.json", &running)?;
+        let report = fwd.pass(Instant::now(), &never);
+        assert_eq!(report.refused, ["v.vcon.json"], "it is the older one");
+        assert_eq!(
+            held.lock().first(),
+            Some(&(last.clone().into_bytes(), 2)),
+            "the store keeps the final version"
+        );
+    }
+    Ok(())
+}
+
+/// Two encrypted versions under one uuid cannot be compared without the key.
+/// The operator's replace URL lets the later one replace the first; without it
+/// the later one is refused.
+#[test]
+fn an_encrypted_version_replaces_with_a_replace_url_only() -> Result<(), TestError> {
+    let sealed = |text: &str| {
+        serde_json::json!({
+            "unprotected": {"uuid": VERSION_UUID, "enc": "A256GCM"},
+            "recipients": [{"header": {"alg": "RSA-OAEP"}, "encrypted_key": "AAAA"}],
+            "iv": "AAAA", "ciphertext": text, "tag": "AAAA",
+        })
+        .to_string()
+    };
+    for replace in [false, true] {
+        let (store, held) = versioned_store(true)?;
+        let mut rig = Rig::new(&store.url("/vcons"), "Authorization")?;
+        if replace {
+            rig.settings.replace_url = Some(store.url("/vcons/{uuid}"));
+        }
+        let mut fwd = rig.forwarder()?;
+        rig.drop_in("v.vcon.json", &sealed("AAAA"))?;
+        fwd.pass(Instant::now(), &never);
+        rig.drop_in("v.vcon.json", &sealed("BBBB"))?;
+        let report = fwd.pass(Instant::now(), &never);
+        let (sent, version) = held.lock().first().cloned().ok_or("a stored vCon")?;
+        if replace {
+            assert_eq!(report.delivered, ["v.vcon.json"], "it replaces the first");
+            assert_eq!(sent, sealed("BBBB").into_bytes(), "the later one is stored");
+            assert_eq!(version, 2, "by one replacement");
+        } else {
+            assert_eq!(report.refused, ["v.vcon.json"], "no word to replace unread");
+            assert_eq!(sent, sealed("AAAA").into_bytes(), "the first one stays");
+        }
+    }
+    Ok(())
+}
+
 /// Without the first answer (an earlier release delivered it) the stored
 /// vCon is read and compared; a key that may not read it gets a refusal that
 /// says so, and never counts the `409` as delivered.

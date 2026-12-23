@@ -65,6 +65,11 @@ pub struct Contents {
     counts: BTreeMap<String, usize>,
     /// Whether a completeness note says the call had ended.
     ended: bool,
+    /// Whether a `live = true` rule wrote it of a call in progress, for its
+    /// next version to take its place.
+    in_progress: bool,
+    /// When it was last written: `updated_at`.
+    updated_at: Option<DateTime<Utc>>,
 }
 
 impl Contents {
@@ -88,6 +93,8 @@ impl Contents {
             recordings: Vec::new(),
             counts: BTreeMap::new(),
             ended: false,
+            in_progress: false,
+            updated_at: moment(&vcon["updated_at"]),
         };
         let list = |name: &str| vcon[name].as_array().map(Vec::as_slice).unwrap_or_default();
         for attachment in list("attachments") {
@@ -102,6 +109,7 @@ impl Contents {
                 }
                 crate::output::vcon::COMPLETENESS_PURPOSE => {
                     out.ended |= body["call_ended"].as_bool().unwrap_or_default();
+                    out.in_progress |= body["in_progress"].as_bool().unwrap_or_default();
                 }
                 _ => {}
             }
@@ -123,10 +131,7 @@ impl Contents {
             {
                 out.recordings.push(Recording {
                     hash: dialog["content_hash"].as_str().map(str::to_owned),
-                    start: dialog["start"]
-                        .as_str()
-                        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                        .map(|at| at.with_timezone(&Utc)),
+                    start: moment(&dialog["start"]),
                     seconds: dialog["duration"].as_f64().unwrap_or_default(),
                     channels: dialog["parties"].as_array().map_or(1, Vec::len),
                 });
@@ -155,6 +160,16 @@ impl Contents {
             && (self.ended || !other.ended)
     }
 
+    /// Whether these contents are a later version of `other`, one a
+    /// `live = true` rule wrote while the call was in progress. Such a rule
+    /// writes a call from its first message on, and each version takes the
+    /// place of the one before: the last one has the audio, and can have fewer
+    /// of the messages of a long call.
+    #[must_use]
+    pub fn takes_over(&self, other: &Self) -> bool {
+        other.in_progress && other.updated_at.is_some() && self.updated_at > other.updated_at
+    }
+
     /// The contents in a few words, for a refusal's reason.
     #[must_use]
     pub fn in_words(&self) -> String {
@@ -176,6 +191,12 @@ impl Contents {
             .map(|(_, n)| n)
             .sum()
     }
+}
+
+/// The RFC 3339 time a member holds.
+fn moment(value: &Value) -> Option<DateTime<Utc>> {
+    let at = DateTime::parse_from_rfc3339(value.as_str()?).ok()?;
+    Some(at.with_timezone(&Utc))
 }
 
 /// The JSON of an object's `body`, which an `encoding` of `json` may hold as

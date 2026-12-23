@@ -4463,8 +4463,9 @@ fn a_422_from_vcon_server_is_the_refusal_the_page_describes() -> Result<(), Test
     Ok(())
 }
 
-/// With `--vcon-forward-replace-url`, a `409` is followed by a `PUT` to the
-/// uuid of the container, and the delivery counts as done.
+/// With `--vcon-forward-replace-url`, a `409` from a store that lets the key
+/// read nothing is followed by a `PUT` to the uuid of the container, and the
+/// delivery counts as done.
 #[cfg(all(unix, feature = "vcon"))]
 #[test]
 fn a_409_with_a_replace_url_is_followed_by_the_put_the_page_describes() -> Result<(), TestError> {
@@ -4472,6 +4473,8 @@ fn a_409_with_a_replace_url_is_followed_by_the_put_the_page_describes() -> Resul
     let store = StandInStore::start(|head| {
         if head.starts_with("PUT ") {
             (200, "{}".to_string())
+        } else if head.starts_with("GET ") {
+            (403, r#"{"error": "no read scope"}"#.to_string())
         } else {
             (409, r#"{"error": "vCon already exists"}"#.to_string())
         }
@@ -4490,11 +4493,11 @@ fn a_409_with_a_replace_url_is_followed_by_the_put_the_page_describes() -> Resul
     )?;
     exited(&run, 0);
     let heads = store.heads()?;
-    assert_eq!(heads.len(), 2, "a POST and then a PUT: {heads:?}");
+    assert_eq!(heads.len(), 3, "a POST, a GET and a PUT: {heads:?}");
     assert!(
-        heads[1].starts_with(&format!("PUT /v1/vcons/{uuid} HTTP/1.1")),
+        heads[2].starts_with(&format!("PUT /v1/vcons/{uuid} HTTP/1.1")),
         "the PUT names the uuid: {}",
-        heads[1]
+        heads[2]
     );
     let (counts, _) = spool_counts(dir.path())?;
     assert_eq!(counts, (0, 1, 0), "pending, delivered, failed");

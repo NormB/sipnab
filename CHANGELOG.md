@@ -108,6 +108,11 @@ entry that carries them.
   - Effect: `replaces` in the new version says when the first was written and why it was not enough.
   - Effect: a retransmission writes nothing, and a version that would hold less goes beside the first as `.withheld`, with a warning.
   - Docs: [When a call changes after sipnab wrote it](docs/vcon.md#when-a-call-changes-after-sipnab-wrote-it)
+- **A `live = true` rule keeps a call's audio until its last version.**
+  - Was: a live run released the audio when it wrote a call, while the call or another of its legs went on.
+  - Effect: a live rule keeps it until it wrote the ended call; the forwarder replaces a version in progress with that one.
+  - Effect: a rule that writes one container for a call keeps each leg's audio until no leg can change any more.
+  - Docs: [Follow a call while it is in progress](docs/vcon.md#follow-a-call-while-it-is-in-progress)
 - **`sipnab --vcon-forward` replaces a stored vCon only with one that holds everything it does.**
   - Was: a later version drew `409` and went to `failed/`; a replace URL overwrote the stored vCon unseen.
   - Effect: it compares the two, and sends `PUT` with `If-Match` from the stored version's `ETag`, as vcon-server requires.

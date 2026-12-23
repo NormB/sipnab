@@ -739,14 +739,19 @@ pub fn strongest(
 #[must_use]
 pub fn legs(source_id: &str, source_member: &str, source: &CallKeys, held: &[Held]) -> Found {
     use std::collections::BTreeMap;
+    // Another call of the member with the source's Call-ID is no leg of it, and
+    // does count for the reuse rules, as it does when a leg asks.
+    let own = |record: &Held| {
+        (record.member.as_str(), record.call_id.as_str()) == (source_member, source_id)
+    };
     // The start tells two calls of one member that used one Call-ID apart: a
     // member that restarted numbers them from the first again.
     let mut newest: BTreeMap<(&str, &str, Option<DateTime<Utc>>), &Held> = BTreeMap::new();
     for record in held {
-        if (record.member.as_str(), record.call_id.as_str()) == (source_member, source_id) {
+        let began = record.keys.as_ref().map(|k| k.first_at);
+        if own(record) && began.is_none_or(|began| began == source.first_at) {
             continue;
         }
-        let began = record.keys.as_ref().map(|k| k.first_at);
         let key = (record.member.as_str(), record.call_id.as_str(), began);
         let keep = newest
             .get(&key)
@@ -766,7 +771,7 @@ pub fn legs(source_id: &str, source_member: &str, source: &CallKeys, held: &[Hel
             }
         })
         .collect();
-    found.keyed = keyed.len();
+    found.keyed = keyed.iter().filter(|(record, _)| !own(record)).count();
     let every = || std::iter::once(source).chain(keyed.iter().map(|(_, keys)| *keys));
     // The origins of the source that the rules let join: flagged by no
     // record that carries them, and not reused among those records.
@@ -807,7 +812,7 @@ pub fn legs(source_id: &str, source_member: &str, source: &CallKeys, held: &[Hel
         .collect();
     let mut legs: Vec<Leg> = keyed
         .into_iter()
-        .filter(|(_, keys)| within_skew(source, keys))
+        .filter(|(record, keys)| !own(record) && within_skew(source, keys))
         .filter_map(|(record, keys)| {
             let origin_joins = joinable.iter().any(|o| keys.sdp_origins.contains(o))
                 && crate::sip::sdp_origin::lifetimes_overlap(&carrier(source), &carrier(keys));

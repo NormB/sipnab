@@ -9,6 +9,7 @@
 //! at 192.0.2.10 that sends PCMU from port 40000, answered by 192.0.2.20.
 
 use super::{CaptureRead, LiveVconTracker, RuleAudio, VconRule, live_rules_sweep};
+use crate::app::vcon_contents::Contents;
 use crate::capture::ParsedPacket;
 use crate::cli::Cli;
 use crate::net::TransportProto;
@@ -45,6 +46,8 @@ struct Run {
     streams: StreamStore,
     /// When the run began.
     start: DateTime<Utc>,
+    /// The Call-ID of the messages [`Self::sip`] takes in.
+    call_id: &'static str,
 }
 
 impl Run {
@@ -62,6 +65,7 @@ impl Run {
             dialogs: DialogStore::new(16, true),
             streams: StreamStore::new(16),
             start: DateTime::from_timestamp(1_760_000_000, 0).ok_or("a valid time")?,
+            call_id: CALL,
         })
     }
 
@@ -72,16 +76,25 @@ impl Run {
 
     /// Take in one message, and its SDP's media, as the live path does.
     fn sip(&mut self, first: &str, cseq: &str, to: &str, ms: i64) -> Result<(), TestError> {
-        let sdp = if cseq == "1 INVITE" && !first.contains("404") {
-            "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\n\
-             m=audio 40000 RTP/AVP 0\r\n"
+        let call_id = self.call_id;
+        // Another call names the first one, and has its media elsewhere.
+        let (named, port) = if call_id == CALL {
+            (String::new(), 40000)
         } else {
-            ""
+            (format!("X-Call-ID: {CALL}\r\n"), 40010)
+        };
+        let sdp = if cseq == "1 INVITE" && !first.contains("404") {
+            format!(
+                "v=0\r\no=- 1 1 IN IP4 192.0.2.10\r\ns=-\r\nc=IN IP4 192.0.2.10\r\nt=0 0\r\n\
+                 m=audio {port} RTP/AVP 0\r\n"
+            )
+        } else {
+            String::new()
         };
         let raw = format!(
             "{first}\r\nVia: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-4242-{}\r\n\
              From: <sip:+12025550100@example.com>;tag=caller-1\r\n\
-             To: <sip:+12025550101@example.com>{to}\r\nCall-ID: {CALL}\r\nCSeq: {cseq}\r\n\
+             To: <sip:+12025550101@example.com>{to}\r\nCall-ID: {call_id}\r\nCSeq: {cseq}\r\n{named}\
              Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
             cseq.split(' ').next().unwrap_or_default(),
             sdp.len()
@@ -96,7 +109,7 @@ impl Run {
             TransportProto::Udp,
         )?;
         let links = crate::sip::sdp::parse_sdp(sdp.as_bytes())
-            .map(|sdp| crate::pipeline::extract_sdp_links(&sdp, CALL))
+            .map(|sdp| crate::pipeline::extract_sdp_links(&sdp, call_id))
             .unwrap_or_default();
         let reused = self.dialogs.process_message_of_call(msg, &SdpRead::Unread);
         crate::pipeline::link_sdp(
@@ -157,6 +170,7 @@ impl Run {
             &mut self.trackers,
             now,
         );
+        self.dialogs.compact_idle(now);
         for tracker in &mut self.trackers {
             super::release_exported_audio(tracker, &self.dialogs, &mut self.streams, now);
         }
@@ -234,7 +248,6 @@ fn a_late_bye_is_written_with_the_audio_of_the_first_version() -> Result<(), Tes
         first["created_at"],
         "it names when the first was written"
     );
-    use crate::app::vcon_contents::Contents;
     assert!(
         Contents::of(second).covers(&Contents::of(&first)),
         "the second version holds all of the first"
@@ -341,5 +354,183 @@ fn a_restarted_run_keeps_the_container_still_in_the_spool() -> Result<(), TestEr
     let both = containers(tmp.path())?;
     assert_eq!(both.len(), 2, "both containers are in the spool");
     assert_ne!(both[0]["uuid"], both[1]["uuid"], "they are two calls");
+    Ok(())
+}
+
+/// The files in `spool` whose name ends with `suffix`, sorted.
+fn files(spool: &Path, suffix: &str) -> Result<Vec<std::path::PathBuf>, TestError> {
+    let mut found: Vec<_> = std::fs::read_dir(spool)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.to_string_lossy().ends_with(suffix))
+        .collect();
+    found.sort();
+    Ok(found)
+}
+
+/// A call is written while idle, and its audio is released an hour later. Then
+/// its media goes on: a new version would lack the first one's audio. It is
+/// written beside the container once the call is quiet again, not at each
+/// sweep, and has one audio file however often it is written.
+#[test]
+fn a_withheld_version_is_written_once_for_each_change() -> Result<(), TestError> {
+    let tmp = tempfile::tempdir()?;
+    let mut run = Run::new(tmp.path())?;
+    run.rules[0].audio = RuleAudio::Url;
+    run.rules[0].audio_url_base = Some("https://media.example.com/calls".to_owned());
+    run.answered("callee-1", 0)?;
+    run.media(479, 24);
+    assert_eq!(run.sweep(130_000), 1, "idle for two minutes");
+    let first = containers(tmp.path())?;
+    assert_eq!(run.sweep(3_700_000), 0, "nothing new");
+    assert_eq!(run.streams.audio_bytes_retained(), 0, "released by now");
+
+    run.media(500, 3_710_000);
+    for ms in (3_712_000..3_730_000).step_by(5_000) {
+        assert_eq!(run.sweep(ms), 0, "nothing is due while media flows");
+    }
+    assert!(
+        files(tmp.path(), ".withheld")?.is_empty(),
+        "no file while the call goes on"
+    );
+    run.sweep(3_900_000);
+    let beside = files(tmp.path(), ".withheld")?;
+    assert_eq!(beside.len(), 1, "quiet again: what is new is written once");
+    let quiet = std::fs::read(&beside[0])?;
+    for ms in (3_905_000..3_940_000).step_by(5_000) {
+        run.sweep(ms);
+        assert!(
+            std::fs::read(&beside[0])? == quiet,
+            "no sweep writes it again unchanged"
+        );
+    }
+
+    run.ended("callee-1", 3_950_000)?;
+    run.sweep(3_956_000);
+    let ended = std::fs::read(&beside[0])?;
+    assert!(ended != quiet, "the BYE is in it");
+    run.sweep(3_961_000);
+    assert!(
+        std::fs::read(&beside[0])? == ended,
+        "and nothing writes it after that"
+    );
+    assert_eq!(containers(tmp.path())?, first, "the record is as it was");
+    assert_eq!(
+        files(tmp.path(), ".wav")?.len(),
+        2,
+        "the record's audio, and one file for the withheld version"
+    );
+    Ok(())
+}
+
+/// A `live = true` rule writes a long call whose first messages compaction
+/// dropped: media alone writes nothing, and the version of the ended call is
+/// written to the spool with all of the audio.
+#[test]
+fn a_live_rule_always_writes_its_final_version() -> Result<(), TestError> {
+    let tmp = tempfile::tempdir()?;
+    let mut run = Run::new(tmp.path())?;
+    run.rules[0].live = true;
+    run.answered("callee-1", 0)?;
+    assert_eq!(run.sweep(1_000), 1, "as the call starts");
+    let in_progress = containers(tmp.path())?.pop().ok_or("a version")?;
+    assert_eq!(
+        completeness(&in_progress)?["in_progress"],
+        true,
+        "its next version takes its place"
+    );
+    for n in 0..40 {
+        run.sip(
+            "INFO sip:+12025550101@example.com SIP/2.0",
+            &format!("{} INFO", n + 3),
+            ";tag=callee-1",
+            2_000 + n * 500,
+        )?;
+    }
+    run.media(100, 23_000);
+    assert_eq!(run.sweep(26_000), 1, "the messages");
+    let stored = |run: &Run| run.dialogs.get(CALL).map_or(0, |d| d.messages.len());
+    assert_eq!(stored(&run), 42, "every message is held");
+    for ms in (30_000..60_000).step_by(5_000) {
+        run.media(100, ms - 3_000);
+        assert_eq!(run.sweep(ms), 0, "media alone writes nothing");
+    }
+    assert_eq!(run.sweep(700_000), 0, "ten minutes without a message");
+    assert!(stored(&run) < 42, "compaction dropped messages");
+    run.media(200, 701_000);
+    assert_eq!(run.sweep(706_000), 0, "media alone writes nothing");
+    assert_eq!(run.sweep(4_900_000), 0, "an hour on hold");
+    assert!(
+        run.streams.audio_bytes_retained() > 0,
+        "no version has had the audio yet"
+    );
+
+    run.ended("callee-1", 5_000_000)?;
+    assert_eq!(run.sweep(5_001_000), 1, "the call ended");
+    let last = containers(tmp.path())?.pop().ok_or("the final version")?;
+    assert_eq!(last["uuid"], in_progress["uuid"], "of the same call");
+    assert_eq!(completeness(&last)?["call_ended"], true, "it is the last");
+    assert!(
+        completeness(&last)?.get("in_progress").is_none(),
+        "no version follows"
+    );
+    assert!(
+        last["dialog"][0]["body"].is_string(),
+        "it has the audio: {}",
+        last["dialog"][0]
+    );
+    assert!(
+        Contents::of(&last).takes_over(&Contents::of(&in_progress)),
+        "the forwarder replaces the version in progress with it"
+    );
+    assert!(
+        files(tmp.path(), ".withheld")?.is_empty(),
+        "nothing was withheld"
+    );
+
+    // The final version is a record as any rule's.
+    assert_eq!(run.sweep(5_060_000), 0, "nothing new");
+    assert_eq!(run.streams.audio_bytes_retained(), 0, "released by now");
+    run.sip(
+        "INFO sip:+12025550101@example.com SIP/2.0",
+        "99 INFO",
+        ";tag=callee-1",
+        5_061_000,
+    )?;
+    assert_eq!(run.sweep(5_067_000), 0, "a version without the audio");
+    assert_eq!(containers(tmp.path())?, [last], "the record is as it was");
+    assert_eq!(files(tmp.path(), ".withheld")?.len(), 1, "it is beside it");
+    Ok(())
+}
+
+/// A `grouping = "call"` rule: one leg ended long ago, and the BYE of the other
+/// makes a new version of the one container due. It has the first leg's audio.
+#[test]
+fn a_late_bye_of_one_leg_keeps_the_audio_of_the_other() -> Result<(), TestError> {
+    let tmp = tempfile::tempdir()?;
+    let mut run = Run::new(tmp.path())?;
+    run.rules[0].grouping = super::RuleGrouping::Call;
+    run.answered("callee-1", 0)?;
+    run.media(100, 24);
+    run.call_id = "leg-2@192.0.2.10";
+    run.answered("callee-2", 100)?;
+    run.call_id = CALL;
+    run.ended("callee-1", 3_000)?;
+    assert_eq!(run.sweep(10_000), 0, "the other leg is up");
+    assert_eq!(run.sweep(125_000), 1, "it is idle: both legs are written");
+    let first = containers(tmp.path())?.pop().ok_or("the call")?;
+    assert_eq!(run.sweep(300_000), 0, "nothing new");
+
+    run.call_id = "leg-2@192.0.2.10";
+    run.ended("callee-2", 400_000)?;
+    assert_eq!(run.sweep(406_000), 1, "the other leg's BYE");
+    let both = containers(tmp.path())?;
+    assert_eq!(both.len(), 1, "one container for the call");
+    assert!(
+        Contents::of(&both[0]).covers(&Contents::of(&first)),
+        "it holds all of the first version, the audio included"
+    );
+    assert_eq!(run.sweep(500_000), 0, "nothing after it");
+    assert_eq!(run.streams.audio_bytes_retained(), 0, "released at the end");
     Ok(())
 }

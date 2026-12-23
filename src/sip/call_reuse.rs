@@ -10,8 +10,8 @@
 //! dialog, its own media and its own vCon.
 //!
 //! This module holds the rules, as functions of the dialogs and one message:
-//! [`starts_new_call`] says whether an INVITE opens another call under a
-//! Call-ID already held, and [`owner`] says which of several calls with one
+//! `starts_new_call` says whether an INVITE opens another call under a
+//! Call-ID already held, and `owner` says which of several calls with one
 //! Call-ID a message belongs to. `DialogStore` applies them to the message
 //! path and to a `--cores` merge alike.
 //!

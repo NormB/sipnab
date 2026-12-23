@@ -4984,7 +4984,7 @@ A live run wrote this call's vCon, and more of the call arrived later. sipnab no
 
 **What to do:**
 
-- Keep the first container. It is the fuller one. Read the late messages in the `.withheld` file. A run with `--export-vcon` writes no such file, and a run that is ending does not either.
+- Keep the first container. It is the fuller one. Read the late messages in the `.withheld` file. A run with `--export-vcon` and no `--vcon-out` writes no such file.
 - For `audio`, raise `[limits] max_audio_bytes` when the log also names released audio.
 - For `messages`, raise `[limits] idle_compact_after_secs`.
 - [When a call changes after sipnab wrote it](@/docs/vcon.md#when-a-call-changes-after-sipnab-wrote-it) describes the rule.

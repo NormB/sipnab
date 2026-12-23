@@ -1434,6 +1434,9 @@ live = true
   the time of the first write.
 - Until the call ends, the completeness block records `call_ended: false`. The
   last write, after the call ends, records `true`.
+- Until then the block also has `in_progress: true` (from 0.5.303): the next
+  write takes this one's place. The forwarder then replaces the stored version,
+  even when a long call has fewer of its messages left than before.
 - A container written while the call is in progress carries no audio, whatever
   `audio` says.
   - The write after the call ends carries it.
@@ -2068,9 +2071,10 @@ call holds now with what its container holds:
 
 A `.withheld` file is a vCon with the late messages, for a person to read. No
 forwarder sends it, because its name does not end in `.json`, and nothing
-deletes it but you. Two cases have no such file, only the warning: a run with
-`--export-vcon`, which writes one file, and a message that arrives in the last
-five seconds of a run that ends on its own.
+deletes it but you. sipnab writes it when the call ends or goes quiet, and
+again only when the call has more to say after that. Its audio file, for
+`audio = "url"`, has `-withheld` in its name. `--export-vcon` writes the file
+beside `--vcon-out`. On stdout there is only the warning.
 
 A new version says that it replaces the first:
 
@@ -2086,6 +2090,7 @@ A new version says that it replaces the first:
   ```
 
 - A rule with `live = true` writes versions all through a call, and adds no `replaces`.
+  The table applies to it from the version of the ended call on, which it always writes.
 - A rule that seals its containers also gives the new version a `uuid` of its own and `amended_from`. See
   [Encrypt what a rule writes](#encrypt-what-a-rule-writes).
 

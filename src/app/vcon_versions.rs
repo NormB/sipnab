@@ -13,8 +13,12 @@
 //! - More to say ([`Later::Amend`]): a new version, which says it replaces
 //!   the first and why.
 //! - More to say, and part of what the first version holds is gone
-//!   ([`Later::Poorer`]): no new container. The first one stays, and what the
+//!   ([`Extent::lacks`]): no new container. The first one stays, and what the
 //!   new one would hold is written beside it ([`WITHHELD_SUFFIX`]).
+//!
+//! A `live = true` rule writes versions from a call's first message on, and
+//! each takes the place of the one before. Only the version of an ended call
+//! is compared here: whatever came before it, that one is written.
 //!
 //! The audio of a written call is what goes first, because the run releases
 //! it. [`audio_may_go`] says when: not before nothing more is to be expected
@@ -77,8 +81,8 @@ pub struct Extent {
     answers: usize,
     /// Distinct messages seen, retransmissions left out.
     distinct: usize,
-    /// Messages stored, which the trace holds.
-    messages: usize,
+    /// Messages compaction dropped from the trace.
+    compacted: usize,
     /// Streams linked to the call.
     streams: usize,
     /// RTP packets on them.
@@ -96,8 +100,6 @@ pub enum Later {
     Nothing,
     /// More, for this reason: a new version is due.
     Amend(&'static str),
-    /// More, and a new version would lack this, which the written one holds.
-    Poorer(&'static str),
 }
 
 impl Extent {
@@ -115,7 +117,7 @@ impl Extent {
             final_status: dialog.final_status_code(),
             answers: usize::from(dialog.to_tag.is_some()) + dialog.forked_answers().len(),
             distinct: dialog.seen_cseq.len(),
-            messages: dialog.messages.len(),
+            compacted: dialog.messages_compacted,
             streams: 0,
             packets: 0,
             held: 0,
@@ -156,14 +158,21 @@ impl Extent {
         } else {
             return Later::Nothing;
         };
+        Later::Amend(reason)
+    }
+
+    /// What a container of the call as it is now, `self`, would lack that the
+    /// one written at `written` holds; `None` when it would hold all of it.
+    #[must_use]
+    pub fn lacks(&self, written: &Self) -> Option<&'static str> {
         if self.held < written.held || (written.held > 0 && self.lost > written.lost) {
-            Later::Poorer("audio")
+            Some("audio")
         } else if self.streams < written.streams {
-            Later::Poorer("media streams")
-        } else if self.messages < written.messages {
-            Later::Poorer("messages")
+            Some("media streams")
+        } else if self.compacted > written.compacted {
+            Some("messages")
         } else {
-            Later::Amend(reason)
+            None
         }
     }
 }
@@ -209,7 +218,7 @@ mod tests {
             final_status: Some(200),
             answers: 1,
             distinct,
-            messages: distinct,
+            compacted: 0,
             streams: 1,
             packets: held + lost,
             held,
@@ -227,19 +236,20 @@ mod tests {
         assert_eq!(
             ended.later(&written),
             Later::Amend("the call ended"),
-            "the audio is held"
+            "the BYE is news"
         );
+        assert_eq!(ended.lacks(&written), None, "the audio is held");
         let released = extent(DialogState::Completed, 6, 0, 479);
         assert_eq!(
-            released.later(&written),
-            Later::Poorer("audio"),
+            released.lacks(&written),
+            Some("audio"),
             "the audio was released"
         );
         // As many frames as before, and not the same ones.
         let refilled = extent(DialogState::Completed, 6, 479, 479);
         assert_eq!(
-            refilled.later(&written),
-            Later::Poorer("audio"),
+            refilled.lacks(&written),
+            Some("audio"),
             "other frames are not the first ones"
         );
     }
@@ -249,7 +259,6 @@ mod tests {
     fn a_retransmission_makes_no_version_due() {
         let written = extent(DialogState::Completed, 6, 100, 0);
         let mut again = written.clone();
-        again.messages += 3;
         again.packets += 5;
         assert_eq!(
             again.later(&written),
@@ -273,13 +282,12 @@ mod tests {
     /// Messages that idle compaction dropped are not written over.
     #[test]
     fn a_compacted_call_is_not_written_over_its_whole_trace() {
-        let mut written = extent(DialogState::InCall, 40, 0, 0);
-        written.messages = 40;
-        let mut ended = extent(DialogState::Completed, 42, 0, 0);
-        ended.messages = 22;
+        let written = extent(DialogState::InCall, 40, 0, 0);
+        let mut ended = extent(DialogState::Completed, 90, 0, 0);
+        ended.compacted = 20;
         assert_eq!(
-            ended.later(&written),
-            Later::Poorer("messages"),
+            ended.lacks(&written),
+            Some("messages"),
             "compaction dropped part of the trace"
         );
     }

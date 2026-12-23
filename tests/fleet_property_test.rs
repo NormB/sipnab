@@ -296,26 +296,26 @@ proptest! {
         for a in &held {
             let Some(a_keys) = &a.keys else { continue };
             for leg in legs(&a.call_id, &a.member, a_keys, &held).legs {
-                // The newest record of the leg's call is the one the join
-                // read.
+                // The record the join read: `held` receives one a second.
                 let b = held
                     .iter()
-                    .filter(|h| h.member == leg.member && h.call_id == leg.call_id)
-                    .max_by_key(|h| h.received_at)
+                    .find(|h| h.received_at == leg.received_at)
                     .ok_or_else(|| TestCaseError::fail("a leg is a held record"))?;
                 let b_keys = b.keys.as_ref().ok_or_else(|| TestCaseError::fail("a leg has keys"))?;
                 let back = legs(&b.call_id, &b.member, b_keys, &held);
                 let found = back
                     .legs
                     .iter()
-                    .find(|l| l.member == a.member && l.call_id == a.call_id)
+                    .find(|l| l.received_at == a.received_at)
                     .map(|l| (l.strategy, l.score));
                 // A's own call may be held twice: the join back reads its
                 // newest record, which must be the one this join started
-                // from for the claim to be about the same pair.
+                // from for the claim to be about the same pair. A record with
+                // another start is another call with the Call-ID.
                 let a_is_newest = held
                     .iter()
                     .filter(|h| h.member == a.member && h.call_id == a.call_id)
+                    .filter(|h| h.keys.as_ref().is_some_and(|k| k.first_at == a_keys.first_at))
                     .all(|h| h.received_at <= a.received_at);
                 if a_is_newest {
                     prop_assert_eq!(

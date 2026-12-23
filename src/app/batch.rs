@@ -8458,6 +8458,10 @@ pub struct LiveVconTracker {
     /// was.
     #[cfg(feature = "vcon")]
     extents: std::collections::HashMap<String, WrittenExtent>,
+    /// Call-ID to the Call-IDs of every leg in the call container it was last
+    /// written in, for a `grouping = "call"` rule.
+    #[cfg(feature = "vcon")]
+    groups: std::collections::HashMap<String, Vec<String>>,
     /// Set when a sweep could not write a container it owed, so the run can
     /// end non-zero instead of reporting an export that did not happen.
     failed: bool,
@@ -8494,7 +8498,10 @@ impl LiveVconTracker {
         self.sealed_instances
             .retain(|call_id, _| still_held(call_id));
         #[cfg(feature = "vcon")]
-        self.extents.retain(|call_id, _| still_held(call_id));
+        {
+            self.extents.retain(|call_id, _| still_held(call_id));
+            self.groups.retain(|call_id, _| still_held(call_id));
+        }
     }
 
     /// Record what the containers just written of `dialogs` held.
@@ -8512,7 +8519,7 @@ impl LiveVconTracker {
                 WrittenExtent {
                     extent: Extent::of(dialog, streams.streams_for(&dialog.call_id), audio),
                     at,
-                    withheld: false,
+                    withheld: None,
                 },
             );
         }
@@ -8532,17 +8539,13 @@ impl LiveVconTracker {
         Some((now.later(&written.extent), written.at))
     }
 
-    /// Look at every written call that changed since: one with nothing more to
-    /// say, or whose new version would hold less than the written one, is
-    /// written as it stands. The rest are due again by [`live_vcon_due`].
-    ///
-    /// Returns the calls whose new version is withheld and has not been written
-    /// beside the first yet as they are now.
+    /// Look at every written call that changed since. One with nothing more to
+    /// say than what was written of it is written as it stands; one whose media
+    /// alone went on, which moves no `updated_at`, is due again by
+    /// [`live_vcon_due`], as the other changed ones are.
     #[cfg(feature = "vcon")]
-    #[must_use]
-    fn review(&mut self, dialogs: &DialogStore, streams: &StreamStore, audio: bool) -> Vec<String> {
+    fn review(&mut self, dialogs: &DialogStore, streams: &StreamStore, audio: bool) {
         let mut resumed = Vec::new();
-        let mut withheld = Vec::new();
         for (call_id, at) in &mut self.written {
             let Some(dialog) = dialogs.get_call(call_id) else {
                 continue;
@@ -8551,11 +8554,11 @@ impl LiveVconTracker {
             if !changed && dialog.state().is_final() {
                 continue;
             }
-            let Some(written) = self.extents.get_mut(call_id) else {
+            let Some(written) = self.extents.get(call_id) else {
                 continue;
             };
             let now = Extent::of(dialog, streams.streams_for(call_id), audio);
-            match now.later(&written.extent) {
+            match now.later(written.newest()) {
                 Later::Nothing => {
                     *at = dialog.updated_at;
                     if changed {
@@ -8563,21 +8566,72 @@ impl LiveVconTracker {
                     }
                 }
                 Later::Amend(_) if changed => {}
-                // Media alone moves no `updated_at`.
                 Later::Amend(_) => resumed.push(call_id.clone()),
-                Later::Poorer(what) => {
-                    *at = dialog.updated_at;
-                    if !std::mem::replace(&mut written.withheld, true) {
-                        say_withheld(call_id, what);
-                    }
-                    withheld.push(call_id.clone());
-                }
             }
         }
         for call_id in resumed {
             self.written.remove(&call_id);
         }
-        withheld
+    }
+
+    /// What a container of `legs` written now would lack that the written one
+    /// of the same legs holds: such a version is withheld. `None` for legs no
+    /// sweep wrote together, whose container is another one.
+    #[cfg(feature = "vcon")]
+    fn lacks(
+        &self,
+        legs: &[&crate::sip::dialog::SipDialog],
+        streams: &StreamStore,
+        audio: bool,
+    ) -> Option<&'static str> {
+        let ids = legs.iter().map(|leg| leg.call_id.as_str());
+        let same = match legs.first().and_then(|leg| self.groups.get(&leg.call_id)) {
+            Some(group) => ids.eq(group.iter().map(String::as_str)),
+            None => legs.len() == 1,
+        };
+        if !same {
+            return None;
+        }
+        legs.iter().find_map(|leg| {
+            let written = self.extents.get(&leg.call_id)?;
+            Extent::of(leg, streams.streams_for(&leg.call_id), audio).lacks(&written.extent)
+        })
+    }
+
+    /// Say that a new version of `legs` is withheld, because it would lack
+    /// part of the written one's `what`: once for each written container.
+    #[cfg(feature = "vcon")]
+    fn say_withheld(&self, legs: &[&crate::sip::dialog::SipDialog], what: &str) {
+        let said = legs.iter().any(|leg| {
+            self.extents
+                .get(&leg.call_id)
+                .is_some_and(|written| written.withheld.is_some())
+        });
+        if let (false, Some(leg)) = (said, legs.first()) {
+            crate::app::vcon_versions::note_withheld();
+            let call_id = &leg.call_id;
+            tracing::warn!(
+                "Call-ID '{call_id}' changed after its vCon was written, and part of its {what} is no \
+                 longer held: the written container is kept, because a new one would hold less."
+            );
+        }
+    }
+
+    /// Record that a withheld version of `legs` as they are now was written, so
+    /// the next one waits for something it does not hold.
+    #[cfg(feature = "vcon")]
+    fn record_withheld(
+        &mut self,
+        legs: &[&crate::sip::dialog::SipDialog],
+        streams: &StreamStore,
+        audio: bool,
+    ) {
+        for leg in legs {
+            self.written.insert(leg.call_id.clone(), leg.updated_at);
+            if let Some(written) = self.extents.get_mut(&leg.call_id) {
+                written.withheld = Some(Extent::of(leg, streams.streams_for(&leg.call_id), audio));
+            }
+        }
     }
 
     /// How many dialogs are tracked.
@@ -8649,17 +8703,6 @@ fn release_exported_audio(
     released
 }
 
-/// Count and log that a new version of a written call is withheld, because
-/// part of its `what` is gone.
-#[cfg(feature = "vcon")]
-fn say_withheld(call_id: &str, what: &str) {
-    crate::app::vcon_versions::note_withheld();
-    tracing::warn!(
-        "Call-ID '{call_id}' changed after its vCon was written, and part of its {what} is no \
-         longer held: the written container is kept, because a new one would hold less."
-    );
-}
-
 /// What one container held of its call when a live sweep wrote it.
 #[cfg(feature = "vcon")]
 #[derive(Debug, Clone)]
@@ -8668,9 +8711,16 @@ struct WrittenExtent {
     extent: Extent,
     /// When it was written.
     at: chrono::DateTime<chrono::Utc>,
-    /// Whether a later version was withheld because it would hold less, so it
-    /// is said once.
-    withheld: bool,
+    /// What the last version withheld since held, if one was.
+    withheld: Option<Extent>,
+}
+
+#[cfg(feature = "vcon")]
+impl WrittenExtent {
+    /// What was last written of the call, in the container or beside it.
+    fn newest(&self) -> &Extent {
+        self.withheld.as_ref().unwrap_or(&self.extent)
+    }
 }
 
 /// What the end-of-run vCon export owes, given how the run went.
@@ -8719,10 +8769,9 @@ fn sweep_dialog_store(
     dialog_store.write().compact_idle(now)
 }
 
-/// Whether the live sweeps already wrote this dialog's container and nothing
-/// is due after it: it stands at its current `updated_at`, has nothing more to
-/// say, or could only be written with less in it. The end of the run does not
-/// owe it again.
+/// Whether the live sweeps already wrote all there is to say of this dialog:
+/// it was written at its current `updated_at`, or has nothing more to say. The
+/// end of the run does not owe it again.
 #[cfg(feature = "vcon")]
 fn written_live(
     live: Option<&LiveVconTracker>,
@@ -8732,10 +8781,10 @@ fn written_live(
 ) -> bool {
     live.is_some_and(|t| {
         t.written_at(&dialog.call_id) == Some(dialog.updated_at)
-            || matches!(
-                t.later(dialog, streams, audio),
-                Some((Later::Nothing | Later::Poorer(_), _))
-            )
+            || t.extents.get(&dialog.call_id).is_some_and(|written| {
+                let now = Extent::of(dialog, streams.streams_for(&dialog.call_id), audio);
+                now.later(written.newest()) == Later::Nothing
+            })
     })
 }
 
@@ -9302,11 +9351,8 @@ fn live_target_sweep(
         .iter()
         .map(|(dialog, _)| dialog.call_id.clone())
         .collect();
-    let mut withheld = tracker.review(dialog_store, stream_store, target.carries_audio());
-    // A call the rule selects no more, by a deny header a later message brought
-    // for one, is written nowhere.
-    withheld.retain(|call_id| selected.contains(call_id));
-    write_withheld(cli, target, read, gate, tracker, now, &withheld);
+    let audio = target.carries_audio();
+    tracker.review(dialog_store, stream_store, audio);
     let units = live_units(
         target.grouping,
         target.live,
@@ -9339,6 +9385,8 @@ fn live_target_sweep(
             return (0, selected);
         }
     };
+    let (poorer, units) = part_poorer(Some(tracker), units, stream_store, audio);
+    write_withheld(cli, target, read, gate, tracker, now, &poorer);
     let outcome = write_vcon_containers(
         cli,
         target,
@@ -9359,16 +9407,29 @@ fn live_target_sweep(
         None,
     );
     let written = *outcome.as_ref().unwrap_or_else(|(n, _)| n);
+    // A `live = true` rule writes versions of a call in progress as a matter of
+    // course, without its audio. Only what it wrote of an ended call is a
+    // record that a later version is held to.
     tracker.record_extents(
         units
             .iter()
             .take(written)
             .flat_map(ContainerUnit::legs)
-            .copied(),
+            .copied()
+            .filter(|dialog| !target.live || dialog.state().is_final()),
         stream_store,
-        target.carries_audio(),
+        audio,
         now,
     );
+    for legs in units.iter().take(written).filter_map(|unit| match unit {
+        ContainerUnit::Leg(..) => None,
+        ContainerUnit::Call(group) => Some(&group.legs),
+    }) {
+        let ids: Vec<String> = legs.iter().map(|leg| leg.call_id.clone()).collect();
+        for id in &ids {
+            tracker.groups.insert(id.clone(), ids.clone());
+        }
+    }
     for dialog in units.iter().take(written).flat_map(ContainerUnit::legs) {
         tracker
             .first_written
@@ -9384,9 +9445,34 @@ fn live_target_sweep(
     (settle_live_writes(tracker, &units, dir, outcome), selected)
 }
 
-/// Write what a new version of each of `calls` would hold beside the written
-/// container, as `<container>.withheld`: it lacks part of what that one holds,
-/// so no store gets it, and nothing sipnab saw is lost.
+/// Part `units` into the ones whose new version would hold less than the
+/// written one, by what `tracker` says was written, and the others.
+#[cfg(feature = "vcon")]
+fn part_poorer<'d>(
+    tracker: Option<&LiveVconTracker>,
+    units: Vec<ContainerUnit<'d>>,
+    streams: &StreamStore,
+    audio: bool,
+) -> (Vec<ContainerUnit<'d>>, Vec<ContainerUnit<'d>>) {
+    let Some(tracker) = tracker else {
+        return (Vec::new(), units);
+    };
+    units.into_iter().partition(|unit| {
+        if matches!(unit, ContainerUnit::Leg(_, true)) {
+            return false;
+        }
+        let lacking = tracker.lacks(unit.legs(), streams, audio);
+        if let Some(what) = lacking {
+            tracker.say_withheld(unit.legs(), what);
+        }
+        lacking.is_some()
+    })
+}
+
+/// Write each of `units`, versions that lack part of what the written
+/// container holds, beside that container as `<container>.withheld`: no store
+/// gets it, and nothing sipnab saw is lost. One that could not be written stays
+/// due.
 #[cfg(feature = "vcon")]
 fn write_withheld(
     cli: &Cli,
@@ -9395,13 +9481,8 @@ fn write_withheld(
     gate: Option<&crate::output::persistence::PersistenceGate>,
     tracker: &mut LiveVconTracker,
     now: chrono::DateTime<chrono::Utc>,
-    calls: &[String],
+    units: &[ContainerUnit<'_>],
 ) {
-    let units: Vec<ContainerUnit<'_>> = calls
-        .iter()
-        .filter_map(|call_id| read.dialogs.get_call(call_id))
-        .map(|dialog| ContainerUnit::Leg(dialog, false))
-        .collect();
     if units.is_empty() {
         return;
     }
@@ -9421,25 +9502,38 @@ fn write_withheld(
             withheld: true,
             now,
         },
-        &units,
+        units,
         None,
     );
-    match outcome {
-        Ok(n) => tracing::info!(
-            "Wrote {n} withheld version(s) beside their containers in '{}', as \
-             <container>{}.",
-            target.dir.display(),
-            crate::app::vcon_versions::WITHHELD_SUFFIX
-        ),
-        Err((_, message)) => tracker.fail(&target.say(&message)),
+    let written = *outcome.as_ref().unwrap_or_else(|(n, _)| n);
+    for unit in units.iter().take(written) {
+        tracker.record_withheld(unit.legs(), read.streams, target.carries_audio());
     }
+    if written > 0 {
+        say_written_beside(written, target.dir);
+    }
+    if let Err((_, message)) = outcome {
+        tracker.fail(&target.say(&message));
+    }
+}
+
+/// Log how many withheld versions were written into `dir`.
+#[cfg(feature = "vcon")]
+fn say_written_beside(written: usize, dir: &std::path::Path) {
+    tracing::info!(
+        "Wrote {written} withheld version(s) beside their containers in '{}', as \
+         <container>{}.",
+        dir.display(),
+        crate::app::vcon_versions::WITHHELD_SUFFIX
+    );
 }
 
 /// Every rule's share of a live sweep, then which written calls may give
 /// their retained audio back.
 ///
-/// A call's audio is released only when every inline-audio rule that selects
-/// it has written it at its current `updated_at`. A rule that omits audio, or
+/// A call's audio is released only when every rule that writes audio and selects
+/// it has written it at its current `updated_at`, a `live = true` rule once the
+/// call ended. A rule that omits audio, or
 /// an inline rule whose filter only matches the call later, would otherwise
 /// leave the next inline container with the audio already gone. A call held
 /// back is looked at again on the next sweep.
@@ -9462,43 +9556,55 @@ fn live_rules_sweep(
         return 0;
     }
     let mut written = 0usize;
-    let mut inline_selected: Vec<(usize, Vec<String>)> = Vec::new();
+    // What each rule that writes audio selected.
+    let mut carrying: Vec<(usize, Vec<String>)> = Vec::new();
     for (i, rule) in rules.iter().enumerate() {
         let Some(tracker) = trackers.get_mut(i) else {
             continue;
         };
         let (n, selected) = live_target_sweep(cli, &VconTarget::of(rule), read, gate, tracker, now);
         written = written.saturating_add(n);
-        if rule.audio == RuleAudio::Inline {
-            inline_selected.push((i, selected));
+        if rule.audio != RuleAudio::Omit {
+            carrying.push((i, selected));
         }
     }
-    let Some((first, rest)) = trackers.split_first_mut() else {
-        return written;
-    };
-    let mut candidates = std::mem::take(&mut first.held);
-    candidates.append(&mut first.unreleased);
-    for t in rest.iter_mut() {
+    let mut candidates = trackers
+        .first_mut()
+        .map(|first| std::mem::take(&mut first.held))
+        .unwrap_or_default();
+    for t in trackers.iter_mut() {
         candidates.append(&mut t.unreleased);
     }
     candidates.sort();
     candidates.dedup();
-    for call_id in candidates {
-        let owed = dialog_store.get_call(&call_id).is_some_and(|dialog| {
-            inline_selected.iter().any(|(i, selected)| {
-                let at = if *i == 0 {
-                    first.written_at(&call_id)
-                } else {
-                    rest.get(i - 1).and_then(|t| t.written_at(&call_id))
+    let window = crate::sip::dialog_store::active_idle_window();
+    let owed = |call_id: &String| {
+        dialog_store.get_call(call_id).is_some_and(|dialog| {
+            carrying.iter().any(|(i, selected)| {
+                let (Some(rule), Some(t)) = (rules.get(*i), trackers.get(*i)) else {
+                    return false;
                 };
-                selected.contains(&call_id) && at != Some(dialog.updated_at)
+                selected.contains(call_id)
+                    && (t.written_at(call_id) != Some(dialog.updated_at)
+                        // What it wrote of a call in progress has no audio.
+                        || (rule.live && !dialog.state().is_final())
+                        // Another leg can still make a new version of the
+                        // call's one container due.
+                        || t.groups.get(call_id).is_some_and(|legs| {
+                            legs.iter()
+                                .filter_map(|leg| dialog_store.get_call(leg))
+                                .any(|leg| {
+                                    let own = read.streams.streams_for(&leg.call_id);
+                                    !audio_may_go(leg, own, now, window)
+                                })
+                        }))
             })
-        });
-        if owed {
-            first.held.push(call_id);
-        } else {
-            first.unreleased.push(call_id);
-        }
+        })
+    };
+    let (held, unreleased) = candidates.into_iter().partition(owed);
+    if let Some(first) = trackers.first_mut() {
+        first.held = held;
+        first.unreleased = unreleased;
     }
     written
 }
@@ -9644,9 +9750,7 @@ fn live_single_vcon_sweep(
     // A Call-ID a later call used again names that call once the first left.
     let call_id = dialog.call_id.as_str();
     let streams: Vec<&crate::rtp::stream::RtpStream> = stream_store.streams_for(call_id).collect();
-    // One call to one file: there is no spool to put a withheld version in, and
-    // the warning says it was withheld.
-    let _ = tracker.review(dialog_store, stream_store, true);
+    tracker.review(dialog_store, stream_store, true);
     if !live_vcon_due(
         dialog.state(),
         quiet_since(dialog, &streams),
@@ -9657,8 +9761,24 @@ fn live_single_vcon_sweep(
     ) {
         return 0;
     }
-    if !write_single_vcon(cli, dialog, dialog_store, stream_store, frames_read) {
+    let lacking = tracker.lacks(&[dialog], stream_store, true);
+    if let Some(what) = lacking {
+        tracker.say_withheld(&[dialog], what);
+    }
+    let withheld = lacking.is_some();
+    if !write_single_vcon(
+        cli,
+        dialog,
+        dialog_store,
+        stream_store,
+        frames_read,
+        withheld,
+    ) {
         tracker.failed = true;
+        return 0;
+    }
+    if withheld {
+        tracker.record_withheld(&[dialog], stream_store, true);
         return 0;
     }
     tracker.record(call_id, dialog.updated_at);
@@ -9874,6 +9994,9 @@ fn write_vcon_containers(
             if target.live || first.is_some() {
                 container.updated_at = Some(now.to_rfc3339());
             }
+            if target.live && !ended {
+                crate::output::vcon::note_in_progress(&mut container);
+            }
             // A rule that writes a call from its first message on writes
             // versions as a matter of course; any other says why it wrote
             // the call again.
@@ -9881,9 +10004,9 @@ fn write_vcon_containers(
                 && let Some(before) = batch.before
             {
                 let amends = unit.legs().iter().find_map(|leg| {
-                    match before.later(leg, batch.stream_store, target.carries_audio()) {
-                        Some((Later::Amend(because), at)) => Some((at, because)),
-                        _ => None,
+                    match before.later(leg, batch.stream_store, target.carries_audio())? {
+                        (Later::Amend(because), at) => Some((at, because)),
+                        (Later::Nothing, _) => None,
                     }
                 });
                 if let Some((at, because)) = amends {
@@ -10499,7 +10622,12 @@ impl LegWriter<'_> {
                 let recording = format.recording(decoded_audio, encoded.as_deref());
                 let (name, file) = media_file(target, &dialog.call_id, recording, format)
                     .map_err(|e| (written, e))?;
-                let name = media_name_for(target.dir, name, &file);
+                let name = if batch.withheld {
+                    let uuid = crate::output::vcon::dialog_uuid(dialog, context.capture_id);
+                    withheld_media_name(&name, &uuid)
+                } else {
+                    media_name_for(target.dir, name, &file)
+                };
                 let path = target.dir.join(&name);
                 write_container_atomically(&path, &file).map_err(|e| {
                     (
@@ -10799,21 +10927,11 @@ fn export_target(
         stderr_line!("{message}");
         return false;
     }
+    let audio = target.carries_audio();
     let dialogs: Vec<&crate::sip::dialog::SipDialog> = selection
         .dialogs
         .iter()
         .map(|(dialog, _)| *dialog)
-        .filter(|dialog| {
-            let audio = target.carries_audio();
-            if let Some(tracker) = live
-                && tracker.written_at(&dialog.call_id) != Some(dialog.updated_at)
-                && let Some((Later::Poorer(what), _)) =
-                    tracker.later(dialog, batch.stream_store, audio)
-            {
-                say_withheld(&dialog.call_id, what);
-            }
-            !written_live(live, dialog, batch.stream_store, audio)
-        })
         .collect();
     // Tombstones only on request. Writing them at all reveals that the calls
     // EXISTED, which is a disclosure an operator has to choose -- see
@@ -10826,6 +10944,14 @@ fn export_target(
     let units: Vec<ContainerUnit<'_>> =
         container_units(target.grouping, batch.dialog_store, &dialogs, tombstones)
             .into_iter()
+            // A call container owed for one leg is written with every leg.
+            .filter(|unit| {
+                matches!(unit, ContainerUnit::Leg(_, true))
+                    || unit
+                        .legs()
+                        .iter()
+                        .any(|leg| !written_live(live, leg, batch.stream_store, audio))
+            })
             .filter(|unit| {
                 let before = unit
                     .key()
@@ -10835,19 +10961,27 @@ fn export_target(
                 sealed_write_allowed(target, unit, before, true)
             })
             .collect();
-    let written = match write_vcon_containers(
-        cli,
-        target,
-        &VconBatch {
-            suppressed_by_deny,
-            first_written: live.map(|t| &t.first_written),
-            before: live,
-            sealed_instances: live.map(|t| &t.sealed_instances),
-            ..*batch
-        },
-        &units,
-        redactor,
-    ) {
+    let (poorer, units) = part_poorer(live, units, batch.stream_store, audio);
+    let batch = VconBatch {
+        suppressed_by_deny,
+        first_written: live.map(|t| &t.first_written),
+        before: live,
+        sealed_instances: live.map(|t| &t.sealed_instances),
+        ..*batch
+    };
+    let beside = VconBatch {
+        withheld: true,
+        before: None,
+        ..batch
+    };
+    let outcome =
+        write_vcon_containers(cli, target, &beside, &poorer, redactor).and_then(|beside| {
+            if beside > 0 {
+                say_written_beside(beside, target.dir);
+            }
+            write_vcon_containers(cli, target, &batch, &units, redactor)
+        });
+    let written = match outcome {
         Ok(n) => n,
         Err((_, message)) => {
             stderr_line!("{}", target.say(&message));
@@ -11076,6 +11210,24 @@ fn media_name_for(dir: &std::path::Path, name: String, file: &[u8]) -> String {
         Some((stem, extension)) => format!("{stem}-{short}.{extension}"),
         None => format!("{name}-{short}"),
     }
+}
+
+/// The name of the audio file of a withheld version of the call `uuid`, whose
+/// audio file is `name`: one name for each call, so the next withheld version
+/// writes over it. An encrypted file's own name is its hash, another one at
+/// each write.
+#[cfg(feature = "vcon")]
+fn withheld_media_name(name: &str, uuid: &str) -> String {
+    let (stem, extension) = match name.strip_suffix(".jwe") {
+        Some(inner) => {
+            let format = inner.rsplit('.').next().unwrap_or_default();
+            (uuid, format!("{format}.jwe"))
+        }
+        None => name
+            .rsplit_once('.')
+            .map_or((name, String::new()), |(stem, ext)| (stem, ext.to_owned())),
+    };
+    format!("{stem}-withheld.{extension}")
 }
 
 /// Where a rule writes the container with `uuid` of the call `call_id` in
@@ -11406,14 +11558,28 @@ fn export_vcon(
     if written_live(live, dialog, stream_store, true) {
         return true;
     }
-    write_single_vcon(cli, dialog, dialog_store, stream_store, frames_read)
+    let lacking = live.and_then(|t| t.lacks(&[dialog], stream_store, true));
+    if let (Some(tracker), Some(what)) = (live, lacking) {
+        tracker.say_withheld(&[dialog], what);
+    }
+    let withheld = lacking.is_some();
+    write_single_vcon(
+        cli,
+        dialog,
+        dialog_store,
+        stream_store,
+        frames_read,
+        withheld,
+    )
 }
 
 /// Build the `--export-vcon` container for `dialog` and write it to
 /// `--vcon-out`, atomically, or to stdout; say on stderr why it did not.
 ///
 /// THE single-call writer: the end-of-run export and every live sweep call
-/// it, so the container is the same whichever of them wrote it.
+/// it, so the container is the same whichever of them wrote it. A `withheld`
+/// one, which lacks part of what the written one holds, goes beside
+/// `--vcon-out` as `<file>.withheld`, and nowhere on stdout.
 ///
 /// The capture's blind spots are read here rather than reused from
 /// `--analyze`, because `--export-vcon` does not require `--analyze` (see
@@ -11426,7 +11592,11 @@ fn write_single_vcon(
     dialog_store: &DialogStore,
     stream_store: &StreamStore,
     frames_read: u64,
+    withheld: bool,
 ) -> bool {
+    if withheld && cli.output_args.vcon_out.is_none() {
+        return true;
+    }
     let call_id = dialog.call_id.as_str();
     let facts = crate::analysis::CaptureFacts::observed(dialog_store, stream_store, frames_read);
     let analysis = crate::analysis::analyze_blind_spots(&facts);
@@ -11506,6 +11676,11 @@ fn write_single_vcon(
     let Some(path) = cli.output_args.vcon_out.as_deref() else {
         return write_stdout(&json);
     };
+    let mut path = path.as_os_str().to_owned();
+    if withheld {
+        path.push(crate::app::vcon_versions::WITHHELD_SUFFIX);
+    }
+    let path = std::path::Path::new(&path);
     // Atomic for the sake of the sentence below: `std::fs::write` truncates
     // the destination before it fills it, so "Nothing was exported" would be
     // false exactly when it is printed -- the operator's previous export would

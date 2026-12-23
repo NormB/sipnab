@@ -3681,7 +3681,9 @@ fn compact_dialog(dialog: &mut SipDialog, now: chrono::DateTime<chrono::Utc>) ->
         keep_this
     });
     dialog.messages.shrink_to_fit();
-    before - dialog.messages.len()
+    let dropped = before - dialog.messages.len();
+    dialog.messages_compacted += dropped;
+    dropped
 }
 
 /// Open a dialog from the first message seen for its key: the rule both

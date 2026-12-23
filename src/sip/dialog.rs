@@ -342,6 +342,8 @@ pub struct SipDialog {
     /// `Canceled` ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1)),
     /// on the capture clock: see [`Self::state_at`] and [`update_state`].
     pub(crate) cancel_seen_at: Option<DateTime<Utc>>,
+    /// Messages idle compaction dropped from [`Self::messages`].
+    pub(crate) messages_compacted: usize,
     /// Whether an INVITE without a `To` tag, one that asks for a call, was seen.
     pub(crate) opening_invite_seen: bool,
     /// The CSeq numbers of the re-INVITEs this dialog carried: INVITE
@@ -765,6 +767,7 @@ impl SipDialog {
             bye_seen: false,
             reinvite_cseqs: Vec::new(),
             cancel_seen_at: None,
+            messages_compacted: 0,
             opening_invite_seen: crate::sip::call_reuse::is_opening_invite(msg),
         })
     }

@@ -39,7 +39,7 @@
 //! What the store holds is known from two sources. The answer to an accepted
 //! container names its place and version (`Location`, `ETag`), which the
 //! forwarder keeps in the delivered directory as `<uuid>.etag` with what the
-//! container held ([`Receipt`]); the key then needs no scope but the one to
+//! container held (a `Receipt`); the key then needs no scope but the one to
 //! write. Without it the forwarder reads the stored vCon, which needs a key
 //! that may.
 //!
@@ -1779,6 +1779,10 @@ impl Forwarder {
         let compared = match (&stored.contents, stored.bytes.is_empty()) {
             (Some(contents), _) => self.compare(bytes, contents),
             (None, true) => Compared::More,
+            // Nobody without the key can compare two encrypted versions. The
+            // rule that writes both under one uuid writes no version that
+            // holds less, and a replace URL is the operator's word to replace.
+            (None, false) if target.is_some() && Contents::read(bytes).is_none() => Compared::More,
             (None, false) => Compared::Neither("the stored vCon is encrypted".to_owned()),
         };
         let endpoint = target.or(stored.endpoint);
@@ -1828,7 +1832,7 @@ impl Forwarder {
         };
         if stored.covers(&ours) {
             Compared::Held
-        } else if ours.covers(stored) {
+        } else if ours.covers(stored) || ours.takes_over(stored) {
             Compared::More
         } else {
             Compared::Neither(format!(
