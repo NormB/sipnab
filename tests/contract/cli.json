@@ -160,6 +160,18 @@
           "value": "<DIR>",
           "values": null
         },
+        "--api-insecure-plain-http-on-network": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
         "--api-key": {
           "default": null,
           "env": "SIPNAB_API_KEY",
@@ -1752,6 +1764,18 @@
           "value": "<DIR>",
           "values": null
         },
+        "--mcp-insecure-plain-http-on-network": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
         "--mcp-max-body-bytes": {
           "default": null,
           "env": null,
@@ -2040,6 +2064,18 @@
           "short": null,
           "value": "<FILE>",
           "values": null
+        },
+        "--metrics-insecure-plain-http-on-network": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
         },
         "--metrics-max-conn": {
           "default": null,

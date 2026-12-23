@@ -90,6 +90,10 @@ fi
 # which is the correct policy and not something to work around: the key is
 # supplied instead. It is read from the secrets dir rather than passed as an
 # environment variable so it does not show up in `docker inspect`.
+# Both doors listen on 0.0.0.0 inside the container, and the compose file
+# publishes them on HARNESS_BIND, loopback unless you change it. The harness
+# has no certificate, so both need the option for plain HTTP; sipnab logs a
+# warning for each at every start. This is a test bench, not a deployment.
 API_KEY_FILE="${API_KEY_FILE:-/run/secrets/api.key}"
 API_ARGS=""
 if [ -n "$API_BIND" ]; then
@@ -99,7 +103,7 @@ if [ -n "$API_BIND" ]; then
     fi
     SIPNAB_API_KEY="$(cat "$API_KEY_FILE")"
     export SIPNAB_API_KEY
-    API_ARGS="--api $API_BIND"
+    API_ARGS="--api $API_BIND --api-insecure-plain-http-on-network"
     echo "sipnab${NODE_NAME:+ [$NODE_NAME]}: REST API on $API_BIND (authenticated)"
 fi
 
@@ -132,6 +136,7 @@ exec sipnab \
     $HEP_ARGS \
     --mcp --mcp-transport http \
     --mcp-bind "$BIND" \
+    --mcp-insecure-plain-http-on-network \
     --mcp-signing-key-file "$SIGNING_KEY_FILE" \
     --mcp-allowed-host "$ALLOWED_HOST" \
     --portrange "$PORTRANGE" \

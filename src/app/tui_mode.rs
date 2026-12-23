@@ -1213,6 +1213,7 @@ fn start_tui_servers(
             api_allowed_hosts: cli.api_allowed_hosts(config),
             metrics_allowed_hosts: cli.metrics_allowed_hosts(config),
             api_console: cli.api_console(config),
+            plain_http: cli.plain_http(config),
             hep_listening: cli.hep_listen(config).is_some(),
             api_tls: cli.api_tls_files(config),
             mcp_tls: cli.mcp_tls_files(config),

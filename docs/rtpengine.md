@@ -147,10 +147,11 @@ Each relay host runs sipnab against its **own local** relay:
 ```bash
 # The same command on relay-a, relay-b and relay-c. Each asks only its own relay.
 # The API binds to a non-loopback address so that another machine can query it.
-# sipnab refuses a non-loopback API bind without authentication, so --api-key
-# is required.
+# sipnab refuses a non-loopback API bind without authentication and without
+# HTTPS, so the key and the certificate are required.
 sudo sipnab -d eth0 --rtpengine-control 127.0.0.1:22222 \
-  --api 0.0.0.0:8080 --api-key "$SIPNAB_API_KEY"
+  --api 0.0.0.0:8443 --api-key "$SIPNAB_API_KEY" \
+  --api-tls-cert /etc/sipnab/api.pem --api-tls-key /etc/sipnab/api.key
 ```
 
 The queries below need the address, the key and a Call-ID. Set them once, on
@@ -194,7 +195,7 @@ steered the call to.
 **First, ask the proxy which relay has it.**
 
 ```bash
-curl -fsS -H "$AUTH" "http://proxy:8080/v1/dialogs/$CALL_ID" \
+curl -fsS --cacert ca.pem -H "$AUTH" "https://proxy:8443/v1/dialogs/$CALL_ID" \
   | jq -r '.sdp_timeline[0] | "\(.media_addr):\(.media_port)"'
 # 192.0.2.40:38664
 ```
@@ -202,7 +203,7 @@ curl -fsS -H "$AUTH" "http://proxy:8080/v1/dialogs/$CALL_ID" \
 **Then ask that one relay, and no others.**
 
 ```bash
-curl -fsS -H "$AUTH" "http://192.0.2.40:8080/v1/dialogs/$CALL_ID" | jq '.streams'
+curl -fsS --cacert ca.pem -H "$AUTH" "https://192.0.2.40:8443/v1/dialogs/$CALL_ID" | jq '.streams'
 ```
 
 A relay that never carried the call answers **404**. A relay that carried the
@@ -214,7 +215,7 @@ Every node stamps its answers with its own `capture_identity`. It carries the
 host name:
 
 ```bash
-curl -fsS -H "$AUTH" "http://192.0.2.40:8080/v1/stats" | jq -c '.capture_identity'
+curl -fsS --cacert ca.pem -H "$AUTH" "https://192.0.2.40:8443/v1/stats" | jq -c '.capture_identity'
 # {"dialog_generation":412,"instance":"9e22818dfa9f0a876b200-2","node":"relay-a","stream_generation":0}
 ```
 

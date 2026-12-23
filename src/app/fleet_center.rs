@@ -1529,21 +1529,8 @@ fn check_private(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The refusal for serving plain HTTP on `addr`, or `None`.
-///
-/// Members send their inventory and their bearer token to the center, so
-/// the center serves HTTPS, except on a loopback address, where nothing
-/// crosses a network.
-#[must_use]
-pub fn plain_http_refusal(addr: std::net::SocketAddr, tls: bool) -> Option<String> {
-    if tls || addr.ip().is_loopback() {
-        return None;
-    }
-    Some(format!(
-        "--listen {addr} without --tls-cert and --tls-key would take members' tokens and \
-         inventories in plain HTTP; plain HTTP is refused except on loopback"
-    ))
-}
+/// The center's name in the rule for plain HTTP.
+const FLEET_CENTER: crate::plain_http::HttpListener = crate::plain_http::HttpListener::FleetCenter;
 
 /// What the center's client-certificate refusals call its flags.
 const FLEET_CLIENT_AUTH_LABELS: crate::cli::ClientAuthLabels<'static> =
@@ -1578,6 +1565,9 @@ pub struct ServeArgs {
     /// `--tls-client-ca` and `--tls-client-auth`: the member certificates
     /// the HTTPS handshake asks for.
     pub client_auth: crate::config::ClientCertAuth,
+    /// `--insecure-plain-http-on-network`: the plain HTTP the center may
+    /// serve.
+    pub plain_http: crate::plain_http::PlainHttp,
     /// `--retention-hours`: how long call records wait in the intake and
     /// heartbeats are kept in the history store.
     pub retention_hours: u64,
@@ -2377,7 +2367,9 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         (None, None) => false,
         _ => return Err("--tls-cert and --tls-key go together".to_string()),
     };
-    if let Some(refusal) = plain_http_refusal(addr, tls) {
+    // Refused before any file is read. `prepare_listener` applies the same
+    // rule when it binds, and logs the warning.
+    if let Some(refusal) = args.plain_http.refusal(FLEET_CENTER, addr, tls) {
         return Err(refusal);
     }
     crate::cli::client_auth_problem(FLEET_CLIENT_AUTH_LABELS, &args.client_auth, tls)?;
@@ -2417,6 +2409,8 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         allowed_hosts: args.allowed_hosts.clone(),
         // The fleet center serves its own routes, not the capture API's.
         console: false,
+        listener: FLEET_CENTER,
+        plain_http: args.plain_http,
     };
     // The last step as the starting user: the TLS files are read and the
     // port is bound, which a port below 1024 needs root for.
@@ -6351,26 +6345,6 @@ mod tests {
         );
         Ok(())
     }
-
-    /// Plain HTTP is refused on any address but loopback; HTTPS anywhere.
-    #[test]
-    fn plain_http_is_refused_except_on_loopback() -> Result<(), TestError> {
-        for (addr, tls, refused) in [
-            ("127.0.0.1:8443", false, false),
-            ("[::1]:8443", false, false),
-            ("192.0.2.10:8443", false, true),
-            ("0.0.0.0:8443", false, true),
-            ("192.0.2.10:8443", true, false),
-            ("0.0.0.0:8443", true, false),
-        ] {
-            let got = plain_http_refusal(addr.parse()?, tls);
-            assert_eq!(got.is_some(), refused, "{addr} tls={tls}: {got:?}");
-            if let Some(why) = got {
-                assert!(why.contains("--tls-cert"), "{why}");
-            }
-        }
-        Ok(())
-    }
 }
 
 /// How the center runs: forgetting, silence after an outage, a store that
@@ -8581,16 +8555,6 @@ mod behavior_tests {
         reg.commit(p);
         let v = reg.report(t("2026-11-07T12:00:00Z")?, 3, 72);
         assert_eq!(v["members"][0]["seconds_since_heartbeat"], 0, "{v}");
-        Ok(())
-    }
-
-    /// Plain HTTP on a routable IPv6 address is refused.
-    #[test]
-    fn edge_plain_http_on_routable_ipv6_is_refused() -> Result<(), TestError> {
-        assert!(
-            plain_http_refusal("[2001:db8::1]:8444".parse()?, false).is_some(),
-            "routable IPv6"
-        );
         Ok(())
     }
 

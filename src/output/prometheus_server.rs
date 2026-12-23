@@ -110,6 +110,9 @@ pub struct MetricsAccess {
     /// ([`crate::host_allowlist`]: loopback names and the bound address by
     /// default); a literal `*` disables the check.
     pub allowed_hosts: Vec<String>,
+    /// The plain HTTP the endpoint may serve. The default allows it on
+    /// loopback only.
+    pub plain_http: crate::plain_http::PlainHttp,
 }
 
 /// Start a standalone Prometheus metrics HTTP server in a background thread.
@@ -143,8 +146,9 @@ pub struct MetricsAccess {
 /// # Errors
 ///
 /// Fails when the bind is non-loopback with no `basic_auth` configured
-/// (fail-closed policy, SN-02), when the TCP listener cannot be bound, or
-/// when the server thread cannot be spawned.
+/// (fail-closed policy, SN-02), or with neither `tls` nor
+/// `access.plain_http` allowing it, when the TCP listener cannot be bound,
+/// or when the server thread cannot be spawned.
 ///
 /// # Side effects
 ///
@@ -152,7 +156,7 @@ pub struct MetricsAccess {
 /// turn spawns one short-lived `metrics-conn` thread per accepted
 /// connection (bounded by the connection gate; excess connections get an
 /// immediate 503, or a closed connection over HTTPS), logs the bound address,
-/// and warns when Basic auth is used on a non-loopback bind without TLS. The
+/// and warns when plain HTTP is allowed off loopback. The
 /// loop exits on shutdown request.
 pub fn start_metrics_server(
     bind_addr: SocketAddr,
@@ -166,6 +170,7 @@ pub fn start_metrics_server(
     let MetricsAccess {
         basic_auth,
         allowed_hosts,
+        plain_http,
     } = access;
     // Fail closed on a non-loopback bind without authentication, matching
     // the REST API and MCP HTTP transports (SN-02). An unauthenticated
@@ -178,13 +183,13 @@ pub fn start_metrics_server(
              127.0.0.1, or set credentials to publish on a routable address."
         );
     }
-    if tls.is_none() && !bind_addr.ip().is_loopback() {
-        tracing::warn!(
-            "metrics server bound non-loopback ({bind_addr}) with Basic auth only — \
-             credentials are base64-encoded, not encrypted; serve HTTPS with \
-             --metrics-tls-cert/--metrics-tls-key or terminate TLS upstream."
-        );
-    }
+    plain_http
+        .check(
+            crate::plain_http::HttpListener::Metrics,
+            bind_addr,
+            tls.is_some(),
+        )
+        .map_err(anyhow::Error::msg)?;
 
     let listener = TcpListener::bind(bind_addr)
         .map_err(|e| anyhow::anyhow!("Failed to bind metrics server on {bind_addr}: {e}"))?;
@@ -1158,7 +1163,7 @@ mod tests {
             Arc::new(RwLock::new(StreamStore::new(10))),
             MetricsAccess {
                 basic_auth: Some("user:pass".to_string()),
-                allowed_hosts: Vec::new(),
+                ..MetricsAccess::default()
             },
             None,
             None,
@@ -1215,7 +1220,7 @@ mod tests {
     fn a_request_head_past_the_bound_is_refused() -> Result<(), TestError> {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
-            allowed_hosts: Vec::new(),
+            ..MetricsAccess::default()
         })?;
         let bound = usize::try_from(MAX_REQUEST_HEAD_BYTES)?;
         let head = |pad: usize| {
@@ -1252,7 +1257,7 @@ mod tests {
     fn a_host_not_on_the_allowlist_is_refused_before_the_credential() -> Result<(), TestError> {
         let addr = host_test_server(MetricsAccess {
             basic_auth: Some("user:pass".to_string()),
-            allowed_hosts: Vec::new(),
+            ..MetricsAccess::default()
         })?;
         let port = addr.port();
         let creds = "Authorization: Basic dXNlcjpwYXNz\r\n";
@@ -1306,6 +1311,7 @@ mod tests {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
             allowed_hosts: vec!["prometheus-target.example".to_string()],
+            ..MetricsAccess::default()
         })?;
         let resp = http_request(
             addr,
@@ -1319,6 +1325,7 @@ mod tests {
         let addr = host_test_server(MetricsAccess {
             basic_auth: None,
             allowed_hosts: vec!["*".to_string()],
+            ..MetricsAccess::default()
         })?;
         let resp = http_request(
             addr,
@@ -1373,26 +1380,27 @@ mod tests {
         Ok(())
     }
 
-    /// A non-loopback bind is allowed once a credential is configured.
+    /// A credential alone does not open a non-loopback bind: it needs TLS or
+    /// the option for plain HTTP as well.
     #[test]
-    fn allows_non_loopback_bind_with_auth() -> Result<(), TestError> {
+    fn a_non_loopback_bind_with_auth_needs_tls_or_the_option() -> Result<(), TestError> {
         let bind: SocketAddr = "0.0.0.0:0".parse()?;
-        let handle = start_metrics_server(
-            bind,
-            Arc::new(RwLock::new(DialogStore::new(10, false))),
-            Arc::new(RwLock::new(StreamStore::new(10))),
-            MetricsAccess {
-                basic_auth: Some("user:pass".to_string()),
-                allowed_hosts: Vec::new(),
-            },
-            None,
-            None,
-            DEFAULT_MAX_CONCURRENT_CONNECTIONS,
-        );
-        assert!(
-            handle.is_ok(),
-            "auth-configured non-loopback bind should start"
-        );
+        for on_network in [false, true] {
+            let handle = start_metrics_server(
+                bind,
+                Arc::new(RwLock::new(DialogStore::new(10, false))),
+                Arc::new(RwLock::new(StreamStore::new(10))),
+                MetricsAccess {
+                    basic_auth: Some("user:pass".to_string()),
+                    plain_http: crate::plain_http::PlainHttp { on_network },
+                    ..MetricsAccess::default()
+                },
+                None,
+                None,
+                DEFAULT_MAX_CONCURRENT_CONNECTIONS,
+            );
+            assert_eq!(handle.is_ok(), on_network, "on_network: {on_network}");
+        }
         Ok(())
     }
 

@@ -440,7 +440,8 @@ the run used.
   address or name members use, its key readable by the center's user only, and
   the certificate of the issuing CA on each member. The center refuses plain HTTP on
   any address but loopback, because members send their token and their
-  inventory.
+  inventory. Behind a TLS proxy in another container,
+  `--insecure-plain-http-on-network` allows it, with a warning at each start.
 - **A signing key for the center**, in a file only the center's user can read.
   The center mints and verifies member tokens with it. It is not any member's
   REST API key.
@@ -3786,12 +3787,12 @@ Each output below comes from the same run.
   400 {"detail":"line 2: not a record: expected ident at line 1 column 2","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
   ```
 
-- **`plain HTTP is refused except on loopback`.** The command line names an
-  address other than loopback and no `--tls-cert` and `--tls-key`. It exits
-  `2` before it creates the store:
+- **`is not a loopback address and has no certificate`.** The command line
+  names an address other than loopback and no `--tls-cert` and `--tls-key`. It
+  exits `2` before it creates the store:
 
   ```text
-  sipnab fleet serve: --listen 192.0.2.10:8444 without --tls-cert and --tls-key would take members' tokens and inventories in plain HTTP; plain HTTP is refused except on loopback
+  sipnab fleet serve: fleet center refuses to start: --listen 192.0.2.10:8444 is not a loopback address and has no certificate, so tokens and call data would cross the network in plain HTTP. To serve HTTPS, use: --listen 192.0.2.10:8444 --tls-cert cert.pem --tls-key key.pem. To serve plain HTTP behind a TLS proxy, as in a container, use: --listen 192.0.2.10:8444 --insecure-plain-http-on-network
   ```
 
 - **`can be read or written by other users`.** Other users can read the store

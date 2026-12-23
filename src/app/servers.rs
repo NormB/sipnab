@@ -57,6 +57,9 @@ pub struct Selection {
     /// `[api] console`, default off). Resolved by the caller with
     /// `cli.api_console(config)`.
     pub api_console: bool,
+    /// The plain HTTP each listener may serve, resolved by the caller with
+    /// `cli.plain_http(config)`.
+    pub plain_http: crate::plain_http::PlainHttpListeners,
     /// Whether this run starts a HEP listener, resolved by the caller with
     /// `cli.hep_listen(config).is_some()` (`--hep-listen` / `[hep] listen`).
     pub hep_listening: bool,
@@ -608,6 +611,7 @@ pub fn start_servers(
             crate::output::prometheus_server::MetricsAccess {
                 basic_auth: auth,
                 allowed_hosts: selection.metrics_allowed_hosts.clone(),
+                plain_http: selection.plain_http.metrics,
             },
             // Cloned, not moved: the API and MCP doors below read the same
             // meter, and one capture has one queue.
@@ -856,6 +860,8 @@ pub fn start_servers(
             client_auth: selection.api_client_auth.clone(),
             allowed_hosts: selection.api_allowed_hosts.clone(),
             console: selection.api_console,
+            listener: crate::plain_http::HttpListener::RestApi,
+            plain_http: selection.plain_http.api,
         };
         // Vet the config and bind NOW, on the caller's thread: a bind failure
         // (port already in use) logged from the detached servers thread is
@@ -1106,7 +1112,12 @@ pub fn start_servers(
                     &selection.mcp_client_auth,
                 )?;
                 let auth = resolve_mcp_verifier_config(cli);
-                let listener = crate::mcp::transport::bind_http(bind, &auth, tls.is_some())?;
+                let listener = crate::mcp::transport::bind_http(
+                    bind,
+                    &auth,
+                    tls.is_some(),
+                    selection.plain_http.mcp,
+                )?;
                 Some(Prepared::McpHttp {
                     server: Box::new(new_server()),
                     listener,
@@ -1335,6 +1346,7 @@ mod tests {
             api_allowed_hosts: Vec::new(),
             metrics_allowed_hosts: Vec::new(),
             api_console: false,
+            plain_http: crate::plain_http::PlainHttpListeners::default(),
             hep_listening: false,
             api_tls: (None, None),
             mcp_tls: (None, None),

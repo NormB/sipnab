@@ -401,6 +401,8 @@ pub mod mermaid;
 pub mod output;
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 pub mod parallel;
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+pub mod plain_http;
 #[doc(hidden)]
 #[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
 pub mod privilege;

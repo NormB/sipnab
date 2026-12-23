@@ -758,6 +758,12 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/mcp-deploy.md",
             "docs/prometheus-metrics.md",
             "website/content/docs/metrics.md",
+            "docs/examples.md",
+            "docs/rtpengine.md",
+            "docs/run-as-a-service.md",
+            "website/content/docs/cookbook.md",
+            "website/content/docs/rtpengine.md",
+            "website/content/docs/run-as-a-service.md",
         ],
     ),
     // `llvm-symbolizer --obj` and `dwarfdump --uuid`, named by the

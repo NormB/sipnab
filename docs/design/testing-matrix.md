@@ -49,7 +49,7 @@ was driving all of them.
 
 | Surface | Rows | `e2e` | `parsed` | `referenced` | `none` |
 |---|---|---|---|---|---|
-| CLI flags | 429 | 360 | 26 | 43 | 0 |
+| CLI flags | 432 | 361 | 26 | 45 | 0 |
 | HTTP routes | 54 | 54 | -- | 0 | 0 |
 | MCP tools | 82 | 82 | -- | 0 | 0 |
 
@@ -57,15 +57,15 @@ was driving all of them.
 
 ## What a person found that the detector could not
 
-The generator understates. Of the 43 flags it could only call
-`referenced`, a read of the tests found 82 with a real behavior test --
+The generator understates. Of the 45 flags it could only call
+`referenced`, a read of the tests found 85 with a real behavior test --
 evidence that arrives through a config-file equivalent sharing the flag's
 resolver, through a golden file, or through a library-level test, none of
 which a token search can see.
 
 | Audited verdict | Flags | What it means |
 |---|---|---|
-| `behavior` | 82 | a test asserts an observable effect; it fails if the flag stops working |
+| `behavior` | 85 | a test asserts an observable effect; it fails if the flag stops working |
 | `parse-only` | 13 | a test drives it through clap and asserts nothing downstream |
 | `mention-only` | 4 | the token appears; nothing exercises it |
 
@@ -295,7 +295,8 @@ behind them.
 | `--metrics-allowed-host` |  | `HOST` | Network listeners | e2e | `tests/doc_commands_run_test.rs` |  |  |
 | `--metrics-tls-cert` |  | `FILE` | Network listeners | e2e | `tests/cli_help_test.rs`, `tests/config_cli_flag_values_test.rs` +3 | **behavior** | metrics_tls_flags_serve_https (tests/listener_tls_test.rs): /metrics 200 in the Prometheus text format over HTTPS; plain HTTP not served; an untrusting client fails the handshake; a silent client does not block another; Basic auth 401/200 over HTTPS; the plaintext-credential warning fires only without TLS; one flag alone, missing file, world-readable key, mismatched key refused at startup; refused without --metrics; a flag replaces [metrics] tls_cert (config_keys::a_flag_replaces_its_own_key) |
 | `--metrics-tls-key` |  | `FILE` | Network listeners | e2e | `tests/config_cli_flag_values_test.rs`, `tests/privilege_drop_test.rs` +1 | **behavior** | same tests; metrics_a_world_readable_key_is_refused_naming_it and metrics_a_key_that_is_not_the_certificates_is_refused name the key file |
-| `--api` |  | `ADDR` | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/app_servers_wiring_test.rs` +20 |  |  |
+| `--metrics-insecure-plain-http-on-network` |  |  | Network listeners | referenced | `src/plain_http.rs`, `tests/listener_tls_test.rs` | **behavior** | metrics_plain_http_off_loopback_needs_the_option_and_warns (tests/listener_tls_test.rs): refused without it, starts and warns with it |
+| `--api` |  | `ADDR` | Network listeners | e2e | `tests/actions_journal_rest_test.rs`, `tests/api_test.rs` +21 |  |  |
 | `--api-key` |  | `KEY` | Network listeners | e2e | `tests/actions_optin_rest_test.rs`, `tests/api_test.rs` +11 | **behavior** | auth_accepts_correct_bearer_and_rejects_everything_else (tests/api_test.rs): 200 vs 401 across five shapes |
 | `--api-signing-key` |  | `KEY` | Network listeners | e2e | `tests/actions_cli_test.rs`, `tests/actions_journal_rest_test.rs` +11 | **behavior** | seven tests in tests/api_token_test.rs: expiry, forgery, tampering, rotation, scope |
 | `--api-signing-key-file` |  | `FILE` | Network listeners | e2e | `tests/cli_flag_behavior_test.rs`, `tests/fleet_inventory_test.rs` +2 |  |  |
@@ -305,6 +306,7 @@ behind them.
 | `--api-tls-key` |  | `FILE` | Network listeners | e2e | `tests/api_test.rs`, `tests/config_cli_flag_values_test.rs` +4 | **behavior** | same tests; unit api_tls_refuses_a_world_readable_key and api_tls_refuses_a_key_file_with_no_private_key; one_tls_flag_alone_fails_fast_naming_it covers the key without the cert |
 | `--api-tls-client-ca` |  | `FILE` | Network listeners | e2e | `tests/config_cli_flag_values_test.rs`, `tests/listener_tls_test.rs` | **behavior** | client_certs: no certificate, another CA's, expired, not yet valid and serverAuth-only refused with the logged reason; a good one served and logged; certificate without token is 401; startup refusals; unit tls_listener tests cover several CAs in one file, intermediates, self-signed, CA-as-client, TLS 1.2, one second past expiry, unicode and empty names, empty, corrupt, unreadable and world-writable CA files |
 | `--api-tls-client-auth` |  | `MODE` | Network listeners | e2e | `tests/listener_tls_test.rs` | **behavior** | optional serves no certificate and refuses a bad one; off overrides a config-file CA and logs that the CA is not read; required without a CA refused at startup |
+| `--api-insecure-plain-http-on-network` |  |  | Network listeners | e2e | `tests/api_test.rs`, `tests/archive_password_test.rs` | **behavior** | plain_http_off_loopback_is_refused_with_both_commands: exit 2 without it; the_plain_http_option_warns_at_the_start: the flag and the config key start the API on 0.0.0.0 and warn (tests/api_test.rs) |
 | `--api-max-conn` |  | `N` | Network listeners | e2e | `tests/api_test.rs` | **parse-only** | DoS BOUND. Asserts the server still serves with the flag set; the 503 saturation path is untested |
 | `--api-allowed-host` |  | `HOST` | Network listeners | e2e | `tests/api_test.rs`, `tests/doc_commands_run_test.rs` |  |  |
 | `--api-console` |  |  | Network listeners | e2e | `tests/api_test.rs`, `tests/tui_lost_terminal_test.rs` | **behavior** | api_console_serves_the_page, the_console_is_not_served_without_the_flag, the_console_config_key_turns_it_on_and_the_flag_overrides_it (tests/api_test.rs): 200 with the flag or the [api] console key, 404 without and with =false over the key; a rebound Host is 403; the page needs no token and /v1/ still does |
@@ -328,6 +330,7 @@ behind them.
 | `--mcp-tls-key` |  | `FILE` | MCP (Model Context Protocol) | e2e | `tests/config_cli_flag_values_test.rs`, `tests/privilege_drop_test.rs` | **behavior** | same tests; mcp_a_world_readable_key_is_refused_naming_it and mcp_a_key_that_is_not_the_certificates_is_refused name the key file |
 | `--mcp-tls-client-ca` |  | `FILE` | MCP (Model Context Protocol) | e2e | `tests/config_cli_flag_values_test.rs`, `tests/listener_tls_test.rs` | **behavior** | no certificate, another CA's and expired refused; a good one served and named in the audit record as client-cert=; [mcp] tls_client_ca key; refused on stdio |
 | `--mcp-tls-client-auth` |  | `MODE` | MCP (Model Context Protocol) | e2e | `tests/listener_tls_test.rs` | **behavior** | optional serves an agent without a certificate; optional without a CA refused at startup |
+| `--mcp-insecure-plain-http-on-network` |  |  | MCP (Model Context Protocol) | referenced | `src/cli.rs`, `src/plain_http.rs` +1 | **behavior** | mcp_plain_http_off_loopback_needs_the_option_and_warns (tests/listener_tls_test.rs): refused without it, starts and warns with it |
 | `--mcp-signing-key` |  | `KEY` | MCP (Model Context Protocol) | e2e | `tests/mcp_http_test.rs`, `tests/mcp_scope_test.rs` +1 |  |  |
 | `--mcp-signing-key-file` |  | `FILE` | MCP (Model Context Protocol) | e2e | `tests/cli_flag_behavior_test.rs`, `tests/mcp_token_rotation_test.rs` +1 |  |  |
 | `--mcp-revoked-file` |  | `FILE` | MCP (Model Context Protocol) | e2e | `tests/mcp_token_test.rs` |  |  |

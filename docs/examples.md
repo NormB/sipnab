@@ -564,10 +564,11 @@ Run it as a daemon.
 - UDP :9060 receives HEP.
 - TCP :9100 serves REST + Prometheus.
 - sipnab refuses a routable bind that nothing guards.
-  - So the command carries a HEP source allowlist and an API signing key:
+  - So the command carries a HEP source allowlist, an API signing key, and a
+    certificate for HTTPS ([Make a certificate](auth.md#make-a-certificate)):
 
 ```bash
-sipnab -N --hep-listen 0.0.0.0:9060 --hep-allow 192.0.2.0/24 --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/signing.key --no-priv-drop --syslog
+sipnab -N --hep-listen 0.0.0.0:9060 --hep-allow 192.0.2.0/24 --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/signing.key --api-tls-cert /etc/sipnab/api.pem --api-tls-key /etc/sipnab/api.key --no-priv-drop --syslog
 ```
 
 A ready-to-deploy systemd unit lives at [`contrib/observability/sipnab-hep.service`](https://github.com/NormB/sipnab/blob/main/contrib/observability/sipnab-hep.service).
@@ -1328,15 +1329,20 @@ This is the every-boot command. It reads the token file. It does not create one.
 sipnab -N --mcp --mcp-transport http \
        --mcp-bind 0.0.0.0:8731 \
        --mcp-token-file /etc/sipnab/mcp-token \
+       --mcp-tls-cert /etc/sipnab/mcp.pem --mcp-tls-key /etc/sipnab/mcp.key \
        --mcp-allowed-host capture.example.com \
        --hep-listen 0.0.0.0:9060 --hep-allow 192.0.2.0/24 --quiet
 ```
 
-The agent connects to `http://capture.example.com:8731/mcp` with `Authorization: Bearer <token>`.
+sipnab does not start on a network address without the certificate. [Make a
+certificate](auth.md#make-a-certificate) makes the two files and `ca.pem`,
+which each client trusts.
+
+The agent connects to `https://capture.example.com:8731/mcp` with `Authorization: Bearer <token>`.
 
 ### Test the JSON-RPC handshake from a shell
 
-Each probe below sends the bearer token. So read it into the shell first.
+Each probe below sends the bearer token, and trusts the CA in `ca.pem`. So read the token into the shell first.
 The three requests are independent. None of them carries a session on to the next. So run whichever one you need.
 
 ```bash
@@ -1351,7 +1357,7 @@ Initialize, pretending to be an MCP client. Keep the session id the server retur
 initialize request`:
 
 ```bash
-SID=$(curl -sS -D - -o /dev/null http://capture.example.com:8731/mcp \
+SID=$(curl -sS --cacert ca.pem -D - -o /dev/null https://capture.example.com:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -1366,7 +1372,7 @@ Send the `initialized` notification the protocol requires before any tool call.
 It answers `202 Accepted` with no body:
 
 ```bash
-curl -sS http://capture.example.com:8731/mcp \
+curl -sS --cacert ca.pem https://capture.example.com:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -1377,7 +1383,7 @@ curl -sS http://capture.example.com:8731/mcp \
 List every registered tool:
 
 ```bash
-curl -sS http://capture.example.com:8731/mcp \
+curl -sS --cacert ca.pem https://capture.example.com:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -1388,7 +1394,7 @@ curl -sS http://capture.example.com:8731/mcp \
 Call `find_problems` and get JSON of the problematic dialogs:
 
 ```bash
-curl -sS http://capture.example.com:8731/mcp \
+curl -sS --cacert ca.pem https://capture.example.com:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -1431,12 +1437,10 @@ These tools still appear in `tools/list` when you omit those flags.
 - Stdout is the JSON-RPC wire in stdio mode.
   - Use `--quiet`.
   - Don't combine with `--json`/`--report`/etc. sipnab refuses to start.
-- sipnab refuses a non-loopback bind without a token at startup. A loopback bind needs no token.
+- sipnab refuses a non-loopback bind without a token or without a certificate at startup. A loopback bind needs neither.
 - Pass `--mcp-allowed-host` when the client connects via the actual hostname.
   - The default Host allowlist is `localhost`, `127.0.0.1`, `::1` and the bound address.
-- The command above serves plain HTTP, so the bearer token and every answer cross the network in clear text.
-  - sipnab still starts, and logs `MCP HTTP bound non-loopback (0.0.0.0:8731) without TLS`.
-  - Add `--mcp-tls-cert` and `--mcp-tls-key`, and connect the agent to `https://`: see [MCP TLS](mcp-deploy.md#mcp-tls).
+- The agent must trust the CA that issued the certificate: see [MCP TLS](mcp-deploy.md#mcp-tls).
 
 ---
 
@@ -1494,15 +1498,16 @@ The included Grafana dashboard provisions automatically. Log in and look for the
 
 ### Run sipnab so Prometheus can scrape it
 
-Both listeners below bind a routable address. sipnab refuses either one without a credential.
+Both listeners below bind a routable address. sipnab refuses either one without a credential and a certificate.
 
-- So each command supplies one.
-- The scrape job has to send the matching half.
+- So each command supplies both ([Make a certificate](auth.md#make-a-certificate)).
+- The scrape job has to send the matching credential, with `scheme: https` and the CA in `tls_config`
+  ([Scrape sipnab from another machine](prometheus-sipnab.md#scrape-sipnab-from-another-machine)).
 
 A standalone metrics endpoint, which takes HTTP Basic:
 
 ```bash
-sipnab -N -d eth0 --metrics 0.0.0.0:9100 --metrics-auth-file /etc/sipnab/metrics.cred --json
+sipnab -N -d eth0 --metrics 0.0.0.0:9100 --metrics-auth-file /etc/sipnab/metrics.cred --metrics-tls-cert /etc/sipnab/metrics.pem --metrics-tls-key /etc/sipnab/metrics.key --json
 ```
 
 When Prometheus scrapes it by name rather than by IP address, add
@@ -1513,7 +1518,7 @@ Or serve the metrics from the REST API, so one port carries both.
 That side takes the same Bearer token as every other REST route:
 
 ```bash
-sipnab -N -d eth0 --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/signing.key
+sipnab -N -d eth0 --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/signing.key --api-tls-cert /etc/sipnab/api.pem --api-tls-key /etc/sipnab/api.key
 ```
 
 ### Verify the scrape
@@ -4678,7 +4683,7 @@ So "loopback with no token" stops being the deployment.
 Every knob below is a separate decision. The defaults are the conservative half of each:
 
 ```bash
-sipnab -N --mcp --mcp-transport http --mcp-bind 0.0.0.0:8731 --mcp-signing-key-file /etc/sipnab/mcp.key --mcp-token-ttl 900 --mcp-rate-limit-per-peer 20 --mcp-max-rows 200 --mcp-max-body-bytes 8192 --mcp-audit-file /var/log/sipnab/mcp-audit.jsonl --mcp-tools core --mcp-file-root /var/lib/sipnab/captures --quiet
+sipnab -N --mcp --mcp-transport http --mcp-bind 0.0.0.0:8731 --mcp-tls-cert /etc/sipnab/mcp-tls.pem --mcp-tls-key /etc/sipnab/mcp-tls.key --mcp-signing-key-file /etc/sipnab/mcp.key --mcp-token-ttl 900 --mcp-rate-limit-per-peer 20 --mcp-max-rows 200 --mcp-max-body-bytes 8192 --mcp-audit-file /var/log/sipnab/mcp-audit.jsonl --mcp-tools core --mcp-file-root /var/lib/sipnab/captures --quiet
 ```
 
 Mint a short-lived token from the same signing key, rather than share a static secret:

@@ -3208,6 +3208,14 @@ sipnab could not open the file named by `--mcp-audit-file` for appending.
 
 **Exit code:** 2.
 
+### `--mcp-insecure-plain-http-on-network allows MCP over plain HTTP and does nothing without --mcp --mcp-transport http`
+
+`--mcp-insecure-plain-http-on-network` lets the MCP server serve plain HTTP on an address that is not loopback. The run does not serve MCP over HTTP. Either `--mcp` is absent, or `--mcp-transport` is not `http` (the default is `stdio`).
+
+**What to do:** Remove `--mcp-insecure-plain-http-on-network`, or add `--mcp --mcp-transport http`.
+
+**Exit code:** 2.
+
 ### `--mcp-tls-client-ca/--mcp-tls-client-auth ask MCP over HTTPS clients for a certificate and do nothing without --mcp --mcp-transport http`
 
 `--mcp-tls-client-ca` and `--mcp-tls-client-auth` make the MCP server's HTTPS handshake ask each client for a certificate ([Require client certificates](@/docs/mtls.md)).

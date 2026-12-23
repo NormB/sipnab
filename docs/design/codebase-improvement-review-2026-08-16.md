@@ -415,7 +415,7 @@ catches future accidental dependencies on `native` or another default feature.
 (`packaging/sipnab.service:1,9`). It binds REST and standalone metrics
 non-loopback without credentials (`:9`), which REST refuses
 ([`src/output/api.rs:443-465`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L443-L465); [`docs/rest-api.md:210-217`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/rest-api.md#L210-L217)) and metrics documents as
-fail-closed ([`docs/rest-api.md:432-442`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L432-L442)<!-- "### Metrics endpoints" -->). Yet [`docs/install.md:222-224`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L222-L224) promises a
+fail-closed ([`docs/rest-api.md:433-443`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L433-L443)<!-- "### Metrics endpoints" -->). Yet [`docs/install.md:222-224`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L222-L224) promises a
 packaged unit and service user.
 
 **Impact:** `systemctl start sipnab` from either native package enters failure or
@@ -456,7 +456,7 @@ CI covers success and failure.
 
 **Priority / type / effort:** P2 / verified operational-doc mismatch / docs S, tracing L
 
-**Evidence:** [`contrib/observability/README.md:149-163`](https://github.com/NormB/sipnab/blob/main/contrib/observability/README.md#L149-L163)<!-- "### Runtime dependencies" --> says the full/audio binary
+**Evidence:** [`contrib/observability/README.md:154-168`](https://github.com/NormB/sipnab/blob/main/contrib/observability/README.md#L154-L168)<!-- "### Runtime dependencies" --> says the full/audio binary
 links libasound and refuses startup without it. The current install guide says
 audio is lazily loaded and the executable starts without ALSA
 ([`docs/install.md:465-471`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L465-L471)). The guide advertises Sipnab “metrics and traces”
@@ -476,7 +476,7 @@ either finds a Sipnab span in Tempo or explicitly says traces are unavailable.
 **Priority / type / effort:** P2 / capability improvement / M
 
 **Evidence:** REST health always returns literal `ok`
-([`src/output/api.rs:595-597`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L595-L597); [`docs/rest-api.md:888-890`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L888-L890)<!-- "### GET /health" -->), and MCP health is also
+([`src/output/api.rs:595-597`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/src/output/api.rs#L595-L597); [`docs/rest-api.md:899-901`](https://github.com/NormB/sipnab/blob/main/docs/rest-api.md#L899-L901)<!-- "### GET /health" -->), and MCP health is also
 unconditional ([`src/mcp/transport.rs:816-819`](https://github.com/NormB/sipnab/blob/main/src/mcp/transport.rs#L816-L819)<!-- "let mcp_router = Router::new()" -->). Existing capture state is not
 consulted by these probes.
 
@@ -521,7 +521,7 @@ credential-file type.
 
 **Evidence:** [`packaging/sipnab.service:9-13`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/packaging/sipnab.service#L9-L13) runs as root and comments about
 `--user sipnab`, but does not pass it. The documented default internal drop target
-is `nobody` ([`docs/install.md:417-420`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L417-L420); [`docs/config-reference.md:1256`](https://github.com/NormB/sipnab/blob/main/docs/config-reference.md#L1256)<!-- "User to drop privileges" -->). Package
+is `nobody` ([`docs/install.md:417-420`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/install.md#L417-L420); [`docs/config-reference.md:1259`](https://github.com/NormB/sipnab/blob/main/docs/config-reference.md#L1259)<!-- "User to drop privileges" -->). Package
 scripts create a dedicated `sipnab` user
 ([`packaging/deb/build-deb.sh:137-140`](https://github.com/NormB/sipnab/blob/main/packaging/deb/build-deb.sh#L137-L140)<!-- "# Create sipnab user for privilege drop" -->; [`packaging/rpm/build-rpm.sh:215-218`](https://github.com/NormB/sipnab/blob/main/packaging/rpm/build-rpm.sh#L215-L218)<!-- "# Create sipnab user" -->).
 
@@ -540,7 +540,7 @@ no root is retained, and HEP-only mode has an empty capability set.
 ([`docs/auth.md:199-202`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/auth.md#L199-L202)); static credentials require restart ([`docs/auth.md:14`](https://github.com/NormB/sipnab/blob/main/docs/auth.md#L14)<!-- "- Simple, but nothing" -->),
 while only revocation files reload by mtime ([`docs/auth.md:204-220`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/docs/auth.md#L204-L220)). Packaged and
 observability units define no `ExecReload`
-([`packaging/sipnab.service:7-28`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/packaging/sipnab.service#L7-L28); [`contrib/observability/sipnab-hep.service:43-69`](https://github.com/NormB/sipnab/blob/main/contrib/observability/sipnab-hep.service#L43-L69)<!-- "ExecStart=/usr/local/bin/sipnab \ -N" -->).
+([`packaging/sipnab.service:7-28`](https://github.com/NormB/sipnab/blob/b28f5e55af584218fbcdf22b253f85a62f7e6935/packaging/sipnab.service#L7-L28); [`contrib/observability/sipnab-hep.service:48-74`](https://github.com/NormB/sipnab/blob/main/contrib/observability/sipnab-hep.service#L48-L74)<!-- "ExecStart=/usr/local/bin/sipnab \ -N" -->).
 
 **Recommendation:** immediately publish a live-versus-restart matrix. Then add
 SIGHUP atomic reload for safe config and credential files, retaining old state on

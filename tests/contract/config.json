@@ -33,6 +33,10 @@
       "default": "`false`",
       "type": "boolean"
     },
+    "api.insecure_plain_http_on_network": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "api.tls_cert": {
       "default": null,
       "type": "string"
@@ -529,6 +533,10 @@
       "default": null,
       "type": "table"
     },
+    "mcp.insecure_plain_http_on_network": {
+      "default": "`false`",
+      "type": "boolean"
+    },
     "mcp.output_schemas": {
       "default": "`false`",
       "type": "boolean"
@@ -568,6 +576,10 @@
     "metrics.allowed_hosts": {
       "default": "`[]`",
       "type": "array of strings"
+    },
+    "metrics.insecure_plain_http_on_network": {
+      "default": "`false`",
+      "type": "boolean"
     },
     "metrics.tls_cert": {
       "default": null,

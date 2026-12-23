@@ -17,7 +17,8 @@ sipnab supports two token kinds, checked with a constant-time comparison:
   - They enable **expiry, rotation, and revocation** without a server-side session store.
   - This page documents those.
 
-> On a non-loopback bind, sipnab **requires** a token (static or signed).
+> On a non-loopback bind, sipnab **requires** a token (static or signed) and a
+> certificate ([Secure every listener](#secure-every-listener)).
 > The server refuses to start otherwise.
 >
 > On loopback with no token configured, requests pass without a credential,
@@ -678,10 +679,14 @@ audience and gets `401` on both surfaces. Mint a replacement with
   - If you set the same static `--api-key` and `--mcp-token`, that one secret opens both surfaces.
   - Audience binding applies to signed tokens only.
 - Anyone on the path can read a bearer credential sent over plain HTTP.
-  For a non-loopback deployment, do one of these:
+  So sipnab does not start on a non-loopback address without a certificate.
+  Do one of these:
   - serve the REST API over HTTPS with `--api-tls-cert` and `--api-tls-key`,
     and HTTP MCP with `--mcp-tls-cert` and `--mcp-tls-key`,
   - or terminate TLS at a reverse proxy in front of a loopback bind.
+  - `--api-insecure-plain-http-on-network` and
+    `--mcp-insecure-plain-http-on-network` allow plain HTTP for a TLS proxy
+    in another container, with a warning at each start.
   - Passing only one of a pair stops sipnab at startup.
     It does not serve plain HTTP on a port meant for HTTPS.
   - See [API TLS](rest-api.md#api-tls) and [MCP TLS](mcp-deploy.md#mcp-tls).

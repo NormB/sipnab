@@ -11,9 +11,9 @@ reachable three ways and not four is visible only once these four are set
 beside one another. [`tests/capability_matrix_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/capability_matrix_test.rs) keeps
 this current and requires the matrix to account for every row here.
 
-Totals: CLI 429, TUI 25, REST 54, MCP 82.
+Totals: CLI 432, TUI 25, REST 54, MCP 82.
 
-## CLI flags (429)
+## CLI flags (432)
 
 - `--ack-timeout`
 - `--active-idle-window`
@@ -31,6 +31,7 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--api-allowed-host`
 - `--api-console`
 - `--api-file-root`
+- `--api-insecure-plain-http-on-network`
 - `--api-key`
 - `--api-max-conn`
 - `--api-max-rows`
@@ -204,6 +205,7 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--mcp-bind`
 - `--mcp-evidence-ring`
 - `--mcp-file-root`
+- `--mcp-insecure-plain-http-on-network`
 - `--mcp-max-body-bytes`
 - `--mcp-max-concurrent`
 - `--mcp-max-findings`
@@ -235,6 +237,7 @@ Totals: CLI 429, TUI 25, REST 54, MCP 82.
 - `--metrics-allowed-host`
 - `--metrics-auth`
 - `--metrics-auth-file`
+- `--metrics-insecure-plain-http-on-network`
 - `--metrics-max-conn`
 - `--metrics-tls-cert`
 - `--metrics-tls-key`

@@ -48,6 +48,7 @@ fn metrics_only() -> Selection {
         api_allowed_hosts: Vec::new(),
         metrics_allowed_hosts: Vec::new(),
         api_console: false,
+        plain_http: sipnab::plain_http::PlainHttpListeners::default(),
         hep_listening: false,
         api_tls: (None, None),
         mcp_tls: (None, None),

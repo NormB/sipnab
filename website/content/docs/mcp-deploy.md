@@ -524,6 +524,11 @@ whenever they ask.
 
 - **[server]** Install the systemd unit as
    `/etc/systemd/system/sipnab-mcp.service`.
+   - `--mcp-tls-cert` and `--mcp-tls-key` serve HTTPS. sipnab does not start
+     on a network address without them. [Make a
+     certificate](@/docs/auth.md#make-a-certificate) makes both, for the name
+     `prod01.example.net`, and the CA file `ca.pem`. Make the key readable
+     by the service: `root:sipnab`, mode `640`.
    - `--mcp-allowed-host` must name whatever the laptop puts in the URL.
    - Without it, DNS-rebind protection answers
      `403 Forbidden: Host header is not allowed`:
@@ -539,6 +544,7 @@ whenever they ask.
    ExecStart=/usr/local/bin/sipnab --mcp -N --mcp-transport http \
        --mcp-bind 0.0.0.0:8731 \
        --mcp-token-file /etc/sipnab/mcp.token \
+       --mcp-tls-cert /etc/sipnab/mcp.pem --mcp-tls-key /etc/sipnab/mcp.key \
        --mcp-allowed-host prod01.example.net \
        -d eth0
    User=sipnab
@@ -577,9 +583,9 @@ whenever they ask.
       systemctl status sipnab-mcp --no-pager
       ```
 
-   It may exit immediately with a token error. Then you bound non-loopback
-   without a readable token file. That refusal is deliberate (fail
-   closed).
+   It may exit immediately with a token or a certificate error. Then you
+   bound non-loopback without a readable token file, or without a readable
+   certificate and key. That refusal is deliberate (fail closed).
 
 - **[server]** Verify locally before involving the laptop.
    The `curl` reads `$TOKEN` out of the shell the first line sets. So the two
@@ -588,7 +594,8 @@ whenever they ask.
    ```bash
    # Run all of these, in order.
    TOKEN=$(sudo cat /etc/sipnab/mcp.token)
-   curl -sS http://127.0.0.1:8731/mcp \
+   curl -sS --cacert /etc/sipnab/ca.pem \
+     --resolve prod01.example.net:8731:127.0.0.1 https://prod01.example.net:8731/mcp \
      -H "Content-Type: application/json" \
      -H "Accept: application/json, text/event-stream" \
      -H "Authorization: Bearer $TOKEN" \
@@ -628,6 +635,16 @@ whenever they ask.
    chmod 600 ~/.config/sipnab/prod01.token
    ```
 
+   Copy the CA file too, so that the client trusts the server's certificate.
+   Claude Code reads it from `NODE_EXTRA_CA_CERTS`, so set that variable in
+   the shell profile that starts it:
+
+   ```bash
+   # Run all of these, in order.
+   scp prod01.example.net:/etc/sipnab/ca.pem ~/.config/sipnab/prod01-ca.pem
+   export NODE_EXTRA_CA_CERTS=~/.config/sipnab/prod01-ca.pem
+   ```
+
    Finally register the server.
    - The `$(cat ~/.config/sipnab/prod01.token)` resolves when you run this.
    - So an empty token file here registers an empty bearer, and every later
@@ -636,7 +653,7 @@ whenever they ask.
    ```bash
    claude mcp add --transport http \
      --header "Authorization: Bearer $(cat ~/.config/sipnab/prod01.token)" \
-     sipnab-prod http://prod01.example.net:8731/mcp
+     sipnab-prod https://prod01.example.net:8731/mcp
    ```
 
 - **[laptop]** Verify the client connected. The entry should read
@@ -797,7 +814,8 @@ ok
 
 - A request to `127.0.0.1` that succeeds without a token is working as
   intended.
-- A non-loopback bind *refuses to start* without a token or signing key.
+- A non-loopback bind *refuses to start* without a token or signing key, and
+  without a certificate.
 - So a sipnab that authenticates nobody is reachable only from the box it
   runs on.
 - Try a non-loopback bind with no credential. sipnab names the refusal and
@@ -2098,9 +2116,18 @@ Handshake limits:
 - So a client that connects and sends nothing does not hold up anyone else.
 - The REST API's TLS listener has the same limits.
 
-A non-loopback bind still needs a token or signing key, with or without TLS.
-Without TLS, sipnab also warns that the bind is plain HTTP. With TLS it does
-not.
+A non-loopback bind needs both: a token or signing key, and a certificate.
+Without a certificate sipnab does not start, and the message holds both ways
+out:
+
+```text
+MCP HTTP refuses to start: --mcp-bind 0.0.0.0:8731 is not a loopback address and has no certificate, so tokens and call data would cross the network in plain HTTP. To serve HTTPS, use: --mcp-bind 0.0.0.0:8731 --mcp-tls-cert cert.pem --mcp-tls-key key.pem. To serve plain HTTP behind a TLS proxy, as in a container, use: --mcp-bind 0.0.0.0:8731 --mcp-insecure-plain-http-on-network
+```
+
+With `--mcp-insecure-plain-http-on-network` (or `[mcp]
+insecure_plain_http_on_network = true`) sipnab serves plain HTTP and logs a
+warning at each start. Anyone on that network can read the tokens and the
+call data, so let only the TLS proxy reach the port.
 
 sipnab reads the certificate once, at startup. To pick up a renewed
 certificate, restart sipnab.
@@ -2124,6 +2151,7 @@ allowlist.
 sipnab --mcp -N --mcp-transport http \
        --mcp-bind 0.0.0.0:8731 \
        --mcp-token-file /etc/sipnab/mcp.token \
+       --mcp-tls-cert /etc/sipnab/mcp.pem --mcp-tls-key /etc/sipnab/mcp.key \
        --mcp-allowed-host capture.example.com \
        -I capture.pcap
 ```
@@ -2234,6 +2262,7 @@ publish a resource identifier it had to guess:
 ```bash
 sipnab --mcp -N --mcp-transport http --mcp-bind 0.0.0.0:8731 \
        --mcp-token-file /etc/sipnab/mcp.token \
+       --mcp-tls-cert /etc/sipnab/mcp.pem --mcp-tls-key /etc/sipnab/mcp.key \
        --mcp-allowed-host capture.example.com \
        --mcp-resource-url https://capture.example.com/mcp -d eth0
 ```

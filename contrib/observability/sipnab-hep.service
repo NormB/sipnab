@@ -8,9 +8,10 @@ Wants=network-online.target
 Type=simple
 # Surfaces:
 #   :9060/udp — HEP listener (SIP/RTP mirrors from upstream SIP servers)
-#   :9100/tcp — REST API + Prometheus /metrics
+#   :9100/tcp — REST API + Prometheus /metrics, over HTTPS
 #   :8731/tcp — MCP HTTP (loopback only by default; sipnab refuses to
-#               bind a non-loopback MCP socket without --mcp-token[-file])
+#               bind a non-loopback MCP socket without --mcp-token[-file]
+#               and without --mcp-tls-cert and --mcp-tls-key)
 #
 # To expose MCP-HTTP on a non-loopback address (e.g. for a remote LLM
 # client over a private network), override ExecStart via a drop-in:
@@ -24,8 +25,10 @@ Type=simple
 #   ExecStart=/usr/local/bin/sipnab \
 #       -N --hep-listen 0.0.0.0:9060 --hep-allow 10.0.0.0/8 \
 #       --api 0.0.0.0:9100 --api-signing-key-file /etc/sipnab/api-key \
+#       --api-tls-cert /etc/sipnab/tls.pem --api-tls-key /etc/sipnab/tls.key \
 #       --mcp --mcp-transport http --mcp-bind 0.0.0.0:8731 \
 #       --mcp-token-file /etc/sipnab/mcp-token \
+#       --mcp-tls-cert /etc/sipnab/tls.pem --mcp-tls-key /etc/sipnab/tls.key \
 #       --no-priv-drop --syslog
 #   EOF
 #   systemctl daemon-reload && systemctl restart sipnab-hep
@@ -33,8 +36,10 @@ Type=simple
 # The non-loopback binds below are NOT optional-auth. sipnab refuses to start
 # when --hep-listen or --api is given a routable address with no companion
 # credential, so a unit that drops --hep-allow or --api-signing-key-file will
-# fail at ExecStart rather than come up unauthenticated. Narrow the CIDR to
-# the actual mirror sources.
+# fail at ExecStart rather than come up unauthenticated. The same holds for
+# --api without a certificate: docs/auth.md, "Make a certificate", makes
+# /etc/sipnab/tls.pem and tls.key. Narrow the CIDR to the actual mirror
+# sources.
 #
 # Note: `--json` is intentionally absent. sipnab refuses `--mcp` together
 # with stdout-writing flags (the validation doesn't currently distinguish
@@ -46,6 +51,8 @@ ExecStart=/usr/local/bin/sipnab \
     --hep-allow 10.0.0.0/8 \
     --api 0.0.0.0:9100 \
     --api-signing-key-file /etc/sipnab/api-key \
+    --api-tls-cert /etc/sipnab/tls.pem \
+    --api-tls-key /etc/sipnab/tls.key \
     --mcp \
     --mcp-transport http \
     --mcp-bind 127.0.0.1:8731 \

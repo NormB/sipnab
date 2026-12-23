@@ -142,6 +142,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ),
     ("api-console", Link::Key("api", "console", Merge::Override)),
     ("api-file-root", Link::Pending),
+    (
+        "api-insecure-plain-http-on-network",
+        Link::Key("api", "insecure_plain_http_on_network", Merge::Override),
+    ),
     ("api-key", Link::Secret),
     ("api-max-conn", Link::Pending),
     (
@@ -496,6 +500,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ("mcp-evidence-ring", Link::Pending),
     ("mcp-file-root", Link::Pending),
     (
+        "mcp-insecure-plain-http-on-network",
+        Link::Key("mcp", "insecure_plain_http_on_network", Merge::Override),
+    ),
+    (
         "mcp-max-body-bytes",
         Link::Key("limits", "mcp_max_body_bytes", Merge::Override),
     ),
@@ -571,6 +579,10 @@ pub const FLAGS: &[(&str, Link)] = &[
     ),
     ("metrics-auth", Link::Secret),
     ("metrics-auth-file", Link::Pending),
+    (
+        "metrics-insecure-plain-http-on-network",
+        Link::Key("metrics", "insecure_plain_http_on_network", Merge::Override),
+    ),
     (
         "metrics-max-conn",
         Link::Key("limits", "metrics_max_conn", Merge::Override),

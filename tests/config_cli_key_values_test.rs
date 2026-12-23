@@ -128,6 +128,7 @@ static KEY_SPECS: &[KeySpec] = &[
         },
     ),
     ("api", "console", KeyKind::Bool),
+    ("api", "insecure_plain_http_on_network", KeyKind::Bool),
     (
         "api",
         "tls_cert",
@@ -1265,6 +1266,8 @@ static KEY_SPECS: &[KeySpec] = &[
             ctx: "",
         },
     ),
+    ("mcp", "insecure_plain_http_on_network", KeyKind::Bool),
+    ("metrics", "insecure_plain_http_on_network", KeyKind::Bool),
     ("mcp", "output_schemas", KeyKind::Bool),
     (
         "mcp",

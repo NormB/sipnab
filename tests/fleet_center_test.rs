@@ -686,10 +686,12 @@ fn plain_http_is_refused_off_loopback_and_https_serves() -> Result<(), TestError
         key.to_str().ok_or("utf-8")?,
     ])?;
     assert_eq!(code, 2, "{log}");
-    assert!(
-        log.contains("plain HTTP is refused except on loopback"),
-        "{log}"
-    );
+    for command in [
+        "--listen 0.0.0.0:0 --tls-cert cert.pem --tls-key key.pem",
+        "--listen 0.0.0.0:0 --insecure-plain-http-on-network",
+    ] {
+        assert!(log.contains(command), "missing {command:?}: {log}");
+    }
     assert!(!store.exists(), "refused before the store was created");
 
     let pki = tls_pki::test_pki("fleet-center")?;

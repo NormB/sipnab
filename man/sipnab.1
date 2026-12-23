@@ -705,7 +705,7 @@ TLS profile of every TLS listener and client: hybrid (default; TLS 1.3 and 1.2, 
 Values: \fBhybrid\fR, \fBcnsa2\fR.
 .TP
 \fB\-\-metrics\fR \fIADDR\fR
-Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). A non\-loopback bind (e.g. "0.0.0.0:9090") is refused unless \-\-metrics\-auth / \-\-metrics\-auth\-file is also set.
+Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). A non\-loopback bind (e.g. "0.0.0.0:9090") is refused unless \-\-metrics\-auth / \-\-metrics\-auth\-file is also set, and \-\-metrics\-tls\-cert with \-\-metrics\-tls\-key.
 .TP
 \fB\-\-metrics\-auth\fR \fIUSER:PASS\fR
 HTTP Basic auth credentials (\fBuser:pass\fR) required by the metrics endpoint. When set, requests must send \fBAuthorization: Basic <base64>\fR. Prefer \-\-metrics\-auth\-file so the secret is not visible in the process list. Basic credentials are base64\-encoded, not encrypted: serve the endpoint over HTTPS (\-\-metrics\-tls\-cert) for non\-loopback exposure.
@@ -722,8 +722,12 @@ Serve the metrics endpoint over HTTPS with this certificate chain (PEM, leaf fir
 \fB\-\-metrics\-tls\-key\fR \fIFILE\fR
 Private key (PEM) for \-\-metrics\-tls\-cert. sipnab refuses a key that every user on the host can read (\fBchmod 600\fR it, or \fB640\fR with the service account's group).
 .TP
+\fB\-\-metrics\-insecure\-plain\-http\-on\-network\fR [\fIBOOL\fR]
+Serve the metrics endpoint over plain HTTP on an address that is not loopback, without \-\-metrics\-tls\-cert: only for a TLS proxy in front, as in a container. The credential and the metrics then cross that network in clear text, and sipnab logs a warning at each start.
+Values: \fBtrue\fR, \fBfalse\fR.
+.TP
 \fB\-\-api\fR \fIADDR\fR
-Enable REST API endpoint (e.g., "0.0.0.0:8080").
+Enable REST API endpoint (e.g., "127.0.0.1:8080"). A non\-loopback bind (e.g. "0.0.0.0:8443") is refused without a token, and without \-\-api\-tls\-cert and \-\-api\-tls\-key.
 .TP
 \fB\-\-api\-key\fR \fIKEY\fR
 API key for REST API authentication (static shared secret, no expiry).
@@ -754,6 +758,10 @@ Ask REST API clients for a certificate issued by this CA (PEM). Needs \-\-api\-t
 \fB\-\-api\-tls\-client\-auth\fR \fIMODE\fR
 When the REST API asks for a client certificate: off, optional (verified when sent) or required (a handshake without one is refused). Default: required with \-\-api\-tls\-client\-ca, else off.
 Values: \fBoff\fR, \fBoptional\fR, \fBrequired\fR.
+.TP
+\fB\-\-api\-insecure\-plain\-http\-on\-network\fR [\fIBOOL\fR]
+Serve the REST API over plain HTTP on an address that is not loopback, without \-\-api\-tls\-cert: only for a TLS proxy in front, as in a container. Tokens and call data then cross that network in clear text, and sipnab logs a warning at each start.
+Values: \fBtrue\fR, \fBfalse\fR.
 .TP
 \fB\-\-api\-max\-conn\fR \fIN\fR
 Maximum API requests handled at once; sipnab answers 503 to a request past it. \fB0\fR means no limit.
@@ -810,7 +818,7 @@ Values: \fBstdio\fR, \fBhttp\fR.
 Default: \fBstdio\fR.
 .TP
 \fB\-\-mcp\-bind\fR \fIADDR\fR
-Bind address for the HTTP MCP transport (default 127.0.0.1:8731).
+Bind address for the HTTP MCP transport (default 127.0.0.1:8731). A non\-loopback bind is refused without a token, and without \-\-mcp\-tls\-cert and \-\-mcp\-tls\-key.
 .TP
 \fB\-\-mcp\-token\fR \fITOKEN\fR
 Bearer token for HTTP MCP transport. Reads from env SIPNAB_MCP_TOKEN when not given via the flag. A non\-loopback bind needs this or a signing key (\-\-mcp\-signing\-key).
@@ -830,6 +838,10 @@ Ask MCP over HTTP clients for a certificate issued by this CA (PEM). Needs \-\-m
 \fB\-\-mcp\-tls\-client\-auth\fR \fIMODE\fR
 When MCP over HTTP asks for a client certificate: off, optional (verified when sent) or required (a handshake without one is refused). Default: required with \-\-mcp\-tls\-client\-ca, else off.
 Values: \fBoff\fR, \fBoptional\fR, \fBrequired\fR.
+.TP
+\fB\-\-mcp\-insecure\-plain\-http\-on\-network\fR [\fIBOOL\fR]
+Serve MCP over plain HTTP on an address that is not loopback, without \-\-mcp\-tls\-cert: only for a TLS proxy in front, as in a container. Tokens and call data then cross that network in clear text, and sipnab logs a warning at each start. Needs \-\-mcp\-transport http.
+Values: \fBtrue\fR, \fBfalse\fR.
 .TP
 \fB\-\-mcp\-signing\-key\fR \fIKEY\fR
 HMAC signing key for HTTP MCP self\-describing bearer tokens (repeatable). The FIRST key mints; ALL keys are accepted on verify, enabling signing\-key rotation with overlap. Also read from SIPNAB_MCP_SIGNING_KEY.

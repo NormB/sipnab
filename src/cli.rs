@@ -3422,7 +3422,8 @@ pub struct ListenerArgs {
 
     /// Enable Prometheus metrics endpoint (e.g., "127.0.0.1:9090"). A
     /// non-loopback bind (e.g. "0.0.0.0:9090") is refused unless
-    /// --metrics-auth / --metrics-auth-file is also set.
+    /// --metrics-auth / --metrics-auth-file is also set, and
+    /// --metrics-tls-cert with --metrics-tls-key.
     #[arg(help_heading = "Network listeners", long, value_name = "ADDR")]
     pub metrics: Option<String>,
 
@@ -3505,7 +3506,25 @@ pub struct ListenerArgs {
     )]
     pub metrics_tls_key: Option<String>,
 
-    /// Enable REST API endpoint (e.g., "0.0.0.0:8080").
+    /// Serve the metrics endpoint over plain HTTP on an address that is not
+    /// loopback, without --metrics-tls-cert: only for a TLS proxy in front,
+    /// as in a container. The credential and the metrics then cross that
+    /// network in clear text, and sipnab logs a warning at each start.
+    #[arg(
+        help_heading = "Network listeners",
+        long = "metrics-insecure-plain-http-on-network",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool),
+        requires = "metrics"
+    )]
+    pub metrics_insecure_plain_http_on_network: Option<bool>,
+
+    /// Enable REST API endpoint (e.g., "127.0.0.1:8080"). A non-loopback
+    /// bind (e.g. "0.0.0.0:8443") is refused without a token, and without
+    /// --api-tls-cert and --api-tls-key.
     #[arg(help_heading = "Network listeners", long, value_name = "ADDR")]
     pub api: Option<String>,
 
@@ -3598,6 +3617,22 @@ pub struct ListenerArgs {
     /// refused). Default: required with --api-tls-client-ca, else off.
     #[arg(help_heading = "Network listeners", long, value_name = "MODE")]
     pub api_tls_client_auth: Option<crate::config::ClientAuthMode>,
+
+    /// Serve the REST API over plain HTTP on an address that is not
+    /// loopback, without --api-tls-cert: only for a TLS proxy in front, as in
+    /// a container. Tokens and call data then cross that network in clear
+    /// text, and sipnab logs a warning at each start.
+    #[arg(
+        help_heading = "Network listeners",
+        long = "api-insecure-plain-http-on-network",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool),
+        requires = "api"
+    )]
+    pub api_insecure_plain_http_on_network: Option<bool>,
 
     /// Maximum API requests handled at once; sipnab answers 503 to a request
     /// past it. `0` means no limit.
@@ -3776,7 +3811,9 @@ pub struct McpArgs {
     )]
     pub mcp_transport: McpTransport,
 
-    /// Bind address for the HTTP MCP transport (default 127.0.0.1:8731).
+    /// Bind address for the HTTP MCP transport (default 127.0.0.1:8731). A
+    /// non-loopback bind is refused without a token, and without
+    /// --mcp-tls-cert and --mcp-tls-key.
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-bind",
@@ -3845,6 +3882,21 @@ pub struct McpArgs {
         value_name = "MODE"
     )]
     pub mcp_tls_client_auth: Option<crate::config::ClientAuthMode>,
+
+    /// Serve MCP over plain HTTP on an address that is not loopback, without
+    /// --mcp-tls-cert: only for a TLS proxy in front, as in a container.
+    /// Tokens and call data then cross that network in clear text, and sipnab
+    /// logs a warning at each start. Needs --mcp-transport http.
+    #[arg(
+        help_heading = "MCP (Model Context Protocol)",
+        long = "mcp-insecure-plain-http-on-network",
+        value_name = "BOOL",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::value_parser!(bool)
+    )]
+    pub mcp_insecure_plain_http_on_network: Option<bool>,
 
     /// HMAC signing key for HTTP MCP self-describing bearer tokens
     /// (repeatable). The FIRST key mints; ALL keys are accepted on verify,
@@ -7718,6 +7770,33 @@ impl Cli {
         )
     }
 
+    /// The plain HTTP each listener may serve: allowed off loopback when
+    /// its `--*-insecure-plain-http-on-network` flag, else its
+    /// `insecure_plain_http_on_network` key, says so.
+    #[must_use]
+    pub fn plain_http(
+        &self,
+        config: &crate::config::Config,
+    ) -> crate::plain_http::PlainHttpListeners {
+        let allowed = |flag: Option<bool>, key: Option<bool>| crate::plain_http::PlainHttp {
+            on_network: flag.or(key).unwrap_or(false),
+        };
+        crate::plain_http::PlainHttpListeners {
+            api: allowed(
+                self.listener_args.api_insecure_plain_http_on_network,
+                config.api.insecure_plain_http_on_network,
+            ),
+            mcp: allowed(
+                self.mcp_args.mcp_insecure_plain_http_on_network,
+                config.mcp.insecure_plain_http_on_network,
+            ),
+            metrics: allowed(
+                self.listener_args.metrics_insecure_plain_http_on_network,
+                config.metrics.insecure_plain_http_on_network,
+            ),
+        }
+    }
+
     /// The TLS profile of this run: `--tls-profile`, else `[tls] profile`,
     /// else `hybrid`.
     #[must_use]
@@ -9786,6 +9865,15 @@ impl Cli {
             return Err(crate::Error::CliValidation(
                 "--mcp-tls-client-ca/--mcp-tls-client-auth ask MCP over HTTPS clients for a \
                  certificate and do nothing without --mcp --mcp-transport http"
+                    .to_string(),
+            ));
+        }
+        if self.mcp_args.mcp_insecure_plain_http_on_network == Some(true)
+            && !(self.mcp_args.mcp && self.mcp_args.mcp_transport == McpTransport::Http)
+        {
+            return Err(crate::Error::CliValidation(
+                "--mcp-insecure-plain-http-on-network allows MCP over plain HTTP and does \
+                 nothing without --mcp --mcp-transport http"
                     .to_string(),
             ));
         }

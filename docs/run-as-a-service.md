@@ -151,9 +151,14 @@ appears in the process list.
   EnvironmentFile=/etc/sipnab/api.env
   ExecStart=
   ExecStart=/usr/bin/sipnab -N -d any --no-cli-print --syslog --metrics 127.0.0.1:9090 \
-      --api 0.0.0.0:8080 --api-allowed-host capture01.example.net
+      --api 0.0.0.0:8443 --api-allowed-host capture01.example.net \
+      --api-tls-cert /etc/sipnab/api.pem --api-tls-key /etc/sipnab/api.key
   EOF
   ```
+
+  sipnab does not start on an address other than loopback without a
+  certificate. [Make a certificate](auth.md#make-a-certificate) makes the two
+  files and `ca.pem`, which clients trust.
 
 - Load it and restart:
 
@@ -169,8 +174,9 @@ and without it.
 ```bash
 # Run all of these, in order.
 TOKEN="$(sudo sh -c 'set -a; . /etc/sipnab/api.env; sipnab --mint-token')"
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: capture01.example.net' http://127.0.0.1:8080/v1/stats
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: capture01.example.net' -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/stats
+SIPNAB="--cacert /etc/sipnab/ca.pem --resolve capture01.example.net:8443:127.0.0.1"
+curl -s -o /dev/null -w '%{http_code}\n' $SIPNAB https://capture01.example.net:8443/v1/stats
+curl -s -o /dev/null -w '%{http_code}\n' $SIPNAB -H "Authorization: Bearer $TOKEN" https://capture01.example.net:8443/v1/stats
 ```
 
 ```text
@@ -179,8 +185,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: capture01.example.net' -H "Au
 ```
 
 [Bearer-token authentication](auth.md#use-a-token) covers token lifetimes, scopes and
-revocation. Serve the API over HTTPS before you hand a token to a client on
-another host: see [Secure every listener](auth.md#secure-every-listener).
+revocation. [Secure every listener](auth.md#secure-every-listener) does the
+same for MCP, metrics and HEP.
 
 ## Write a unit of your own
 
@@ -796,6 +802,7 @@ The refusals a service meets most often:
 | `REST API refuses to start: --api 0.0.0.0:18080 is non-loopback but no --api-key / SIPNAB_API_KEY or --api-signing-key / SIPNAB_API_SIGNING_KEY was supplied.` | 2 | Bind `127.0.0.1`, or give a key as in [Change the packaged unit with a drop-in](#change-the-packaged-unit-with-a-drop-in) |
 | `MCP HTTP refuses to start: --mcp-bind 0.0.0.0:18731 is non-loopback but no --mcp-token / --mcp-token-file / SIPNAB_MCP_TOKEN / --mcp-signing-key / --mcp-signing-key-file / SIPNAB_MCP_SIGNING_KEY was supplied. Bind 127.0.0.1, or supply one of them.` | 2 | Bind `127.0.0.1`, or give a token file |
 | `metrics server refuses to start: --metrics 0.0.0.0:19090 is non-loopback but no --metrics-auth / --metrics-auth-file was supplied.` | 2 | Bind `127.0.0.1`, or give `--metrics-auth-file` |
+| `REST API refuses to start: --api 0.0.0.0:18080 is not a loopback address and has no certificate` (`MCP HTTP` and `metrics server` say the same) | 2 | Give the certificate and the key the message names, or bind `127.0.0.1` |
 | `HEP listener refuses to start: --hep-listen 0.0.0.0:19060 is non-loopback but neither a shared secret (--hep-auth / --hep-auth-file) nor a source allowlist (--hep-allow) was configured.` | 2 | Add `--hep-allow` with your SIP servers' addresses, or a secret |
 | `HEP listener refuses to start: --hep-listen "19060" is not an address. Give it as IP:PORT, for example 127.0.0.1:9060.` | 2 | Give the listener an address and a port, such as `127.0.0.1:19060` |
 | `HEP listener refuses to start: --hep-listen localhost:19060 names a host, and sipnab does not resolve a name to decide whether it is loopback.` | 2 | Use a literal address such as `127.0.0.1:19060`, or add `--hep-allow` or a secret |

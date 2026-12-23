@@ -131,6 +131,7 @@ ok
 | `403` with `Forbidden: Host header is not allowed: <name>. If clients reach this server by that name, start sipnab with --api-allowed-host <name>.` | The client reaches the server by a name sipnab was not given. Add `--api-allowed-host <name>` ([Which `Host` names the API answers](#which-host-names-the-api-answers)). |
 | sipnab prints `server error: failed to bind API to 127.0.0.1:8080: Address already in use (os error 98)` and exits `2` | Another program holds the port. Choose another port for `--api`. |
 | sipnab prints `server error: REST API refuses to start: --api 0.0.0.0:8080 is non-loopback but no --api-key / SIPNAB_API_KEY or --api-signing-key / SIPNAB_API_SIGNING_KEY was supplied. Bind 127.0.0.1, or configure authentication.` and exits `2` | A routable bind needs a credential. Set `SIPNAB_API_KEY`, or a signing key ([Set up authentication](auth.md)). |
+| sipnab prints `server error: REST API refuses to start: --api 0.0.0.0:8080 is not a loopback address and has no certificate` and exits `2` | A routable bind needs HTTPS. Add `--api-tls-cert` and `--api-tls-key` ([API TLS](#api-tls)). |
 | `503` | Over the per-address rate or the in-flight cap, whatever the credential ([Bind address & connection limits](#bind-address--connection-limits)). |
 
 > **More client code and integrations:**
@@ -439,7 +440,8 @@ The two metrics endpoints take different credentials:
 | The **standalone** metrics server (`--metrics <ADDR>`) | HTTP Basic, via `--metrics-auth <user:pass>` or `--metrics-auth-file <FILE>`. |
 
 The standalone server applies the same fail-closed rule. A non-loopback bind
-with no `--metrics-auth` / `--metrics-auth-file` refuses to start.
+with no `--metrics-auth` / `--metrics-auth-file`, or with no certificate,
+refuses to start.
 
 ## API TLS
 
@@ -515,12 +517,13 @@ affect anyone else:
 `--api-max-conn` applies over
 HTTPS as it does over plain HTTP.
 
-A non-loopback `--api` bind still needs `--api-key` or `--api-signing-key`,
-with or without TLS.
+A non-loopback `--api` bind needs `--api-key` or `--api-signing-key`, and
+these two flags. Without a certificate sipnab does not start, and the message
+holds both ways out:
 
-- Without TLS, sipnab also logs a warning that the bind
-  is non-loopback and plain HTTP.
-- With TLS it does not.
+```text
+REST API refuses to start: --api 0.0.0.0:8080 is not a loopback address and has no certificate, so tokens and call data would cross the network in plain HTTP. To serve HTTPS, use: --api 0.0.0.0:8080 --api-tls-cert cert.pem --api-tls-key key.pem. To serve plain HTTP behind a TLS proxy, as in a container, use: --api 0.0.0.0:8080 --api-insecure-plain-http-on-network
+```
 
 sipnab reads the certificate once, at startup. To pick up a renewed
 certificate, restart sipnab.
@@ -536,14 +539,22 @@ sipnab -d eth0 --api 127.0.0.1:8080 --api-key "secret"
 # then proxy https://host/ -> http://127.0.0.1:8080 in your reverse proxy
 ```
 
+When the proxy runs in another container or on another host, sipnab has to
+listen on an address that is not loopback. Give sipnab a certificate and let
+the proxy connect over HTTPS. If the proxy cannot do that, add
+`--api-insecure-plain-http-on-network` (or `[api]
+insecure_plain_http_on_network = true`): sipnab then serves plain HTTP and
+logs a warning at each start. Anyone on that network can read the tokens and
+the call data, so let only the proxy reach the port.
+
 ## Bind address & connection limits
 
 The base URL is whatever you pass to `--api` (e.g., `http://127.0.0.1:8080`).
 
 - All network listeners bind to loopback by default.
-- Bind a routable address (e.g. `0.0.0.0:8080`) only with a token, and with TLS. Use either:
-  - [`--api-tls-cert`/`--api-tls-key`](#api-tls), or
-  - a reverse proxy.
+- A routable address (e.g. `0.0.0.0:8443`) needs a token and a certificate:
+  [`--api-tls-cert`/`--api-tls-key`](#api-tls). sipnab does not start without
+  them.
 - Data endpoints use a `/v1/` prefix. Utility endpoints (`/health`, `/metrics`) have none.
 
 `--api-max-conn` (default `100`) caps the API requests handled at once. A

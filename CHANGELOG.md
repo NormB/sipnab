@@ -8,6 +8,17 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking: a listener on an address other than loopback needs HTTPS.**
+  - Was: the REST API, MCP over HTTP and the metrics endpoint served plain HTTP there with a warning, when a credential was set.
+  - Effect: without a certificate sipnab does not start, exit 2, and the message holds the flags to add.
+  - Do: give `--api-tls-cert` and `--api-tls-key`, or the `--mcp-` or `--metrics-` pair; clients then use `https://`.
+  - Do: behind a TLS proxy in another container, add `--api-insecure-plain-http-on-network`, or the `--mcp-` or `--metrics-` one; sipnab warns at each start.
+  - Docs: [API TLS](docs/rest-api.md#api-tls)
+
 ## [0.5.303] - 2026-12-23
 
 ### Added

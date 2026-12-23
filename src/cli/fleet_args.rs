@@ -385,7 +385,8 @@ pub fn parse_day(text: &str) -> Result<chrono::NaiveDate, String> {
 #[derive(clap::Args, Debug)]
 pub struct ServeFlags {
     /// The address to serve on, `HOST:PORT`. Anything but loopback needs
-    /// `--tls-cert` and `--tls-key`.
+    /// `--tls-cert` and `--tls-key`, or
+    /// `--insecure-plain-http-on-network`.
     #[arg(long, value_name = "ADDR")]
     pub listen: String,
     /// The store file. Created with mode 0600; refused when other users
@@ -424,6 +425,12 @@ pub struct ServeFlags {
     /// account's group).
     #[arg(long, value_name = "FILE", requires = "tls_cert")]
     pub tls_key: Option<String>,
+    /// Serve plain HTTP on an address that is not loopback, without
+    /// `--tls-cert`: only for a TLS proxy in front, as in a container.
+    /// Members' tokens and call data then cross that network in clear text,
+    /// and the center logs a warning at each start.
+    #[arg(long)]
+    pub insecure_plain_http_on_network: bool,
     /// Require each member to present a TLS client certificate issued
     /// by a CA in this PEM file, as well as its token. Needs
     /// `--tls-cert`. Alone it means `--tls-client-auth required`.
