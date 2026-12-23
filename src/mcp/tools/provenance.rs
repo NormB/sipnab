@@ -37,6 +37,7 @@
 //! it resolves.
 
 use crate::mcp::errors::{self, Reason};
+use crate::mcp::schema::schema_for_input;
 use crate::mcp::server::SipnabMcp;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -138,6 +139,7 @@ impl SipnabMcp {
                        and the parser disagree. Status is `verified`, \
                        `unverified` or `unresolvable`, as in show_evidence. \
                        Sources are confined to --mcp-file-root.",
+        input_schema = schema_for_input::<DecodeEvidenceParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn decode_evidence(

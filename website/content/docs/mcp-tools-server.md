@@ -571,8 +571,13 @@ as shown:
 - A call with no codec, or no answer, counts under `(none)`.
 
 `GET /v1/fleet/traffic` on the center and `sipnab fleet traffic --json`
-return the same document, unfenced. Without `[fleet] center_file` the call fails with
-`no fleet center`. A center without the history store answers `501`, and the
+return the same document, unfenced. Without `[fleet] center_file` and,
+from 0.5.303 on, `[fleet] mcp_tools = true`, the call fails with `no fleet center`
+(in 0.5.302 `center_file` alone turns the tool on). The tool is
+off by default because, once on, every MCP token of scope `read` reads the
+fleet's traffic and alerts through the center file's token. Mint that token
+with `--token-members` to bound the members it reaches. A center without the
+history store answers `501`, and the
 tool fails naming it. [Send rollups and watch the fleet's
 traffic](@/docs/fleet.md#send-rollups-and-watch-the-fleet-s-traffic) sets up the
 members and the center.

@@ -104,6 +104,16 @@ pub enum FleetCommand {
     /// left a file unread, refused the question or could not be reached,
     /// and 2 when the center file cannot be used.
     Alerts(AlertFlags),
+    /// Ask a fleet center to drill into its members for the calls of a
+    /// window: each member answers from its memory and, where it keeps
+    /// them, its capture files. Every member asked is listed with its
+    /// status: answered, aged_out or unreachable.
+    ///
+    /// Exits 0 when every member asked answered whole or aged out, 1 when
+    /// the answer is partial (a member unreachable, or an answer cut), the
+    /// center refused the question or could not be reached, and 2 when the
+    /// center file cannot be used.
+    Dialogs(DialogsFlags),
     /// Ask a fleet center for the other legs of one call: the call records
     /// it holds, of any member, that the identifiers they carry tie to the
     /// call (Session-ID, a configured header, P-Charging-Vector, SDP
@@ -487,6 +497,14 @@ pub struct ServeFlags {
     #[arg(long, value_name = "GIB", default_value_t = 0,
           value_parser = clap::value_parser!(u32).range(0..=1_048_576))]
     pub history_max_gib: u32,
+    /// Bound the files the center can reach, using Landlock: the directory
+    /// of `--store` (the store, its intake and its history) and the
+    /// directory of `--revoked-file`. `best-effort` (the default) installs
+    /// what the kernel supports and serves either way; `required` refuses
+    /// to start without it; `off` installs nothing.
+    #[arg(long, value_name = "MODE", value_enum,
+          default_value_t = crate::cli::SandboxModeArg::BestEffort)]
+    pub sandbox: crate::cli::SandboxModeArg,
     /// The most MiB of call records and rollups the intake holds while
     /// they wait to be filed. Past it the center answers `503` with
     /// `Retry-After` to a batch that holds any, keeps taking heartbeats,
@@ -495,9 +513,78 @@ pub struct ServeFlags {
     #[arg(long, value_name = "MIB", default_value_t = 64,
           value_parser = clap::value_parser!(u32).range(1..=65_536))]
     pub intake_high_water_mib: u32,
+    /// The directory of the members' drill tokens: `<member>.token`, each
+    /// holding the `fleet-drill` token that member's own key minted
+    /// (`sipnab --mint-token --token-scope fleet-drill`), readable by this
+    /// user only. A member without a file is not pulled. Default: none, and
+    /// no member is pulled.
+    #[arg(long, value_name = "DIR")]
+    pub drill_token_dir: Option<PathBuf>,
+    /// A PEM CA file to trust for the members' REST API certificates
+    /// instead of the host's bundle.
+    #[arg(long, value_name = "FILE")]
+    pub drill_ca_file: Option<PathBuf>,
+    /// Seconds one drill-down waits for each member to connect and answer.
+    #[arg(long, value_name = "SECS", default_value_t = 20,
+          value_parser = clap::value_parser!(u64).range(1..=120))]
+    pub drill_timeout_secs: u64,
+    /// The most members one drill-down asks.
+    #[arg(long, value_name = "N", default_value_t = 50,
+          value_parser = clap::value_parser!(u64).range(1..=1000))]
+    pub drill_max_members: u64,
+    /// Pull members whose URL resolves to loopback, as when center and
+    /// members share one host. Link-local addresses stay refused.
+    #[arg(long)]
+    pub drill_allow_loopback: bool,
+    /// Seconds a relayed ask waits for its member's answer; the member is
+    /// then `timed_out`.
+    #[arg(long, value_name = "SECS", default_value_t = 120,
+          value_parser = clap::value_parser!(u64).range(10..=600))]
+    pub ask_ttl_secs: u64,
+    /// Days of drill-down audit records kept.
+    #[arg(long, value_name = "DAYS", default_value_t = 365,
+          value_parser = clap::value_parser!(u32).range(1..=3650))]
+    pub audit_retention_days: u32,
     /// The user to run as when started as root.
     #[command(flatten)]
     pub run_as: RunAs,
+}
+
+/// The flags of `sipnab fleet dialogs`. The center file's token must be of
+/// scope `full`: the answer holds calls.
+#[derive(clap::Args, Debug)]
+pub struct DialogsFlags {
+    /// The center.
+    #[command(flatten)]
+    pub center: CenterFlags,
+    /// The window's start, RFC 3339: dialogs that began at this time or
+    /// later.
+    #[arg(long, value_name = "TIME", required_unless_present = "drill_id")]
+    pub from: Option<String>,
+    /// The window's end, RFC 3339: dialogs that began before it. At most a
+    /// day after `--from`.
+    #[arg(long, value_name = "TIME", required_unless_present = "drill_id")]
+    pub to: Option<String>,
+    /// The Call-ID asked for. `--call-id`, `--filter` or both.
+    #[arg(long, value_name = "CALL_ID", conflicts_with = "drill_id")]
+    pub call_id: Option<String>,
+    /// A filter expression the dialogs must match (docs/filter-dsl.md).
+    #[arg(long, value_name = "EXPR", conflicts_with = "drill_id")]
+    pub filter: Option<String>,
+    /// Ask this member only (repeatable). Default: every member.
+    #[arg(long, value_name = "MEMBER", conflicts_with = "drill_id")]
+    pub member: Vec<String>,
+    /// The most dialogs each member lists, 1 to 100. Default: 20.
+    #[arg(long, value_name = "N", conflicts_with = "drill_id")]
+    pub limit: Option<usize>,
+    /// Collect the answers of a drill-down asked before, by the
+    /// `drill_id` its answer printed, instead of asking anew.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["from", "to"])]
+    pub drill_id: Option<String>,
+    /// Seconds the center waits for members asked through the relay, 0 to
+    /// the center's `--ask-ttl-secs`. Default: its `--drill-timeout-secs`.
+    #[arg(long, value_name = "SECS")]
+    pub wait_secs: Option<u64>,
 }
 
 /// The user a `sipnab fleet` command runs as when it was started as root.

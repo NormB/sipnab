@@ -10,10 +10,14 @@
 #       the rustc path remaps, to APPEND to RUSTFLAGS
 #   reproducible-build.sh --cflags
 #       the same remaps as C compiler -ffile-prefix-map flags
+#   reproducible-build.sh --link-flags <target-triple>
+#       the rustc flags that make <target-triple>'s link smaller, on one line;
+#       nothing for a target that has none
 #   reproducible-build.sh build <target-triple> <features> [cargo|cross]
 #       the release build: `cargo build --release --locked` (or `cross build`)
 #       of the sipnab binary for <target-triple> with exactly <features>, with
-#       the symbol-split flags and the remaps appended to RUSTFLAGS, the C
+#       the symbol-split flags, the remaps and the link flags appended to
+#       RUSTFLAGS, the C
 #       prefix maps appended to CFLAGS, and SOURCE_DATE_EPOCH set to the
 #       commit time. release.yml builds through this.
 #   reproducible-build.sh check <target-triple> <features> <workdir> [<rev>]
@@ -96,13 +100,44 @@ cflags() {
   printf '%s\n' "$out"
 }
 
+# The x86_64 musl binary is a static PIE: it relocates itself at start, from
+# one 24-byte record for each pointer in its data. In the packed form
+# (DT_RELR) those records take a hundredth of the space, and no instruction
+# changes; the musl startup code Rust links reads both forms. The GNU ld in
+# cross's image does not write DT_RELR, so this link uses the lld that ships
+# with the Rust toolchain, which gcc finds as `ld.lld` in the directory -B
+# names. Every other target keeps its own linker: aarch64 musl is no PIE and
+# has no such records, and a gnu binary would need the DT_RELR support of a
+# newer glibc.
+#
+# --icf=all keeps one copy of functions whose machine code is the same. It
+# folds functions only, never data. In the symbol file a folded function's
+# address carries every one of its names, so a resolved crash report can show
+# another of them (docs/troubleshooting.md).
+link_flags() {
+  case "$1" in
+    x86_64-unknown-linux-musl) ;;
+    *) return 0 ;;
+  esac
+  local sysroot host dir
+  sysroot=$(rustc --print sysroot) || die "rustc names no sysroot, so its lld cannot be found"
+  host=$(rustc -vV | sed -n 's/^host: //p')
+  dir="$sysroot/lib/rustlib/$host/bin/gcc-ld"
+  [ -x "$dir/ld.lld" ] || die "no $dir/ld.lld: the $1 link needs the lld of the Rust toolchain"
+  case "$dir" in
+    *[[:space:]]*) die "cannot pass '$dir' to the linker: a path containing whitespace cannot travel in RUSTFLAGS" ;;
+  esac
+  printf '%s\n' "-C link-arg=-fuse-ld=lld -C link-arg=-B$dir -C link-arg=-Wl,--pack-dyn-relocs=relr -C link-arg=-Wl,--icf=all"
+}
+
 cmd_build() {
   [ $# -ge 2 ] && [ $# -le 3 ] || die "usage: $0 build <target-triple> <features> [cargo|cross]"
-  local target="$1" features="$2" tool="${3:-cargo}" split remap cmap
+  local target="$1" features="$2" tool="${3:-cargo}" split remap cmap link
   case "$tool" in cargo|cross) ;; *) die "unknown build tool '$tool' (cargo or cross)" ;; esac
   split=$(bash "$ROOT/scripts/split-debuginfo.sh" --rustflags "$target")
   remap=$(rustflags)
   cmap=$(cflags)
+  link=$(link_flags "$target")
   cd "$ROOT"
   # mimalloc's options.c prints __DATE__ and __TIME__, the wall clock of the
   # compile, into the binary. GCC takes both from SOURCE_DATE_EPOCH when it is
@@ -115,7 +150,7 @@ cmd_build() {
   export SOURCE_DATE_EPOCH
   # APPENDED to RUSTFLAGS, never replacing it: ci.yml sets -Dwarnings
   # workflow-wide, and a set RUSTFLAGS replaces build.rustflags entirely.
-  export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$split $remap"
+  export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$split $remap${link:+ $link}"
   export CFLAGS="${CFLAGS:+$CFLAGS }$cmap"
   # No compiler wrapper. On 2026-11-02 sccache configured as
   # build.rustc-wrapper made two builds of one commit differ in a clock time
@@ -193,11 +228,12 @@ cmd_check() {
 main() {
   case "${1:-}" in
     --rustflags) [ $# -eq 1 ] || die "usage: $0 --rustflags"; rustflags ;;
+    --link-flags) [ $# -eq 2 ] || die "usage: $0 --link-flags <target-triple>"; link_flags "$2" ;;
     --cflags) [ $# -eq 1 ] || die "usage: $0 --cflags"; cflags ;;
     build) shift; cmd_build "$@" ;;
     check) shift; cmd_check "$@" ;;
     compare) shift; cmd_compare "$@" ;;
-    *) die "usage: $0 --rustflags | --cflags | build <target> <features> [cargo|cross] | check <target> <features> <workdir> [<rev>] | compare <a> <b>" ;;
+    *) die "usage: $0 --rustflags | --cflags | --link-flags <target> | build <target> <features> [cargo|cross] | check <target> <features> <workdir> [<rev>] | compare <a> <b>" ;;
   esac
 }
 

@@ -1,0 +1,60 @@
+name: Contract
+
+# Compares the machine-readable surfaces of each pull request with the
+# newest release tag (docs/stability.md): scripts/contract-diff.py
+# --against <tag> reads every surface file at the tag and in the pull
+# request's tree, and prints each change as breaking or additive. A breaking
+# change makes the job red.
+#
+# Advisory: branch protection requires `CI success` and `DCO`
+# (tests/branch_protection_drift_test.rs), not this job, so a red Contract
+# job names a breaking change without blocking the merge. Which checks are
+# required is decided in branch protection, by the repository owner.
+#
+# A workflow of its own, not a job of ci.yml: ci.yml's `CI success` job
+# must list every job in that file (ci_success_gates_every_job), so a job
+# there would be required at once.
+#
+# No GitHub API call and no build: the checkout fetches the history with its
+# tags, and the script reads the files at the tag with git. The snapshots
+# under tests/contract/ are held to the code by tests/contract_snapshot_test.rs,
+# which ci.yml runs.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A push supersedes the tree the previous run was comparing.
+concurrency:
+  group: contract-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: Contract
+    runs-on: ubuntu-24.04-arm
+    # A clone and a Python run; this bounds a hang, not the work.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Nothing here pushes with the token.
+          persist-credentials: false
+          # The whole history with its tags, so the newest release tag and
+          # its files are in the clone.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: The contract against the newest release
+        run: |
+          set -euo pipefail
+          # A release tag is vMAJOR.MINOR.PATCH; a tag with a suffix is not.
+          tags="$(git tag --list 'v*' --sort=-v:refname)"
+          tag="$(grep -m 1 -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" || true)"
+          if [ -z "$tag" ]; then
+            echo "::error::The clone holds no release tag, so nothing was compared."
+            exit 1
+          fi
+          echo "Comparing this pull request with $tag, the newest release tag."
+          python3 -I scripts/contract-diff.py --against "$tag"

@@ -27,6 +27,12 @@ crate as `cargo test -p` (as the hook runs sipnab-bpf-types):
   compiles a touched file;
 * every whole-tree test binary (THE RULE, below) whose scope holds a touched
   path;
+* before a binary's line, a quick job that builds what the test runs and a
+  `--test` build does not, as .config/test-toolchain.toml declares it
+  (`build`, read by the test too) and with the line's own cargo arguments,
+  as CI's shards build it (parallel-tests.py shard_commands):
+  examples_run_test's line failed in every fresh worktree without it
+  (TESTS-FOR-PATHS-EXAMPLES-NOT-BUILT, 2026-12-03 and twice on 2026-12-12);
 * `python3 scripts/pin-gates.py` once, in place of each selected binary that
   .config/pin-gates.txt runs (it runs them all in one job, against the index);
 * the script tests in three shards, for every change (`script_tests_read`):
@@ -129,7 +135,9 @@ LISTING = "ls-" + "files"
 # reads no tracked directory. scripts/tests/test_tests_for_paths.py refuses a
 # line the census does not need.
 EXEMPT: dict[str, str] = {
+    "tests/config_wiring_test.rs": "its `walkdir` is the name of a crate in the list it checks; it reads Cargo.toml",
     "tests/fleet_correlate_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
+    "tests/fleet_drill_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
     "tests/fleet_member_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
     "tests/fleet_property_test.rs": "its `fleet_center::` is the library's module; it compiles no tests/support file",
     "tests/fleet_rollups_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
@@ -426,7 +434,9 @@ def cargo_command(target: Target) -> str:
     if target.package is None:
         # The selection parallel-tests.py's shard_commands gives the unit tests, or one test binary.
         selection = ["--lib", "--bins"] if target.lib else ["--test", target.name]
-        return f"{QUICK}cargo " + " ".join(pt.nextest_command(list(pg.CARGO_ARGS), selection, [], None))
+        # Split as shard_commands splits: arguments after `--` go to the tests, after the selection.
+        cargo, harness = pt.split_args(list(pg.CARGO_ARGS))
+        return f"{QUICK}cargo " + " ".join(pt.nextest_command(cargo, selection, harness, None))
     if target.lib:
         return f"{QUICK}cargo test -p {target.package} --lib"
     return f"{QUICK}cargo test -p {target.package} --test {target.name}"
@@ -447,6 +457,75 @@ def target_check(target: Target, declared: dict[str, tuple[str, ...]]) -> str:
     """
     if target.package is None and not target.lib and declared.get(target.name):
         return f"python3 scripts/check-hook-prerequisites.py tests {target.name} && "
+    return ""
+
+
+class DeclarationError(ValueError):
+    """.config/test-toolchain.toml holds an entry the selector cannot turn into a command."""
+
+
+# The keys a table of .config/test-toolchain.toml may hold: a misspelled key
+# would otherwise leave a test's quick line without the build it needs.
+DECLARATION_KEYS = {"targets", "build"}
+# One cargo target selection, and nothing else: the entry is printed into a
+# shell line. Features and profiles are refused on purpose: the build takes
+# them from the cargo arguments of the line it precedes, the one place they
+# are set (TESTS-FOR-PATHS-EXAMPLES-NOT-BUILT).
+BUILD_SELECTION = re.compile(r"--(?:examples|bins|(?:example|bin)=[a-z0-9_]+)")
+
+
+def declared_builds(tree: Tree) -> dict[str, tuple[str, ...]]:
+    """{test binary: cargo target selections} it needs built before it runs.
+
+    Read from the `build` entries of .config/test-toolchain.toml, which the
+    test itself reads too (tests/examples_run_test.rs). Raises
+    DeclarationError on an entry that is not a list of target selections.
+    """
+    text = tree.read(prereqs.TEST_TOOLCHAIN)
+    if text is None:
+        return {}
+    where = prereqs.TEST_TOOLCHAIN
+    try:
+        tables = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as e:
+        raise DeclarationError(f"{where} is not TOML: {e}") from e
+    found: dict[str, tuple[str, ...]] = {}
+    for name, table in tables.items():
+        if not isinstance(table, dict):
+            raise DeclarationError(f"{where}: {name} must be a table, [{name}]")
+        unknown = sorted(set(table) - DECLARATION_KEYS)
+        if unknown:
+            raise DeclarationError(f"{where}: [{name}] has unknown key(s) {', '.join(unknown)}; "
+                                   f"known: {', '.join(sorted(DECLARATION_KEYS))}")
+        build = table.get("build", [])
+        if not isinstance(build, list):
+            raise DeclarationError(f"{where}: [{name}] build must be a list of cargo target selections")
+        for entry in build:
+            if not isinstance(entry, str) or not BUILD_SELECTION.fullmatch(entry):
+                raise DeclarationError(
+                    f"{where}: [{name}] build entry {entry!r} is not one cargo target selection "
+                    "(--examples, --bins, --example=NAME, --bin=NAME); features and profiles come "
+                    "from the test's own cargo arguments")
+        if build:
+            found[name] = tuple(dict.fromkeys(build))
+    return found
+
+
+def build_command(selection: tuple[str, ...] | list[str]) -> str:
+    """The quick job that builds `selection` with the cargo arguments of a test line.
+
+    The cargo arguments split as scripts/parallel-tests.py's shard_commands
+    splits them, so a declared `--examples` gives exactly the build CI's shards
+    run before their tests, and arguments after `--` stay with the tests.
+    """
+    cargo, _harness = pt.split_args(list(pg.CARGO_ARGS))
+    return f"{QUICK}cargo " + " ".join(["build", *cargo, *selection])
+
+
+def build_first(target: Target, builds: dict[str, tuple[str, ...]]) -> str:
+    """The build a root test binary declares, joined before its quick line; "" when none."""
+    if target.package is None and not target.lib and builds.get(target.name):
+        return build_command(builds[target.name]) + " && "
     return ""
 
 
@@ -490,6 +569,7 @@ def select(
     if script_tests_needed is None:
         script_tests_needed = script_tests_read
     jobs: list[Job] = []
+    builds = declared_builds(tree)
     declared = declared_targets(tree)
     for target in targets(tree):
         files = compiled(target, tree)
@@ -516,8 +596,8 @@ def select(
                 reasons.append(f"walks {', '.join(sorted(sc.roots))} ({', '.join(found)})")
                 phase = PHASE_SCOPED
         if reasons:
-            jobs.append(Job("cargo", target.name, target.file, target_check(target, declared) + cargo_command(target),
-                            reasons, phase))
+            command = target_check(target, declared) + build_first(target, builds) + cargo_command(target)
+            jobs.append(Job("cargo", target.name, target.file, command, reasons, phase))
         compiles = [p for p in paths if target.lib and target.package is None and p in files]
         if compiles:
             jobs.append(Job("cargo", "doctests", None, doctest_command(),
@@ -819,6 +899,25 @@ def census(tree: Tree) -> dict[str, str]:
     return found
 
 
+def declaration_problems(tree: Tree, all_targets: list[Target]) -> list[str]:
+    """Faults in the builds .config/test-toolchain.toml declares."""
+    try:
+        builds = declared_builds(tree)
+    except DeclarationError as e:
+        return [str(e)]
+    roots = {t.name for t in all_targets if t.package is None and not t.lib}
+    pins = _pin_binaries(tree)
+    problems = []
+    for name in sorted(builds):
+        if name not in roots:
+            problems.append(f"{prereqs.TEST_TOOLCHAIN} declares a build for {name}, which is no test binary "
+                            "under tests/; remove the table or fix its name")
+        elif name in pins:
+            problems.append(f"{name} declares a build in {prereqs.TEST_TOOLCHAIN} and is listed in {PIN_LIST}: "
+                            "pin-gates.py runs its binaries with no build first; leave it to its own line")
+    return problems
+
+
 def check(tree: Tree, exempt: dict[str, str] | None = None) -> list[str]:
     """Why the rule and the census disagree; empty when they agree."""
     exempt = EXEMPT if exempt is None else exempt
@@ -841,6 +940,7 @@ def check(tree: Tree, exempt: dict[str, str] | None = None) -> list[str]:
             problems.append(f"EXEMPT names {file}, and the rule finds it: the line is wrong")
         elif file not in found:
             problems.append(f"EXEMPT names {file}, and the census finds no walk in it; remove the line")
+    problems += declaration_problems(tree, all_targets)
     if tree.read(HOOK) is not None:
         runs = _hook_runs(tree)
         for script in sorted(RUNNERS):
@@ -952,7 +1052,12 @@ def main(
             print(f"tests-for-paths: {raw} is outside the repository", file=sys.stderr)
             return 2
         paths.append(rel)
-    _print(select(tree, paths, everywhere=args.everywhere, script_tests_needed=script_tests_needed), args.format)
+    try:
+        jobs = select(tree, paths, everywhere=args.everywhere, script_tests_needed=script_tests_needed)
+    except DeclarationError as e:
+        print(f"tests-for-paths: {e}", file=sys.stderr)
+        return 2
+    _print(jobs, args.format)
     return 0
 
 

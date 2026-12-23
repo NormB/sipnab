@@ -2681,16 +2681,97 @@ fn token_audience_fleet_mints_a_reader_only_a_fleet_center_takes() -> Result<(),
     Ok(())
 }
 
-/// `--token-scope audio`, `--token-scope inventory` and `--token-scope
-/// fleet-report` are refused for the MCP surface at mint time.
+/// `--token-members` puts the patterns in the token a fleet center reads: it
+/// reaches the members they match and no other. A token it would not bound,
+/// and a pattern no member id matches, are refused at mint time.
+#[test]
+fn token_members_bounds_a_fleet_centers_reader_to_the_matching_members() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let key_path = dir.path().join("center.key");
+    let key = b"members-flag-signing-key-0123456789";
+    secret_file::write(&key_path, key)?;
+    let mint = |more: &[&str]| -> Result<std::process::Output, TestError> {
+        Ok(std::process::Command::new(env!("CARGO_BIN_EXE_sipnab"))
+            .args([
+                "--mint-token",
+                "--token-scope",
+                "inventory",
+                "--api-signing-key-file",
+            ])
+            .arg(&key_path)
+            .args(more)
+            .output()?)
+    };
+    let center = TokenVerifier::new(VerifierConfig {
+        signing_keys: vec![key.to_vec()],
+        static_keys: vec![],
+        revoked_file: None,
+        audience: sipnab::auth::AUDIENCE_FLEET.to_string(),
+    });
+    let now = chrono::Utc::now().timestamp();
+    let reach = |out: std::process::Output| -> Result<_, TestError> {
+        assert!(
+            out.status.success(),
+            "the mint succeeds: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let token = String::from_utf8(out.stdout)?;
+        let accepted = center
+            .verify_claims(token.trim(), now)
+            .ok_or("a center accepts the token")?;
+        Ok(accepted.members)
+    };
+
+    let fleet = ["--token-audience", "fleet"];
+    let scoped = reach(mint(
+        &[&fleet[..], &["--token-members", "edge-*,west-?"]].concat(),
+    )?)?;
+    for (member, reached) in [
+        ("edge-a", true),
+        ("west-1", true),
+        ("west-10", false),
+        ("core-a", false),
+    ] {
+        assert_eq!(
+            scoped.admits(member),
+            reached,
+            "the patterns edge-* and west-? on {member}"
+        );
+    }
+    assert!(
+        reach(mint(&fleet)?)?.admits("core-a"),
+        "without the flag the token reaches every member"
+    );
+
+    for (more, part) in [
+        (
+            vec!["--token-members", "edge-*"],
+            "--token-members bounds a fleet center's reader",
+        ),
+        (
+            [&fleet[..], &["--token-members", "edge/a"]].concat(),
+            "--token-members: member pattern",
+        ),
+    ] {
+        let out = mint(&more)?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{more:?} is refused: {stderr}");
+        assert!(stderr.contains(part), "{more:?} says why: {stderr}");
+    }
+    Ok(())
+}
+
+/// `--token-scope audio`, `--token-scope inventory`, `--token-scope
+/// fleet-report` and `--token-scope fleet-drill` are refused for the MCP
+/// surface at mint time.
 ///
-/// MCP has no call audio routes, no inventory route and no fleet ingest, so
-/// the token could
-/// never authenticate anything there. Failing at mint beats handing the
-/// operator a token that silently works nowhere.
+/// MCP has no call audio routes, no inventory route, no fleet ingest and no
+/// drill route, so the token could never authenticate anything there.
+/// Failing at mint beats handing the operator a token that silently works
+/// nowhere.
 #[test]
 fn rest_only_scopes_are_refused_for_the_mcp_surface() -> Result<(), TestError> {
-    for scope in ["audio", "inventory", "fleet-report"] {
+    for scope in ["audio", "inventory", "fleet-report", "fleet-drill"] {
         rest_only_scope_is_refused_for_mcp(scope)?;
     }
     Ok(())

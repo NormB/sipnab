@@ -72,6 +72,7 @@ engines = []
 ng_engines = []
 
 [fleet]
+mcp_tools = false
 
 [tls]
 

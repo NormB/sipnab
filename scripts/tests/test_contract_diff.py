@@ -431,3 +431,193 @@ def test_edge_a_response_without_json_content_compares_status_only():
 def test_edge_a_document_without_paths_is_an_error():
     with pytest.raises(cd.ContractError):
         cd.openapi_changes({"openapi": "3.1.0"}, api({}))
+
+
+# ------------------------------------------------- the writer rule and lists
+
+
+def w(old, new):
+    return cd.schema_changes(old, new, side="writer")
+
+
+def test_edge_a_nullable_written_as_one_of_with_null_is_breaking_for_a_reader():
+    ref = {"$ref": "#/$defs/x"}
+    old = {"$defs": {"x": S}, **obj({"a": ref})}
+    new = {"$defs": {"x": S}, **obj({"a": {"oneOf": [ref, {"type": "null"}]}})}
+    msgs = [(c.path, c.message) for c in breaking(cd.schema_changes(old, new))]
+    assert ("$.a", "may now be of type null") in msgs, msgs
+
+
+def test_edge_a_list_member_behind_a_ref_is_compared_with_its_twin():
+    old = {"$defs": {"x": obj({"a": S}, ["a"])}, "oneOf": [{"type": "null"}, {"$ref": "#/$defs/x"}]}
+    new = {"$defs": {"x": obj({})}, "oneOf": [{"type": "null"}, {"$ref": "#/$defs/x"}]}
+    ch = cd.schema_changes(old, new)
+    assert [(c.kind, c.path) for c in ch] == [("breaking", "$.oneOf[1].a")], ch
+
+
+def test_edge_reordered_alternatives_are_no_change():
+    assert cd.schema_changes({"anyOf": [S, I]}, {"anyOf": [I, S]}) == []
+    assert w({"anyOf": [S, I]}, {"anyOf": [I, S]}) == []
+
+
+def test_edge_a_ref_cycle_through_alternatives_ends():
+    node = {"$defs": {"n": {"anyOf": [{"type": "null"}, obj({"next": {"$ref": "#/$defs/n"}})]}}, "$ref": "#/$defs/n"}
+    assert cd.schema_changes(node, node) == []
+    assert w(node, node) == []
+
+
+def test_edge_additional_property_values_are_compared_by_the_side_of_the_value():
+    old, new = obj({}, additionalProperties=S), obj({}, additionalProperties={"type": ["string", "null"]})
+    assert [c.path for c in breaking(cd.schema_changes(old, new))] == ["$.*"]
+    assert breaking(w(old, new)) == [], w(old, new)
+    assert [c.path for c in breaking(w(new, old))] == ["$.*"]
+
+
+def test_edge_a_bound_that_loosens_breaks_a_reader_and_not_a_writer():
+    old, new = {"type": "string", "maxLength": 8}, {"type": "string"}
+    assert kinds(cd.schema_changes(old, new)) == ["breaking"]
+    assert kinds(w(old, new)) == ["additive"]
+
+
+def test_failure_a_parameter_schema_behind_a_component_ref_is_compared_as_written():
+    doc = lambda s: {  # noqa: E731
+        "openapi": "3.1.0",
+        "paths": {"/v1/x": {"get": op(params=[{"$ref": "#/components/parameters/p"}])}},
+        "components": {"parameters": {"p": {"name": "p", "in": "query", "schema": s}}},
+    }
+    ch = cd.openapi_changes(doc({"type": "integer", "minimum": 0}), doc({"type": "integer", "minimum": 1}))
+    assert [(c.kind, c.path) for c in ch] == [("breaking", "GET /v1/x query p $")], ch
+
+
+def test_failure_a_request_body_property_made_required_is_breaking():
+    rb = lambda s: {"content": {"application/json": {"schema": s}}}  # noqa: E731
+    old = api({"/v1/x": {"post": op(body=rb(obj({"a": S})))}})
+    new = api({"/v1/x": {"post": op(body=rb(obj({"a": S}, ["a"])))}})
+    ch = cd.openapi_changes(old, new)
+    assert [(c.kind, c.path, c.message) for c in ch] == [
+        ("breaking", "POST /v1/x body application/json $.a", "became required")
+    ], ch
+
+
+
+# ----------------------------------------------------------- the command line
+
+
+def flag(**over):
+    return {"default": None, "env": None, "repeated": False, "required": False, "short": None,
+            "value": "<X>", "values": None, **over}
+
+
+def cli(flags=None, arguments=(), codes=None):
+    return {
+        "commands": {"sipnab": {"arguments": list(arguments), "flags": flags or {}}},
+        "exit_codes": {"0": "Success"} if codes is None else codes,
+    }
+
+
+def test_success_a_flag_switched_to_another_short_name_reports_both():
+    ch = cd.cli_changes(cli({"--a": flag(short="-a")}), cli({"--a": flag(short="-b")}))
+    assert [(c.kind, c.message) for c in ch] == [
+        ("breaking", "short name -a removed"),
+        ("additive", "short name -b added"),
+    ], ch
+
+
+def test_success_an_exit_meaning_differing_in_case_and_space_is_no_change():
+    old, new = cli(codes={"2": "Invalid usage"}), cli(codes={"2": "invalid  Usage"})
+    assert cd.cli_changes(old, new) == []
+
+
+def test_edge_exit_codes_come_in_numeric_order():
+    ch = cd.cli_changes(cli(codes={}), cli(codes={"101": "a", "4": "b", "129": "c"}))
+    assert [c.path for c in ch] == ["exit 4", "exit 101", "exit 129"], ch
+
+
+def test_edge_a_flag_snapshot_without_flags_is_an_error():
+    with pytest.raises(cd.ContractError):
+        cd.cli_changes({"commands": {"sipnab": {"arguments": []}}, "exit_codes": {}}, cli())
+
+
+def test_edge_the_committed_cli_snapshot_is_unchanged_against_itself():
+    import pathlib
+
+    d = json.loads((pathlib.Path(__file__).resolve().parents[2] / "tests/contract/cli.json").read_text())
+    assert cd.cli_changes(d, d) == []
+
+
+# ------------------------------------------------------------------ --against
+
+
+def _repo(tmp_path, files):
+    """A git repository at tmp_path holding `files` ({path: JSON value}),
+    committed and tagged v1.0.0."""
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, timeout=120)
+
+    git("init", "-q")
+    for path, doc in files.items():
+        p = tmp_path / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(doc), encoding="utf-8")
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+        "commit", "-q", "-m", "base")
+    git("-c", "tag.gpgsign=false", "tag", "v1.0.0")
+    return tmp_path
+
+
+OWNED = {"$id": "https://sipnab.com/schemas/r.schema.json", **obj({"a": S}, ["a"])}
+
+
+def test_success_against_a_tag_compares_each_surface_by_its_kind(tmp_path, capsys):
+    root = _repo(tmp_path, {
+        "website/static/openapi.json": api({"/v1/x": {"get": op()}}),
+        "tests/schemas/r.schema.json": OWNED,
+        "tests/contract/cli.json": cli(),
+    })
+    (root / "tests/contract/cli.json").write_text(json.dumps(cli({"--a": flag()})), encoding="utf-8")
+    assert cd.against("v1.0.0", root) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == [
+        "tests/contract/cli.json: additive sipnab --a: flag added",
+        "contract-diff: 1 change(s) against v1.0.0, 0 breaking",
+    ], out
+
+
+def test_failure_against_a_tag_finds_a_breaking_change_and_a_removed_surface(tmp_path, capsys):
+    root = _repo(tmp_path, {
+        "website/static/openapi.json": api({"/v1/x": {"get": op()}}),
+        "tests/schemas/r.schema.json": OWNED,
+    })
+    (root / "tests/schemas/r.schema.json").unlink()
+    (root / "website/static/openapi.json").write_text(json.dumps(api({})), encoding="utf-8")
+    assert cd.against("v1.0.0", root) == 1
+    out = capsys.readouterr().out
+    assert "tests/schemas/r.schema.json: breaking tests/schemas/r.schema.json: surface removed" in out, out
+    assert "website/static/openapi.json: breaking GET /v1/x: operation removed" in out, out
+
+
+def test_edge_a_surface_new_since_the_tag_has_no_baseline_and_passes(tmp_path, capsys):
+    root = _repo(tmp_path, {"website/static/openapi.json": api({})})
+    (root / "tests/contract").mkdir(parents=True)
+    (root / "tests/contract/cli.json").write_text(json.dumps(cli()), encoding="utf-8")
+    assert cd.against("v1.0.0", root) == 0
+    assert "tests/contract/cli.json: no baseline at v1.0.0" in capsys.readouterr().out
+
+
+def test_edge_a_schema_sipnab_does_not_own_is_not_compared(tmp_path, capsys):
+    root = _repo(tmp_path, {
+        "website/static/openapi.json": api({}),
+        "tests/schemas/vcon.schema.json": {"$id": "https://ietf.org/vcon/x.json", **obj({"a": S}, ["a"])},
+    })
+    (root / "tests/schemas/vcon.schema.json").write_text(json.dumps({"$id": "https://ietf.org/vcon/x.json"}))
+    assert cd.against("v1.0.0", root) == 0
+    assert "vcon" not in capsys.readouterr().out
+
+
+def test_edge_against_an_unknown_ref_decides_nothing(tmp_path, capsys):
+    root = _repo(tmp_path, {"website/static/openapi.json": api({})})
+    assert cd.against("v9.9.9", root) == 2
+    assert "names no commit" in capsys.readouterr().err

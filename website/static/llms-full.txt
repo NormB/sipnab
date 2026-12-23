@@ -7609,7 +7609,7 @@ only.
 | `--api-token-ttl <SECS>` | Lifetime of a minted token. Default `3600`. |
 | `--mint-token` | Sign a token with the first configured key, print it, and exit. Starts no capture and no server. |
 | `--token-id <ID>` | The token's `id`, used later for revocation. Defaults to a generated id. Each token also carries its mint time and a `jti` of its own. |
-| `--token-scope <SCOPE>` | `full` (default), `metrics`, `actions`, `admin`, `audio` or `inventory` for the REST API; `fleet-report`, `fleet-admin`, `inventory` or `full` for a fleet center. See **Scope** below. |
+| `--token-scope <SCOPE>` | `full` (default), `metrics`, `actions`, `admin`, `audio`, `inventory` or `fleet-drill` for the REST API; `fleet-report`, `fleet-admin`, `inventory` or `full` for a fleet center. See **Scope** below. |
 | `--token-audience <AUDIENCE>` | `fleet` for a fleet center's token; `fleet-report` and `fleet-admin` are always `fleet`. Without it, the audience of the signing key's surface. |
 | `--api-revoked-file <FILE>` | Denylist, one entry per line: a token id, `jti:<jti>`, or `<id> not-before=<RFC 3339 time>` (blanks and `#` comments ignored). See [Revocation](auth.md#revocation). |
 
@@ -7617,13 +7617,14 @@ only.
 
 | Scope | Reaches | Mint it for |
 |---|---|---|
-| `full` (default) | Every read route and `/metrics`. Not the action routes (`/v1/tfps/ban`, `/v1/tfps/unban`, `/v1/actions/revert`) and not the live-audio routes (`/v1/calls/live`). On a fleet center it reads the call records, `GET /v1/fleet/calls`, and the legs joined across members, `GET /v1/fleet/correlated`. | A dashboard or script that reads calls and streams. |
+| `full` (default) | Every read route and `/metrics`. Not the action routes (`/v1/tfps/ban`, `/v1/tfps/unban`, `/v1/actions/revert`) and not the live-audio routes (`/v1/calls/live`). On a fleet center it reads the call records, `GET /v1/fleet/calls`, the legs joined across members, `GET /v1/fleet/correlated`, and, from 0.5.303, drill-downs into members, `GET /v1/fleet/dialogs`. | A dashboard or script that reads calls and streams. |
 | `metrics` | `GET /metrics` only. Every other route returns `401`. | A Prometheus scrape job. |
 | `actions` | Everything `full` reaches, plus the action routes that ask TFPS to ban or unban a source. The run must also enable them with `--allow-action tfps:rest`. It lifts only the bans it placed. | The system that decides to block a source. |
-| `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. | An operator who must be able to lift any ban. |
+| `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. On a fleet center, from 0.5.303, it reads the audit record of drill-downs, `GET /v1/fleet/audit`. | An operator who must be able to lift any ban. |
 | `audio` | The live-audio routes a `live_audio` vCon rule serves, and nothing else. | A speech-to-text consumer. |
 | `inventory` | `GET /v1/inventory` only. Every other route returns `401`. `full` reaches the inventory too. On a fleet center it also reads `GET /v1/fleet/members` and a member's heartbeats, `GET /v1/fleet/members/{id}/history`, the traffic and alerts from its members' rollups, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and not the call records: `GET /v1/fleet/calls` answers it `401`. | A fleet controller running [`sipnab fleet inventory`](fleet.md). |
-| `fleet-report` | Nothing on this API: every route returns `401`, and the token's audience is `fleet`. A fleet center's `POST /v1/fleet/ingest`, which no other scope reaches. | A fleet member reporting to [a fleet center](fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
+| `fleet-report` | Nothing on this API: every route returns `401`, and the token's audience is `fleet`. A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, which no other scope reaches. | A fleet member reporting to [a fleet center](fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
+| `fleet-drill` | `GET /v1/fleet/drill` only, which no other scope reaches. Every other route returns `401`. From 0.5.303. | A fleet center's [drill-down](fleet.md#drill-into-a-call-the-center-does-not-hold) into this instance, minted with this instance's own key. |
 
 The `read` scope is for MCP tokens. Minting it with `--api-signing-key`
 refuses.
@@ -11310,6 +11311,70 @@ address is never in `senders`. The counts cover the listener's whole run.
 record its configuration at start. The MCP tool `fleet_inventory` returns the
 same fields and values.
 
+### GET /v1/fleet/drill
+
+The calls of a time window this instance still holds, for the
+[drill-down of a fleet center](fleet.md#drill-into-a-call-the-center-does-not-hold).
+New in 0.5.303.
+
+It needs a token of scope `fleet-drill`, minted with this instance's own key,
+and no other scope reaches it. An instance that checks no credentials answers
+`403`.
+
+| Parameter | Value |
+|---|---|
+| `from` | The window's start, an RFC 3339 time. Required. |
+| `to` | The window's end, not included, at most a day after `from`. Required. |
+| `call_id` | A Call-ID. Give `call_id`, `filter` or both. |
+| `filter` | A [filter expression](filter-dsl.md) the dialogs must match. |
+| `limit` | The most dialogs the answer lists, 1 to 100. Default 20. |
+
+**curl:**
+
+```bash
+curl -s -H "Authorization: Bearer $SIPNAB_DRILL_TOKEN" \
+  "http://127.0.0.1:8080/v1/fleet/drill?call_id=1-1966%4010.0.2.20&from=2016-11-26T14:52:00Z&to=2016-11-26T15:00:00Z" | jq .
+```
+
+**Response** (from a run on 2026-12-23 of a development build that read
+[`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap). The page shows four of the fields of
+`dialog`):
+
+```json
+{
+  "schema_version": 1,
+  "status": "answered",
+  "holds": {
+    "memory_since": "2016-11-26T14:52:59.666393Z"
+  },
+  "dialogs": [
+    {
+      "source": "memory",
+      "call_id": "1-1966@10.0.2.20",
+      "dialog": {
+        "call_id": "1-1966@10.0.2.20",
+        "state": "Completed",
+        "method": "INVITE",
+        "msg_count": 6
+      }
+    }
+  ],
+  "matched": 1,
+  "complete": false,
+  "incomplete": [
+    "this member holds calls from 2016-11-26T14:52:59Z on; the window starts before it"
+  ]
+}
+```
+
+- `status` is `answered`, or `aged_out` when the instance found nothing and the
+  window ends before anything it holds.
+- `dialog` is the answer of `GET /v1/dialogs/:call_id` for that call. `source`
+  is `memory`, or `capture_files` for a call read from the files
+  `[fleet] drill_history` keeps.
+- `complete` is `false` when something in the window can be missing, and
+  `incomplete` says why.
+
 ### GET /v1/stats
 
 Aggregate statistics across all dialogs and streams, including PDD percentiles.
@@ -13493,10 +13558,14 @@ tokens with the center's `--signing-key-file`.
 | `POST /v1/fleet/ingest` | `fleet-report` | NDJSON body of heartbeats, call records and rollups | `accepted`, `duplicate`, `calls`, `rollups` |
 | `GET /v1/fleet/members` | `inventory` | `member`, `silent`, `limit` (at most 1000), `cursor` | Every member, by id, with `more` and `next` |
 | `GET /v1/fleet/members/{id}/history` | `inventory` | `from`, `to`, `limit` (at most 1000), `cursor` | The member's heartbeats, newest first |
-| `GET /v1/fleet/calls` | `full` | `member`, `call_id`, `from`, `to`, `limit` (at most 1000), `cursor` | Call records, newest first |
+| `GET /v1/fleet/calls` | `full` | `member`, `call_id`, `from`, `to`, `limit` (at most 1000), `cursor`, `versions` (`newest` or `all`, from 0.5.303 on) | Call records, newest first; from 0.5.303 on, the newest record of each call unless `versions=all` |
 | `GET /v1/fleet/correlated` | `full` | `member`, `call_id`, `window_secs` | The other legs of one call |
 | `GET /v1/fleet/traffic` | `inventory` | `from`, `to`, `member`, `group_by`, `step_secs`, `limit` | Rollups grouped |
 | `GET /v1/fleet/alerts` | `inventory` | `recent_mins`, `baseline_hours` | The alerts, each with `since` |
+| `GET /v1/fleet/dialogs` (from 0.5.303) | `full` | `from`, `to`, `call_id`, `filter`, `limit`, `member`; or `drill_id`; `wait_secs` | A drill-down: every member asked, with its status and the calls it found |
+| `GET /v1/fleet/audit` (from 0.5.303) | `admin` | `from`, `to`, `limit` (at most 1000) | The drill-downs asked, newest first |
+| `GET /v1/fleet/asks` (from 0.5.303) | `fleet-report` | `wait` (at most 60) | The asks that wait for this member |
+| `POST /v1/fleet/answers` (from 0.5.303) | `fleet-report` | JSON body: `kind`, `id`, and `answer` or `refused` | `taken`, `status` |
 | `GET /v1/inventory` | `inventory` | none | The center's build, process, settings and counts |
 | `GET /metrics` | `metrics` | none | The center's series, Prometheus text format |
 | `GET /healthz` | none | none | `200` while the process answers |
@@ -18914,6 +18983,10 @@ Each address prints the function, and the source file and line it came from, in 
 - They point at the call instruction, one byte before the return address in
   the first column.
 - So each frame names the line that made the call.
+- For the `x86_64-unknown-linux-musl` binary, from 0.5.303, a frame can name a
+  different function from the one that ran. The linker keeps one copy of
+  functions that compile to the same machine code, and the copy keeps one name.
+  The frames above and below it show which function made the call.
 
 On macOS:
 
@@ -24909,8 +24982,9 @@ This applies to root runs and to unprivileged runs set up with
 | `--syslog` | -- | off | 0.3.0 | Send alerts to syslog. Config: `[security] alert` |
 | `--mint-token` | -- | off | 0.4.3 | Mint a signed bearer token from the first configured signing key (API or MCP), print it to stdout, and exit (no capture/servers). See [`auth.md`](./auth.md). |
 | `--token-id` | `<ID>` | -- | 0.4.3 | Token id for `--mint-token`, used for revocation. Defaults to a generated id. Each token also carries its mint time (`iat`) and a `jti` of its own, which a revocation entry `jti:<jti>` names. |
-| `--token-scope` | `<full\|metrics\|read\|actions\|admin\|audio\|inventory\|fleet-report\|fleet-admin>` | `full` | 0.5.59 | Scope for `--mint-token`. `metrics` reaches `GET /metrics` and returns `401` everywhere else — mint one for a scrape job rather than a credential that also reads `/v1/dialogs` and the message bodies underneath. `read` is the MCP counterpart: it reaches the tools annotated read-only and refuses every tool that writes or replaces state (`export_capture`, `open_capture`, `shutdown_server`, `tfps_ban` and the rest; `tools/list` marks each one with `readOnlyHint: false`). `actions` reaches everything `full` does plus the actions that change another system, such as TFPS ban and unban, where the server enabled them with [`--allow-action`](#security); a `full` token never reaches an action. A ban belongs to the caller that placed it, so an `actions` token lifts only its own bans; `admin` reaches everything `actions` does and also lifts a ban another caller placed. `audio` reaches the REST API's live call audio routes (`GET /v1/calls/live`, `GET /v1/calls/live/events` and `GET /v1/calls/{call_id}/audio`) and nothing else, and no other scope reaches them. `inventory` reaches the REST API's `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, and nothing else, for [`sipnab fleet inventory`](fleet.md). `fleet-report` reaches a fleet center's `POST /v1/fleet/ingest` and nothing else, and no other scope reaches it: the token's `--token-id` is the member's name ([Run a fleet center](fleet.md#run-a-fleet-center)). A cross-surface mint fails at mint time, so sipnab refuses `metrics`, `audio`, `inventory` and `fleet-report` with MCP and `read` with the REST API rather than issuing them and then rejecting them. |
-| `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | 0.5.301 | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory` or `full` reader needs it. An instance's REST API refuses a `fleet` token. |
+| `--token-scope` | `<full\|metrics\|read\|actions\|admin\|audio\|inventory\|fleet-report\|fleet-admin\|fleet-drill>` | `full` | 0.5.59 | Scope for `--mint-token`. `metrics` reaches `GET /metrics` and returns `401` everywhere else — mint one for a scrape job rather than a credential that also reads `/v1/dialogs` and the message bodies underneath. `read` is the MCP counterpart: it reaches the tools annotated read-only and refuses every tool that writes or replaces state (`export_capture`, `open_capture`, `shutdown_server`, `tfps_ban` and the rest; `tools/list` marks each one with `readOnlyHint: false`). `actions` reaches everything `full` does plus the actions that change another system, such as TFPS ban and unban, where the server enabled them with [`--allow-action`](#security); a `full` token never reaches an action. A ban belongs to the caller that placed it, so an `actions` token lifts only its own bans; `admin` reaches everything `actions` does and also lifts a ban another caller placed. `audio` reaches the REST API's live call audio routes (`GET /v1/calls/live`, `GET /v1/calls/live/events` and `GET /v1/calls/{call_id}/audio`) and nothing else, and no other scope reaches them. `inventory` reaches the REST API's `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, and nothing else, for [`sipnab fleet inventory`](fleet.md). `fleet-report` reaches a fleet center's `POST /v1/fleet/ingest` and nothing else, and no other scope reaches it: the token's `--token-id` is the member's name ([Run a fleet center](fleet.md#run-a-fleet-center)). A cross-surface mint fails at mint time, so sipnab refuses `metrics`, `audio`, `inventory` and `fleet-report` with MCP and `read` with the REST API rather than issuing them and then rejecting them. |
+| `--token-members` | `<PATTERNS>` | every member | Unreleased | The fleet members a center's reader token reaches: patterns, comma-separated or the flag repeated, in which `*` stands for any run of characters and `?` for one (`edge-*`). Each reader route of the center answers about those members only, and `403` about another. Takes `--token-audience fleet` with `--token-scope inventory` or `full`. See [Scope a reader to some members](fleet.md#scope-a-reader-to-some-members). |
+| `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | 0.5.301 | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory`, `full` or, from 0.5.303, `admin` reader needs it. An instance's REST API refuses a `fleet` token. |
 
 **Examples**
 - `sipnab -N -I capture.pcap --no-hep-parse --report` — read HEP datagrams as plain UDP when your config file sets `[capture] hep_parse = true`
@@ -24985,6 +25059,8 @@ This applies to root runs and to unprivileged runs set up with
 - `sipnab --mint-token --token-id alice-2026 --api-signing-key-file /etc/sipnab/signing.key --api-token-ttl 3600` — mint a signed bearer token with a fixed id (for later revocation) and a 1-hour TTL, then exit
 - `sipnab --mint-token --token-scope metrics --token-id prom-scraper --api-signing-key-file /etc/sipnab/signing.key --api-token-ttl 86400` — mint a scrape-only token for Prometheus: it reaches `/metrics`, and every `/v1/` route refuses it
 - `sipnab --mint-token --token-scope full --token-id ops-oncall --api-signing-key-file /etc/sipnab/signing.key` — the default scope, stated explicitly: full access to the REST API surface
+- `sipnab --mint-token --token-audience fleet --token-scope inventory --token-members 'edge-*' --token-id reader-east --api-signing-key-file /etc/sipnab/center.signing` — mint a fleet center's reader that sees the members whose name starts with `edge-` and no other
+- `sipnab --mint-token --token-audience fleet --token-scope full --token-members edge-a,edge-b --token-id noc-east --api-signing-key-file /etc/sipnab/center.signing` — the same for two named members, with their call records and drill-downs
 
 ### What `--hep-send` sends
 
@@ -25659,8 +25735,16 @@ It exits `0` when every instance answered and there is no finding, `1` when an i
 - `--calls-retention-days <DAYS>`: days of call records the history store keeps, 1 to 548. Default `90`. The center removes the days past it at start and every minute. A build without the history store does not use it.
 - `--rollups-retention-days <DAYS>`: days of rollups the history store keeps, 1 to 400. Default `15`. The center removes the days past it at start and every minute, apart from the call records' `--calls-retention-days`. A build without the history store does not use it.
 - `--calls-flush-secs <SECS>`: seconds between two filings of the acknowledged call records and heartbeats into the history store, 1 to 3600. Default `60`. Each filing writes one file for each class and day, whatever the number of members, so `60` is at most 1,440 files a day in each class. One question opens at most 4,096 files: about 2.8 days at `60`, 28 days at `600`. A build without the history store does not use it.
+- `--sandbox <off|best-effort|required>`: bound the files the center can reach with Landlock, after it drops privileges: the directory of `--store` (the store, its intake and its history) and the directory of `--revoked-file`. Default `best-effort`: install what the kernel supports and serve either way, with a warning when nothing is in force. `required` refuses to start without the sandbox; `off` installs none. With `--alert-exec` the center installs none, because its command would run inside it: `best-effort` warns and `required` refuses to start. Every `sipnab fleet` command also sets no-new-privs. Since 0.5.303.
 - `--history-max-gib <GIB>`: the most GiB the history store holds, 0 to 1048576. Default `0`, no bound. Past it the center removes the oldest day of call records, rollups and heartbeats, then the next, logging each; it never removes today's files, and when they alone are over the bound it files nothing more until they are within it, so members wait. A build without the history store does not use it.
 - `--intake-high-water-mib <MIB>`: the most MiB of acknowledged call records and rollups the intake holds while they wait for a filing, 1 to 65536. Default `64`. Past it the center answers a batch that holds any with `503` and `Retry-After` and keeps taking heartbeats; one member holds at most a quarter of it. The center removes no record it acknowledged for room. Since 0.5.301.
+- `--drill-token-dir <DIR>`: the members' drill tokens, `<member>.token`, each the `fleet-drill` token that member's own key minted, readable by this user only. The center pulls a drill-down only from a member with a file here. Default: none, and the center pulls no member. From 0.5.303.
+- `--drill-ca-file <FILE>`: a PEM CA file to trust for the members' REST API certificates instead of the host's bundle. The center refuses to start when it does not load. From 0.5.303.
+- `--drill-timeout-secs <SECS>`: seconds one drill-down waits for each member to connect and answer, 1 to 120. Default `20`. From 0.5.303.
+- `--drill-max-members <N>`: the most members one drill-down asks, 1 to 1000. Default `50`. The center refuses a question that would ask more with `400`. From 0.5.303.
+- `--drill-allow-loopback`: pull members whose `<member>.url` resolves to loopback, as when the center and its members share one host. Link-local, unspecified and multicast addresses stay refused. From 0.5.303.
+- `--ask-ttl-secs <SECS>`: seconds a relayed ask waits for its member's answer, 10 to 600. Default `120`. A member not answered by then is `timed_out`. From 0.5.303.
+- `--audit-retention-days <DAYS>`: days of drill-down audit records the center keeps in `<store>.audit`, sealed under the store key, 1 to 3650. Default `365`. From 0.5.303.
 - `--user <USER>`: started as root, read the key files and bind the listener, then serve as this user. Default `nobody`. The store, its directory and the history beside it must be this user's, or the center refuses to start ([Run the center as a service](fleet.md#run-the-center-as-a-service)). Since 0.5.256.
 - `--no-priv-drop`: started as root, stay root. One warning line says so. Since 0.5.256.
 
@@ -25710,7 +25794,7 @@ It exits `0` when no rule fired, `1` when one fired or the center left a file un
 - `--cursor <CURSOR>`: start after this cursor, the `next` of the page before.
 - `members`: `--member <ID>` for one member, `--silent` for the silent members only, `--reporting` for those that report.
 - `history`: `--member <ID>` (required), `--from <TIME>` and `--to <TIME>`, RFC 3339 receive times.
-- `calls`: `--member <ID>`, `--call-id <CALL_ID>`, `--from <TIME>` and `--to <TIME>`.
+- `calls`: `--member <ID>`, `--call-id <CALL_ID>`, `--from <TIME>` and `--to <TIME>`. From 0.5.303 on, a center answers each member's call once, with its newest record; a 0.5.302 center prints every record it holds of the call.
 
 They exit `0` when the center answered whole, `1` when it left a file unread, refused the question or did not answer, and `2` when they cannot use the center file.
 
@@ -25721,6 +25805,18 @@ They exit `0` when the center answered whole, `1` when it left a file unread, re
 - `--window-secs <SECS>`: how long after the call ended the center still searches for a leg's record, 60 to 604800 seconds. Default `86400`. The center searches by the call's own time, so it finds a record delivered late. From 0.5.302 on: a 0.5.301 center reads it as the receive time searched on each side of the call's record, 60 to 86400 seconds, default `3600`.
 
 It exits `0` when the center answered whole, `1` when it holds no such record, left a file unread, refused the question or did not answer, and `2` when it cannot use the center file. [Follow a call to its other legs on other members](fleet.md#follow-a-call-to-its-other-legs-on-other-members) is the how-to.
+
+`sipnab fleet dialogs` asks a fleet center to drill into its members for the calls of a window (`GET /v1/fleet/dialogs`): each member answers from its memory and, with `[fleet] drill_history`, from its capture files, and the answer lists every member asked as `answered`, `aged_out`, `unreachable`, `pending` or `timed_out`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, with a center file whose token is of scope `full`, and:
+
+- `--from <TIME>` and `--to <TIME>`: the window, RFC 3339, of at most a day. Required without `--drill-id`.
+- `--call-id <CALL_ID>`: the Call-ID asked for.
+- `--filter <EXPR>`: a filter expression the dialogs must match. `--call-id`, `--filter` or both.
+- `--member <MEMBER>`: ask this member only (repeatable). Default: every member, at most the center's `--drill-max-members`.
+- `--limit <N>`: the most dialogs each member lists, 1 to 100. Default `20`.
+- `--drill-id <ID>`: collect the answers of a drill-down asked before, by the `drill_id` its answer printed, in place of the window and the question. Only the token that asked collects.
+- `--wait-secs <SECS>`: seconds the center waits for the members it asks through the relay, 0 to its `--ask-ttl-secs`. Default: its `--drill-timeout-secs`.
+
+It exits `0` when every member asked answered whole or aged out, `1` when the answer is `partial` (a member unreachable, pending or timed out, or its answer incomplete), the center refused the question or did not answer, and `2` when it cannot use the center file. From 0.5.303. [Drill into a call the center does not hold](fleet.md#drill-into-a-call-the-center-does-not-hold) is the how-to.
 
 ## G.729 tables (`sipnab g729`)
 
@@ -26931,6 +27027,22 @@ The file that `-f`/`--config` names does not exist. `{path}` is the path you gav
 **What to do:** Correct the path you give to `--config`, or leave the flag out to use the default search order.
 
 **Exit code:** 1.
+
+### `Config key {} is deprecated: sipnab reads it as {}; rename it in the file`
+
+The config file sets a key by a name sipnab has since renamed. The first `{}` is the old name and the second is the new one. From 0.5.303, sipnab reads the value as the new key's, and `--dump-config` prints the new name.
+
+**What to do:** Rename the key in the file to the new name.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `Config key {} is ignored: it is the old name of {}, which the file sets too`
+
+The config file sets both the old and the new name of a renamed key. The first `{}` is the old name and the second is the new one. sipnab reads the new name's value and drops the old one.
+
+**What to do:** Delete the old name from the file, after you copy its value to the new name if you want that value.
+
+**Exit code:** None. This is a warning, and the run continues.
 
 ### `could not load names file {f}: {e}`
 
@@ -29378,12 +29490,22 @@ A `--mint-token` run asked for a fleet center's token with an MCP signing key.
 
 **Exit code:** 2.
 
-### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_FULL} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
+### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_FULL}, {SCOPE_ADMIN} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
 
 A fleet center has no route the asked scope reaches.
 
 **What to do:** Mint `fleet-report` for a member, `inventory` or `full` for a
-reader.
+reader, and, from 0.5.303, `admin` for the audit record of drill-downs.
+
+**Exit code:** 2.
+
+### `--token-members bounds a fleet center's reader: it takes --token-audience {AUDIENCE_FLEET} with --token-scope {SCOPE_INVENTORY} or {SCOPE_FULL}, not a {scope} token of the audience {audience}`
+
+From 0.5.303 on. The command gave `--token-members` for a token it would not bound. Only a fleet
+center's reader routes answer by member.
+
+**What to do:** Give `--token-audience fleet` with `--token-scope inventory`
+or `full`, or leave out `--token-members`.
 
 **Exit code:** 2.
 
@@ -31943,6 +32065,106 @@ the newest 1000, and the member removed older ones.
 
 **What to do:** Read the refusals logged before it, and fix their cause.
 
+### `[fleet] advertise_url is longer than {MAX_ADVERTISE_URL_BYTES} bytes`
+
+`[fleet] advertise_url` holds more than 2048 bytes.
+
+**What to do:** Give the URL of the member's REST API alone, with no path or
+query.
+
+**Exit code:** 1.
+
+### `[fleet] advertise_url {url}: plain HTTP is refused except to loopback, because the center's drill token and the calls it asks for would cross the network unencrypted; use https://`
+
+`[fleet] advertise_url` is `http://` to another machine. A center refuses a
+heartbeat that advertises such a URL for the same reason.
+
+**What to do:** Serve the member's REST API over TLS (`--api-tls-cert`,
+`--api-tls-key`) and give an `https://` URL.
+
+**Exit code:** 1.
+
+### `[fleet] history_hours {hours} is outside 1 to {MAX_HISTORY_HOURS}`
+
+`[fleet] history_hours` is 0 or over 168, a week.
+
+**What to do:** Give the hours of capture files the member keeps for a
+drill-down, 1 to 168. The default is 24.
+
+**Exit code:** 1.
+
+### `[fleet] drill_max_mib {mib} is outside 1 to {MAX_MAX_MIB}`
+
+`[fleet] drill_max_mib` is 0 or over 4096.
+
+**What to do:** Give the MiB of capture files one drill-down reads, 1 to
+4096. The default is 64.
+
+**Exit code:** 1.
+
+### `fleet history: '{}' is past [fleet] history_hours {} and could not be deleted: {why}`
+
+A warning. With `[fleet] drill_history`, the member deletes the capture
+files of its `-O` base last written more than `history_hours` ago, and the
+member could not delete one of them. The member tries again a minute later, and the
+capture goes on.
+
+**What to do:** Check the file's directory permissions and owner: the
+member's user must be able to delete files there.
+
+### `fleet history: the directory of '{}' cannot be read to prune it: {e}`
+
+A warning. The member could not list the directory of its `-O` base to find
+capture files past `[fleet] history_hours`. It deleted nothing, and the
+member tries again a minute later.
+
+**What to do:** Check that the directory exists and that the member's user
+can read it.
+
+### `fleet member: the check-in for asks did not start: {e}`
+
+A warning. The member could not start the thread that checks in for relayed
+asks. It reports heartbeats as before, and the center cannot ask it through
+the relay.
+
+**What to do:** Restart the run. The rest of the message says what the
+system refused, most often a limit on threads.
+
+### `fleet member: the check-in for asks failed: {why}; it is tried again every {} s`
+
+A warning, written once until the check-in works again. With `[fleet]
+answer_asks`, the member could not hold `GET /v1/fleet/asks` open at its
+center. The rest of the message says why: one of the reasons below.
+
+**What to do:** Fix what the reason names. A center of 0.5.300 or earlier
+has no such route and answers `404`: upgrade the center, or remove
+`answer_asks`.
+
+### `the center answered HTTP {status}: {}`
+
+A reason after `fleet member: the check-in for asks failed:` or `fleet
+member: the answer to ask`: the center refused the check-in or the answer,
+with the start of its answer.
+
+**What to do:** For `401`, mint the member's `fleet-report` token again
+with the center's key. For `429`, another process checks in with the same
+token: run one member for each token. For `404` on an answer, the ask was
+past `--ask-ttl-secs`, and the member loses only that answer.
+
+### `the center's asks are larger than {MAX_ASKS_BYTES} bytes`
+
+A reason after `fleet member: the check-in for asks failed:`: the center's
+answer to the check-in is over 256 KiB, more than a full queue of asks.
+
+**What to do:** Check that `report_url` names a sipnab fleet center.
+
+### `fleet member: the answer to ask {} did not reach the center: {e}`
+
+A warning. The member answered a relayed ask and could not send the answer.
+The drill-down shows the member `pending`, then `timed_out`.
+
+**What to do:** Fix what the rest of the message names, then ask again.
+
 ## Fleet center (`sipnab fleet serve`)
 
 `sipnab fleet serve` prints these messages, and answers a member with some of
@@ -32270,6 +32492,26 @@ heartbeat's `inventory` holds at most 64 KiB of JSON, and a call record's
 
 **What to do:** Upgrade the member: a sipnab member sends records within
 these bounds. A record from anything else must stay within them.
+
+### `--sandbox required: no path sandbox is in force: {reason}. Use --sandbox best-effort to serve without one`
+
+From 0.5.303 on. `sipnab fleet serve --sandbox required` refuses to start: the kernel has no
+Landlock, or refused the ruleset, or the center also has `--alert-exec`, whose
+command could not run inside the sandbox. `{reason}` says which.
+
+**What to do:** Run the center on a kernel with Landlock (Linux 5.13 or
+later, with `landlock` in the kernel's LSM list), or start it with
+`--sandbox best-effort`.
+
+**Exit code:** 2.
+
+### `fleet center: path sandbox NOT in force: {reason}. The center serves without one; --sandbox required refuses to start instead`
+
+From 0.5.303 on. A warning. `sipnab fleet serve` runs with `--sandbox best-effort`, the
+default, and could not install its path sandbox. It serves without one.
+
+**What to do:** Nothing, or run the center on a kernel with Landlock and
+without `--alert-exec`. Give `--sandbox required` to refuse the start instead.
 
 ### `fleet center: the history store was over --history-max-gib {}: the day {date} ({} file(s)) was removed`
 
@@ -32718,6 +32960,35 @@ nothing of that class.
 **What to do:** Check that the center's user can read `<store>.parquet` and
 the `calls` and `members` directories in it.
 
+### `fleet center: compaction of the history store: {left}`
+
+From 0.5.303 on. A warning. A compaction pass could not compact a group of files of a closed
+day, or could not remove the files a compacted file replaced. `{left}` names
+the day directory or file, then the cause: an error of the system (a full
+disk, a directory the center cannot write), `its compacted file is not
+there; the plan was removed`, or `not a plan this build reads`. After an
+error of the system the day's files answer as before, each row once, and the
+center tries again in the next pass, a minute later. A plan this build does
+not read hides nothing: a question opens the files it names and the
+compacted file, and still answers each row once.
+
+**What to do:** Free disk space or fix the directory's permissions. Remove
+a plan `.compact-<name>.list` that this build does not read by hand: the
+center names it each pass until then. See [The files of the history
+store](fleet.md#the-files-of-the-history-store).
+
+### `{name} exists and is not one of the files compacted`
+
+From 0.5.303 on. Follows `fleet center: compaction of the history store:` and the day
+directory. The name of the compacted file, which its rows give, is already
+in the day directory, and the group of files to compact does not include
+that file. The center writes nothing and leaves the day's files as they are.
+Each row still answers once.
+
+**What to do:** The center lost nothing. A file copied into the day directory by
+hand causes it: move that file out of the store, and the next pass compacts
+the day.
+
 ### `fleet center: an upkeep pass did not finish: {e}`
 
 An error. The pass that checks for silent members, files what waits and
@@ -32963,12 +33234,13 @@ the named parameter more than once.
 
 **What to do:** Give each parameter once.
 
-### `{} is not a parameter of this route; it takes member, from, to, call_id, limit and cursor`
+### `{} is not a parameter of this route; it takes member, from, to, call_id, limit, cursor and versions`
 
 The `detail` of a `400` from `GET /v1/fleet/calls`: the query string holds a
 parameter the route does not take.
 
-**What to do:** Use `member`, `from`, `to`, `call_id`, `limit` and `cursor`.
+**What to do:** Use `member`, `from`, `to`, `call_id`, `limit`, `cursor` and `versions`.
+`versions` is a parameter from 0.5.303 on. The message of 0.5.302 does not list it.
 
 ### `{} is not a parameter of this route; it takes from, to, limit and cursor`
 
@@ -32992,6 +33264,253 @@ The `detail` of a `400` from `GET /v1/fleet/members`: `member` is no member
 id.
 
 **What to do:** Give the id the member's token carries.
+
+### `--drill-token-dir '{}' is not a directory`
+
+The path `--drill-token-dir` names does not exist or is a file. The message
+follows `sipnab fleet serve:`.
+
+**What to do:** Create the directory, holding `<member>.token` and
+`<member>.url` for each member to pull, or give its path.
+
+**Exit code:** 2.
+
+### `{MAX_DRILLS_AT_ONCE} drill-downs run now, the most the center runs at once; ask again shortly`
+
+The `detail` of a `429` from `GET /v1/fleet/dialogs`: 4 drill-downs run now,
+and the center runs no more at once.
+
+**What to do:** Ask again once one of them has answered, within
+`--drill-timeout-secs`.
+
+### `{} members would be asked and one drill-down asks at most {max} (--drill-max-members); name them with member=`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs`: the question names no
+`member`, and the center holds more members than `--drill-max-members`
+(default 50).
+
+**What to do:** Name the members to ask, `--member` on `sipnab fleet
+dialogs` or `member=` on the route, or start the center with a larger
+`--drill-max-members`.
+
+### `member must be a comma-separated list of member ids; {:?} is not one`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs`: an entry of `member`
+is not a member's name. The message quotes at most 64 characters of it.
+
+**What to do:** Give the members' token ids, as `GET /v1/fleet/members` lists
+them, separated by commas.
+
+### `member {member} is named twice`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs`: `member` names one
+member more than once.
+
+**What to do:** Name each member once.
+
+### `the window is {span} s; one drill-down asks for at most {MAX_WINDOW_SECS} s`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+`GET /v1/fleet/drill`: `from` to `to` spans more than a day.
+
+**What to do:** Ask for a window of at most 86400 seconds, and ask again for
+the rest.
+
+### `limit {} is outside 1 to {MAX_LIMIT}`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+`GET /v1/fleet/drill`: `limit` is 0 or over 100.
+
+**What to do:** Give a `limit` from 1 to 100. The default is 20.
+
+### `{name} must be 1 to {max} characters`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+`GET /v1/fleet/drill`: `call_id` (at most 512 characters) or `filter` (at
+most 2048) is empty or longer.
+
+**What to do:** Give the whole Call-ID, or a shorter filter.
+
+### `{name} holds a control character`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+`GET /v1/fleet/drill`: `call_id` or `filter` holds a control character, such
+as a line break.
+
+**What to do:** Remove it. A Call-ID never holds one.
+
+### `fleet center: the audit record could not be written: {e}`
+
+The center could not append a drill-down to its audit record, beside
+`--store`, so it asked no member. It answers `503` with `the center could not
+write the audit record of this drill-down, so it asked no member`.
+
+**What to do:** Check the disk and the permissions of the directory of
+`--store`, then ask again.
+
+### `fleet center: {e}`
+
+The center could not read its audit record for `GET /v1/fleet/audit`, and
+answered `503` with `the audit record cannot be read`. The rest of the
+message says why.
+
+**What to do:** Fix what the rest of the message names. An entry below
+covers each reason the audit record gives.
+
+### `fleet center: retention of the audit record: {e}`
+
+A warning. The center could not drop the drill-downs older than
+`--audit-retention-days` from its audit record. It keeps them and tries
+again at its next sweep.
+
+**What to do:** Fix what the rest of the message names: most often the disk
+beside `--store`.
+
+### `the audit record '{shown}': {e}`
+
+The center could not read or write its audit record, `<store>.audit`. The
+message follows `fleet center:` or `sipnab fleet serve:`.
+
+**What to do:** Check the file and its directory: they belong to the
+center's user. Restore the file from a backup if a line of it does not open.
+
+### `the audit record '{}' can be read or written by other users (mode {:04o}); chmod 600 it`
+
+The audit record, `<store>.audit`, has group or other permission bits. It
+names who asked for which calls, so the center does not use it.
+
+**What to do:** Run `chmod 600` on the file.
+
+### `the center holds no fleet-drill token for it: {} is missing`
+
+A member's reason for `unreachable` in a drill-down: `--drill-token-dir`
+holds no `<member>.token` for it.
+
+**What to do:** Mint a `fleet-drill` token with the member's API signing
+key and put it in the directory as `<member>.token`, mode 0600.
+
+### `it advertises {advertised}, not the {url} the center pins for it in {}; the center pulls only the pinned URL`
+
+A member's reason for `unreachable` in a drill-down: its heartbeat's
+`[fleet] advertise_url` is not the URL in `<member>.url`. The center never
+follows a URL a member claims.
+
+**What to do:** Find out why the member's URL changed. If the change is
+yours, write the new URL in `<member>.url`.
+
+### `{} is writable by other users; the center pulls from no URL another user can change`
+
+A member's reason for `unreachable` in a drill-down: `<member>.url` has
+group or other write permission.
+
+**What to do:** Run `chmod 644` (or `600`) on the file.
+
+### `{} is over {MAX_URL_FILE_BYTES} bytes; it holds one URL`
+
+A member's reason for `unreachable` in a drill-down: `<member>.url` holds
+more than 4096 bytes.
+
+**What to do:** Write the member's URL alone, on one line.
+
+### `'{}' resolves to {ip}, a link-local, unspecified or multicast address, which the center never pulls from`
+
+A member's reason for `unreachable` in a drill-down: the host of its pinned
+URL resolves to an address no member's REST API serves on, such as
+`169.254.169.254`, where most clouds serve metadata.
+
+**What to do:** Check the URL in `<member>.url` and the host's DNS record.
+
+### `'{}' resolves to {ip}, a cloud metadata service, which the center never pulls from`
+
+A member's reason for `unreachable` in a drill-down: the host of its pinned
+URL resolves to an address where a cloud provider serves a host's own
+credentials or configuration, such as `100.100.100.200`.
+
+**What to do:** Check the URL in `<member>.url` and the host's DNS record.
+
+### `'{}' resolves to {ip}, a loopback address; the center pulls there only with --drill-allow-loopback`
+
+A member's reason for `unreachable` in a drill-down: the host of its pinned
+URL resolves to loopback.
+
+**What to do:** If the member runs on the center's host, start the center
+with `--drill-allow-loopback`. Otherwise check the URL and the host's DNS
+record.
+
+### `its drill route answered {status}: {detail}`
+
+A member's reason for `unreachable` in a drill-down: the member's
+`GET /v1/fleet/drill` answered another status than `200`, with the start of
+its answer.
+
+**What to do:** For `401`, mint the `fleet-drill` token again with that
+member's own API signing key. For `403`, start the member with
+`--api-signing-key-file`. For `404`, upgrade the member to 0.5.303 or later.
+
+### `its token file holds a token of scope {scope}; the center sends a member only a fleet-drill token`
+
+A member's reason for `unreachable` in a drill-down: `<member>.token` holds
+a token of another scope. The center sends no token that reaches more than
+the drill route.
+
+**What to do:** Mint a token with `--token-scope fleet-drill` and replace
+the file.
+
+### `its fleet-drill token expires in {} days, past the {MAX_DRILL_TOKEN_DAYS} the center accepts; mint one with --api-token-ttl {} or less`
+
+A member's reason for `unreachable` in a drill-down: `<member>.token` lives
+longer than 31 days, so a stolen center would reach the member for longer.
+
+**What to do:** Mint a token with the `--api-token-ttl` the message names or
+less, and replace the file before it expires.
+
+### `its URL {url} is plain HTTP off loopback; the center sends no token there`
+
+A member's reason for `unreachable` in a drill-down: `<member>.url` is
+`http://` to another machine.
+
+**What to do:** Serve the member's REST API over TLS and write its
+`https://` URL in `<member>.url`.
+
+### `its answer is larger than the {} bytes a drill answer may be; it was refused`
+
+A member's reason for `unreachable` in a drill-down: its answer was larger
+than a member writes one. The center read none of it.
+
+**What to do:** Check that `<member>.url` names a sipnab member. Ask with a
+smaller `limit` or a shorter window.
+
+### `the member answered schema_version {}; this center reads {}`
+
+A member's reason for `unreachable` in a drill-down: the member's release
+writes another answer than the center's reads.
+
+**What to do:** Run the same sipnab release on the center and its members.
+
+### `wait {secs} is outside 0 to {MAX_ASK_WAIT_SECS}`
+
+The `detail` of a `400` from `GET /v1/fleet/asks`: the check-in asks the
+center to hold it open for more than 60 seconds.
+
+**What to do:** Give a `wait` of 0 to 60 seconds. sipnab's own member asks
+for 25.
+
+### `this member holds {MAX_CHECK_INS_PER_MEMBER} check-ins open already, the most the center keeps for one member`
+
+The `detail` of a `429` from `GET /v1/fleet/asks`: two check-ins with this
+member's token are open already.
+
+**What to do:** Run one member for each `fleet-report` token. A restarted
+member's old check-in ends within its `wait`.
+
+### `{MAX_ASKS_PER_MEMBER} asks wait for it already, the most the center queues for one member`
+
+A member's reason for `unreachable` in a drill-down: 8 relayed asks wait
+for the member, which has not checked in to take them.
+
+**What to do:** Check that the member runs and checks in (`reach` is
+`relayed` on `GET /v1/fleet/members`). The asks leave the queue once taken
+or past `--ask-ttl-secs`.
 
 ## Fleet verify (`sipnab fleet verify`)
 
@@ -38752,18 +39271,32 @@ breaks a surface on this page is a new major version, as
 | One SIP message: a `--json` or NDJSON line | [tests/schemas/message.schema.json](../tests/schemas/message.schema.json) | `schema` |
 | One line of an operator notes file | [tests/schemas/notes.schema.json](../tests/schemas/notes.schema.json) | `schema` |
 | One RTP stream: `GET /v1/streams/{id}` and the `streams` items of a dialog | [tests/schemas/stream.schema.json](../tests/schemas/stream.schema.json) | `schema` |
+| The command line: each flag and argument, and the exit codes | [tests/contract/cli.json](../tests/contract/cli.json) | `cli` |
+| The configuration file: each key, its type and default, and the old names of renamed keys | [tests/contract/config.json](../tests/contract/config.json) | `config` |
+| The MCP tools: each tool's name, hints and argument schema | [tests/contract/mcp.json](../tests/contract/mcp.json) | `mcp` |
+| The Prometheus metrics: each family, its type and its labels | [tests/contract/metrics.json](../tests/contract/metrics.json) | `metrics` |
 
-The script does not yet compare the command line and its exit codes, the
-configuration keys, the MCP tools or the Prometheus metric names. The vCon
-output follows the IETF vCon draft, and tests/schemas/vcon.schema.json is
-that draft's schema, so this page leaves it out.
+The site serves each report schema of the table at the URL of its `$id`,
+such as `https://sipnab.com/schemas/call_report.schema.json`. That copy is
+the schema of `main`, from which the site was last built. The schema of a
+release is the file at that release's tag.
+
+The files under tests/contract/ are snapshots that
+[tests/contract_snapshot_test.rs](../tests/contract_snapshot_test.rs) writes
+from the binary's own source, and a pull request that changes the surface
+without its snapshot fails that test. They are in the repository from 0.5.303.
+Older releases hold none, and the script of 0.5.302 compares only report
+schemas and the REST API. The vCon output follows the IETF vCon draft, and
+tests/schemas/vcon.schema.json is that draft's schema, so this page leaves it
+out.
 
 ## Which changes break a program
 
 A change breaks a program when a program written against the older release
 can fail against the newer one. Every other change is additive. The script
-reads each schema from the side of a reader: a program reads a report, and a
-client reads a response.
+reads a report and a response body from the side of the program that reads
+them, and a request body and a parameter from the side of the client that
+writes them.
 
 ### A report or a response body
 
@@ -38775,7 +39308,13 @@ A change is breaking when:
 - a schema drops its `type`, so the value may be of any type;
 - a closed list of values (`enum`) gains a value;
 - a closed list of values loses its list;
-- a fixed value (`const`) changes.
+- a fixed value (`const`) changes;
+- a bound loosens, as a `maximum` raised or a `minLength` removed;
+- a pattern or a format changes or disappears;
+- the items of an array need no longer be unique (`uniqueItems`);
+- an alternative of a `oneOf` or an `anyOf` appears;
+- a member of an `allOf` disappears;
+- a `not` changes, which the script does not compare.
 
 A change is additive when:
 
@@ -38783,7 +39322,43 @@ A change is additive when:
 - an optional property becomes required;
 - a type narrows, as `number` to `integer`;
 - a closed list of values loses a value;
-- a list marked `"x-sipnab-open-enum": true` in both releases gains a value.
+- a list marked `"x-sipnab-open-enum": true` in both releases gains a value;
+- a bound tightens, as a `minimum` set or a `maxLength` lowered;
+- a pattern or a format appears;
+- an alternative of a `oneOf` or an `anyOf` disappears;
+- a member of an `allOf` appears;
+- a schema starts or stops allowing members it does not list (`additionalProperties`).
+
+### A request body or a parameter
+
+A client writes these, so a change is breaking when sipnab may refuse a
+value it accepted, or read it another way. A change is breaking when:
+
+- a property disappears;
+- a new required property appears;
+- an optional property becomes required;
+- a type the older release accepted is no longer accepted;
+- a closed list of values (`enum`) loses a value;
+- a value that took any value takes only a closed list of values;
+- a fixed value (`const`) appears or changes;
+- a bound tightens, as a `minimum` raised or a `maxLength` set;
+- a pattern or a format appears or changes;
+- the items of an array must now be unique (`uniqueItems`);
+- a schema starts refusing members it does not list (`"additionalProperties": false`);
+- a default changes or disappears;
+- an alternative of a `oneOf` or an `anyOf` disappears;
+- a member of an `allOf` appears;
+- a `not` changes, which the script does not compare.
+
+A change is additive when:
+
+- a new optional property appears;
+- a required property becomes optional;
+- a type widens, as `integer` to `number`;
+- a closed list of values gains a value;
+- a bound loosens;
+- an alternative of a `oneOf` or an `anyOf` appears;
+- a default appears where there was none.
 
 ### The REST API operations
 
@@ -38794,6 +39369,9 @@ A change is breaking when:
 - a new required parameter appears;
 - an optional parameter becomes required;
 - a request body becomes required;
+- a request body disappears;
+- a media type of a request body disappears;
+- a request body or a parameter changes in a way the request rules call breaking;
 - a response status disappears;
 - a response's JSON body disappears;
 - a response's JSON body changes in a way the rules above call breaking.
@@ -38802,8 +39380,100 @@ A change is additive when:
 
 - a new operation appears;
 - a new optional parameter appears;
+- an optional request body appears;
+- a request body gains a media type;
+- a request body or a parameter changes in a way the request rules call additive;
 - a new response status appears;
 - a response's JSON body changes in a way the rules above call additive.
+
+### The command line
+
+A script runs sipnab, so a change is breaking when a command line that
+worked may fail or do another thing. tests/contract/cli.json lists every flag
+sipnab accepts, hidden ones and other names of a flag included, each
+argument by its place, and each exit code with the lead of its meaning: the
+words before the first dash, colon or full stop of its row in the
+[exit codes table](cli-reference.md#exit-codes). A change is breaking when:
+
+- a flag, or one of its names, disappears;
+- a short name of a flag disappears;
+- a flag starts or stops taking a value;
+- a flag's optional value becomes mandatory;
+- a default changes or disappears;
+- a flag that took any value takes only a list of values;
+- a value of such a list disappears;
+- sipnab stops reading a flag from its environment variable;
+- a flag stops accepting more than one use;
+- a flag becomes required, or a new required flag appears;
+- an argument disappears;
+- an exit code disappears or appears;
+- the lead of an exit code's meaning changes.
+
+A change is additive when:
+
+- a new optional flag appears;
+- a flag gains a short name;
+- a list of values gains a value;
+- sipnab reads a flag from a new environment variable;
+- a flag's value becomes optional;
+- a default appears where there was none;
+- a flag starts accepting more than one use.
+
+### The configuration file
+
+A configuration file written for the older release must keep doing what it
+did. sipnab loads a file with a key it does not know, warns, and ignores the
+key, so a key that disappears is a setting that stops acting without an
+error. tests/contract/config.json lists each key with the type and the
+default of its row in the [configuration reference](config-reference.md),
+and each old name of a renamed key with the key sipnab reads it as. A change
+is breaking when:
+
+- a key disappears with no old name kept for it;
+- the type of a key changes;
+- a default written as one value changes, as `65535` to `9000`;
+- sipnab stops reading an old name of a renamed key.
+
+A change is additive when:
+
+- a new key appears;
+- a release renames a key and keeps its old name;
+- a default written as one value appears where there was none.
+
+### The MCP tools
+
+An MCP client calls a tool by its name with arguments it writes, and may let
+an agent call a read-only tool without asking. tests/contract/mcp.json lists
+each tool a server registers with its argument schema and its four hints. It
+reads a hint left unset as the MCP specification does. A change is
+breaking when:
+
+- a tool disappears;
+- a tool is no longer read-only or idempotent, or becomes destructive;
+- a tool starts reaching outside sipnab (`openWorldHint`);
+- an argument schema changes in a way the request rules call breaking.
+
+A change is additive when:
+
+- a new tool appears;
+- a hint of a tool becomes safer;
+- an argument schema changes in a way the request rules call additive.
+
+### The Prometheus metrics
+
+A dashboard, an alert rule or a recording rule selects series by the name of
+a metric family and its labels. tests/contract/metrics.json lists each family
+sipnab writes with the type and the labels of its row in the
+[metrics table](prometheus-metrics.md). A change is breaking when:
+
+- a family disappears;
+- the type of a family changes, as `counter` to `gauge`;
+- a label of a family disappears;
+- a family gains a label, which changes the series a selector matches.
+
+A change is additive when:
+
+- a new family appears.
 
 ### What the script does not compare
 
@@ -38811,10 +39481,6 @@ The script follows only references inside a document, those that start with
 `#/`, and it does not compare:
 
 - descriptions, titles, examples and the `info` object;
-- the schema of a request body, and the schema of a parameter;
-- a change inside `oneOf`, `anyOf`, `allOf` or `not`;
-- bounds, patterns and formats, such as `minimum`, `maxLength`, `pattern` and `format`;
-- `additionalProperties`;
 - a response body of another media type than `application/json`;
 - a JSON body added to a response that had none.
 
@@ -38882,11 +39548,39 @@ contract-diff: 1 change(s), 0 breaking
 
 Each line is one change: `breaking` or `additive`, then where it is, then
 what changed. For the REST API, the place is the method and the path, then a
-parameter (`query named`) or a response status, then a `$` path into the
-JSON body. For a report schema, it is the `$` path alone. A `.name` step
-names a property, and `[]` names the items of an array. The last line counts
-the changes. The script exits 0 when no change is breaking, 1 when one is,
-and 2 when it could not decide.
+parameter (`query named`), a request body (`body application/json`) or a
+response status, then a `$` path into the JSON body. For a report schema, it
+is the `$` path alone. A `.name` step names a property, `[]` names the items
+of an array, `.*` names the members a schema does not list, and `.oneOf[1]`
+names the second schema of a `oneOf`. The last line counts the changes. The
+script exits 0 when no change is breaking, 1 when one is, and 2 when it could
+not decide.
+
+## Compare another surface
+
+Compare every other file of the table the same way: write each release's
+file with `git show`, then give the script the kind the table names for it.
+The script reads a file under tests/contract/ only from a release that holds it.
+
+## Compare a work tree with a release
+
+From the top of a clone, `--against` compares every file of the table in the
+work tree with the same file at a tag, one surface after another. The script
+has it from 0.5.303, and the script of 0.5.302 compares two files only:
+
+```sh
+python3 -I scripts/contract-diff.py --against v0.5.301
+```
+
+Each line starts with the file it compares. A file the tag does not hold
+prints `no baseline` and passes. A file the work tree no longer holds is a
+breaking change. The last line counts the changes of every file, and the
+script exits as it does for one file.
+
+Each pull request runs this against the newest release tag, in the
+`Contract` job of [.github/workflows/contract.yml](../.github/workflows/contract.yml).
+A breaking change makes the job fail. Branch protection does not require the
+job, so its failure names the change and does not block the merge.
 
 ## Verify the script runs
 
@@ -38924,8 +39618,23 @@ exit 0
 - **``an OpenAPI document has no `paths` object; nothing was decided``.**
   One of the files is not an OpenAPI document, such as a report schema
   given with `--kind openapi`: use `--kind schema` for it.
-- **`usage: contract-diff.py --kind schema|openapi OLD.json NEW.json`.** The
-  arguments are not the form the usage line shows.
+- **``a command line snapshot has no `commands` object; nothing was decided``.**
+  One of the files is not tests/contract/cli.json, such as an OpenAPI document
+  given with `--kind cli`: give each file the kind the table names for it.
+- **``a configuration snapshot has no `keys` object; nothing was decided``.**
+  One of the files is not tests/contract/config.json: give each file the
+  kind the table names for it.
+- **``an MCP snapshot has no `tools` object; nothing was decided``.** One
+  of the files is not tests/contract/mcp.json: give each file the kind the
+  table names for it.
+- **``a metrics snapshot has no `metrics` object; nothing was decided``.**
+  One of the files is not tests/contract/metrics.json: give each file the
+  kind the table names for it.
+- **`names no commit; nothing was decided`.** The tag or commit given to
+  `--against` is not in the clone: run `git fetch --tags`, and check the name
+  with `git tag`.
+- **`usage: contract-diff.py --kind schema|openapi|cli|config|mcp|metrics OLD.json NEW.json | --against REF`.**
+  The arguments are not the form the usage line shows.
 
 ---
 
@@ -39027,6 +39736,17 @@ Unknown keys produce a warning and go no further. So one config can span
 versions. The exceptions are the `[[vcon.rule]]` and `[[vcon.enrich]]`
 tables: an unknown key in one of them stops the run with exit `1`, naming the
 key and the keys the table accepts. See [`[[vcon.rule]]`](#vconrule).
+
+From 0.5.303, a key that a release renames keeps its old name. sipnab reads
+the old name as the new one and warns on stderr, naming both. In 0.5.302 an
+old name is an unknown key: sipnab warns and ignores it.
+
+```text
+WARN sipnab::config: Config key SECTION.OLD is deprecated: sipnab reads it as SECTION.NEW; rename it in the file
+```
+
+`-D` prints the new name. When a file sets both names, sipnab reads the new
+one and warns that it ignores the old one. No key has an old name yet.
 
 ## Environment variables in values
 
@@ -40283,7 +41003,13 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `exception_max_per_sec` | integer | `10` (`DEFAULT_EXCEPTION_MAX_PER_SEC`) | The most exception records pushed a second, 1 to 10000 (`MAX_EXCEPTION_MAX_PER_SEC`). The member counts what the cap refused |
 | `spool_key_file` | string | -- | The key that seals call records while they wait in the spool, in a file only this user can read. Create it with `sipnab fleet keygen --out FILE` |
 | `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) |
-| `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center; without it they fail with `no fleet center`. Needs no `report_url` |
+| `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center, from 0.5.303 on only when `mcp_tools` is on; otherwise they fail with `no fleet center`. Needs no `report_url` |
+| `mcp_tools` | bool | `false` | From 0.5.303 on; in 0.5.302 `center_file` alone turns the tools on. Let the MCP tools `fleet_traffic` and `fleet_alerts` ask the center of `center_file`. With it on, every MCP token of scope `read` reads the fleet's traffic and alerts through the center file's token: mint that token with `--token-members` to bound the members it reaches |
+| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT` (`http://` only to loopback), sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](fleet.md#drill-into-a-call-the-center-does-not-hold) |
+| `drill_history` | boolean | `false` | Answer drill-downs from the capture files this run writes with `-O` and `--split` too, and delete every file of that `-O` base last written more than `history_hours` ago, whichever run wrote it. Needs `report_url`, `-O FILE` and `--split`. The files hold signaling in clear. From 0.5.303 |
+| `history_hours` | integer | `24` (`DEFAULT_HISTORY_HOURS`) | Hours of capture files `drill_history` keeps, 1 to 168 (`MAX_HISTORY_HOURS`). The newest file is never deleted. From 0.5.303 |
+| `drill_max_mib` | integer | `64` (`DEFAULT_MAX_MIB`) | MiB of capture files one drill-down reads at most, 1 to 4096 (`MAX_MAX_MIB`). An answer the cap cut says so. From 0.5.303 |
+| `answer_asks` | boolean | `false` | Check in at the center for relayed drill-down asks and answer them on this member's own connection, so a center that cannot reach this member can still ask it. Needs `report_url`. Whoever holds a `full` token at the center then reads this member's recent calls. From 0.5.303. See [Ask a member the center cannot reach](fleet.md#ask-a-member-the-center-cannot-reach) |
 
 ```toml
 [fleet]
@@ -45244,13 +45970,14 @@ the run used.
 - **Bounds.** Each request passes these checks before the center reads its
   body:
   - The center handles at most 256 requests at once (`MAX_IN_FLIGHT`); past that
-    the answer is `503` with `Retry-After: 1`.
+    the answer is `503` with `Retry-After: 1`. A member's check-in for asks
+    stops counting once its token passes, since it waits up to a minute.
   - `--rate-limit-per-peer` counts requests per address for IPv4 and per
     `/64` for IPv6. The count holds 4096 networks (`MAX_TRACKED`) and drops
     the one heard from longest ago to take a new one, so a flood from many
     addresses cannot lock a member out.
   - A request without a token the center accepts gets `401`. The ingest
-    takes a `fleet-report` token only.
+    and the check-in for asks take a `fleet-report` token only.
   - `--rate-limit-per-peer` counts requests per token id too, however many
     addresses use the token.
   - A member that sent more than 4 MiB (`MEMBER_BYTES_PER_SEC`) or 2000
@@ -45267,6 +45994,24 @@ the run used.
   `400`. A center reachable from outside your
   network should also require member certificates
   ([Require client certificates](mtls.md#require-member-certificates-on-a-fleet-center)).
+- **Hardening, from 0.5.303 on.** Every `sipnab fleet` command sets
+  no-new-privs, so no program it runs gains privileges. Release 0.5.302 does
+  neither this nor the sandbox below. `fleet serve` installs a Landlock path sandbox
+  after it drops privileges: it reaches the directory of `--store` (the store,
+  its intake and its history) and the directory of `--revoked-file`, and no
+  other file. With `--drill-token-dir` it also reads that directory, the
+  directory of the CA for the members' certificates, and the files name lookups read
+  (`/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`,
+  `/etc/gai.conf`). When a program replaces one of those files in `/etc`,
+  restart the center, which still sees the old one. `--sandbox best-effort`, the default, serves without the sandbox
+  on a kernel without Landlock and logs a warning; `--sandbox required`
+  refuses to start there; `--sandbox off` installs none. With `--alert-exec`
+  the center installs none either, because the command would run inside it and
+  reach neither its shell nor its own files: `best-effort` logs a warning, and
+  `required` refuses to start.
+- **One center per trust domain, or scoped readers.** A reader token reaches
+  every member unless, from 0.5.303 on, you mint it with `--token-members`
+  patterns ([Scope a reader to some members](#scope-a-reader-to-some-members)).
 - **Other systems.** No change. OpenSIPS, Kamailio, Homer and any HEP collector
   keep their configuration.
 
@@ -45733,7 +46478,7 @@ rollup interval.
 
   ```text
   "intake": {"bytes": 944, "call_records": 1, "high_water_bytes": 67108864, "refused_batches": 0, "refused_records": 0, "removed": 0}
-  "verified": {"call_records": 1, "heartbeats": 3, "peer": "127.0.0.1", "received_at": "2026-11-10T15:44:12Z"}
+  "verified": {"call_records": 1, "duplicates": 0, "heartbeats": 3, "peer": "127.0.0.1", "received_at": "2026-11-10T15:44:12Z"}
   "calls": {"dropped_by_cap": 0, "left_out": 0, "selected": 1, "spooled": 1}
   ```
 
@@ -45951,14 +46696,21 @@ and rows. Only the times differ.
    ([Watch the center](#watch-the-center)).
 
 6. **[MCP client]** To ask over MCP, name the center file in the
-   configuration of the sipnab that serves MCP, and restart it. The tools
-   `fleet_traffic` and `fleet_alerts` return the center's answers, with
-   member and packet text fenced as on every tool that returns capture text
-   ([Untrusted capture text](mcp-protocol.md#untrusted-capture-text)):
+   configuration of the sipnab that serves MCP, turn the tools on, and
+   restart it. The tools `fleet_traffic` and `fleet_alerts` return the
+   center's answers, with member and packet text fenced as on every tool
+   that returns capture text
+   ([Untrusted capture text](mcp-protocol.md#untrusted-capture-text)).
+   `mcp_tools` is from 0.5.303 on; in 0.5.302 `center_file` alone turns the
+   tools on. With `mcp_tools` on, every MCP token of scope `read`
+   reads the fleet's traffic and alerts through the center file's token, so
+   mint that token with `--token-members` when the MCP callers should see
+   some members only:
 
    ```toml
    [fleet]
    center_file = "/etc/sipnab/center.toml"
+   mcp_tools = true
    ```
 
 #### Verify the rollups arrive
@@ -46034,10 +46786,17 @@ and rows. Only the times differ.
 - **`names 2 [[host]] tables; it names the one center`.** A center file
   names exactly one host, the center. Remove the others.
 - **The MCP tools answer `no fleet center`.** The sipnab that serves MCP has
-  no `[fleet] center_file`. Set it and restart.
-- **`complete` is `false`.** The center could not read a file of rollups.
-  `refused` names it and why. [Verify the history store](#verify-the-history-store)
-  with `--class rollups` checks every file.
+  no `[fleet] center_file`, or, from 0.5.303 on, `[fleet] mcp_tools` is not
+  `true`. Set both and restart.
+- **`complete` is `false`.** The center could not read a file of rollups,
+  or the window ruled in more than the 4,096 files one question opens. A
+  file the center could not read is in `refused`, with the reason;
+  [Verify the history store](#verify-the-history-store) with
+  `--class rollups` checks every file. `files_not_read` counts the files past
+  the cap: the last two days take up to 2,880 files at the default
+  `--calls-flush-secs 60`, and, from 0.5.303 on, the center compacts each
+  earlier day into a few ([The files of the history store](#the-files-of-the-history-store)).
+  Ask for a shorter window until the compaction has caught up.
 
 ### Follow a call to its other legs on other members
 
@@ -46141,6 +46900,8 @@ joined each leg.
   topology-hiding strategies stay on the member that holds the secret.
 - The center joins only the legs it holds: it does not find a leg its member
   did not push, such as a good call under `call_push = "exceptions"`.
+  [Drill into a call the center does not hold](#drill-into-a-call-the-center-does-not-hold)
+  asks the members for it.
 - An answer lists at most 100 legs (`MAX_LEGS`); `total_matched` counts all.
 
 #### Troubleshoot following a call
@@ -46152,6 +46913,253 @@ joined each leg.
   earlier pushed it. Upgrade the member.
 - **`incomplete:`.** The center could not read a file of call records.
   [Verify the history store](#verify-the-history-store) names it.
+
+### Drill into a call the center does not hold
+
+**Purpose.** The center holds the calls its members pushed: under
+`call_push = "exceptions"` that is the failed and degraded ones. For any
+other call, a drill-down asks the members: each answers from the dialogs it
+holds in memory and, where you turn it on, from the capture files it
+writes. Available from 0.5.303.
+
+#### Before you start a drill-down
+
+- Each member to pull runs its REST API with a signing key
+  (`--api-signing-key-file`), over TLS when the center reaches it across a
+  network: the drill route refuses every request on a member that checks no
+  credentials.
+- The center reaches each member's REST API port.
+- A token of scope `full` for the center, minted with the center's key and
+  `--token-audience fleet`, in the center file's `token_file`: the answer
+  holds calls. A token with `--token-members` drills into those members only,
+  and the center answers `403` when it names another.
+
+#### Steps to drill into a call
+
+1. **[member]** Name the URL the center pulls from, in the member's
+   configuration file, and restart the member:
+
+   ```toml
+   [fleet]
+   advertise_url = "https://edge-a.example.net:8443"
+   ```
+
+   The URL travels in each heartbeat, and the center pulls only while it
+   matches the URL the operator pins in step 3. The member refuses
+   `http://` except to loopback.
+
+2. **[member]** Mint the center's drill token with the member's own API
+   signing key:
+
+   ```bash
+   sipnab --mint-token --token-scope fleet-drill --token-id center \
+     --api-signing-key-file /etc/sipnab/api.key --api-token-ttl 2592000 > edge-a.token
+   ```
+
+   A `fleet-drill` token reaches `GET /v1/fleet/drill` and nothing else, and
+   no other scope reaches that route: not `full`, `actions` or `admin`.
+
+3. **[center]** Put the token in the center's drill-token directory as
+   `<member>.token`, mode 0600, and the member's URL, one line, as
+   `<member>.url`, writable by this user only. Start the center with it:
+
+   ```bash
+   sipnab fleet serve --listen 0.0.0.0:8444 --store /var/lib/sipnab/center.store \
+     --store-key-file /etc/sipnab/store.key --signing-key-file /etc/sipnab/center.signing \
+     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key \
+     --drill-token-dir /etc/sipnab/drill \
+     --drill-ca-file /etc/sipnab/members-ca.pem
+   ```
+
+   The center pulls only the URL in `<member>.url`, never the member's own
+   claim: a member whose heartbeat advertises another URL is not pulled.
+   The center refuses a URL that resolves to a link-local, unspecified or
+   multicast address or to a cloud metadata service, and to loopback unless
+   `--drill-allow-loopback`. It connects only to an address it checked. It
+   sends only a `fleet-drill` token that expires within 31 days, so mint
+   it with `--api-token-ttl 2678400` or less. A member without both files
+   is not pulled. `--drill-ca-file` names the CA of the members'
+   certificates when it is not in the host's bundle.
+
+4. **[operator]** Ask for a call in a window of at most a day:
+
+   ```bash
+   sipnab fleet dialogs --center center.toml --call-id a-leg@sbc \
+     --from 2026-12-19T10:00:00Z --to 2026-12-19T11:00:00Z
+   ```
+
+   ```text
+   Drill-down 2026-12-19T10:00:00Z to 2026-12-19T11:00:00Z: 3 member(s) asked, 2 answered, 0 aged out, 1 unreachable, 0 pending, 0 timed out; 1 dialog(s) found
+   sbc: answered
+     CALL-ID    SOURCE  STATE   NOTE
+     a-leg@sbc  memory  Failed  -
+   pbx: answered
+   dark: unreachable (the center holds no fleet-drill token for it: /etc/sipnab/drill/dark.token is missing)
+   partial: a member did not answer whole; see each member above
+   ```
+
+   `--filter` takes a filter expression in place of, or beside, `--call-id`.
+   `--member` (repeatable) asks only the members named. `--json` prints the
+   center's answer. `GET /v1/fleet/dialogs` with `call_id`, `from` and `to`
+   returns the same answer, with `filter`, `member` (comma-separated) and
+   `limit` optional.
+
+#### Ask a member the center cannot reach
+
+The center cannot pull a member behind NAT, or one that serves no REST
+API. From 0.5.303 such a member can check in at the center instead and
+answer on its own connection:
+
+```toml
+[fleet]
+answer_asks = true
+```
+
+The member then holds `GET /v1/fleet/asks?wait=25` open at the center with
+its `fleet-report` token, and checks in again after each answer. A
+drill-down asks it through the center when the center pins no URL or token
+for it:
+
+- The center queues the question for the member and hands it out on the
+  member's next check-in, at once when one is open.
+- The member answers from memory and, with `drill_history`, from its
+  capture files, by `POST /v1/fleet/answers`.
+- The drill-down waits `wait_secs` for the answer (default
+  `--drill-timeout-secs`, at most `--ask-ttl-secs`). A member not answered
+  by then is `pending`, and the answer carries a `drill_id`.
+- Collect the rest with `sipnab fleet dialogs --center center.toml
+  --drill-id <ID>`, or `GET /v1/fleet/dialogs?drill_id=<ID>`, with the same
+  token. Only the token that asked collects.
+- A member that has not answered `--ask-ttl-secs` after the ask (default
+  120) is `timed_out`.
+
+`GET /v1/fleet/members` gives such a member the `reach` `relayed`, and
+`checks_in: true`, while it checks in.
+
+The check-in answer is a JSON object, `{"asks": [<ask>, <ask>]}`. Each ask holds
+`id`, `kind` (`drill`), `question` (`call_id`, `filter`, `from`, `to` and
+`limit`) and `expires_at`. A member reads the asks of a kind it knows and
+ignores every other field and kind. An answer is `{"kind": "drill", "id":
+<ask id>, "answer": <the member's drill answer>}`, or `"refused": <why>` in
+place of `answer`.
+
+#### Answer from capture files too
+
+A member answers from memory while it holds the dialog. To answer for calls
+it no longer holds, it reads the capture files it writes:
+
+```toml
+[fleet]
+drill_history = true
+history_hours = 24
+drill_max_mib = 64
+```
+
+The run must write its capture with `-O FILE` and `--split`. Then:
+
+- A drill-down whose window starts before what memory holds reads the files
+  of the `-O` base whose packets overlap the window, oldest first, until
+  it has read `drill_max_mib` of them.
+- The answer marks a call found in a file `capture_files`. The member
+  rebuilds its answer from the file, so it carries `unfilled: ["media"]` when the files hold no
+  RTP of it, as a signaling-only capture filter leaves them.
+- The member deletes every file of the `-O` base last written more than
+  `history_hours` ago, whichever run wrote it, and never the newest.
+  `--split-keep` deletes only files the running process created.
+
+The capture files hold signaling in clear on the member's disk.
+
+#### Verify a drill-down
+
+- The answer lists each member asked with `answered`, `aged_out`,
+  `unreachable`, `pending` or `timed_out`, and an `unreachable` or
+  `timed_out` member says why.
+- `GET /v1/fleet/members` gives each member a `reach`: `direct` after a pull
+  answered, `relayed` when the center has no URL or token for it and it
+  checks in for asks, `unreachable` when it is silent, has no URL or token
+  file and does not check in, or the last pull failed, and `untried` before
+  any pull. `self_reported.drill` holds its URL and since when it holds
+  calls (`holds`).
+- `GET /v1/fleet/audit`, with a token of scope `admin` minted with
+  `--token-audience fleet`, lists each
+  drill-down: when, the token id that asked, the address, the question and the
+  members asked. The center writes the record, sealed under the store key,
+  before it asks any member, and keeps it `--audit-retention-days` (default
+  365).
+
+#### What a drill-down covers and what it does not
+
+- `partial` is true when a member is unreachable, `pending`, `timed_out` or
+  answered with `complete: false`. `sipnab fleet dialogs` exits 1 then, and
+  prints the `--drill-id` to collect a `pending` member with. A member's answer
+  is incomplete when the window starts before what it holds, its dialog
+  store refused dialogs at `--limit`, more dialogs matched than `limit`
+  (default 20, `DEFAULT_LIMIT`; at most 100, `MAX_LIMIT`), the byte cap or
+  the 15-second read deadline cut the files, the member could not read a
+  file, or the member cut the answer to fit 4 MiB (`MAX_ANSWER_BYTES`).
+- `aged_out` means the member found nothing and the window ends before
+  anything it holds, in memory or in capture files. It is an answer, not a
+  gap.
+- One drill-down asks at most `--drill-max-members` members (default 50,
+  `DEFAULT_MAX_MEMBERS`), at most 8 at once (`MAX_PULLS_AT_ONCE`), and ends
+  within `--drill-timeout-secs` (default 20, `DEFAULT_DRILL_TIMEOUT_SECS`):
+  a member not reached by then is `unreachable`. The center runs at most 4
+  drill-downs at once (`MAX_DRILLS_AT_ONCE`), one per token, and answers
+  `429` past that. When an asker hangs up, no further pull starts, and the
+  drill-down keeps its place until the pulls under way end, so the center
+  runs at most 32 pulls at once in all (`MAX_PULLS_IN_ALL`). Without `member`, the center asks every member it holds.
+- A question names a window of at most a day (`MAX_WINDOW_SECS`), a Call-ID
+  of at most 512 characters (`MAX_CALL_ID_CHARS`) and a filter of at most
+  2048 characters (`MAX_FILTER_CHARS`).
+- The center reads at most 16 KiB of a member's answer head
+  (`MAX_HEAD_BYTES`), the member's 4 MiB answer plus 64 KiB of slack
+  (`MAX_PULL_BYTES`), and 4096 bytes of a `<member>.url` file
+  (`MAX_URL_FILE_BYTES`). It keeps at most 300 characters of a member's
+  error (`MAX_ERROR_CHARS`). One drill-down answer carries at most 7 MiB of
+  the members' dialogs (`MAX_DIALOGS_BYTES`); past that the center leaves a
+  member's dialogs out, its answer says so, and the drill-down is `partial`.
+- `GET /v1/fleet/audit` lists `limit` drill-downs, default 100 and at most
+  1000 (`MAX_AUDIT_ROWS`), and the center keeps each for
+  `--audit-retention-days` (default 365,
+  `DEFAULT_AUDIT_RETENTION_DAYS`).
+- `[fleet] advertise_url` holds at most 2048 bytes
+  (`MAX_ADVERTISE_URL_BYTES`). `[fleet] history_hours` is 1 to 168
+  (default 24, `DEFAULT_HISTORY_HOURS`; at most `MAX_HISTORY_HOURS`), and
+  `[fleet] drill_max_mib` is 1 to 4096 (default 64, `DEFAULT_MAX_MIB`; at
+  most `MAX_MAX_MIB`).
+- A member behind NAT, that the center cannot reach, is `unreachable`
+  unless it checks in for asks (`answer_asks`).
+- Relayed asks: at most 8 wait for one member (`MAX_ASKS_PER_MEMBER`), and
+  a member past that is `unreachable`. An ask lives `--ask-ttl-secs`
+  (default 120, `DEFAULT_ASK_TTL_SECS`; at most 600, `MAX_ASK_TTL_SECS`). A
+  member holds a check-in open `wait` seconds (25, `DEFAULT_ASK_WAIT_SECS`;
+  the center takes at most 60, `MAX_ASK_WAIT_SECS`), and at most 2 at once
+  (`MAX_CHECK_INS_PER_MEMBER`); it reads at most 256 KiB of asks
+  (`MAX_ASKS_BYTES`). A member counts as checking in for 75 seconds after
+  its last check-in ended. The center keeps at most 64 drill-downs with
+  relayed asks for collection (`MAX_KEPT_DRILLS`), each for twice
+  `--ask-ttl-secs`; past that it forgets the oldest.
+- The center holds every pulled member's drill token: whoever holds the
+  center's disk reads those members' recent calls until the tokens expire.
+- A member with `answer_asks` answers every drill-down its center relays,
+  with no token of its own key: whoever holds a `full` token at the center
+  reads its recent calls. Turn it on only for a center trusted that far.
+
+#### Troubleshoot a drill-down
+
+- **`the center pins no URL for it`.** Put the member's URL in
+  `<member>.url` in `--drill-token-dir`.
+- **The member advertises another URL than the one the center pins.** The member's
+  `advertise_url` changed. Check the change, then update `<member>.url`.
+- **`the center holds no fleet-drill token for it`.** Put `<member>.token` in
+  `--drill-token-dir`.
+- **`its drill route answered 401`.** The token was not minted with that
+  member's API signing key, or is not of scope `fleet-drill`.
+- **`its drill route answered 403`.** The member checks no credentials.
+  Start it with `--api-signing-key-file`.
+- **`the center could not write the audit record of this drill-down, so it asked no member`.**
+  The center answered `503`: it could not write the audit
+  record, so it asked no member. Check the disk beside `--store`.
 
 ### Step 3: send a heartbeat by hand
 
@@ -46175,7 +47183,13 @@ duplicate only when the center accepted that position of that stream before.
 A record of a stream the center does not remember is new, whatever its
 `sent_at` says: a member that recreates its spool starts a new stream, and
 its records count even when its clock was ahead before. The center counts a
-batch sent twice once, also after it restarts.
+batch sent twice once, also after it restarts. From 0.5.303 on,
+`verified.duplicates` in the members answer counts each member's duplicates since the center started, and
+the center logs them, at most one line a minute for each member:
+
+```text
+INFO sipnab::app::fleet_center: fleet center: 3 record(s) of member 'edge-a' were sent again and not stored again; 3 since the center started
+```
 
 When more than 64 gaps (`MAX_RUNS`) of one stream are open, the center stops
 waiting for the oldest one and logs its positions:
@@ -46263,8 +47277,9 @@ member's last one.
   - `member` is the id of the token the heartbeat came with. The center
     verified it.
   - `verified` is what the center saw: when the newest heartbeat arrived, on
-    the center's clock, from which address, and how many heartbeats it
-    accepted from this member.
+    the center's clock, from which address, how many heartbeats it
+    accepted from this member, and, from 0.5.303 on, in `duplicates` how many
+    of its records it took as duplicates since it started.
   - `self_reported` is what the member says about itself: its stream, place,
     send time, interval and `inventory`, the record in
     [GET /v1/inventory](rest-api.md#get-v1inventory). A member that is not
@@ -46306,6 +47321,43 @@ member's last one.
   ```text
   WARN sipnab::app::fleet_center: fleet member 'edge-b' is silent: no heartbeat for 3 s, more than 3 of its 1 s intervals
   INFO sipnab::app::fleet_center: fleet member 'edge-b' is heard again
+  ```
+
+### Scope a reader to some members
+
+From 0.5.303 on. A reader token reaches every member unless it carries a
+`members` claim: patterns of member ids, in which `*` stands for any run of
+characters and `?` for one. On every reader route the center answers about the members the
+patterns match only: the members list and the alerts leave the others out,
+the calls, traffic and legs hold no record of theirs, `members_waiting` names
+none of them, and a question that names another member gets `403`. The
+`intake` and `history` totals of the members answer, `GET /metrics` and
+`GET /v1/inventory` stay those of the whole center and name no member. A center of release 0.5.302 or earlier ignores the
+claim.
+
+- **[center]** Mint a reader for the members whose ids start with `edge-`:
+
+  ```bash
+  sipnab --api-signing-key-file /etc/sipnab/center.signing --mint-token \
+    --token-audience fleet --token-scope inventory --token-id reader-east \
+    --token-members 'edge-*'
+  ```
+
+- **[center]** Check it: the members list holds only those members, and the
+  center refuses a question about another:
+
+  ```bash
+  # Run all of these, in order.
+  curl -s --cacert /etc/sipnab/fleet/internal-ca.pem -H "Authorization: Bearer $EAST_TOKEN" \
+    https://127.0.0.1:8444/v1/fleet/members | jq -r '.members[].member'
+  curl -s -o /dev/null -w '%{http_code}\n' --cacert /etc/sipnab/fleet/internal-ca.pem \
+    -H "Authorization: Bearer $EAST_TOKEN" 'https://127.0.0.1:8444/v1/fleet/traffic?member=west-a'
+  ```
+
+  ```text
+  edge-a
+  edge-b
+  403
   ```
 
 ### Revoke a member
@@ -46762,18 +47814,36 @@ answer with this page.
    | `to` | Records the center received before this RFC 3339 time. |
    | `call_id` | The record of the call with this Call-ID. Percent-encode `@` as `%40`. |
    | `limit` | The most records to return, 1 to 1000 (`MAX_LIMIT`). Default 100. The newest come first. |
+   | `versions` | `newest` (default) or `all`. From 0.5.303 on; a 0.5.302 center refuses it with `400`. |
 
-   `more` is `true` when the limit cut the answer. Narrow the window or raise
-   `limit` to read the rest. A record is in the answer from the moment the
+   A member pushes a call again when it changes after its push, and a member
+   that restarts and reads the same input again pushes its calls again. The
+   center keeps every record it accepted. From 0.5.303 on, the answer holds
+   by default the newest record the center received of each member and
+   Call-ID, so a call counts once and `limit` counts calls. `versions=all`
+   returns every record, newest first, which is what release 0.5.302 always
+   does.
+
+   `more` is `true` when the limit cut the answer, and `next` is then the
+   `cursor` of the next page. From 0.5.303 on, a later page does not answer a
+   call of an earlier one again. To know that, the center reads the earlier
+   pages' files again, so `versions=all` pages faster through a long history.
+
+   A record is in the answer from the moment the
    center acknowledges it, before the center files it.
 
    One question opens at most 4,096 files (`MAX_FILES_PER_QUESTION`), those
    with the latest records first. When a question rules in more, the answer
    holds what those files gave, `complete` is `false`, and `files_not_read`
    counts the files left. The center writes one file for each filing and
-   day, which holds every member's records of that filing, so 4,096 files
-   are about 2.8 days at the default `--calls-flush-secs 60` (4,096 minutes),
-   whatever the number of members. To reach further back with one question:
+   day, which holds every member's records of that filing: 1,440 files a day
+   at the default `--calls-flush-secs 60`, whatever the number of members.
+   From 0.5.303 on, two days after a day ends, the center compacts its files
+   into files of about 16 MiB each ([The files of the history store](#the-files-of-the-history-store)),
+   so the last two days take up to 2,880 of the 4,096 files and each earlier
+   day a few. Release 0.5.302 keeps every file, so one question there
+   reaches about 2.8 days. When a question still rules in more, reach further
+   back:
 
    - Give `from` and `to`. They rule files out by the day in the path and
      the times in the name, so the center answers a window of up to 2.8
@@ -46849,7 +47919,7 @@ answer with this page.
 
   ```text
   {"detail":"limit must be a number from 1 to 1000","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
-  {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id, limit and cursor","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
+  {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id, limit, cursor and versions","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
   ```
 
 - **`501` and `this build has no history store`.** The center runs a build
@@ -46888,8 +47958,10 @@ answer with this page.
   - `was written as '<path>' and is not at that path`: someone moved or
     renamed the file. Move it back to the path the message gives.
 - **`"complete": false` and `files_not_read` above 0.** The question ruled
-  in more files than one question opens. Ask again with `member`, `from` and
-  `to`, for a part of the time at a time.
+  in more than the 4,096 files one question opens. Ask again with `member`,
+  `from` and `to`, for a part of the time at a time. From 0.5.303 on, the
+  center compacts days that ended two days ago or earlier, a few files each;
+  release 0.5.302 does not.
 - **The center logs `the call records and rollups were not filed and stay in the
   intake`.** The line ends with the cause: a directory the center cannot
   write, a full disk, or a file of the same day that it cannot read. The
@@ -46904,6 +47976,14 @@ answer with this page.
   line names a file in an expired day that the center did not write, or one
   the system refused to remove. The center leaves such a file and its
   directory. Remove it by hand.
+- **The center logs `compaction of the history store:`, from 0.5.303 on.** The line names
+  the day directory or file and the cause, most often a full disk or a
+  directory the center cannot write. The day's files stay as they were and
+  answer as before; the center tries again in the next pass. A plan named
+  with `its compacted file is not there; the plan was removed` hid nothing,
+  and the center removed it. A plan named with `not a plan this build reads`
+  hides nothing, so the next pass compacts its day again; the center names
+  it each pass until you remove it by hand.
 - **What the history store cannot show.** A whole file that someone deleted
   leaves no trace in the store, as for the store file itself. An answer does
   not include records the intake dropped at its size limit before a filing.
@@ -47087,10 +48167,32 @@ store key, and what to do with the files release 0.5.249 wrote.
 - `<first>` and `<last>` are the earliest and the latest receive time in the
   file, in milliseconds since 1970. `<mark>` is 16 hex digits computed from
   the rows; it keeps two files of the same times apart.
+- From 0.5.303 on, two days after a day ends, the center compacts that day's files: it reads
+  them in groups of about 16 MiB (`COMPACT_TARGET_BYTES`) and writes each
+  group again as one file that holds each row once. A day of 1,440 small
+  files becomes a few. A file of 8 MiB or more is not compacted again.
+  Compaction runs with retention, once a minute, and reads at most 32 MiB
+  of each class at a time (`COMPACT_PASS_BYTES`), newest day first, so a
+  large backlog takes several passes. The log line is, for example,
+  `compacted 1440 file(s) of call records (<bytes> bytes) into 2`.
+- A compaction writes its new file under the hidden name
+  `.<name>.compacting`, then a plan `.compact-<name>.list` that names the
+  files it replaces, and then renames the new file to `<name>`. A question
+  sees either the old files or the new one, never both. The old files stay
+  on disk for 10 minutes (`COMPACT_GRACE`) so that a question that listed
+  them still reads them; then the center removes them and the plan, and logs
+  `removed <n> file(s) of <class> that compacted files replaced`. A center
+  that stopped part way finishes or undoes the step when it starts.
 - With 90 days of call records and 72 hours of heartbeats at 60 seconds, a
-  center holds at most 129,600 call record files and 5,760 heartbeat files
-  (the heartbeat retention removes whole days, so up to four days are on
-  disk).
+  center holds up to 2,880 call record files of the last two days, and the
+  days before them hold a file for about each 16 MiB of rows. Before
+  compaction, release 0.5.302 and earlier held up to 129,600 call record
+  files and 5,760 heartbeat files.
+- An earlier release rolled back to reads compacted files as it reads any
+  other file. It does not read plans. When it starts in the 10 minutes before
+  the center removes the old files, it opens both and answers each row once.
+  Its retention reports the plan as `not a file of the store` and leaves the
+  day directory: remove the plan by hand.
 
 **What a file holds.** Inside the seal, each file is one Parquet file, and
 zstd at level 1 compresses each of its columns. Releases 0.5.249 to 0.5.253
@@ -47872,11 +48974,13 @@ would.
 
    A heartbeat is in the answer from the moment the center acknowledges it.
    A member the center has no heartbeat of has an empty answer with status
-   `200`. One question opens at most 4,096 files, as for call records: about
-   2.8 days of heartbeats at the default `--calls-flush-secs 60`, so one
-   question reaches most of the default `--retention-hours 72`. Give `from`
-   and `to` for the oldest hours. One answer holds at most 1,000 heartbeats
-   (`limit`), which for one member at one heartbeat a minute is 16.7 hours.
+   `200`. One question opens at most 4,096 files, as for call records: the
+   last two days take up to 2,880 at the default `--calls-flush-secs 60`.
+   From 0.5.303 on, the center compacts each earlier day into a few, so one
+   question reaches the default `--retention-hours 72`. In 0.5.302 it reaches
+   about 2.8 days, and `from` and `to` reach the oldest hours. One answer holds at most
+   1,000 heartbeats (`limit`), which for one member at one heartbeat a
+   minute is 16.7 hours.
 
 **Verify.**
 
@@ -56307,8 +57411,13 @@ as shown:
 - A call with no codec, or no answer, counts under `(none)`.
 
 `GET /v1/fleet/traffic` on the center and `sipnab fleet traffic --json`
-return the same document, unfenced. Without `[fleet] center_file` the call fails with
-`no fleet center`. A center without the history store answers `501`, and the
+return the same document, unfenced. Without `[fleet] center_file` and,
+from 0.5.303 on, `[fleet] mcp_tools = true`, the call fails with `no fleet center`
+(in 0.5.302 `center_file` alone turns the tool on). The tool is
+off by default because, once on, every MCP token of scope `read` reads the
+fleet's traffic and alerts through the center file's token. Mint that token
+with `--token-members` to bound the members it reaches. A center without the
+history store answers `501`, and the
 tool fails naming it. [Send rollups and watch the fleet's
 traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) sets up the
 members and the center.
@@ -58574,7 +59683,7 @@ lines on stdin, the way a client does.
   - `query_relay`, `relay_stats` and `relay_compare`, which transmit,
   - `fetch_vcon`, which reads a vCon from the operator's store,
   - `fleet_traffic` and `fleet_alerts`, which ask the fleet center that
-    `[fleet] center_file` names,
+    `[fleet] center_file` names when `[fleet] mcp_tools` is on,
   - `tfps_ban`, `tfps_unban` and `actions_revert`, which change a firewall on
     this host.
 - **sipnab fences capture-derived free text.** See
@@ -59049,7 +60158,7 @@ tools to reach the network. The nine exceptions each reach past this process:
 - `fetch_vcon` reads one vCon by uuid from the store the operator configured.
   It is off unless the server starts with `--mcp-allow-vcon-fetch`.
 - `fleet_traffic` and `fleet_alerts` ask the fleet center that
-  `[fleet] center_file` names.
+  `[fleet] center_file` names, when `[fleet] mcp_tools` is on.
 - `tfps_ban`, `tfps_unban` and `actions_revert` change what a firewall on this
   host does to a third party. Those three are also off unless the operator
   enables them with `--allow-action tfps:mcp`.
@@ -61131,7 +62240,7 @@ started as root changes in nothing.
 | `sipnab fleet serve` | Reads its key files and binds as root, then runs as `--user`, else `nobody`, before it opens the store or accepts |
 | `sipnab fleet inventory` | Reads the hosts file and every token file as root, then asks each instance as `--user`, else `nobody` |
 | `sipnab fleet verify` | Reads its key files as root, then lists and reads the history files as `--user`, else `nobody` |
-| `sipnab fleet traffic`, `sipnab fleet alerts`, `sipnab fleet correlated`, `sipnab fleet members`, `sipnab fleet history`, `sipnab fleet calls` | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
+| `sipnab fleet traffic`, `sipnab fleet alerts`, `sipnab fleet correlated`, `sipnab fleet members`, `sipnab fleet history`, `sipnab fleet calls`, `sipnab fleet dialogs` | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
 | `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch` | Reads its credential, key and CA files as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it creates a directory or connects |
 | `--relay-holdings`, `--relay-sessions` | Runs as `--user`, else `[privilege] user`, else `nobody`, before it asks the relay |
 | `--show-frame`, `--strip-secrets`, `--write-annotated`, `--find-in-files`, `--compare-captures` | Since 0.5.257: names and opens its capture files (and the notes file) as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it unpacks or parses any of them |
@@ -71506,20 +72615,21 @@ Distribute the printed token to clients.
 ### Scope: what a token may reach
 
 `--token-scope` sets what a token may reach. It takes `full` (the default),
-`metrics`, `read`, `actions`, `admin`, `audio`, `inventory`, `fleet-report` or
-`fleet-admin`:
+`metrics`, `read`, `actions`, `admin`, `audio`, `inventory`, `fleet-report`,
+`fleet-admin` or `fleet-drill`:
 
 | Scope | Surface | What it reaches |
 |---|---|---|
-| `full` | either | Every read route or tool on the token's audience. Not the actions, and not the live-audio routes. On a fleet center it reads the call records, `GET /v1/fleet/calls`, and the legs joined across members, `GET /v1/fleet/correlated`. |
+| `full` | either | Every read route or tool on the token's audience. Not the actions, and not the live-audio routes. On a fleet center it reads the call records, `GET /v1/fleet/calls`, the legs joined across members, `GET /v1/fleet/correlated`, and, from 0.5.303, drill-downs into members, `GET /v1/fleet/dialogs`. |
 | `metrics` | REST API | `GET /metrics`, and nothing else. Every `/v1/` route answers `401`. A fleet center's `GET /healthz` and `GET /readyz` take no token at all. |
 | `read` | MCP | Only the tools `tools/list` marks read-only. Calling any other tool gets a JSON-RPC error refusal, not a `401`. |
 | `actions` | either | Everything `full` reaches, plus the actions that change another system, such as a TFPS ban, where the server enables them with `--allow-action`. It lifts only the bans it placed. |
-| `admin` | either | Everything `actions` reaches, and it also lifts a ban another caller placed, for example one placed by a token since lost. |
+| `admin` | either | Everything `actions` reaches, and it also lifts a ban another caller placed, for example one placed by a token since lost. On a fleet center, from 0.5.303, it reads the audit record of drill-downs, `GET /v1/fleet/audit`. |
 | `audio` | REST API | The live-audio routes under `/v1/calls/`, and nothing else. No other scope reaches them. |
 | `inventory` | REST API | `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and nothing else. It does not read a center's call records: `GET /v1/fleet/calls` answers it `401`. `full`, `actions` and `admin` reach what it reaches. For [`sipnab fleet inventory`](fleet.md). |
-| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest`, and nothing else; no other scope reaches it. Its `--token-id` is the member's name. Audience `fleet`. For [a fleet center](fleet.md#run-a-fleet-center). |
+| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, its relayed asks, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, and nothing else; no other scope reaches them. Its `--token-id` is the member's name: a member takes and answers only its own asks. Audience `fleet`. For [a fleet center](fleet.md#run-a-fleet-center). |
 | `fleet-admin` | fleet center | A fleet center's write routes, which no release serves yet, and nothing else; `admin` does not reach them. A center takes it only with `--tls-bind-token-to-cert`, from a client whose certificate names its id. Audience `fleet`. |
+| `fleet-drill` | REST API | A fleet member's `GET /v1/fleet/drill`, and nothing else; no other scope reaches it, `full`, `actions` and `admin` included. Mint it with the member's own key and give it to the fleet center. From 0.5.303. For [a drill-down](fleet.md#drill-into-a-call-the-center-does-not-hold). |
 
 Give each client the narrowest scope that does its job:
 
@@ -72020,7 +73130,7 @@ s2.<base64url(payload)>.<base64url(HMAC-SHA256)>
 ```
 
 - `payload` is compact JSON
-  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>","scope":"<metrics|read|actions|admin|audio|inventory|fleet-report>"}`.
+  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>","scope":"<metrics|read|actions|admin|audio|inventory|fleet-report|fleet-drill>"}`.
 - The signature is `HMAC-SHA256(signing_key, "s2." + base64url(payload))`.
 - base64url is URL-safe, no padding.
 
@@ -72386,8 +73496,8 @@ It needs `--tls-client-ca` with `--tls-client-auth required`, and the center
 does not start without them. A member whose certificate does not name its
 token's id then gets `403`, and the center logs `its client certificate does
 not name it`. A member holding its own certificate and another member's
-stolen token can no longer report as that member. The setting does not bind
-readers. A center without the setting refuses a `fleet-admin` token. The
+stolen token can no longer report as that member, nor, from 0.5.303, take
+or answer the asks relayed to it. The setting does not bind readers. A center without the setting refuses a `fleet-admin` token. The
 setting is off by default in this release. A later release turns it on by
 default with `--tls-client-auth required`, so issue each member's certificate
 with its name now.
@@ -91509,6 +92619,8 @@ The reviewer checks the rest:
   one pull request for both lock files. The two lock
   files must agree on the crates they share; see
   [Keeping fuzz/Cargo.lock aligned with Cargo.lock](#keeping-fuzzcargolock-aligned-with-cargolock).
+- **Dependabot does not rebase an open pull request by itself.** When main has moved,
+  comment `@dependabot rebase` on it.
 - **CI scans every pull request to `main`.**
   - The `Security audit` job in
     [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `cargo audit`
@@ -95646,6 +96758,10 @@ touching the help failed two assertions in `keybinding_drift_test`.
   [`src/mcp/tools/`](../../src/mcp/tools/) that covers its area.
   - Give it a `#[tool(name = "<tool_name>", description = "<what it returns>")]` attribute,
     as `list_dialogs` has.
+  - When the handler takes `Parameters<T>`, add `input_schema = schema_for_input::<T>()`, and name
+    the answer's type with `output_schema = schema_for_output::<T>()`.
+    Both come from [`src/mcp/schema.rs`](../../src/mcp/schema.rs). Without them the macro compiles
+    `rmcp`'s schema builder again for each type.
 - Write the description as a **statement of what the tool returns**.
   - Never instruct the model to "trust", "verify", "act on" or "ensure" anything about
     the content.
@@ -96099,7 +97215,7 @@ So a green `--features full` says nothing about whether `--features tls` alone
 compiles.
 That is exactly why CI has a feature matrix.
 
-## The twenty-four workflows
+## The twenty-five workflows
 
 | Workflow | Trigger | What it does |
 |---|---|---|
@@ -96121,10 +97237,11 @@ That is exactly why CI has a feature matrix.
 | `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a push to `main` that changes its own file or [`.cargo/mutants.toml`](../../.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a push to its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](testing.md#mutation-testing). |
 | `self-hosted-smoke.yml` | manual (`workflow_dispatch`) | Proves the self-hosted runner can build sipnab before any production job runs on it. Fires on no automatic event, so no PR can execute on the box. |
 | `pr-text.yml` | `pull_request_target`: PR opened, edited, reopened or pushed to | Checks the text a pull request publishes for the lab's private identities and for AI attribution with [`scripts/check-message-identity.sh`](../../scripts/check-message-identity.sh), the script the `commit-msg` hook runs. The `Commit messages and PR title name no private identity` job reads the title, the branch name and every commit message in the pull request's range, which is what a merge puts on `main`, and fails on a finding. The `PR description names no private identity (advisory)` job reads the description, which stays on the pull request page, and reports a finding as a warning without failing. Both jobs check out the base branch (no checkout names a ref, which Scorecard's Dangerous-Workflow check would report), so main's workflow, script and test judge the pull request, and the job fetches the pull request's commits from `refs/pull/N/head` as data and never checks them out or runs them; the fetched head must equal the event's head SHA. `contents: read` at the workflow level and no cache, because a `pull_request_target` run otherwise holds a write token and a cache it saves is restorable on main. Every value from the event reaches the shell only through `env:`. The pull request that added the workflow was not checked by it, because main had no `pr-text.yml` yet. Not required by `ci-success`. |
+| `contract.yml` | PR | Advisory: compares the pull request's REST API, report schemas and `tests/contract/` snapshots with the newest release tag (`scripts/contract-diff.py --against`), and fails on a breaking change. Branch protection does not require it. See [Check what a release keeps compatible](../stability.md). |
 | `pr-closed.yml` | PR closed or merged | Ends the `CI` run of a closed pull request. `ci.yml` groups a pull request's runs as `ci-CI-<number>`; this workflow enters that group with `cancel-in-progress`, so GitHub cancels the run still in progress. Before it, a closed pull request's run went on to its end and held the self-hosted runners other pull requests waited for. It checks out nothing, calls no action and asks for no permission. A merge also sends `closed`; GitHub creates the run and marks its job skipped (`merged == false`), since a merged pull request's run is already over. GitHub's documentation has not stated whether a skipped job's run still enters the group; the group names only the pull request's number, so it is never main's group `ci-CI-refs/heads/main`. Limit: GitHub runs no `pull_request` workflow for a pull request with a merge conflict, so closing such a pull request leaves its run going. [`scripts/tests/test_ci_cancel_on_close.py`](../../scripts/tests/test_ci_cancel_on_close.py) holds the two group names together. |
 | `osv-scanner.yml` | push to main, PR, weekly cron (Wednesdays 05:41 UTC) + manual | Vulnerability matching against osv.dev for EVERY lockfile, not just the crate graph. Not redundant with `cargo audit`: that reads Cargo.lock and RustSec only, so advisories against the Actions pins, the Dockerfiles or the fuzz workspace are invisible to it. It also queries a service rather than keeping a local advisory clone, so it does not share the stale-cache failure that broke every `cargo audit` for a day on 2026-08-09. |
 | `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](../../bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. |
-| `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
+| `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
 | `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, on the self-hosted runner, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
 | `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
@@ -96480,6 +97597,43 @@ Troubleshooting:
 - A workflow shows `--` and no run: it has not run on `main` in the newest 100 runs of either kind.
   The check passes it; run it by hand to give it a verdict.
 - [`scripts/tests/test_scheduled_runs.py`](../../scripts/tests/test_scheduled_runs.py) tests the script, and [`scripts/test-pre-push.sh`](../../scripts/test-pre-push.sh) tests the hook's use of it.
+
+### Abandoned worktrees
+
+A warm sipnab worktree holds 18 to 87 GB in `target/`.
+[`scripts/abandoned-worktrees.py`](../../scripts/abandoned-worktrees.py) names the worktrees of the repository that are safe to remove.
+The pre-push hook runs it on every push and prints what it finds. It never refuses a push.
+No commit or push waits on another person's worktree.
+
+The command reports a linked worktree only when all of these hold:
+
+- it holds no uncommitted change, and no commit that main or a remote branch lacks;
+- no open pull request uses its branch;
+- nobody holds a lock on it, and no process works in it;
+- no claim file from the last day names it;
+- nothing changed in it for a day: its `HEAD`, its index, its `logs/HEAD` and its `target/` build directories.
+
+Prerequisites: `git`, and `gh` logged in for the pull-request check.
+The command reads claim files from the directory that `--claims-dir` or `$SIPNAB_CLAIMS_DIR` names.
+
+Steps:
+
+1. Run `python3 scripts/abandoned-worktrees.py --verbose`.
+2. For each worktree it names, run the `git worktree remove <path>` line it prints. The branch stays.
+
+Check that it works:
+
+- With nothing to report, the command prints `no abandoned worktree` and exits `0`.
+  Otherwise it prints one remove line for each worktree it reports and exits `1`.
+- `--verbose` also prints each worktree it keeps, with the reason.
+
+Troubleshooting:
+
+- `open PRs: NOT CHECKED (GitHub could not be read)`: `gh` is missing, logged out or offline.
+  A branch that is on a remote then counts as in use, because it may have an open pull request.
+- `abandoned worktrees: NOT CHECKED (<reason>)` in the pre-push output: the command could not run; the push goes on.
+- `git worktree remove` refuses: the worktree holds a change made after the report. Look at the change before you remove anything.
+- [`scripts/tests/test_abandoned_worktrees.py`](../../scripts/tests/test_abandoned_worktrees.py) tests the rule and the hook's block, and [`scripts/test-pre-push.sh`](../../scripts/test-pre-push.sh) tests the hook's use of it.
 
 ### What actually gates a merge
 
@@ -99072,6 +100226,22 @@ So all of these see the file that ships:
 The size ceiling in [`website/config.toml`](../../website/config.toml) measures the binary alone.
 The symbol files are separate downloads and count against no published size.
 
+**The x86_64 musl link.** `scripts/reproducible-build.sh --link-flags <target>` prints the flags `build` adds for it.
+No other target has any.
+
+- `-fuse-ld=lld`, with `-B` naming the directory of the `lld` in the Rust toolchain.
+  The GNU `ld` 2.33 in the image `cross` runs supports neither of the two flags below.
+- `--pack-dyn-relocs=relr` packs the records a static PIE reads to relocate itself at start.
+  In 0.5.301 they took 779,360 bytes, 24 for each pointer. Packed, they take about 9,000. No code changes.
+- `--icf=all` keeps one copy of functions with the same machine code, and never folds data.
+  A symbol file then has several names at one address, so a resolved frame can name another function of the group.
+
+To measure what a change does to the size, run `binary-size.yml` on the branch and read the last step:
+
+```bash
+gh workflow run binary-size.yml --ref <branch>
+```
+
 The script refuses a binary with no build ID or no line tables.
 It does not publish a symbol file nothing can use.
 
@@ -99644,6 +100814,7 @@ A name in a backtrace maps straight back to a row here.
 | `metrics-server` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | Raw TCP accept loop for Prometheus scrapes. |
 | `metrics-conn` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | One short-lived thread per accepted scrape, capped at `--metrics-max-conn` concurrent (16 by default). |
 | `fleet-member` | both | [`app/fleet_member.rs`](../../src/app/fleet_member.rs) | Sends this run's heartbeat to a fleet center (`sipnab fleet serve`) through its spool, started from the `servers` setup. |
+| `fleet-asks` | both | [`app/fleet_asks.rs`](../../src/app/fleet_asks.rs) | With `[fleet] answer_asks`: holds the check-in for relayed asks open at the center and answers each drill-down ask, started by `fleet-member`. |
 | `actions-watch` | both | [`security/actions/service.rs`](../../src/security/actions/service.rs) | Checks the actions journal against TFPS every 60 s, so it notices a ban TFPS dropped early and records it in the journal. |
 | `mcp-pcap-load` | both | [`mcp/load.rs`](../../src/mcp/load.rs) | MCP `open_capture`: loads the new file into both stores. |
 | `mcp-tls-capture` | both | [`mcp/tls_capture.rs`](../../src/mcp/tls_capture.rs) | MCP `start_tls_capture`: installs the uprobes, writes both stores, and removes the probes before it exits. |
@@ -103709,9 +104880,10 @@ The "Enforce published binary size (musl targets)" step in `release.yml` runs
 [`website/config.toml`](../../website/config.toml) and fails the release when a
 musl binary exceeds it.
 [`binary-size.yml`](../../.github/workflows/binary-size.yml) runs the same script on an
-x86_64 musl build of each pull request that changes the manifests, the lockfile,
-the build scripts or the ceiling, and weekly, so a change that grows the binary
-fails before the tag. The install page, the build page and the homepage all
+x86_64 musl build of each pull request that changes the source, the manifests, the
+lockfile, the build scripts or the ceiling, and weekly, so a change that grows the
+binary fails before the tag. It prints the bytes left under the ceiling as an
+annotation and in the job summary, a warning under 262,144 bytes. The install page, the build page and the homepage all
 quote the same value, and [`tests/site_journey_test.rs`](../../tests/site_journey_test.rs) holds each quote to the
 config key.
 
@@ -104630,9 +105802,17 @@ The instruction was text only. A file inside `.git/` never appears in
 `.err` file the hooks did not write (`the_git_directory_holds_no_stray_logs`,
 which gained `.out` and `.err` on 2026-09-12), when the working tree holds a `.orig`,
 `.rej`, `.snap.new`, `.bak` or `~` file
-(`the_working_tree_holds_no_conflict_or_snapshot_detritus`), or when a
-worktree has no uncommitted changes, no commits ahead of its upstream, and no
-activity for 24 hours (`no_worktree_is_abandoned_with_nothing_worth_keeping`).
+(`the_working_tree_holds_no_conflict_or_snapshot_detritus`).
+
+Until 2026-12-12 the same test also failed when any worktree on the host had
+no uncommitted changes, no commits ahead of its upstream, and no activity for
+24 hours. That made one idle worktree fail an unrelated commit in another:
+once a worktree in which work had resumed, and once a worktree whose branch
+had an open pull request. The rule moved to
+[`scripts/abandoned-worktrees.py`](../../scripts/abandoned-worktrees.py), which
+the pre-push hook runs as a warning that never refuses a push. It counts a
+worktree as in use when a tool holds a lock on it, a process works in it, a
+recent claim file names it, or its branch has an open pull request.
 
 [`scripts/clean-stale.py`](../../scripts/clean-stale.py) removes what has accumulated. On the development
 machine it runs daily from a systemd user timer that is not part of the

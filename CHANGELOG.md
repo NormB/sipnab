@@ -8,6 +8,95 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Added
+
+- **Each pull request's `Contract` job compares every surface with the newest release tag.**
+  - Effect: `scripts/contract-diff.py --against REF` reads openapi.json, the report schemas and tests/contract/ at REF and in the work tree.
+  - Effect: A breaking change fails the job; branch protection does not require it.
+  - Docs: [Compare a work tree with a release](docs/stability.md#compare-a-work-tree-with-a-release)
+- **`scripts/contract-diff.py --kind metrics` compares two releases' Prometheus metric families.**
+  - Effect: tests/contract/metrics.json lists each family with its type and labels.
+  - Effect: A removed family, a changed type, or a label removed or added is breaking; a new family is additive.
+  - Docs: [The Prometheus metrics](docs/stability.md#the-prometheus-metrics)
+- **`scripts/contract-diff.py --kind mcp` compares two releases' MCP tools, hints and argument schemas.**
+  - Effect: tests/contract/mcp.json lists every tool a server registers, its four hints and its argument schema.
+  - Effect: A removed tool, a less safe hint or an argument sipnab may now refuse is breaking.
+  - Docs: [The MCP tools](docs/stability.md#the-mcp-tools)
+- **`scripts/contract-diff.py --kind config` compares two releases' configuration keys.**
+  - Effect: tests/contract/config.json lists each key's type and default from the configuration reference, and the old names.
+  - Effect: A removed key, a changed type or a changed default value is breaking; a new or renamed key is additive.
+  - Effect: A renamed key's old name still loads as the new name, with a warning; no key has one yet.
+  - Docs: [The configuration file](docs/stability.md#the-configuration-file)
+- **`scripts/contract-diff.py --kind cli` compares two releases' command lines and exit codes.**
+  - Effect: tests/contract/cli.json lists every flag, its value, default, listed values and environment variable, and each exit code.
+  - Effect: A removed flag, a changed default or a new exit code is breaking; a new optional flag is additive.
+  - Limit: 0.5.303 is the first release with tests/contract/cli.json; older releases have no snapshot to compare.
+  - Docs: [The command line](docs/stability.md#the-command-line)
+- **sipnab.com serves the report schemas at the URLs their `$id` names.**
+  - Was: `https://sipnab.com/schemas/call_report.schema.json` and the other `$id` URLs answered 404.
+  - Effect: The site build copies each `tests/schemas/` schema with an `$id` under sipnab.com to that path.
+  - Docs: [The surfaces the script compares](docs/stability.md#the-surfaces-the-script-compares)
+- **A fleet center drills into its members for calls it does not hold.**
+  - Effect: `GET /v1/fleet/dialogs` and `sipnab fleet dialogs` pull each member's new `GET /v1/fleet/drill` at the URL the operator pins.
+  - Effect: every member asked is `answered`, `aged_out` or `unreachable`; `partial` marks a missing one, and the command exits 1.
+  - Effect: with `[fleet] drill_history`, a member also reads its `-O --split` files, up to `drill_max_mib`, and prunes them to `history_hours`.
+  - Do: mint a `fleet-drill` token with each member's key for `--drill-token-dir`; no other scope reaches the drill route.
+  - Docs: [Drill into a call the center does not hold](docs/fleet.md#drill-into-a-call-the-center-does-not-hold)
+- **A fleet member the center cannot reach answers drill-downs through the center.**
+  - Effect: with `[fleet] answer_asks`, a member long-polls `GET /v1/fleet/asks` and answers by `POST /v1/fleet/answers`.
+  - Effect: a member not answered in time is `pending`; collect it with `sipnab fleet dialogs --drill-id`.
+  - Limit: an ask lives `--ask-ttl-secs` (default 120), then `timed_out`; 8 asks wait per member.
+  - Do: turn it on only for a center whose `full` tokens may read the member's calls.
+  - Docs: [Ask a member the center cannot reach](docs/fleet.md#ask-a-member-the-center-cannot-reach)
+
+### Changed
+
+- **`scripts/contract-diff.py` compares request bodies, parameter schemas, schema lists, bounds and `additionalProperties`.**
+  - Was: The script passed a change to any of them as no change.
+  - Effect: It reads a request body or a parameter as a client writes it: sipnab refusing a value it accepted is breaking.
+  - Effect: A changed `not` is breaking, because the script does not compare it.
+  - Docs: [Which changes break a program](docs/stability.md#which-changes-break-a-program)
+- **The MCP tools `fleet_traffic` and `fleet_alerts` need `[fleet] mcp_tools = true`.**
+  - Was: `[fleet] center_file` alone let any MCP token of scope `read` read the whole fleet's traffic and alerts.
+  - Do: add `mcp_tools = true` beside `center_file` where MCP callers should reach the center.
+  - Docs: [The fleet keys](docs/config-reference.md#fleet)
+- **The static x86_64 musl binary is smaller, with the same features and commands.**
+  - Effect: 29,131,616 bytes became 27,746,992 in `binary-size.yml` (runs 51149104765 and 51193860600).
+  - Effect: a resolved crash frame from this binary can name another function with the same machine code.
+  - Docs: [What the report records](docs/troubleshooting.md#what-the-report-records-and-how-we-read-it)
+
+### Security
+
+- **A fleet center counts and logs the records a member sends twice.**
+  - Was: a repeated record was answered `200` and dropped with no trace on the center.
+  - Effect: `verified.duplicates` in the members answer counts them; the center logs them, one line a minute per member.
+  - Docs: [Step 3: send a heartbeat by hand](docs/fleet.md#step-3-send-a-heartbeat-by-hand)
+- **`sipnab fleet serve` runs inside a path sandbox, with no-new-privs set.**
+  - Effect: every `sipnab fleet` command sets no-new-privs; the center then reaches only the `--store` and `--revoked-file` directories.
+  - Effect: `--sandbox required` refuses to start without Landlock; the default, `best-effort`, warns and serves.
+  - Limit: with `--alert-exec` the center installs no sandbox, because the command would run inside it; `required` then refuses to start.
+  - Docs: [Before you start a center](docs/fleet.md#before-you-start-a-center)
+- **A fleet center's reader token can be limited to some members.**
+  - Was: every reader token read every member's health, traffic, alerts and calls.
+  - Effect: `--token-members 'edge-*'` with `--mint-token`; other members are left out, and asking about one answers `403`.
+  - Docs: [Scope a reader to some members](docs/fleet.md#scope-a-reader-to-some-members)
+
+### Fixed
+
+- **A fleet center compacts each closed day of its history into a few files.**
+  - Was: one file for each filing, 1,440 a day, so a question past about 2.8 days answered `complete: false`.
+  - Effect: two days after a day ends, its files become files of about 16 MiB, each row once, newest day first.
+  - Effect: a question sees the old files or the new one, never both; the old ones go 10 minutes later.
+  - Effect: a center stopped part way finishes or undoes the compaction when it starts.
+  - Docs: [The files of the history store](docs/fleet.md#the-files-of-the-history-store)
+- **`GET /v1/fleet/calls` answers each member's call once, with its newest record.**
+  - Was: a call pushed again after a change or a member restart came back once per push, and `limit` counted each.
+  - Effect: the answer holds the newest record of each member and Call-ID; `versions=all` returns every record.
+  - Effect: a later page (`cursor`) leaves out the calls an earlier page answered.
+  - Docs: [Keep call history at the center](docs/fleet.md#keep-call-history-at-the-center)
+
 ## [0.5.302] - 2026-12-22
 
 ### Fixed

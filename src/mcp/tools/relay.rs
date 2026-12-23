@@ -37,9 +37,9 @@
 //! `relay_seam_test::no_mcp_tool_is_named_after_a_relay_vendor` refuses one.
 
 use crate::mcp::errors::{self, Reason};
+use crate::mcp::schema::{schema_for_input, schema_for_output};
 use crate::mcp::server::{SipnabMcp, stream_identity};
 use crate::relay::types::{ReplyKind, Unanswered};
-use rmcp::handler::server::tool::schema_for_output;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::JsonSchema;
@@ -422,6 +422,7 @@ impl SipnabMcp {
                        claim. 'The relay told us' and 'something claiming to \
                        be the relay told us' are the same assertion in the \
                        store and differ only in delivery.",
+        input_schema = schema_for_input::<ExplainAttributionParams>(),
         output_schema = schema_for_output::<AttributionExplanation>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -514,6 +515,7 @@ impl SipnabMcp {
                        was consulted at all, because 'nobody asked' is a \
                        weaker statement than 'asked and told no' and must not \
                        be read as the stronger one.",
+        input_schema = schema_for_input::<ReconcileOrphansParams>(),
         output_schema = schema_for_output::<OrphanReconciliation>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -661,6 +663,7 @@ impl SipnabMcp {
                        `verified`, `unverified` \
                        or `unresolvable`, as in decode_evidence. Sources are \
                        confined to --mcp-file-root.",
+        input_schema = schema_for_input::<DecodeNgParams>(),
         output_schema = schema_for_output::<NgDecode>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -716,6 +719,7 @@ impl SipnabMcp {
                        --mcp-allow-relay-query is given, refused on a run \
                        reading a file, and the destination comes from operator \
                        configuration only -- never from an argument.",
+        input_schema = schema_for_input::<QueryRelayParams>(),
         output_schema = schema_for_output::<RelayAnswer>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]
@@ -855,6 +859,7 @@ impl SipnabMcp {
                        this TRANSMITS, so it is off unless --mcp-allow-relay-query \
                        is given, refused on a run reading a file, and the \
                        destination comes from operator configuration only.",
+        input_schema = schema_for_input::<RelayStatsParams>(),
         output_schema = schema_for_output::<RelayStatsAnswer>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]
@@ -1004,6 +1009,7 @@ impl SipnabMcp {
                        this TRANSMITS: off unless --mcp-allow-relay-query is \
                        given, refused on a run reading a file, destination from \
                        operator configuration only.",
+        input_schema = schema_for_input::<RelayCompareParams>(),
         output_schema = schema_for_output::<RelayCompareAnswer>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]

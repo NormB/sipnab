@@ -123,6 +123,79 @@ fn mcp_registry_source() -> String {
         .join("\n")
 }
 
+/// The type a `#[tool]` attribute gives for its input schema, and the type of
+/// the method's `Parameters<..>` argument, for each tool in `src`: `(name,
+/// attribute's, argument's)`, `None` where there is none.
+fn tool_input_types(src: &str) -> Vec<(String, Option<String>, Option<String>)> {
+    let squeezed = |t: &str| t.split_whitespace().collect::<String>();
+    let between = |text: &str, open: &str, close: &str| {
+        let (_, rest) = text.split_once(open)?;
+        Some(squeezed(rest.split_once(close)?.0))
+    };
+    src.split("\n    #[tool(\n")
+        .skip(1)
+        .filter_map(|tool| {
+            let (attribute, item) = tool.split_once("\n    )]\n")?;
+            let signature = item.split_once("{\n").map_or(item, |(s, _)| s);
+            Some((
+                between(attribute, "name = \"", "\"")?,
+                between(attribute, "schema_for_input::<", ">()"),
+                between(signature, ": Parameters<", ">,"),
+            ))
+        })
+        .collect()
+}
+
+/// Every tool that takes parameters names their type in `input_schema`, and it
+/// is the type the method takes.
+///
+/// Left out, the macro calls `rmcp`'s own schema function, which gives the same
+/// schema and compiles its whole body again for that type
+/// (`src/mcp/schema.rs`). Named wrongly, the tool advertises arguments it does
+/// not accept.
+#[test]
+fn every_tool_names_the_type_of_its_own_parameters_as_its_input_schema() {
+    let tools = tool_input_types(&mcp_registry_source());
+    assert!(
+        tools.iter().filter(|(_, _, taken)| taken.is_some()).count() >= 60,
+        "the attribute or signature shape changed and this gate reads too few \
+         tools: {tools:?}"
+    );
+    let wrong: Vec<_> = tools
+        .iter()
+        .filter(|(_, named, taken)| named != taken)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "(tool, input_schema type, Parameters type) that differ; write \
+         `input_schema = schema_for_input::<T>()` with the argument's T: {wrong:?}"
+    );
+}
+
+/// The reader above finds a missing and a wrong type, and a tool with neither.
+#[test]
+fn the_input_type_reader_tells_the_three_cases_apart() {
+    let tool = |attribute: &str, arguments: &str| {
+        format!(
+            "\n    #[tool(\n        name = \"t\",\n{attribute}    )]\n    \
+             pub async fn t(\n        &self,\n{arguments}    ) -> R {{\n"
+        )
+    };
+    let named = "        input_schema = schema_for_input::<A>(),\n";
+    let taken = "        Parameters(p): Parameters<B>,\n";
+    let read = |a: &str, b: &str| tool_input_types(&tool(a, b));
+    let row = |a: Option<&str>, b: Option<&str>| {
+        vec![("t".to_string(), a.map(String::from), b.map(String::from))]
+    };
+    assert_eq!(
+        read(named, taken),
+        row(Some("A"), Some("B")),
+        "a wrong type"
+    );
+    assert_eq!(read("", taken), row(None, Some("B")), "a missing type");
+    assert_eq!(read("", ""), row(None, None), "no parameters");
+}
+
 /// No `#[tool]` description tells the model to trust, verify, ensure or act on
 /// what it gets back.
 #[test]

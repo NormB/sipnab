@@ -915,6 +915,39 @@ else
 fi
 rm -f "$CRATE/scripts/scheduled-runs.py"
 
+# -- HYGIENE-GATE-READS-OTHER-WORKTREES: abandoned worktrees, a warning only ---
+# scripts/abandoned-worktrees.py exits 1 when it finds an abandoned worktree on
+# the host and 2 when it cannot run; its verdicts are tested in
+# scripts/tests/test_abandoned_worktrees.py. The hook prints both and refuses
+# neither: a push's result depends only on what is pushed.
+abandoned_answer() { # $1 = exit status, $2 = the line it prints
+	printf 'import sys\nprint(%s)\nsys.exit(%s)\n' "'$2'" "$1" >"$CRATE/scripts/abandoned-worktrees.py"
+}
+abandoned_answer 1 '    git worktree remove /w/idle'
+run_hook "" "refs/heads/topic $OLD refs/heads/topic $ZERO" || true
+if blocked_for "Push blocked"; then
+	bad "a branch push was REFUSED while an abandoned worktree was reported"
+	sed 's/^/    /' "$TMP/out.log"
+elif blocked_for "WARNING: abandoned worktrees on this host (the push is not refused):" \
+	&& blocked_for "git worktree remove /w/idle"; then
+	ok "a branch push prints an abandoned worktree as a warning and is not refused for it"
+else
+	bad "a branch push with an abandoned worktree printed no warning"
+	sed 's/^/    /' "$TMP/out.log"
+fi
+abandoned_answer 2 'abandoned-worktrees: /x is not a git repository'
+run_hook "" "refs/heads/topic $OLD refs/heads/topic $ZERO" || true
+if blocked_for "Push blocked"; then
+	bad "a branch push was REFUSED when the abandoned-worktree report could not run"
+	sed 's/^/    /' "$TMP/out.log"
+elif blocked_for "abandoned worktrees: NOT CHECKED (abandoned-worktrees: /x is not a git repository)"; then
+	ok "a branch push says the abandoned worktrees were not checked, and goes on"
+else
+	bad "a branch push did not say the abandoned worktrees were not checked"
+	sed 's/^/    /' "$TMP/out.log"
+fi
+rm -f "$CRATE/scripts/abandoned-worktrees.py"
+
 # -- TAG-PUSH-GATE-RUNS-FROM-TAG-COMMIT: origin/main's proof copy judges ------
 # The tagged commit's checkout ran its own tag-push-proof.py, so a gate fix
 # merged after the release merge never reached that tag push (0.5.259). Here

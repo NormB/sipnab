@@ -4,7 +4,8 @@
 //! `fleet_traffic` and `fleet_alerts`: a fleet center's answers about its
 //! members' traffic and alerts.
 //!
-//! Each tool asks the center `[fleet] center_file` names, through the one
+//! Each tool asks the center `[fleet] center_file` names, when
+//! `[fleet] mcp_tools` is on, through the one
 //! client `sipnab fleet traffic` and `sipnab fleet alerts` use
 //! ([`crate::app::fleet_query`]), and returns the center's own answer: the
 //! rates and alerts are computed by the center from its members' rollups,
@@ -21,6 +22,7 @@
 //! identifiers are named there.
 
 use crate::app::fleet_query::{CenterAnswer, TrafficAsk, alerts_target, traffic_target};
+use crate::mcp::schema::schema_for_input;
 use crate::mcp::server::SipnabMcp;
 use crate::mcp::shape::{fence_field, untrusted_note};
 use rmcp::handler::server::wrapper::Parameters;
@@ -63,7 +65,8 @@ impl SipnabMcp {
     ///
     /// # Errors
     ///
-    /// No `[fleet] center_file`, or the center could not be asked; a
+    /// `[fleet] mcp_tools` off or no `[fleet] center_file`, or the center
+    /// could not be asked; a
     /// question the center refused is answered as an error naming its
     /// reason.
     #[tool(
@@ -72,6 +75,7 @@ impl SipnabMcp {
                        calls, ASR, NER, ACD, setup, MOS, loss, findings. \
                        As GET /v1/fleet/traffic. Needs [fleet] \
                        center_file.",
+        input_schema = schema_for_input::<FleetTrafficParams>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     pub async fn fleet_traffic(
@@ -99,6 +103,7 @@ impl SipnabMcp {
         description = "A fleet center's alerts now: silent members, a version \
                        split, ASR, MOS or drops off a member's baseline. As \
                        GET /v1/fleet/alerts. Needs [fleet] center_file.",
+        input_schema = schema_for_input::<FleetAlertsParams>(),
         annotations(read_only_hint = true, open_world_hint = true)
     )]
     pub async fn fleet_alerts(
@@ -174,7 +179,9 @@ impl SipnabMcp {
         let client = self.fleet_center.clone().ok_or_else(|| {
             rmcp::ErrorData::invalid_request(
                 "no fleet center: set [fleet] center_file to a center file (a hosts file with \
-                 one [[host]], the center, and a token of scope inventory)",
+                 one [[host]], the center, and a token of scope inventory) and [fleet] \
+                 mcp_tools = true; every MCP token of scope read then reads the fleet's \
+                 traffic and alerts",
                 None,
             )
         })?;
@@ -266,8 +273,9 @@ mod tests {
             "legs": [{"member": "pbx", "call_id": "b@y", "strategy": "session_id",
                       "selected_by": "all"}],
             "members": [{"member": "edge-a", "status": "answered", "error": ATTACK,
-                         "answer": {"dialogs": [{"call_id": "c@z", "from": ATTACK,
-                                                 "user_agent": ATTACK}]}}],
+                         "answer": {"dialogs": [{"call_id": "c@z", "source": "memory",
+                                                 "dialog": {"from": ATTACK,
+                                                            "user_agent": ATTACK}}]}}],
             "complete": true, "refused": [], "files_not_read": 0
         })
     }
@@ -336,7 +344,10 @@ mod tests {
     /// Every fleet tool, the ones registered now and any added later,
     /// returns member and wire text only inside the D22 fence, each value
     /// field-safe, with the provenance note after the answer; identifiers
-    /// the center checked stay verbatim, to be passed back.
+    /// the center checked stay verbatim, to be passed back. So do the
+    /// answers of the two routes no tool asks yet, the joined legs and the
+    /// drill-down, through the one function a tool of theirs would ask
+    /// with.
     #[tokio::test]
     async fn failure_every_fleet_tool_fences_member_and_wire_text() -> Result<(), TestError> {
         use crate::mcp::shape::{UNTRUSTED_CLOSE, UNTRUSTED_OPEN, payload_is_field_safe};
@@ -345,7 +356,14 @@ mod tests {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect();
-        let addr = hostile_center(names.len())?;
+        let untooled = [
+            (
+                "fleet_correlated",
+                "/v1/fleet/correlated?member=sbc&call_id=a%40x",
+            ),
+            ("fleet_dialogs", "/v1/fleet/dialogs?call_id=a%40x"),
+        ];
+        let addr = hostile_center(names.len() + untooled.len())?;
         let dir = tempfile::tempdir()?;
         let token = dir.path().join("t.token");
         std::fs::write(&token, "tok\n")?;
@@ -365,8 +383,15 @@ mod tests {
         let client =
             crate::app::fleet_query::CenterClient::open(&file, std::time::Duration::from_secs(5))?;
         let srv = server().with_fleet_center(Some(Arc::new(client)));
+        let mut results = Vec::new();
         for name in &names {
-            let result = call(&srv, name).await?;
+            results.push((name.as_str(), call(&srv, name).await?));
+        }
+        for (name, target) in untooled {
+            let result = srv.ask_center(target.to_string()).await;
+            results.push((name, result.map_err(|e| e.message.to_string())?));
+        }
+        for (name, result) in results {
             let texts: Vec<&str> = result
                 .content
                 .iter()
@@ -418,8 +443,9 @@ mod tests {
             .fleet_alerts(Parameters(FleetAlertsParams::default()))
             .await;
         assert!(
-            got.is_err_and(|e| e.message.contains("[fleet] center_file")),
-            "the refusal names the setting"
+            got.is_err_and(|e| e.message.contains("[fleet] center_file")
+                && e.message.contains("mcp_tools = true")),
+            "the refusal names both settings"
         );
     }
 

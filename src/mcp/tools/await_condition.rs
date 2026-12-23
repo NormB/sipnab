@@ -73,11 +73,11 @@
 
 use std::time::{Duration, Instant};
 
+use crate::mcp::schema::{schema_for_input, schema_for_output};
 use crate::mcp::server::SipnabMcp;
 use crate::mcp::shape::{fenced_dialog_summary, resolve_limit_with_cap, untrusted_note};
 use crate::output::model::DialogSummary;
 use crate::sip::dsl::FilterExpr;
-use rmcp::handler::server::tool::schema_for_output;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::JsonSchema;
@@ -286,6 +286,7 @@ impl SipnabMcp {
                        list_dialogs. timeout_seconds is clamped by the \
                        operator's --mcp-max-wait-seconds and the clamp is \
                        reported. Nothing outlives the call.",
+        input_schema = schema_for_input::<AwaitConditionParams>(),
         output_schema = schema_for_output::<AwaitConditionResponse>(),
         annotations(read_only_hint = true, open_world_hint = false, idempotent_hint = false)
     )]

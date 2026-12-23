@@ -48,6 +48,25 @@ DERIVED = {
         "tests/schemas/",
         "tests/openapi_contract_test.rs",
     ),
+    # The contract snapshots are written by tests/contract_snapshot_test.rs
+    # from the binary's own source.
+    "tests/contract/cli.json": (
+        "src/cli.rs",
+        "src/cli/",
+        "docs/cli-reference.md",
+        "tests/contract_snapshot_test.rs",
+    ),
+    "tests/contract/config.json": (
+        "src/config.rs",
+        "docs/config-reference.md",
+        "tests/contract_snapshot_test.rs",
+    ),
+    "tests/contract/mcp.json": ("src/mcp/", "tests/contract_snapshot_test.rs"),
+    "tests/contract/metrics.json": (
+        "src/output/prometheus.rs",
+        "docs/prometheus-metrics.md",
+        "tests/contract_snapshot_test.rs",
+    ),
     "Cargo.lock": ("Cargo.toml",),
     "fuzz/Cargo.lock": ("Cargo.toml", "fuzz/Cargo.toml"),
 }

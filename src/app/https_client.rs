@@ -238,22 +238,113 @@ pub(crate) fn exchange<T>(
     request: &[u8],
     read: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
 ) -> Result<T, String> {
-    let sock = connect(endpoint, timeout)?;
-    if !endpoint.tls {
-        return over(sock, request, read);
+    over(open(endpoint, timeout, tls)?, request, read)
+}
+
+/// [`exchange`] with `addrs` rather than with what `endpoint`'s host
+/// resolves to, all of it by `deadline`.
+///
+/// A caller that decides by address where a request may go resolves the host
+/// once ([`resolve`]), checks the addresses, and passes those: a second
+/// lookup here could answer otherwise. A server that sends a byte at a time
+/// does not outlast `deadline`, as it would a timeout of each read.
+///
+/// # Errors
+///
+/// As [`exchange`], or `deadline` passed.
+#[cfg(feature = "api")]
+pub(crate) fn exchange_at<T>(
+    endpoint: &Endpoint,
+    addrs: &[std::net::SocketAddr],
+    deadline: std::time::Instant,
+    tls: Option<&Arc<rustls::ClientConfig>>,
+    request: &[u8],
+    read: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut last = format!("'{}' resolved to no address", endpoint.host);
+    for addr in addrs {
+        let left = left_until(deadline).map_err(|e| format!("{addr}: {e}"))?;
+        match std::net::TcpStream::connect_timeout(addr, left) {
+            Ok(sock) => {
+                let sock = Socket {
+                    sock,
+                    deadline: Some(deadline),
+                };
+                return over(session(sock, endpoint, tls)?, request, read);
+            }
+            Err(e) => last = format!("{addr}: {e}"),
+        }
     }
-    let config = tls.cloned().ok_or("no TLS configuration")?;
-    let name = rustls::pki_types::ServerName::try_from(endpoint.host.clone())
-        .map_err(|e| format!("'{}' is not a certificate name: {e}", endpoint.host))?;
-    let conn = rustls::ClientConnection::new(config, name).map_err(|e| e.to_string())?;
-    over(rustls::StreamOwned::new(conn, sock), request, read)
+    Err(last)
+}
+
+/// The time left until `deadline`.
+///
+/// # Errors
+///
+/// None is left.
+fn left_until(deadline: std::time::Instant) -> std::io::Result<Duration> {
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    if left.is_zero() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "no whole answer in the time allowed",
+        ));
+    }
+    Ok(left)
+}
+
+/// A TCP connection under the timeouts set on it or, with a deadline, one
+/// whose every read and write ends by it.
+///
+/// Every exchange runs over this one type, so the binary holds one copy of
+/// the TLS and buffered-read code and not one for each kind of connection.
+struct Socket {
+    /// The connection.
+    sock: std::net::TcpStream,
+    /// When it may no longer be used.
+    deadline: Option<std::time::Instant>,
+}
+
+impl Socket {
+    /// `done`, with the socket timeout's `WouldBlock` as the deadline it is.
+    fn ended<T>(&self, done: std::io::Result<T>) -> std::io::Result<T> {
+        match (done, self.deadline) {
+            (Err(e), Some(deadline)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                left_until(deadline).and(Err(e))
+            }
+            (done, _) => done,
+        }
+    }
+}
+
+impl Read for Socket {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            self.sock.set_read_timeout(Some(left_until(deadline)?))?;
+        }
+        let got = self.sock.read(buf);
+        self.ended(got)
+    }
+}
+
+impl Write for Socket {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Some(deadline) = self.deadline {
+            self.sock.set_write_timeout(Some(left_until(deadline)?))?;
+        }
+        let put = self.sock.write(buf);
+        self.ended(put)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.sock.flush()
+    }
 }
 
 /// A connection a caller keeps between requests: plain TCP or TLS over it.
-#[cfg(feature = "api")]
 pub(crate) trait Duplex: Read + Write + Send {}
 
-#[cfg(feature = "api")]
 impl<T: Read + Write + Send> Duplex for T {}
 
 /// Connect to `endpoint`, over TLS with `tls` when it is `https://`, and
@@ -262,13 +353,21 @@ impl<T: Read + Write + Send> Duplex for T {}
 /// # Errors
 ///
 /// As [`exchange`], before anything is sent.
-#[cfg(feature = "api")]
 pub(crate) fn open(
     endpoint: &Endpoint,
     timeout: Duration,
     tls: Option<&Arc<rustls::ClientConfig>>,
 ) -> Result<Box<dyn Duplex>, String> {
-    let sock = connect(endpoint, timeout)?;
+    session(connect(endpoint, timeout)?, endpoint, tls)
+}
+
+/// `sock`, a connection to `endpoint`, over TLS with `tls` when the endpoint
+/// is `https://`.
+fn session(
+    sock: Socket,
+    endpoint: &Endpoint,
+    tls: Option<&Arc<rustls::ClientConfig>>,
+) -> Result<Box<dyn Duplex>, String> {
     if !endpoint.tls {
         return Ok(Box::new(sock));
     }
@@ -279,9 +378,9 @@ pub(crate) fn open(
     Ok(Box::new(rustls::StreamOwned::new(conn, sock)))
 }
 
-/// [`exchange`] over one stream.
+/// [`exchange`] over one connection.
 fn over<T>(
-    stream: impl Read + Write,
+    stream: Box<dyn Duplex>,
     request: &[u8],
     read: impl FnOnce(&mut dyn BufRead) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -333,16 +432,24 @@ pub(crate) fn client_config_for(
     Ok(Arc::new(config))
 }
 
+/// The addresses `endpoint`'s host resolves to, with its port.
+///
+/// # Errors
+///
+/// The host does not resolve.
+pub(crate) fn resolve(
+    endpoint: &Endpoint,
+) -> Result<std::vec::IntoIter<std::net::SocketAddr>, String> {
+    use std::net::ToSocketAddrs as _;
+    (endpoint.host.as_str(), endpoint.port)
+        .to_socket_addrs()
+        .map_err(|e| format!("cannot resolve '{}': {e}", endpoint.host))
+}
+
 /// Connect to `endpoint`, trying each address it resolves to, and set the
 /// read and write timeouts.
-pub(crate) fn connect(
-    endpoint: &Endpoint,
-    timeout: Duration,
-) -> Result<std::net::TcpStream, String> {
-    use std::net::ToSocketAddrs;
-    let addrs = (endpoint.host.as_str(), endpoint.port)
-        .to_socket_addrs()
-        .map_err(|e| format!("cannot resolve '{}': {e}", endpoint.host))?;
+fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Socket, String> {
+    let addrs = resolve(endpoint)?;
     let mut last = format!("'{}' resolved to no address", endpoint.host);
     for addr in addrs {
         match std::net::TcpStream::connect_timeout(&addr, timeout) {
@@ -350,7 +457,10 @@ pub(crate) fn connect(
                 sock.set_read_timeout(Some(timeout))
                     .and_then(|()| sock.set_write_timeout(Some(timeout)))
                     .map_err(|e| e.to_string())?;
-                return Ok(sock);
+                return Ok(Socket {
+                    sock,
+                    deadline: None,
+                });
             }
             Err(e) => last = format!("{addr}: {e}"),
         }
@@ -623,6 +733,35 @@ fn read_chunked(reader: &mut (impl BufRead + ?Sized), keep: usize) -> Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`exchange_at`] goes to the addresses it is given and looks nothing
+    /// up: the host here has no address at all.
+    #[cfg(feature = "api")]
+    #[test]
+    fn success_an_exchange_at_checked_addresses_resolves_nothing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?;
+        let server = std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let _ = sock.read(&mut [0; 64]);
+                let _ = sock.write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
+            }
+        });
+        let endpoint = Endpoint::parse("http://member.invalid/", UrlUse::DOWNLOAD)?;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let status = exchange_at(
+            &endpoint,
+            &[addr],
+            deadline,
+            None,
+            b"GET / HTTP/1.1\r\n\r\n",
+            |r| status_of(&read_head(r, 1024, "test")?),
+        );
+        assert_eq!(status, Ok(204), "the given address answered");
+        server.join().map_err(|_| "the server's thread")?;
+        Ok(())
+    }
     use std::io::{BufReader, ErrorKind};
 
     /// `Retry-After` is delay-seconds or an HTTP-date in any of the three

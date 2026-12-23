@@ -9,8 +9,8 @@
 //! packet, so, like `runtime_stats`, it goes out without the untrusted content
 //! note.
 
+use crate::mcp::schema::schema_for_output;
 use crate::mcp::server::SipnabMcp;
-use rmcp::handler::server::tool::schema_for_output;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::{tool, tool_router};
 

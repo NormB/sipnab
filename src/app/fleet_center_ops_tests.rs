@@ -11,6 +11,7 @@ use super::{
     Center, Heartbeat, Record, Registry, alert_facts, apply_retention, evaluate, evaluate_and_tell,
     front_router, test_keys,
 };
+use crate::auth::MemberScope;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 
@@ -28,6 +29,7 @@ fn hb(stream: &str, seq: u64, sent_at: DateTime<Utc>) -> Heartbeat {
         heartbeat_secs: 30,
         inventory: serde_json::json!({"node_name": "edge-a"}),
         calls: None,
+        drill: None,
     }
 }
 
@@ -187,13 +189,24 @@ fn success_a_member_is_forgotten_after_the_forget_days_not_the_retention() -> Re
     let later = heard + chrono::TimeDelta::days(31);
     let gone = apply_retention(&mut center, later, 72);
     assert_eq!(gone, vec!["edge-a".to_string()], "forgotten after 30 days");
-    let (_, facts) = alert_facts(&mut center, later + chrono::TimeDelta::minutes(1), 3);
+    let every = MemberScope::default();
+    let (_, facts) = alert_facts(
+        &mut center,
+        later + chrono::TimeDelta::minutes(1),
+        3,
+        &every,
+    );
     assert_eq!(
         facts.expired,
         vec![("edge-a".to_string(), later)],
         "member_expired has it"
     );
-    let (_, facts) = alert_facts(&mut center, later + chrono::TimeDelta::minutes(16), 3);
+    let (_, facts) = alert_facts(
+        &mut center,
+        later + chrono::TimeDelta::minutes(16),
+        3,
+        &every,
+    );
     assert!(
         facts.expired.is_empty(),
         "member_expired lasts one window: {:?}",
@@ -259,6 +272,7 @@ async fn failure_an_unwritable_store_is_degraded_and_says_why() -> Result<(), Te
         &st,
         Utc::now(),
         super::super::fleet_rollups::AlertQuery::default(),
+        MemberScope::default(),
     )
     .await
     .map_err(|p| format!("{:?}", p.detail))?;

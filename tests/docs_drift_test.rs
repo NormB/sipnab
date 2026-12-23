@@ -56,6 +56,16 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         "base64url",
         &["docs/fleet.md", "website/content/docs/fleet.md"],
     ),
+    // scripts/contract-diff.py compares a work tree with a release tag.
+    (
+        "against",
+        &[
+            "docs/stability.md",
+            "website/content/docs/stability.md",
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
     // scripts/scheduled-runs.py reads saved runs in place of GitHub.
     (
         "runs-file",
@@ -86,6 +96,21 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
         &[
             "docs/internals/testing.md",
             "website/content/docs/internals/testing.md",
+        ],
+    ),
+    // scripts/abandoned-worktrees.py: where claim files are, and the kept worktrees.
+    (
+        "claims-dir",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    (
+        "verbose",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
         ],
     ),
     // The commit-message rule (class I) names `git interpret-trailers --parse`
@@ -141,6 +166,29 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
     ),
     (
         "apply",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    // "The x86_64 musl link" names `scripts/reproducible-build.sh
+    // --link-flags` and the two `lld` flags it prints.
+    (
+        "link-flags",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    (
+        "pack-dyn-relocs",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    (
+        "icf",
         &[
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",

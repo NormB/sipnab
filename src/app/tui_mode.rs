@@ -1260,7 +1260,10 @@ fn start_tui_servers(
                 .ok()
                 .flatten(),
             #[cfg(feature = "api")]
-            fleet_center: config.fleet.center_file.clone(),
+            fleet_center: config
+                .fleet
+                .mcp_center_file()
+                .map(std::path::Path::to_path_buf),
             vcon_fetch: config.vcon_fetch.clone(),
             live_audio: crate::app::bootstrap::live_audio_filters(cli, config),
         },

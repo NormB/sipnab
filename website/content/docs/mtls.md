@@ -297,8 +297,8 @@ It needs `--tls-client-ca` with `--tls-client-auth required`, and the center
 does not start without them. A member whose certificate does not name its
 token's id then gets `403`, and the center logs `its client certificate does
 not name it`. A member holding its own certificate and another member's
-stolen token can no longer report as that member. The setting does not bind
-readers. A center without the setting refuses a `fleet-admin` token. The
+stolen token can no longer report as that member, nor, from 0.5.303, take
+or answer the asks relayed to it. The setting does not bind readers. A center without the setting refuses a `fleet-admin` token. The
 setting is off by default in this release. A later release turns it on by
 default with `--tls-client-auth required`, so issue each member's certificate
 with its name now.

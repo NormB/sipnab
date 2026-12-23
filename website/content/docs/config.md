@@ -96,6 +96,17 @@ versions. The exceptions are the `[[vcon.rule]]` and `[[vcon.enrich]]`
 tables: an unknown key in one of them stops the run with exit `1`, naming the
 key and the keys the table accepts. See [`[[vcon.rule]]`](#vcon-rule).
 
+From 0.5.303, a key that a release renames keeps its old name. sipnab reads
+the old name as the new one and warns on stderr, naming both. In 0.5.302 an
+old name is an unknown key: sipnab warns and ignores it.
+
+```text
+WARN sipnab::config: Config key SECTION.OLD is deprecated: sipnab reads it as SECTION.NEW; rename it in the file
+```
+
+`-D` prints the new name. When a file sets both names, sipnab reads the new
+one and warns that it ignores the old one. No key has an old name yet.
+
 ## Environment variables in values
 
 Any string value may contain `${NAME}`. sipnab substitutes that environment
@@ -1351,7 +1362,13 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `exception_max_per_sec` | integer | `10` (`DEFAULT_EXCEPTION_MAX_PER_SEC`) | The most exception records pushed a second, 1 to 10000 (`MAX_EXCEPTION_MAX_PER_SEC`). The member counts what the cap refused |
 | `spool_key_file` | string | -- | The key that seals call records while they wait in the spool, in a file only this user can read. Create it with `sipnab fleet keygen --out FILE` |
 | `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](@/docs/fleet.md#send-rollups-and-watch-the-fleet-s-traffic) |
-| `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center; without it they fail with `no fleet center`. Needs no `report_url` |
+| `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center, from 0.5.303 on only when `mcp_tools` is on; otherwise they fail with `no fleet center`. Needs no `report_url` |
+| `mcp_tools` | bool | `false` | From 0.5.303 on; in 0.5.302 `center_file` alone turns the tools on. Let the MCP tools `fleet_traffic` and `fleet_alerts` ask the center of `center_file`. With it on, every MCP token of scope `read` reads the fleet's traffic and alerts through the center file's token: mint that token with `--token-members` to bound the members it reaches |
+| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT` (`http://` only to loopback), sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](@/docs/fleet.md#drill-into-a-call-the-center-does-not-hold) |
+| `drill_history` | boolean | `false` | Answer drill-downs from the capture files this run writes with `-O` and `--split` too, and delete every file of that `-O` base last written more than `history_hours` ago, whichever run wrote it. Needs `report_url`, `-O FILE` and `--split`. The files hold signaling in clear. From 0.5.303 |
+| `history_hours` | integer | `24` (`DEFAULT_HISTORY_HOURS`) | Hours of capture files `drill_history` keeps, 1 to 168 (`MAX_HISTORY_HOURS`). The newest file is never deleted. From 0.5.303 |
+| `drill_max_mib` | integer | `64` (`DEFAULT_MAX_MIB`) | MiB of capture files one drill-down reads at most, 1 to 4096 (`MAX_MAX_MIB`). An answer the cap cut says so. From 0.5.303 |
+| `answer_asks` | boolean | `false` | Check in at the center for relayed drill-down asks and answer them on this member's own connection, so a center that cannot reach this member can still ask it. Needs `report_url`. Whoever holds a `full` token at the center then reads this member's recent calls. From 0.5.303. See [Ask a member the center cannot reach](@/docs/fleet.md#ask-a-member-the-center-cannot-reach) |
 
 ```toml
 [fleet]

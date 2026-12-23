@@ -296,6 +296,9 @@ pub struct ApiState {
     pub capture_interfaces: Vec<String>,
     /// When this server started, for the uptime the runtime answer reports.
     pub started_at: std::time::Instant,
+    /// The capture files a fleet drill-down reads beside memory, when this
+    /// run is a fleet member with `[fleet] drill_history` on.
+    pub fleet_history: Option<crate::app::fleet_drill::HistoryPlan>,
     /// The capture queue's meter, when this run owns a capture.
     ///
     /// `None` on a run with no capture path — a replayed file served through
@@ -1229,6 +1232,7 @@ fn router_for(state: ApiState, with_console: bool) -> Router {
         .route("/v1/runtime", get(get_runtime))
         .route("/v1/capabilities", get(get_capabilities))
         .route("/v1/inventory", get(get_inventory))
+        .route("/v1/fleet/drill", get(get_fleet_drill))
         .route("/metrics", get(get_metrics));
     let router = if with_console {
         console::mount(router)
@@ -2103,6 +2107,133 @@ async fn get_inventory(
     .await
     .map_err(|e| Problem::detailed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(inventory))
+}
+
+/// Work that blocks and whose answer is JSON text. Boxed, so that the
+/// runtime's task code is in the binary once for all of it and not once for
+/// each route.
+pub(crate) type JsonWork = Box<dyn FnOnce() -> Result<Vec<u8>, Problem> + Send>;
+
+/// Run `work` off the async workers.
+///
+/// # Errors
+///
+/// What `work` returns, or `500` when it did not finish.
+pub(crate) async fn run_json_work(work: JsonWork) -> Result<Vec<u8>, Problem> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| Err(Problem::new(StatusCode::INTERNAL_SERVER_ERROR)))
+}
+
+/// `body`, JSON text, as a `200`.
+pub(crate) fn json_answer(body: Vec<u8>) -> axum::response::Response {
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        body,
+    )
+        .into_response()
+}
+
+/// Query parameters of `GET /v1/fleet/drill`.
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct FleetDrillParams {
+    /// The window's start, RFC 3339: dialogs that began at this time or
+    /// later. Required.
+    pub from: Option<String>,
+    /// The window's end, RFC 3339: dialogs that began before it. Required;
+    /// at most a day after `from`.
+    pub to: Option<String>,
+    /// The Call-ID asked for. `call_id`, `filter` or both.
+    pub call_id: Option<String>,
+    /// A filter expression the dialogs must match (docs/filter-dsl.md).
+    pub filter: Option<String>,
+    /// The most dialogs the answer lists, 1 to 100. Default 20.
+    pub limit: Option<usize>,
+}
+
+/// `GET /v1/fleet/drill` — a fleet center's drill-down into this member:
+/// the dialogs of a window, from memory and then from the fleet history's
+/// capture files.
+///
+/// # Arguments
+///
+/// * `state` — Shared application state (the stores and the history).
+/// * `addr` — Client socket address used for rate limiting.
+/// * `headers` — Request headers (auth).
+/// * `params` — The question.
+///
+/// # Returns
+///
+/// 200 with the [`crate::app::fleet_drill::DrillAnswer`]; 400 for a
+/// question that is refused; 401 without a `fleet-drill` token; 403 on a
+/// server that checks no credentials; 503 over the rate limit.
+///
+/// # Side effects
+///
+/// Reads capture files when the fleet history is on and the window starts
+/// before what memory holds; mutates the rate limiter.
+#[utoipa::path(
+    get,
+    path = "/v1/fleet/drill",
+    tag = "operations",
+    summary = "Fleet drill-down into this member",
+    description = "A fleet center's question for the calls of a time window this member still holds: a Call-ID, a filter, or both, in a window of at most a day. The answer lists each dialog found as this member's own `GET /v1/dialogs/{call_id}` answer, from memory first and then, with `[fleet] drill_history` on, from the capture files this run writes with `-O` and `--split`, read up to `[fleet] drill_max_mib`. A dialog found in a capture file is marked `capture_files`, with `unfilled: [\"media\"]` when the files hold no RTP of it.\n\nOnly a token of scope `fleet-drill` reaches this route, and it reaches nothing else; `full`, `actions` and `admin` do not. A server that checks no credentials answers 403. `complete` is false, with each reason in `incomplete`, whenever something the window could hold was left out; `status` is `aged_out` when nothing was found and the window ends before anything this member holds.",
+    params(FleetDrillParams),
+    security(("bearer" = [])),
+    responses(
+        (status = 200, description = "The member's answer: `status`, `holds`, `dialogs`, `matched`, `history`, `complete` and `incomplete`."),
+        (status = 400, description = "A parameter is refused; the detail names it.", body = schema::ProblemJson, content_type = "application/problem+json"),
+        (status = 401, description = "No bearer credential, or one that is not of scope `fleet-drill`.", body = schema::ProblemJson, content_type = "application/problem+json"),
+        (status = 403, description = "This server checks no credentials, so it cannot tell a fleet center's token.", body = schema::ProblemJson, content_type = "application/problem+json"),
+        (status = 503, description = "Over the per-source-IP rate limit of 100 requests per second.", body = schema::ProblemJson, content_type = "application/problem+json"),
+    )
+)]
+async fn get_fleet_drill(
+    State(state): State<ApiState>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(params): Query<FleetDrillParams>,
+) -> Result<impl IntoResponse, Problem> {
+    check_rate_limit(&state, addr.ip())?;
+    // A server that checks no credentials would let anyone who reaches the
+    // port read capture files: the drill route is never open.
+    if state.verifier.is_unconfigured() {
+        return Err(Problem::detailed(
+            StatusCode::FORBIDDEN,
+            "the drill route answers a fleet-drill token only, and this server checks no \
+             credentials: start it with --api-signing-key or --api-signing-key-file",
+        ));
+    }
+    check_auth(&state, &headers, crate::auth::SCOPE_FLEET_DRILL)?;
+    let query = crate::app::fleet_drill::DrillQuery::new(
+        params.call_id.as_deref(),
+        params.filter.as_deref(),
+        params.from.as_deref(),
+        params.to.as_deref(),
+        params.limit,
+    )
+    .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+    let started = chrono::Utc::now()
+        - chrono::Duration::from_std(state.started_at.elapsed()).unwrap_or_default();
+    // Reading capture files blocks, so the whole answer runs off the async
+    // workers.
+    let work: JsonWork = Box::new(move || {
+        let answer = crate::app::fleet_drill::answer(
+            &query,
+            &crate::app::fleet_drill::Memory {
+                dialogs: &state.dialog_store,
+                streams: &state.stream_store,
+                started,
+            },
+            state.fleet_history.as_ref(),
+            std::time::Instant::now() + crate::app::fleet_drill::READ_DEADLINE,
+        )
+        .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+        serde_json::to_vec(&answer)
+            .map_err(|e| Problem::detailed(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    });
+    Ok(json_answer(run_json_work(work).await?))
 }
 
 /// `GET /v1/capabilities` — what this build can do and what the operator turned
@@ -8647,6 +8778,7 @@ impl utoipa::Modify for BearerAuth {
         get_runtime,
         get_capabilities,
         get_inventory,
+        get_fleet_drill,
         get_metrics,
     ),
     components(schemas(
@@ -10995,6 +11127,7 @@ mod tests {
             capture_interfaces: Vec::new(),
             capture_meter: None,
             started_at: std::time::Instant::now(),
+            fleet_history: None,
             // Fixtures build a run the command line never authorized, which
             // is the state a test has to opt OUT of rather than into: a
             // fixture defaulting to an open gate would let a route that
@@ -12336,6 +12469,7 @@ mod tests {
             capture_interfaces: Vec::new(),
             capture_meter: None,
             started_at: std::time::Instant::now(),
+            fleet_history: None,
             // Fixtures build a run the command line never authorized, which
             // is the state a test has to opt OUT of rather than into: a
             // fixture defaulting to an open gate would let a route that
@@ -14089,6 +14223,7 @@ mod tests {
             capture_interfaces: Vec::new(),
             capture_meter: None,
             started_at: std::time::Instant::now(),
+            fleet_history: None,
             // Fixtures build a run the command line never authorized, which
             // is the state a test has to opt OUT of rather than into: a
             // fixture defaulting to an open gate would let a route that
@@ -15229,6 +15364,7 @@ mod tests {
             capture_interfaces: Vec::new(),
             capture_meter: None,
             started_at: std::time::Instant::now(),
+            fleet_history: None,
             // Fixtures build a run the command line never authorized, which
             // is the state a test has to opt OUT of rather than into: a
             // fixture defaulting to an open gate would let a route that
@@ -19253,6 +19389,7 @@ mod archive_password_tests {
             capture_interfaces: Vec::new(),
             capture_meter: None,
             started_at: std::time::Instant::now(),
+            fleet_history: None,
             persistence_gate: Arc::new(crate::output::persistence::PersistenceGate::new(false)),
             tfps: Default::default(),
             actions: Default::default(),

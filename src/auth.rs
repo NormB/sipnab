@@ -165,17 +165,32 @@ pub const SCOPE_FLEET_REPORT: &str = "fleet-report";
 /// the request's verified client certificate names the token's id
 /// (`--tls-bind-token-to-cert`).
 pub const SCOPE_FLEET_ADMIN: &str = "fleet-admin";
+/// A fleet center's drill-downs into one member: `GET /v1/fleet/drill` on
+/// that member's REST API, and nothing else.
+///
+/// The member mints it with its own key, with the center as its id, and the
+/// center holds it. It reads the calls of a window the member still holds
+/// and nothing more: not the dialogs list, the inventory or the metrics. And
+/// nothing but this scope reaches the drill route, `full`, `actions` and
+/// `admin` included: the route reads capture files on disk at the asker's
+/// bidding, and every drill-down is meant to pass through the center that
+/// keeps the audit record of it.
+pub const SCOPE_FLEET_DRILL: &str = "fleet-drill";
 
 /// Whether a token holding `held` may reach something that requires `required`.
 ///
 /// One rule for every surface. `admin` satisfies everything; `actions`
 /// satisfies everything except `admin`; `full` satisfies everything except
 /// `actions` and `admin`; a narrower scope satisfies only itself; and only
-/// `audio` reaches `audio`, and only `fleet-report` reaches `fleet-report`. `full` stopping short of `actions` is the point:
-/// reading must not imply changing another system.
+/// `audio` reaches `audio`, only `fleet-report` reaches `fleet-report`, and
+/// only `fleet-drill` reaches `fleet-drill`. `full` stopping short of
+/// `actions` is the point: reading must not imply changing another system.
 #[must_use]
 pub fn scope_satisfies(held: &str, required: &str) -> bool {
-    if required == SCOPE_AUDIO || required == SCOPE_FLEET_REPORT || required == SCOPE_FLEET_ADMIN {
+    if matches!(
+        required,
+        SCOPE_AUDIO | SCOPE_FLEET_REPORT | SCOPE_FLEET_ADMIN | SCOPE_FLEET_DRILL
+    ) {
         return held == required;
     }
     match held {
@@ -227,6 +242,28 @@ struct Payload {
     /// refuses this one token and no other token of its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     jti: Option<String>,
+    /// The fleet members a center's reader token reaches, as patterns
+    /// ([`MemberScope`]); absent, every member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    members: Option<Vec<String>>,
+}
+
+/// What [`mint_claims`] signs.
+#[derive(Debug, Clone, Copy)]
+pub struct MintClaims<'a> {
+    /// The token's id.
+    pub id: &'a str,
+    /// When it is minted, Unix epoch seconds.
+    pub iat_unix: i64,
+    /// When it expires, Unix epoch seconds.
+    pub exp_unix: i64,
+    /// Its audience.
+    pub audience: &'a str,
+    /// Its scope.
+    pub scope: &'a str,
+    /// The patterns of the fleet members it reaches ([`MemberScope`]);
+    /// empty, every member, and the claim is left out.
+    pub members: &'a [String],
 }
 
 /// Mint a signed token from `signing_key`, with id `id`, absolute expiry
@@ -265,7 +302,31 @@ pub fn mint_at(
     audience: &str,
     scope: &str,
 ) -> String {
+    mint_claims(
+        signing_key,
+        &MintClaims {
+            id,
+            iat_unix,
+            exp_unix,
+            audience,
+            scope,
+            members: &[],
+        },
+    )
+}
+
+/// [`mint_at`] with every claim in `claims`, the `members` claim included
+/// when `claims.members` holds a pattern.
+pub fn mint_claims(signing_key: &[u8], claims: &MintClaims<'_>) -> String {
     static MINTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let MintClaims {
+        id,
+        iat_unix,
+        exp_unix,
+        audience,
+        scope,
+        members,
+    } = *claims;
     let count = MINTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     let seed = format!("jti\0{id}\0{nanos}\0{count}\0{}", std::process::id());
@@ -284,6 +345,7 @@ pub fn mint_at(
         scope: (scope != SCOPE_FULL).then(|| scope.to_string()),
         iat: Some(iat_unix),
         jti: Some(jti),
+        members: (!members.is_empty()).then(|| members.to_vec()),
     };
     // serde_json::to_string produces compact JSON (no spaces) by default, and
     // serializing this concrete `{id: String, exp: i64}` into an in-memory
@@ -331,6 +393,22 @@ fn unverified_payload(token: &str) -> Option<Payload> {
     };
     let json = URL_SAFE_NO_PAD.decode(payload).ok()?;
     serde_json::from_slice::<Payload>(&json).ok()
+}
+
+/// The scope and expiry (Unix seconds) an `s2` token claims, read without
+/// its key and so not verified: for a holder that cannot verify it, such as
+/// a fleet center holding a member's drill token, to refuse a token of the
+/// wrong scope or too long a life before it sends it anywhere. `None` when
+/// `token` is not an `s2` token.
+#[must_use]
+pub fn claimed_scope_and_expiry(token: &str) -> Option<(String, i64)> {
+    let (payload_b64, _) = token.strip_prefix("s2.")?.split_once('.')?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload_b64).ok()?;
+    let payload: Payload = serde_json::from_slice(&bytes).ok()?;
+    Some((
+        payload.scope.unwrap_or_else(|| SCOPE_FULL.to_string()),
+        payload.exp,
+    ))
 }
 
 /// Compute HMAC-SHA256 over `msg` with `key`. Never fails (HMAC accepts keys
@@ -582,6 +660,92 @@ impl VerifierConfig {
     }
 }
 
+/// The fleet members a center's reader token reaches: the patterns of its
+/// `members` claim, or every member when it has none.
+///
+/// A pattern is a member id in which `*` stands for any run of characters
+/// and `?` for one: `edge-*` reaches `edge-a` and `edge-b`. A center
+/// applies it on every reader route, so a token for one trust domain reads
+/// none of another's members.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemberScope(Option<Vec<String>>);
+
+impl MemberScope {
+    /// A scope of the patterns `patterns`; every member when there are
+    /// none.
+    #[must_use]
+    pub fn of(patterns: Vec<String>) -> Self {
+        Self((!patterns.is_empty()).then_some(patterns))
+    }
+
+    /// Whether the scope reaches every member.
+    #[must_use]
+    pub fn is_every(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Whether the scope reaches `member`.
+    #[must_use]
+    pub fn admits(&self, member: &str) -> bool {
+        self.0.as_ref().is_none_or(|patterns| {
+            patterns
+                .iter()
+                .any(|pattern| glob_matches(pattern.as_bytes(), member.as_bytes()))
+        })
+    }
+
+    /// Refuse a pattern no member id can match: empty, longer than 64
+    /// characters, or holding a character other than an ASCII letter, a
+    /// digit, `.`, `_`, `-`, `*` and `?`.
+    ///
+    /// # Errors
+    ///
+    /// The message names the pattern and what a pattern holds.
+    pub fn check_pattern(pattern: &str) -> Result<(), String> {
+        let fits = (1..=64).contains(&pattern.len())
+            && pattern.bytes().all(|b| {
+                b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'*' | b'?')
+            });
+        if fits {
+            Ok(())
+        } else {
+            Err(format!(
+                "member pattern {pattern:?}: 1 to 64 letters, digits, '.', '_', '-', '*' (any \
+                 run) or '?' (one character)"
+            ))
+        }
+    }
+}
+
+/// Whether `text` matches `pattern`, where `*` matches any run of bytes and
+/// `?` one byte. Linear in the lengths: a `*` is resumed from its last
+/// place only.
+fn glob_matches(pattern: &[u8], text: &[u8]) -> bool {
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                star = Some((p, t));
+                p += 1;
+            }
+            Some(&c) if c == b'?' || c == text[t] => {
+                p += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((sp, st)) => {
+                    p = sp + 1;
+                    t = st + 1;
+                    star = Some((sp, st + 1));
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|&c| c == b'*')
+}
+
 /// The claims accepted from a verified credential.
 ///
 /// Returned by [`TokenVerifier::verify_claims`] so the caller can enforce
@@ -611,6 +775,9 @@ pub struct AcceptedToken {
     /// caller can warn; `None` for the verifier's own audience and for a
     /// static secret.
     pub legacy_audience: Option<String>,
+    /// The fleet members the token reaches: its `members` claim, or every
+    /// member for a token without one and for a static secret.
+    pub members: MemberScope,
 }
 
 /// Outcome of the signed-token path, before the static-secret fallback.
@@ -737,6 +904,7 @@ impl TokenVerifier {
                 // No claims at all means no id to report. See `AcceptedToken::id`.
                 id: None,
                 legacy_audience: None,
+                members: MemberScope::default(),
             }),
         }
     }
@@ -835,6 +1003,7 @@ impl TokenVerifier {
             scope: payload.scope.unwrap_or_else(|| SCOPE_FULL.to_string()),
             id: Some(payload.id),
             legacy_audience,
+            members: MemberScope::of(payload.members.unwrap_or_default()),
         })
     }
 
@@ -978,6 +1147,42 @@ mod tests {
             assert!(
                 !scope_satisfies(other, SCOPE_FLEET_REPORT),
                 "{other} reaches the ingest: only a member credential may"
+            );
+        }
+    }
+
+    /// A `fleet-drill` token reaches a member's drill route and nothing
+    /// else, and nothing but a `fleet-drill` token reaches it: not `full`,
+    /// `actions` or `admin`, so every drill-down passes through the center
+    /// that audits it, and not `fleet-report`, the member's own credential.
+    #[test]
+    fn fleet_drill_reaches_the_drill_route_alone_and_only_it_does() {
+        assert_eq!(
+            SCOPE_FLEET_DRILL, "fleet-drill",
+            "the scope's wire name is what --token-scope fleet-drill mints"
+        );
+        assert!(
+            scope_satisfies(SCOPE_FLEET_DRILL, SCOPE_FLEET_DRILL),
+            "a fleet-drill token must reach the drill route"
+        );
+        let others = [
+            SCOPE_FULL,
+            SCOPE_ACTIONS,
+            SCOPE_READ,
+            SCOPE_METRICS,
+            SCOPE_ADMIN,
+            SCOPE_AUDIO,
+            SCOPE_INVENTORY,
+            SCOPE_FLEET_REPORT,
+        ];
+        for other in others {
+            assert!(
+                !scope_satisfies(SCOPE_FLEET_DRILL, other),
+                "fleet-drill reaches {other}: it must read the drill route only"
+            );
+            assert!(
+                !scope_satisfies(other, SCOPE_FLEET_DRILL),
+                "{other} reaches the drill route: only the center's drill credential may"
             );
         }
     }
@@ -1899,6 +2104,7 @@ mod tests {
                 scope: SCOPE_READ.to_string(),
                 id: Some("agent".to_string()),
                 legacy_audience: None,
+                members: MemberScope::default(),
             }),
             "the scope claim must come back exactly as minted"
         );
@@ -1968,6 +2174,7 @@ mod tests {
                 scope: SCOPE_READ.to_string(),
                 id: Some("ci-runner-1".to_string()),
                 legacy_audience: None,
+                members: MemberScope::default(),
             }),
             "the id must come back exactly as minted, beside the scope"
         );
@@ -1977,10 +2184,88 @@ mod tests {
                 scope: SCOPE_FULL.to_string(),
                 id: None,
                 legacy_audience: None,
+                members: MemberScope::default(),
             }),
             "a static secret carries no id at all — absent, not empty"
         );
         Ok(())
+    }
+
+    /// A token minted with member patterns comes back reaching the members
+    /// they match and no other; one minted without reaches every member.
+    #[test]
+    fn success_the_members_claim_round_trips_and_bounds_the_members() {
+        let v = verifier(VerifierConfig {
+            signing_keys: vec![key_a().to_vec()],
+            audience: AUDIENCE_FLEET.to_string(),
+            ..Default::default()
+        });
+        let patterns = ["edge-*".to_string(), "core-?".to_string()];
+        let scoped = mint_claims(
+            key_a(),
+            &MintClaims {
+                id: "reader-east",
+                iat_unix: 1_000,
+                exp_unix: 2_000,
+                audience: AUDIENCE_FLEET,
+                scope: SCOPE_INVENTORY,
+                members: &patterns,
+            },
+        );
+        let members = v.verify_claims(&scoped, 1_500).map(|a| a.members);
+        assert_eq!(
+            members,
+            Some(MemberScope::of(patterns.to_vec())),
+            "the patterns come back as minted"
+        );
+        let members = members.unwrap_or_default();
+        for (member, reached) in [
+            ("edge-a", true),
+            ("edge-", true),
+            ("core-1", true),
+            ("core-12", false),
+            ("west-a", false),
+            ("xedge-a", false),
+        ] {
+            assert_eq!(members.admits(member), reached, "{member}");
+        }
+        let every = mint(key_a(), "reader", 2_000, AUDIENCE_FLEET, SCOPE_INVENTORY);
+        assert!(
+            v.verify_claims(&every, 1_500)
+                .is_some_and(|a| a.members.is_every() && a.members.admits("west-a")),
+            "a token without the claim reaches every member"
+        );
+    }
+
+    /// `*` matches any run, `?` one character, and the rest literally,
+    /// with backtracking over a `*` that took too little.
+    #[test]
+    fn success_member_patterns_match_as_globs() {
+        for (pattern, text, want) in [
+            ("*", "", true),
+            ("*", "a", true),
+            ("a*b*c", "aXbYbZc", true),
+            ("a*b*c", "aXbYbZ", false),
+            ("*-a", "edge-b-a", true),
+            ("??", "ab", true),
+            ("??", "abc", false),
+            ("edge-a", "edge-a", true),
+            ("edge-a", "edge-A", false),
+        ] {
+            assert_eq!(
+                glob_matches(pattern.as_bytes(), text.as_bytes()),
+                want,
+                "{pattern:?} against {text:?}"
+            );
+        }
+        assert!(MemberScope::check_pattern("edge-*").is_ok(), "a pattern");
+        let long = "x".repeat(65);
+        for bad in ["", "edge a", "edge/a", long.as_str()] {
+            assert!(
+                MemberScope::check_pattern(bad).is_err(),
+                "{bad:?} is refused"
+            );
+        }
     }
 
     /// `verify_claims` applies the same non-scope checks as `verify`:

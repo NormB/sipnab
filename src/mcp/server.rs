@@ -26,13 +26,14 @@ use std::sync::Arc;
 
 use parking_lot::RwLock;
 use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::handler::server::tool::{Extension, schema_for_output};
+use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::schemars::JsonSchema;
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde::{Deserialize, Serialize};
 
+use crate::mcp::schema::{schema_for_input, schema_for_output};
 use crate::output::{ReportFormat, generate_call_report};
 use crate::rtp::diagnosis::{
     AsymmetryThresholds, CaptureMedia, MediaContext, diagnose_asymmetry, diagnose_media,
@@ -533,6 +534,16 @@ impl SipnabMcp {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect()
+    }
+
+    /// Every tool this server currently registers, as `tools/list` describes
+    /// it (name, input schema, annotations), sorted by name.
+    /// tests/contract_snapshot_test.rs writes the MCP snapshot from it.
+    #[must_use]
+    pub fn registered_tools(&self) -> Vec<rmcp::model::Tool> {
+        let mut tools = self.tool_router.list_all();
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        tools
     }
 
     /// The registered tools that change a system outside sipnab (see
@@ -5466,6 +5477,7 @@ impl SipnabMcp {
                        store. Filter accepts a diagnostic alias name or a raw DSL \
                        expression. The response carries total_matched, a truncated \
                        flag, and next_cursor for the remaining dialogs.",
+        input_schema = schema_for_input::<ListDialogsParams>(),
         output_schema = crate::mcp::schema::projectable_rows(
             schema_for_output::<DialogPage>(),
             "dialogs",
@@ -5532,6 +5544,7 @@ impl SipnabMcp {
                        largest-first plus other_count, so the buckets and the \
                        remainder always account for total_matched. Use this \
                        instead of paging rows and counting them.",
+        input_schema = schema_for_input::<AggregateDialogsParams>(),
         output_schema = schema_for_output::<AggregateDialogsResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -5639,6 +5652,7 @@ impl SipnabMcp {
                        Call-ID. Format 'json', 'markdown', or 'text', or \
                        'yang-json' for the same analysis RFC 7951-encoded against \
                        the YANG module sipnab-diagnosis.",
+        input_schema = schema_for_input::<GetCaptureReportParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn get_capture_report(
@@ -5763,6 +5777,7 @@ impl SipnabMcp {
                        RTP quality, diagnosis hints) for one Call-ID. Format \
                        'json', 'markdown', or 'text'. Returns an error when the \
                        Call-ID is not found in the active store.",
+        input_schema = schema_for_input::<GetDialogReportParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn get_dialog_report(
@@ -5874,6 +5889,7 @@ impl SipnabMcp {
                        payload-asym, duration-asym, late-media), optionally \
                        narrowed by a DSL filter. Defaults to ['problems']. The \
                        response carries total_matched, truncated and next_cursor.",
+        input_schema = schema_for_input::<FindProblemsParams>(),
         output_schema = crate::mcp::schema::projectable_rows(
             schema_for_output::<DialogPage>(),
             "dialogs",
@@ -5964,6 +5980,7 @@ impl SipnabMcp {
         description = "Returns a paginated dialog including SIP messages. \
                        Pages by max_messages (default 100) and cursor: pass \
                        next_cursor back verbatim.",
+        input_schema = schema_for_input::<GetDialogParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn get_dialog(
@@ -6110,6 +6127,7 @@ impl SipnabMcp {
                        the last valid index. Returns invalid_params when the \
                        Call-ID is unknown, or when the index is out of range \
                        — that error names the dialog's message count.",
+        input_schema = schema_for_input::<GetMessageParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn get_message(
@@ -6176,6 +6194,7 @@ impl SipnabMcp {
                        byte-identical to `--call-report --markdown`; over a \
                        capture that was not read in full an INCOMPLETE RUN \
                        block follows it, naming why.",
+        input_schema = schema_for_input::<RenderLadderParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn render_ladder(
@@ -6286,6 +6305,7 @@ impl SipnabMcp {
                        call_id: a paged sweep of every stream in the capture, \
                        optionally bounded by min_mos / max_mos, which apply only \
                        to codecs with a published ITU-T G.113 impairment value.",
+        input_schema = schema_for_input::<RtpStatsParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn rtp_stats(
@@ -6381,6 +6401,7 @@ impl SipnabMcp {
                        party. Returns recorded=false for a dialog with no \
                        SIPREC metadata -- which means none reached the capture \
                        point, not that the call went unrecorded.",
+        input_schema = schema_for_input::<SiprecMetadataParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn siprec_metadata(
@@ -6459,6 +6480,7 @@ impl SipnabMcp {
                        endpoint reported, kept separate from what sipnab \
                        measured. Returns applicable=false for a dialog with no \
                        media.",
+        input_schema = schema_for_input::<MediaDiagnosticsParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn media_diagnostics(
@@ -6570,6 +6592,7 @@ impl SipnabMcp {
                        (call_id, message_index, snippet) hits carrying \
                        total_matched, a truncated flag, and next_cursor for \
                        the remaining matches.",
+        input_schema = schema_for_input::<SearchMessagesParams>(),
         output_schema = schema_for_output::<MessagePage>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -6729,6 +6752,7 @@ impl SipnabMcp {
                        change tracking. The response carries \
                        source_exhausted=true after a pcap source has been \
                        fully consumed.",
+        input_schema = schema_for_input::<TailDialogsParams>(),
         output_schema = crate::mcp::schema::projectable_rows(
             schema_for_output::<TailDialogsResponse>(),
             "dialogs",
@@ -6832,6 +6856,7 @@ impl SipnabMcp {
                        cursor. The response carries total_matched, truncated, \
                        and armed_kinds, which distinguishes 'nothing tripped' \
                        from 'no detector was armed'.",
+        input_schema = schema_for_input::<SecurityFindingsParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn security_findings(
@@ -7219,6 +7244,7 @@ impl SipnabMcp {
                        list_tls_libraries first to see what it would probe. \
                        Dialogs from this source carry no addresses and port 0 \
                        because a uprobe sees no socket.",
+        input_schema = schema_for_input::<StartTlsCaptureParams>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -7399,6 +7425,7 @@ impl SipnabMcp {
                        success, redirect, challenge, canceled, declined, \
                        failure) and what it means operationally. Use this \
                        instead of recalling codes from memory.",
+        input_schema = schema_for_input::<ExplainCodeParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn explain_response_code(
@@ -7444,6 +7471,7 @@ impl SipnabMcp {
                        duration, message count, methods seen, and their \
                        diagnoses — and lists what differs. Use it for \
                        'why did this call work and that one not?'.",
+        input_schema = schema_for_input::<CompareDialogsParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn compare_dialogs(
@@ -7506,6 +7534,7 @@ impl SipnabMcp {
                        order — codecs, ptime and direction per negotiation, \
                        including re-INVITEs. Use it when audio changed mid-call \
                        or the two ends disagree about the codec.",
+        input_schema = schema_for_input::<SdpTimelineParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn get_sdp_timeline(
@@ -7589,6 +7618,7 @@ impl SipnabMcp {
                        user says the problem happened. The response carries \
                        total_matched, a truncated flag, and next_cursor for the \
                        remaining dialogs.",
+        input_schema = schema_for_input::<SearchByTimeParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn search_by_time(
@@ -7731,6 +7761,7 @@ impl SipnabMcp {
                        each. Start here — the signaling/media split decides \
                        which half of the stack to investigate, and they have \
                        different causes and different fixes.",
+        input_schema = schema_for_input::<CallIdParams>(),
         output_schema = schema_for_output::<TriageResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -7825,6 +7856,7 @@ impl SipnabMcp {
                        whether they intersect. Use it for 488 Not Acceptable \
                        Here, which usually means the far end was offered no \
                        codec it accepts.",
+        input_schema = schema_for_input::<CallIdParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn check_codec_negotiation(
@@ -7932,6 +7964,7 @@ impl SipnabMcp {
                        or was granted a shorter expiry than it asked for. \
                        Answers 'is this phone online?', which is a different \
                        question from 'why did this call fail?'.",
+        input_schema = schema_for_input::<CallIdParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn diagnose_registration(
@@ -8051,6 +8084,7 @@ impl SipnabMcp {
                        per-rule cap. The response also names every rule that \
                        had no input to read, so a short list is not mistaken \
                        for a clean call.",
+        input_schema = schema_for_input::<LintDialogParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn lint_dialog(
@@ -8155,6 +8189,7 @@ impl SipnabMcp {
                        needing a dialog or the observed media do not run; the \
                        response names each of them, and reports any \
                        .sipnablint applied with the counts it silenced.",
+        input_schema = schema_for_input::<ValidateMessageParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn validate_message(
@@ -8238,6 +8273,7 @@ impl SipnabMcp {
                        what the rule has to read before it can run, and every \
                        ruleset selector that reaches it. An unknown identifier \
                        returns invalid_params listing the whole catalog.",
+        input_schema = schema_for_input::<ExplainRuleParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn explain_rule(
@@ -8379,6 +8415,7 @@ impl SipnabMcp {
                        with a reason. Sources are confined to --mcp-file-root; \
                        live-capture pointers are unresolvable because no frames \
                        are retained.",
+        input_schema = schema_for_input::<ShowEvidenceParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn show_evidence(
@@ -8642,6 +8679,7 @@ impl SipnabMcp {
                        READ complete BEFORE BELIEVING AN EMPTY RESULT: a sweep \
                        that stopped early, or that could not open a file, has \
                        not shown the call is absent.",
+        input_schema = schema_for_input::<FindInCapturesParams>(),
         output_schema = schema_for_output::<crate::mcp::sweep::FindInCapturesResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -8740,6 +8778,7 @@ impl SipnabMcp {
                        returned once; the job id is unknown after that, and \
                        after --mcp-sweep-result-retention-secs (default 600) \
                        uncollected.",
+        input_schema = schema_for_input::<FindInCapturesStatusParams>(),
         output_schema = schema_for_output::<crate::mcp::sweep::FindInCapturesResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -8757,6 +8796,7 @@ impl SipnabMcp {
                        its next packet. Returns at once with cancel_requested \
                        true; poll find_in_captures_status for status canceled \
                        and the partial result, whose complete is false.",
+        input_schema = schema_for_input::<CancelFindInCapturesParams>(),
         output_schema = schema_for_output::<crate::mcp::sweep::FindInCapturesResponse>(),
         // Read-only: it stops a read this tool family started, and changes no
         // capture, store, file or other system. Starting the sweep is
@@ -8786,6 +8826,7 @@ impl SipnabMcp {
                        is written as UDP. Use it to preserve signaling before \
                        stopping a live capture — otherwise the messages end with \
                        the process.",
+        input_schema = schema_for_input::<ExportCaptureParams>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8843,6 +8884,7 @@ impl SipnabMcp {
                        whether the call carried audio: most often payload \
                        retention was off (--retain-audio). With ssrc, writes \
                        that one stream alone, mono.",
+        input_schema = schema_for_input::<ExportAudioParams>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -8959,6 +9001,7 @@ impl SipnabMcp {
                        load.done is true. Answers from the previous capture \
                        carry a different capture_identity and cannot be mixed \
                        with answers from this one.",
+        input_schema = schema_for_input::<OpenCaptureParams>(),
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -9158,6 +9201,7 @@ impl SipnabMcp {
                        unrelated calls. charging_vector_related_icid crosses a \
                        B2BUA; charging_vector_icid does NOT, because an RFC \
                        7315 ICID identifies one dialog and a B2BUA is two.",
+        input_schema = schema_for_input::<FindCorrelatedParams>(),
         output_schema = schema_for_output::<FindCorrelatedResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -9238,6 +9282,7 @@ impl SipnabMcp {
                        read; it is not readable through any tool, does not \
                        appear in any query result, and no analysis consumes it, \
                        so it cannot affect a later answer.",
+        input_schema = schema_for_input::<SaveFindingsParams>(),
         output_schema = schema_for_output::<SaveFindingsResponse>(),
         annotations(
             read_only_hint = false,
@@ -9364,6 +9409,7 @@ impl SipnabMcp {
                        stops nothing. Refuses to discard an unsaved live \
                        capture unless save_to is given or \
                        discard_unsaved=true.",
+        input_schema = schema_for_input::<ShutdownParams>(),
         annotations(
             read_only_hint = false,
             destructive_hint = true,
@@ -9573,6 +9619,7 @@ impl SipnabMcp {
                        window that long, after a wait that long; the reply \
                        carries the window applied. Starts no capture. An \
                        absent field means not readable here, never zero.",
+        input_schema = schema_for_input::<RuntimeStatsParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn runtime_stats(
@@ -9654,6 +9701,7 @@ impl SipnabMcp {
                        held; and what is attached. Starts no capture. Numbers \
                        only, no packet text. sample_seconds is clamped to 30; \
                        zero is refused.",
+        input_schema = schema_for_input::<CaptureHealthParams>(),
         output_schema = schema_for_output::<CaptureHealth>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -11827,6 +11875,7 @@ mod tests {
             capture_interfaces: Vec::new(),
             capture_meter: None,
             started_at: std::time::Instant::now(),
+            fleet_history: None,
             persistence_gate: Arc::new(crate::output::persistence::PersistenceGate::new(false)),
             tfps: Default::default(),
             actions: Default::default(),

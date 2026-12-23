@@ -70,8 +70,9 @@ const AT_THE_DROP: [&str; 5] = [
 /// and the relay snapshot's fan-out of `--relay-holdings`), or they are
 /// joined before the capture starts (the archive password command's reader,
 /// the relay snapshot's fan-out).
-const AFTER_OR_WITHOUT_A_DROP: [&str; 26] = [
+const AFTER_OR_WITHOUT_A_DROP: [&str; 27] = [
     "src/app/fleet.rs",
+    "src/app/fleet_asks.rs",
     "src/app/fleet_center.rs",
     "src/app/fleet_member.rs",
     "src/app/relay_poller.rs",
@@ -388,6 +389,7 @@ mod before_the_launch {
                 "fleet members",
                 "fleet history",
                 "fleet calls",
+                "fleet dialogs",
             ],
         ),
         // A subcommand word after an option the subcommand does not take:
@@ -582,6 +584,7 @@ mod before_the_launch {
                     "Verify",
                     "Traffic",
                     "Alerts",
+                    "Dialogs",
                     "Correlated",
                     "Members",
                     "History",
@@ -791,7 +794,7 @@ mod before_the_launch {
 
     /// For each row that drops in `early_exit::confine`: the file that carries
     /// out its plan and the text that names the row there.
-    const CONFINE_SITES: [(&str, &str, &str); 21] = [
+    const CONFINE_SITES: [(&str, &str, &str); 22] = [
         (
             "--show-frame",
             "src/app/bootstrap.rs",
@@ -863,6 +866,11 @@ mod before_the_launch {
             "fleet calls",
             "src/app/fleet_query.rs",
             "with_center(&flags.center, \"fleet calls\"",
+        ),
+        (
+            "fleet dialogs",
+            "src/app/fleet_query.rs",
+            "with_center(&flags.center, \"fleet dialogs\"",
         ),
         (
             "--vcon-forward",

@@ -666,6 +666,17 @@ Which other members hold legs of this call, and by which identifier were they jo
 | REST | decision: the route is the fleet center's `GET /v1/fleet/correlated`, served by `sipnab fleet serve`, not this process's API |
 | MCP | decision: deferred; the server bundle's description bytes are at their cap, and a tool would need another's text shortened first |
 
+### Fleet drill-down
+
+Which member still holds this call, and what does it say about it?
+
+| Surface | Detail |
+|---|---|
+| CLI | decision: the subcommand `sipnab fleet dialogs` asks the center; a capture run answers for its own capture through `--filter` |
+| TUI | decision: the TUI is bound to one instance's capture, and the fleet's answer lives at the center |
+| REST | `/v1/fleet/drill` on each member, to a `fleet-drill` token only; the center's `GET /v1/fleet/dialogs`, served by `sipnab fleet serve`, with `GET /v1/fleet/asks` and `POST /v1/fleet/answers` for a member it cannot reach |
+| MCP | decision: deferred; the server bundle's description bytes are at their cap, and a tool would need another's text shortened first |
+
 ### Remote lifecycle stop
 
 Stop this process, or remove the uprobes, from a caller with no OS signal.

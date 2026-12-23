@@ -43,6 +43,8 @@ on:
       # rebuilt the site.
       - 'tests/**'
       - 'scripts/published-test-count.py'
+      # The report schemas step runs it.
+      - 'scripts/publish-schemas.py'
       - 'scripts/github-stars.py'
       - 'scripts/fetch-ci-suite-output.py'
       # The "Advertise the newest complete release" step runs these, and
@@ -253,6 +255,15 @@ jobs:
           mkdir -p website/static/yang
           cp yang/*.yang website/static/yang/
           ls -l website/static/yang
+
+      # The report schemas, served at the URL each one's `$id` names, such as
+      # https://sipnab.com/schemas/call_report.schema.json. Copied here, as the
+      # YANG module is, rather than committed a second time under
+      # website/static/: tests/schemas/ holds the one copy, the one the tests
+      # validate sipnab's output against. A schema whose `$id` is not under
+      # sipnab.com (the IETF vCon schemas) is not copied.
+      - name: Publish the report schemas
+        run: python3 -I scripts/publish-schemas.py tests/schemas website/static
 
       # The homepage's automated-test count, generated rather than committed.
       # It used to be a number in website/templates/index.html that every

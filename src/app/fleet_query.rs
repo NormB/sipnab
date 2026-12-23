@@ -274,6 +274,97 @@ pub fn calls_target(flags: &crate::cli::fleet_args::CallsFlags) -> String {
     )
 }
 
+/// The route and query of a drill-down: `flags`' window, Call-ID, filter,
+/// members and limit, each passed as given; the center checks them.
+#[must_use]
+pub fn dialogs_target(flags: &crate::cli::fleet_args::DialogsFlags) -> String {
+    target(
+        "/v1/fleet/dialogs",
+        &[
+            ("from", flags.from.clone()),
+            ("to", flags.to.clone()),
+            ("call_id", flags.call_id.clone()),
+            ("filter", flags.filter.clone()),
+            (
+                "member",
+                (!flags.member.is_empty()).then(|| flags.member.join(",")),
+            ),
+            ("limit", flags.limit.map(|l| l.to_string())),
+            ("drill_id", flags.drill_id.clone()),
+            ("wait_secs", flags.wait_secs.map(|w| w.to_string())),
+        ],
+    )
+}
+
+/// A drill-down answer as a table: a line naming the window and counting
+/// the members, then each member with its status and the dialogs it
+/// found, and why a member's answer is not whole.
+#[must_use]
+pub fn render_dialogs(answer: &serde_json::Value) -> String {
+    let empty = Vec::new();
+    let text = |value: &serde_json::Value, key: &str| cell(&value[key]);
+    let mut out = [
+        "Drill-down ",
+        &text(answer, "from"),
+        " to ",
+        &text(answer, "to"),
+    ]
+    .concat();
+    for (key, before, after) in [
+        ("asked", ": ", " member(s) asked"),
+        ("answered", ", ", " answered"),
+        ("aged_out", ", ", " aged out"),
+        ("unreachable", ", ", " unreachable"),
+        ("pending", ", ", " pending"),
+        ("timed_out", ", ", " timed out"),
+        ("dialogs_found", "; ", " dialog(s) found\n"),
+    ] {
+        out.extend([before, &text(answer, key), after]);
+    }
+    for member in answer["members"].as_array().unwrap_or(&empty) {
+        out.extend([&text(member, "member"), ": ", &text(member, "status")]);
+        if member["error"].is_string() {
+            out.extend([" (", &text(member, "error"), ")"]);
+        }
+        out.push('\n');
+        let reply = &member["answer"];
+        let mut rows = Vec::new();
+        for found in reply["dialogs"].as_array().unwrap_or(&empty) {
+            let mut note = String::new();
+            for part in found["unfilled"].as_array().unwrap_or(&empty) {
+                note.push_str(if note.is_empty() { "unfilled: " } else { "," });
+                note.push_str(&cell(part));
+            }
+            if note.is_empty() {
+                note.push('-');
+            }
+            rows.push(vec![
+                ["  ", &text(found, "call_id")].concat(),
+                text(found, "source"),
+                text(&found["dialog"], "state"),
+                note,
+            ]);
+        }
+        if !rows.is_empty() {
+            let header = ["  CALL-ID", "SOURCE", "STATE", "NOTE"].map(str::to_string);
+            out.push_str(&columns(&header, &rows));
+        }
+        for reason in reply["incomplete"].as_array().unwrap_or(&empty) {
+            out.extend(["  incomplete: ", &cell(reason), "\n"]);
+        }
+    }
+    if answer["partial"].as_bool() == Some(true) {
+        out.push_str("partial: a member did not answer whole; see each member above\n");
+    }
+    if answer["pending"].as_u64().is_some_and(|n| n > 0) {
+        out.push_str(&format!(
+            "pending: collect the answers with --drill-id {}\n",
+            cell(&answer["drill_id"])
+        ));
+    }
+    out
+}
+
 /// A value of an answer as a table shows it: `-` for none. A string is a
 /// member's or a SIP sender's text (a `To` domain, a claimed version, a
 /// Call-ID), so each control character in it becomes U+FFFD
@@ -787,6 +878,21 @@ pub fn calls_command(flags: crate::cli::fleet_args::CallsFlags) -> i32 {
     })
 }
 
+/// `sipnab fleet dialogs`. Returns the exit code: 1 on a partial answer.
+pub fn dialogs_command(flags: crate::cli::fleet_args::DialogsFlags) -> i32 {
+    let target = dialogs_target(&flags);
+    with_center(&flags.center, "fleet dialogs", |client| {
+        ask_and_print(
+            client,
+            &target,
+            flags.center.json,
+            render_dialogs,
+            |answer| answer["partial"].as_bool() != Some(false),
+            "dialogs",
+        )
+    })
+}
+
 /// Open the center `flags` names, drop privileges as the early-exit row
 /// `row` plans when started as root, and run `ask`. Returns its exit code,
 /// or 2 when the center file or the drop is refused.
@@ -1051,11 +1157,20 @@ mod tests {
             "legs": [{"member": "pbx", "call_id": esc, "strategy": "call_id", "score": 1,
                       "selected_by": "all"}],
             "total_matched": 1, "complete": true}));
+        let dialogs = render_dialogs(&serde_json::json!({
+            "members": [
+                {"member": "sbc", "status": "answered", "answer": {
+                    "dialogs": [{"call_id": esc, "source": "memory",
+                                 "dialog": {"state": esc}, "unfilled": [esc]}],
+                    "incomplete": [esc]}},
+                {"member": "pbx", "status": "unreachable", "error": esc}],
+            "partial": true}));
         let table = columns(&["h".to_string()], &[vec![esc.to_string()]]);
         for (name, text, times) in [
             ("traffic", traffic, 1),
             ("alerts", alerts, 1),
             ("legs", legs, 2),
+            ("dialogs", dialogs, 5),
             ("columns", table, 1),
         ] {
             assert!(

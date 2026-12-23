@@ -62,6 +62,13 @@
 //! same day already holds are left out ([`without_stored`]),
 //! so no row is filed twice.
 //!
+//! # Compaction
+//!
+//! Two days after a day ends, its files are written again as a few large
+//! files and the old ones removed ([`History::compact`],
+//! [`History::settle_compaction`]), so a question opens a few files for
+//! each earlier day, not one for each filing.
+//!
 //! # What is pure and what is not
 //!
 //! [`Partition`], [`FileName`], [`Query`], [`encode`], [`decode`],
@@ -79,6 +86,12 @@ use serde::{Deserialize, Serialize};
 use super::fleet_center::{MemberRecord, is_valid_id};
 use super::fleet_intake::IntakeRecord;
 use super::fleet_seal::{Keys, Kind};
+
+mod compact;
+pub use compact::{
+    COMPACT_GRACE, COMPACT_PASS_BYTES, COMPACT_TARGET_BYTES, Compacted, is_closed,
+    is_compaction_file,
+};
 
 /// The directory of the data class of call records.
 pub const CLASS_CALLS: &str = "calls";
@@ -152,6 +165,12 @@ pub trait Row: Clone + Sized {
     fn seq(&self) -> u64;
     /// What makes this row the same row as another of its member.
     fn identity(&self) -> (&str, u64, DateTime<Utc>);
+    /// What makes this row a version of the same thing as another row of
+    /// its member, which a later row of it supersedes: a call record's
+    /// Call-ID. `None` for a row that nothing supersedes.
+    fn version_of(&self) -> Option<&str> {
+        None
+    }
     /// Whether the row answers what `query` asks of this class beyond the
     /// member and the time.
     fn answers(&self, query: &Query) -> bool;
@@ -381,6 +400,10 @@ impl Row for IntakeRecord {
 
     fn index_values(&self) -> Vec<Vec<u8>> {
         super::fleet_correlate::index_of(call_id_of(self), self.keys.as_ref())
+    }
+
+    fn version_of(&self) -> Option<&str> {
+        Some(call_id_of(self)).filter(|call_id| !call_id.is_empty())
     }
 
     fn columns(rows: &[Self]) -> Result<Vec<Column>, String> {
@@ -1008,9 +1031,16 @@ pub struct Query {
     pub call_id: Option<String>,
     /// `limit`: the most rows to return, newest first.
     pub limit: usize,
+    /// The members whose rows the asker may read: the `members` claim of
+    /// its token. Not a parameter.
+    pub readable: crate::auth::MemberScope,
     /// `cursor`: rows after this one in the answer's order, the `next` of
     /// the page before.
     pub after: Option<Position>,
+    /// `versions=all`: every record of a call a member pushed more than
+    /// once. Without it, a call record answers with the newest record of
+    /// its member and Call-ID only ([`Row::version_of`]).
+    pub all_versions: bool,
 }
 
 /// Where a row is in an answer's order, newest first ([`newest`]): what a
@@ -1086,7 +1116,8 @@ impl Position {
 }
 
 impl Query {
-    /// The question that every row answers, with no limit on the rows.
+    /// The question that every row answers, every version of a call
+    /// included, with no limit on the rows.
     #[must_use]
     pub fn all() -> Self {
         Self {
@@ -1095,8 +1126,25 @@ impl Query {
             to: None,
             call_id: None,
             limit: usize::MAX,
+            readable: crate::auth::MemberScope::default(),
             after: None,
+            all_versions: true,
         }
+    }
+
+    /// Whether the question may read rows of `member`: the one it asks
+    /// about, if any, and one its asker may read.
+    #[must_use]
+    pub fn reads_member(&self, member: &str) -> bool {
+        self.member.as_ref().is_none_or(|asked| asked == member) && self.readable.admits(member)
+    }
+
+    /// [`Query::reads_member`] of a member as a file's column holds it.
+    /// Bytes that are not text are no member's id: only a question about
+    /// every member reads such a row.
+    fn reads_member_bytes(&self, member: &[u8]) -> bool {
+        (self.member.is_none() && self.readable.is_every())
+            || std::str::from_utf8(member).is_ok_and(|member| self.reads_member(member))
     }
 
     /// The question the query string's `pairs` ask.
@@ -1109,6 +1157,7 @@ impl Query {
     pub fn parse(pairs: &[(String, String)]) -> Result<Self, String> {
         let mut query = Self {
             limit: DEFAULT_LIMIT,
+            all_versions: false,
             ..Self::all()
         };
         let mut seen = BTreeSet::new();
@@ -1142,10 +1191,17 @@ impl Query {
                         .ok_or_else(|| format!("limit must be a number from 1 to {MAX_LIMIT}"))?;
                 }
                 "cursor" => query.after = Some(Position::from_cursor(value)?),
+                "versions" => {
+                    query.all_versions = match value.as_str() {
+                        "newest" => false,
+                        "all" => true,
+                        _ => return Err("versions must be newest or all".to_string()),
+                    };
+                }
                 _ => {
                     return Err(format!(
                         "{} is not a parameter of this route; it takes member, from, to, \
-                         call_id, limit and cursor",
+                         call_id, limit, cursor and versions",
                         shown(name)
                     ));
                 }
@@ -1179,7 +1235,12 @@ impl Query {
         }
         let mut all = vec![("member".to_string(), member.to_string())];
         all.extend_from_slice(pairs);
-        Self::parse(&all)
+        let query = Self::parse(&all)?;
+        // No heartbeat supersedes another, so a page reads only its own.
+        Ok(Self {
+            all_versions: true,
+            ..query
+        })
     }
 
     /// Whether a file in `partition` can hold an answer.
@@ -1207,6 +1268,23 @@ impl Query {
         self.wants_span(name.first_ms, name.last_ms)
     }
 
+    /// The cursor, when it narrows what is read. It does not when a page
+    /// answers each call once: the rows of the pages before say which calls
+    /// were answered already ([`Answered`]).
+    fn read_after(&self) -> Option<&Position> {
+        self.after.as_ref().filter(|_| self.all_versions)
+    }
+
+    /// Whether `file` can hold a row of an earlier page that takes a call
+    /// out of this one. Until no file left can, every row read is held: one
+    /// cut off by the limit could be needed in the place of such a call.
+    fn may_hold_answered(&self, file: &Listed) -> bool {
+        self.after.as_ref().is_some_and(|after| {
+            !self.all_versions
+                && i128::from(file.last_ms) >= i128::from(after.received_at.timestamp_millis())
+        })
+    }
+
     /// Whether a file whose rows were received from `first_ms` to
     /// `last_ms`, in milliseconds since 1970, can hold an answer.
     #[must_use]
@@ -1218,23 +1296,19 @@ impl Query {
             && self
                 .to
                 .is_none_or(|to| i128::from(first_ms) <= i128::from(to.timestamp_millis()))
-            && self.after.as_ref().is_none_or(|after| {
+            && self.read_after().is_none_or(|after| {
                 i128::from(first_ms) <= i128::from(after.received_at.timestamp_millis())
             })
     }
 
-    /// Whether `record` is an answer.
+    /// Whether `record` is an answer, or, for a question that answers each
+    /// call once, one of an earlier page.
     #[must_use]
     pub fn wants_row<R: Row>(&self, record: &R) -> bool {
-        self.member
-            .as_ref()
-            .is_none_or(|member| member == record.member())
+        self.reads_member(record.member())
             && self.from.is_none_or(|from| record.received_at() >= from)
             && self.to.is_none_or(|to| record.received_at() < to)
-            && self
-                .after
-                .as_ref()
-                .is_none_or(|after| after.precedes(record))
+            && self.read_after().is_none_or(|after| after.precedes(record))
             && record.answers(self)
     }
 }
@@ -1825,10 +1899,7 @@ fn group_every_row<R: Row>(
 /// built; [`Query::wants_row`] still decides for each row that is built.
 fn selects(query: &Query, received_ns: i64, member: &[u8], call_id: Option<&[u8]>) -> bool {
     let received = DateTime::from_timestamp_nanos(received_ns);
-    query
-        .member
-        .as_ref()
-        .is_none_or(|asked| asked.as_bytes() == member)
+    query.reads_member_bytes(member)
         && query.from.is_none_or(|from| received >= from)
         && query.to.is_none_or(|to| received < to)
         && match (query.call_id.as_ref(), call_id) {
@@ -1977,7 +2048,8 @@ fn key_indexes(
 }
 
 /// The call records of the Parquet file `bytes` that a join of a call reads:
-/// those received in the window of `query` that carry a value of `lookups`
+/// those of the members `query` may read ([`Query::reads_member`]), received
+/// in its window, that carry a value of `lookups`
 /// ([`super::fleet_correlate::CallKeys::lookups`]) or no keys at all
 /// ([`super::fleet_correlate::wanted`]).
 ///
@@ -2051,6 +2123,7 @@ pub fn decode_keyed(
             let received_at = DateTime::from_timestamp_nanos(long_at(received, row)?);
             if query.from.is_some_and(|from| received_at < from)
                 || query.to.is_some_and(|to| received_at >= to)
+                || !query.reads_member_bytes(bytes_at(members, row)?)
             {
                 continue;
             }
@@ -2220,10 +2293,43 @@ pub fn expired(dates: &[NaiveDate], today: NaiveDate, days: u32) -> Vec<NaiveDat
         .collect()
 }
 
+/// The calls the pages before a cursor answered, by member: what keeps an
+/// older record of such a call out of the pages after it.
+#[derive(Debug, Default)]
+struct Answered(BTreeMap<String, BTreeSet<String>>);
+
+impl Answered {
+    /// Take the rows of `query`'s earlier pages out of `rows`, noting their
+    /// calls, and then every older record of a call noted so far.
+    fn pass_over<R: Row>(&mut self, query: &Query, rows: &mut Vec<R>) {
+        let Some(after) = query.after.as_ref().filter(|_| !query.all_versions) else {
+            return;
+        };
+        rows.retain(|row| {
+            let later = after.precedes(row);
+            if !later && let Some(version) = row.version_of() {
+                self.0
+                    .entry(row.member().to_string())
+                    .or_default()
+                    .insert(version.to_string());
+            }
+            later
+        });
+        rows.retain(|row| {
+            row.version_of().is_none_or(|version| {
+                self.0
+                    .get(row.member())
+                    .is_none_or(|calls| !calls.contains(version))
+            })
+        });
+    }
+}
+
 /// The newest `limit` rows of `rows`, newest first, each row once, and
-/// whether there were more.
+/// whether there were more. Unless `all_versions`, a row that a newer row
+/// of its member supersedes ([`Row::version_of`]) is left out.
 #[must_use]
-pub fn newest<R: Row>(rows: Vec<R>, limit: usize) -> (Vec<R>, bool) {
+pub fn newest<R: Row>(rows: Vec<R>, limit: usize, all_versions: bool) -> (Vec<R>, bool) {
     let mut rows = rows;
     rows.sort_by(|a, b| {
         let (a_stream, a_seq, a_at) = a.identity();
@@ -2236,6 +2342,13 @@ pub fn newest<R: Row>(rows: Vec<R>, limit: usize) -> (Vec<R>, bool) {
             .then_with(|| b_at.cmp(&a_at))
     });
     rows.dedup_by(|a, b| a.member() == b.member() && a.identity() == b.identity());
+    if !all_versions {
+        let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+        rows.retain(|row| {
+            row.version_of()
+                .is_none_or(|version| seen.insert((row.member().to_string(), version.to_string())))
+        });
+    }
     let more = rows.len() > limit;
     rows.truncate(limit);
     (rows, more)
@@ -2467,6 +2580,7 @@ impl History {
             dir: dir.clone(),
             keys,
         };
+        history.recover_compaction().map_err(refused)?;
         for class in CLASSES {
             for (_, day) in history.day_dirs(class).map_err(refused)? {
                 // A day's own files, and those of the member directories
@@ -2526,10 +2640,13 @@ impl History {
         wants: &dyn Fn(u64, u64) -> bool,
     ) -> std::io::Result<Vec<Listed>> {
         let mut out = Vec::new();
-        for (entry, is_dir) in names(day)? {
+        let entries = names(day)?;
+        let plans = compact::Plans::of(day, &entries);
+        for (entry, is_dir) in &entries {
             if !is_dir {
-                if let Some(name) = IntervalName::parse(&entry)
+                if let Some(name) = IntervalName::parse(entry)
                     && wants(name.first_ms, name.last_ms)
+                    && !plans.hides(entry, &entries)
                 {
                     out.push(Listed {
                         rel: format!("{class}/{date_dir}/{entry}"),
@@ -2541,11 +2658,11 @@ impl History {
                 continue;
             }
             let Some(partition) =
-                Partition::parse(date_dir, &entry).filter(|partition| member(&partition.member))
+                Partition::parse(date_dir, entry).filter(|partition| member(&partition.member))
             else {
                 continue;
             };
-            for (file, is_dir) in names(&day.join(&entry))? {
+            for (file, is_dir) in names(&day.join(entry))? {
                 if let Some(name) = FileName::parse(&file).filter(|_| !is_dir)
                     && wants(name.first_ms, name.last_ms)
                 {
@@ -2744,7 +2861,7 @@ impl History {
                     class,
                     &date_dir,
                     &day,
-                    &|member| query.member.as_deref().is_none_or(|asked| asked == member),
+                    &|member| query.reads_member(member),
                     &|first_ms, last_ms| query.wants_span(first_ms, last_ms),
                 )
                 .map_err(refused)?,
@@ -2857,12 +2974,14 @@ impl History {
                 if !is_dir {
                     // A file of the day itself: one that holds every
                     // member's rows, or a staged one.
-                    let ours = IntervalName::parse(&member_dir).is_some() || is_staged(&member_dir);
+                    let ours = IntervalName::parse(&member_dir).is_some()
+                        || is_staged(&member_dir)
+                        || is_compaction_file(&member_dir);
                     if !ours {
                         out.left.push(format!("{rel}: not a file of the store"));
                     } else if let Err(e) = std::fs::remove_file(day.join(&member_dir)) {
                         out.left.push(format!("{rel}: {e}"));
-                    } else if !is_staged(&member_dir) {
+                    } else if IntervalName::parse(&member_dir).is_some() {
                         out.files += 1;
                     }
                     continue;
@@ -3062,12 +3181,14 @@ impl History {
             groups_read: 0,
         };
         let keep = query.limit.saturating_add(1);
+        let mut answered = Answered::default();
         for (index, file) in files.iter().enumerate() {
-            if answer.rows.len() >= keep {
+            answered.pass_over(query, &mut answer.rows);
+            if answer.rows.len() >= keep && !query.may_hold_answered(file) {
                 // The rows held are the newest `keep` so far. A file whose
                 // latest row is older than the oldest of them adds none to
                 // the answer, and neither does any file after it.
-                let (rows, _) = newest(std::mem::take(&mut answer.rows), keep);
+                let (rows, _) = newest(std::mem::take(&mut answer.rows), keep, query.all_versions);
                 answer.rows = rows;
                 let oldest = answer.rows.last().map(Row::received_at);
                 if answer.rows.len() >= keep
@@ -3095,7 +3216,8 @@ impl History {
                     .push((file.rel.clone(), reason(&file.rel, &e))),
             }
         }
-        let (rows, more) = newest(answer.rows, query.limit);
+        answered.pass_over(query, &mut answer.rows);
+        let (rows, more) = newest(answer.rows, query.limit, query.all_versions);
         answer.rows = rows;
         answer.more = more;
         answer
@@ -4530,9 +4652,11 @@ mod tests {
                 to: None,
                 call_id: None,
                 limit: DEFAULT_LIMIT,
+                readable: crate::auth::MemberScope::default(),
                 after: None,
+                all_versions: false,
             },
-            "success an empty query string is every row, up to the default limit"
+            "success an empty query string is the newest version of every call, up to the default limit"
         );
         Ok(())
     }
@@ -4545,6 +4669,7 @@ mod tests {
             ("to", "2026-11-11T00:00:03Z"),
             ("call_id", "call-2@example.com"),
             ("limit", "7"),
+            ("versions", "all"),
         ])?;
         assert_eq!(
             query,
@@ -4554,9 +4679,21 @@ mod tests {
                 to: Some(at_ms(3000)),
                 call_id: Some("call-2@example.com".to_string()),
                 limit: 7,
+                readable: crate::auth::MemberScope::default(),
                 after: None,
+                all_versions: true,
             },
-            "success member, from, to, call_id and limit are read"
+            "success member, from, to, call_id, limit and versions are read"
+        );
+        assert_eq!(
+            ask(&[("versions", "newest")]).map(|query| query.all_versions),
+            Ok(false),
+            "success versions=newest is the default spelled out"
+        );
+        assert_eq!(
+            ask(&[("versions", "every")]).map(|query| query.all_versions),
+            Err("versions must be newest or all".to_string()),
+            "failure another value of versions is refused by name"
         );
         Ok(())
     }
@@ -5240,7 +5377,7 @@ mod tests {
 
     #[test]
     fn success_the_newest_rows_come_first() {
-        let (got, more) = newest(rows(5), 3);
+        let (got, more) = newest(rows(5), 3, false);
         assert_eq!(
             got.iter().map(|r| r.seq).collect::<Vec<_>>(),
             vec![5, 4, 3],
@@ -5298,7 +5435,7 @@ mod tests {
     fn edge_a_row_held_twice_is_returned_once() {
         let mut twice = rows(3);
         twice.extend(rows(3));
-        let (got, more) = newest(twice, 10);
+        let (got, more) = newest(twice, 10, false);
         assert_eq!(
             got.iter().map(|r| r.seq).collect::<Vec<_>>(),
             vec![3, 2, 1],
@@ -5309,10 +5446,10 @@ mod tests {
 
     #[test]
     fn edge_exactly_the_limit_is_not_more() {
-        let (got, more) = newest(rows(3), 3);
+        let (got, more) = newest(rows(3), 3, false);
         assert_eq!(got.len(), 3, "edge three rows for a limit of three");
         assert!(!more, "edge and no more");
-        let (none, more) = newest(Vec::<IntakeRecord>::new(), 3);
+        let (none, more) = newest(Vec::<IntakeRecord>::new(), 3, false);
         assert!(none.is_empty() && !more, "edge no rows: none, and no more");
     }
 
@@ -5323,7 +5460,7 @@ mod tests {
             row("edge-a", 1000, 2),
             row("edge-a", 1000, 1),
         ];
-        let (got, _) = newest(same, 10);
+        let (got, _) = newest(same, 10, false);
         assert_eq!(
             got.iter()
                 .map(|r| (r.member.as_str(), r.seq))
@@ -5331,6 +5468,141 @@ mod tests {
             vec![("edge-a", 2), ("edge-a", 1), ("edge-b", 1)],
             "edge one instant: by member, then the later position first"
         );
+    }
+
+    /// OPS-06: `row` of `member` at `ms` and position `seq`, a version of
+    /// the call `call-1@example.com`.
+    fn version(member: &str, ms: i64, seq: u64) -> IntakeRecord {
+        let mut row = row(member, ms, seq);
+        row.call["call_id"] = serde_json::json!("call-1@example.com");
+        row.call["version"] = serde_json::json!(seq);
+        row
+    }
+
+    #[test]
+    fn success_a_call_pushed_again_answers_with_its_newest_record() {
+        let rows = vec![
+            version("edge-a", 1000, 1),
+            version("edge-a", 9000, 5),
+            version("edge-b", 2000, 1),
+            row("edge-a", 3000, 2),
+        ];
+        let (got, more) = newest(rows.clone(), 10, false);
+        assert_eq!(
+            got.iter()
+                .map(|r| (r.member.as_str(), r.seq))
+                .collect::<Vec<_>>(),
+            vec![("edge-a", 5), ("edge-a", 2), ("edge-b", 1)],
+            "success one record per member and Call-ID, the newest; another member's is its own"
+        );
+        assert!(!more, "success a superseded record is not counted as more");
+        let (every, _) = newest(rows, 10, true);
+        assert_eq!(every.len(), 4, "success versions=all answers every record");
+    }
+
+    #[test]
+    fn success_the_limit_counts_calls_not_their_versions() {
+        let rows = vec![
+            version("edge-a", 9000, 9),
+            version("edge-a", 8000, 8),
+            version("edge-a", 7000, 7),
+            row("edge-a", 1000, 2),
+        ];
+        let (got, more) = newest(rows, 2, false);
+        assert_eq!(
+            (got.iter().map(|r| r.seq).collect::<Vec<_>>(), more),
+            (vec![9, 2], false),
+            "success the older versions do not take the place of another call"
+        );
+    }
+
+    /// Every page of `history`'s answer to `pairs`, one row a page, as the
+    /// positions of its rows.
+    fn paged(
+        history: &History,
+        pairs: &[(&str, &str)],
+        waiting: &[IntakeRecord],
+    ) -> Result<Vec<u64>, Box<dyn std::error::Error>> {
+        let mut query = ask(pairs)?;
+        query.limit = 1;
+        let mut out = Vec::new();
+        for _ in 0..10 {
+            let listed = history.list(CLASS_CALLS, &query)?;
+            let answer = history.answer(&query, &listed, waiting.to_vec());
+            out.extend(answer.rows.iter().map(|r| r.seq));
+            match answer.rows.last() {
+                Some(last) if answer.more => query.after = Some(Position::of(last)),
+                _ => return Ok(out),
+            }
+        }
+        Err(format!("the pages do not end: {out:?}").into())
+    }
+
+    #[test]
+    fn failure_a_later_page_does_not_answer_an_older_record_of_a_call_again()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let history = History::open(&dir.path().join("center.store"), Arc::new(keys(1)))?;
+        history.file(&[version("edge-a", 1000, 1), row("edge-a", 1500, 2)])?;
+        history.file(&[version("edge-a", 3000, 3), row("edge-a", 3500, 4)])?;
+        let waiting = [version("edge-a", 5000, 5)];
+        assert_eq!(
+            paged(&history, &[], &waiting)?,
+            vec![5, 4, 2],
+            "failure each call is on one page only, with its newest record"
+        );
+        assert_eq!(
+            paged(&history, &[("versions", "all")], &waiting)?,
+            vec![5, 4, 3, 2, 1],
+            "success versions=all pages through every record"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn edge_files_whose_times_overlap_lose_no_call_between_pages()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let history = History::open(&dir.path().join("center.store"), Arc::new(keys(1)))?;
+        history.file(&[
+            row("edge-a", 9000, 9),
+            version("edge-a", 5000, 5),
+            row("edge-a", 4000, 4),
+            row("edge-a", 3000, 3),
+        ])?;
+        // Read second, and holds the record of the call page two answered.
+        history.file(&[version("edge-a", 6000, 6)])?;
+        assert_eq!(
+            paged(&history, &[], &[])?,
+            vec![9, 6, 4, 3],
+            "edge the older record of an answered call takes no other call's place"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn success_a_question_answers_the_newest_version_across_files_and_the_intake()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let history = History::open(&dir.path().join("center.store"), Arc::new(keys(1)))?;
+        history.file(&[version("edge-a", 1000, 1), row("edge-a", 1500, 2)])?;
+        history.file(&[version("edge-a", 3000, 3)])?;
+        let query = ask(&[])?;
+        let listed = history.list(CLASS_CALLS, &query)?;
+        let answer = history.answer(&query, &listed, vec![version("edge-a", 5000, 4)]);
+        assert_eq!(
+            answer.rows.iter().map(|r| r.seq).collect::<Vec<_>>(),
+            vec![4, 2],
+            "success the intake's newer version supersedes both filed ones"
+        );
+        let query = ask(&[("versions", "all")])?;
+        let answer = history.answer(&query, &listed, vec![version("edge-a", 5000, 4)]);
+        assert_eq!(
+            answer.rows.iter().map(|r| r.seq).collect::<Vec<_>>(),
+            vec![4, 3, 2, 1],
+            "success versions=all answers every one"
+        );
+        Ok(())
     }
 }
 
@@ -5604,7 +5876,9 @@ mod members_tests {
                 to: Some(at_ms(DAY)),
                 call_id: None,
                 limit: 7,
+                readable: crate::auth::MemberScope::default(),
                 after: None,
+                all_versions: true,
             },
             "success the member of the path and every parameter"
         );
@@ -8815,7 +9089,7 @@ mod wanted_tests {
         written.retain(|row| query.wants_row(row));
         assert_eq!(
             (answer.rows, answer.more),
-            newest(written, 7),
+            newest(written, 7, false),
             "success the answer is the limit rule applied to the written rows"
         );
         assert_eq!(answer.files_read, 2, "success both files are opened");

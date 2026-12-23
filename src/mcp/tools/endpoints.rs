@@ -14,6 +14,7 @@
 use crate::mcp::errors::{self, Reason};
 use std::collections::BTreeMap;
 
+use crate::mcp::schema::schema_for_input;
 use crate::mcp::server::SipnabMcp;
 use crate::mcp::shape::{
     fence, fence_field, fenced_dialog_summary, resolve_limit_with_cap, truncate_string,
@@ -360,6 +361,7 @@ impl SipnabMcp {
                        cover every match; only the dialog page is limited. \
                        Findings are selectable by ip only, because the alert \
                        engine files them against a source address.",
+        input_schema = schema_for_input::<DescribeEndpointParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn describe_endpoint(
@@ -509,6 +511,7 @@ impl SipnabMcp {
                        part in it, so ip and ua shares sum above 100%; \
                        aggregate_dialogs answers the one-bucket-per-dialog \
                        question instead.",
+        input_schema = schema_for_input::<TopTalkersParams>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn top_talkers(

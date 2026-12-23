@@ -198,7 +198,7 @@ Elsewhere, contention is **asserted but never measured**. The oldest claim,
 [`implementation-plan-v6.md:368`](https://github.com/NormB/sipnab/blob/b63f122e76d4f7c4972edc5e074e529900754fca/docs/design/implementation-plan-v6.md#L368), says the store
 lock is *"read-heavy, write-rare, so RwLock contention is minimal"* — which is
 simply stale: the batch loop takes `dialog_store.write()` **once per packet**
-([`batch.rs:5135`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5135)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
+([`batch.rs:5138`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5138)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
 most frequent operation in the process, not a rare one. No benchmark in
 `benches/` acquires a lock; no metric reports contention. *We do not know what
 it costs, and neither does anyone else.*
@@ -211,7 +211,7 @@ Specific to this codebase, not in general.
 
 **The stores are the product, and four surfaces read them in-process.** The
 same `Arc<RwLock<DialogStore>>` / `Arc<RwLock<StreamStore>>` is held by the
-capture loop ([`batch.rs:4225-4230`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4225-L4230)<!-- "let dialog_store: Arc<RwLock<DialogStore>> =" -->), the REST handlers,
+capture loop ([`batch.rs:4228-4233`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4228-L4233)<!-- "let dialog_store: Arc<RwLock<DialogStore>> =" -->), the REST handlers,
 every MCP tool ([`mcp/server.rs`](../../src/mcp/server.rs)), the Prometheus
 exporter and the TUI. Forking the capture away from the servers turns every one
 of those reads into IPC. That is not a refactor; it is a new wire protocol,
@@ -226,7 +226,7 @@ being exceptions and start being a replication problem.
 
 **The TUI depends on being able to *fail* to read.** The main render pass reads
 the stores with `try_read()`, and a contended read deliberately skips a frame
-([`threading.md:398-403`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L398-L403)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
+([`threading.md:399-404`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L399-L404)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
 over a socket.
 
 **A merged view is the deliverable.** Multi-device capture merges N interfaces
@@ -240,7 +240,7 @@ invites back.
 
 **`fork()` in a multithreaded process is a trap.** Only async-signal-safe calls
 are legal in the child. sipnab spawns the capture thread *before* the privilege
-drop and chroot ([`threading.md:152-160`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L152-L160)<!-- "The reason is where" -->), so any fork
+drop and chroot ([`threading.md:153-161`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L153-L161)<!-- "The reason is where" -->), so any fork
 would have to happen in a narrow window before that — which is what D16
 actually specified, and it is the hardest part of D16 to get right.
 

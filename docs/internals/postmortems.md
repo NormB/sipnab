@@ -740,9 +740,17 @@ The instruction was text only. A file inside `.git/` never appears in
 `.err` file the hooks did not write (`the_git_directory_holds_no_stray_logs`,
 which gained `.out` and `.err` on 2026-09-12), when the working tree holds a `.orig`,
 `.rej`, `.snap.new`, `.bak` or `~` file
-(`the_working_tree_holds_no_conflict_or_snapshot_detritus`), or when a
-worktree has no uncommitted changes, no commits ahead of its upstream, and no
-activity for 24 hours (`no_worktree_is_abandoned_with_nothing_worth_keeping`).
+(`the_working_tree_holds_no_conflict_or_snapshot_detritus`).
+
+Until 2026-12-12 the same test also failed when any worktree on the host had
+no uncommitted changes, no commits ahead of its upstream, and no activity for
+24 hours. That made one idle worktree fail an unrelated commit in another:
+once a worktree in which work had resumed, and once a worktree whose branch
+had an open pull request. The rule moved to
+[`scripts/abandoned-worktrees.py`](../../scripts/abandoned-worktrees.py), which
+the pre-push hook runs as a warning that never refuses a push. It counts a
+worktree as in use when a tool holds a lock on it, a process works in it, a
+recent claim file names it, or its branch has an open pull request.
 
 [`scripts/clean-stale.py`](../../scripts/clean-stale.py) removes what has accumulated. On the development
 machine it runs daily from a systemd user timer that is not part of the

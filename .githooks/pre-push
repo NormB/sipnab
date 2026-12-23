@@ -26,6 +26,11 @@
 # CI runs every one of them on the exact tree the pull request holds, and a
 # pull request lands only on their success. Each one's place is marked below.
 #
+# Reports that never refuse a push: scripts/scheduled-runs.py (refuses only a
+# v* tag) and scripts/abandoned-worktrees.py (the worktrees on this host that
+# are safe to remove; a warning only, so no push waits on someone else's
+# worktree).
+#
 # Plus ONE conditional gate, at the end: validation against the real capture
 # corpus named by SIPNAB_CORPUS. It runs only when that variable resolves to a
 # readable directory, and says so in one line when it does not. CI can never
@@ -670,6 +675,34 @@ if [ -f "$SCHEDULED_RUNS" ]; then
 			;;
 		esac
 	fi
+fi
+
+# -- Abandoned worktrees on this host: a warning, never a refusal -------------
+# HYGIENE-GATE-READS-OTHER-WORKTREES, ABANDONED-WORKTREE-GATE-IGNORES-USE.
+# tests/repo_hygiene_test.rs judged every worktree on the host until
+# 2026-12-12, so one idle worktree failed an unrelated commit in another. The
+# rule is now scripts/abandoned-worktrees.py. It runs here so whoever pushes
+# sees an abandoned worktree, and only prints: a push's result depends only on
+# what is pushed. --no-retry keeps an offline push from waiting on retries.
+ABANDONED_WORKTREES="scripts/abandoned-worktrees.py"
+if [ -f "$ABANDONED_WORKTREES" ]; then
+	ABANDONED_RC=0
+	ABANDONED_OUT=$(python3 "$ABANDONED_WORKTREES" --no-retry 2>&1) || ABANDONED_RC=$?
+	case "$ABANDONED_RC" in
+	0)
+		printf '  abandoned worktrees: none\n'
+		# The report's own line when GitHub could not be read; it says how to check.
+		printf '%s\n' "$ABANDONED_OUT" | grep -F 'open PRs: ' | sed 's/^/    /'
+		;;
+	1)
+		printf '%b  WARNING: abandoned worktrees on this host (the push is not refused):%b\n' "$YELLOW" "$NC"
+		printf '%s\n' "$ABANDONED_OUT" | sed 's/^/    /'
+		;;
+	*)
+		printf '  abandoned worktrees: NOT CHECKED (%s)\n' "$(printf '%s\n' "$ABANDONED_OUT" | tail -n 1)"
+		printf '    The push goes on. Check by hand: python3 scripts/abandoned-worktrees.py --verbose\n'
+		;;
+	esac
 fi
 
 # -- Conditional gate: the real capture corpus --------------------------------

@@ -92,7 +92,7 @@ So a green `--features full` says nothing about whether `--features tls` alone
 compiles.
 That is exactly why CI has a feature matrix.
 
-## The twenty-four workflows
+## The twenty-five workflows
 
 | Workflow | Trigger | What it does |
 |---|---|---|
@@ -114,10 +114,11 @@ That is exactly why CI has a feature matrix.
 | `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a push to `main` that changes its own file or [`.cargo/mutants.toml`](https://github.com/NormB/sipnab/blob/main/.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a push to its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](@/docs/internals/testing.md#mutation-testing). |
 | `self-hosted-smoke.yml` | manual (`workflow_dispatch`) | Proves the self-hosted runner can build sipnab before any production job runs on it. Fires on no automatic event, so no PR can execute on the box. |
 | `pr-text.yml` | `pull_request_target`: PR opened, edited, reopened or pushed to | Checks the text a pull request publishes for the lab's private identities and for AI attribution with [`scripts/check-message-identity.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-message-identity.sh), the script the `commit-msg` hook runs. The `Commit messages and PR title name no private identity` job reads the title, the branch name and every commit message in the pull request's range, which is what a merge puts on `main`, and fails on a finding. The `PR description names no private identity (advisory)` job reads the description, which stays on the pull request page, and reports a finding as a warning without failing. Both jobs check out the base branch (no checkout names a ref, which Scorecard's Dangerous-Workflow check would report), so main's workflow, script and test judge the pull request, and the job fetches the pull request's commits from `refs/pull/N/head` as data and never checks them out or runs them; the fetched head must equal the event's head SHA. `contents: read` at the workflow level and no cache, because a `pull_request_target` run otherwise holds a write token and a cache it saves is restorable on main. Every value from the event reaches the shell only through `env:`. The pull request that added the workflow was not checked by it, because main had no `pr-text.yml` yet. Not required by `ci-success`. |
+| `contract.yml` | PR | Advisory: compares the pull request's REST API, report schemas and `tests/contract/` snapshots with the newest release tag (`scripts/contract-diff.py --against`), and fails on a breaking change. Branch protection does not require it. See [Check what a release keeps compatible](@/docs/stability.md). |
 | `pr-closed.yml` | PR closed or merged | Ends the `CI` run of a closed pull request. `ci.yml` groups a pull request's runs as `ci-CI-<number>`; this workflow enters that group with `cancel-in-progress`, so GitHub cancels the run still in progress. Before it, a closed pull request's run went on to its end and held the self-hosted runners other pull requests waited for. It checks out nothing, calls no action and asks for no permission. A merge also sends `closed`; GitHub creates the run and marks its job skipped (`merged == false`), since a merged pull request's run is already over. GitHub's documentation has not stated whether a skipped job's run still enters the group; the group names only the pull request's number, so it is never main's group `ci-CI-refs/heads/main`. Limit: GitHub runs no `pull_request` workflow for a pull request with a merge conflict, so closing such a pull request leaves its run going. [`scripts/tests/test_ci_cancel_on_close.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_ci_cancel_on_close.py) holds the two group names together. |
 | `osv-scanner.yml` | push to main, PR, weekly cron (Wednesdays 05:41 UTC) + manual | Vulnerability matching against osv.dev for EVERY lockfile, not just the crate graph. Not redundant with `cargo audit`: that reads Cargo.lock and RustSec only, so advisories against the Actions pins, the Dockerfiles or the fuzz workspace are invisible to it. It also queries a service rather than keeping a local advisory clone, so it does not share the stale-cache failure that broke every `cargo audit` for a day on 2026-08-09. |
 | `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](https://github.com/NormB/sipnab/blob/main/bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. |
-| `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
+| `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
 | `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, on the self-hosted runner, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
 | `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
@@ -473,6 +474,43 @@ Troubleshooting:
 - A workflow shows `--` and no run: it has not run on `main` in the newest 100 runs of either kind.
   The check passes it; run it by hand to give it a verdict.
 - [`scripts/tests/test_scheduled_runs.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_scheduled_runs.py) tests the script, and [`scripts/test-pre-push.sh`](https://github.com/NormB/sipnab/blob/main/scripts/test-pre-push.sh) tests the hook's use of it.
+
+### Abandoned worktrees
+
+A warm sipnab worktree holds 18 to 87 GB in `target/`.
+[`scripts/abandoned-worktrees.py`](https://github.com/NormB/sipnab/blob/main/scripts/abandoned-worktrees.py) names the worktrees of the repository that are safe to remove.
+The pre-push hook runs it on every push and prints what it finds. It never refuses a push.
+No commit or push waits on another person's worktree.
+
+The command reports a linked worktree only when all of these hold:
+
+- it holds no uncommitted change, and no commit that main or a remote branch lacks;
+- no open pull request uses its branch;
+- nobody holds a lock on it, and no process works in it;
+- no claim file from the last day names it;
+- nothing changed in it for a day: its `HEAD`, its index, its `logs/HEAD` and its `target/` build directories.
+
+Prerequisites: `git`, and `gh` logged in for the pull-request check.
+The command reads claim files from the directory that `--claims-dir` or `$SIPNAB_CLAIMS_DIR` names.
+
+Steps:
+
+1. Run `python3 scripts/abandoned-worktrees.py --verbose`.
+2. For each worktree it names, run the `git worktree remove <path>` line it prints. The branch stays.
+
+Check that it works:
+
+- With nothing to report, the command prints `no abandoned worktree` and exits `0`.
+  Otherwise it prints one remove line for each worktree it reports and exits `1`.
+- `--verbose` also prints each worktree it keeps, with the reason.
+
+Troubleshooting:
+
+- `open PRs: NOT CHECKED (GitHub could not be read)`: `gh` is missing, logged out or offline.
+  A branch that is on a remote then counts as in use, because it may have an open pull request.
+- `abandoned worktrees: NOT CHECKED (<reason>)` in the pre-push output: the command could not run; the push goes on.
+- `git worktree remove` refuses: the worktree holds a change made after the report. Look at the change before you remove anything.
+- [`scripts/tests/test_abandoned_worktrees.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_abandoned_worktrees.py) tests the rule and the hook's block, and [`scripts/test-pre-push.sh`](https://github.com/NormB/sipnab/blob/main/scripts/test-pre-push.sh) tests the hook's use of it.
 
 ### What actually gates a merge
 
@@ -3064,6 +3102,22 @@ So all of these see the file that ships:
 
 The size ceiling in [`website/config.toml`](https://github.com/NormB/sipnab/blob/main/website/config.toml) measures the binary alone.
 The symbol files are separate downloads and count against no published size.
+
+**The x86_64 musl link.** `scripts/reproducible-build.sh --link-flags <target>` prints the flags `build` adds for it.
+No other target has any.
+
+- `-fuse-ld=lld`, with `-B` naming the directory of the `lld` in the Rust toolchain.
+  The GNU `ld` 2.33 in the image `cross` runs supports neither of the two flags below.
+- `--pack-dyn-relocs=relr` packs the records a static PIE reads to relocate itself at start.
+  In 0.5.301 they took 779,360 bytes, 24 for each pointer. Packed, they take about 9,000. No code changes.
+- `--icf=all` keeps one copy of functions with the same machine code, and never folds data.
+  A symbol file then has several names at one address, so a resolved frame can name another function of the group.
+
+To measure what a change does to the size, run `binary-size.yml` on the branch and read the last step:
+
+```bash
+gh workflow run binary-size.yml --ref <branch>
+```
 
 The script refuses a binary with no build ID or no line tables.
 It does not publish a symbol file nothing can use.

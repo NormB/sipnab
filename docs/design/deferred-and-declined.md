@@ -165,7 +165,7 @@ retains no record of which capture anything came from.**
   `capture_mode` ([`tui/mod.rs:282`](https://github.com/NormB/sipnab/blob/main/src/tui/mod.rs#L282)<!-- "/// Capture mode" -->), overwritten wholesale
   on each in-TUI open ([`file_open.rs:834`](https://github.com/NormB/sipnab/blob/main/src/tui/controllers/file_open.rs#L834)<!-- "app.set_capture_mode(outcome.capture_mode);" -->).
   The `-I` set never reaches the TUI: `plan.source` is consumed by
-  `bootstrap::launch` ([`main.rs:533-536`](https://github.com/NormB/sipnab/blob/main/src/main.rs#L533-L536)<!-- "let launched = bootstrap::launch(" -->) and `TuiOptions`
+  `bootstrap::launch` ([`main.rs:544-547`](https://github.com/NormB/sipnab/blob/main/src/main.rs#L544-L547)<!-- "let launched = bootstrap::launch(" -->) and `TuiOptions`
   ([`state.rs:218-229`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/tui/state.rs#L218-L229)) carries no path.
 - Opening a capture from inside the TUI **clears** both stores rather than
   merging — `reset_for_load`
@@ -286,15 +286,15 @@ registry has grown since, and the count is pinned by
 `mcp_tool_table_lists_every_registered_tool` rather than by this sentence.
 The argument below does not depend on the number. Four
 of them touch something other than the stores: `export_capture`
-([`server.rs:8796`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8796)<!-- "pub async fn export_capture(" -->) writes a pcap, `export_audio`
-([`server.rs:8853`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8853)<!-- "pub async fn export_audio(" -->) writes a WAV, `list_captures`
-([`server.rs:8566`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8566)<!-- "pub async fn list_captures(&self)" -->) reads a directory, and
-`shutdown_server` ([`server.rs:9374`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9374)<!-- "pub async fn shutdown_server(" -->) ends the process.
+([`server.rs:8837`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8837)<!-- "pub async fn export_capture(" -->) writes a pcap, `export_audio`
+([`server.rs:8895`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8895)<!-- "pub async fn export_audio(" -->) writes a WAV, `list_captures`
+([`server.rs:8603`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L8603)<!-- "pub async fn list_captures(&self)" -->) reads a directory, and
+`shutdown_server` ([`server.rs:9420`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9420)<!-- "pub async fn shutdown_server(" -->) ends the process.
 
 **None of them mutates a store.** `shutdown_server` reads `dialog_store` and
 `stream_store` for its report, optionally writes a file, and then calls
 `crate::signals::request_shutdown()`
-([`server.rs:9485`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9485)<!-- "None => crate::signals::request_shutdown()," -->) — the same flag SIGTERM sets. The
+([`server.rs:9531`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9531)<!-- "None => crate::signals::request_shutdown()," -->) — the same flag SIGTERM sets. The
 rule as written is intact, unqualified, across every tool. It does not need an
 exception because nothing has taken one.
 
@@ -335,18 +335,18 @@ caught up.
 guards, each visible in the code:
 
 1. **Off unless armed.** `allow_shutdown: bool`
-   ([`server.rs:191`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L191)<!-- "allow_shutdown: bool, /// Where" -->) is `false` in `new()`
-   ([`server.rs:1070`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1070)<!-- "pub fn with_shutdown(mut" -->) and only set by `with_shutdown()`
-   ([`server.rs:1070`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1070)<!-- "pub fn with_shutdown(mut" -->), which `servers.rs` calls only
+   ([`server.rs:192`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L192)<!-- "allow_shutdown: bool, /// Where" -->) is `false` in `new()`
+   ([`server.rs:1081`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1081)<!-- "pub fn with_shutdown(mut" -->) and only set by `with_shutdown()`
+   ([`server.rs:1081`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1081)<!-- "pub fn with_shutdown(mut" -->), which `servers.rs` calls only
    when `cli.mcp_allow_shutdown` is set
-   ([`servers.rs:1002-1006`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1002-L1006)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
-   statement of the handler ([`server.rs:9380`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9380)<!-- "if !self.allow_shutdown {" -->).
+   ([`servers.rs:1006-1010`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1006-L1010)<!-- "let s = if cli.mcp_args.mcp_allow_shutdown" -->). Refusal is the first
+   statement of the handler ([`server.rs:9426`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9426)<!-- "if !self.allow_shutdown {" -->).
 2. **Dry run by default.** `params.dry_run.unwrap_or(true)`
-   ([`server.rs:9391`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9391)<!-- "let dry_run = params.dry_run.unwrap_or(true);" -->) — an agent that omits the
+   ([`server.rs:9437`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9437)<!-- "let dry_run = params.dry_run.unwrap_or(true);" -->) — an agent that omits the
    argument gets a report.
 3. **The destructive path must be named.** An unsaved live capture is refused
    unless `save_to` or `discard_unsaved=true`
-   ([`server.rs:9421-9429`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9421-L9429)<!-- "if !dry_run && unsaved && saved_to.is_none()" -->).
+   ([`server.rs:9467-9475`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9467-L9475)<!-- "if !dry_run && unsaved && saved_to.is_none()" -->).
 4. **The blast radius is bounded and legible.** The process either exists or it
    does not; there is no partially-shut-down state to misread. And a live
    capture is the only thing that can be lost, which is exactly what guard 3
@@ -369,7 +369,7 @@ and it is not incidental — it is the tool working:
 - `DialogSummary.from_user` / `to_user`
   ([`model.rs:54-58`](https://github.com/NormB/sipnab/blob/main/src/output/model.rs#L54-L58)<!-- "/// User portion of the From" -->) are copied straight off the
   From/To URIs.
-- `get_message` ([`server.rs:6115`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L6115)<!-- "pub async fn get_message(" -->) returns the parsed
+- `get_message` ([`server.rs:6133`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L6133)<!-- "pub async fn get_message(" -->) returns the parsed
   message through `message_to_json_value`. Until 0.5.159 the phrasing here was
   *"headers and body included"*, and measured against 0.5.130 that was false:
   the projection had a closed field list and no headers map, so a `Diversion`
@@ -404,7 +404,7 @@ agent reads it verbatim through any of the three tools above; and with a
 write-back tool present, the text it reads can reach a verb that changes what
 the operator sees. Today the worst that text can reach is a read, a file write
 confined to `--mcp-file-root` by `resolve_in_root`
-([`server.rs:1331`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1331)<!-- "pub(crate) fn resolve_in_root(" -->), or — only if armed, only on a
+([`server.rs:1342`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1342)<!-- "pub(crate) fn resolve_in_root(" -->), or — only if armed, only on a
 second call, only having named the discard — a process stop. That is a
 qualitative gap, not a matter of degree.
 
@@ -477,7 +477,7 @@ a stated invariant the code has quietly stopped honoring.
 | Requirement | Built as |
 |---|---|
 | 1. Wire-visible store identity | [`src/provenance.rs`](../../src/provenance.rs): a `CaptureEtag` carrying a capture-instance id plus both store generations, stamped on `capture_status` and every paged whole-store response. [Section 4 (`open_capture`)](#4-the-open_capture-mcp-tool) consumes the same primitive, as planned — it was built once |
-| 2. Write-back state separate from the analysis | [`src/mcp/findings.rs`](../../src/mcp/findings.rs), reached by `save_findings` behind `--mcp-allow-save-findings` (off by default: `allow_save_findings` at [`server.rs:244`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L244)<!-- "allow_save_findings: bool, /// Annotations" -->, `false` in `new()` at `:161`, set only by `with_save_findings()` at `:233`) |
+| 2. Write-back state separate from the analysis | [`src/mcp/findings.rs`](../../src/mcp/findings.rs), reached by `save_findings` behind `--mcp-allow-save-findings` (off by default: `allow_save_findings` at [`server.rs:245`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L245)<!-- "allow_save_findings: bool, /// Annotations" -->, `false` in `new()` at `:161`, set only by `with_save_findings()` at `:233`) |
 | Invariant "MCP tools never edit the analysis, and every response has a ceiling" amended in the same change | Invariant "MCP tools never edit the analysis, and every response has a ceiling" of [`invariants.md`](../internals/invariants.md#mcp-tools-never-edit-the-analysis-and-every-response-has-a-ceiling) is retitled "MCP tools never edit the analysis, and every response has a ceiling" and now names `save_findings` explicitly, so nobody has to discover the write by reading the tool list |
 
 The annotation store went further than requirement 2 asked, and the reason is
@@ -548,7 +548,7 @@ with the reason stated above it: *"a HEP sender asserts the inner src/dst
 addresses, so absent receiver-side authentication an attacker could steer the
 kill response at a chosen victim (SSRF-style)."* `--hep-allow-kill` is off by
 default and a test pins that it stays off
-([`cli.rs:12460-12465`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12460-L12465)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
+([`cli.rs:12488-12493`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L12488-L12493)<!-- "fn hep_allow_kill_defaults_off() -> Result<(), TestError> {" -->, asserting *"HEP-origin scanner-kill must
 be opt-in (SN-01)"*).
 
 **Field injection into the input of a ban decision.** `fail2ban.rs`'s
@@ -588,7 +588,7 @@ in production reads it. `try_recv_response`
 ([`:919`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L919)<!-- "pub fn try_recv_response(&self)" -->) has exactly three call sites: two in
 `process_isolation.rs` itself, both below the `#[cfg(test)] mod tests` boundary
 at [`:2174`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L2174)<!-- "#[cfg(test)] mod tests" -->, and one in
-[`tests/security_test.rs:1740`](https://github.com/NormB/sipnab/blob/main/tests/security_test.rs#L1740)<!-- "while let Some(resp)" -->. Both dispatch
+[`tests/security_test.rs:1743`](https://github.com/NormB/sipnab/blob/main/tests/security_test.rs#L1743)<!-- "while let Some(resp)" -->. Both dispatch
 sites discard the send result too — [`batch.rs:1772`, `:1813`](../../src/app/batch.rs)
 are `let _ = handle.send_kill(...)`.
 
@@ -696,16 +696,16 @@ state — needs the same opt-in treatment as shutdown."*
 
 **The opt-in treatment now exists and is proven.** `shutdown_server` shipped with
 a flag ([`cli.rs:4497-4510`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L4497-L4510)<!-- "/// Allow the `shutdown_server`" -->), an off-by-default field
-([`server.rs:191`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L191)<!-- "allow_shutdown: bool, /// Where" -->), a builder
-([`server.rs:1070`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1070)<!-- "pub fn with_shutdown(mut self) -> Self {" -->) and a first-statement refusal
-([`server.rs:9380`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9380)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
+([`server.rs:192`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L192)<!-- "allow_shutdown: bool, /// Where" -->), a builder
+([`server.rs:1081`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1081)<!-- "pub fn with_shutdown(mut self) -> Self {" -->) and a first-statement refusal
+([`server.rs:9426`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9426)<!-- "if !self.allow_shutdown {" -->). Copying that shape costs almost
 nothing.
 
 **The path-confinement problem is solved.** The roadmap's other Tier 3 entry,
 `list_captures`, was filed with *"needs a path allowlist or it is an
 arbitrary-file-read"*. It shipped ([`server.rs:2096`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L2096))
 with `--mcp-file-root` and `resolve_in_root`
-([`server.rs:1331`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1331)<!-- "pub(crate) fn resolve_in_root(" -->), which accepts a bare filename and
+([`server.rs:1342`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1342)<!-- "pub(crate) fn resolve_in_root(" -->), which accepts a bare filename and
 rejects anything with a separator, a `..`, a root prefix or a drive letter before
 touching the filesystem. So an agent can already *see* the corpus, safely, and
 `open_capture` would need no new security machinery.
@@ -728,13 +728,13 @@ design — progress via `async_messages`, never a blocking read on the render si
 — exists to make that safe."* An MCP handler filling the stores would be a second
 such writer, and would need its own equivalent of that design. Note that this is
 survivable in the file case — `source_exhausted`
-([`server.rs:106`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L106)<!-- "source_exhausted: Option<Arc<std::sync::atomic::AtomicBool>>," -->) already tells the tool when the
+([`server.rs:107`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L107)<!-- "source_exhausted: Option<Arc<std::sync::atomic::AtomicBool>>," -->) already tells the tool when the
 original reader is done — but a live capture's writer never finishes, so the tool
 would have to refuse outright when `capture.live`.
 
 **A long read inside a handler stalls every other surface.** The API and MCP
 servers share one thread running one `tokio::runtime::Builder::new_current_thread()`
-([`servers.rs:1154`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1154)<!-- "let rt = match tokio::runtime::Builder::new_current_thread()" -->). Reading a multi-gigabyte pcap
+([`servers.rs:1158`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L1158)<!-- "let rt = match tokio::runtime::Builder::new_current_thread()" -->). Reading a multi-gigabyte pcap
 inside a tool handler blocks that thread for the duration — every other MCP tool
 call and every REST request behind it. This is not a lock-across-await violation
 (invariant "No lock across `.await`" is enforced by `clippy::await_holding_lock = "deny"` and would not
@@ -749,7 +749,7 @@ documents *"the tool server; cloned per HTTP session"* and
 ([`server.rs:64`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L64)) is a plain field, not an `Arc`,
 built once at startup ([`servers.rs:656-681`](https://github.com/NormB/sipnab/blob/main/src/app/servers.rs#L656-L681)<!-- "let capture_state" -->) with
 `name` taken from `cli.primary_input()` — which returns only the *first* `-I`
-argument ([`cli.rs:8992-8994`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L8992-L8994)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
+argument ([`cli.rs:9020-9022`](https://github.com/NormB/sipnab/blob/main/src/cli.rs#L9020-L9022)<!-- "pub fn primary_input(&self)" -->). So after an `open_capture`,
 `capture_status` ([`server.rs:1548`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/mcp/server.rs#L1548)) would keep naming
 the old file, in the calling session as well as every other one, unless the
 field moves behind a shared lock. Two agents on one HTTP server would read the
@@ -845,8 +845,8 @@ decision was taken, not as it stands now:
 The opt-in machinery and the path confinement are already solved and should be
 reused rather than redesigned: the `shutdown_server` flag, off-by-default field,
 builder and first-statement refusal
-([`server.rs:9374-9380`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9374-L9380)<!-- "pub async fn shutdown_server(" -->), and `--mcp-file-root` with
-`resolve_in_root` ([`server.rs:1331`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1331)<!-- "pub(crate) fn resolve_in_root(" -->).
+([`server.rs:9420-9426`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L9420-L9426)<!-- "pub async fn shutdown_server(" -->), and `--mcp-file-root` with
+`resolve_in_root` ([`server.rs:1342`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L1342)<!-- "pub(crate) fn resolve_in_root(" -->).
 
 **What shipped**, against those three:
 

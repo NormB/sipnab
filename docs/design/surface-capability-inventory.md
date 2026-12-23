@@ -11,9 +11,9 @@ reachable three ways and not four is visible only once these four are set
 beside one another. [`tests/capability_matrix_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/capability_matrix_test.rs) keeps
 this current and requires the matrix to account for every row here.
 
-Totals: CLI 428, TUI 25, REST 53, MCP 82.
+Totals: CLI 429, TUI 25, REST 54, MCP 82.
 
-## CLI flags (428)
+## CLI flags (429)
 
 - `--ack-timeout`
 - `--active-idle-window`
@@ -367,6 +367,7 @@ Totals: CLI 428, TUI 25, REST 53, MCP 82.
 - `--to`
 - `--token-audience`
 - `--token-id`
+- `--token-members`
 - `--token-scope`
 - `--top`
 - `--tshark-filter`
@@ -472,7 +473,7 @@ Totals: CLI 428, TUI 25, REST 53, MCP 82.
 - `Talkers`
 - `TfpsObserve`
 
-## REST routes (53)
+## REST routes (54)
 
 - `/health`
 - `/metrics`
@@ -497,6 +498,7 @@ Totals: CLI 428, TUI 25, REST 53, MCP 82.
 - `/v1/endpoints`
 - `/v1/filters`
 - `/v1/filters/validate`
+- `/v1/fleet/drill`
 - `/v1/hep/senders`
 - `/v1/inventory`
 - `/v1/persistence`

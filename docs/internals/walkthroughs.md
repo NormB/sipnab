@@ -144,6 +144,10 @@ touching the help failed two assertions in `keybinding_drift_test`.
   [`src/mcp/tools/`](../../src/mcp/tools/) that covers its area.
   - Give it a `#[tool(name = "<tool_name>", description = "<what it returns>")]` attribute,
     as `list_dialogs` has.
+  - When the handler takes `Parameters<T>`, add `input_schema = schema_for_input::<T>()`, and name
+    the answer's type with `output_schema = schema_for_output::<T>()`.
+    Both come from [`src/mcp/schema.rs`](../../src/mcp/schema.rs). Without them the macro compiles
+    `rmcp`'s schema builder again for each type.
 - Write the description as a **statement of what the tool returns**.
   - Never instruct the model to "trust", "verify", "act on" or "ensure" anything about
     the content.

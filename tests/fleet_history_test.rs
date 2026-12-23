@@ -202,7 +202,12 @@ fn the_scope_tables_name_every_route_of_a_fleet_center() -> Result<(), TestError
     let source = std::fs::read_to_string(root.join("src/app/fleet_center.rs"))?;
     let routes: Vec<&str> = source
         .lines()
-        .filter_map(|line| line.trim().strip_prefix(".route(\""))
+        .map(str::trim)
+        // A route of the router itself, or a row of `reader_routes`.
+        .filter_map(|line| {
+            line.strip_prefix(".route(\"")
+                .or_else(|| line.strip_prefix("(\"").filter(|_| line.contains(", get(")))
+        })
         .filter_map(|rest| rest.split('"').next())
         .collect();
     assert!(

@@ -144,9 +144,70 @@ def q(name, required=False, schema=None):
     return p
 
 
+def writer(old, new):
+    """The changes from `old` to `new`, read as a value a client sends."""
+    return cd.schema_changes(old, new, side="writer")
+
+
+def body(*media, required=False):
+    """A request body with a string schema under each media type."""
+    return {"required": required, "content": {m: {"schema": S} for m in media}}
+
+
+ARR = {"type": "array", "items": S}
+UNIQUE = {"type": "array", "items": S, "uniqueItems": True}
+
+def flag(**over):
+    """One flag of tests/contract/cli.json: an optional flag taking a value."""
+    return {"default": None, "env": None, "repeated": False, "required": False, "short": None,
+            "value": "<X>", "values": None, **over}
+
+
+def cli(flags=None, arguments=(), codes=None):
+    """A tests/contract/cli.json snapshot of sipnab."""
+    return {
+        "commands": {"sipnab": {"arguments": list(arguments), "flags": flags or {}}},
+        "exit_codes": {"0": "Success"} if codes is None else codes,
+    }
+
+
+def conf(keys=None, aliases=None):
+    """A tests/contract/config.json snapshot."""
+    return {"keys": keys or {}, "aliases": aliases or {}}
+
+
+def key(ty="integer", default=None):
+    return {"type": ty, "default": default}
+
+
+SAFE = {"destructive": False, "idempotent": True, "open_world": False, "read_only": True}
+
+
+def tool(arguments=None, **hints):
+    """One tool of tests/contract/mcp.json: safe hints unless `hints` says."""
+    return {"arguments": arguments or obj({}), "hints": {**SAFE, **hints}}
+
+
+def mcp(**tools):
+    return {"tools": tools}
+
+
+def fam(ty="counter", *labels):
+    return {"type": ty, "labels": list(labels)}
+
+
+def metrics(**families):
+    return {"metrics": families}
+
+
 # (section heading, list intro) -> {rule text on the page: (diff function, old, new)}
 BODY = "A report or a response body"
+REQ = "A request body or a parameter"
 OPS = "The REST API operations"
+CLI = "The command line"
+CONF = "The configuration file"
+MCP = "The MCP tools"
+PROM = "The Prometheus metrics"
 NOT = "What the script does not compare"
 
 BREAKING = {
@@ -178,6 +239,150 @@ BREAKING = {
             {"type": "string", "const": "a"},
             {"type": "string", "const": "b"},
         ),
+        "a bound loosens, as a `maximum` raised or a `minLength` removed": (
+            cd.schema_changes,
+            {"type": "integer", "maximum": 9},
+            {"type": "integer", "maximum": 99},
+        ),
+        "a pattern or a format changes or disappears": (cd.schema_changes, {"type": "string", "format": "date"}, S),
+        "the items of an array need no longer be unique (`uniqueItems`)": (cd.schema_changes, UNIQUE, ARR),
+        "an alternative of a `oneOf` or an `anyOf` appears": (cd.schema_changes, {"oneOf": [S]}, {"oneOf": [S, I]}),
+        "a member of an `allOf` disappears": (
+            cd.schema_changes,
+            {"allOf": [S, {"minLength": 1}]},
+            {"allOf": [S]},
+        ),
+        "a `not` changes, which the script does not compare": (cd.schema_changes, {"not": S}, {"not": I}),
+    },
+    (REQ, "breaking when:"): {
+        "a property disappears": (writer, obj({"a": S}), obj({})),
+        "a new required property appears": (writer, obj({}), obj({"a": S}, ["a"])),
+        "an optional property becomes required": (writer, obj({"a": S}), obj({"a": S}, ["a"])),
+        "a type the older release accepted is no longer accepted": (writer, {"type": ["string", "null"]}, S),
+        "a closed list of values (`enum`) loses a value": (writer, {"enum": ["a", "b"]}, {"enum": ["a"]}),
+        "a value that took any value takes only a closed list of values": (
+            writer,
+            S,
+            {"type": "string", "enum": ["a"]},
+        ),
+        "a fixed value (`const`) appears or changes": (writer, S, {"type": "string", "const": "a"}),
+        "a bound tightens, as a `minimum` raised or a `maxLength` set": (
+            writer,
+            {"type": "integer", "minimum": 0},
+            {"type": "integer", "minimum": 5},
+        ),
+        "a pattern or a format appears or changes": (writer, S, {"type": "string", "format": "uuid"}),
+        "the items of an array must now be unique (`uniqueItems`)": (writer, ARR, UNIQUE),
+        'a schema starts refusing members it does not list (`"additionalProperties": false`)': (
+            writer,
+            obj({"a": S}),
+            obj({"a": S}, additionalProperties=False),
+        ),
+        "a default changes or disappears": (
+            writer,
+            {"type": "integer", "default": 1},
+            {"type": "integer", "default": 2},
+        ),
+        "an alternative of a `oneOf` or an `anyOf` disappears": (writer, {"anyOf": [S, I]}, {"anyOf": [S]}),
+        "a member of an `allOf` appears": (writer, {"allOf": [S]}, {"allOf": [S, {"maxLength": 3}]}),
+        "a `not` changes, which the script does not compare": (writer, {"not": S}, {"not": I}),
+    },
+    (CLI, "breaking when:"): {
+        "a flag, or one of its names, disappears": (
+            cd.cli_changes,
+            cli({"--a": flag(), "--alias": flag()}),
+            cli({"--a": flag()}),
+        ),
+        "a short name of a flag disappears": (cd.cli_changes, cli({"--a": flag(short="-a")}), cli({"--a": flag()})),
+        "a flag starts or stops taking a value": (cd.cli_changes, cli({"--a": flag()}), cli({"--a": flag(value=None)})),
+        "a flag's optional value becomes mandatory": (
+            cd.cli_changes,
+            cli({"--a": flag(value="[<X>]")}),
+            cli({"--a": flag()}),
+        ),
+        "a default changes or disappears": (cd.cli_changes, cli({"--a": flag(default="1")}), cli({"--a": flag(default="2")})),
+        "a flag that took any value takes only a list of values": (
+            cd.cli_changes,
+            cli({"--a": flag()}),
+            cli({"--a": flag(values=["x"])}),
+        ),
+        "a value of such a list disappears": (
+            cd.cli_changes,
+            cli({"--a": flag(values=["x", "y"])}),
+            cli({"--a": flag(values=["x"])}),
+        ),
+        "sipnab stops reading a flag from its environment variable": (
+            cd.cli_changes,
+            cli({"--a": flag(env="SIPNAB_A")}),
+            cli({"--a": flag()}),
+        ),
+        "a flag stops accepting more than one use": (cd.cli_changes, cli({"--a": flag(repeated=True)}), cli({"--a": flag()})),
+        "a flag becomes required, or a new required flag appears": (
+            cd.cli_changes,
+            cli({"--a": flag()}),
+            cli({"--a": flag(required=True)}),
+        ),
+        "an argument disappears": (cd.cli_changes, cli(arguments=[flag()]), cli()),
+        "an exit code disappears or appears": (
+            cd.cli_changes,
+            cli(codes={"0": "Success"}),
+            cli(codes={"0": "Success", "7": "New"}),
+        ),
+        "the lead of an exit code's meaning changes": (
+            cd.cli_changes,
+            cli(codes={"2": "Invalid usage"}),
+            cli(codes={"2": "Refused"}),
+        ),
+    },
+    (CONF, "breaking when:"): {
+        "a key disappears with no old name kept for it": (cd.config_changes, conf({"a.b": key()}), conf()),
+        "the type of a key changes": (cd.config_changes, conf({"a.b": key()}), conf({"a.b": key("string")})),
+        "a default written as one value changes, as `65535` to `9000`": (
+            cd.config_changes,
+            conf({"a.b": key(default="`65535`")}),
+            conf({"a.b": key(default="`9000`")}),
+        ),
+        "sipnab stops reading an old name of a renamed key": (
+            cd.config_changes,
+            conf({"a.c": key()}, {"a.b": "a.c"}),
+            conf({"a.c": key()}),
+        ),
+    },
+    (MCP, "breaking when:"): {
+        "a tool disappears": (cd.mcp_changes, mcp(a=tool()), mcp()),
+        "a tool is no longer read-only or idempotent, or becomes destructive": (
+            cd.mcp_changes,
+            mcp(a=tool()),
+            mcp(a=tool(read_only=False)),
+        ),
+        "a tool starts reaching outside sipnab (`openWorldHint`)": (
+            cd.mcp_changes,
+            mcp(a=tool()),
+            mcp(a=tool(open_world=True)),
+        ),
+        "an argument schema changes in a way the request rules call breaking": (
+            cd.mcp_changes,
+            mcp(a=tool(obj({"x": S}))),
+            mcp(a=tool(obj({"x": S}, ["x"]))),
+        ),
+    },
+    (PROM, "breaking when:"): {
+        "a family disappears": (cd.metrics_changes, metrics(sipnab_a=fam()), metrics()),
+        "the type of a family changes, as `counter` to `gauge`": (
+            cd.metrics_changes,
+            metrics(sipnab_a=fam()),
+            metrics(sipnab_a=fam("gauge")),
+        ),
+        "a label of a family disappears": (
+            cd.metrics_changes,
+            metrics(sipnab_a=fam("counter", "state")),
+            metrics(sipnab_a=fam()),
+        ),
+        "a family gains a label, which changes the series a selector matches": (
+            cd.metrics_changes,
+            metrics(sipnab_a=fam()),
+            metrics(sipnab_a=fam("counter", "state")),
+        ),
     },
     (OPS, "breaking when:"): {
         "an operation, a method on a path, disappears": (cd.openapi_changes, api(answer(S)), api()),
@@ -200,6 +405,21 @@ BREAKING = {
             cd.openapi_changes,
             api({"requestBody": {"required": False}, **answer(S)}, method="post"),
             api({"requestBody": {"required": True}, **answer(S)}, method="post"),
+        ),
+        "a request body disappears": (
+            cd.openapi_changes,
+            api({"requestBody": body("application/json"), **answer(S)}, method="post"),
+            api(answer(S), method="post"),
+        ),
+        "a media type of a request body disappears": (
+            cd.openapi_changes,
+            api({"requestBody": body("application/json", "text/plain"), **answer(S)}, method="post"),
+            api({"requestBody": body("application/json"), **answer(S)}, method="post"),
+        ),
+        "a request body or a parameter changes in a way the request rules call breaking": (
+            cd.openapi_changes,
+            api({"parameters": [q("a", schema=S)], **answer(S)}),
+            api({"parameters": [q("a", schema=I)], **answer(S)}),
         ),
         "a response status disappears": (
             cd.openapi_changes,
@@ -242,6 +462,74 @@ ADDITIVE = {
             obj({"a": {"type": "string", "enum": ["x"], "x-sipnab-open-enum": True}}),
             obj({"a": {"type": "string", "enum": ["x", "y"], "x-sipnab-open-enum": True}, "b": S}),
         ),
+        "a bound tightens, as a `minimum` set or a `maxLength` lowered": (
+            cd.schema_changes,
+            {"type": "integer"},
+            {"type": "integer", "minimum": 0},
+        ),
+        "a pattern or a format appears": (cd.schema_changes, S, {"type": "string", "pattern": "^a"}),
+        "an alternative of a `oneOf` or an `anyOf` disappears": (cd.schema_changes, {"oneOf": [S, I]}, {"oneOf": [S]}),
+        "a member of an `allOf` appears": (cd.schema_changes, {"allOf": [S]}, {"allOf": [S, {"minLength": 1}]}),
+        "a schema starts or stops allowing members it does not list (`additionalProperties`)": (
+            cd.schema_changes,
+            obj({"a": S}),
+            obj({"a": S}, additionalProperties=False),
+        ),
+    },
+    (CLI, "additive when:"): {
+        "a new optional flag appears": (cd.cli_changes, cli(), cli({"--a": flag()})),
+        "a flag gains a short name": (cd.cli_changes, cli({"--a": flag()}), cli({"--a": flag(short="-a")})),
+        "a list of values gains a value": (
+            cd.cli_changes,
+            cli({"--a": flag(values=["x"])}),
+            cli({"--a": flag(values=["x", "y"])}),
+        ),
+        "sipnab reads a flag from a new environment variable": (
+            cd.cli_changes,
+            cli({"--a": flag()}),
+            cli({"--a": flag(env="SIPNAB_A")}),
+        ),
+        "a flag's value becomes optional": (
+            cd.cli_changes,
+            cli({"--a": flag()}),
+            cli({"--a": flag(value="[<X>]")}),
+        ),
+        "a default appears where there was none": (cd.cli_changes, cli({"--a": flag()}), cli({"--a": flag(default="1")})),
+        "a flag starts accepting more than one use": (cd.cli_changes, cli({"--a": flag()}), cli({"--a": flag(repeated=True)})),
+    },
+    (CONF, "additive when:"): {
+        "a new key appears": (cd.config_changes, conf(), conf({"a.b": key()})),
+        "a release renames a key and keeps its old name": (
+            cd.config_changes,
+            conf({"a.b": key()}),
+            conf({"a.c": key()}, {"a.b": "a.c"}),
+        ),
+        "a default written as one value appears where there was none": (
+            cd.config_changes,
+            conf({"a.b": key()}),
+            conf({"a.b": key(default="`1`")}),
+        ),
+    },
+    (MCP, "additive when:"): {
+        "a new tool appears": (cd.mcp_changes, mcp(), mcp(a=tool())),
+        "a hint of a tool becomes safer": (cd.mcp_changes, mcp(a=tool(destructive=True)), mcp(a=tool())),
+        "an argument schema changes in a way the request rules call additive": (
+            cd.mcp_changes,
+            mcp(a=tool(obj({}))),
+            mcp(a=tool(obj({"x": S}))),
+        ),
+    },
+    (PROM, "additive when:"): {
+        "a new family appears": (cd.metrics_changes, metrics(), metrics(sipnab_a=fam())),
+    },
+    (REQ, "additive when:"): {
+        "a new optional property appears": (writer, obj({}), obj({"a": S})),
+        "a required property becomes optional": (writer, obj({"a": S}, ["a"]), obj({"a": S})),
+        "a type widens, as `integer` to `number`": (writer, I, N),
+        "a closed list of values gains a value": (writer, {"enum": ["a"]}, {"enum": ["a", "b"]}),
+        "a bound loosens": (writer, {"type": "integer", "maximum": 9}, {"type": "integer", "maximum": 99}),
+        "an alternative of a `oneOf` or an `anyOf` appears": (writer, {"oneOf": [S]}, {"oneOf": [S, I]}),
+        "a default appears where there was none": (writer, I, {"type": "integer", "default": 1}),
     },
     (OPS, "additive when:"): {
         "a new operation appears": (cd.openapi_changes, api(), api(answer(S))),
@@ -249,6 +537,21 @@ ADDITIVE = {
             cd.openapi_changes,
             api(answer(S)),
             api({"parameters": [q("a")], **answer(S)}),
+        ),
+        "an optional request body appears": (
+            cd.openapi_changes,
+            api(answer(S), method="post"),
+            api({"requestBody": body("application/json"), **answer(S)}, method="post"),
+        ),
+        "a request body gains a media type": (
+            cd.openapi_changes,
+            api({"requestBody": body("application/json"), **answer(S)}, method="post"),
+            api({"requestBody": body("application/json", "text/plain"), **answer(S)}, method="post"),
+        ),
+        "a request body or a parameter changes in a way the request rules call additive": (
+            cd.openapi_changes,
+            api({"requestBody": {"content": {"application/json": {"schema": obj({})}}}, **answer(S)}, method="post"),
+            api({"requestBody": {"content": {"application/json": {"schema": obj({"a": S})}}}, **answer(S)}, method="post"),
         ),
         "a new response status appears": (
             cd.openapi_changes,
@@ -272,40 +575,6 @@ UNCOMPARED = {
                 **api(answer({"type": "string", "description": "b", "title": "b", "examples": ["b"]})),
                 "info": {"title": "other", "version": "2"},
             },
-        ),
-        "the schema of a request body, and the schema of a parameter": (
-            cd.openapi_changes,
-            api(
-                {
-                    "parameters": [q("a", schema=S)],
-                    "requestBody": {"content": {"application/json": {"schema": obj({"a": S})}}},
-                    **answer(S),
-                },
-                method="post",
-            ),
-            api(
-                {
-                    "parameters": [q("a", schema=I)],
-                    "requestBody": {"content": {"application/json": {"schema": obj({"b": I}, ["b"])}}},
-                    **answer(S),
-                },
-                method="post",
-            ),
-        ),
-        "a change inside `oneOf`, `anyOf`, `allOf` or `not`": (
-            cd.schema_changes,
-            {"oneOf": [S], "anyOf": [S], "allOf": [S], "not": S},
-            {"oneOf": [I, {"type": "null"}], "anyOf": [I], "allOf": [I], "not": I},
-        ),
-        "bounds, patterns and formats, such as `minimum`, `maxLength`, `pattern` and `format`": (
-            cd.schema_changes,
-            {"type": "integer", "minimum": 0, "maximum": 9},
-            {"type": "integer", "minimum": 5, "maximum": 99},
-        ),
-        "`additionalProperties`": (
-            cd.schema_changes,
-            obj({"a": S}, additionalProperties=False),
-            obj({"a": S}, additionalProperties=I),
         ),
         "a response body of another media type than `application/json`": (
             cd.openapi_changes,
@@ -457,6 +726,17 @@ TRIGGERS = {
     "remote ref": lambda t: _main(t, "schema", {}, {"$ref": "other.json#/a"}),
     "dangling ref": lambda t: _main(t, "schema", {}, {"$ref": "#/$defs/gone"}),
     "no paths": lambda t: _main(t, "openapi", {"type": "object"}, {"type": "object"}),
+    "no commands": lambda t: _main(t, "cli", {"paths": {}}, {"paths": {}}),
+    "no keys": lambda t: _main(t, "config", {"paths": {}}, {"paths": {}}),
+    "no tools": lambda t: _main(t, "mcp", {"paths": {}}, {"paths": {}}),
+    "no metrics": lambda t: _main(t, "metrics", {"paths": {}}, {"paths": {}}),
+    "no commit": lambda t: (
+        (r := subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--against", "v0.0.0-none"],
+            cwd=REPO, capture_output=True, text=True, timeout=120,
+        )).returncode,
+        r.stderr,
+    ),
     "no tag": lambda t: (
         (r := subprocess.run(["git", "show", "v0.0.0-none:x"], cwd=REPO, capture_output=True, text=True, timeout=120)).returncode,
         r.stderr,
@@ -536,8 +816,9 @@ def _table_rows() -> list[tuple[str, str]]:
     return rows
 
 
-def test_edge_the_table_names_openapi_and_every_report_schema_sipnab_owns():
+def test_edge_the_table_names_openapi_every_report_schema_sipnab_owns_and_each_snapshot():
     owned = {"website/static/openapi.json"}
+    owned |= {p.relative_to(REPO).as_posix() for p in (REPO / "tests" / "contract").glob("*.json")}
     for path in sorted((REPO / "tests" / "schemas").glob("*.schema.json")):
         doc = json.loads(path.read_text(encoding="utf-8"))
         if str(doc.get("$id", "")).startswith("https://sipnab.com/"):
@@ -548,7 +829,10 @@ def test_edge_the_table_names_openapi_and_every_report_schema_sipnab_owns():
 
 def test_edge_each_row_names_the_kind_its_file_takes():
     for path, kind in _table_rows():
-        want = "openapi" if path.endswith("openapi.json") else "schema"
+        if path.startswith("tests/contract/"):
+            want = pathlib.PurePosixPath(path).stem
+        else:
+            want = "openapi" if path.endswith("openapi.json") else "schema"
         assert kind == want, f"{path}: the table says {kind!r}"
 
 

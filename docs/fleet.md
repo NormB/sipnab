@@ -456,13 +456,14 @@ the run used.
 - **Bounds.** Each request passes these checks before the center reads its
   body:
   - The center handles at most 256 requests at once (`MAX_IN_FLIGHT`); past that
-    the answer is `503` with `Retry-After: 1`.
+    the answer is `503` with `Retry-After: 1`. A member's check-in for asks
+    stops counting once its token passes, since it waits up to a minute.
   - `--rate-limit-per-peer` counts requests per address for IPv4 and per
     `/64` for IPv6. The count holds 4096 networks (`MAX_TRACKED`) and drops
     the one heard from longest ago to take a new one, so a flood from many
     addresses cannot lock a member out.
   - A request without a token the center accepts gets `401`. The ingest
-    takes a `fleet-report` token only.
+    and the check-in for asks take a `fleet-report` token only.
   - `--rate-limit-per-peer` counts requests per token id too, however many
     addresses use the token.
   - A member that sent more than 4 MiB (`MEMBER_BYTES_PER_SEC`) or 2000
@@ -479,6 +480,24 @@ the run used.
   `400`. A center reachable from outside your
   network should also require member certificates
   ([Require client certificates](mtls.md#require-member-certificates-on-a-fleet-center)).
+- **Hardening, from 0.5.303 on.** Every `sipnab fleet` command sets
+  no-new-privs, so no program it runs gains privileges. Release 0.5.302 does
+  neither this nor the sandbox below. `fleet serve` installs a Landlock path sandbox
+  after it drops privileges: it reaches the directory of `--store` (the store,
+  its intake and its history) and the directory of `--revoked-file`, and no
+  other file. With `--drill-token-dir` it also reads that directory, the
+  directory of the CA for the members' certificates, and the files name lookups read
+  (`/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`,
+  `/etc/gai.conf`). When a program replaces one of those files in `/etc`,
+  restart the center, which still sees the old one. `--sandbox best-effort`, the default, serves without the sandbox
+  on a kernel without Landlock and logs a warning; `--sandbox required`
+  refuses to start there; `--sandbox off` installs none. With `--alert-exec`
+  the center installs none either, because the command would run inside it and
+  reach neither its shell nor its own files: `best-effort` logs a warning, and
+  `required` refuses to start.
+- **One center per trust domain, or scoped readers.** A reader token reaches
+  every member unless, from 0.5.303 on, you mint it with `--token-members`
+  patterns ([Scope a reader to some members](#scope-a-reader-to-some-members)).
 - **Other systems.** No change. OpenSIPS, Kamailio, Homer and any HEP collector
   keep their configuration.
 
@@ -945,7 +964,7 @@ rollup interval.
 
   ```text
   "intake": {"bytes": 944, "call_records": 1, "high_water_bytes": 67108864, "refused_batches": 0, "refused_records": 0, "removed": 0}
-  "verified": {"call_records": 1, "heartbeats": 3, "peer": "127.0.0.1", "received_at": "2026-11-10T15:44:12Z"}
+  "verified": {"call_records": 1, "duplicates": 0, "heartbeats": 3, "peer": "127.0.0.1", "received_at": "2026-11-10T15:44:12Z"}
   "calls": {"dropped_by_cap": 0, "left_out": 0, "selected": 1, "spooled": 1}
   ```
 
@@ -1163,14 +1182,21 @@ and rows. Only the times differ.
    ([Watch the center](#watch-the-center)).
 
 6. **[MCP client]** To ask over MCP, name the center file in the
-   configuration of the sipnab that serves MCP, and restart it. The tools
-   `fleet_traffic` and `fleet_alerts` return the center's answers, with
-   member and packet text fenced as on every tool that returns capture text
-   ([Untrusted capture text](mcp-protocol.md#untrusted-capture-text)):
+   configuration of the sipnab that serves MCP, turn the tools on, and
+   restart it. The tools `fleet_traffic` and `fleet_alerts` return the
+   center's answers, with member and packet text fenced as on every tool
+   that returns capture text
+   ([Untrusted capture text](mcp-protocol.md#untrusted-capture-text)).
+   `mcp_tools` is from 0.5.303 on; in 0.5.302 `center_file` alone turns the
+   tools on. With `mcp_tools` on, every MCP token of scope `read`
+   reads the fleet's traffic and alerts through the center file's token, so
+   mint that token with `--token-members` when the MCP callers should see
+   some members only:
 
    ```toml
    [fleet]
    center_file = "/etc/sipnab/center.toml"
+   mcp_tools = true
    ```
 
 #### Verify the rollups arrive
@@ -1246,10 +1272,17 @@ and rows. Only the times differ.
 - **`names 2 [[host]] tables; it names the one center`.** A center file
   names exactly one host, the center. Remove the others.
 - **The MCP tools answer `no fleet center`.** The sipnab that serves MCP has
-  no `[fleet] center_file`. Set it and restart.
-- **`complete` is `false`.** The center could not read a file of rollups.
-  `refused` names it and why. [Verify the history store](#verify-the-history-store)
-  with `--class rollups` checks every file.
+  no `[fleet] center_file`, or, from 0.5.303 on, `[fleet] mcp_tools` is not
+  `true`. Set both and restart.
+- **`complete` is `false`.** The center could not read a file of rollups,
+  or the window ruled in more than the 4,096 files one question opens. A
+  file the center could not read is in `refused`, with the reason;
+  [Verify the history store](#verify-the-history-store) with
+  `--class rollups` checks every file. `files_not_read` counts the files past
+  the cap: the last two days take up to 2,880 files at the default
+  `--calls-flush-secs 60`, and, from 0.5.303 on, the center compacts each
+  earlier day into a few ([The files of the history store](#the-files-of-the-history-store)).
+  Ask for a shorter window until the compaction has caught up.
 
 ### Follow a call to its other legs on other members
 
@@ -1353,6 +1386,8 @@ joined each leg.
   topology-hiding strategies stay on the member that holds the secret.
 - The center joins only the legs it holds: it does not find a leg its member
   did not push, such as a good call under `call_push = "exceptions"`.
+  [Drill into a call the center does not hold](#drill-into-a-call-the-center-does-not-hold)
+  asks the members for it.
 - An answer lists at most 100 legs (`MAX_LEGS`); `total_matched` counts all.
 
 #### Troubleshoot following a call
@@ -1364,6 +1399,253 @@ joined each leg.
   earlier pushed it. Upgrade the member.
 - **`incomplete:`.** The center could not read a file of call records.
   [Verify the history store](#verify-the-history-store) names it.
+
+### Drill into a call the center does not hold
+
+**Purpose.** The center holds the calls its members pushed: under
+`call_push = "exceptions"` that is the failed and degraded ones. For any
+other call, a drill-down asks the members: each answers from the dialogs it
+holds in memory and, where you turn it on, from the capture files it
+writes. Available from 0.5.303.
+
+#### Before you start a drill-down
+
+- Each member to pull runs its REST API with a signing key
+  (`--api-signing-key-file`), over TLS when the center reaches it across a
+  network: the drill route refuses every request on a member that checks no
+  credentials.
+- The center reaches each member's REST API port.
+- A token of scope `full` for the center, minted with the center's key and
+  `--token-audience fleet`, in the center file's `token_file`: the answer
+  holds calls. A token with `--token-members` drills into those members only,
+  and the center answers `403` when it names another.
+
+#### Steps to drill into a call
+
+1. **[member]** Name the URL the center pulls from, in the member's
+   configuration file, and restart the member:
+
+   ```toml
+   [fleet]
+   advertise_url = "https://edge-a.example.net:8443"
+   ```
+
+   The URL travels in each heartbeat, and the center pulls only while it
+   matches the URL the operator pins in step 3. The member refuses
+   `http://` except to loopback.
+
+2. **[member]** Mint the center's drill token with the member's own API
+   signing key:
+
+   ```bash
+   sipnab --mint-token --token-scope fleet-drill --token-id center \
+     --api-signing-key-file /etc/sipnab/api.key --api-token-ttl 2592000 > edge-a.token
+   ```
+
+   A `fleet-drill` token reaches `GET /v1/fleet/drill` and nothing else, and
+   no other scope reaches that route: not `full`, `actions` or `admin`.
+
+3. **[center]** Put the token in the center's drill-token directory as
+   `<member>.token`, mode 0600, and the member's URL, one line, as
+   `<member>.url`, writable by this user only. Start the center with it:
+
+   ```bash
+   sipnab fleet serve --listen 0.0.0.0:8444 --store /var/lib/sipnab/center.store \
+     --store-key-file /etc/sipnab/store.key --signing-key-file /etc/sipnab/center.signing \
+     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key \
+     --drill-token-dir /etc/sipnab/drill \
+     --drill-ca-file /etc/sipnab/members-ca.pem
+   ```
+
+   The center pulls only the URL in `<member>.url`, never the member's own
+   claim: a member whose heartbeat advertises another URL is not pulled.
+   The center refuses a URL that resolves to a link-local, unspecified or
+   multicast address or to a cloud metadata service, and to loopback unless
+   `--drill-allow-loopback`. It connects only to an address it checked. It
+   sends only a `fleet-drill` token that expires within 31 days, so mint
+   it with `--api-token-ttl 2678400` or less. A member without both files
+   is not pulled. `--drill-ca-file` names the CA of the members'
+   certificates when it is not in the host's bundle.
+
+4. **[operator]** Ask for a call in a window of at most a day:
+
+   ```bash
+   sipnab fleet dialogs --center center.toml --call-id a-leg@sbc \
+     --from 2026-12-19T10:00:00Z --to 2026-12-19T11:00:00Z
+   ```
+
+   ```text
+   Drill-down 2026-12-19T10:00:00Z to 2026-12-19T11:00:00Z: 3 member(s) asked, 2 answered, 0 aged out, 1 unreachable, 0 pending, 0 timed out; 1 dialog(s) found
+   sbc: answered
+     CALL-ID    SOURCE  STATE   NOTE
+     a-leg@sbc  memory  Failed  -
+   pbx: answered
+   dark: unreachable (the center holds no fleet-drill token for it: /etc/sipnab/drill/dark.token is missing)
+   partial: a member did not answer whole; see each member above
+   ```
+
+   `--filter` takes a filter expression in place of, or beside, `--call-id`.
+   `--member` (repeatable) asks only the members named. `--json` prints the
+   center's answer. `GET /v1/fleet/dialogs` with `call_id`, `from` and `to`
+   returns the same answer, with `filter`, `member` (comma-separated) and
+   `limit` optional.
+
+#### Ask a member the center cannot reach
+
+The center cannot pull a member behind NAT, or one that serves no REST
+API. From 0.5.303 such a member can check in at the center instead and
+answer on its own connection:
+
+```toml
+[fleet]
+answer_asks = true
+```
+
+The member then holds `GET /v1/fleet/asks?wait=25` open at the center with
+its `fleet-report` token, and checks in again after each answer. A
+drill-down asks it through the center when the center pins no URL or token
+for it:
+
+- The center queues the question for the member and hands it out on the
+  member's next check-in, at once when one is open.
+- The member answers from memory and, with `drill_history`, from its
+  capture files, by `POST /v1/fleet/answers`.
+- The drill-down waits `wait_secs` for the answer (default
+  `--drill-timeout-secs`, at most `--ask-ttl-secs`). A member not answered
+  by then is `pending`, and the answer carries a `drill_id`.
+- Collect the rest with `sipnab fleet dialogs --center center.toml
+  --drill-id <ID>`, or `GET /v1/fleet/dialogs?drill_id=<ID>`, with the same
+  token. Only the token that asked collects.
+- A member that has not answered `--ask-ttl-secs` after the ask (default
+  120) is `timed_out`.
+
+`GET /v1/fleet/members` gives such a member the `reach` `relayed`, and
+`checks_in: true`, while it checks in.
+
+The check-in answer is a JSON object, `{"asks": [<ask>, <ask>]}`. Each ask holds
+`id`, `kind` (`drill`), `question` (`call_id`, `filter`, `from`, `to` and
+`limit`) and `expires_at`. A member reads the asks of a kind it knows and
+ignores every other field and kind. An answer is `{"kind": "drill", "id":
+<ask id>, "answer": <the member's drill answer>}`, or `"refused": <why>` in
+place of `answer`.
+
+#### Answer from capture files too
+
+A member answers from memory while it holds the dialog. To answer for calls
+it no longer holds, it reads the capture files it writes:
+
+```toml
+[fleet]
+drill_history = true
+history_hours = 24
+drill_max_mib = 64
+```
+
+The run must write its capture with `-O FILE` and `--split`. Then:
+
+- A drill-down whose window starts before what memory holds reads the files
+  of the `-O` base whose packets overlap the window, oldest first, until
+  it has read `drill_max_mib` of them.
+- The answer marks a call found in a file `capture_files`. The member
+  rebuilds its answer from the file, so it carries `unfilled: ["media"]` when the files hold no
+  RTP of it, as a signaling-only capture filter leaves them.
+- The member deletes every file of the `-O` base last written more than
+  `history_hours` ago, whichever run wrote it, and never the newest.
+  `--split-keep` deletes only files the running process created.
+
+The capture files hold signaling in clear on the member's disk.
+
+#### Verify a drill-down
+
+- The answer lists each member asked with `answered`, `aged_out`,
+  `unreachable`, `pending` or `timed_out`, and an `unreachable` or
+  `timed_out` member says why.
+- `GET /v1/fleet/members` gives each member a `reach`: `direct` after a pull
+  answered, `relayed` when the center has no URL or token for it and it
+  checks in for asks, `unreachable` when it is silent, has no URL or token
+  file and does not check in, or the last pull failed, and `untried` before
+  any pull. `self_reported.drill` holds its URL and since when it holds
+  calls (`holds`).
+- `GET /v1/fleet/audit`, with a token of scope `admin` minted with
+  `--token-audience fleet`, lists each
+  drill-down: when, the token id that asked, the address, the question and the
+  members asked. The center writes the record, sealed under the store key,
+  before it asks any member, and keeps it `--audit-retention-days` (default
+  365).
+
+#### What a drill-down covers and what it does not
+
+- `partial` is true when a member is unreachable, `pending`, `timed_out` or
+  answered with `complete: false`. `sipnab fleet dialogs` exits 1 then, and
+  prints the `--drill-id` to collect a `pending` member with. A member's answer
+  is incomplete when the window starts before what it holds, its dialog
+  store refused dialogs at `--limit`, more dialogs matched than `limit`
+  (default 20, `DEFAULT_LIMIT`; at most 100, `MAX_LIMIT`), the byte cap or
+  the 15-second read deadline cut the files, the member could not read a
+  file, or the member cut the answer to fit 4 MiB (`MAX_ANSWER_BYTES`).
+- `aged_out` means the member found nothing and the window ends before
+  anything it holds, in memory or in capture files. It is an answer, not a
+  gap.
+- One drill-down asks at most `--drill-max-members` members (default 50,
+  `DEFAULT_MAX_MEMBERS`), at most 8 at once (`MAX_PULLS_AT_ONCE`), and ends
+  within `--drill-timeout-secs` (default 20, `DEFAULT_DRILL_TIMEOUT_SECS`):
+  a member not reached by then is `unreachable`. The center runs at most 4
+  drill-downs at once (`MAX_DRILLS_AT_ONCE`), one per token, and answers
+  `429` past that. When an asker hangs up, no further pull starts, and the
+  drill-down keeps its place until the pulls under way end, so the center
+  runs at most 32 pulls at once in all (`MAX_PULLS_IN_ALL`). Without `member`, the center asks every member it holds.
+- A question names a window of at most a day (`MAX_WINDOW_SECS`), a Call-ID
+  of at most 512 characters (`MAX_CALL_ID_CHARS`) and a filter of at most
+  2048 characters (`MAX_FILTER_CHARS`).
+- The center reads at most 16 KiB of a member's answer head
+  (`MAX_HEAD_BYTES`), the member's 4 MiB answer plus 64 KiB of slack
+  (`MAX_PULL_BYTES`), and 4096 bytes of a `<member>.url` file
+  (`MAX_URL_FILE_BYTES`). It keeps at most 300 characters of a member's
+  error (`MAX_ERROR_CHARS`). One drill-down answer carries at most 7 MiB of
+  the members' dialogs (`MAX_DIALOGS_BYTES`); past that the center leaves a
+  member's dialogs out, its answer says so, and the drill-down is `partial`.
+- `GET /v1/fleet/audit` lists `limit` drill-downs, default 100 and at most
+  1000 (`MAX_AUDIT_ROWS`), and the center keeps each for
+  `--audit-retention-days` (default 365,
+  `DEFAULT_AUDIT_RETENTION_DAYS`).
+- `[fleet] advertise_url` holds at most 2048 bytes
+  (`MAX_ADVERTISE_URL_BYTES`). `[fleet] history_hours` is 1 to 168
+  (default 24, `DEFAULT_HISTORY_HOURS`; at most `MAX_HISTORY_HOURS`), and
+  `[fleet] drill_max_mib` is 1 to 4096 (default 64, `DEFAULT_MAX_MIB`; at
+  most `MAX_MAX_MIB`).
+- A member behind NAT, that the center cannot reach, is `unreachable`
+  unless it checks in for asks (`answer_asks`).
+- Relayed asks: at most 8 wait for one member (`MAX_ASKS_PER_MEMBER`), and
+  a member past that is `unreachable`. An ask lives `--ask-ttl-secs`
+  (default 120, `DEFAULT_ASK_TTL_SECS`; at most 600, `MAX_ASK_TTL_SECS`). A
+  member holds a check-in open `wait` seconds (25, `DEFAULT_ASK_WAIT_SECS`;
+  the center takes at most 60, `MAX_ASK_WAIT_SECS`), and at most 2 at once
+  (`MAX_CHECK_INS_PER_MEMBER`); it reads at most 256 KiB of asks
+  (`MAX_ASKS_BYTES`). A member counts as checking in for 75 seconds after
+  its last check-in ended. The center keeps at most 64 drill-downs with
+  relayed asks for collection (`MAX_KEPT_DRILLS`), each for twice
+  `--ask-ttl-secs`; past that it forgets the oldest.
+- The center holds every pulled member's drill token: whoever holds the
+  center's disk reads those members' recent calls until the tokens expire.
+- A member with `answer_asks` answers every drill-down its center relays,
+  with no token of its own key: whoever holds a `full` token at the center
+  reads its recent calls. Turn it on only for a center trusted that far.
+
+#### Troubleshoot a drill-down
+
+- **`the center pins no URL for it`.** Put the member's URL in
+  `<member>.url` in `--drill-token-dir`.
+- **The member advertises another URL than the one the center pins.** The member's
+  `advertise_url` changed. Check the change, then update `<member>.url`.
+- **`the center holds no fleet-drill token for it`.** Put `<member>.token` in
+  `--drill-token-dir`.
+- **`its drill route answered 401`.** The token was not minted with that
+  member's API signing key, or is not of scope `fleet-drill`.
+- **`its drill route answered 403`.** The member checks no credentials.
+  Start it with `--api-signing-key-file`.
+- **`the center could not write the audit record of this drill-down, so it asked no member`.**
+  The center answered `503`: it could not write the audit
+  record, so it asked no member. Check the disk beside `--store`.
 
 ### Step 3: send a heartbeat by hand
 
@@ -1387,7 +1669,13 @@ duplicate only when the center accepted that position of that stream before.
 A record of a stream the center does not remember is new, whatever its
 `sent_at` says: a member that recreates its spool starts a new stream, and
 its records count even when its clock was ahead before. The center counts a
-batch sent twice once, also after it restarts.
+batch sent twice once, also after it restarts. From 0.5.303 on,
+`verified.duplicates` in the members answer counts each member's duplicates since the center started, and
+the center logs them, at most one line a minute for each member:
+
+```text
+INFO sipnab::app::fleet_center: fleet center: 3 record(s) of member 'edge-a' were sent again and not stored again; 3 since the center started
+```
 
 When more than 64 gaps (`MAX_RUNS`) of one stream are open, the center stops
 waiting for the oldest one and logs its positions:
@@ -1475,8 +1763,9 @@ member's last one.
   - `member` is the id of the token the heartbeat came with. The center
     verified it.
   - `verified` is what the center saw: when the newest heartbeat arrived, on
-    the center's clock, from which address, and how many heartbeats it
-    accepted from this member.
+    the center's clock, from which address, how many heartbeats it
+    accepted from this member, and, from 0.5.303 on, in `duplicates` how many
+    of its records it took as duplicates since it started.
   - `self_reported` is what the member says about itself: its stream, place,
     send time, interval and `inventory`, the record in
     [GET /v1/inventory](rest-api.md#get-v1inventory). A member that is not
@@ -1518,6 +1807,43 @@ member's last one.
   ```text
   WARN sipnab::app::fleet_center: fleet member 'edge-b' is silent: no heartbeat for 3 s, more than 3 of its 1 s intervals
   INFO sipnab::app::fleet_center: fleet member 'edge-b' is heard again
+  ```
+
+### Scope a reader to some members
+
+From 0.5.303 on. A reader token reaches every member unless it carries a
+`members` claim: patterns of member ids, in which `*` stands for any run of
+characters and `?` for one. On every reader route the center answers about the members the
+patterns match only: the members list and the alerts leave the others out,
+the calls, traffic and legs hold no record of theirs, `members_waiting` names
+none of them, and a question that names another member gets `403`. The
+`intake` and `history` totals of the members answer, `GET /metrics` and
+`GET /v1/inventory` stay those of the whole center and name no member. A center of release 0.5.302 or earlier ignores the
+claim.
+
+- **[center]** Mint a reader for the members whose ids start with `edge-`:
+
+  ```bash
+  sipnab --api-signing-key-file /etc/sipnab/center.signing --mint-token \
+    --token-audience fleet --token-scope inventory --token-id reader-east \
+    --token-members 'edge-*'
+  ```
+
+- **[center]** Check it: the members list holds only those members, and the
+  center refuses a question about another:
+
+  ```bash
+  # Run all of these, in order.
+  curl -s --cacert /etc/sipnab/fleet/internal-ca.pem -H "Authorization: Bearer $EAST_TOKEN" \
+    https://127.0.0.1:8444/v1/fleet/members | jq -r '.members[].member'
+  curl -s -o /dev/null -w '%{http_code}\n' --cacert /etc/sipnab/fleet/internal-ca.pem \
+    -H "Authorization: Bearer $EAST_TOKEN" 'https://127.0.0.1:8444/v1/fleet/traffic?member=west-a'
+  ```
+
+  ```text
+  edge-a
+  edge-b
+  403
   ```
 
 ### Revoke a member
@@ -1974,18 +2300,36 @@ answer with this page.
    | `to` | Records the center received before this RFC 3339 time. |
    | `call_id` | The record of the call with this Call-ID. Percent-encode `@` as `%40`. |
    | `limit` | The most records to return, 1 to 1000 (`MAX_LIMIT`). Default 100. The newest come first. |
+   | `versions` | `newest` (default) or `all`. From 0.5.303 on; a 0.5.302 center refuses it with `400`. |
 
-   `more` is `true` when the limit cut the answer. Narrow the window or raise
-   `limit` to read the rest. A record is in the answer from the moment the
+   A member pushes a call again when it changes after its push, and a member
+   that restarts and reads the same input again pushes its calls again. The
+   center keeps every record it accepted. From 0.5.303 on, the answer holds
+   by default the newest record the center received of each member and
+   Call-ID, so a call counts once and `limit` counts calls. `versions=all`
+   returns every record, newest first, which is what release 0.5.302 always
+   does.
+
+   `more` is `true` when the limit cut the answer, and `next` is then the
+   `cursor` of the next page. From 0.5.303 on, a later page does not answer a
+   call of an earlier one again. To know that, the center reads the earlier
+   pages' files again, so `versions=all` pages faster through a long history.
+
+   A record is in the answer from the moment the
    center acknowledges it, before the center files it.
 
    One question opens at most 4,096 files (`MAX_FILES_PER_QUESTION`), those
    with the latest records first. When a question rules in more, the answer
    holds what those files gave, `complete` is `false`, and `files_not_read`
    counts the files left. The center writes one file for each filing and
-   day, which holds every member's records of that filing, so 4,096 files
-   are about 2.8 days at the default `--calls-flush-secs 60` (4,096 minutes),
-   whatever the number of members. To reach further back with one question:
+   day, which holds every member's records of that filing: 1,440 files a day
+   at the default `--calls-flush-secs 60`, whatever the number of members.
+   From 0.5.303 on, two days after a day ends, the center compacts its files
+   into files of about 16 MiB each ([The files of the history store](#the-files-of-the-history-store)),
+   so the last two days take up to 2,880 of the 4,096 files and each earlier
+   day a few. Release 0.5.302 keeps every file, so one question there
+   reaches about 2.8 days. When a question still rules in more, reach further
+   back:
 
    - Give `from` and `to`. They rule files out by the day in the path and
      the times in the name, so the center answers a window of up to 2.8
@@ -2061,7 +2405,7 @@ answer with this page.
 
   ```text
   {"detail":"limit must be a number from 1 to 1000","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
-  {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id, limit and cursor","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
+  {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id, limit, cursor and versions","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
   ```
 
 - **`501` and `this build has no history store`.** The center runs a build
@@ -2100,8 +2444,10 @@ answer with this page.
   - `was written as '<path>' and is not at that path`: someone moved or
     renamed the file. Move it back to the path the message gives.
 - **`"complete": false` and `files_not_read` above 0.** The question ruled
-  in more files than one question opens. Ask again with `member`, `from` and
-  `to`, for a part of the time at a time.
+  in more than the 4,096 files one question opens. Ask again with `member`,
+  `from` and `to`, for a part of the time at a time. From 0.5.303 on, the
+  center compacts days that ended two days ago or earlier, a few files each;
+  release 0.5.302 does not.
 - **The center logs `the call records and rollups were not filed and stay in the
   intake`.** The line ends with the cause: a directory the center cannot
   write, a full disk, or a file of the same day that it cannot read. The
@@ -2116,6 +2462,14 @@ answer with this page.
   line names a file in an expired day that the center did not write, or one
   the system refused to remove. The center leaves such a file and its
   directory. Remove it by hand.
+- **The center logs `compaction of the history store:`, from 0.5.303 on.** The line names
+  the day directory or file and the cause, most often a full disk or a
+  directory the center cannot write. The day's files stay as they were and
+  answer as before; the center tries again in the next pass. A plan named
+  with `its compacted file is not there; the plan was removed` hid nothing,
+  and the center removed it. A plan named with `not a plan this build reads`
+  hides nothing, so the next pass compacts its day again; the center names
+  it each pass until you remove it by hand.
 - **What the history store cannot show.** A whole file that someone deleted
   leaves no trace in the store, as for the store file itself. An answer does
   not include records the intake dropped at its size limit before a filing.
@@ -2299,10 +2653,32 @@ store key, and what to do with the files release 0.5.249 wrote.
 - `<first>` and `<last>` are the earliest and the latest receive time in the
   file, in milliseconds since 1970. `<mark>` is 16 hex digits computed from
   the rows; it keeps two files of the same times apart.
+- From 0.5.303 on, two days after a day ends, the center compacts that day's files: it reads
+  them in groups of about 16 MiB (`COMPACT_TARGET_BYTES`) and writes each
+  group again as one file that holds each row once. A day of 1,440 small
+  files becomes a few. A file of 8 MiB or more is not compacted again.
+  Compaction runs with retention, once a minute, and reads at most 32 MiB
+  of each class at a time (`COMPACT_PASS_BYTES`), newest day first, so a
+  large backlog takes several passes. The log line is, for example,
+  `compacted 1440 file(s) of call records (<bytes> bytes) into 2`.
+- A compaction writes its new file under the hidden name
+  `.<name>.compacting`, then a plan `.compact-<name>.list` that names the
+  files it replaces, and then renames the new file to `<name>`. A question
+  sees either the old files or the new one, never both. The old files stay
+  on disk for 10 minutes (`COMPACT_GRACE`) so that a question that listed
+  them still reads them; then the center removes them and the plan, and logs
+  `removed <n> file(s) of <class> that compacted files replaced`. A center
+  that stopped part way finishes or undoes the step when it starts.
 - With 90 days of call records and 72 hours of heartbeats at 60 seconds, a
-  center holds at most 129,600 call record files and 5,760 heartbeat files
-  (the heartbeat retention removes whole days, so up to four days are on
-  disk).
+  center holds up to 2,880 call record files of the last two days, and the
+  days before them hold a file for about each 16 MiB of rows. Before
+  compaction, release 0.5.302 and earlier held up to 129,600 call record
+  files and 5,760 heartbeat files.
+- An earlier release rolled back to reads compacted files as it reads any
+  other file. It does not read plans. When it starts in the 10 minutes before
+  the center removes the old files, it opens both and answers each row once.
+  Its retention reports the plan as `not a file of the store` and leaves the
+  day directory: remove the plan by hand.
 
 **What a file holds.** Inside the seal, each file is one Parquet file, and
 zstd at level 1 compresses each of its columns. Releases 0.5.249 to 0.5.253
@@ -3084,11 +3460,13 @@ would.
 
    A heartbeat is in the answer from the moment the center acknowledges it.
    A member the center has no heartbeat of has an empty answer with status
-   `200`. One question opens at most 4,096 files, as for call records: about
-   2.8 days of heartbeats at the default `--calls-flush-secs 60`, so one
-   question reaches most of the default `--retention-hours 72`. Give `from`
-   and `to` for the oldest hours. One answer holds at most 1,000 heartbeats
-   (`limit`), which for one member at one heartbeat a minute is 16.7 hours.
+   `200`. One question opens at most 4,096 files, as for call records: the
+   last two days take up to 2,880 at the default `--calls-flush-secs 60`.
+   From 0.5.303 on, the center compacts each earlier day into a few, so one
+   question reaches the default `--retention-hours 72`. In 0.5.302 it reaches
+   about 2.8 days, and `from` and `to` reach the oldest hours. One answer holds at most
+   1,000 heartbeats (`limit`), which for one member at one heartbeat a
+   minute is 16.7 hours.
 
 **Verify.**
 

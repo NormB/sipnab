@@ -15,6 +15,7 @@
 //! capture the agent has been asking about.
 
 use crate::mcp::errors::{self, Reason};
+use crate::mcp::schema::schema_for_input;
 use crate::mcp::server::SipnabMcp;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -279,6 +280,7 @@ impl SipnabMcp {
                        worse than yesterday, and here is where' is the first \
                        row. Neither file becomes the loaded capture and no \
                        answer about the loaded capture changes.",
+        input_schema = schema_for_input::<CompareCapturesParams>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
@@ -414,6 +416,7 @@ impl SipnabMcp {
                        writes over a name that is taken. Use it to hand a call \
                        to a carrier or attach it to a ticket, instead of \
                        pasting tool output into a message.",
+        input_schema = schema_for_input::<BuildEvidencePackageParams>(),
         annotations(
             read_only_hint = false,
             destructive_hint = false,
