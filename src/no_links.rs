@@ -13,6 +13,7 @@
 //!
 //! - On Linux 5.6 and later the kernel enforces it in the open itself:
 //!   `openat2(2)` with `RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS`.
+//! - So does macOS 11 and later: `open(2)` with `O_NOFOLLOW_ANY`.
 //! - Elsewhere, or where `openat2` is missing or filtered (`ENOSYS`,
 //!   `EPERM`), the path is opened with `O_NOFOLLOW` and checked after the
 //!   open: it must still be its own canonical form and name the file the
@@ -38,6 +39,14 @@ pub enum Access {
     Append,
 }
 
+/// The flag of `open(2)` that refuses a link in any component of the path.
+#[cfg(target_os = "macos")]
+const NO_FOLLOW: i32 = libc::O_NOFOLLOW_ANY;
+/// The flag of `open(2)` that refuses a link in the last component; the check
+/// after the open finds one above it.
+#[cfg(not(target_os = "macos"))]
+const NO_FOLLOW: i32 = libc::O_NOFOLLOW;
+
 /// Open `path`, a canonical path, as `access` says, through no symbolic
 /// link in any of its components.
 ///
@@ -57,23 +66,21 @@ pub fn open(path: &Path, access: Access) -> std::io::Result<std::fs::File> {
         let mut opts = std::fs::OpenOptions::new();
         match access {
             Access::Read => {
-                opts.read(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+                opts.read(true).custom_flags(NO_FOLLOW | libc::O_NONBLOCK);
             }
             Access::CreateNew(bits) => {
                 opts.write(true)
                     .create_new(true)
                     .mode(bits)
-                    .custom_flags(libc::O_NOFOLLOW);
+                    .custom_flags(NO_FOLLOW);
             }
             Access::Update => {
                 opts.read(true)
                     .write(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+                    .custom_flags(NO_FOLLOW | libc::O_NONBLOCK);
             }
             Access::Append => {
-                opts.append(true)
-                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+                opts.append(true).custom_flags(NO_FOLLOW | libc::O_NONBLOCK);
             }
         }
         opts.open(path)?
@@ -201,12 +208,12 @@ mod tests {
             "a read through the swapped link is refused"
         );
         let created = open(&root.join("sub").join("new.pcap"), Access::CreateNew(0o600));
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert!(
             created.is_err() && !outside.path().join("new.pcap").exists(),
             "a create through the swapped link is refused before anything is made"
         );
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         assert!(
             created.is_err(),
             "a create through the swapped link is refused"
