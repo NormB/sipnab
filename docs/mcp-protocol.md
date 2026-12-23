@@ -178,7 +178,7 @@ lines on stdin, the way a client does.
   - `query_relay`, `relay_stats` and `relay_compare`, which transmit,
   - `fetch_vcon`, which reads a vCon from the operator's store,
   - `fleet_traffic` and `fleet_alerts`, which ask the fleet center that
-    `[fleet] center_file` names,
+    `[fleet] center_file` names when `[fleet] mcp_tools` is on,
   - `tfps_ban`, `tfps_unban` and `actions_revert`, which change a firewall on
     this host.
 - **sipnab fences capture-derived free text.** See
@@ -653,7 +653,7 @@ tools to reach the network. The nine exceptions each reach past this process:
 - `fetch_vcon` reads one vCon by uuid from the store the operator configured.
   It is off unless the server starts with `--mcp-allow-vcon-fetch`.
 - `fleet_traffic` and `fleet_alerts` ask the fleet center that
-  `[fleet] center_file` names.
+  `[fleet] center_file` names, when `[fleet] mcp_tools` is on.
 - `tfps_ban`, `tfps_unban` and `actions_revert` change what a firewall on this
   host does to a third party. Those three are also off unless the operator
   enables them with `--allow-action tfps:mcp`.

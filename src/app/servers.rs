@@ -211,8 +211,8 @@ pub struct Selection {
     /// one already, by the same `MemberPlan::resolve`.
     #[cfg(feature = "api")]
     pub fleet_member: Option<crate::app::fleet_member::MemberPlan>,
-    /// `[fleet] center_file`: the center the MCP tools `fleet_traffic` and
-    /// `fleet_alerts` ask.
+    /// `[fleet] center_file` when `[fleet] mcp_tools` is on: the center the
+    /// MCP tools `fleet_traffic` and `fleet_alerts` ask.
     #[cfg(feature = "api")]
     pub fleet_center: Option<std::path::PathBuf>,
 }

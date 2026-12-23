@@ -12,6 +12,10 @@ entry that carries them.
 
 ### Changed
 
+- **The MCP tools `fleet_traffic` and `fleet_alerts` need `[fleet] mcp_tools = true`.**
+  - Was: `[fleet] center_file` alone let any MCP token of scope `read` read the whole fleet's traffic and alerts.
+  - Do: add `mcp_tools = true` beside `center_file` where MCP callers should reach the center.
+  - Docs: [The fleet keys](docs/config-reference.md#fleet)
 - **Reading 7z archives moves to `sevenz-rust2` 0.28.0.**
   - Effect: the reader checks an encrypted header's checksum, so a wrong password cannot pass for the right one.
   - Limit: its two advisories do not reach sipnab, which never extracts to disk or uses `ExtractLimits`.
@@ -22,12 +26,36 @@ entry that carries them.
 
 ### Security
 
+- **A fleet center counts and logs the records a member sends twice.**
+  - Was: a repeated record was answered `200` and dropped with no trace on the center.
+  - Effect: `verified.duplicates` in the members answer counts them; the center logs them, one line a minute per member.
+  - Docs: [Step 3: send a heartbeat by hand](docs/fleet.md#step-3-send-a-heartbeat-by-hand)
+- **`sipnab fleet serve` runs inside a path sandbox, with no-new-privs set.**
+  - Effect: every `sipnab fleet` command sets no-new-privs; the center then reaches only the `--store` and `--revoked-file` directories.
+  - Effect: `--sandbox required` refuses to start without Landlock; the default, `best-effort`, warns and serves.
+  - Limit: with `--alert-exec` the center installs no sandbox, because the command would run inside it; `required` then refuses to start.
+  - Docs: [Before you start a center](docs/fleet.md#before-you-start-a-center)
+- **A fleet center's reader token can be limited to some members.**
+  - Was: every reader token read every member's health, traffic, alerts and calls.
+  - Effect: `--token-members 'edge-*'` with `--mint-token`; other members are left out, and asking about one answers `403`.
+  - Docs: [Scope a reader to some members](docs/fleet.md#scope-a-reader-to-some-members)
 - **The Python client examples pin `urllib3` 2.8.1, past four advisories.**
   - Effect: past [GHSA-rhw4-jf8v-p749](https://osv.dev/vulnerability/GHSA-rhw4-jf8v-p749), [GHSA-8qhf-47q9-4g2j](https://osv.dev/vulnerability/GHSA-8qhf-47q9-4g2j), [GHSA-3964-798m-7ccq](https://osv.dev/vulnerability/GHSA-3964-798m-7ccq) and [GHSA-c576-wqhc-7pm8](https://osv.dev/vulnerability/GHSA-c576-wqhc-7pm8).
   - Do: Reinstall with `python3 -m pip install --require-hashes -r clients/python/requirements-examples.txt`.
 
 ### Fixed
 
+- **A fleet center compacts each closed day of its history into a few files.**
+  - Was: one file for each filing, 1,440 a day, so a question past about 2.8 days answered `complete: false`.
+  - Effect: two days after a day ends, its files become files of about 16 MiB, each row once, newest day first.
+  - Effect: a question sees the old files or the new one, never both; the old ones go 10 minutes later.
+  - Effect: a center stopped part way finishes or undoes the compaction when it starts.
+  - Docs: [The files of the history store](docs/fleet.md#the-files-of-the-history-store)
+- **`GET /v1/fleet/calls` answers each member's call once, with its newest record.**
+  - Was: a call pushed again after a change or a member restart came back once per push, and `limit` counted each.
+  - Effect: the answer holds the newest record of each member and Call-ID; `versions=all` returns every record.
+  - Effect: a later page (`cursor`) leaves out the calls an earlier page answered.
+  - Docs: [Keep call history at the center](docs/fleet.md#keep-call-history-at-the-center)
 - **A run that cannot read its revocation list no longer says the list revokes nothing.**
   - Was: the refusal said an unreadable list revokes nothing; since 0.5.301 sipnab refuses every token until it reads the list.
   - Effect: the message says that sipnab refuses every token until it has read the list once.

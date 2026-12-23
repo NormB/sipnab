@@ -14,6 +14,8 @@ use std::io::{BufRead as _, Read as _, Write as _};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+#[path = "../src/test_prereq.rs"]
+mod test_prereq;
 #[path = "support/tls_pki.rs"]
 mod tls_pki;
 
@@ -57,6 +59,8 @@ struct Center {
     addr: String,
     /// Its log lines, as they come.
     log: std::sync::mpsc::Receiver<String>,
+    /// Its log lines up to the one that says where it serves.
+    early: Vec<String>,
 }
 
 impl Center {
@@ -82,6 +86,7 @@ impl Center {
             }
         });
         let deadline = Instant::now() + Duration::from_secs(30);
+        let mut early = Vec::new();
         while Instant::now() < deadline {
             match log.recv_timeout(Duration::from_millis(200)) {
                 Ok(line) => {
@@ -89,8 +94,14 @@ impl Center {
                         && line.contains("fleet center serving")
                     {
                         let addr = rest.trim().to_string();
-                        return Ok(Self { child, addr, log });
+                        return Ok(Self {
+                            child,
+                            addr,
+                            log,
+                            early,
+                        });
                     }
+                    early.push(line);
                 }
                 Err(_) => {
                     if let Ok(Some(status)) = child.try_wait() {
@@ -421,6 +432,94 @@ fn a_revoked_member_is_refused_and_the_others_are_not() -> Result<(), TestError>
         1,
         "the refused one was not counted: {listed}"
     );
+    Ok(())
+}
+
+/// A center runs with no-new-privs set, so no program it runs gains
+/// privileges.
+#[cfg(target_os = "linux")]
+#[test]
+fn success_the_center_runs_with_no_new_privs() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let c = center(dir.path(), &[])?;
+    let status = std::fs::read_to_string(format!("/proc/{}/status", c.child.id()))?;
+    assert!(
+        status
+            .lines()
+            .any(|l| l.split_whitespace().eq(["NoNewPrivs:", "1"])),
+        "the center set no-new-privs: {status}"
+    );
+    Ok(())
+}
+
+/// Inside its path sandbox a center says the sandbox is in force, takes a
+/// heartbeat into its store, and still reads a revocation list an editor
+/// replaced with a new file. Skipped with a counted notice on a kernel
+/// without Landlock; it fails there where `SIPNAB_REQUIRE_PREREQS` names
+/// `landlock` (CI on Linux).
+#[cfg(target_os = "linux")]
+#[test]
+fn success_the_center_serves_inside_its_path_sandbox() -> Result<(), TestError> {
+    if !test_prereq::present(
+        "landlock",
+        test_prereq::Need::Optional(
+            "Landlock exists on Linux 5.13 and later only; CI's Linux runners have it.",
+        ),
+        sipnab::sandbox::kernel_abi()
+            .map(|_| ())
+            .map_err(|e| format!("this kernel has no Landlock: {e:?}")),
+    ) {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let lists = dir.path().join("lists");
+    std::fs::create_dir(&lists)?;
+    let revoked = private_file(&lists, "revoked", "# revoked members\n")?;
+    let c = center(
+        dir.path(),
+        &[
+            "--revoked-file",
+            revoked.to_str().ok_or("utf-8")?,
+            "--sandbox",
+            "required",
+            "--calls-flush-secs",
+            "1",
+        ],
+    )?;
+    assert!(
+        c.early.iter().any(|l| l.contains("path sandbox in force")),
+        "the center says its sandbox is in force: {:?}",
+        c.early
+    );
+    let tok = token("edge-a", sipnab::auth::SCOPE_FLEET_REPORT);
+    let (code, v) = ingest(&c.addr, &tok, &heartbeat("edge-a", "s", 1, 30))?;
+    assert_eq!(code, 200, "the store is written inside the sandbox: {v}");
+    // As an editor saves: a new file renamed over the old one.
+    std::thread::sleep(Duration::from_millis(1100));
+    let staged = private_file(&lists, "revoked.new", "# revoked members\nedge-a\n")?;
+    std::fs::rename(&staged, &revoked)?;
+    let (code, v) = ingest(&c.addr, &tok, &heartbeat("edge-a", "s", 2, 30))?;
+    assert_eq!(
+        code, 401,
+        "the replaced list is read inside the sandbox: {v}"
+    );
+    // A filing makes its directories and renames its file into place.
+    #[cfg(feature = "fleet-store")]
+    {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut history = serde_json::Value::Null;
+        while history["heartbeat_files_written"].as_u64().unwrap_or(0) == 0
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(200));
+            history = members(&c.addr)?["history"].take();
+        }
+        assert!(
+            history["heartbeat_files_written"].as_u64() >= Some(1)
+                && history["failed_filings"] == 0,
+            "the history store is written inside the sandbox: {history}"
+        );
+    }
     Ok(())
 }
 

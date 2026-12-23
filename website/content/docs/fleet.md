@@ -484,6 +484,20 @@ the run used.
   `400`. A center reachable from outside your
   network should also require member certificates
   ([Require client certificates](@/docs/mtls.md#require-member-certificates-on-a-fleet-center)).
+- **Hardening, from 0.5.303 on.** Every `sipnab fleet` command sets
+  no-new-privs, so no program it runs gains privileges. Release 0.5.302 does
+  neither this nor the sandbox below. `fleet serve` installs a Landlock path sandbox
+  after it drops privileges: it reaches the directory of `--store` (the store,
+  its intake and its history) and the directory of `--revoked-file`, and no
+  other file. `--sandbox best-effort`, the default, serves without the sandbox
+  on a kernel without Landlock and logs a warning; `--sandbox required`
+  refuses to start there; `--sandbox off` installs none. With `--alert-exec`
+  the center installs none either, because the command would run inside it and
+  reach neither its shell nor its own files: `best-effort` logs a warning, and
+  `required` refuses to start.
+- **One center per trust domain, or scoped readers.** A reader token reaches
+  every member unless, from 0.5.303 on, you mint it with `--token-members`
+  patterns ([Scope a reader to some members](#scope-a-reader-to-some-members)).
 - **Other systems.** No change. OpenSIPS, Kamailio, Homer and any HEP collector
   keep their configuration.
 
@@ -950,7 +964,7 @@ rollup interval.
 
   ```text
   "intake": {"bytes": 944, "call_records": 1, "high_water_bytes": 67108864, "refused_batches": 0, "refused_records": 0, "removed": 0}
-  "verified": {"call_records": 1, "heartbeats": 3, "peer": "127.0.0.1", "received_at": "2026-11-10T15:44:12Z"}
+  "verified": {"call_records": 1, "duplicates": 0, "heartbeats": 3, "peer": "127.0.0.1", "received_at": "2026-11-10T15:44:12Z"}
   "calls": {"dropped_by_cap": 0, "left_out": 0, "selected": 1, "spooled": 1}
   ```
 
@@ -1168,14 +1182,21 @@ and rows. Only the times differ.
    ([Watch the center](#watch-the-center)).
 
 6. **[MCP client]** To ask over MCP, name the center file in the
-   configuration of the sipnab that serves MCP, and restart it. The tools
-   `fleet_traffic` and `fleet_alerts` return the center's answers, with
-   member and packet text fenced as on every tool that returns capture text
-   ([Untrusted capture text](@/docs/mcp-protocol.md#untrusted-capture-text)):
+   configuration of the sipnab that serves MCP, turn the tools on, and
+   restart it. The tools `fleet_traffic` and `fleet_alerts` return the
+   center's answers, with member and packet text fenced as on every tool
+   that returns capture text
+   ([Untrusted capture text](@/docs/mcp-protocol.md#untrusted-capture-text)).
+   `mcp_tools` is from 0.5.303 on; in 0.5.302 `center_file` alone turns the
+   tools on. With `mcp_tools` on, every MCP token of scope `read`
+   reads the fleet's traffic and alerts through the center file's token, so
+   mint that token with `--token-members` when the MCP callers should see
+   some members only:
 
    ```toml
    [fleet]
    center_file = "/etc/sipnab/center.toml"
+   mcp_tools = true
    ```
 
 #### Verify the rollups arrive
@@ -1251,10 +1272,17 @@ and rows. Only the times differ.
 - **`names 2 [[host]] tables; it names the one center`.** A center file
   names exactly one host, the center. Remove the others.
 - **The MCP tools answer `no fleet center`.** The sipnab that serves MCP has
-  no `[fleet] center_file`. Set it and restart.
-- **`complete` is `false`.** The center could not read a file of rollups.
-  `refused` names it and why. [Verify the history store](#verify-the-history-store)
-  with `--class rollups` checks every file.
+  no `[fleet] center_file`, or, from 0.5.303 on, `[fleet] mcp_tools` is not
+  `true`. Set both and restart.
+- **`complete` is `false`.** The center could not read a file of rollups,
+  or the window ruled in more than the 4,096 files one question opens. A
+  file the center could not read is in `refused`, with the reason;
+  [Verify the history store](#verify-the-history-store) with
+  `--class rollups` checks every file. `files_not_read` counts the files past
+  the cap: the last two days take up to 2,880 files at the default
+  `--calls-flush-secs 60`, and, from 0.5.303 on, the center compacts each
+  earlier day into a few ([The files of the history store](#the-files-of-the-history-store)).
+  Ask for a shorter window until the compaction has caught up.
 
 ### Follow a call to its other legs on other members
 
@@ -1392,7 +1420,13 @@ duplicate only when the center accepted that position of that stream before.
 A record of a stream the center does not remember is new, whatever its
 `sent_at` says: a member that recreates its spool starts a new stream, and
 its records count even when its clock was ahead before. The center counts a
-batch sent twice once, also after it restarts.
+batch sent twice once, also after it restarts. From 0.5.303 on,
+`verified.duplicates` in the members answer counts each member's duplicates since the center started, and
+the center logs them, at most one line a minute for each member:
+
+```text
+INFO sipnab::app::fleet_center: fleet center: 3 record(s) of member 'edge-a' were sent again and not stored again; 3 since the center started
+```
 
 When more than 64 gaps (`MAX_RUNS`) of one stream are open, the center stops
 waiting for the oldest one and logs its positions:
@@ -1480,8 +1514,9 @@ member's last one.
   - `member` is the id of the token the heartbeat came with. The center
     verified it.
   - `verified` is what the center saw: when the newest heartbeat arrived, on
-    the center's clock, from which address, and how many heartbeats it
-    accepted from this member.
+    the center's clock, from which address, how many heartbeats it
+    accepted from this member, and, from 0.5.303 on, in `duplicates` how many
+    of its records it took as duplicates since it started.
   - `self_reported` is what the member says about itself: its stream, place,
     send time, interval and `inventory`, the record in
     [GET /v1/inventory](@/docs/api.md#get-v1-inventory). A member that is not
@@ -1523,6 +1558,43 @@ member's last one.
   ```text
   WARN sipnab::app::fleet_center: fleet member 'edge-b' is silent: no heartbeat for 3 s, more than 3 of its 1 s intervals
   INFO sipnab::app::fleet_center: fleet member 'edge-b' is heard again
+  ```
+
+### Scope a reader to some members
+
+From 0.5.303 on. A reader token reaches every member unless it carries a
+`members` claim: patterns of member ids, in which `*` stands for any run of
+characters and `?` for one. On every reader route the center answers about the members the
+patterns match only: the members list and the alerts leave the others out,
+the calls, traffic and legs hold no record of theirs, `members_waiting` names
+none of them, and a question that names another member gets `403`. The
+`intake` and `history` totals of the members answer, `GET /metrics` and
+`GET /v1/inventory` stay those of the whole center and name no member. A center of release 0.5.302 or earlier ignores the
+claim.
+
+- **[center]** Mint a reader for the members whose ids start with `edge-`:
+
+  ```bash
+  sipnab --api-signing-key-file /etc/sipnab/center.signing --mint-token \
+    --token-audience fleet --token-scope inventory --token-id reader-east \
+    --token-members 'edge-*'
+  ```
+
+- **[center]** Check it: the members list holds only those members, and the
+  center refuses a question about another:
+
+  ```bash
+  # Run all of these, in order.
+  curl -s --cacert /etc/sipnab/fleet/internal-ca.pem -H "Authorization: Bearer $EAST_TOKEN" \
+    https://127.0.0.1:8444/v1/fleet/members | jq -r '.members[].member'
+  curl -s -o /dev/null -w '%{http_code}\n' --cacert /etc/sipnab/fleet/internal-ca.pem \
+    -H "Authorization: Bearer $EAST_TOKEN" 'https://127.0.0.1:8444/v1/fleet/traffic?member=west-a'
+  ```
+
+  ```text
+  edge-a
+  edge-b
+  403
   ```
 
 ### Revoke a member
@@ -1979,18 +2051,36 @@ answer with this page.
    | `to` | Records the center received before this RFC 3339 time. |
    | `call_id` | The record of the call with this Call-ID. Percent-encode `@` as `%40`. |
    | `limit` | The most records to return, 1 to 1000 (`MAX_LIMIT`). Default 100. The newest come first. |
+   | `versions` | `newest` (default) or `all`. From 0.5.303 on; a 0.5.302 center refuses it with `400`. |
 
-   `more` is `true` when the limit cut the answer. Narrow the window or raise
-   `limit` to read the rest. A record is in the answer from the moment the
+   A member pushes a call again when it changes after its push, and a member
+   that restarts and reads the same input again pushes its calls again. The
+   center keeps every record it accepted. From 0.5.303 on, the answer holds
+   by default the newest record the center received of each member and
+   Call-ID, so a call counts once and `limit` counts calls. `versions=all`
+   returns every record, newest first, which is what release 0.5.302 always
+   does.
+
+   `more` is `true` when the limit cut the answer, and `next` is then the
+   `cursor` of the next page. From 0.5.303 on, a later page does not answer a
+   call of an earlier one again. To know that, the center reads the earlier
+   pages' files again, so `versions=all` pages faster through a long history.
+
+   A record is in the answer from the moment the
    center acknowledges it, before the center files it.
 
    One question opens at most 4,096 files (`MAX_FILES_PER_QUESTION`), those
    with the latest records first. When a question rules in more, the answer
    holds what those files gave, `complete` is `false`, and `files_not_read`
    counts the files left. The center writes one file for each filing and
-   day, which holds every member's records of that filing, so 4,096 files
-   are about 2.8 days at the default `--calls-flush-secs 60` (4,096 minutes),
-   whatever the number of members. To reach further back with one question:
+   day, which holds every member's records of that filing: 1,440 files a day
+   at the default `--calls-flush-secs 60`, whatever the number of members.
+   From 0.5.303 on, two days after a day ends, the center compacts its files
+   into files of about 16 MiB each ([The files of the history store](#the-files-of-the-history-store)),
+   so the last two days take up to 2,880 of the 4,096 files and each earlier
+   day a few. Release 0.5.302 keeps every file, so one question there
+   reaches about 2.8 days. When a question still rules in more, reach further
+   back:
 
    - Give `from` and `to`. They rule files out by the day in the path and
      the times in the name, so the center answers a window of up to 2.8
@@ -2066,7 +2156,7 @@ answer with this page.
 
   ```text
   {"detail":"limit must be a number from 1 to 1000","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
-  {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id, limit and cursor","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
+  {"detail":"\"membr\" is not a parameter of this route; it takes member, from, to, call_id, limit, cursor and versions","status":400,"title":"Bad Request","type":"https://sipnab.com/problems/bad-request"}
   ```
 
 - **`501` and `this build has no history store`.** The center runs a build
@@ -2105,8 +2195,10 @@ answer with this page.
   - `was written as '<path>' and is not at that path`: someone moved or
     renamed the file. Move it back to the path the message gives.
 - **`"complete": false` and `files_not_read` above 0.** The question ruled
-  in more files than one question opens. Ask again with `member`, `from` and
-  `to`, for a part of the time at a time.
+  in more than the 4,096 files one question opens. Ask again with `member`,
+  `from` and `to`, for a part of the time at a time. From 0.5.303 on, the
+  center compacts days that ended two days ago or earlier, a few files each;
+  release 0.5.302 does not.
 - **The center logs `the call records and rollups were not filed and stay in the
   intake`.** The line ends with the cause: a directory the center cannot
   write, a full disk, or a file of the same day that it cannot read. The
@@ -2121,6 +2213,14 @@ answer with this page.
   line names a file in an expired day that the center did not write, or one
   the system refused to remove. The center leaves such a file and its
   directory. Remove it by hand.
+- **The center logs `compaction of the history store:`, from 0.5.303 on.** The line names
+  the day directory or file and the cause, most often a full disk or a
+  directory the center cannot write. The day's files stay as they were and
+  answer as before; the center tries again in the next pass. A plan named
+  with `its compacted file is not there; the plan was removed` hid nothing,
+  and the center removed it. A plan named with `not a plan this build reads`
+  hides nothing, so the next pass compacts its day again; the center names
+  it each pass until you remove it by hand.
 - **What the history store cannot show.** A whole file that someone deleted
   leaves no trace in the store, as for the store file itself. An answer does
   not include records the intake dropped at its size limit before a filing.
@@ -2304,10 +2404,32 @@ store key, and what to do with the files release 0.5.249 wrote.
 - `<first>` and `<last>` are the earliest and the latest receive time in the
   file, in milliseconds since 1970. `<mark>` is 16 hex digits computed from
   the rows; it keeps two files of the same times apart.
+- From 0.5.303 on, two days after a day ends, the center compacts that day's files: it reads
+  them in groups of about 16 MiB (`COMPACT_TARGET_BYTES`) and writes each
+  group again as one file that holds each row once. A day of 1,440 small
+  files becomes a few. A file of 8 MiB or more is not compacted again.
+  Compaction runs with retention, once a minute, and reads at most 32 MiB
+  of each class at a time (`COMPACT_PASS_BYTES`), newest day first, so a
+  large backlog takes several passes. The log line is, for example,
+  `compacted 1440 file(s) of call records (<bytes> bytes) into 2`.
+- A compaction writes its new file under the hidden name
+  `.<name>.compacting`, then a plan `.compact-<name>.list` that names the
+  files it replaces, and then renames the new file to `<name>`. A question
+  sees either the old files or the new one, never both. The old files stay
+  on disk for 10 minutes (`COMPACT_GRACE`) so that a question that listed
+  them still reads them; then the center removes them and the plan, and logs
+  `removed <n> file(s) of <class> that compacted files replaced`. A center
+  that stopped part way finishes or undoes the step when it starts.
 - With 90 days of call records and 72 hours of heartbeats at 60 seconds, a
-  center holds at most 129,600 call record files and 5,760 heartbeat files
-  (the heartbeat retention removes whole days, so up to four days are on
-  disk).
+  center holds up to 2,880 call record files of the last two days, and the
+  days before them hold a file for about each 16 MiB of rows. Before
+  compaction, release 0.5.302 and earlier held up to 129,600 call record
+  files and 5,760 heartbeat files.
+- An earlier release rolled back to reads compacted files as it reads any
+  other file. It does not read plans. When it starts in the 10 minutes before
+  the center removes the old files, it opens both and answers each row once.
+  Its retention reports the plan as `not a file of the store` and leaves the
+  day directory: remove the plan by hand.
 
 **What a file holds.** Inside the seal, each file is one Parquet file, and
 zstd at level 1 compresses each of its columns. Releases 0.5.249 to 0.5.253
@@ -3089,11 +3211,13 @@ would.
 
    A heartbeat is in the answer from the moment the center acknowledges it.
    A member the center has no heartbeat of has an empty answer with status
-   `200`. One question opens at most 4,096 files, as for call records: about
-   2.8 days of heartbeats at the default `--calls-flush-secs 60`, so one
-   question reaches most of the default `--retention-hours 72`. Give `from`
-   and `to` for the oldest hours. One answer holds at most 1,000 heartbeats
-   (`limit`), which for one member at one heartbeat a minute is 16.7 hours.
+   `200`. One question opens at most 4,096 files, as for call records: the
+   last two days take up to 2,880 at the default `--calls-flush-secs 60`.
+   From 0.5.303 on, the center compacts each earlier day into a few, so one
+   question reaches the default `--retention-hours 72`. In 0.5.302 it reaches
+   about 2.8 days, and `from` and `to` reach the oldest hours. One answer holds at most
+   1,000 heartbeats (`limit`), which for one member at one heartbeat a
+   minute is 16.7 hours.
 
 **Verify.**
 

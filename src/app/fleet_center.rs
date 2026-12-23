@@ -71,6 +71,10 @@ pub const MAX_INVENTORY_BYTES: usize = 64 * 1024;
 /// The most bytes of a call record's `call`, as JSON.
 pub const MAX_CALL_BYTES: usize = 256 * 1024;
 
+/// How often at most the center logs one member's repeated records, in
+/// seconds.
+const DUPLICATES_LOG_SECS: i64 = 60;
+
 /// How often the center checks for silent members and logs a change.
 const SILENCE_CHECK: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -559,7 +563,7 @@ struct Seen {
 pub struct Plan {
     /// Records that are new.
     pub accepted: usize,
-    /// Records already accepted, or older than the member's newest.
+    /// Records already accepted, or at a position the center gave up.
     pub duplicate: usize,
     /// The member's record after this request, when anything was accepted:
     /// what the store appends and the registry then holds.
@@ -1053,6 +1057,7 @@ impl Registry {
             .range::<String, _>((start, Bound::Unbounded))
             .map(|(_, r)| r)
             .filter(|r| query.member.as_ref().is_none_or(|m| *m == r.member))
+            .filter(|r| query.readable.admits(&r.member))
             .filter(|r| {
                 query
                     .silent
@@ -1106,6 +1111,9 @@ pub struct MembersQuery {
     pub limit: usize,
     /// `cursor`: the members after this id, the `next` of the page before.
     pub after: Option<String>,
+    /// The members the asker may read about: the `members` claim of its
+    /// token. Not a parameter.
+    pub readable: crate::auth::MemberScope,
 }
 
 impl Default for MembersQuery {
@@ -1115,6 +1123,7 @@ impl Default for MembersQuery {
             silent: None,
             limit: usize::MAX,
             after: None,
+            readable: crate::auth::MemberScope::default(),
         }
     }
 }
@@ -1590,6 +1599,8 @@ pub struct ServeArgs {
     /// `--tls-bind-token-to-cert`: the name in a member's certificate its
     /// token's id must be, when set.
     pub bind_token_to_cert: Option<super::fleet_gate::CertBinding>,
+    /// `--sandbox`: how much of a path sandbox the center wants.
+    pub sandbox: crate::sandbox::SandboxMode,
     /// `--intake-high-water-mib`: the most MiB of call records and rollups
     /// the intake holds before the center refuses more with `503`.
     pub intake_high_water_mib: u32,
@@ -1656,6 +1667,8 @@ struct Center {
     /// The heartbeat rows the history store has not yet filed. A build
     /// without the history store holds none.
     waiting: Waiting,
+    /// The records of each member taken as duplicates.
+    duplicates: Duplicates,
     /// Whether the store can be written.
     health: super::fleet_watch::Health,
     /// Whether the store may lack positions only the intake holds: a store
@@ -1757,6 +1770,7 @@ impl Center {
                 history,
                 filing,
                 waiting,
+                duplicates: Duplicates::default(),
                 health: super::fleet_watch::Health::default(),
                 store_behind: false,
                 forget_after: forget,
@@ -1981,6 +1995,7 @@ impl Center {
             }
         };
         let counts = (plan.accepted, plan.duplicate, call_count, rollups.len());
+        self.duplicates.count(member, plan.duplicate);
         // The rows are noted here, as the plan's commit would, and leave the
         // plan before it: the history store takes them.
         let rows = std::mem::take(&mut plan.heartbeats);
@@ -1995,6 +2010,66 @@ impl Center {
         }
         self.registry.commit(plan);
         Ok(counts)
+    }
+}
+
+/// The records of each member the center took as duplicates since it
+/// started: they are answered `200` and not stored, so they are counted
+/// for the members answer and logged.
+#[derive(Debug, Default)]
+struct Duplicates {
+    /// By member id; a member that repeated nothing is not here.
+    members: BTreeMap<String, Repeats>,
+}
+
+/// One member's repeated records.
+#[derive(Debug, Default)]
+struct Repeats {
+    /// All of them.
+    total: u64,
+    /// Those no log line has counted yet.
+    unlogged: u64,
+    /// When the last log line was written.
+    logged_at: Option<DateTime<Utc>>,
+}
+
+impl Duplicates {
+    /// Count `repeated` more records of `member`.
+    fn count(&mut self, member: &str, repeated: usize) {
+        if repeated == 0 {
+            return;
+        }
+        let repeats = self.members.entry(member.to_string()).or_default();
+        repeats.total = repeats.total.saturating_add(repeated as u64);
+        repeats.unlogged = repeats.unlogged.saturating_add(repeated as u64);
+    }
+
+    /// The repeated records of `member`.
+    fn of(&self, member: &str) -> u64 {
+        self.members.get(member).map_or(0, |r| r.total)
+    }
+
+    /// Log, at `now`, the repeats no line has counted yet: for each member
+    /// whose last line is [`DUPLICATES_LOG_SECS`] old, or, with `all`, for
+    /// every member.
+    fn log(&mut self, now: DateTime<Utc>, all: bool) {
+        for (member, repeats) in &mut self.members {
+            // A clock that stepped back does not hold the line back.
+            let waits = repeats
+                .logged_at
+                .is_some_and(|at| (0..DUPLICATES_LOG_SECS).contains(&(now - at).num_seconds()));
+            if repeats.unlogged == 0 || (waits && !all) {
+                continue;
+            }
+            tracing::info!(
+                "fleet center: {} record(s) of member '{member}' were sent again and not stored \
+                 again; {} since the center started",
+                repeats.unlogged,
+                repeats.total
+            );
+            repeats.unlogged = 0;
+            repeats.logged_at = Some(now);
+        }
     }
 }
 
@@ -2214,13 +2289,9 @@ pub fn serve(args: ServeArgs) -> i32 {
 /// start when it does not.
 fn needs_after_the_drop(args: &ServeArgs) -> Vec<crate::early_exit::Need> {
     use crate::early_exit::{Access, Need};
-    let dir = match args.store.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
     let mut needs = vec![
         Need {
-            path: dir,
+            path: dir_of(&args.store),
             what: "the directory of --store",
             access: Access::WriteDir,
         },
@@ -2316,6 +2387,13 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         &needs_after_the_drop(args),
     )
     .map_err(|e| e.strip_prefix("fleet serve: ").unwrap_or(&e).to_string())?;
+    // After the drop and before the runtime's threads start: the ruleset
+    // binds this thread and the threads it starts after.
+    install_sandbox(
+        args.sandbox,
+        &sandbox_paths(args),
+        args.alert_exec.is_some(),
+    )?;
     let opening = Opening {
         store: args.store.clone(),
         keys,
@@ -2353,6 +2431,78 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         server_config,
         opening,
     })
+}
+
+/// The directory `path` is in: for `--store`, the directory its intake
+/// and its history are in and its rewrites are made in.
+fn dir_of(path: &Path) -> PathBuf {
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
+/// The paths the center reaches once it serves: the directory of
+/// `--store`, to write in, and the directory of `--revoked-file`, to read.
+/// The directory and not the file: an editor that saves the list writes a
+/// new file in its place, which a rule on the old file would not reach.
+/// The keys and the TLS files were read before.
+fn sandbox_paths(args: &ServeArgs) -> crate::sandbox::SandboxPaths {
+    crate::sandbox::SandboxPaths {
+        output_dirs: vec![dir_of(&args.store)],
+        read_files: args.revoked_file.iter().map(|file| dir_of(file)).collect(),
+        ..crate::sandbox::SandboxPaths::default()
+    }
+}
+
+/// Install the path sandbox `mode` asks for over `paths`, and log what is
+/// in force. With `runs_commands` (`--alert-exec`) none is installed: the
+/// command would inherit it and reach neither its shell nor its own files.
+///
+/// # Errors
+///
+/// `mode` is [`crate::sandbox::SandboxMode::Required`] and no sandbox is in
+/// force; the message gives the kernel's or the install's reason.
+fn install_sandbox(
+    mode: crate::sandbox::SandboxMode,
+    paths: &crate::sandbox::SandboxPaths,
+    runs_commands: bool,
+) -> Result<(), String> {
+    use crate::sandbox::{LandlockStatus, SandboxMode};
+    if mode == SandboxMode::Off {
+        return Ok(());
+    }
+    let status = if runs_commands {
+        LandlockStatus::Failed {
+            reason: "--alert-exec is set, and its command would run inside the sandbox, where it \
+                     reaches neither its shell nor its own files"
+                .to_string(),
+        }
+    } else {
+        crate::sandbox::install(paths)
+    };
+    let reason = match status {
+        LandlockStatus::Enforced { abi, rules } => {
+            tracing::info!(
+                "fleet center: path sandbox in force (Landlock ABI {abi}, {rules} path rule(s)): \
+                 no file outside the directory of --store and of --revoked-file can be opened"
+            );
+            return Ok(());
+        }
+        LandlockStatus::Disabled => "no install was attempted".to_string(),
+        LandlockStatus::Unsupported { reason } | LandlockStatus::Failed { reason } => reason,
+    };
+    if mode == SandboxMode::Required {
+        return Err(format!(
+            "--sandbox required: no path sandbox is in force: {reason}. Use --sandbox \
+             best-effort to serve without one"
+        ));
+    }
+    tracing::warn!(
+        "fleet center: path sandbox NOT in force: {reason}. The center serves without one; \
+         --sandbox required refuses to start instead"
+    );
+    Ok(())
 }
 
 /// The verifier of a center whose tokens are signed with `key`, under the
@@ -2735,6 +2885,73 @@ fn expire_history(
     let heartbeats = history.expire_before(CLASS_MEMBERS, oldest);
     let past = format!("--retention-hours {retention_hours}");
     log_expired(heartbeats, "heartbeats", &past);
+    compact_history(&history, now);
+}
+
+/// Remove the files of the history store that compacted files replaced
+/// ([`super::fleet_history::History::settle_compaction`]), then compact the
+/// closed days of each class ([`super::fleet_history::History::compact`]),
+/// at most [`super::fleet_history::COMPACT_PASS_BYTES`] of each class,
+/// logging what was done and what was not.
+#[cfg(feature = "fleet-store")]
+fn compact_history(history: &super::fleet_history::History, now: DateTime<Utc>) {
+    use super::fleet_history::{
+        CLASS_CALLS, CLASS_MEMBERS, CLASS_ROLLUPS, COMPACT_PASS_BYTES, Compacted, RollupRow,
+    };
+    let today = now.date_naive();
+    let passes: [(&str, &str, Compacted); 3] = [
+        (
+            CLASS_CALLS,
+            "call records",
+            history.compact::<super::fleet_intake::IntakeRecord>(today, COMPACT_PASS_BYTES),
+        ),
+        (
+            CLASS_ROLLUPS,
+            "rollups",
+            history.compact::<RollupRow>(today, COMPACT_PASS_BYTES),
+        ),
+        (
+            CLASS_MEMBERS,
+            "heartbeats",
+            history.compact::<MemberRecord>(today, COMPACT_PASS_BYTES),
+        ),
+    ];
+    for (class, what, compacted) in passes {
+        log_compacted(
+            what,
+            &compacted,
+            &history.settle_compaction(class, now.into()),
+        );
+    }
+}
+
+/// Log what one compaction pass of `what` did, `compacted`, what the
+/// removal of the files compacted files replaced did, `settled`, and what
+/// either left.
+#[cfg(feature = "fleet-store")]
+fn log_compacted(
+    what: &str,
+    compacted: &super::fleet_history::Compacted,
+    settled: &super::fleet_history::Compacted,
+) {
+    if settled.removed > 0 {
+        tracing::info!(
+            "fleet center: removed {} file(s) of {what} that compacted files replaced",
+            settled.removed
+        );
+    }
+    if compacted.files_out > 0 {
+        tracing::info!(
+            "fleet center: compacted {} file(s) of {what} ({} bytes) into {}, {} row(s)",
+            compacted.files_in,
+            compacted.bytes_read,
+            compacted.files_out,
+            compacted.rows
+        );
+    }
+    for left in compacted.left.iter().chain(&settled.left) {
+        tracing::warn!("fleet center: compaction of the history store: {left}");
+    }
 }
 
 /// Keep the history store of the center behind `state` within
@@ -3042,6 +3259,7 @@ where
             }
         }
     };
+    state.center.lock().duplicates.log(Utc::now(), true);
     rewrite_on_exit(&state);
     code
 }
@@ -3183,17 +3401,12 @@ fn rewrite_on_exit(state: &CenterState) {
 /// ([`observe`]). `GET /readyz` is outside the front door: it needs no
 /// token.
 fn router(state: CenterState) -> axum::Router {
-    use axum::routing::{get, post};
-    axum::Router::new()
-        .route(super::fleet_gate::INGEST_PATH, post(ingest))
-        .route("/v1/fleet/members", get(members))
-        .route("/v1/fleet/members/{id}/history", get(member_history))
-        .route("/v1/fleet/calls", get(calls))
-        .route("/v1/fleet/correlated", get(correlated))
-        .route("/v1/fleet/traffic", get(traffic))
-        .route("/v1/fleet/alerts", get(alerts))
-        .route("/metrics", get(metrics))
-        .route("/v1/inventory", get(inventory))
+    let mut routes =
+        axum::Router::new().route(super::fleet_gate::INGEST_PATH, axum::routing::post(ingest));
+    for (path, handler) in reader_routes() {
+        routes = routes.route(path, handler);
+    }
+    routes
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state.gate),
             super::fleet_gate::front,
@@ -3202,8 +3415,26 @@ fn router(state: CenterState) -> axum::Router {
             Arc::clone(&state.watch),
             observe,
         ))
-        .route("/readyz", get(readyz))
+        .route("/readyz", axum::routing::get(readyz))
         .with_state(state)
+}
+
+/// The routes a reader's token asks, each with its handler. Every one that
+/// answers about members applies the token's `members` claim
+/// ([`crate::auth::MemberScope`]); a test walks this list with a scoped
+/// token.
+fn reader_routes() -> Vec<(&'static str, axum::routing::MethodRouter<CenterState>)> {
+    use axum::routing::get;
+    vec![
+        ("/v1/fleet/members", get(members)),
+        ("/v1/fleet/members/{id}/history", get(member_history)),
+        ("/v1/fleet/calls", get(calls)),
+        ("/v1/fleet/correlated", get(correlated)),
+        ("/v1/fleet/traffic", get(traffic)),
+        ("/v1/fleet/alerts", get(alerts)),
+        ("/metrics", get(metrics)),
+        ("/v1/inventory", get(inventory)),
+    ]
 }
 
 /// Count the answer to each request by route and status; a refusal also
@@ -3566,10 +3797,17 @@ async fn members(
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
-    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
-    let query = MembersQuery::parse(&query_pairs(&uri)?).map_err(|e| {
+    let token =
+        crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
+    let mut query = MembersQuery::parse(&query_pairs(&uri)?).map_err(|e| {
         crate::output::api::Problem::detailed(axum::http::StatusCode::BAD_REQUEST, e)
     })?;
+    if let Some(member) = query.member.as_deref()
+        && !token.members.admits(member)
+    {
+        return Err(not_reached(member));
+    }
+    query.readable = token.members;
     let (missed, retention_hours, forget_after_days) =
         (state.missed, state.retention_hours, state.forget_after_days);
     let (calls_days, rollups_days) = (state.calls_retention_days, state.rollups_retention_days);
@@ -3578,6 +3816,12 @@ async fn members(
         let mut report = center
             .registry
             .report_page(Utc::now(), missed, retention_hours, &query);
+        for row in report["members"].as_array_mut().into_iter().flatten() {
+            let duplicates = row["member"]
+                .as_str()
+                .map_or(0, |member| center.duplicates.of(member));
+            row["verified"]["duplicates"] = serde_json::json!(duplicates);
+        }
         report["forget_after_days"] = serde_json::json!(forget_after_days);
         report["center"] = center.health.json();
         report["intake"] = serde_json::json!({
@@ -3630,7 +3874,11 @@ async fn member_history(
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
+    let token =
+        crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
+    if !token.members.admits(&id) {
+        return Err(not_reached(&id));
+    }
     #[cfg(not(feature = "fleet-store"))]
     {
         let _ = (id, uri);
@@ -3645,8 +3893,9 @@ async fn member_history(
         let pairs: Vec<(String, String)> = axum::extract::Query::try_from_uri(&uri)
             .map(|axum::extract::Query(pairs)| pairs)
             .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e.to_string()))?;
-        let query = Query::parse_heartbeats(&id, &pairs)
+        let mut query = Query::parse_heartbeats(&id, &pairs)
             .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+        query.readable = token.members;
         // As for call records: the rows that wait and the list of files
         // are taken as one step, and the files are read without the lock.
         let asked = query.clone();
@@ -3695,10 +3944,11 @@ async fn calls(
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_FULL)?;
+    let token =
+        crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_FULL)?;
     #[cfg(not(feature = "fleet-store"))]
     {
-        let _ = uri;
+        let _ = (uri, token);
         Err(Problem::detailed(
             StatusCode::NOT_IMPLEMENTED,
             NO_HISTORY_STORE,
@@ -3710,8 +3960,14 @@ async fn calls(
         let pairs: Vec<(String, String)> = axum::extract::Query::try_from_uri(&uri)
             .map(|axum::extract::Query(pairs)| pairs)
             .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e.to_string()))?;
-        let query =
+        let mut query =
             Query::parse(&pairs).map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+        if let Some(member) = query.member.as_deref()
+            && !token.members.admits(member)
+        {
+            return Err(not_reached(member));
+        }
+        query.readable = token.members;
         // What the intake holds and the list of files are taken as one
         // step, so a filing between the two cannot hide a row. The intake
         // is only opened under the lock: its records, and the files, are
@@ -3774,10 +4030,11 @@ async fn correlated(
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_FULL)?;
+    let token =
+        crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_FULL)?;
     #[cfg(not(feature = "fleet-store"))]
     {
-        let _ = uri;
+        let _ = (uri, token);
         Err(Problem::detailed(
             StatusCode::NOT_IMPLEMENTED,
             NO_HISTORY_STORE,
@@ -3788,11 +4045,15 @@ async fn correlated(
         use super::fleet_history::{MAX_CALL_ID_BYTES, Query};
         let ask = super::fleet_correlate::LegQuery::parse(&query_pairs(&uri)?, MAX_CALL_ID_BYTES)
             .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+        if !token.members.admits(&ask.member) {
+            return Err(not_reached(&ask.member));
+        }
         let (records, found_scan) = held_calls(
             &state,
             Query {
                 member: Some(ask.member.clone()),
                 call_id: Some(ask.call_id.clone()),
+                readable: token.members.clone(),
                 ..Query::all()
             },
             None,
@@ -3815,6 +4076,7 @@ async fn correlated(
                     .registry
                     .records()
                     .into_iter()
+                    .filter(|r| token.members.admits(&r.member))
                     .map(|r| (r.member.as_str(), &r.inventory)),
             )
         };
@@ -3857,6 +4119,7 @@ async fn correlated(
                 Query {
                     from: Some(from),
                     to: Some(to),
+                    readable: token.members.clone(),
                     ..Query::all()
                 },
                 Some(lookups.clone()),
@@ -3971,7 +4234,7 @@ const ROLLUP_SKEW: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 #[cfg(feature = "fleet-store")]
 async fn rollups_since(
     state: &CenterState,
-    member: Option<String>,
+    (member, readable): (Option<String>, crate::auth::MemberScope),
     from: DateTime<Utc>,
 ) -> Result<
     (
@@ -3986,6 +4249,7 @@ async fn rollups_since(
     let query = Query {
         member,
         from: Some(from - ROLLUP_SKEW),
+        readable,
         ..Query::all()
     };
     let asked = query.clone();
@@ -4049,6 +4313,18 @@ fn scan_json(answer: &mut serde_json::Value, scanned: &super::fleet_history::Sca
     answer["files_not_read"] = serde_json::json!(scanned.files_not_read);
 }
 
+/// The `403` of a question about `member`, whom the token's `members`
+/// claim does not reach.
+fn not_reached(member: &str) -> crate::output::api::Problem {
+    crate::output::api::Problem::detailed(
+        axum::http::StatusCode::FORBIDDEN,
+        format!(
+            "the token's members claim does not reach member {:?}",
+            cut(member)
+        ),
+    )
+}
+
 /// The query string of `uri` as pairs.
 fn query_pairs(
     uri: &axum::http::Uri,
@@ -4086,12 +4362,18 @@ async fn traffic(
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
+    let token =
+        crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
     let query = super::fleet_rollups::TrafficQuery::parse(&query_pairs(&uri)?, Utc::now())
         .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+    if let Some(member) = query.member.as_deref()
+        && !token.members.admits(member)
+    {
+        return Err(not_reached(member));
+    }
     #[cfg(not(feature = "fleet-store"))]
     {
-        let _ = query;
+        let _ = (query, token);
         Err(Problem::detailed(
             StatusCode::NOT_IMPLEMENTED,
             NO_HISTORY_STORE,
@@ -4099,7 +4381,9 @@ async fn traffic(
     }
     #[cfg(feature = "fleet-store")]
     {
-        let (rollups, scanned) = rollups_since(&state, query.member.clone(), query.from).await?;
+        let readable = token.members;
+        let (rollups, scanned) =
+            rollups_since(&state, (query.member.clone(), readable.clone()), query.from).await?;
         let mut traffic = super::fleet_rollups::Traffic::default();
         for (member, rollup) in &rollups {
             traffic.add(&query, member, rollup);
@@ -4108,11 +4392,12 @@ async fn traffic(
         scan_json(&mut answer, &scanned);
         // A rollup's interval is on its member's clock: a member far off
         // the center's falls in other windows (OPS-17).
-        answer["clock_skew"] = with_center(&state, |center| {
+        answer["clock_skew"] = with_center(&state, move |center| {
             let registry = &center.registry;
             registry
                 .records()
                 .into_iter()
+                .filter(|r| readable.admits(&r.member))
                 .filter_map(|r| {
                     let offset = registry.clock_offset_secs(&r.member)?;
                     (offset.abs() > super::fleet_rollups::CLOCK_SKEW_SECS).then(
@@ -4127,12 +4412,13 @@ async fn traffic(
     }
 }
 
-/// The alert rules' facts of every member and of the center at `now`,
-/// from what the center holds in memory.
+/// The alert rules' facts of the members `readable` reaches and of the
+/// center at `now`, from what the center holds in memory.
 fn alert_facts(
     center: &mut Center,
     now: DateTime<Utc>,
     missed: u32,
+    readable: &crate::auth::MemberScope,
 ) -> (
     Vec<super::fleet_rollups::MemberFacts>,
     super::fleet_rollups::CenterFacts,
@@ -4145,6 +4431,7 @@ fn alert_facts(
     let members = registry
         .records()
         .into_iter()
+        .filter(|r| readable.admits(&r.member))
         .map(|r| MemberFacts {
             member: r.member.clone(),
             silent: registry.is_member_silent(r, now, missed),
@@ -4163,12 +4450,18 @@ fn alert_facts(
             .degraded
             .as_ref()
             .map(|d| d.last_error.clone()),
-        expired: center.forgotten.clone(),
+        expired: center
+            .forgotten
+            .iter()
+            .filter(|(member, _)| readable.admits(member))
+            .cloned()
+            .collect(),
     };
     (members, facts)
 }
 
-/// What the alert rules find at `now` over `query`'s windows
+/// What the alert rules find at `now` over `query`'s windows about the
+/// fleet members `readable` reaches
 /// ([`super::fleet_rollups::alerts`]), with the answer's other members:
 /// the windows, and what reading the rollups found. A build without the
 /// history store has no rollups: the rules that read them find nothing.
@@ -4176,11 +4469,14 @@ async fn evaluate(
     state: &CenterState,
     now: DateTime<Utc>,
     query: super::fleet_rollups::AlertQuery,
+    readable: crate::auth::MemberScope,
 ) -> Result<(Vec<super::fleet_rollups::Alert>, serde_json::Value), crate::output::api::Problem> {
     use super::fleet_rollups::{AlertInput, alerts};
     let (recent_start, baseline_start) = query.starts(now);
     let missed = state.missed;
-    let (members, center) = with_center(state, move |c| alert_facts(c, now, missed)).await?;
+    let reach = readable.clone();
+    let (members, center) =
+        with_center(state, move |c| alert_facts(c, now, missed, &reach)).await?;
     let input = AlertInput {
         now,
         members,
@@ -4197,10 +4493,12 @@ async fn evaluate(
         "baseline_from": secs(baseline_start),
         "history_store": HAS_HISTORY_STORE,
     });
+    #[cfg(not(feature = "fleet-store"))]
+    let _ = readable;
     #[cfg(feature = "fleet-store")]
     let (input, answer) = {
         let (mut input, mut answer) = (input, answer);
-        let (rollups, scanned) = rollups_since(state, None, baseline_start).await?;
+        let (rollups, scanned) = rollups_since(state, (None, readable), baseline_start).await?;
         for (member, rollup) in &rollups {
             let window = if rollup.start >= recent_start {
                 &mut input.recent
@@ -4238,10 +4536,11 @@ async fn alerts(
 ) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
     use crate::output::api::Problem;
     use axum::http::StatusCode;
-    crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
+    let token =
+        crate::output::api::verify_bearer(&state.verifier, &headers, crate::auth::SCOPE_INVENTORY)?;
     let query = super::fleet_rollups::AlertQuery::parse(&query_pairs(&uri)?)
         .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
-    let (fired, mut answer) = evaluate(&state, Utc::now(), query).await?;
+    let (fired, mut answer) = evaluate(&state, Utc::now(), query, token.members).await?;
     let rows: Vec<serde_json::Value> = {
         let monitor = state.watch.monitor.lock();
         fired
@@ -4268,7 +4567,7 @@ async fn alerts(
 /// written.
 async fn evaluate_and_tell(state: &CenterState, now: DateTime<Utc>) {
     let query = super::fleet_rollups::AlertQuery::default();
-    match evaluate(state, now, query).await {
+    match evaluate(state, now, query, crate::auth::MemberScope::default()).await {
         Ok((fired, _)) => {
             let changes = state.watch.monitor.lock().update(now, &fired);
             super::fleet_watch::log_changes(&changes);
@@ -4345,7 +4644,8 @@ struct Due {
 }
 
 /// One upkeep pass at `now`: log the members that went silent or came
-/// back since `silent`, file what waits when `due` says so, and apply
+/// back since `silent` and the repeated records whose line is due
+/// ([`Duplicates::log`]), file what waits when `due` says so, and apply
 /// retention when it says so. Returns the members silent now.
 ///
 /// The center's lock is held for each step that reads or changes what the
@@ -4359,6 +4659,7 @@ fn upkeep_pass(
     due: Due,
 ) -> BTreeSet<String> {
     let mut silent = log_silence_changes(&state.center.lock().registry, now, state.missed, &silent);
+    state.center.lock().duplicates.log(now, false);
     #[cfg(not(feature = "fleet-store"))]
     let _ = due.filing;
     #[cfg(feature = "fleet-store")]
@@ -5590,6 +5891,430 @@ mod behavior_tests {
 
     fn line() -> Vec<u8> {
         (record(serde_json::json!({"sent_at": Utc::now().to_rfc3339()})) + "\n").into_bytes()
+    }
+
+    /// A heartbeat line of `stream` at `seq`, sent `ahead` past now.
+    fn line_at(stream: &str, seq: u64, ahead: chrono::TimeDelta) -> String {
+        record(serde_json::json!({
+            "stream": stream,
+            "seq": seq,
+            "sent_at": (Utc::now() + ahead).to_rfc3339(),
+        })) + "\n"
+    }
+
+    /// A record with a `sent_at` far in the future moves nothing the
+    /// center decides later records by: once the member's clock is right
+    /// its next positions are new, so is a new stream, so is another
+    /// member's record, and all of it still holds after a restart. Only
+    /// the position it was sent at is taken.
+    #[tokio::test]
+    async fn edge_a_far_future_sent_at_makes_no_later_record_a_duplicate() -> Result<(), TestError>
+    {
+        let dir = tempfile::tempdir()?;
+        let far = chrono::TimeDelta::days(365 * 70);
+        let honest = chrono::TimeDelta::zero();
+        let mut st = state(dir.path(), 100)?;
+        let steps = [
+            (
+                "edge-a",
+                "s-1",
+                5,
+                far,
+                0,
+                "the record of a clock far ahead",
+            ),
+            (
+                "edge-a",
+                "s-2",
+                1,
+                honest,
+                0,
+                "the first record of a new stream",
+            ),
+            (
+                "edge-a",
+                "s-1",
+                6,
+                honest,
+                0,
+                "the next one, clock corrected",
+            ),
+            ("edge-a", "s-1", 7, honest, 0, "the old stream again"),
+            (
+                "edge-a",
+                "s-1",
+                4,
+                honest,
+                0,
+                "an earlier position that comes late",
+            ),
+            (
+                "edge-b",
+                "s-1",
+                5,
+                honest,
+                0,
+                "another member at the same position",
+            ),
+            (
+                "edge-a",
+                "s-1",
+                5,
+                honest,
+                1,
+                "the far record's position again",
+            ),
+        ];
+        for (id, stream, seq, ahead, duplicate, what) in steps {
+            let v = ingest_one(&st, id, &line_at(stream, seq, ahead)).await?;
+            assert_eq!(v["duplicate"], duplicate, "{what}: {v}");
+            assert_eq!(v["accepted"], 1 - duplicate, "{what}: {v}");
+        }
+        drop(st);
+        st = state(dir.path(), 100)?;
+        for (id, stream, seq, duplicate, what) in [
+            ("edge-a", "s-1", 8, 0, "the old stream after a restart"),
+            ("edge-a", "s-3", 1, 0, "a new stream after a restart"),
+            ("edge-b", "s-1", 6, 0, "another member after a restart"),
+            (
+                "edge-a",
+                "s-1",
+                5,
+                1,
+                "the far record's position after a restart",
+            ),
+        ] {
+            let v = ingest_one(&st, id, &line_at(stream, seq, honest)).await?;
+            assert_eq!(v["duplicate"], duplicate, "{what}: {v}");
+            assert_eq!(v["accepted"], 1 - duplicate, "{what}: {v}");
+        }
+        Ok(())
+    }
+
+    /// The same for call records and rollups: one far ahead leaves the
+    /// next positions, a new stream and another member's records new.
+    #[test]
+    fn edge_a_far_future_call_or_rollup_makes_no_later_record_a_duplicate() -> Result<(), TestError>
+    {
+        let far = "2096-11-07T12:00:00Z";
+        let now = t("2026-11-07T12:00:00Z")?;
+        let mut calls = Registry::default();
+        let mut rollups = Registry::default();
+        for (id, stream, seq, sent_at, accepted, what) in [
+            ("edge-a", "s-1", 5, far, 1, "the record far ahead"),
+            (
+                "edge-a",
+                "s-2",
+                1,
+                "2026-11-07T12:00:02Z",
+                1,
+                "a new stream",
+            ),
+            (
+                "edge-a",
+                "s-1",
+                6,
+                "2026-11-07T12:00:01Z",
+                1,
+                "the next position",
+            ),
+            (
+                "edge-a",
+                "s-1",
+                4,
+                "2026-11-07T11:59:59Z",
+                1,
+                "an earlier position",
+            ),
+            (
+                "edge-b",
+                "s-1",
+                5,
+                "2026-11-07T12:00:02Z",
+                1,
+                "another member",
+            ),
+            (
+                "edge-a",
+                "s-1",
+                5,
+                "2026-11-07T12:00:03Z",
+                0,
+                "the same position again",
+            ),
+        ] {
+            let call = call_in(stream, seq, sent_at)?;
+            let plan = calls.plan_records(id, "192.0.2.1", now, &[call]);
+            assert_eq!(
+                (plan.accepted, plan.duplicate, plan.calls.len()),
+                (accepted, 1 - accepted, accepted),
+                "call record, {what}: {plan:?}"
+            );
+            calls.commit(plan);
+            let rollup = Record::Rollup(RollupRecord {
+                stream: stream.to_string(),
+                seq,
+                sent_at: t(sent_at)?,
+                rollup: crate::app::fleet_rollups::Rollup {
+                    start: now,
+                    secs: 60,
+                    capture_drops: 0,
+                    buckets: Vec::new(),
+                },
+            });
+            let plan = rollups.plan_records(id, "192.0.2.1", now, &[rollup]);
+            assert_eq!(
+                (plan.accepted, plan.duplicate, plan.rollups.len()),
+                (accepted, 1 - accepted, accepted),
+                "rollup, {what}: {plan:?}"
+            );
+            rollups.commit(plan);
+        }
+        Ok(())
+    }
+
+    /// One heartbeat line of `id` through the ingest route: the answer.
+    async fn ingest_one(
+        st: &CenterState,
+        id: &str,
+        line: &str,
+    ) -> Result<serde_json::Value, TestError> {
+        let auth = bearer(&member(id));
+        let body = line.as_bytes().to_vec();
+        let (status, body) = call(st, "POST", "/v1/fleet/ingest", Some(&auth), body).await?;
+        assert_eq!(status, 200, "the ingest of {id} answers 200: {body}");
+        Ok(serde_json::from_str(&body)?)
+    }
+
+    /// A reader token whose `members` claim reaches `edge-*` lists only
+    /// those members, and is answered `403` about another on each route
+    /// that names one; a token without the claim lists every member.
+    #[tokio::test]
+    async fn failure_a_reader_token_reads_only_the_members_its_claim_reaches()
+    -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 100)?;
+        for id in ["edge-a", "west-a"] {
+            let (status, body) = call(
+                &st,
+                "POST",
+                "/v1/fleet/ingest",
+                Some(&bearer(&member(id))),
+                line(),
+            )
+            .await?;
+            assert_eq!(status, 200, "{id} reports: {body}");
+        }
+        let patterns = ["edge-*".to_string()];
+        let east = bearer(&crate::auth::mint_claims(
+            key(),
+            &crate::auth::MintClaims {
+                id: "reader-east",
+                iat_unix: Utc::now().timestamp(),
+                exp_unix: Utc::now().timestamp() + 3600,
+                audience: crate::auth::AUDIENCE_FLEET,
+                scope: crate::auth::SCOPE_FULL,
+                members: &patterns,
+            },
+        ));
+        let listed = |body: &str| -> Result<Vec<String>, TestError> {
+            let v: serde_json::Value = serde_json::from_str(body)?;
+            Ok(v["members"]
+                .as_array()
+                .ok_or("a members list")?
+                .iter()
+                .filter_map(|row| row["member"].as_str().map(str::to_string))
+                .collect())
+        };
+        let (status, body) = call(&st, "GET", "/v1/fleet/members", Some(&east), vec![]).await?;
+        assert_eq!(status, 200, "the scoped reader lists: {body}");
+        assert_eq!(listed(&body)?, ["edge-a"], "only the members it reaches");
+        let mut paths = vec![
+            "/v1/fleet/members?member=west-a",
+            "/v1/fleet/members/west-a/history",
+            "/v1/fleet/traffic?member=west-a",
+        ];
+        // A build without the history store answers these two `501` first.
+        if HAS_HISTORY_STORE {
+            paths.extend([
+                "/v1/fleet/calls?member=west-a",
+                "/v1/fleet/correlated?member=west-a&call_id=c-1",
+            ]);
+        }
+        for path in paths {
+            let (status, body) = call(&st, "GET", path, Some(&east), vec![]).await?;
+            assert_eq!(status, 403, "{path} about a member out of reach: {body}");
+            assert!(
+                body.contains("members claim does not reach member"),
+                "{path} names why: {body}"
+            );
+        }
+        let one = "/v1/fleet/members?limit=1";
+        let (status, body) = call(&st, "GET", one, Some(&east), vec![]).await?;
+        assert_eq!(status, 200, "a page of the scoped reader: {body}");
+        let v: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(
+            (&v["more"], &v["next"]),
+            (&serde_json::json!(false), &serde_json::Value::Null),
+            "a page tells nothing of a member out of reach: {v}"
+        );
+        let every = bearer(&token(
+            "reader",
+            crate::auth::SCOPE_INVENTORY,
+            3600,
+            crate::auth::AUDIENCE_FLEET,
+        ));
+        let (status, body) = call(&st, "GET", "/v1/fleet/members", Some(&every), vec![]).await?;
+        assert_eq!(status, 200, "the unscoped reader lists: {body}");
+        assert_eq!(
+            listed(&body)?,
+            ["edge-a", "west-a"],
+            "a token without the claim reaches every member"
+        );
+        Ok(())
+    }
+
+    /// The alerts of a scoped reader are about the members its token
+    /// reaches only: neither a silent member nor a forgotten one out of
+    /// its reach is named, and the center's own evaluation names both.
+    #[tokio::test]
+    async fn failure_a_scoped_readers_alerts_name_no_member_out_of_reach() -> Result<(), TestError>
+    {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 100)?;
+        for id in ["edge-a", "west-a"] {
+            ingest_one(&st, id, &line_at("s-1", 1, chrono::TimeDelta::zero())).await?;
+        }
+        let now = Utc::now();
+        for id in ["edge-gone", "west-gone"] {
+            st.center.lock().forgotten.push((id.to_string(), now));
+        }
+        // Past three missed heartbeats, within `EXPIRED_ALERT_FOR`.
+        let later = now + chrono::TimeDelta::minutes(5);
+        let named = |scope| {
+            let st = st.clone();
+            async move {
+                let query = crate::app::fleet_rollups::AlertQuery::default();
+                let (fired, _) = evaluate(&st, later, query, scope)
+                    .await
+                    .map_err(|p| format!("the alerts: {:?}", p.detail))?;
+                Ok::<_, TestError>(serde_json::to_string(&fired)?)
+            }
+        };
+        let east = crate::auth::MemberScope::of(vec!["edge-*".to_string()]);
+        let scoped = named(east).await?;
+        assert!(
+            scoped.contains("edge-a") && scoped.contains("edge-gone"),
+            "the members in reach are named: {scoped}"
+        );
+        assert!(
+            !scoped.contains("west-"),
+            "no member out of reach is: {scoped}"
+        );
+        let all = named(crate::auth::MemberScope::default()).await?;
+        assert!(
+            all.contains("west-a") && all.contains("west-gone"),
+            "an unscoped reader is told of every member: {all}"
+        );
+        Ok(())
+    }
+
+    /// `--alert-exec` runs a command, which a path sandbox over the
+    /// center's own files would stop: `--sandbox required` refuses to
+    /// start with it, and `best-effort` installs none.
+    #[test]
+    fn failure_a_required_sandbox_refuses_an_alert_command() {
+        use crate::sandbox::{SandboxMode, SandboxPaths};
+        let paths = SandboxPaths::default();
+        let refused = install_sandbox(SandboxMode::Required, &paths, true);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.contains("--alert-exec") && e.contains("--sandbox required")),
+            "the refusal names both flags: {refused:?}"
+        );
+        assert_eq!(
+            install_sandbox(SandboxMode::BestEffort, &paths, true),
+            Ok(()),
+            "best-effort serves, without a sandbox"
+        );
+    }
+
+    /// A repeat is counted in the member's row of the members answer.
+    #[tokio::test]
+    async fn success_repeats_are_counted_in_the_members_answer() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 100)?;
+        let line = line_at("s-1", 1, chrono::TimeDelta::zero());
+        for _ in 0..3 {
+            ingest_one(&st, "edge-a", &line).await?;
+        }
+        ingest_one(&st, "edge-b", &line).await?;
+        let reader = bearer(&token(
+            "reader",
+            crate::auth::SCOPE_INVENTORY,
+            3600,
+            crate::auth::AUDIENCE_FLEET,
+        ));
+        let (status, body) = call(&st, "GET", "/v1/fleet/members", Some(&reader), vec![]).await?;
+        assert_eq!(status, 200, "the members answer: {body}");
+        let v: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(
+            (
+                &v["members"][0]["verified"]["duplicates"],
+                &v["members"][1]["verified"]["duplicates"]
+            ),
+            (&serde_json::json!(2), &serde_json::json!(0)),
+            "each member's repeats are its own: {v}"
+        );
+        Ok(())
+    }
+
+    /// Repeats are logged at most once a minute a member, and every one of
+    /// them is in some line: those within the minute are in the next line,
+    /// or in the line of the center's stop.
+    #[cfg(feature = "native")]
+    #[test]
+    fn edge_repeats_are_logged_once_a_minute_and_none_is_left_out() -> Result<(), TestError> {
+        let at = t("2026-11-07T12:00:00Z")?;
+        let after = |secs| at + chrono::TimeDelta::seconds(secs);
+        let mut held = Duplicates::default();
+        let lines = |held: &mut Duplicates, secs, all| {
+            crate::test_utils::capture_logs(tracing::Level::INFO, || held.log(after(secs), all))
+        };
+        held.count("edge-a", 0);
+        assert_eq!(lines(&mut held, 0, true), "", "no repeat, no line");
+        held.count("edge-a", 3);
+        let first = lines(&mut held, 1, false);
+        assert!(
+            first.contains("3 record(s) of member 'edge-a'") && first.contains("3 since"),
+            "the first repeats are logged at once: {first}"
+        );
+        held.count("edge-a", 2);
+        held.count("edge-b", 1);
+        let second = lines(&mut held, 30, false);
+        assert!(
+            !second.contains("edge-a") && second.contains("1 record(s) of member 'edge-b'"),
+            "within the minute edge-a waits and edge-b does not: {second}"
+        );
+        held.count("edge-a", 4);
+        let third = lines(&mut held, 61, false);
+        assert!(
+            third.contains("6 record(s) of member 'edge-a'") && third.contains("9 since"),
+            "the next line holds all that waited, and the total: {third}"
+        );
+        assert_eq!(lines(&mut held, 200, false), "", "nothing new, no line");
+        held.count("edge-b", 1);
+        held.count("edge-a", 1);
+        lines(&mut held, 201, false);
+        held.count("edge-a", 1);
+        let last = lines(&mut held, 202, true);
+        assert!(
+            last.contains("1 record(s) of member 'edge-a'") && last.contains("11 since"),
+            "the stop logs what still waits: {last}"
+        );
+        assert_eq!(held.of("edge-a"), 11, "the count is of every repeat");
+        Ok(())
     }
 
     // ── SUCCESS ─────────────────────────────────────────────────────────
@@ -11867,6 +12592,151 @@ mod correlated_route_tests {
             serde_json::Value::Array(want),
             "the search is set by the call's time and its receipt: {answer}"
         );
+        Ok(())
+    }
+
+    /// What the walk asks of the route `path`: a question about every member
+    /// in reach, whether the answer to an unscoped reader names a member,
+    /// and a question that names `west-a`, when the route takes one.
+    fn asks(path: &str) -> Option<(&'static str, bool, Option<&'static str>)> {
+        Some(match path {
+            "/v1/fleet/members" => (
+                "/v1/fleet/members",
+                true,
+                Some("/v1/fleet/members?member=west-a"),
+            ),
+            "/v1/fleet/members/{id}/history" => (
+                "/v1/fleet/members/edge-a/history",
+                false,
+                Some("/v1/fleet/members/west-a/history"),
+            ),
+            "/v1/fleet/calls" => (
+                "/v1/fleet/calls?versions=all",
+                true,
+                Some("/v1/fleet/calls?member=west-a"),
+            ),
+            "/v1/fleet/correlated" => (
+                "/v1/fleet/correlated?member=edge-a&call_id=a%40edge",
+                true,
+                Some("/v1/fleet/correlated?member=west-a&call_id=b%40west"),
+            ),
+            "/v1/fleet/traffic" => (
+                "/v1/fleet/traffic?group_by=member,to_domain",
+                true,
+                Some("/v1/fleet/traffic?member=west-a"),
+            ),
+            "/v1/fleet/alerts" => ("/v1/fleet/alerts", true, None),
+            "/metrics" => ("/metrics", false, None),
+            "/v1/inventory" => ("/v1/inventory", false, None),
+            _ => return None,
+        })
+    }
+
+    /// Every route a reader asks applies the `members` claim of its token,
+    /// from the intake and from the filed history alike: no answer holds
+    /// anything of a member out of reach, and a question that names one is
+    /// refused. A route the walk does not know fails it.
+    #[tokio::test]
+    async fn failure_no_reader_route_answers_about_a_member_out_of_reach() -> Result<(), TestError>
+    {
+        use crate::app::fleet_rollups::{
+            Bucket, BucketKey, Counts, Rollup, interval_start, rollup_line,
+        };
+        let dir = tempfile::tempdir()?;
+        let st = state(dir.path(), 0)?;
+        // Both members hold a leg of one call, a waiting batch and a rollup.
+        for (id, domain, call_id) in [("edge-a", "edge", "a@edge"), ("west-a", "west", "b@west")] {
+            let now = Utc::now();
+            let inventory = serde_json::json!({
+                "node_name": format!("{domain}-node"),
+                "fleet_report": {"waiting_call_batches": 2},
+            });
+            let rollup = Rollup {
+                start: interval_start(now, 60) - chrono::Duration::seconds(60),
+                secs: 60,
+                capture_drops: 0,
+                buckets: vec![Bucket {
+                    key: BucketKey {
+                        next_hop: "192.0.2.20".to_string(),
+                        to_domain: format!("{domain}.example.net"),
+                        response_class: "2xx".to_string(),
+                        codec: "PCMA".to_string(),
+                    },
+                    counts: Counts {
+                        calls: 1,
+                        ..Counts::default()
+                    },
+                }],
+            };
+            let batch = [
+                crate::app::fleet_member::heartbeat_line("s", 1, now, 30, &inventory),
+                rollup_line("s", 2, now, &rollup),
+            ]
+            .join("\n");
+            let (status, body) = call(
+                &st,
+                "POST",
+                "/v1/fleet/ingest",
+                Some(&bearer(&member(id))),
+                (batch + "\n").into_bytes(),
+            )
+            .await?;
+            assert_eq!(status, 200, "{id} reports: {body}");
+            assert_eq!(
+                push(&st, id, 3, call_id, Some(&keys(&[U1]))).await?,
+                200,
+                "{id} pushes its leg"
+            );
+            st.center
+                .lock()
+                .forgotten
+                .push((format!("{domain}-gone"), now));
+        }
+        let reader = |members: &[String]| {
+            bearer(&crate::auth::mint_claims(
+                super::behavior_tests::key(),
+                &crate::auth::MintClaims {
+                    id: "reader",
+                    iat_unix: Utc::now().timestamp(),
+                    exp_unix: Utc::now().timestamp() + 3600,
+                    audience: crate::auth::AUDIENCE_FLEET,
+                    scope: crate::auth::SCOPE_FULL,
+                    members,
+                },
+            ))
+        };
+        let (east, every) = (reader(&["edge-*".to_string()]), reader(&[]));
+        for held_in in ["the intake", "the history files"] {
+            if held_in == "the history files" {
+                start_history(&st.center, 90, 15, 72);
+                assert_eq!(st.center.lock().intake.records(), 0, "the start filed all");
+            }
+            for (route, _) in reader_routes() {
+                let (path, names_members, named) =
+                    asks(route).ok_or_else(|| format!("the walk asks nothing of {route}"))?;
+                let (status, all) = call(&st, "GET", path, Some(&every), Vec::new()).await?;
+                assert_eq!(status, 200, "{path} from {held_in}, unscoped: {all}");
+                assert_eq!(
+                    all.contains("west"),
+                    names_members,
+                    "{path} from {held_in}: what an unscoped reader is told: {all}"
+                );
+                let (status, scoped) = call(&st, "GET", path, Some(&east), Vec::new()).await?;
+                assert_eq!(status, 200, "{path} from {held_in}, scoped: {scoped}");
+                assert!(
+                    !scoped.contains("west"),
+                    "{path} from {held_in} tells of a member out of reach: {scoped}"
+                );
+                assert!(
+                    !names_members || scoped.contains("edge"),
+                    "{path} from {held_in} tells of the member in reach: {scoped}"
+                );
+                if let Some(path) = named {
+                    let (status, body) = call(&st, "GET", path, Some(&east), Vec::new()).await?;
+                    assert_eq!(status, 403, "{path} from {held_in}: {body}");
+                }
+            }
+        }
         Ok(())
     }
 

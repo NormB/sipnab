@@ -487,6 +487,14 @@ pub struct ServeFlags {
     #[arg(long, value_name = "GIB", default_value_t = 0,
           value_parser = clap::value_parser!(u32).range(0..=1_048_576))]
     pub history_max_gib: u32,
+    /// Bound the files the center can reach, using Landlock: the directory
+    /// of `--store` (the store, its intake and its history) and the
+    /// directory of `--revoked-file`. `best-effort` (the default) installs
+    /// what the kernel supports and serves either way; `required` refuses
+    /// to start without it; `off` installs nothing.
+    #[arg(long, value_name = "MODE", value_enum,
+          default_value_t = crate::cli::SandboxModeArg::BestEffort)]
+    pub sandbox: crate::cli::SandboxModeArg,
     /// The most MiB of call records and rollups the intake holds while
     /// they wait to be filed. Past it the center answers `503` with
     /// `Retry-After` to a batch that holds any, keeps taking heartbeats,

@@ -261,6 +261,17 @@ fn start_disk_watch(cli: &Cli, rules: &[batch::VconRule]) -> Option<sipnab::disk
 fn run_fleet_command(args: Vec<std::ffi::OsString>) -> i32 {
     #[cfg(feature = "api")]
     {
+        // As step 2b does for the capture: no exec of a `sipnab fleet`
+        // command gains privileges, and `fleet serve` can install its path
+        // sandbox, which needs this flag without CAP_SYS_ADMIN.
+        if let Err(e) = sipnab::privilege::block_privilege_escalation() {
+            use std::io::Write as _;
+            // `writeln!`, not `eprintln!`: a closed stderr must not panic.
+            let _ = writeln!(
+                std::io::stderr(),
+                "sipnab fleet: could not block privilege escalation through exec: {e}"
+            );
+        }
         let args = std::iter::once(std::ffi::OsString::from("sipnab fleet")).chain(args);
         sipnab::app::fleet::main(args)
     }

@@ -5438,6 +5438,19 @@ pub struct TokenArgs {
         value_parser = ["api", "mcp", "fleet"]
     )]
     pub token_audience: Option<String>,
+    /// The fleet members a center's reader token reaches: patterns,
+    /// comma-separated or the flag repeated, in which `*` stands for any
+    /// run of characters and `?` for one (`edge-*`). Each reader route of
+    /// the center answers about those members only, and `403` about
+    /// another. Without it the token reaches every member. Takes
+    /// `--token-audience fleet` with `--token-scope inventory` or `full`.
+    #[arg(
+        help_heading = "Token minting",
+        long = "token-members",
+        value_name = "PATTERNS",
+        value_delimiter = ','
+    )]
+    pub token_members: Vec<String>,
 }
 
 /// `vCon forwarder` flags: the mode that delivers an `--export-vcon-dir`
@@ -6344,6 +6357,16 @@ pub enum SandboxModeArg {
     BestEffort,
     /// Install it or refuse to capture.
     Required,
+}
+
+impl From<SandboxModeArg> for crate::sandbox::SandboxMode {
+    fn from(mode: SandboxModeArg) -> Self {
+        match mode {
+            SandboxModeArg::Off => Self::Off,
+            SandboxModeArg::BestEffort => Self::BestEffort,
+            SandboxModeArg::Required => Self::Required,
+        }
+    }
 }
 
 /// How much syscall recording a run wants.

@@ -6119,7 +6119,7 @@ tokens with the center's `--signing-key-file`.
 | `POST /v1/fleet/ingest` | `fleet-report` | NDJSON body of heartbeats, call records and rollups | `accepted`, `duplicate`, `calls`, `rollups` |
 | `GET /v1/fleet/members` | `inventory` | `member`, `silent`, `limit` (at most 1000), `cursor` | Every member, by id, with `more` and `next` |
 | `GET /v1/fleet/members/{id}/history` | `inventory` | `from`, `to`, `limit` (at most 1000), `cursor` | The member's heartbeats, newest first |
-| `GET /v1/fleet/calls` | `full` | `member`, `call_id`, `from`, `to`, `limit` (at most 1000), `cursor` | Call records, newest first |
+| `GET /v1/fleet/calls` | `full` | `member`, `call_id`, `from`, `to`, `limit` (at most 1000), `cursor`, `versions` (`newest` or `all`, from 0.5.303 on) | Call records, newest first; from 0.5.303 on, the newest record of each call unless `versions=all` |
 | `GET /v1/fleet/correlated` | `full` | `member`, `call_id`, `window_secs` | The other legs of one call |
 | `GET /v1/fleet/traffic` | `inventory` | `from`, `to`, `member`, `group_by`, `step_secs`, `limit` | Rollups grouped |
 | `GET /v1/fleet/alerts` | `inventory` | `recent_mins`, `baseline_hours` | The alerts, each with `since` |

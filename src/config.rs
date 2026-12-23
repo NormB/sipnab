@@ -87,6 +87,7 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "spool_key_file",
             "rollup_secs",
             "center_file",
+            "mcp_tools",
         ]
         .as_slice(),
     );
@@ -680,8 +681,23 @@ pub struct FleetConfig {
     /// Default 60.
     pub rollup_secs: Option<u64>,
     /// A center file (a hosts file with one `[[host]]`, the center) the MCP
-    /// tools `fleet_traffic` and `fleet_alerts` ask.
+    /// tools `fleet_traffic` and `fleet_alerts` ask, when `mcp_tools` is
+    /// on.
     pub center_file: Option<PathBuf>,
+    /// Let the MCP tools `fleet_traffic` and `fleet_alerts` ask the center
+    /// of `center_file`. Off by default: with it on, every MCP token of
+    /// scope `read` reads the fleet's traffic and alerts through the token
+    /// in the center file.
+    pub mcp_tools: bool,
+}
+
+impl FleetConfig {
+    /// The center file the MCP fleet tools ask: `center_file` when
+    /// `mcp_tools` is on, else none.
+    #[must_use]
+    pub fn mcp_center_file(&self) -> Option<&std::path::Path> {
+        self.center_file.as_deref().filter(|_| self.mcp_tools)
+    }
 }
 
 /// `[relay]`: the engines sipnab may ask about a call, chosen from the call's
@@ -6355,6 +6371,28 @@ column_selector = "F10"
         assert_eq!(
             c.api.allowed_hosts,
             Some(vec!["proxy.example".to_string(), "*".to_string()])
+        );
+        Ok(())
+    }
+
+    /// `[fleet] center_file` alone lets no MCP tool ask the center: the
+    /// tools reach it only with `[fleet] mcp_tools = true` too.
+    #[test]
+    fn failure_a_center_file_alone_does_not_open_the_mcp_fleet_tools()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let alone: Config = toml::from_str("[fleet]\ncenter_file = \"/etc/sipnab/center.toml\"\n")?;
+        assert_eq!(
+            alone.fleet.mcp_center_file(),
+            None,
+            "a center file without mcp_tools opens nothing"
+        );
+        let both: Config = toml::from_str(
+            "[fleet]\ncenter_file = \"/etc/sipnab/center.toml\"\nmcp_tools = true\n",
+        )?;
+        assert_eq!(
+            both.fleet.mcp_center_file(),
+            Some(std::path::Path::new("/etc/sipnab/center.toml")),
+            "with mcp_tools the tools ask the center file"
         );
         Ok(())
     }

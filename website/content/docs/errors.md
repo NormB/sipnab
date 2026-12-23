@@ -3462,6 +3462,16 @@ reader.
 
 **Exit code:** 2.
 
+### `--token-members bounds a fleet center's reader: it takes --token-audience {AUDIENCE_FLEET} with --token-scope {SCOPE_INVENTORY} or {SCOPE_FULL}, not a {scope} token of the audience {audience}`
+
+From 0.5.303 on. The command gave `--token-members` for a token it would not bound. Only a fleet
+center's reader routes answer by member.
+
+**What to do:** Give `--token-audience fleet` with `--token-scope inventory`
+or `full`, or leave out `--token-members`.
+
+**Exit code:** 2.
+
 ### `{flag} '{path}': {e}`
 
 sipnab could not read the signing-key file. `{flag}` is `--api-signing-key-file` or `--mcp-signing-key-file`, `{path}` is the file, and `{e}` is the operating system's reason.
@@ -6346,6 +6356,26 @@ heartbeat's `inventory` holds at most 64 KiB of JSON, and a call record's
 **What to do:** Upgrade the member: a sipnab member sends records within
 these bounds. A record from anything else must stay within them.
 
+### `--sandbox required: no path sandbox is in force: {reason}. Use --sandbox best-effort to serve without one`
+
+From 0.5.303 on. `sipnab fleet serve --sandbox required` refuses to start: the kernel has no
+Landlock, or refused the ruleset, or the center also has `--alert-exec`, whose
+command could not run inside the sandbox. `{reason}` says which.
+
+**What to do:** Run the center on a kernel with Landlock (Linux 5.13 or
+later, with `landlock` in the kernel's LSM list), or start it with
+`--sandbox best-effort`.
+
+**Exit code:** 2.
+
+### `fleet center: path sandbox NOT in force: {reason}. The center serves without one; --sandbox required refuses to start instead`
+
+From 0.5.303 on. A warning. `sipnab fleet serve` runs with `--sandbox best-effort`, the
+default, and could not install its path sandbox. It serves without one.
+
+**What to do:** Nothing, or run the center on a kernel with Landlock and
+without `--alert-exec`. Give `--sandbox required` to refuse the start instead.
+
 ### `fleet center: the history store was over --history-max-gib {}: the day {date} ({} file(s)) was removed`
 
 A warning. The history store held more than `--history-max-gib`, so the
@@ -6793,6 +6823,35 @@ nothing of that class.
 **What to do:** Check that the center's user can read `<store>.parquet` and
 the `calls` and `members` directories in it.
 
+### `fleet center: compaction of the history store: {left}`
+
+From 0.5.303 on. A warning. A compaction pass could not compact a group of files of a closed
+day, or could not remove the files a compacted file replaced. `{left}` names
+the day directory or file, then the cause: an error of the system (a full
+disk, a directory the center cannot write), `its compacted file is not
+there; the plan was removed`, or `not a plan this build reads`. After an
+error of the system the day's files answer as before, each row once, and the
+center tries again in the next pass, a minute later. A plan this build does
+not read hides nothing: a question opens the files it names and the
+compacted file, and still answers each row once.
+
+**What to do:** Free disk space or fix the directory's permissions. Remove
+a plan `.compact-<name>.list` that this build does not read by hand: the
+center names it each pass until then. See [The files of the history
+store](@/docs/fleet.md#the-files-of-the-history-store).
+
+### `{name} exists and is not one of the files compacted`
+
+From 0.5.303 on. Follows `fleet center: compaction of the history store:` and the day
+directory. The name of the compacted file, which its rows give, is already
+in the day directory, and the group of files to compact does not include
+that file. The center writes nothing and leaves the day's files as they are.
+Each row still answers once.
+
+**What to do:** The center lost nothing. A file copied into the day directory by
+hand causes it: move that file out of the store, and the next pass compacts
+the day.
+
 ### `fleet center: an upkeep pass did not finish: {e}`
 
 An error. The pass that checks for silent members, files what waits and
@@ -7038,12 +7097,13 @@ the named parameter more than once.
 
 **What to do:** Give each parameter once.
 
-### `{} is not a parameter of this route; it takes member, from, to, call_id, limit and cursor`
+### `{} is not a parameter of this route; it takes member, from, to, call_id, limit, cursor and versions`
 
 The `detail` of a `400` from `GET /v1/fleet/calls`: the query string holds a
 parameter the route does not take.
 
-**What to do:** Use `member`, `from`, `to`, `call_id`, `limit` and `cursor`.
+**What to do:** Use `member`, `from`, `to`, `call_id`, `limit`, `cursor` and `versions`.
+`versions` is a parameter from 0.5.303 on. The message of 0.5.302 does not list it.
 
 ### `{} is not a parameter of this route; it takes from, to, limit and cursor`
 

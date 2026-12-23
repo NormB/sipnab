@@ -4,7 +4,8 @@
 //! `fleet_traffic` and `fleet_alerts`: a fleet center's answers about its
 //! members' traffic and alerts.
 //!
-//! Each tool asks the center `[fleet] center_file` names, through the one
+//! Each tool asks the center `[fleet] center_file` names, when
+//! `[fleet] mcp_tools` is on, through the one
 //! client `sipnab fleet traffic` and `sipnab fleet alerts` use
 //! ([`crate::app::fleet_query`]), and returns the center's own answer: the
 //! rates and alerts are computed by the center from its members' rollups,
@@ -63,7 +64,8 @@ impl SipnabMcp {
     ///
     /// # Errors
     ///
-    /// No `[fleet] center_file`, or the center could not be asked; a
+    /// `[fleet] mcp_tools` off or no `[fleet] center_file`, or the center
+    /// could not be asked; a
     /// question the center refused is answered as an error naming its
     /// reason.
     #[tool(
@@ -174,7 +176,9 @@ impl SipnabMcp {
         let client = self.fleet_center.clone().ok_or_else(|| {
             rmcp::ErrorData::invalid_request(
                 "no fleet center: set [fleet] center_file to a center file (a hosts file with \
-                 one [[host]], the center, and a token of scope inventory)",
+                 one [[host]], the center, and a token of scope inventory) and [fleet] \
+                 mcp_tools = true; every MCP token of scope read then reads the fleet's \
+                 traffic and alerts",
                 None,
             )
         })?;
@@ -418,8 +422,9 @@ mod tests {
             .fleet_alerts(Parameters(FleetAlertsParams::default()))
             .await;
         assert!(
-            got.is_err_and(|e| e.message.contains("[fleet] center_file")),
-            "the refusal names the setting"
+            got.is_err_and(|e| e.message.contains("[fleet] center_file")
+                && e.message.contains("mcp_tools = true")),
+            "the refusal names both settings"
         );
     }
 

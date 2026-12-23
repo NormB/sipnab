@@ -787,6 +787,13 @@
       "count": 1,
       "carries": [],
       "why": "apply_config in bootstrap.rs: the error of src/sip/th_callid.rs::from_config, which is SipConfig::validate's text (the [sip] th_callid_* Error::ConfigInvalid literals in src/config.rs, each extracted on its own) or load_secret_file's format! naming the secret file's path (src/sip/th_callid.rs, out of scope)."
+    },
+    {
+      "file": "src/app/fleet_history/compact.rs",
+      "call": "Err(format!(\"{name}: {e}\"))",
+      "count": 1,
+      "carries": [],
+      "why": "std::io::Error of the write, rename or directory sync that publishes a compacted file; it reaches the log only inside the WARN `fleet center: compaction of the history store: {left}` (fleet_center.rs), whose entry names an error of the system."
     }
   ]
 }

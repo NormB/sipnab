@@ -636,6 +636,7 @@ static KEY_SPECS: &[KeySpec] = &[
             ctx: "",
         },
     ),
+    ("fleet", "mcp_tools", KeyKind::Bool),
     (
         "fleet",
         "report_ca_file",

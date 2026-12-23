@@ -675,6 +675,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 rollups_retention_days,
                 calls_flush_secs,
                 history_max_gib,
+                sandbox,
                 intake_high_water_mib,
                 run_as,
             } = *flags;
@@ -708,6 +709,7 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 rollups_retention_days,
                 calls_flush_secs,
                 history_max_gib,
+                sandbox: sandbox.into(),
                 intake_high_water_mib,
                 run_as,
             });

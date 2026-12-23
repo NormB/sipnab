@@ -2700,6 +2700,14 @@ static SPECS: &[Spec] = &[
     ("token-scope", Kind::Choice, &[]),
     ("token-audience", Kind::Choice, &[]),
     (
+        "token-members",
+        Kind::Text {
+            accept: &["x", "edge-*,west-?", " ", "0"],
+            reject: &[],
+        },
+        &[],
+    ),
+    (
         "vcon-forward",
         Kind::Text {
             accept: &["x", " ", "0", "-1"],
