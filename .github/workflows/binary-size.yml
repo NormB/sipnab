@@ -43,6 +43,8 @@ on:
       - 'Cross.toml'
       - 'docker/cross/**'
       - 'website/config.toml'
+      # The capture the measured binary reads.
+      - 'tests/pcap-samples/DTMFsipinfo.pcap'
       - 'scripts/check-binary-size.sh'
       - 'scripts/reproducible-build.sh'
       - 'scripts/split-debuginfo.sh'
@@ -98,6 +100,16 @@ jobs:
         run: |
           mkdir -p dist
           bash scripts/split-debuginfo.sh target/x86_64-unknown-linux-musl/release/sipnab dist/sipnab-dev-x86_64-unknown-linux-musl
+
+      # The link relocates and folds in ways no other target's link does
+      # (`--link-flags` in scripts/reproducible-build.sh), so the result must
+      # start and read a capture here, not first in the release.
+      - name: Run the measured binary
+        run: |
+          bin=target/x86_64-unknown-linux-musl/release/sipnab
+          "$bin" --version
+          "$bin" -N -I tests/pcap-samples/DTMFsipinfo.pcap --json > replay.json
+          grep -c '"method":"INVITE"' replay.json
 
       - name: Enforce published binary size
         run: bash scripts/check-binary-size.sh target/x86_64-unknown-linux-musl/release/sipnab

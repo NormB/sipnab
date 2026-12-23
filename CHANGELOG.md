@@ -20,6 +20,7 @@ entry that carries them.
   - Effect: the HTTP MCP server refuses a request that repeats `Mcp-Session-Id` or `MCP-Protocol-Version`, and answers `404` for an unknown session's `DELETE`.
   - Limit: `rustls` stays at 0.23.48; a 0.23.49 server prefers secp384r1 to the client's order, against [SECURITY.md](SECURITY.md).
 - **The static x86_64 musl binary is smaller, with the same features and commands.**
+  - Effect: 29,131,616 bytes became 27,746,992 in `binary-size.yml` (runs 51149104765 and 51193860600).
   - Effect: a resolved crash frame from this binary can name another function with the same machine code.
   - Docs: [What the report records](docs/troubleshooting.md#what-the-report-records-and-how-we-read-it)
 
