@@ -60,6 +60,24 @@ A run with no drops ends with this line:
 Live capture on 'eth0' finished: 4821003 packets, no drops
 ```
 
+`no drops` covers the whole way from the interface to the `-O` file. sipnab
+can still lose a packet after the kernel captured it. Then the line leaves out
+`no drops`, and a warning says how many packets, and where:
+
+```text
+Captured packets were lost — THIS CAPTURE IS INCOMPLETE: 133 left unread in the
+capture buffer at the stop, 79 left in sipnab's queue at the stop
+```
+
+| Where | Why | What to do |
+|---|---|---|
+| in the capture buffer, in sipnab's queue | A stop reads on for at most three seconds, or until a second stop signal. The rest stays behind. | Send one signal and wait. If three seconds are not enough, give sipnab less work: see [Give sipnab less work](#give-sipnab-less-work). |
+| not written to `-O` | The disk is full, or a write failed. The run exits `1`. | Free the disk, or set `--min-free-disk`. |
+
+Packets that arrive after a stop, or past `--count` and `--autostop filesize`,
+are not lost and not counted. Releases up to 0.5.301 counted none of these, and
+said `no drops`.
+
 ### The two counters mean different things
 
 | Counter | libpcap field | What it means | What fixes it |
@@ -116,6 +134,9 @@ sum of the two does not say which fix applies.
 The REST API and MCP report the same pair on the capture-quality object:
 
 - `kernel_dropped_packets` and `interface_dropped_packets`.
+- `unwritten_packets` counts the captured packets a stop left behind or `-O` did
+  not take. It moves when the capture ends. In Prometheus it is
+  `sipnab_capture_unwritten_packets_total`.
 - They sit beside the `invalid_timestamps`, `undecodable_frames` and
   snapped-frame counts. Those make up the rest of a capture's quality.
 - See [`GET /v1/stats`](@/docs/api.md#get-v1-stats).

@@ -62,6 +62,10 @@
       "labels": [],
       "type": "gauge"
     },
+    "sipnab_capture_unwritten_packets_total": {
+      "labels": [],
+      "type": "counter"
+    },
     "sipnab_diagnosis_total": {
       "labels": [
         "type"

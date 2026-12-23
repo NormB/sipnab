@@ -4427,6 +4427,10 @@ impl BatchRunner {
 
         // 20. Wait for the capture thread to finish
         //     Drop rx first so the capture thread sees a disconnected channel
+        //     and ask it to finish: a source on a silent link sends nothing, so
+        //     it never learned that its receiver was gone, and a run whose
+        //     output failed waited here for the next packet.
+        capture_meter.request_finish();
         drop(rx);
         // A capture thread that returned Err did NOT read its input to the end,
         // so every report below is drawn from a partial view. See
@@ -4434,6 +4438,12 @@ impl BatchRunner {
         if !capture_read_to_end(handle.thread.join()) {
             lp.capture_failed = true;
         }
+        // Every source has ended, so every packet is accounted for.
+        report_capture_end(
+            &capture_meter,
+            lp.ended,
+            self.writer.as_mut().map_or(0, PcapWriter::packets_lost),
+        );
 
         // 20a. The source is fully drained: flip the flag MCP's tail_dialogs
         //      reports as source_exhausted, so a polling client knows no more
@@ -4556,7 +4566,7 @@ impl BatchRunner {
         rx: &capture::channel::PacketRx,
     ) -> std::ops::ControlFlow<()> {
         use std::ops::ControlFlow;
-        if signals::shutdown_requested() {
+        if signals::shutdown_requested() && !lp.keeps_draining(rx, self.writer.is_some()) {
             return ControlFlow::Break(());
         }
 
@@ -4586,9 +4596,14 @@ impl BatchRunner {
                 .as_ref()
                 .and_then(|s| s.mcp_stdio_done.as_ref()),
         ) {
-            tracing::info!("MCP client disconnected — shutting down");
-            signals::request_shutdown();
-            return ControlFlow::Break(());
+            if !signals::shutdown_requested() {
+                tracing::info!("MCP client disconnected — shutting down");
+                signals::request_shutdown();
+            }
+            // The next pass drains what was captured, as for SIGTERM.
+            if !lp.keeps_draining(rx, self.writer.is_some()) {
+                return ControlFlow::Break(());
+            }
         }
 
         self.sweep_if_due(lp);
@@ -4598,15 +4613,24 @@ impl BatchRunner {
         self.poll_keylog_if_due(lp);
 
         let Some(parsed_packets) = self.receive(lp, rx)? else {
-            // No packet within the receive timeout. `--autostop duration` is
+            // No packet within the receive timeout: the output's due rotation
+            // and its last packets do not wait for the next one.
+            if let Some(ref mut w) = self.writer
+                && let Err(e) = w.on_quiet_link()
+            {
+                log_packet_write_error(&e);
+                lp.output_failed = true;
+                lp.ended = LoopEnd::Failed;
+                return ControlFlow::Break(());
+            }
+            // `--autostop duration` is
             // enforced only here, not by the capture source, so the wakeup
             // checks it too; otherwise an idle link ran past the limit until
             // the next packet. `--count` cannot change without a packet, and
             // the source ends the input at `--duration` on its own poll.
-            return if self.autostop_reached(lp.elapsed()) {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
+            return match self.autostop_stop(lp.elapsed(), rx) {
+                None => ControlFlow::Continue(()),
+                Some(stop) => lp.stop_on(stop),
             };
         };
         self.process_packets(lp, &parsed_packets);
@@ -4619,10 +4643,9 @@ impl BatchRunner {
             lp.output_failed = true;
         }
 
-        match self.limit_reached(lp, capture_config) {
+        match self.limit_reached(lp, capture_config, rx) {
             None => ControlFlow::Continue(()),
-            Some(LimitStop::Now) => ControlFlow::Break(()),
-            Some(LimitStop::AfterInput) => finish_after_duration(&mut lp.finish_by, (lp.now)()),
+            Some(stop) => lp.stop_on(stop),
         }
     }
 
@@ -4784,6 +4807,14 @@ impl BatchRunner {
         // quiet live capture never sits on buffered messages.
         if rx.is_empty() {
             lp.sink.flush();
+            if let Some(ref mut w) = self.writer
+                && let Err(e) = w.flush_when_due()
+            {
+                log_packet_write_error(&e);
+                lp.output_failed = true;
+                lp.ended = LoopEnd::Failed;
+                return ControlFlow::Break(());
+            }
         }
         match rx.recv_timeout(std::time::Duration::from_millis(100)) {
             Ok(packet) => match self.ingest(lp, &packet) {
@@ -4905,8 +4936,11 @@ impl BatchRunner {
                 create: crate::new_file::CreateMode::Replace,
             },
         )
-        .map(|w| w.keep_last_splits(self.policy.split_keep))
-        {
+        .map(|w| {
+            w.keep_last_splits(self.policy.split_keep)
+                .rotate_on_signal()
+                .packet_buffered(self.cli.capture_args.packet_buffered)
+        }) {
             Ok(mut w) => {
                 self.write_output_preamble(&mut w);
                 w
@@ -4987,6 +5021,7 @@ impl BatchRunner {
             // to WRITE it used to exit 0, so `sipnab -O out.pcap && process
             // out.pcap` proceeded on a truncated capture.
             lp.output_failed = true;
+            lp.ended = LoopEnd::Failed;
             return std::ops::ControlFlow::Break(());
         }
         std::ops::ControlFlow::Continue(())
@@ -5175,7 +5210,12 @@ impl BatchRunner {
 
     /// Which `--count`, `--duration` or `--autostop` limit has been reached,
     /// and how the loop ends on it; `None` when none has.
-    fn limit_reached(&self, lp: &ReceiveLoop, capture_config: &CaptureConfig) -> Option<LimitStop> {
+    fn limit_reached(
+        &self,
+        lp: &ReceiveLoop,
+        capture_config: &CaptureConfig,
+        rx: &capture::channel::PacketRx,
+    ) -> Option<LimitStop> {
         // Check --count limit
         if let Some(max_count) = capture_config.count
             && lp.total_count >= max_count
@@ -5193,12 +5233,33 @@ impl BatchRunner {
         {
             return Some(LimitStop::AfterInput);
         }
-        self.autostop_reached(elapsed).then_some(LimitStop::Now)
+        self.autostop_stop(elapsed, rx)
     }
 
-    /// Whether an `--autostop` duration or file-size limit has been reached
-    /// after `elapsed` of capture, saying which when one has.
-    fn autostop_reached(&self, elapsed: std::time::Duration) -> bool {
+    /// How the loop ends on an `--autostop` limit after `elapsed` of capture;
+    /// `None` when none has been reached. The file size is exact. The duration
+    /// bounds the capture, so a source that can is asked to finish with what it
+    /// captured before it.
+    fn autostop_stop(
+        &self,
+        elapsed: std::time::Duration,
+        rx: &capture::channel::PacketRx,
+    ) -> Option<LimitStop> {
+        // Already said, and already finishing.
+        if rx.finish_requested() {
+            return Some(LimitStop::AfterInput);
+        }
+        let reached = self.autostop_reached(elapsed)?;
+        if matches!(reached, AutostopReached::Duration(_)) && rx.finishes_on_request() {
+            rx.request_finish();
+            return Some(LimitStop::AfterInput);
+        }
+        Some(LimitStop::Now)
+    }
+
+    /// Which `--autostop` duration or file-size limit has been reached
+    /// after `elapsed` of capture, saying so when one has.
+    fn autostop_reached(&self, elapsed: std::time::Duration) -> Option<AutostopReached> {
         // The file size counts what the run wrote to EVERY file (FILE-1). The
         // TUI's packet thread stops on the same rule.
         let reached = autostop_reached(
@@ -5210,7 +5271,7 @@ impl BatchRunner {
         if let Some(reached) = reached {
             tracing::info!("Autostop: {reached}");
         }
-        reached.is_some()
+        reached
     }
 
     /// Everything the run still holds for stdout and `-O`, written out once
@@ -5245,11 +5306,11 @@ impl BatchRunner {
             lp.output_failed = true;
         }
 
-        // The decrypted export's held frames: a stop discards them (stop means
-        // stop), the end of the input writes them. Then the counts, once.
+        // The decrypted export's held frames, written unless a second stop
+        // signal gave them up. Then the counts, once.
         #[cfg(feature = "tls")]
         if let Some(x) = lp.decrypted_export.take()
-            && !finish_decrypted_export(x, self.writer.as_mut())
+            && !finish_decrypted_export(x, self.writer.as_mut(), signals::stop_insisted())
         {
             lp.output_failed = true;
         }
@@ -5681,11 +5742,14 @@ pub(crate) fn autostop_reached(
 /// `now`: go on reading until [`DURATION_FINISH_GRACE`] after the first time
 /// this is asked, then stop. The input ending stops the loop before that, in
 /// `receive`.
-fn finish_after_duration(
+pub(crate) fn finish_after_duration(
     finish_by: &mut Option<std::time::Instant>,
     now: std::time::Instant,
 ) -> std::ops::ControlFlow<()> {
-    let by = *finish_by.get_or_insert(now + DURATION_FINISH_GRACE);
+    let by = *finish_by.get_or_insert_with(|| {
+        signals::note_stop_begun();
+        now + DURATION_FINISH_GRACE
+    });
     if now >= by {
         std::ops::ControlFlow::Break(())
     } else {
@@ -5752,6 +5816,13 @@ struct ReceiveLoop {
     /// once and reused, so its buffers are allocated once for the run.
     /// See `DeferredEffects`.
     effects: DeferredEffects,
+    /// Why the loop ended, which decides whether what it left queued is lost.
+    ended: LoopEnd,
+    /// Whether the input is a file (`-I`), which a stop does not wait for.
+    reads_file: bool,
+    /// Until when a stopped run goes on reading what was captured before the
+    /// stop; `None` until it is stopped.
+    drain_until: Option<std::time::Instant>,
     /// When the receive loop started, for `--duration` and `--autostop`.
     start: std::time::Instant,
     /// The clock `start` and every limit check read: `Instant::now`, or a
@@ -5807,6 +5878,9 @@ impl ReceiveLoop {
             sink: output::BatchSink::stdout(cli.output_args.line_buffer)
                 .on_first_failure(Box::new(report_first_output_failure)),
             effects,
+            ended: LoopEnd::Input,
+            reads_file: cli.has_input(),
+            drain_until: None,
             start: std::time::Instant::now(),
             now: std::time::Instant::now,
             total_count: 0,
@@ -5828,6 +5902,152 @@ impl ReceiveLoop {
     fn elapsed(&self) -> std::time::Duration {
         (self.now)().saturating_duration_since(self.start)
     }
+
+    /// Whether a run asked to stop still has packets to read that were
+    /// captured before the stop. See [`drains_on`].
+    fn keeps_draining(&mut self, rx: &capture::channel::PacketRx, has_output: bool) -> bool {
+        let goes_on = drains_on(
+            &mut self.drain_until,
+            (self.now)(),
+            rx,
+            (self.reads_file, has_output),
+            signals::stop_insisted(),
+        );
+        if !goes_on {
+            self.ended = LoopEnd::stopped(self.reads_file, has_output);
+        }
+        goes_on
+    }
+
+    /// End the loop, now or once the source has finished, on a limit.
+    fn stop_on(&mut self, stop: LimitStop) -> std::ops::ControlFlow<()> {
+        let step = match stop {
+            LimitStop::Now => std::ops::ControlFlow::Break(()),
+            LimitStop::AfterInput => finish_after_duration(&mut self.finish_by, (self.now)()),
+        };
+        if step.is_break() {
+            self.ended = match stop {
+                LimitStop::Now => LoopEnd::Limit,
+                // A file past `--duration` was not asked for any further.
+                LimitStop::AfterInput => LoopEnd::stopped(self.reads_file, false),
+            };
+        }
+        step
+    }
+}
+
+/// Why a receive loop ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoopEnd {
+    /// The input ended, and every packet of it was read.
+    Input,
+    /// `--count` or `--autostop filesize`: what is still queued came after the
+    /// limit and was never asked for. Also a stopped read of a file with no
+    /// `-O`: what was not read is still in the file.
+    Limit,
+    /// A stop that could not wait for the rest: [`DRAIN_LIMIT`] ran out, or a
+    /// second stop signal came.
+    ///
+    /// [`DRAIN_LIMIT`]: crate::capture::live::DRAIN_LIMIT
+    Stopped,
+    /// The output could not be written.
+    Failed,
+}
+
+impl LoopEnd {
+    /// The end of a stopped loop: a file (`-I`) that nobody saves (no `-O`) is
+    /// read again, not lost.
+    pub(crate) fn stopped(reads_file: bool, has_output: bool) -> Self {
+        if reads_file && !has_output {
+            Self::Limit
+        } else {
+            Self::Stopped
+        }
+    }
+}
+
+/// Whether a receive loop asked to stop at `now` reads on, for the batch loop
+/// and the TUI's packet thread both. The end of the input ends it sooner.
+///
+/// A live source ends its input when it has sent what it captured, so the loop
+/// waits for that. A file (`source.0`) is only read until the queue is empty,
+/// and only for `-O` (`source.1`): it can be read again, and a reader blocked
+/// on a silent pipe never ends its input.
+pub(crate) fn drains_on(
+    drain_until: &mut Option<std::time::Instant>,
+    now: std::time::Instant,
+    rx: &capture::channel::PacketRx,
+    source: (bool, bool),
+    insisted: bool,
+) -> bool {
+    let (reads_file, has_output) = source;
+    let until = *drain_until.get_or_insert(now + crate::capture::live::DRAIN_LIMIT);
+    let owed = !reads_file || (has_output && !rx.is_empty());
+    owed && !insisted && now < until
+}
+
+/// Report the end of the capture: each live source's closing line, and what
+/// was captured and did not reach the output, `not_written` in `-O`'s own
+/// writer. Called once, when every source has ended.
+///
+/// # Side effects
+///
+/// Logs, and adds what was lost to [`crate::capture::UNWRITTEN_PACKETS`], which the
+/// metrics and the run record read.
+pub(crate) fn report_capture_end(
+    meter: &crate::capture::channel::CaptureMeter,
+    ended: LoopEnd,
+    not_written: u64,
+) {
+    let ends = meter.source_ends();
+    let lost = lost_packets(&ends, meter.never_received(), ended, not_written);
+    if let Some((count, _)) = &lost {
+        crate::capture::UNWRITTEN_PACKETS.fetch_add(*count, std::sync::atomic::Ordering::Relaxed);
+    }
+    crate::capture::live::log_capture_end(&ends, lost.as_ref().map(|(_, text)| text.as_str()));
+}
+
+/// What was captured and did not reach the output: how many packets, and the
+/// places they were left. `None` when every one is accounted for.
+fn lost_packets(
+    ends: &[crate::capture::channel::SourceEnd],
+    never_received: u64,
+    ended: LoopEnd,
+    not_written: u64,
+) -> Option<(u64, String)> {
+    use crate::capture::channel::Unread;
+    // Past `--count` and `--autostop filesize` nothing was asked for.
+    let (mut unread, mut exact, mut queued) = (0u64, true, 0u64);
+    if ended != LoopEnd::Limit {
+        queued = never_received;
+        for end in ends {
+            match end.unread {
+                Unread::Exactly(n) => unread += n,
+                Unread::OrMore(n) => {
+                    unread += n;
+                    exact = false;
+                }
+            }
+        }
+    }
+    let count = unread + queued + not_written;
+    if count == 0 && exact {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if unread > 0 || !exact {
+        let least = if exact { "" } else { "at least " };
+        parts.push(format!(
+            "{least}{unread} left unread in the capture buffer at the stop"
+        ));
+    }
+    if queued > 0 {
+        parts.push(format!("{queued} left in sipnab's queue at the stop"));
+    }
+    if not_written > 0 {
+        parts.push(format!("{not_written} not written to -O/--output"));
+    }
+    Some((count, parts.join(", ")))
 }
 
 /// Say on stderr, when it happens, that the per-message output to standard
@@ -5867,16 +6087,17 @@ fn write_decrypted_frames(
     true
 }
 
-/// The decrypted export's held frames at the end of the run: a stop discards
-/// them (stop means stop), the end of the input writes them. Then the
+/// The decrypted export's held frames at the end of the run: written, unless
+/// `give_up` (a second stop signal) discards them. Then the
 /// counts, once. Returns `false` when a held frame could not be written.
 #[cfg(feature = "tls")]
 fn finish_decrypted_export(
     mut x: capture::decrypted_export::DecryptedExport,
     writer: Option<&mut PcapWriter>,
+    give_up: bool,
 ) -> bool {
     let mut written = true;
-    if signals::shutdown_requested() {
+    if give_up {
         x.discard();
     } else if let Some(w) = writer {
         written = write_decrypted_frames(w, x.finish());
@@ -24051,6 +24272,109 @@ mod container_dir_sync_tests {
             1,
             "no staged file is left"
         );
+        Ok(())
+    }
+}
+
+/// What a run says it lost between libpcap and the output.
+#[cfg(test)]
+mod capture_end_tests {
+    use super::{LoopEnd, drains_on, lost_packets};
+    use crate::capture::channel::{SourceEnd, Unread, packet_channel};
+    use std::time::{Duration, Instant};
+
+    type TestError = Box<dyn std::error::Error>;
+
+    fn end(unread: Unread) -> SourceEnd {
+        SourceEnd {
+            device: "eth0".to_string(),
+            read: 100,
+            unread,
+        }
+    }
+
+    #[test]
+    fn nothing_left_anywhere_is_nothing_lost() {
+        for ended in [LoopEnd::Input, LoopEnd::Limit, LoopEnd::Stopped] {
+            assert_eq!(
+                lost_packets(&[end(Unread::Exactly(0))], 0, ended, 0),
+                None,
+                "{ended:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_place_is_named_and_the_sum_is_the_count() -> Result<(), TestError> {
+        let ends = [end(Unread::Exactly(100)), end(Unread::Exactly(33))];
+        let (count, text) = lost_packets(&ends, 79, LoopEnd::Stopped, 1).ok_or("a loss")?;
+        assert_eq!(count, 213, "133 + 79 + 1");
+        assert_eq!(
+            text,
+            "133 left unread in the capture buffer at the stop, 79 left in sipnab's queue \
+             at the stop, 1 not written to -O/--output",
+            "each place is named with its own count"
+        );
+        Ok(())
+    }
+
+    /// Past a count or a size nothing more was asked for, but a failed write
+    /// is a loss all the same.
+    #[test]
+    fn what_came_after_a_limit_is_not_lost() -> Result<(), TestError> {
+        let ends = [end(Unread::Exactly(9))];
+        assert_eq!(
+            lost_packets(&ends, 5, LoopEnd::Limit, 0),
+            None,
+            "the rest was never asked for"
+        );
+        let (count, _) = lost_packets(&ends, 5, LoopEnd::Limit, 2).ok_or("a loss")?;
+        assert_eq!(count, 2, "only the failed writes");
+        Ok(())
+    }
+
+    /// A count that ran out of time says so, even at zero.
+    #[test]
+    fn an_open_count_is_never_nothing_lost() -> Result<(), TestError> {
+        let ends = [end(Unread::OrMore(0))];
+        let (_, text) = lost_packets(&ends, 0, LoopEnd::Stopped, 0).ok_or("a loss")?;
+        assert!(text.starts_with("at least 0 left unread"), "{text}");
+        Ok(())
+    }
+
+    /// A stopped live run reads on until its input ends, its time is up or a
+    /// second signal comes; a stopped file run only for `-O`, and only what is
+    /// queued.
+    #[test]
+    fn a_stopped_run_drains_what_it_owes_and_no_longer() -> Result<(), TestError> {
+        let now = Instant::now();
+        let (tx, rx) = packet_channel(4);
+        let mut until = None;
+        assert!(
+            drains_on(&mut until, now, &rx, (false, false), false),
+            "first asked"
+        );
+        let almost = now + crate::capture::live::DRAIN_LIMIT - Duration::from_millis(1);
+        assert!(
+            drains_on(&mut until, almost, &rx, (false, true), false),
+            "in time"
+        );
+        assert!(
+            !drains_on(&mut until, now, &rx, (false, true), true),
+            "insisted"
+        );
+        let past = now + crate::capture::live::DRAIN_LIMIT;
+        assert!(
+            !drains_on(&mut until, past, &rx, (false, true), false),
+            "time is up"
+        );
+
+        let file = |output, rx: &_| drains_on(&mut None, now, rx, (true, output), false);
+        assert!(!file(true, &rx), "nothing queued");
+        let packet = crate::capture::Packet::new(chrono::Utc::now(), vec![0], 1, 1, None, 1);
+        tx.send(packet).map_err(|e| format!("{e:?}"))?;
+        assert!(file(true, &rx), "one queued for -O");
+        assert!(!file(false, &rx), "nobody saves it, and the file has it");
         Ok(())
     }
 }

@@ -2374,6 +2374,15 @@
           "value": "<FILE>",
           "values": null
         },
+        "--packet-buffered": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-U",
+          "value": null,
+          "values": null
+        },
         "--panic-selftest": {
           "default": null,
           "env": null,

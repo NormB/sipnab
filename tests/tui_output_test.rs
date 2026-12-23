@@ -240,11 +240,11 @@ fn the_tui_copies_tls_as_captured_and_counts_it() -> Result<(), TestError> {
 }
 
 #[test]
-fn a_stopped_tui_writes_nothing_it_held_and_says_so() -> Result<(), TestError> {
+fn a_tui_that_gives_up_writes_nothing_it_held_and_says_so() -> Result<(), TestError> {
     let r = tui_run(&sdes_call_frames()?, "decrypted", false, true)?;
     assert!(
         r.frames.is_empty(),
-        "stop means stop: {} frames written",
+        "given up, yet {} frames were written",
         r.frames.len()
     );
     let summary = r.summary.ok_or("a counts line")?;

@@ -18,7 +18,7 @@ use crate::rtp::stream_store::StreamStore;
 use crate::signals;
 use crate::sip::dialog_store::DialogStore;
 
-use super::batch::CapturePolicy;
+use super::batch::{CapturePolicy, LoopEnd};
 
 /// Account for one received packet against the `--count` limit, honoring the
 /// pause state.
@@ -674,6 +674,7 @@ pub fn run_tui_mode(
     // the queue depth too, and with this behind that feature both published a
     // confident `0` for a queue they could not see.
     let capture_meter = Some(rx.meter());
+    let end_meter = rx.meter();
     // The same meter, for the HEP senders view: a `-L` listener hangs its
     // roster on it once the capture starts, and the view reads it each frame.
     let tui_capture_meter = capture_meter.clone();
@@ -881,6 +882,7 @@ pub fn run_tui_mode(
         actions,
         action_trail,
         processing_thread,
+        meter: end_meter,
         relay_thread: relay.thread,
         handle,
     }
@@ -895,8 +897,10 @@ struct TuiRunEnd {
     actions: crate::security::actions::Actions,
     /// The action trail, closed after the actions stop.
     action_trail: Option<Arc<crate::tui::action_trail::ActionTrail>>,
-    /// The packet processing thread.
-    processing_thread: std::thread::JoinHandle<()>,
+    /// The packet processing thread, which returns how the capture ended.
+    processing_thread: std::thread::JoinHandle<PacketsEnd>,
+    /// The packet channel's meter, for what the capture left behind.
+    meter: crate::capture::channel::CaptureMeter,
     /// The rtpengine reconciler thread, when one runs.
     relay_thread: Option<std::thread::JoinHandle<()>>,
     /// The capture handle, dropped last.
@@ -935,7 +939,12 @@ impl TuiRunEnd {
         // Signal shutdown and wait for threads
         // The TUI has exited; signal shutdown so processing thread stops
         signals::request_shutdown();
-        join_tui_threads(self.processing_thread, self.relay_thread);
+        let packets = join_tui_threads(self.processing_thread, self.relay_thread);
+        if let Some(packets) = packets
+            && capture_thread_ended(&self.handle)
+        {
+            crate::app::batch::report_capture_end(&self.meter, packets.0, packets.1);
+        }
 
         // The stores are final: what the fleet member still holds goes to
         // its center, or waits in its spool for the next start.
@@ -957,18 +966,39 @@ impl TuiRunEnd {
     }
 }
 
-/// Join the processing thread, then the reconciler thread, reporting a
-/// panic in either.
-fn join_tui_threads(
-    processing_thread: std::thread::JoinHandle<()>,
-    relay_thread: Option<std::thread::JoinHandle<()>>,
-) {
-    if let Err(e) = processing_thread.join() {
-        tracing::error!(
-            "Processing thread panicked: {}",
-            crate::crash::panic_message(e.as_ref())
-        );
+/// How the packet thread ended, and how many packets `-O` did not get.
+type PacketsEnd = (LoopEnd, u64);
+
+/// Whether the capture thread has ended, after waiting for it as long as a
+/// live source takes to count what it leaves. A file reader blocked on a pipe
+/// does not end, and the TUI does not wait for it: then nothing is reported,
+/// `no drops` included.
+fn capture_thread_ended(handle: &capture::CaptureHandle) -> bool {
+    let by = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while !handle.thread.is_finished() {
+        if std::time::Instant::now() >= by {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
+    true
+}
+
+/// Join the processing thread, then the reconciler thread, reporting a
+/// panic in either. Returns what the processing thread did.
+fn join_tui_threads<T>(
+    processing_thread: std::thread::JoinHandle<T>,
+    relay_thread: Option<std::thread::JoinHandle<()>>,
+) -> Option<T> {
+    let processed = processing_thread
+        .join()
+        .inspect_err(|e| {
+            tracing::error!(
+                "Processing thread panicked: {}",
+                crate::crash::panic_message(e.as_ref())
+            );
+        })
+        .ok();
 
     // ONLY after the processing thread is joined. It owned the only sink, so
     // its exit is what drops the sink, closes the hand-off queue and ends the
@@ -979,6 +1009,7 @@ fn join_tui_threads(
     {
         tracing::warn!("the rtpengine reconciler thread panicked");
     }
+    processed
 }
 
 /// The operator's action trail (`--tui-audit-file`), opened with its first
@@ -1299,7 +1330,7 @@ struct TuiProcessorInputs {
 /// # Side effects
 ///
 /// Exits the process (code 1) when the thread cannot be spawned.
-fn spawn_tui_processor(inputs: TuiProcessorInputs) -> std::thread::JoinHandle<()> {
+fn spawn_tui_processor(inputs: TuiProcessorInputs) -> std::thread::JoinHandle<PacketsEnd> {
     let spawned = std::thread::Builder::new()
         .name("tui-processor".to_string())
         .spawn(move || TuiProcessor::new(inputs).run());
@@ -1335,6 +1366,8 @@ struct TuiProcessor {
     max_count: Option<u64>,
     /// `--duration`.
     duration: Option<std::time::Duration>,
+    /// Whether the input is a file (`-I`), which a stop does not wait for.
+    reads_file: bool,
     /// Whether the run has been asked to stop: the process-wide flag, read
     /// through a function so a test can drive the loop without it.
     shutdown: fn() -> bool,
@@ -1348,6 +1381,17 @@ struct TuiProcessor {
     autostop: (Option<std::time::Duration>, Option<u64>),
     /// Where an `--autostop` stop is reported for the status line.
     status_feed: Option<crate::tui::StatusFeed>,
+}
+
+/// When the packet loop started, and until when it reads on once it is asked to
+/// end.
+struct TuiClock {
+    /// The start of the loop, for `--duration` and `--autostop`.
+    start: std::time::Instant,
+    /// The end of the drain after a stop; `None` until one is asked for.
+    drain_until: Option<std::time::Instant>,
+    /// The end of the wait for the source after a time limit.
+    finish_by: Option<std::time::Instant>,
 }
 
 impl TuiProcessor {
@@ -1376,6 +1420,7 @@ impl TuiProcessor {
             dialogs: inputs.dialogs,
             max_count: inputs.max_count,
             duration: inputs.duration,
+            reads_file: cli.has_input(),
             shutdown: signals::shutdown_requested,
             now: std::time::Instant::now,
             source_exhausted: inputs.source_exhausted,
@@ -1385,65 +1430,119 @@ impl TuiProcessor {
     }
 
     /// Process packets until a stop condition, then close the output.
-    fn run(mut self) {
-        let sweep_interval = std::time::Duration::from_secs(5);
-        let start = (self.now)();
+    fn run(mut self) -> PacketsEnd {
+        let mut clock = TuiClock {
+            start: (self.now)(),
+            drain_until: None,
+            finish_by: None,
+        };
         let mut total_count: u64 = 0;
-
-        loop {
-            if (self.shutdown)() {
-                break;
+        let ended = loop {
+            match self.step(&mut clock, &mut total_count) {
+                std::ops::ControlFlow::Continue(()) => {}
+                std::ops::ControlFlow::Break(ended) => break ended,
             }
+        };
+        self.close();
+        (ended, self.thread.output.packets_lost())
+    }
 
-            self.sweep_if_due(sweep_interval);
-
-            let packet = match self.rx.recv_timeout(std::time::Duration::from_millis(50)) {
-                Ok(pkt) => pkt,
-                // No packet within the timeout: `--autostop duration` is
-                // checked on this wakeup too, or an idle link ran past it.
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                    if self.autostop_reached((self.now)().saturating_duration_since(start)) {
-                        break;
-                    }
-                    continue;
-                }
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-            };
-
-            // Offline, this packet's timestamp is what "now" means to the
-            // next sweep. Recorded before parsing so undecoded traffic
-            // still advances the clock.
-            self.sweep_clock.observe(packet.timestamp);
-
-            // Load the pause state once per packet. A paused capture keeps
-            // writing to the pcap and advancing reassembly (to prevent
-            // buffer overflow and keep TCP reassembly consistent), but its
-            // packets are neither analyzed nor counted toward --count.
-            let is_paused = self.paused.load(std::sync::atomic::Ordering::Relaxed);
-
-            if let Err(e) = self.process(&packet, is_paused) {
-                tracing::error!("{e}");
-                break;
-            }
-
-            if count_and_check_limit(is_paused, &mut total_count, self.max_count) {
-                break;
-            }
-
-            let elapsed = (self.now)().saturating_duration_since(start);
-            if self.duration.is_some_and(|d| elapsed >= d) {
-                break;
-            }
-
-            if self.autostop_reached(elapsed) {
-                break;
-            }
+    /// One pass of the loop: the stop check, the sweep, one receive, the
+    /// packet, and the limits. `Break` says why the loop ends.
+    fn step(
+        &mut self,
+        clock: &mut TuiClock,
+        total_count: &mut u64,
+    ) -> std::ops::ControlFlow<LoopEnd> {
+        use std::ops::ControlFlow;
+        let has_output = self.thread.output.path.is_some();
+        if (self.shutdown)()
+            && !crate::app::batch::drains_on(
+                &mut clock.drain_until,
+                (self.now)(),
+                &self.rx,
+                (self.reads_file, has_output),
+                signals::stop_insisted(),
+            )
+        {
+            return ControlFlow::Break(LoopEnd::stopped(self.reads_file, has_output));
         }
 
-        // A stop (quitting the TUI, a signal) discards what the decrypted
-        // export still holds; the end of an input writes it.
+        self.sweep_if_due(std::time::Duration::from_secs(5));
+
+        let Some(packet) = self.receive(clock)? else {
+            return ControlFlow::Continue(());
+        };
+
+        // Offline, this packet's timestamp is what "now" means to the
+        // next sweep. Recorded before parsing so undecoded traffic
+        // still advances the clock.
+        self.sweep_clock.observe(packet.timestamp);
+
+        // Load the pause state once per packet. A paused capture keeps
+        // writing to the pcap and advancing reassembly (to prevent
+        // buffer overflow and keep TCP reassembly consistent), but its
+        // packets are neither analyzed nor counted toward --count.
+        let is_paused = self.paused.load(std::sync::atomic::Ordering::Relaxed);
+
+        if let Err(e) = self.process(&packet, is_paused) {
+            return ControlFlow::Break(output_failed(&e));
+        }
+
+        if count_and_check_limit(is_paused, total_count, self.max_count) {
+            return ControlFlow::Break(LoopEnd::Limit);
+        }
+
+        let elapsed = (self.now)().saturating_duration_since(clock.start);
+        if self.duration.is_some_and(|d| elapsed >= d) {
+            // A live device stops itself at the same limit, then sends what it
+            // captured and ends its input.
+            if self.rx.finishes_on_request() {
+                return self.finish(clock);
+            }
+            return ControlFlow::Break(LoopEnd::stopped(self.reads_file, false));
+        }
+        self.autostop_step(elapsed, clock)
+    }
+
+    /// Wait up to 50 ms for the next packet. As in the batch loop, a queue
+    /// that ran empty flushes `-O`, and an idle link rotates it and flushes the
+    /// rest. `Continue(None)` when nothing came.
+    fn receive(
+        &mut self,
+        clock: &mut TuiClock,
+    ) -> std::ops::ControlFlow<LoopEnd, Option<capture::Packet>> {
+        use std::ops::ControlFlow;
+        if self.rx.is_empty()
+            && let Err(e) = self.thread.output.flush_when_due()
+        {
+            return ControlFlow::Break(output_failed(&e));
+        }
+        match self.rx.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(packet) => ControlFlow::Continue(Some(packet)),
+            // No packet within the timeout: `--autostop duration` is
+            // checked on this wakeup too, or an idle link ran past it.
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                if let Err(e) = self.thread.output.on_quiet_link() {
+                    return ControlFlow::Break(output_failed(&e));
+                }
+                let elapsed = (self.now)().saturating_duration_since(clock.start);
+                self.autostop_step(elapsed, clock)?;
+                ControlFlow::Continue(None)
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                ControlFlow::Break(LoopEnd::Input)
+            }
+        }
+    }
+
+    /// Close the output once the loop has ended.
+    fn close(&mut self) {
+        // Nothing more is read, so no source needs to go on capturing.
+        self.rx.request_finish();
+        // A second stop signal gives up what the decrypted export still holds.
         let stopped = (self.shutdown)();
-        if let Some(line) = self.thread.output.close(stopped) {
+        if let Some(line) = self.thread.output.close(signals::stop_insisted()) {
             tracing::info!("sipnab: {line}");
         }
         // The input is over and no more dialogs arrive, which the servers
@@ -1455,14 +1554,44 @@ impl TuiProcessor {
         }
     }
 
-    /// Whether `--autostop` has been reached after `elapsed` of capture, by
+    /// Read on until the source ends its input, for a bounded time.
+    fn finish(&self, clock: &mut TuiClock) -> std::ops::ControlFlow<LoopEnd> {
+        crate::app::batch::finish_after_duration(&mut clock.finish_by, (self.now)())
+            .map_break(|()| LoopEnd::Stopped)
+    }
+
+    /// End the loop on an `--autostop` limit reached after `elapsed`, by the
+    /// headless run's rule: the file size at once, the duration once a source
+    /// that can has sent what it captured before it.
+    fn autostop_step(
+        &self,
+        elapsed: std::time::Duration,
+        clock: &mut TuiClock,
+    ) -> std::ops::ControlFlow<LoopEnd> {
+        use crate::app::batch::AutostopReached;
+        if !self.rx.finish_requested() {
+            let Some(reached) = self.autostop_reached(elapsed) else {
+                return std::ops::ControlFlow::Continue(());
+            };
+            if !matches!(reached, AutostopReached::Duration(_)) || !self.rx.finishes_on_request() {
+                return std::ops::ControlFlow::Break(LoopEnd::Limit);
+            }
+            self.rx.request_finish();
+        }
+        self.finish(clock)
+    }
+
+    /// Which `--autostop` limit has been reached after `elapsed` of capture, by
     /// the headless run's rule (FILE-1-TUI-AUTOSTOP); the thread then stops,
     /// which closes `-O`.
     ///
     /// # Side effects
     ///
     /// When a limit is reached, logs it and queues its status-line message.
-    fn autostop_reached(&self, elapsed: std::time::Duration) -> bool {
+    fn autostop_reached(
+        &self,
+        elapsed: std::time::Duration,
+    ) -> Option<crate::app::batch::AutostopReached> {
         let reached = crate::app::batch::autostop_reached(
             self.autostop.0,
             self.autostop.1,
@@ -1475,7 +1604,7 @@ impl TuiProcessor {
                 feed.push(autostop_status(reached, self.thread.output.path.is_some()));
             }
         }
-        reached.is_some()
+        reached
     }
 
     /// Sweep reassembly and compact idle dialogs when the sweep is due.
@@ -1540,6 +1669,8 @@ pub struct TuiOutput {
     mode: PcapExportMode,
     /// Rotation: bytes, duration, files kept.
     split: (Option<u64>, Option<std::time::Duration>, Option<u32>),
+    /// `--packet-buffered`.
+    packet_buffered: bool,
     /// The PCAP-NG interface name: the capture device, or the input file.
     capture_source: Option<String>,
     /// `--keylog`, for `encrypted+dsb`.
@@ -1573,6 +1704,7 @@ impl TuiOutput {
             pcapng: cli.capture_args.pcapng,
             mode,
             split,
+            packet_buffered: cli.capture_args.packet_buffered,
             // Record the capture source as the pcapng interface name
             // (SNB-0001): the capture device for live, input for replay.
             capture_source: cli
@@ -1623,8 +1755,11 @@ impl TuiOutput {
                     create: crate::new_file::CreateMode::Replace,
                 },
             )
-            .map(|w| w.keep_last_splits(self.split.2))
-            {
+            .map(|w| {
+                w.keep_last_splits(self.split.2)
+                    .rotate_on_signal()
+                    .packet_buffered(self.packet_buffered)
+            }) {
                 Ok(mut w) => {
                     // Write DSB with keylog content if mode requires it
                     if let Some(ref keylog_path) = self.keylog
@@ -1660,10 +1795,7 @@ impl TuiOutput {
         if let Some(ref mut w) = self.writer
             && let Err(e) = w.write(packet)
         {
-            anyhow::bail!(
-                "Failed to write packet: {}",
-                crate::capture::writer::describe_output_error(&e, crate::privilege::dropped_to())
-            );
+            return Err(output_failure(&e));
         }
         Ok(())
     }
@@ -1674,32 +1806,48 @@ impl TuiOutput {
         self.writer.as_ref().map(PcapWriter::run_bytes_written)
     }
 
+    /// Flush `-O` when a flush is due; see `PcapWriter::flush_when_due`.
+    fn flush_when_due(&mut self) -> anyhow::Result<()> {
+        self.writer
+            .as_mut()
+            .map_or(Ok(()), PcapWriter::flush_when_due)
+            .map_err(|e| output_failure(&e))
+    }
+
+    /// Rotate `-O` when due and flush it; see `PcapWriter::on_quiet_link`.
+    fn on_quiet_link(&mut self) -> anyhow::Result<()> {
+        self.writer
+            .as_mut()
+            .map_or(Ok(()), PcapWriter::on_quiet_link)
+            .map_err(|e| output_failure(&e))
+    }
+
+    /// Packets given to `-O` that are not in it. Final after
+    /// [`close`](Self::close).
+    fn packets_lost(&mut self) -> u64 {
+        self.writer.as_mut().map_or(0, PcapWriter::packets_lost)
+    }
+
     /// Write what the decrypted export has held long enough.
     fn drain(&mut self) -> anyhow::Result<()> {
         #[cfg(feature = "tls")]
         if let (Some(x), Some(w)) = (self.export.as_mut(), self.writer.as_mut()) {
             for frame in x.ready() {
                 if let Err(e) = crate::capture::decrypted_export::write_frame(w, &frame) {
-                    anyhow::bail!(
-                        "Failed to write packet: {}",
-                        crate::capture::writer::describe_output_error(
-                            &e,
-                            crate::privilege::dropped_to()
-                        )
-                    );
+                    return Err(output_failure(&e));
                 }
             }
         }
         Ok(())
     }
 
-    /// Close at the end of a run. `stopped` (a signal, quitting the TUI)
+    /// Close at the end of a run. `give_up` (a second stop signal)
     /// discards what the decrypted export still holds; otherwise it is
     /// written. Returns the decrypted export's counts line, when there is one.
-    pub fn close(&mut self, stopped: bool) -> Option<String> {
+    pub fn close(&mut self, give_up: bool) -> Option<String> {
         #[cfg(feature = "tls")]
         let summary = self.export.take().map(|mut x| {
-            if stopped {
+            if give_up {
                 x.discard();
             } else if let Some(ref mut w) = self.writer {
                 for frame in x.finish() {
@@ -1719,7 +1867,7 @@ impl TuiOutput {
         });
         #[cfg(not(feature = "tls"))]
         let summary = {
-            let _ = stopped;
+            let _ = give_up;
             None
         };
         // Flush the output writer explicitly: BufWriter's Drop discards flush
@@ -1738,6 +1886,20 @@ impl TuiOutput {
         }
         summary
     }
+}
+
+/// Log why the packet thread cannot go on: `-O` failed.
+fn output_failed(e: &anyhow::Error) -> LoopEnd {
+    tracing::error!("{e}");
+    LoopEnd::Failed
+}
+
+/// The error a failed write of `-O` stops the packet thread with.
+fn output_failure(e: &anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!(
+        "Failed to write packet: {}",
+        crate::capture::writer::describe_output_error(e, crate::privilege::dropped_to())
+    )
 }
 
 /// The TUI's media-decryption state: SRTP (`--srtp-keys` and SDES keys from
@@ -3660,9 +3822,9 @@ mod processor_tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("out.pcap");
         let cli = cli_from(&["-O", &path.to_string_lossy()]);
-        let (mut p, _) = processor(&cli, three_invites()?, (None, None), None)?;
+        let (mut p, _) = processor(&cli, Vec::new(), (None, None), None)?;
         let feed = crate::tui::StatusFeed::default();
-        p.autostop = (None, Some(1));
+        p.autostop = (Some(std::time::Duration::from_secs(3600)), Some(1));
         p.status_feed = Some(feed.clone());
         p.shutdown = || true;
         p.run();
@@ -4302,6 +4464,9 @@ mod processor_tests {
         IDLE_RUN.with(|c| c.set((case.step, 0)));
         p.now = crate::test_utils::test_clock_now;
         p.shutdown = idle_pass;
+        // No source ends this open channel, so the stand-in stop does not wait
+        // for one: on a clock that stands still it would wait for good.
+        p.reads_file = true;
         p.run();
         drop(tx);
         // The loop's own passes, without the one read after it ended.

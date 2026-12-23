@@ -330,10 +330,10 @@ sipnab handles four signals:
 
 | Signal | What sipnab does |
 |---|---|
-| `SIGTERM` (`systemctl stop`) | Stops capturing, flushes the open `-O` file, prints the end-of-run summary, and exits 0. |
+| `SIGTERM` (`systemctl stop`) | Stops capturing, writes what it captured before the signal to the `-O` file, for at most three seconds, closes the file, prints the end-of-run summary, and exits 0. A second signal, 200 ms or more after the first, ends the writing at once. |
 | `SIGINT` (Ctrl-C) | The same as `SIGTERM`. |
 | `SIGHUP` | The same stop as `SIGTERM`, then exits 129. |
-| `SIGUSR1` | Starts a new `-O` file at the next captured packet. |
+| `SIGUSR1` | Closes the open `-O` file and starts the next. |
 
 A stop under systemd ends with lines such as these:
 
@@ -431,10 +431,15 @@ INFO sipnab::capture::writer: Rotating output to '/root/cap/sip_00001.pcap' (seq
 INFO sipnab::capture::writer: Rotating output to '/root/cap/sip_00002.pcap' (seq=2, wrote 578 bytes in 2.027884822s)
 ```
 
-- The new file opens when the next packet arrives, not when the signal does.
-  On an idle link the file named in the last line appears later.
-- sipnab buffers the open file. It can read as 0 bytes until sipnab flushes it at
-  the next rotation or at the stop.
+- The new file opens within about a tenth of a second, also on an idle link.
+  By then the file before it is complete.
+  - Releases up to 0.5.301 waited for the next packet.
+- A signal with nothing captured since the last one rotates too, and leaves a
+  valid file with no packets.
+- A captured packet is in the open file within about a tenth of a second.
+  `--packet-buffered` writes each one as it arrives.
+- [Record in a script](@/docs/cookbook.md#record-in-a-script) shows how to rotate
+  between the steps of a test.
 - To rotate by size or time instead, use `--split filesize:N` or
   `--split duration:N`, and `--split-keep N` to delete the oldest files. See
   [Run a capture that stops on its own](@/docs/cookbook.md#run-a-capture-that-stops-on-its-own).

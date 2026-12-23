@@ -131,7 +131,7 @@ resource.
 
 | Bundle | Tools | Bytes (default) | Bytes with output schemas |
 |---|---|---|---|
-| core | 9 | 12,959 | 62,752 |
+| core | 9 | 12,959 | 62,965 |
 | signaling | 22 | 24,046 | 80,515 |
 | captures | 11 | 12,723 | 30,259 |
 | security | 6 | 10,057 | 10,057 |
@@ -141,7 +141,7 @@ resource.
 | server | 8 | 5,992 | 40,033 |
 | vcon | 7 | 10,913 | 35,973 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,455 | 347,282 |
+| full | 82 | 94,455 | 347,495 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.

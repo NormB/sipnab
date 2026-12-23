@@ -14,9 +14,10 @@
 //!
 //! A [`Breaker`] is a small thread beside the capture that watches the same
 //! stop conditions the loop checks and calls `pcap_breakloop` when one holds.
-//! libpcap then returns `PCAP_ERROR_BREAK` from the blocked read, which the
-//! loop treats as a clean stop. It stops immediately: a stop never waits for
-//! more traffic, and nothing still queued is kept.
+//! libpcap then returns `PCAP_ERROR_BREAK` from the blocked read, and the loop
+//! drains what was captured before the stop. A drain reads until nothing more
+//! comes, and that last read blocks too, so the breaker goes on breaking at
+//! every interval until the capture drops it.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +34,7 @@ pub(crate) fn stop_due(shutdown: bool, elapsed: Duration, duration: Option<Durat
     shutdown || duration.is_some_and(|limit| elapsed >= limit)
 }
 
-/// A thread that calls `breakloop` once `should_stop` holds, and is joined
+/// A thread that calls `breakloop` while `should_stop` holds, and is joined
 /// when dropped.
 pub(crate) struct Breaker {
     /// Set when the capture ends by itself, so the thread exits without
@@ -44,8 +45,8 @@ pub(crate) struct Breaker {
 }
 
 impl Breaker {
-    /// Watch `should_stop` every `interval`, and call `breakloop` once, the
-    /// first time it holds.
+    /// Watch `should_stop` every `interval`, and call `breakloop` each time it
+    /// holds, until dropped.
     pub(crate) fn spawn(
         name: String,
         should_stop: impl Fn() -> bool + Send + 'static,
@@ -60,7 +61,6 @@ impl Breaker {
             while !watching.load(Ordering::Acquire) {
                 if should_stop() {
                     breakloop();
-                    return;
                 }
                 std::thread::park_timeout(interval);
             }
@@ -151,8 +151,21 @@ mod tests {
             assert!(Instant::now() < by, "the stop request never broke the read");
             std::thread::sleep(Duration::from_millis(5));
         }
+        // The drain after the stop ends in a read that blocks the same way, so
+        // one break is not enough.
+        let by = Instant::now() + Duration::from_secs(5);
+        while calls.load(Ordering::Acquire) < 3 {
+            assert!(Instant::now() < by, "the breaker stopped breaking");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         drop(breaker);
-        assert_eq!(calls.load(Ordering::Acquire), 1, "break exactly once");
+        let after = calls.load(Ordering::Acquire);
+        std::thread::sleep(TICK * 5);
+        assert_eq!(
+            calls.load(Ordering::Acquire),
+            after,
+            "a dropped breaker breaks nothing"
+        );
     }
 
     /// A capture that ends by itself (a count reached, a file exhausted) drops

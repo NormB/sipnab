@@ -1186,6 +1186,8 @@ With TLS decryption, `--pcap-export-mode` controls whether decryption secrets
 
 [Examples](examples.md) shows it. Rotation: `--split filesize:N` /
 `--split duration:N`, or SIGUSR1 on demand.
+[Record in a script](examples.md#record-in-a-script) covers a file another
+program reads while it grows.
 
 pcapng timestamps are nanosecond-resolution. sipnab declares this with
 `if_tsresol=9` in the Interface Description Block.

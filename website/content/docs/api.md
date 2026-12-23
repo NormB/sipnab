@@ -3223,7 +3223,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 59 Prometheus metrics. The listener that serves them is off
+sipnab exports 60 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -4130,6 +4130,7 @@ console.log(`PDD p50: ${timing.pdd_p50_ms}ms, p95: ${timing.pdd_p95_ms}ms`);
   "capture_quality": {
     "kernel_dropped_packets": 0,
     "interface_dropped_packets": 0,
+    "unwritten_packets": 0,
     "invalid_timestamps": 0,
     "undecodable_frames": 0,
     "snapped_frames": 0,
@@ -4364,13 +4365,16 @@ from. Read it before the counts, not after. With `degraded` true:
 - the `timing` percentiles may rest
   on substituted clock readings.
 
-The three counters stay apart because their remedies disagree:
+The four counters stay apart because their remedies disagree:
 
 - **`kernel_dropped_packets`** — the capture ring was full when the packet
   arrived. Raise `-B`/`--buffer`, narrow the BPF filter, or cut `--snaplen`.
 - **`interface_dropped_packets`** — the NIC or its driver discarded the packet
   before libpcap saw it. Look at the NIC, the driver or the mirror. **A bigger
   buffer cannot recover these.**
+- **`unwritten_packets`** — libpcap had the packet and the output does not. A stop
+  left it behind, or sipnab could not write it to `-O`. It moves when the capture
+  ends. See [Are you dropping packets?](@/docs/tuning-capture.md#are-you-dropping-packets).
 - **`invalid_timestamps`** — the pcap timestamp was unusable. So the packet
   carries the wall clock instead. Nothing went missing. But treat post-dial delay,
   jitter, MOS and duration for this run as unreliable.
@@ -4442,13 +4446,13 @@ Neither `snapped_frames`, `incomplete_ip_datagrams` nor any of those four
 counts toward `degraded`.
 It stays a statement about packets this host lost.
 
-`degraded` is `true` when any of the three is non-zero.
+`degraded` is `true` when any of the four is non-zero.
 
 - `false` means nothing
   was *observed* to go wrong.
 - It does not mean the capture provably saw every packet.
 - Loss upstream of the capture point is invisible to
-  all three counters. Examples:
+  all of them. Examples:
   - an oversubscribed SPAN port,
   - a tap mirroring one direction,
   - a filter that excluded the traffic.

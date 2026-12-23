@@ -188,7 +188,12 @@ Both signals matter, and neither is redundant.
   - So on a silent link the flag check is never reached.
   - For that read, the capture's `capture-stop:<device>` thread sees the same flag
     and calls `pcap_breakloop`.
-  - The loop takes the broken read as a stop.
+  - The loop goes back to its flag check, and the thread breaks each later read
+    that blocks until the capture ends.
+- After the flag, a live capture sends what the kernel captured before it.
+  - It stops the kernel from adding more, then reads until the buffer is empty,
+    for at most `DRAIN_LIMIT`.
+  - A dropped receiver ends that at once, and the capture counts what it leaves.
 - The join has no timeout.
   - That matches the one the batch receive loop already performs at end of capture.
 - A HEP listener blocked on its socket returns in milliseconds rather than hanging it.

@@ -96,13 +96,13 @@ decisions downstream read the source as a scalar:
 
 ### 2.3 How a packet reaches the pipeline
 
-Every reader — `capture_live_fanout` ([`src/capture/live.rs:291`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L291)<!-- "/// [`crate::capture::fanout`]" -->), `capture_files`
-([`src/capture/file.rs:617`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L617)<!-- "/// packets in replay mode, checks the global shutdown flag, and logs progress." -->), `capture_hep` ([`src/capture/hep.rs:3722`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L3722)<!-- "/// backpressure);" -->), the
+Every reader — `capture_live_fanout` ([`src/capture/live.rs:315`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L315)<!-- "/// [`crate::capture::fanout`]" -->), `capture_files`
+([`src/capture/file.rs:617`](https://github.com/NormB/sipnab/blob/main/src/capture/file.rs#L617)<!-- "/// packets in replay mode, checks the global shutdown flag, and logs progress." -->), `capture_hep` ([`src/capture/hep.rs:3738`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L3738)<!-- "/// backpressure);" -->), the
 uprobe reader — builds a `Packet` ([`src/capture/packet.rs:864`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L864)<!-- "pub struct Packet" -->) and calls
-`tx.send(..)`. `PacketTx` derives `Clone` ([`src/capture/channel.rs:216`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L216)<!-- "pub struct PacketTx" -->), and the
+`tx.send(..)`. `PacketTx` derives `Clone` ([`src/capture/channel.rs:301`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L301)<!-- "pub struct PacketTx" -->), and the
 channel is an unbounded crossbeam queue guarded by a bounded slot semaphore
-([`src/capture/channel.rs:278`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L278)<!-- "fn channel_with_slots(slots:" -->). The consumer is the batch receive loop at
-[`src/app/batch.rs:4788`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4788)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100)) {" -->, which stops when the channel disconnects — that
+([`src/capture/channel.rs:363`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L363)<!-- "fn channel_with_slots(slots:" -->). The consumer is the batch receive loop at
+[`src/app/batch.rs:4819`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4819)<!-- "match rx.recv_timeout(std::time::Duration::from_millis(100)) {" -->, which stops when the channel disconnects — that
 is, when the last sender clone drops.
 
 **A second source joins here and nowhere else.** The channel is already
@@ -110,7 +110,7 @@ many-producer, the receive loop already ends on the last producer, and the
 parser already tells the two kinds of packet apart:
 
 - `Packet::interface` ([`src/capture/packet.rs:864`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L864)<!-- "pub struct Packet" -->) is a `SourceName` (an `Arc<str>` when this was written) naming the
-  source. Live capture sets the device name ([`src/capture/live.rs:588`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L588)<!-- "interface_name: Some(crate::capture::packet::SourceName::interned( &fanout_source_name(device, socket_index)," -->); the
+  source. Live capture sets the device name ([`src/capture/live.rs:612`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L612)<!-- "interface_name: Some(crate::capture::packet::SourceName::interned( &fanout_source_name(device, socket_index)," -->); the
   HEP listener sets `hep:<capture-id>@<peer>` via `hep_source_label`
   ([`src/capture/hep_roster.rs:229`](https://github.com/NormB/sipnab/blob/main/src/capture/hep_roster.rs#L229)<!-- "pub fn hep_source_label(capture_id:" -->) and `hep_to_packet` ([`src/capture/hep.rs:134`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L134)<!-- "/// * `hep` —" -->).
 - `ParsedPacket` ([`src/capture/parse.rs:172`](https://github.com/NormB/sipnab/blob/main/src/capture/parse.rs#L172)<!-- "#[derive(Debug, Clone)] pub struct ParsedPacket {" -->) carries an `input_origin`
@@ -258,7 +258,7 @@ compliant proxy keeps an unanswered INVITE transaction alive.
 *sender's* clock, read from the `TS_SEC`/`TS_USEC` chunks by `parse_hep_v3`
 ([`src/capture/hep.rs:1182`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L1182)<!-- "/// declared length" --> onward) and carried verbatim into `Packet::timestamp`
 by `hep_to_packet` ([`src/capture/hep.rs:134`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L134)<!-- "/// * `hep` —" -->). A live packet's timestamp comes
-from the local kernel (`pcap_ts_to_chrono`, [`src/capture/live.rs:1282`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1282)<!-- "/// [`capture_time`]." -->). Two
+from the local kernel (`pcap_ts_to_chrono`, [`src/capture/live.rs:1623`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1623)<!-- "/// [`capture_time`]." -->). Two
 clocks, no discipline between them. Every figure that subtracts a signaling time
 from a media time — post-dial delay against first RTP, ringback analysis,
 one-way-audio onset — inherits the offset.
@@ -385,9 +385,9 @@ nothing.
 
 **`--count N` is enforced twice, and the run-level copy is the one that holds.**
 Each reader keeps a thread-local counter and stops at `config.count`
-([`src/capture/hep.rs:4078`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4078)<!-- "let mut count: u64" --> and its check; [`src/capture/live.rs:956`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L956)<!-- "count_limit_reached(self.config.count, self.count)" -->), and the
+([`src/capture/hep.rs:4094`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4094)<!-- "let mut count: u64" --> and its check; [`src/capture/live.rs:1144`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1144)<!-- "count_limit_reached(self.config.count, self.count)" -->), and the
 consumer independently breaks at `total_count >= max_count`
-([`src/app/batch.rs:5180`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5180)<!-- "if let Some(max_count) = capture_config.count && lp.total_count >= max_count" -->). Because each reader gets a clone of the same
+([`src/app/batch.rs:5220`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5220)<!-- "if let Some(max_count) = capture_config.count && lp.total_count >= max_count" -->). Because each reader gets a clone of the same
 `CaptureConfig`, the per-reader copies are per source, so a member can stop
 itself while the other keeps going. The consumer's total still bounds the run,
 so the flag does not silently double — but the per-reader stop is a source-level
@@ -399,26 +399,26 @@ own start, and the starts are within milliseconds. No shared state needed.
 
 **Shutdown.** Already correct. Every reader polls `signals::shutdown_requested`,
 the coordinator drops its `tx` clone so the channel closes when the last reader
-exits, and the batch loop breaks on `Disconnected` ([`src/app/batch.rs:4802`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4802)<!-- "Err(crossbeam_channel::RecvTimeoutError::Disconnected) => ControlFlow::Break(())," -->).
+exits, and the batch loop breaks on `Disconnected` ([`src/app/batch.rs:4833`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4833)<!-- "Err(crossbeam_channel::RecvTimeoutError::Disconnected) => ControlFlow::Break(())," -->).
 When one member ends and the other continues — a HEP sender restarting while the
 NIC keeps capturing — the loop keeps running, which is correct: `source_exhausted`
-([`src/app/batch.rs:4442`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4442)<!-- "&& let Some(ref flag) = servers.source_exhausted" -->) means every source is done, and with two sources it
+([`src/app/batch.rs:4452`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4452)<!-- "&& let Some(ref flag) = servers.source_exhausted" -->) means every source is done, and with two sources it
 should keep meaning exactly that.
 
 One consequence to accept rather than fix: **the channel carries no
-end-of-source marker.** `Item` is `One` or `Many` ([`src/capture/channel.rs:204`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L204)<!-- "enum Item {" -->)
+end-of-source marker.** `Item` is `One` or `Many` ([`src/capture/channel.rs:289`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L289)<!-- "enum Item {" -->)
 and nothing else, so a consumer cannot tell "the HEP sender stopped" from "the
 HEP sender is quiet". A `--hep-listen` run already has the same blind spot, which
 `IdleWatch` ([`src/capture/hep_roster.rs:798`](https://github.com/NormB/sipnab/blob/main/src/capture/hep_roster.rs#L798)<!-- "pub struct IdleWatch" -->) papers over with a log line after a
 silence threshold. A composite run inherits both the blind spot and the paper.
 
 **Backpressure is shared and the accounting is asymmetric.** `PacketTx::send`
-blocks at the cap ([`src/capture/channel.rs:313`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L313)<!-- "pub fn send(&self, packet: Packet)" --> onward) and both producers draw
+blocks at the cap ([`src/capture/channel.rs:398`](https://github.com/NormB/sipnab/blob/main/src/capture/channel.rs#L398)<!-- "pub fn send(&self, packet: Packet)" --> onward) and both producers draw
 on one slot pool with one `CaptureMeter`. A burst on either source blocks the
 other, and the two then fail *differently*: a blocked live reader stops calling
 `pcap_next`, the kernel ring overflows, and libpcap counts it — surfaced by
-`fold_stats` ([`src/capture/live.rs:1231`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1231)<!-- "/// `buffer_mb`" -->) and reported at
-[`src/capture/live.rs:1063`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1063)<!-- "log_capture_summary(self.device, self.count, kernel_drop_counts());" -->. A blocked HEP listener stops calling `recv_from`, the
+`fold_stats` ([`src/capture/live.rs:1572`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1572)<!-- "/// `buffer_mb`" -->) and reported at
+[`src/capture/live.rs:1258`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1258)<!-- "self.tx.meter().note_source_end(SourceEnd {" -->. A blocked HEP listener stops calling `recv_from`, the
 kernel UDP receive buffer overflows, and **nothing counts it**, because UDP
 reports nothing to a receiver that was not listening. So the same backpressure
 event produces a loud number on one source and silence on the other. The one
@@ -439,7 +439,7 @@ nothing.
 
 **Metrics and the writer read the source as a scalar.** The `-O` writer is the
 concrete casualty. It initializes on the first packet's `link_type`
-([`src/app/batch.rs:4835`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4835)<!-- "// Lazily initialize the writer on first packet (we need link_type)" -->), and the two members disagree: live capture yields
+([`src/app/batch.rs:4866`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4866)<!-- "// Lazily initialize the writer on first packet (we need link_type)" -->), and the two members disagree: live capture yields
 `DLT_EN10MB`, while `Packet::with_pre_parsed` ([`src/capture/packet.rs:1120`](https://github.com/NormB/sipnab/blob/main/src/capture/packet.rs#L1120)<!-- "pub fn with_pre_parsed(" -->) sets
 `link_type = 0` and a `data` buffer holding the bare transport payload — no
 Ethernet, no IP, no UDP. That absence is deliberate and documented at
@@ -447,7 +447,7 @@ Ethernet, no IP, no UDP. That absence is deliberate and documented at
 read `INVITE`'s leading `0x49` as an IPv4 header with IHL 9 and drop every HEP
 message silently. So the bytes are honest and unwritable, not an oversight to
 patch. Classic pcap refuses the second member outright
-([`src/capture/writer.rs:625`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L625)<!-- "if packet.link_type" -->), and *which* member gets refused depends on which
+([`src/capture/writer.rs:856`](https://github.com/NormB/sipnab/blob/main/src/capture/writer.rs#L856)<!-- "if packet.link_type" -->), and *which* member gets refused depends on which
 packet arrives first, so the run fails non-deterministically. pcapng is worse:
 it appends a second interface and writes the bare SIP text as if it were a frame
 of the declared link type, producing an export that decodes into something nobody
@@ -560,7 +560,7 @@ disjunctive and cannot be widened by adding a member.
 - No TUI changes. Two reasons, and the second is the stronger one:
   `capture_mode` ([`src/tui/mod.rs:283`](https://github.com/NormB/sipnab/blob/main/src/tui/mod.rs#L283)<!-- "capture_mode: String," -->) is one display string with no room for a
   second source, and the TUI never joins the capture handle at all — it drops it
-  ([`src/app/tui_mode.rs:945`](https://github.com/NormB/sipnab/blob/main/src/app/tui_mode.rs#L945)<!-- "drop(self.handle);" -->), so a capture thread that failed reports nothing.
+  ([`src/app/tui_mode.rs:954`](https://github.com/NormB/sipnab/blob/main/src/app/tui_mode.rs#L954)<!-- "drop(self.handle);" -->), so a capture thread that failed reports nothing.
   With one source that loses one error; with a composite it loses the answer to
   "which member died". Batch first, and the TUI needs that join before it takes
   a composite.

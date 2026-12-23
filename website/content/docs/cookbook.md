@@ -3915,9 +3915,11 @@ INFO sipnab::app::batch: sipnab: 1 older split file(s) deleted by --split-keep (
 ```
 
 The first file takes the name you gave, and each rotation adds a five-digit
-number before the extension: `sip_00001.pcapng`, `sip_00002.pcapng`. A
-rotation happens when the next packet arrives after the bound, so a quiet link
-rotates late. [Collect a directory of rotated captures into one
+number before the extension: `sip_00001.pcapng`, `sip_00002.pcapng`. The
+time counts from a file's first packet. When it is up, sipnab closes the file
+and opens the next, also on a quiet link. A file with no packet in it stays
+open until it has one. Releases up to 0.5.301 rotated only when the next packet
+arrived. [Collect a directory of rotated captures into one
 analysis](#collect-a-directory-of-rotated-captures-into-one-analysis) reads the
 set back as one capture.
 
@@ -3940,6 +3942,111 @@ set back as one capture.
   - But leave it off whenever the capture is evidence you cannot retake.
 - A run killed mid-capture leaves behind whatever it had not yet deleted.
   - The next run does not adopt it.
+
+### Record in a script
+
+A script or a test starts the capture, waits until it runs, makes the calls,
+stops it and checks that no packet is missing. You need the capture rights
+[Install](@/docs/install.md) describes, and a directory you can write. No other system
+changes.
+
+```bash
+# Run all of these, in order.
+sipnab -N --no-config --no-cli-print -d eth0 -O run.pcap "udp port 5060" 2> run.log &
+pid=$!
+
+# 1. Ready: the interface is open and every packet from here on is captured.
+until grep -q "Capturing on 'eth0'" run.log; do
+  kill -0 "$pid" 2> /dev/null || { cat run.log; exit 1; }
+  sleep 0.1
+done
+
+# 2. Make the calls here.
+
+# 3. Stop, and wait for the file to be complete.
+kill -INT "$pid"
+wait "$pid" || { cat run.log; exit 1; }
+
+# 4. Check: this line says that nothing is missing.
+grep "no drops" run.log || { cat run.log; exit 1; }
+```
+
+```text
+INFO sipnab::capture::live: Live capture on 'eth0' finished: 5000 packets, no drops
+```
+
+- **`--no-config` (`-F`) reads no config file.** Otherwise a filter, a port
+  range or a limit in the `sipnab.toml` of the machine changes what the test
+  records.
+- **`Capturing on '<device>'` is the ready signal.** sipnab logs it on standard
+  error once the capture is open, one line for each device. Leave `SIPNAB_LOG`
+  unset or at `info`: `warn` and `off` hide it.
+- **One stop signal is enough, with no pause before it.** sipnab reads what
+  the kernel and its own queue still hold, writes it and closes the file.
+  - That takes well under a second, and at most three.
+  - A second signal ends it at once, and so gives up the rest. So does the first
+    one while a run past its `--duration` still writes. A signal within 200 ms
+    of the start of the stop is part of it, because `timeout` sends its signal
+    twice.
+  - Releases up to 0.5.301 lost the packets of the last moment, and still said
+    `no drops`. With one of those, wait 0.1 s before the signal.
+- **`no drops` covers the whole way** from the interface to the file. When
+  something is missing, a warning says how many packets, and where:
+
+  ```text
+  WARN sipnab::capture::live: Captured packets were lost — THIS CAPTURE IS INCOMPLETE: 133 left unread in the capture buffer at the stop, 79 left in sipnab's queue at the stop
+  ```
+
+- **The exit status** is `1` when sipnab could not write the file, and `0` for a
+  stop, drops included. So check the line too.
+
+**Read the file while the capture runs.** A packet is in the file within about a
+tenth of a second, also when no other follows. `--packet-buffered` (`-U`, as in
+tcpdump) writes each packet as it arrives. After each write, the file ends with
+a whole packet. A reader that catches sipnab in the middle of a write can see
+part of one, so read again before you call the file cut.
+
+**Rotate between the steps of a test.** `SIGUSR1` closes the current file and
+opens the next, within about a tenth of a second and without waiting for a
+packet:
+
+```bash
+# Run all of these, in order.
+kill -USR1 "$pid"
+until [ -e run_00001.pcap ]; do sleep 0.01; done
+capinfos -c run.pcap
+```
+
+- When the next file exists, the one before it is complete.
+- No packet is in two files, and none is in no file. So `mergecap` over all of
+  them gives the whole capture.
+- A packet that arrives close to the signal can be on either side of it.
+- Two signals within a tenth of a second can make one rotation. Wait for the
+  next file before you send another.
+- A signal with nothing captured since the last one rotates too, and leaves a
+  valid file with no packets. Before the first packet there is no file yet, so
+  the rotation waits for it.
+
+**If root cannot create the file.** Started as root, sipnab opens the interface
+and then becomes the user `nobody`. That user creates every file, so sipnab
+stops at the start when `nobody` cannot write the directory:
+
+```text
+Failed to create output file 'run.pcap': Permission denied (os error 13). sipnab dropped privileges to user 'nobody' before opening output; make the directory writable by that user (e.g. install -d -o nobody <dir>), pass --user <name> for a user that can write there, or --no-priv-drop.
+```
+
+There are three ways out:
+
+- **Give `nobody` a directory:** `sudo install -d -o nobody /var/capture`.
+- **Become somebody else:** `--user "$USER"` writes as you, into your own
+  directory.
+- **Stay root:** `--no-priv-drop`. Then root parses what arrives from the
+  network, so keep it to a test network.
+
+sipnab does not open the file before it changes user. The kernel checks who
+creates a file at each new file, so the first would open and the next rotation
+would fail in the middle of the capture. The files belong to the user sipnab
+became, with the mode your `umask` leaves of `0666`.
 
 ---
 
