@@ -33,13 +33,9 @@ pub mod fleet_log;
 #[cfg(feature = "api")]
 pub mod fleet_member;
 #[cfg(feature = "api")]
-pub mod fleet_positions;
-#[cfg(feature = "api")]
 pub mod fleet_query;
 #[cfg(feature = "api")]
 pub mod fleet_rollups;
-#[cfg(feature = "api")]
-pub mod fleet_seal;
 #[cfg(feature = "fleet-store")]
 pub mod fleet_verify;
 #[cfg(feature = "api")]

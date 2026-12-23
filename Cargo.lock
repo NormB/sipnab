@@ -4360,6 +4360,7 @@ dependencies = [
  "sha2 0.11.3",
  "signal-hook 0.4.6",
  "sipnab-bpf-types",
+ "sipnab-common",
  "sipnab-g729",
  "smallvec",
  "socket2",
@@ -4407,6 +4408,21 @@ dependencies = [
  "anyhow",
  "reqwest",
  "serde",
+]
+
+[[package]]
+name = "sipnab-common"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "chrono",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "zeroize",
 ]
 
 [[package]]

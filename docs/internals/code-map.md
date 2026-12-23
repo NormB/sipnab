@@ -196,6 +196,7 @@ src/
 │   ├── save.rs / help.rs / theme.rs
 ├── wasm.rs               # wasm-bindgen browser surface (wasm feature)
 └── test_utils.rs         # shared SIP message builder for tests
+crates/sipnab-common/     # what more than one sipnab program uses, no capture code: the secret-file rule, sealed files, delivery positions
 crates/sipnab-audio/      # rodio/ALSA playback plugin, dlopen'd (no libasound NEEDED)
 fuzz/                     # cargo-fuzz targets (20), out-of-workspace; weekly run via .github/workflows/fuzz.yml
 tests/property_test.rs    # proptest properties (SIP/SDP round-trip, filter-DSL total-function)

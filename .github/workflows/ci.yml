@@ -295,7 +295,7 @@ jobs:
       # minutes, and 22.3 to 32.5 on the three runs before it.
       # tests/support/macos_suite.rs holds the layout.
 
-      - name: Test the sipnab-bpf-types crate
+      - name: Test the sipnab-bpf-types and sipnab-common crates
         # The test job's Test step covers the sipnab package only, because
         # `cargo test` without `-p` or `--workspace` leaves the other members
         # out. This
@@ -304,7 +304,7 @@ jobs:
         # is read. Its own step, so its tests stay out of test-output.txt and
         # the published count above stays sipnab's suite. The pre-commit hook
         # runs the same command.
-        run: cargo test -p sipnab-bpf-types --no-fail-fast
+        run: cargo test -p sipnab-bpf-types -p sipnab-common --features sipnab-common/fleet --no-fail-fast
 
       - name: Test the sipnab-message-check crate
         # The binary scripts/check-message-identity.sh runs on every commit

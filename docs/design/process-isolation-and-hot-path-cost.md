@@ -28,7 +28,7 @@ rather than `fork()`:
 |---|---|---|
 | [`src/output/event_exec.rs:608`](https://github.com/NormB/sipnab/blob/main/src/output/event_exec.rs#L608)<!-- "/// Spawn every queued" --> | `sh -c` per `--on-*-exec` event | Operator-supplied code. Must not share our address space. |
 | [`src/security/alerting.rs:841`](https://github.com/NormB/sipnab/blob/main/src/security/alerting.rs#L841)<!-- "let mut command = Command::new("sh");" --> | `sh -c` per `--alert-exec` alert | Same. |
-| [`src/privilege.rs:530`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L530)<!-- "let status = std::process::Command::new(&program)" --> | `setcap` | One-shot install helper. |
+| [`src/privilege.rs:533`](https://github.com/NormB/sipnab/blob/main/src/privilege.rs#L533)<!-- "let status = std::process::Command::new(&program)" --> | `setcap` | One-shot install helper. |
 | [`src/tui/clipboard.rs:107`](https://github.com/NormB/sipnab/blob/main/src/tui/clipboard.rs#L107)<!-- "let Some(mut child)" --> | `xclip`/`pbcopy` | Holds an X11 selection; must outlive the copy. |
 
 Both exec paths are already correct: non-blocking `spawn` (never `status`),
@@ -84,7 +84,7 @@ substitution was never argued; it just happened.
 
 That bullet is no longer in `architecture.md`. The commit that added this page
 (`a58bd7b55`) replaced it, and the D15 and D16 entries now live in
-[`docs/internals/code-map.md:240-267`](https://github.com/NormB/sipnab/blob/main/docs/internals/code-map.md#L240-L267)<!-- "**D15 — Privilege drop.**" -->.
+[`docs/internals/code-map.md:241-268`](https://github.com/NormB/sipnab/blob/main/docs/internals/code-map.md#L241-L268)<!-- "**D15 — Privilege drop.**" -->.
 
 Active responses do not run in an isolated child. They run in the
 `scanner-kill` thread, in the same address space as the parsers, the stores,
@@ -140,7 +140,7 @@ in `playback.rs`, `privilege.rs`, `process_isolation.rs`, `crash.rs`,
 `etherparse`, `opus-decoder` (pure Rust, no FFI), `flate2` (`rust_backend`) and
 `wasmi` (interpreter, no JIT) are all memory-safe.
 
-The exception is **libpcap** (`pcap = "2"`, [`Cargo.toml:140`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L140)<!-- "pcap = { version = "2", optional = true }" -->),
+The exception is **libpcap** (`pcap = "2"`, [`Cargo.toml:144`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L144)<!-- "pcap = { version = "2", optional = true }" -->),
 a C library that touches every untrusted byte before Rust ever sees it, on both
 the live and the offline path. A memory-safety bug there executes inside an
 address space that also holds:
@@ -370,10 +370,10 @@ that copy is worth anything either.
 contains no `asm!`, no `core::arch`, and no `target_feature` anywhere:
 
 - `memchr` — SIMD CRLF scan in the SIP line scanner, replacing scalar
-  `windows(2)` ([`Cargo.toml:132`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L132)<!-- "memchr = "2"" -->),
+  `windows(2)` ([`Cargo.toml:136`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L136)<!-- "memchr = "2"" -->),
 - `ahash` — AES-backed hashing for the per-packet store lookups, replacing
   SipHash, which had been *"profiled at ~7% of total instructions"*
-  ([`Cargo.toml:128`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L128)<!-- "# keys (5-tuple/SSRC," -->),
+  ([`Cargo.toml:132`](https://github.com/NormB/sipnab/blob/main/Cargo.toml#L132)<!-- "# keys (5-tuple/SSRC," -->),
 - `smallvec` — removes the per-packet heap allocation in
   `PacketProcessor::process`,
 - `mimalloc` — replaces the system allocator for the whole native binary.

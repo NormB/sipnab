@@ -35,7 +35,7 @@ use super::fleet_history::{
     Partition, Query, RollupRow, Row, parse_date_dir, reason,
 };
 use super::fleet_intake::IntakeRecord;
-use super::fleet_seal::Keys;
+use sipnab_common::seal::Keys;
 
 /// What a pass reads: the classes, and the days of their directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -485,7 +485,7 @@ pub fn run(
 
 /// The keys of `args`: the current key and every old one.
 fn keys_of(args: &VerifyArgs) -> Result<Arc<Keys>, String> {
-    use super::fleet_seal::read_key_file;
+    use sipnab_common::seal::read_key_file;
     let current = read_key_file(&args.store_key_file, "--store-key-file")?;
     let old = args
         .store_old_key_files
@@ -507,7 +507,7 @@ mod tests {
     use crate::app::fleet_history::{
         CHUNK_BYTES, Column, GROUP_ROWS, ROWS_PER_GROUP, codec, encode_with, sealed_lines,
     };
-    use crate::app::fleet_seal::{MasterKey, read_key_file, system_draw, write_new_key_file};
+    use sipnab_common::seal::{MasterKey, read_key_file, system_draw, write_new_key_file};
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -566,7 +566,7 @@ mod tests {
             heartbeat_secs: 60,
             inventory: serde_json::json!({"schema_version": 1, "node_name": member}),
             call_records: count,
-            positions: crate::app::fleet_positions::Positions::default(),
+            positions: sipnab_common::positions::Positions::default(),
             calls: Some(CallCounts {
                 selected: count,
                 dropped_by_cap: 0,

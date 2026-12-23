@@ -192,7 +192,7 @@ The numbered gates in [`.githooks/pre-commit`](../../.githooks/pre-commit):
 
 - formatting and codespell;
 - clippy;
-- the source gates, the `sipnab-bpf-types` tests and the message check's tests;
+- the source gates, the `sipnab-bpf-types` and `sipnab-common` tests and the message check's tests;
 - generated files staged with their inputs, per-feature imports, the
   privilege-drop path, and the fuzz lockfile against `Cargo.lock`;
 - WASM exports in sync;

@@ -6,7 +6,7 @@
 //! `sipnab fleet serve` appends every new call record to one sealed log
 //! beside its store, `<store>.intake`, and syncs it before it answers the
 //! member, so a record the center acknowledged survives a crash. The file
-//! is a sealed log of kind intake ([`super::fleet_seal`]): no call record
+//! is a sealed log of kind intake ([`sipnab_common::seal`]): no call record
 //! is ever on the center's disk in clear.
 //!
 //! Like the store, the intake is written by one process only.
@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use super::fleet_center::{CallRecord, Registry, RollupRecord};
 use super::fleet_log::AppendLog;
-use super::fleet_seal::{Keys, Kind, SealError};
+use sipnab_common::seal::{Keys, Kind, SealError};
 
 /// The most bytes of records the intake holds unless
 /// `--intake-high-water-mib` says otherwise: past it the center refuses
@@ -594,7 +594,7 @@ fn read(path: &Path, keys: &Keys) -> Result<(Vec<Vec<u8>>, Vec<IntakeRecord>), S
     };
     check_private(path)?;
     let log =
-        super::fleet_seal::open_log(&bytes, keys, Kind::Intake).map_err(|e| refusal(path, &e))?;
+        sipnab_common::seal::open_log(&bytes, keys, Kind::Intake).map_err(|e| refusal(path, &e))?;
     if log.torn_tail {
         tracing::warn!(
             "the intake '{shown}': the last record is incomplete, from a write the center did \
@@ -629,9 +629,9 @@ fn check_private(path: &Path) -> Result<(), String> {
         use std::os::unix::fs::MetadataExt as _;
         let shown = path.display();
         let meta = std::fs::metadata(path).map_err(|e| format!("the intake '{shown}': {e}"))?;
-        if let Some(why) = crate::privilege::permission_refusal(
+        if let Some(why) = sipnab_common::private_file::permission_refusal(
             meta.uid(),
-            crate::privilege::current_uid(),
+            sipnab_common::private_file::current_uid(),
             meta.mode(),
             meta.file_type().is_file(),
         ) {
@@ -676,7 +676,7 @@ fn refusal(path: &Path, e: &SealError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::fleet_seal::MasterKey;
+    use sipnab_common::seal::MasterKey;
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -853,7 +853,7 @@ mod tests {
     /// layer, and left as found.
     #[test]
     fn failure_an_intake_an_earlier_release_wrote_past_a_failed_append_is_refused() -> TestResult {
-        use crate::app::fleet_seal::append_counted;
+        use sipnab_common::seal::append_counted;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("center.store.intake");
         let mut sealer = crate::app::fleet_center::write_sealed_reading(
@@ -1100,12 +1100,12 @@ mod tests {
             .iter()
             .map(serde_json::to_vec)
             .collect::<Result<_, _>>()?;
-        let old = crate::app::fleet_seal::sealed_format_1(
+        let old = sipnab_common::seal::sealed_format_1(
             Kind::Intake,
             keys(1).current(),
             &[&lines[0]],
             &[&lines[1]],
-            &crate::app::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )?;
         std::fs::write(&path, &old)?;
         #[cfg(unix)]
@@ -1126,7 +1126,7 @@ mod tests {
 
     #[test]
     fn failure_an_intake_whose_counts_were_damaged_is_refused_by_file_and_layer() -> TestResult {
-        use crate::app::fleet_seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
+        use sipnab_common::seal::{COUNT_SLOT_BYTES, KEY_HEADER_BYTES};
         let (_dir, path) = filled(2)?;
         let mut bytes = std::fs::read(&path)?;
         bytes[KEY_HEADER_BYTES + 10] ^= 1;
@@ -1650,7 +1650,7 @@ mod tests {
 mod filing_tests {
     use super::*;
     use crate::app::fleet_log::faults::{real, stop_at};
-    use crate::app::fleet_seal::MasterKey;
+    use sipnab_common::seal::MasterKey;
 
     /// What a test returns.
     type TestResult = Result<(), Box<dyn std::error::Error>>;

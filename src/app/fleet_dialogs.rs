@@ -59,7 +59,7 @@ use serde::{Deserialize, Serialize};
 
 use super::fleet_drill::{DrillQuery, Holds};
 use super::fleet_log::AppendLog;
-use super::fleet_seal::{Keys, Kind};
+use sipnab_common::seal::{Keys, Kind};
 
 /// Wire-format version of a drill-down answer.
 pub const DIALOGS_SCHEMA_VERSION: u32 = 1;
@@ -1018,15 +1018,16 @@ impl Audit {
         let lines = match std::fs::read(path) {
             Ok(bytes) => {
                 check_private(path)?;
-                let log = super::fleet_seal::open_log(&bytes, &keys, Kind::Audit).map_err(|e| {
-                    let hint = match e {
-                        super::fleet_seal::SealError::KeyNotLoaded(_) => {
-                            "; give that key's file with --store-old-key-file"
-                        }
-                        _ => "",
-                    };
-                    format!("the audit record '{shown}': sealed layer: the file {e}{hint}")
-                })?;
+                let log =
+                    sipnab_common::seal::open_log(&bytes, &keys, Kind::Audit).map_err(|e| {
+                        let hint = match e {
+                            sipnab_common::seal::SealError::KeyNotLoaded(_) => {
+                                "; give that key's file with --store-old-key-file"
+                            }
+                            _ => "",
+                        };
+                        format!("the audit record '{shown}': sealed layer: the file {e}{hint}")
+                    })?;
                 log.records
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -1753,7 +1754,7 @@ mod tests {
 
     fn keys(byte: u8) -> Arc<Keys> {
         Arc::new(Keys::new(
-            super::super::fleet_seal::MasterKey::from_bytes([byte; 32]),
+            sipnab_common::seal::MasterKey::from_bytes([byte; 32]),
             Vec::new(),
         ))
     }

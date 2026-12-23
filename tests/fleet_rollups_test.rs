@@ -330,7 +330,7 @@ fn a_rollups_bytes_per_member_per_day_are_measured() -> Result<(), TestError> {
     assert!(arrived, "the rollups arrive");
     // The rollups as the center holds them, read back from its store.
     use sipnab::app::fleet_history::{CLASS_ROLLUPS, History, Query, RollupRow};
-    use sipnab::app::fleet_seal::{Keys, MasterKey};
+    use sipnab_common::seal::{Keys, MasterKey};
     let keys = Keys::new(
         MasterKey::parse("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")?,
         Vec::new(),

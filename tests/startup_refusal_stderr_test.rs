@@ -533,7 +533,7 @@ fn findings(src: &str) -> Vec<Finding> {
 fn tracked_sources() -> Result<Vec<String>, TestError> {
     tracked::ls_files_from(
         git::isolated(env!("CARGO_MANIFEST_DIR")),
-        &["--", "src/*.rs"],
+        &["--", "src/*.rs", "crates/sipnab-common/src/*.rs"],
     )
 }
 

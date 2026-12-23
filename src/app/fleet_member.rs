@@ -28,7 +28,7 @@
 //! keeps both in two dot-files beside them, so a restarted member continues
 //! its stream. A heartbeat the center took but whose answer was lost is sent
 //! again, and the center counts it once
-//! ([`super::fleet_positions::Positions::holds`]).
+//! ([`sipnab_common::positions::Positions::holds`]).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -594,8 +594,8 @@ pub fn spool_calls(
     stream: &mut SpoolStream,
     selected: &[super::fleet_calls::Selected],
     now: DateTime<Utc>,
-    key: &super::fleet_seal::MasterKey,
-    source: super::fleet_seal::Draw<'_>,
+    key: &sipnab_common::seal::MasterKey,
+    source: sipnab_common::seal::Draw<'_>,
 ) -> Result<(u64, u64), String> {
     use super::fleet_calls::{MAX_DELIVERY_BYTES, MAX_DELIVERY_RECORDS};
     if selected.is_empty() {
@@ -813,7 +813,7 @@ struct CallState {
     pusher: super::fleet_calls::CallPusher,
     /// The spool key, which seals the deliveries here and opens them on the
     /// delivery thread.
-    keys: std::sync::Arc<super::fleet_seal::Keys>,
+    keys: std::sync::Arc<sipnab_common::seal::Keys>,
     /// When the member next looks at its dialogs.
     next_look: Instant,
 }
@@ -835,7 +835,7 @@ fn run(plan: &MemberPlan, sources: &Sources, stop: &std::sync::mpsc::Receiver<()
         spool_key,
     } = ready;
     let keys =
-        spool_key.map(|key| std::sync::Arc::new(super::fleet_seal::Keys::new(key, Vec::new())));
+        spool_key.map(|key| std::sync::Arc::new(sipnab_common::seal::Keys::new(key, Vec::new())));
     if plan.answer_asks {
         let asks = super::fleet_asks::Asker {
             url: plan.url.clone(),
@@ -1017,7 +1017,7 @@ fn push_calls(
         &selected,
         Utc::now(),
         state.keys.current(),
-        &super::fleet_seal::system_draw,
+        &sipnab_common::seal::system_draw,
     )?;
     state.pusher.spooled(spooled, left_out);
     let dropped = enforce_cap(&plan.spool, plan.spool_max_files).map_err(|e| e.to_string())?;
@@ -1057,7 +1057,7 @@ struct Ready {
     /// The member's token, and its file.
     token: MemberToken,
     /// The spool key, when the member pushes call records.
-    spool_key: Option<super::fleet_seal::MasterKey>,
+    spool_key: Option<sipnab_common::seal::MasterKey>,
 }
 
 /// [`prepare`], logging where the member reports, or why it does not.
@@ -1117,7 +1117,7 @@ impl Courier {
         plan: MemberPlan,
         tls: Option<std::sync::Arc<rustls::ClientConfig>>,
         token: MemberToken,
-        keys: Option<std::sync::Arc<super::fleet_seal::Keys>>,
+        keys: Option<std::sync::Arc<sipnab_common::seal::Keys>>,
     ) -> std::io::Result<Self> {
         let (wake, woken) = std::sync::mpsc::channel();
         let delivery = Delivery::new(plan.heartbeat_secs, system_draw);
@@ -1180,7 +1180,7 @@ fn deliver_loop(
     plan: &MemberPlan,
     tls: Option<&std::sync::Arc<rustls::ClientConfig>>,
     mut token: MemberToken,
-    keys: Option<&super::fleet_seal::Keys>,
+    keys: Option<&sipnab_common::seal::Keys>,
     mut delivery: Delivery,
     woken: &std::sync::mpsc::Receiver<Wake>,
 ) {
@@ -1433,7 +1433,7 @@ fn prepare(plan: &MemberPlan) -> Result<Ready, String> {
 ///
 /// Through `secret_files`, as the token is: a run that drops privileges
 /// read the file before the drop.
-fn read_spool_key(path: &Path) -> Result<super::fleet_seal::MasterKey, String> {
+fn read_spool_key(path: &Path) -> Result<sipnab_common::seal::MasterKey, String> {
     let shown = path.display();
     let label = "[fleet] spool_key_file";
     let hint = "create a key with `sipnab fleet keygen --out FILE`";
@@ -1453,7 +1453,7 @@ fn read_spool_key(path: &Path) -> Result<super::fleet_seal::MasterKey, String> {
         crate::secret_files::read_to_string(path)
             .map_err(|e| format!("{label} '{shown}': {e}; {hint}"))?,
     );
-    super::fleet_seal::MasterKey::parse(&text)
+    sipnab_common::seal::MasterKey::parse(&text)
         .map_err(|why| format!("{label} '{shown}' {why}; {hint}"))
 }
 
@@ -1897,7 +1897,7 @@ fn records_in(body: &[u8]) -> usize {
 /// center; `refused` says why the center refused the member's token.
 fn deliver_spool(
     spool: &Path,
-    keys: Option<&super::fleet_seal::Keys>,
+    keys: Option<&sipnab_common::seal::Keys>,
     mut send: impl FnMut(&[u8]) -> Result<Reply, String>,
     refused: &dyn Fn(u16, &str) -> String,
 ) -> Pass {
@@ -2098,7 +2098,7 @@ fn detail(text: &str) -> String {
 
 /// The body a sealed delivery holds, opened under `keys`, or why it does
 /// not open.
-fn opened(sealed: &[u8], keys: Option<&super::fleet_seal::Keys>) -> Result<Vec<u8>, String> {
+fn opened(sealed: &[u8], keys: Option<&sipnab_common::seal::Keys>) -> Result<Vec<u8>, String> {
     let keys = keys.ok_or("no [fleet] spool_key_file is loaded")?;
     super::fleet_calls::open_batch(sealed, keys).map_err(|e| format!("the file {e}"))
 }
@@ -2556,7 +2556,7 @@ mod behavior_tests {
     /// [`deliver_spool`] with a token that does not say when it expires.
     fn deliver(
         spool: &Path,
-        keys: Option<&super::super::fleet_seal::Keys>,
+        keys: Option<&sipnab_common::seal::Keys>,
         send: impl FnMut(&[u8]) -> Answer,
     ) -> Pass {
         deliver_spool(spool, keys, send, &|status, text| {
@@ -3793,7 +3793,7 @@ mod behavior_tests {
     // ── CALL RECORDS ────────────────────────────────────────────────────
 
     use crate::app::fleet_calls::{CallCounts, CallPush, Selected};
-    use crate::app::fleet_seal::{Keys, MasterKey};
+    use sipnab_common::seal::{Keys, MasterKey};
 
     /// `[fleet]` with `set` applied.
     fn fleet_keys(set: impl Fn(&mut crate::config::FleetConfig)) -> crate::config::FleetConfig {
@@ -4027,7 +4027,7 @@ mod behavior_tests {
             &selected(n),
             now,
             spool_keys().current(),
-            &crate::app::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )?)
     }
 
@@ -4122,7 +4122,7 @@ mod behavior_tests {
             &calls,
             Utc::now(),
             spool_keys().current(),
-            &crate::app::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )?;
         assert_eq!(
             got,
@@ -4153,7 +4153,7 @@ mod behavior_tests {
             &calls,
             Utc::now(),
             spool_keys().current(),
-            &crate::app::fleet_seal::system_draw,
+            &sipnab_common::seal::system_draw,
         )?;
         assert_eq!(got, (1, 1), "one call written and one left out");
         Ok(())

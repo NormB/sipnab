@@ -458,7 +458,7 @@ pub fn read_files(entry: &HostEntry) -> Result<HostFiles, String> {
 
     let base = Endpoint::parse(&entry.url, UrlUse::FLEET)?;
     let mut token = String::new();
-    crate::privilege::open_private_file(&entry.token_file, "token_file")?
+    sipnab_common::private_file::open_private_file(&entry.token_file, "token_file")?
         .read_to_string(&mut token)
         .map_err(|e| format!("token_file '{}': {e}", entry.token_file.display()))?;
     let token = token.trim();
@@ -676,9 +676,9 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
             (hosts, json, timeout, run_as)
         }
         crate::cli::fleet_args::FleetCommand::Keygen { out } => {
-            return match super::fleet_seal::write_new_key_file(
+            return match sipnab_common::seal::write_new_key_file(
                 &out,
-                &super::fleet_seal::system_draw,
+                &sipnab_common::seal::system_draw,
             ) {
                 Ok(id) => {
                     let line = format!("{}: key id {id}\n", out.display());

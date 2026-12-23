@@ -15304,12 +15304,12 @@ sipnab uses Cargo feature flags to control optional capability. The default buil
 
 | Feature | Description | Dependencies |
 |---------|-------------|--------------|
-| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile` |
+| `native` | Live capture, file capture, output writers, signal handling, CLI parser. **Required (directly or transitively) by `tui`, `hep`, `metrics`, `api`, `mcp`, `mcp-http`, `plugins`, `bpf`, `vcon`, `opus`, `archive`, `g729` and `fleet-store`. Not required by `tls`, `audio`, or `wasm`.** Included by default. | `pcap`, `clap`, `clap_complete`, `env_logger`, `crossbeam-channel`, `libc`, `pcap-file`, `memmap2`, `tracing-subscriber`, `tracing-log`, `tempfile`, `sipnab-common` |
 | `tui` | Interactive terminal UI (ratatui + crossterm). Included by default. A build without it has no terminal UI: every run is the run `-N` (`--no-tui`) asks for, so `sipnab -I capture.pcap` prints one line per SIP message, and the output flags need no `-N`. A run that gave neither `-N` nor an output flag says so in one line on standard error when standard error is a terminal. | `native`, `ratatui`, `crossterm`, `signal-hook`, `unicode-width`, `base64` |
 | `audio` | RTP audio playback in the TUI. WAV export (`--export-audio`) does not need it. Included by default. Builds the separate `sipnab-audio` plugin (`libsipnab_audio.so`) that the binary `dlopen`s lazily; the binary itself does **not** link `libasound.so.2`. | `libloading`, `libc` (plugin: `rodio`) |
 | `tls` | TLS/DTLS decryption and SRTP key extraction | `aws-lc-rs`, `rustls`, `rsa`, `aes`, `cbc`, `zeroize`, `base64`, `libc` |
 | `hep` | HEP v3 send + v1/v2/v3 receive (Homer Encapsulation Protocol) | `native`, `hmac`, `sha2`, `rustls`, `base64` |
-| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `hmac`, `sha2`, `utoipa`, `rustls`, `tokio-rustls`, `aws-lc-rs`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize` |
+| `api` | REST API + Prometheus metrics endpoint, over HTTP or HTTPS. Runs on a background thread in the sipnab process, sharing its address space — not a separate OS process, so treat the bind address and API key accordingly. | `native`, `axum`, `tokio`, `base64`, `hmac`, `sha2`, `utoipa`, `rustls`, `tokio-rustls`, `aws-lc-rs`, `hyper`, `hyper-util`, `futures-core`, `http-body`, `tower`, `webpki`, `zeroize`, `sipnab-common/fleet` |
 | `mcp` | Model Context Protocol server, stdio transport. Lets an AI agent, such as Claude Code or Claude Desktop, drive sipnab. | `native`, `tokio`, `rmcp`, `base64`, `hmac`, `sha2` |
 | `mcp-http` | MCP server over HTTP (Streamable-HTTP). Adds the `--mcp-transport http` option. | `mcp`, `api`, `rmcp/transport-streamable-http-server` |
 | `metrics` | Standalone Prometheus `/metrics` server on a plain TCP listener and threads. Needs neither the `api` feature nor an async runtime. Included by default. | `native`, `base64`, `rustls` |
@@ -92039,7 +92039,7 @@ starts:
 - Source gates: `python3 scripts/pin-gates.py --source-gates`, the tests that
   count tracked files and every test binary that reads the tree without
   running sipnab.
-- sipnab-bpf-types tests and doctests.
+- sipnab-bpf-types and sipnab-common tests and doctests.
 - sipnab-message-check tests.
 - Generated files staged with their inputs.
 - Features declare their modules' imports.
@@ -92202,7 +92202,7 @@ ran the hook again: 40.4 minutes in all.
 
 | Hook | Steps with a stamp | What the key covers |
 |---|---|---|
-| `pre-commit` | the whole hook; clippy; the source gates; the `sipnab-bpf-types` tests; the `sipnab-message-check` tests | The whole hook, the source gates and the `sipnab-message-check` tests: every file. The other two: the build inputs only. |
+| `pre-commit` | the whole hook; clippy; the source gates; the `sipnab-bpf-types` and `sipnab-common` tests; the `sipnab-message-check` tests | The whole hook, the source gates and the `sipnab-message-check` tests: every file. The other two: the build inputs only. |
 | `pre-push` | none | |
 
 Every key also covers:
@@ -92235,7 +92235,7 @@ The build inputs are the paths that can change what cargo compiles:
   every tracked file: `tests/repo_hygiene_test.rs`,
   `tests/private_identity_test.rs` and `tests/source_file_headers_test.rs`.
 - What a documentation change skips is clippy and the `sipnab-bpf-types`
-  tests at commit time. Codespell still runs.
+  and `sipnab-common` tests at commit time. Codespell still runs.
 - To see how the rule classifies paths, run `python3 scripts/gate-cache.py
   classify`, followed by the paths. Without paths, it classifies the staged
   paths.
@@ -92259,7 +92259,7 @@ suite in CI on the same tree, and that run is the one the tag gate accepts.
   `## [<version>] - YYYY-MM-DD`.
 
 On such a commit the pre-commit hook prints one line naming both versions and
-skips clippy, the source gates and the `sipnab-bpf-types` tests. It runs the release test targets in their place:
+skips clippy, the source gates and the `sipnab-bpf-types` and `sipnab-common` tests. It runs the release test targets in their place:
 `python3 scripts/release-only.py tests` prints them. Every other step runs.
 The pre-push hook skips its tree gate (formatting) for a push whose every
 new commit is release-only, and still runs the signature, message and test-count gates and
@@ -97588,7 +97588,7 @@ The borrow checker does not help here either.
 - Most of this crate's 172 `unsafe` blocks are libc FFI.
 - They concentrate in privilege dropping ([`privilege.rs`](../../src/privilege.rs)
   and [`process_isolation.rs`](../../src/process_isolation.rs)) and capture setup.
-- Recount with `grep -rc 'unsafe {' src/` rather than trusting that figure.
+- Recount with `grep -rc 'unsafe {' src/ crates/sipnab-common/src/` rather than trusting that figure.
   This sentence said 49 until 2026-09-06, when the tree held 92.
 
 Three things about it are deliberate.
@@ -98328,7 +98328,7 @@ Branch protection sets `required_status_checks.strict: true`.
 - This paragraph used to say the opposite.
   It dates from before `ci_success_gates_every_job` added them.
 
-**`crate-package`** runs `cargo package --locked -p sipnab-bpf-types -p sipnab-g729 -p sipnab`.
+**`crate-package`** runs `cargo package --locked -p sipnab-bpf-types -p sipnab-common -p sipnab-g729 -p sipnab`.
 
 - That builds each crate from its own `.crate` file.
 - So a file the build reads but the `include` allowlist in `Cargo.toml` does not ship
@@ -99347,7 +99347,7 @@ locally:
 | Location | Form |
 |---|---|
 | [`.github/actions/rust-toolchain`](../../.github/actions/rust-toolchain/action.yml), which every workflow uses | `default: '1.99.0'` of the `toolchain` input |
-| `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](../../crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](../../crates/sipnab-bpf-types/Cargo.toml), [`crates/g729/Cargo.toml`](../../crates/g729/Cargo.toml), [`crates/sipnab-message-check/Cargo.toml`](../../crates/sipnab-message-check/Cargo.toml), [`clients/rust/Cargo.toml`](../../clients/rust/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
+| `Cargo.toml`, [`crates/sipnab-audio/Cargo.toml`](../../crates/sipnab-audio/Cargo.toml), [`crates/sipnab-bpf-types/Cargo.toml`](../../crates/sipnab-bpf-types/Cargo.toml), [`crates/sipnab-common/Cargo.toml`](../../crates/sipnab-common/Cargo.toml), [`crates/g729/Cargo.toml`](../../crates/g729/Cargo.toml), [`crates/sipnab-message-check/Cargo.toml`](../../crates/sipnab-message-check/Cargo.toml), [`clients/rust/Cargo.toml`](../../clients/rust/Cargo.toml) | `rust-version = "1.99"` (MSRV) |
 | `Dockerfile`, [`harness/sipnab/Dockerfile`](../../harness/sipnab/Dockerfile) | `FROM rust:1.99-slim-trixie@sha256:<digest>` |
 
 - `rust_toolchain_pins_agree` reads the action's default, and any `toolchain: X.Y.Z` a workflow step passes, and requires one version.
@@ -99540,7 +99540,7 @@ The script:
 - checks the tag against `Cargo.toml`
 - asks crates.io about every publishable crate before uploading any
 - uploads only the versions crates.io answers 404 for
-- uploads `sipnab-bpf-types` first, because `sipnab` depends on it
+- uploads `sipnab-bpf-types`, `sipnab-common` and `sipnab-g729` first, because `sipnab` depends on them
 
 So a re-run after a partial or hand-made publish uploads only what is missing.
 
@@ -106654,6 +106654,7 @@ src/
 │   ├── save.rs / help.rs / theme.rs
 ├── wasm.rs               # wasm-bindgen browser surface (wasm feature)
 └── test_utils.rs         # shared SIP message builder for tests
+crates/sipnab-common/     # what more than one sipnab program uses, no capture code: the secret-file rule, sealed files, delivery positions
 crates/sipnab-audio/      # rodio/ALSA playback plugin, dlopen'd (no libasound NEEDED)
 fuzz/                     # cargo-fuzz targets (20), out-of-workspace; weekly run via .github/workflows/fuzz.yml
 tests/property_test.rs    # proptest properties (SIP/SDP round-trip, filter-DSL total-function)

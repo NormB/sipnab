@@ -128,7 +128,15 @@ fn starts_a_thread(source: &str) -> bool {
 
 /// Every tracked file under `src/` that starts a thread.
 fn files_that_start_a_thread() -> Result<BTreeSet<String>, TestError> {
-    let listed = tracked::ls_files(root(), &["--", "src/*.rs", "src/**/*.rs"])?;
+    let listed = tracked::ls_files(
+        root(),
+        &[
+            "--",
+            "src/*.rs",
+            "src/**/*.rs",
+            "crates/sipnab-common/src/*.rs",
+        ],
+    )?;
     let mut found = BTreeSet::new();
     for rel in listed.iter().filter(|rel| !rel.is_empty()) {
         if starts_a_thread(&std::fs::read_to_string(root().join(rel))?) {
@@ -213,7 +221,15 @@ fn the_page_names_every_file_whose_threads_exist_at_the_drop() -> Result<(), Tes
 
 #[test]
 fn the_calls_that_drop_are_the_four_that_were_read() -> Result<(), TestError> {
-    let listed = tracked::ls_files(root(), &["--", "src/*.rs", "src/**/*.rs"])?;
+    let listed = tracked::ls_files(
+        root(),
+        &[
+            "--",
+            "src/*.rs",
+            "src/**/*.rs",
+            "crates/sipnab-common/src/*.rs",
+        ],
+    )?;
     let mut sites = Vec::new();
     for rel in listed.iter().filter(|rel| !rel.is_empty()) {
         if rel == "src/privilege.rs" {

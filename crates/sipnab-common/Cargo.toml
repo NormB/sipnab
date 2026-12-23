@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# What more than one sipnab program uses. No capture code: nothing here may
+# depend on libpcap, aya, a terminal library or the `sipnab` crate.
+# tests/common_crate_test.rs holds the rule.
+[package]
+name = "sipnab-common"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+authors = ["Norm Brandinger"]
+description = "Code shared by the sipnab programs: sealed files, delivery positions and the secret-file rule"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/NormB/sipnab"
+readme = "README.md"
+# Published: sipnab depends on it, so it has to exist on crates.io before
+# sipnab can.
+
+# docs.rs builds the default features, which leave out `seal` and `positions`.
+[package.metadata.docs.rs]
+features = ["fleet"]
+
+[lints]
+workspace = true
+
+[features]
+# What a fleet center and its members share: the sealed file format and the
+# positions of a member's delivery streams.
+fleet = ["dep:aws-lc-rs", "dep:base64", "dep:chrono", "dep:serde", "dep:sha2", "dep:zeroize"]
+# Writers of old file formats, for the tests of the programs that read them.
+test-support = ["fleet"]
+
+[dependencies]
+libc = "0.2"
+# The same crypto library and features as sipnab's own `aws-lc-rs` line, so a
+# program that links both builds one.
+aws-lc-rs = { version = "1.18", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"], optional = true }
+base64 = { version = "0.23", optional = true }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"], optional = true }
+serde = { version = "1", features = ["derive"], optional = true }
+sha2 = { version = "0.11", optional = true }
+zeroize = { version = "1", features = ["derive"], optional = true }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"

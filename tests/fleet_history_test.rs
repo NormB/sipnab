@@ -466,7 +466,7 @@ mod with_the_store {
     use super::*;
     use sipnab::app::fleet_history::History;
     use sipnab::app::fleet_intake::IntakeRecord;
-    use sipnab::app::fleet_seal::{Keys, MasterKey};
+    use sipnab_common::seal::{Keys, MasterKey};
 
     /// The store key `store_key_file` writes: every byte is 1.
     const STORE_KEY: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
@@ -622,16 +622,13 @@ mod with_the_store {
         // is killed before it empties its intake.
         let keys = Keys::new(MasterKey::parse(STORE_KEY)?, Vec::new());
         let intake = std::fs::read(dir.path().join("center.store.intake"))?;
-        let waiting: Vec<IntakeRecord> = sipnab::app::fleet_seal::open_log(
-            &intake,
-            &keys,
-            sipnab::app::fleet_seal::Kind::Intake,
-        )
-        .map_err(|e| e.to_string())?
-        .records
-        .iter()
-        .map(|line| serde_json::from_slice(line))
-        .collect::<Result<_, _>>()?;
+        let waiting: Vec<IntakeRecord> =
+            sipnab_common::seal::open_log(&intake, &keys, sipnab_common::seal::Kind::Intake)
+                .map_err(|e| e.to_string())?
+                .records
+                .iter()
+                .map(|line| serde_json::from_slice(line))
+                .collect::<Result<_, _>>()?;
         assert_eq!(waiting.len(), 4, "edge the intake holds the four records");
         history(dir.path())?.file(&waiting[..2])?;
         drop(c);
@@ -760,7 +757,7 @@ mod with_the_store {
         use sipnab::app::fleet_history::{
             CHUNK_BYTES, dir_for, encode_uncompressed, sealed_lines, sorted,
         };
-        use sipnab::app::fleet_seal::{Kind, LogSealer, system_draw};
+        use sipnab_common::seal::{Kind, LogSealer, system_draw};
         let (mut sealer, header) =
             LogSealer::new(&MasterKey::parse(STORE_KEY)?, Kind::Calls, &system_draw)?;
         let mut bytes = header.to_vec();
@@ -781,7 +778,7 @@ mod with_the_store {
         use parquet::file::reader::FileReader as _;
         use parquet::file::serialized_reader::SerializedFileReader;
         use sipnab::app::fleet_history::{dir_for, unseal};
-        use sipnab::app::fleet_seal::Kind;
+        use sipnab_common::seal::Kind;
         let rel = path
             .strip_prefix(dir_for(&dir.join("center.store")))?
             .to_string_lossy()
@@ -999,16 +996,13 @@ mod with_the_store {
         push(&c.addr, "edge-a", 1, 4)?;
         let keys = Keys::new(MasterKey::parse(STORE_KEY)?, Vec::new());
         let intake = std::fs::read(dir.path().join("center.store.intake"))?;
-        let waiting: Vec<IntakeRecord> = sipnab::app::fleet_seal::open_log(
-            &intake,
-            &keys,
-            sipnab::app::fleet_seal::Kind::Intake,
-        )
-        .map_err(|e| e.to_string())?
-        .records
-        .iter()
-        .map(|line| serde_json::from_slice(line))
-        .collect::<Result<_, _>>()?;
+        let waiting: Vec<IntakeRecord> =
+            sipnab_common::seal::open_log(&intake, &keys, sipnab_common::seal::Kind::Intake)
+                .map_err(|e| e.to_string())?
+                .records
+                .iter()
+                .map(|line| serde_json::from_slice(line))
+                .collect::<Result<_, _>>()?;
         assert_eq!(waiting.len(), 4, "edge the intake holds the four records");
         // Release 0.5.249 filed two of them and was stopped before it
         // emptied its intake; this build starts on what it left.
@@ -1603,7 +1597,7 @@ mod with_the_store {
                         seq: filing,
                         sent_at: received_at,
                     },
-                    positions: sipnab::app::fleet_positions::Positions::default(),
+                    positions: sipnab_common::positions::Positions::default(),
                     heartbeat_secs: 60,
                     inventory: serde_json::json!({
                         "schema_version": 1,
@@ -2075,7 +2069,7 @@ mod with_the_store {
                             seq: minute + 1,
                             sent_at: received_at,
                         },
-                        positions: sipnab::app::fleet_positions::Positions::default(),
+                        positions: sipnab_common::positions::Positions::default(),
                         heartbeat_secs: 60,
                         inventory: serde_json::json!({
                             "schema_version": 1,

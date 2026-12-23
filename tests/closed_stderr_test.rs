@@ -113,7 +113,15 @@ fn both_streams_closed_is_a_clean_exit() -> Result<(), TestError> {
 #[test]
 fn no_source_file_uses_a_panicking_stderr_macro() -> Result<(), TestError> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let listed = tracked::ls_files(root, &["--", "src/*.rs", "src/**/*.rs"])?;
+    let listed = tracked::ls_files(
+        root,
+        &[
+            "--",
+            "src/*.rs",
+            "src/**/*.rs",
+            "crates/sipnab-common/src/*.rs",
+        ],
+    )?;
     let mut files = 0;
     let mut offenders = Vec::new();
     for rel in listed.iter().map(String::as_str) {
@@ -427,7 +435,15 @@ fn assert_clean(text: &str, builders: usize) {
 #[test]
 fn every_tracing_fmt_builder_in_src_drops_lines_it_cannot_write() -> Result<(), TestError> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let listed = tracked::ls_files(root, &["--", "src/*.rs", "src/**/*.rs"])?;
+    let listed = tracked::ls_files(
+        root,
+        &[
+            "--",
+            "src/*.rs",
+            "src/**/*.rs",
+            "crates/sipnab-common/src/*.rs",
+        ],
+    )?;
     let mut builders = 0;
     let mut found = Vec::new();
     let mut shared_seen = false;
@@ -943,10 +959,18 @@ fn fmt_error_outside_write_sinks(text: &str) -> Vec<usize> {
 
 /// The tracked Rust files under src/.
 fn src_files(root: &std::path::Path) -> Result<Vec<String>, TestError> {
-    Ok(tracked::ls_files(root, &["--", "src/*.rs", "src/**/*.rs"])?
-        .into_iter()
-        .filter(|rel| !rel.is_empty())
-        .collect())
+    Ok(tracked::ls_files(
+        root,
+        &[
+            "--",
+            "src/*.rs",
+            "src/**/*.rs",
+            "crates/sipnab-common/src/*.rs",
+        ],
+    )?
+    .into_iter()
+    .filter(|rel| !rel.is_empty())
+    .collect())
 }
 
 /// Assert `text` creates no span.
