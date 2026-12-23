@@ -139,6 +139,26 @@
     "files": 6,
     "sha256": "3f23a322376ed55e6680d4e32f116b8420933d4c24252c6e9bdde558b13e72ca"
   },
+  "audio/tests/fixtures/tls_unread/tls12_rsa_cbc.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/tls_unread/tls12_rsa_ems.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/tls_unread/tls12_rsa_ems_sha384.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/tls_unread/tls13_chacha20.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "audio/tests/fixtures/tls_unread/tls13_gcm.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
   "audio/tests/fixtures/turn_relay.pcap": {
     "files": 0,
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -451,6 +471,26 @@
     "files": 6,
     "sha256": "3f23a322376ed55e6680d4e32f116b8420933d4c24252c6e9bdde558b13e72ca"
   },
+  "plain/tests/fixtures/tls_unread/tls12_rsa_cbc.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/tls_unread/tls12_rsa_ems.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/tls_unread/tls12_rsa_ems_sha384.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/tls_unread/tls13_chacha20.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "plain/tests/fixtures/tls_unread/tls13_gcm.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
   "plain/tests/fixtures/turn_relay.pcap": {
     "files": 0,
     "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -746,6 +786,26 @@
   "redact/tests/fixtures/th-mapping/opensips-4.0-events.pcap": {
     "files": 6,
     "sha256": "6a36c65a65d4456bc045088411de7014bd60813031838888dd0d38cd8a401455"
+  },
+  "redact/tests/fixtures/tls_unread/tls12_rsa_cbc.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/tls_unread/tls12_rsa_ems.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/tls_unread/tls12_rsa_ems_sha384.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/tls_unread/tls13_chacha20.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "redact/tests/fixtures/tls_unread/tls13_gcm.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "redact/tests/fixtures/turn_relay.pcap": {
     "files": 0,
@@ -1046,6 +1106,26 @@
   "withheld/tests/fixtures/th-mapping/opensips-4.0-events.pcap": {
     "files": 6,
     "sha256": "3f23a322376ed55e6680d4e32f116b8420933d4c24252c6e9bdde558b13e72ca"
+  },
+  "withheld/tests/fixtures/tls_unread/tls12_rsa_cbc.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/tls_unread/tls12_rsa_ems.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/tls_unread/tls12_rsa_ems_sha384.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/tls_unread/tls13_chacha20.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "withheld/tests/fixtures/tls_unread/tls13_gcm.pcap": {
+    "files": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   },
   "withheld/tests/fixtures/turn_relay.pcap": {
     "files": 0,

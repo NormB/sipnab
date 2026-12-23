@@ -251,11 +251,10 @@ impl SipnabMcp {
     ///
     /// # What is not isolated
     ///
-    /// The dialogs and streams are private to this call; the PROCESS-WIDE
-    /// frame counters are not. Reading a file through the shared pipeline
-    /// bumps the undecodable-frame tallies and the ICMP evidence store that
-    /// `get_capture_report` reports, exactly as `open_capture` does — this is
-    /// that behavior reused, not a new one. Hence `read_only_hint = false`:
+    /// The dialogs, the streams and the frame counters are private to this
+    /// call; the PROCESS-WIDE ICMP evidence store is not. Reading a file
+    /// through the shared pipeline adds to what `get_capture_report` reports of
+    /// it, exactly as `open_capture` does. Hence `read_only_hint = false`:
     /// nothing is destroyed, but something observable moves.
     ///
     /// # Errors

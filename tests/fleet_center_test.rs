@@ -581,6 +581,19 @@ fn the_ingest_and_the_members_list_take_only_their_scopes() -> Result<(), TestEr
         )?;
         assert_eq!(status, 200, "{scope} reads the members");
     }
+    // What `--mint-token --token-audience fleet --token-scope metrics` prints:
+    // it reaches the scrape and nothing else.
+    let scrape = sipnab::auth::mint(
+        KEY.as_bytes(),
+        "scraper",
+        chrono::Utc::now().timestamp() + 3600,
+        sipnab::auth::AUDIENCE_FLEET,
+        SCOPE_METRICS,
+    );
+    let (status, _) = http(&c.addr, "GET", "/metrics", &scrape, "")?;
+    assert_eq!(status, 200, "a scrape token reads the metrics");
+    let (status, _) = http(&c.addr, "GET", "/v1/fleet/members", &scrape, "")?;
+    assert_eq!(status, 401, "a scrape token reads no member");
     Ok(())
 }
 

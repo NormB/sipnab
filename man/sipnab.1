@@ -737,7 +737,7 @@ Also read from \fBSIPNAB_API_SIGNING_KEY\fR.
 Read one REST API HMAC signing key from a file (contents trimmed). Prepended to any \-\-api\-signing\-key values so it is the minting key.
 .TP
 \fB\-\-api\-revoked\-file\fR \fIFILE\fR
-Revocation denylist file for REST API tokens: one revoked token id per line (blanks and \fB#\fR comments ignored). Reloaded when the file changes.
+Revocation denylist file for REST API tokens, one entry per line (blanks and \fB#\fR comments ignored): a token \fBid\fR, \fBjti:<jti>\fR for one token, or \fB<id> not\-before=<RFC 3339 time>\fR for those minted before it. Reloaded when the file changes.
 .TP
 \fB\-\-api\-token\-ttl\fR \fISECS\fR
 TTL in seconds for a minted REST API token (used with \-\-mint\-token). 3600 when not given, except that a \fB\-\-token\-scope fleet\-report\fR token needs it given.
@@ -839,7 +839,7 @@ Also read from \fBSIPNAB_MCP_SIGNING_KEY\fR.
 Read one HTTP MCP HMAC signing key from a file (contents trimmed). Prepended to any \-\-mcp\-signing\-key values so it is the minting key.
 .TP
 \fB\-\-mcp\-revoked\-file\fR \fIFILE\fR
-Revocation denylist file for HTTP MCP tokens: one revoked token id per line (blanks and \fB#\fR comments ignored). Reloaded when the file changes.
+Revocation denylist file for HTTP MCP tokens, one entry per line, in the form of \fB\-\-api\-revoked\-file\fR (blanks and \fB#\fR comments ignored). Reloaded when the file changes.
 .TP
 \fB\-\-mcp\-token\-ttl\fR \fISECS\fR
 TTL in seconds for a minted HTTP MCP token (used with \-\-mint\-token). 3600 when not given.
@@ -923,7 +923,7 @@ Let an agent ask the live relay what it is holding (\fBquery_relay\fR).
 Let an agent read a vCon from the operator's \fB[vcon_fetch]\fR store by uuid (\fBfetch_vcon\fR), which connects to it.
 .TP
 \fB\-\-mcp\-allow\-tls\-capture\fR
-Let an agent install kernel uprobes and read TLS plaintext (\fBstart_tls_capture\fR, \fBstop_tls_capture\fR).
+Let an agent install kernel uprobes and read TLS plaintext (\fBstart_tls_capture\fR). \fBstop_tls_capture\fR answers without it.
 .TP
 \fB\-\-mcp\-allow\-save\-findings\fR
 Permit the \fBsave_findings\fR MCP tool to record an agent's conclusion.
@@ -1145,15 +1145,15 @@ Default: \fB1\fR.
 Mint a signed bearer token from the first configured signing key, print it to stdout, and exit. TTL comes from \-\-api\-token\-ttl (or \-\-mcp\-token\-ttl); id from \-\-token\-id (or auto\-derived). Does NOT start capture or any server.
 .TP
 \fB\-\-token\-id\fR \fIID\fR
-Token id (jti) for \-\-mint\-token. Defaults to a derived unique id.
+Token id for \-\-mint\-token: the \fBid\fR that \fB\-\-api\-revoked\-file\fR and \fB\-\-mcp\-revoked\-file\fR name to refuse every token minted for it. Defaults to a derived unique id. Each token also carries a random \fBjti\fR of its own.
 .TP
 \fB\-\-token\-scope\fR \fISCOPE\fR
-Scope for \-\-mint\-token: \fBfull\fR (default), \fBmetrics\fR, \fBread\fR, \fBactions\fR, \fBadmin\fR, \fBaudio\fR or \fBinventory\fR.
+Scope for \-\-mint\-token: \fBfull\fR (default), \fBmetrics\fR, \fBread\fR, \fBactions\fR, \fBadmin\fR, \fBaudio\fR, \fBinventory\fR, \fBfleet\-report\fR, \fBfleet\-admin\fR or \fBfleet\-drill\fR.
 Values: \fBfull\fR, \fBmetrics\fR, \fBread\fR, \fBactions\fR, \fBadmin\fR, \fBaudio\fR, \fBinventory\fR, \fBfleet\-report\fR, \fBfleet\-admin\fR, \fBfleet\-drill\fR.
 Default: \fBfull\fR.
 .TP
 \fB\-\-token\-audience\fR \fIAUDIENCE\fR
-The surface the token is for: \fBapi\fR or \fBmcp\fR, which the signing key sets when this is absent, or \fBfleet\fR, a fleet center (\fBsipnab fleet serve\fR), minted from the center's key given as \fB\-\-api\-signing\-key\-file\fR. \fBfleet\-report\fR and \fBfleet\-admin\fR tokens are always \fBfleet\fR; a center's \fBinventory\fR, \fBfull\fR or \fBadmin\fR reader needs \fB\-\-token\-audience fleet\fR. An instance's REST API refuses a \fBfleet\fR token, and a center an instance's.
+The surface the token is for: \fBapi\fR or \fBmcp\fR, which the signing key sets when this is absent, or \fBfleet\fR, a fleet center (\fBsipnab fleet serve\fR), minted from the center's key given as \fB\-\-api\-signing\-key\-file\fR. \fBfleet\-report\fR and \fBfleet\-admin\fR tokens are always \fBfleet\fR; a center's \fBinventory\fR, \fBmetrics\fR, \fBfull\fR or \fBadmin\fR reader needs \fB\-\-token\-audience fleet\fR. An instance's REST API refuses a \fBfleet\fR token, and a center an instance's.
 Values: \fBapi\fR, \fBmcp\fR, \fBfleet\fR.
 .TP
 \fB\-\-token\-members\fR \fIPATTERNS\fR

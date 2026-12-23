@@ -486,6 +486,15 @@ fn sigterm_at_the_prompt_stops_with_0() -> Result<(), TestError> {
     Ok(())
 }
 
+/// SIGINT sent to the process is a stop as well, and not the Ctrl-C typed at
+/// the prompt, which exits 130.
+#[test]
+fn sigint_at_the_prompt_stops_with_0() -> Result<(), TestError> {
+    let done = signal_at_the_prompt(libc::SIGINT, "sigint")?;
+    assert_eq!(done.code, Some(0), "{}", done.stderr);
+    Ok(())
+}
+
 /// SIGHUP at the prompt stops the run and exits 129, as every run SIGHUP
 /// stops does.
 #[test]

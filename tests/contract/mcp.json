@@ -599,6 +599,11 @@
             "minimum": 0,
             "type": "integer"
           },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
           "media": {
             "anyOf": [
               {
@@ -1163,7 +1168,23 @@
     },
     "list_captures": {
       "arguments": {
-        "properties": {},
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "default": null,
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "hints": {
@@ -1894,6 +1915,20 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "bucket_seconds": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cursor": {
+            "default": null,
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
             "default": null,
             "minimum": 0,
             "type": "integer"

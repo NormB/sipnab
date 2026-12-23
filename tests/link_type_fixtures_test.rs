@@ -352,8 +352,8 @@ fn dlt_loop_rejects_the_host_order_address_family_the_link_type_forbids() -> Res
         "--no-cli-print",
     ])?;
     assert_eq!(
-        code, 0,
-        "sipnab should exit 0 on a capture it cannot decode"
+        code, 1,
+        "sipnab should exit 1 on a capture it cannot decode"
     );
     assert!(
         json_objects(&stdout, "msg_count").is_empty(),

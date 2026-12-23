@@ -117,10 +117,15 @@ pub mod resolve;
 pub mod rsa_key;
 #[cfg(feature = "tls")]
 pub mod tls;
+#[cfg(feature = "tls")]
+mod tls_account;
+pub mod tls_header;
 // Decapsulators for the wrappings carrier and data-center traffic arrives in:
 // MPLS, NSH, GTP-U, VXLAN and friends. `parse` drives them; they own no walk
 // of their own.
 pub(crate) mod tunnel;
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+pub mod unread;
 pub mod websocket;
 #[cfg(feature = "native")]
 pub mod writer;
@@ -839,6 +844,17 @@ pub struct TlsDecryptReport {
     /// (see `capture::tls::application_data_headers`). Zero whenever a
     /// decryptor is installed.
     pub unkeyed_app_data_records: u64,
+    /// Records of `app_data_records` that did not hold application data: the
+    /// encrypted part of a TLS 1.3 handshake, session tickets and KeyUpdates.
+    /// What is left after these and `decrypted_records` is unread.
+    pub handshake_records: u64,
+    /// The cipher suite sipnab does not decrypt that left the most records
+    /// unread, by its code point. `None` when no unread record is under one.
+    pub undecryptable_suite: Option<u16>,
+    /// Connections that chose such a suite and left records unread.
+    pub undecryptable_suite_connections: u64,
+    /// The records those connections left unread.
+    pub undecryptable_suite_records: u64,
 }
 
 /// ClientHello client randoms the TLS decryptor remembers for
@@ -903,6 +919,18 @@ impl TlsDecryptReport {
         self.app_data_records.saturating_sub(self.decrypted_records)
     }
 
+    /// ApplicationData records that hold application data nobody read, with a
+    /// key or without one.
+    ///
+    /// [`Self::undecrypted_records`] less the records that were handshake
+    /// messages, so it is zero for a capture read in full.
+    #[must_use]
+    pub fn unread_records(&self) -> u64 {
+        self.undecrypted_records()
+            .saturating_sub(self.handshake_records)
+            .saturating_add(self.unkeyed_app_data_records)
+    }
+
     /// Whether this run saw TLS application data and opened none of it.
     ///
     /// The one unambiguous failure: any successful decrypt proves the keys,
@@ -910,7 +938,7 @@ impl TlsDecryptReport {
     /// all means the run is holding ciphertext it can say nothing about.
     #[must_use]
     pub fn read_nothing(&self) -> bool {
-        self.app_data_records > 0 && self.decrypted_records == 0
+        self.app_data_records > self.handshake_records && self.decrypted_records == 0
     }
 }
 
@@ -946,6 +974,11 @@ mod tls_tally {
     pub(super) static LATE_RECOVERED: AtomicU64 = AtomicU64::new(0);
     /// Records dropped from the hold before any key arrived.
     pub(super) static LATE_EVICTED: AtomicU64 = AtomicU64::new(0);
+    /// ApplicationData records offered to a decryptor that hold application
+    /// data nobody read. Falls when a late key opens one.
+    pub(super) static UNREAD_RECORDS: AtomicU64 = AtomicU64::new(0);
+    /// ApplicationData record headers seen by a reader that holds no key.
+    pub(super) static UNKEYED_RECORDS: AtomicU64 = AtomicU64::new(0);
     /// Whether a decryptor was ever installed in this process.
     ///
     /// The distinction that keeps every zero above honest. "No keys were
@@ -977,6 +1010,74 @@ pub fn note_tls_record_offered() {
     tls_tally::APP_DATA_RECORDS.fetch_add(1, Ordering::Relaxed);
 }
 
+/// Record that the unread records of one TLS connection went from `before` to
+/// `after`.
+#[cfg(feature = "tls")]
+fn note_tls_records_unread(before: u64, after: u64) {
+    if after >= before {
+        tls_tally::UNREAD_RECORDS.fetch_add(after - before, Ordering::Relaxed);
+    } else {
+        tls_tally::UNREAD_RECORDS.fetch_sub(before - after, Ordering::Relaxed);
+    }
+}
+
+/// Record that `records` records opened too late for any report of this run.
+#[cfg(feature = "tls")]
+pub(crate) fn note_tls_records_opened_too_late(records: u64) {
+    tls_tally::UNREAD_RECORDS.fetch_add(records, Ordering::Relaxed);
+}
+
+/// Whether a packet can carry TLS records sipnab has not seen in the clear.
+///
+/// TLS runs over TCP. A HEP message is plaintext a proxy already decrypted,
+/// whatever transport its sender named, and a message rebuilt from a stored
+/// vCon is plaintext for the same reason: the container stored the decoded
+/// message. One rule, for the decryptor and for the count below.
+pub(crate) fn may_carry_tls(pp: &ParsedPacket) -> bool {
+    pp.transport == parse::TransportProto::Tcp
+        && !matches!(
+            pp.input_origin,
+            parse::InputOrigin::Hep | parse::InputOrigin::Vcon
+        )
+}
+
+/// The TLS ApplicationData record headers in one packet, a lower bound: see
+/// [`tls_header::application_data_headers`].
+pub(crate) fn unkeyed_records_in(pp: &ParsedPacket) -> u64 {
+    if may_carry_tls(pp) {
+        tls_header::application_data_headers(&pp.payload)
+    } else {
+        0
+    }
+}
+
+/// Count the TLS records in a packet that no decryptor will be offered.
+///
+/// Every reader that holds no key calls it with each packet it is about to
+/// analyze, so a run in any mode can say that it saw encrypted records and
+/// read none of them. A run with a decryptor counts there instead.
+pub fn note_unkeyed_tls(pp: &ParsedPacket) {
+    let records = unkeyed_records_in(pp);
+    if records > 0 {
+        tally(&tls_tally::UNKEYED_RECORDS, records);
+    }
+}
+
+/// ApplicationData record headers this process saw with no TLS key.
+#[must_use]
+pub fn unkeyed_tls_records() -> u64 {
+    tls_tally::UNKEYED_RECORDS.load(Ordering::Relaxed)
+}
+
+/// ApplicationData records this process saw that hold application data nobody
+/// read, whether it had a TLS key or not.
+#[must_use]
+pub fn unread_tls_records() -> u64 {
+    tls_tally::UNREAD_RECORDS
+        .load(Ordering::Relaxed)
+        .saturating_add(unkeyed_tls_records())
+}
+
 /// Record that one ApplicationData record was opened.
 pub fn note_tls_record_decrypted() {
     tls_tally::DECRYPTED_RECORDS.fetch_add(1, Ordering::Relaxed);
@@ -1006,11 +1107,21 @@ pub fn published_tls_decrypt() -> Option<TlsDecryptReport> {
     if tls_tally::DECRYPTOR_INSTALLED.load(Ordering::Relaxed) == 0 {
         return None;
     }
+    let app_data_records = tls_tally::APP_DATA_RECORDS.load(Ordering::Relaxed);
+    let decrypted_records = tls_tally::DECRYPTED_RECORDS.load(Ordering::Relaxed);
+    let unread_records = tls_tally::UNREAD_RECORDS.load(Ordering::Relaxed);
     Some(TlsDecryptReport {
         keylog_entries: tls_tally::KEYLOG_ENTRIES.load(Ordering::Relaxed) as usize,
         sessions_with_keys: tls_tally::SESSIONS_WITH_KEYS.load(Ordering::Relaxed) as usize,
-        app_data_records: tls_tally::APP_DATA_RECORDS.load(Ordering::Relaxed),
-        decrypted_records: tls_tally::DECRYPTED_RECORDS.load(Ordering::Relaxed),
+        app_data_records,
+        decrypted_records,
+        handshake_records: app_data_records
+            .saturating_sub(decrypted_records)
+            .saturating_sub(unread_records),
+        // End-of-run guidance only, like the handshake counts below.
+        undecryptable_suite: None,
+        undecryptable_suite_connections: 0,
+        undecryptable_suite_records: 0,
         late_recovered: tls_tally::LATE_RECOVERED.load(Ordering::Relaxed),
         late_evicted: tls_tally::LATE_EVICTED.load(Ordering::Relaxed),
         // Never published: `late_still_held` is a point-in-time queue depth
@@ -1197,7 +1308,8 @@ pub fn undecodable_report() -> UndecodableReport {
 /// # Side effects
 ///
 /// Zeroes the total, both scalar reasons, the two snapped counts, the
-/// incomplete IP datagram count, and every slot of the three keyed tables.
+/// incomplete IP datagram count, the TLS records seen without a key, and every
+/// slot of the three keyed tables.
 pub fn reset_undecodable_frames() {
     UNDECODABLE_FRAMES.store(0, Ordering::Relaxed);
     SNAPPED_FRAMES.store(0, Ordering::Relaxed);
@@ -1205,6 +1317,7 @@ pub fn reset_undecodable_frames() {
     TRUNCATED_FRAMES.store(0, Ordering::Relaxed);
     DECODE_ERRORS.store(0, Ordering::Relaxed);
     reassembly::reset_incomplete_ip_datagrams();
+    tls_tally::UNKEYED_RECORDS.store(0, Ordering::Relaxed);
     UNSUPPORTED_LINK_TYPE.reset();
     NOT_IP.reset();
     NO_TRANSPORT.reset();
@@ -1269,16 +1382,14 @@ impl FrameFacts {
 fn classify_undecodable(err: &CaptureError, facts: FrameFacts) -> Option<UndecodableReason> {
     Some(match err {
         CaptureError::UnsupportedLinkType(dlt) => UndecodableReason::UnsupportedLinkType(*dlt),
-        // `NoIpPayload` joins `NotIp` rather than `Truncated`: an "IP layer
-        // with no payload to walk into" is what a well-formed ARP frame
-        // produces (etherparse slices it into `NetSlice::Arp`, which has no
-        // IP payload), and ARP is the single commonest non-IP frame on any
-        // Ethernet capture. Filing it as truncation would send an operator
-        // to raise a snaplen that was never the problem. Genuine truncation
-        // states its `need`/`got` and arrives as `TooShort`.
-        CaptureError::NotIp { .. } | CaptureError::NoIpPayload { .. } => {
-            UndecodableReason::NotIp(facts.ethertype)
+        // `NoIpPayload` joins `NotIp` rather than `Truncated`: genuine
+        // truncation states its `need`/`got` and arrives as `TooShort`, and
+        // filing this with it would send an operator to raise a snaplen that
+        // was never the problem.
+        CaptureError::NotIp { ethertype, .. } => {
+            UndecodableReason::NotIp(ethertype.or(facts.ethertype))
         }
+        CaptureError::NoIpPayload { .. } => UndecodableReason::NotIp(facts.ethertype),
         // A GRE inner protocol IS an EtherType, and the error carries it, so
         // this reason is fully named without any help from `facts`.
         CaptureError::UnsupportedGreProtocol(p) => UndecodableReason::NotIp(Some(*p)),
@@ -1764,11 +1875,9 @@ impl PacketProcessor {
                 // which is how a capture sipnab decoded 0% of reported the same
                 // totals as a clean read.
                 //
-                // Counted with no EtherType or IP protocol: `parse_packet` does
-                // not yet hand either back to its caller, so those two reasons
-                // render as *not recorded* until it does. Re-walking `packet`
-                // here to recover them is the one thing this must not do — see
-                // [`FrameFacts`].
+                // The EtherType or IP protocol travels in the error. Re-walking
+                // `packet` here to recover them is the one thing this must not
+                // do — see [`FrameFacts`].
                 tracing::debug!("Skipping unparseable packet: {e}");
                 return SmallVec::new();
             }
@@ -4127,7 +4236,10 @@ mod tests {
         #[test]
         fn not_ip_takes_the_ethertype_it_is_given() -> Result<(), TestError> {
             let reason = classify_undecodable(
-                &CaptureError::NotIp { what: "packet" },
+                &CaptureError::NotIp {
+                    what: "packet",
+                    ethertype: None,
+                },
                 FrameFacts {
                     ethertype: Some(0x8847),
                     ..FrameFacts::UNRECORDED
@@ -4143,7 +4255,10 @@ mod tests {
         #[test]
         fn not_ip_without_a_recorded_ethertype_says_so() -> Result<(), TestError> {
             let reason = classify_undecodable(
-                &CaptureError::NotIp { what: "ARP packet" },
+                &CaptureError::NotIp {
+                    what: "ARP packet",
+                    ethertype: None,
+                },
                 FrameFacts::UNRECORDED,
             );
             assert_eq!(reason, Some(UndecodableReason::NotIp(None)));
@@ -4226,34 +4341,53 @@ mod tests {
             Ok(())
         }
 
+        /// A Linux cooked v2 frame carrying LLDP.
+        fn sll2_lldp() -> Vec<u8> {
+            let mut frame = vec![0x88, 0xCC, 0, 0, 0, 0, 0, 2, 0, 1, 0, 6];
+            frame.extend_from_slice(&[0u8; 8 + 46]);
+            frame
+        }
+
         /// End to end through the real swallow site: a frame with no IP layer
         /// and a frame with no usable transport are both counted. The IP
-        /// protocol now travels out with the error, so the ESP frame is named
-        /// 50. ARP still reports *not recorded*: the link-layer walk does not
-        /// yet hand its EtherType back, and saying so beats inventing one.
+        /// protocol and the EtherType travel out with the error, so the ESP frame
+        /// is named 50, ARP 0x0806 and LLDP 0x88CC, on Ethernet and on the
+        /// cooked header of `-d any`. A length is not an EtherType.
         #[test]
         #[serial_test::serial(undecodable_tally)]
-        fn unnumbered_reasons_are_counted_and_reported_as_unrecorded() -> Result<(), TestError> {
+        fn frames_with_no_ip_or_no_transport_are_counted_by_their_number() -> Result<(), TestError>
+        {
             let r = tally(&[
-                (eth_arp([10, 0, 0, 2]), 1), // ARP: decodes, carries no IP
-                (eth_arp([10, 0, 0, 3]), 1), // a second ARP frame
-                (eth_ipv4_proto(50), 1),     // ESP: IP, no transport sipnab handles
+                (eth_arp([10, 0, 0, 2]), 1),  // ARP: decodes, carries no IP
+                (eth_arp([10, 0, 0, 3]), 1),  // a second ARP frame
+                (eth_ipv4_proto(50), 1),      // ESP: IP, no transport sipnab handles
+                (eth(0x88CC, &[0u8; 46]), 1), // LLDP
+                (sll2_lldp(), 276),
+                (eth(38, &[0x42; 46]), 1), // spanning tree: 802.3 with a length
             ]);
-            assert_eq!(r.frames, 3, "all three produced no parsed packet");
+            assert_eq!(r.frames, 6, "none produced a parsed packet");
             assert_eq!(r.reasons_dropped, 0);
             assert_eq!(
                 r.reasons,
                 vec![
                     UndecodableTally {
-                        reason: UndecodableReason::NotIp(None),
+                        reason: UndecodableReason::NotIp(Some(0x0806)),
+                        frames: 2,
+                    },
+                    UndecodableTally {
+                        reason: UndecodableReason::NotIp(Some(0x88CC)),
                         frames: 2,
                     },
                     UndecodableTally {
                         reason: UndecodableReason::NoTransport(Some(50)),
                         frames: 1,
                     },
+                    UndecodableTally {
+                        reason: UndecodableReason::NotIp(None),
+                        frames: 1,
+                    },
                 ],
-                "counted and classified, with the number honestly absent"
+                "counted and classified, each by its number"
             );
             Ok(())
         }

@@ -250,6 +250,9 @@ pub enum CaptureError {
     NotIp {
         /// Which packet (`"packet"`, `"inner packet"`, `"ARP packet"`).
         what: &'static str,
+        /// The EtherType the link layer named for the payload, or `None` for
+        /// a frame that has none: PPP, BSD loopback, IEEE 802.3 with a length.
+        ethertype: Option<u16>,
     },
 
     /// An IP layer with no payload to walk into.

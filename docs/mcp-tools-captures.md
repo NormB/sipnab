@@ -13,7 +13,7 @@ the other bundles and finds any tool by name.
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| [`list_captures`](#list_captures) | -- | Capture files and stored vCon containers in `--mcp-file-root`, with sizes and each one's kind |
+| [`list_captures`](#list_captures) | `limit?`, `cursor?`, `max_response_bytes?` | Capture files and stored vCon containers in `--mcp-file-root`, with sizes and each one's kind |
 | [`find_in_captures`](#find_in_captures) | `filter`, `max_files?`, `deadline_ms?`, `wait_seconds?` | Which capture files hold dialogs matching a filter, without opening any of them; a sweep that outlasts its wait returns a job |
 | [`find_in_captures_status`](#find_in_captures_status) | `job_id`, `wait_seconds?` | A `find_in_captures` job's progress, or its result once it finishes |
 | [`cancel_find_in_captures`](#cancel_find_in_captures) | `job_id` | Stops a running `find_in_captures` job |
@@ -35,7 +35,11 @@ Start here when you have a capture and no particular suspect. These answer "what
 Capture files and stored vCon containers in the configured root, with their
 sizes and the instant each one's first packet arrived.
 
-**Parameters:** none.
+| Name | Type | Legal values | If omitted |
+|---|---|---|---|
+| `limit?` | u32? | Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every file, up to the ceiling. |
+| `cursor?` | string? | The previous response's `next_cursor`, passed back verbatim. | The first page. |
+| `max_response_bytes?` | u64? | Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](mcp-tools.md#rules-every-tool-follows). | The ceiling. |
 
 **It lists what sipnab can open by name**, matched case-insensitively:
 
@@ -69,7 +73,8 @@ with a refusal, not an empty list:
 ```
 
 Otherwise it answers with `captures` sorted by filename (upper case first),
-plus `schema_version`. With `--mcp-file-root tests/pcap-samples` it returns 36
+plus `schema_version`, `returned`, `total` (every file the root offers),
+`truncated`, `truncated_by` and `next_cursor`. With `--mcp-file-root tests/pcap-samples` it returns 36
 of the directory's 38 entries. The two it leaves out are `PROVENANCE.md`,
 which is not a capture, and `SIP_CALL_RTP_G711`, a capture with no extension:
 

@@ -75,6 +75,69 @@ fn env_var_loads() -> Result<(), TestError> {
     Ok(())
 }
 
+/// `SIPNAB_CONFIG` naming a file that is not there refuses the run and names
+/// both, as `--config` does: the operator chose that file, and a run on the
+/// defaults looks the same as one that read it. An empty value is unset.
+#[test]
+fn a_missing_file_in_the_env_var_is_refused() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let missing = dir.path().join("absent.toml");
+    let output = sipnab_cmd()
+        .env("SIPNAB_CONFIG", &missing)
+        .arg("--dump-config")
+        .output()?;
+    assert_eq!(output.status.code(), Some(1), "the named file is missing");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("absent.toml") && stderr.contains("$SIPNAB_CONFIG"),
+        "{stderr}"
+    );
+
+    let output = sipnab_cmd()
+        .env("SIPNAB_CONFIG", "")
+        .env("HOME", dir.path())
+        .env("XDG_CONFIG_HOME", dir.path())
+        .arg("--dump-config")
+        .output()?;
+    assert!(output.status.success(), "an empty value is unset");
+    Ok(())
+}
+
+/// `-D` refuses what a run refuses, with the same line and the same status.
+/// It used to print a file with exit 0 that the next run would not start on.
+#[cfg(all(feature = "api", feature = "hep"))]
+#[test]
+fn dump_config_refuses_what_a_run_refuses() -> Result<(), TestError> {
+    let dir = tempfile::tempdir()?;
+    let config = dir.path().join("sipnab.toml");
+    for (body, args) in [
+        ("[fleet]\nheartbeat_secs = 0\n", &[][..]),
+        ("[fleet]\nspool_max_files = 0\n", &[]),
+        ("[fleet]\nspool_dir = \"\"\n", &[]),
+        ("[hep]\nallow = [\"not-a-cidr\"]\n", &["-L", "127.0.0.1:0"]),
+    ] {
+        std::fs::write(&config, body)?;
+        let refused = |last: &str| -> Result<(Option<i32>, String), TestError> {
+            let output = sipnab_cmd()
+                .env("SIPNAB_LOG", "off")
+                .args(["-N", "-f"])
+                .arg(&config)
+                .args(args)
+                .args(["--duration", "1"])
+                .arg(last)
+                .output()?;
+            Ok((
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ))
+        };
+        let run = refused("--quiet")?;
+        assert!(run.0 != Some(0) && !run.1.is_empty(), "{body}: {run:?}");
+        assert_eq!(refused("--dump-config")?, run, "{body}");
+    }
+    Ok(())
+}
+
 /// An unknown config key does not fail startup: the known keys load and stderr
 /// carries the `Unknown config key: capture.bogus` warning.
 #[test]

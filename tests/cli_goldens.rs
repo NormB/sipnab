@@ -66,8 +66,8 @@ fn cli_goldens() -> Result<(), TestError> {
     // rather than an environment one. `touch ~/.sipnabrc` is the whole repro.
     //
     // So `$HOME` is pinned to a directory this test owns and keeps empty, and
-    // `$SIPNAB_CONFIG` is pointed inside it at a file that is never created --
-    // an exported `SIPNAB_CONFIG` outranks `$HOME` in the search, so pinning
+    // `$SIPNAB_CONFIG` is set to nothing, which sipnab reads as unset -- an
+    // exported `SIPNAB_CONFIG` outranks `$HOME` in the search, so pinning
     // one without the other would leave the same hole one entry higher up.
     // `$XDG_CONFIG_HOME` is pinned inside it too, for the same reason: it
     // outranks `$HOME/.config`. All three come from

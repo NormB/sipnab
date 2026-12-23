@@ -166,7 +166,7 @@ impl<'a> Run<'a> {
             .env("SIPNAB_BIN", &self.bin)
             .env("TMPDIR", self.tmp.path())
             .env("HOME", self.tmp.path())
-            .env("SIPNAB_CONFIG", self.tmp.path().join("no-such-config.toml"))
+            .env("SIPNAB_CONFIG", "")
             .env_remove("MCP_FILE_ROOT")
             .env_remove("MCP_NODE_NAME")
             .env_remove("MCP_TIMEOUT")

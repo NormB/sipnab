@@ -34,7 +34,7 @@
 //!
 //! # What counts as a failure, and what is only a fact
 //!
-//! Only two conditions here change the exit status, and both mean *sipnab did
+//! Three conditions here change the exit status, and each means *sipnab did
 //! not do what it was asked*:
 //!
 //! * **Data was lost from the input.** A file whose read broke mid-way, a file
@@ -45,6 +45,9 @@
 //! * **A requested `--plugin` did not load.** The plugin was named on the
 //!   command line; findings that plugin would have contributed are absent from
 //!   every report, and nothing else says so.
+//! * **A capture file was read and nothing in it could be.** No SIP, no RTP,
+//!   and TLS records no key opened, or frames no decoder knows. Every report is
+//!   then empty for want of an answer, not because the answer is none.
 //!
 //! Retention is recorded but deliberately does NOT change the exit status.
 //! Idle compaction drops captured messages once a dialog has been quiet longer
@@ -82,6 +85,10 @@ static PLUGINS_REQUESTED: AtomicU64 = AtomicU64::new(0);
 static PLUGINS_FAILED: AtomicU64 = AtomicU64::new(0);
 /// Captured messages idle compaction discarded over the whole run.
 static RETENTION_MESSAGES_DROPPED: AtomicU64 = AtomicU64::new(0);
+/// SIP messages and RTP packets this run analyzed.
+static MESSAGES_READ: AtomicU64 = AtomicU64::new(0);
+/// Whether [`record_messages_read`] ran, so a count of zero is a count.
+static MESSAGES_COUNTED: AtomicBool = AtomicBool::new(false);
 /// Whether an archive in the `-I` set could not be unpacked to its end.
 static ARCHIVES_CUT_SHORT: AtomicBool = AtomicBool::new(false);
 
@@ -164,17 +171,31 @@ pub struct RunIntegrity {
     /// [`Self::sip_outside_portrange`] because the remedy differs: widening
     /// `--portrange` recovers none of it.
     pub sip_outside_ws_ports: u64,
+    /// TLS records of application data nobody read, when the run read capture
+    /// files and found no SIP and no RTP in them; otherwise zero.
+    ///
+    /// Then "no SIP" is not an answer but the lack of one, so it moves the
+    /// exit status. A run that did read calls keeps its status and says what
+    /// it missed in `--analyze` and on stderr: most captures hold some HTTPS.
+    pub unanswered_tls_records: u64,
+    /// Frames no decoder could read, on the same terms, when they were at
+    /// least half of the frames.
+    pub unanswered_frames: u64,
 }
 
 impl RunIntegrity {
-    /// Whether the input was read in full and every requested plugin loaded.
+    /// Whether the input was read, in full, and every requested plugin loaded.
     ///
     /// The exact condition the exit status reports, so the code and the
     /// `input_complete` field of the emitted record are the same predicate
     /// evaluated once.
     #[must_use]
     pub fn input_complete(&self) -> bool {
-        !self.input_lost && !self.archives_cut_short && self.plugins_failed == 0
+        !self.input_lost
+            && !self.archives_cut_short
+            && self.plugins_failed == 0
+            && self.unanswered_tls_records == 0
+            && self.unanswered_frames == 0
     }
 
     /// Whether anything at all is worth saying about this run.
@@ -221,6 +242,20 @@ impl RunIntegrity {
                 "{} of {} requested --plugin(s) did not load; \
                  findings they would have contributed are absent",
                 self.plugins_failed, self.plugins_requested,
+            ));
+        }
+        if self.unanswered_tls_records > 0 {
+            out.push(format!(
+                "no SIP and no RTP was read, and {} TLS application-data record(s) could not \
+                 be decrypted; a zero in a report of this run is not a finding",
+                self.unanswered_tls_records,
+            ));
+        }
+        if self.unanswered_frames > 0 {
+            out.push(format!(
+                "no SIP and no RTP was read, and {} frame(s) could not be decoded; a zero in \
+                 a report of this run is not a finding",
+                self.unanswered_frames,
             ));
         }
         if self.unwritten_packets > 0 {
@@ -306,6 +341,10 @@ impl RunIntegrity {
                 },
                 "capture": {
                     "unwritten_packets": self.unwritten_packets,
+                },
+                "unread": {
+                    "tls_records": self.unanswered_tls_records,
+                    "frames": self.unanswered_frames,
                 },
                 "port_gate": {
                     "sip_outside_portrange": self.sip_outside_portrange,
@@ -535,6 +574,19 @@ pub(crate) fn record_plugins(outcome: PluginLoadOutcome) {
     PLUGINS_FAILED.fetch_add(outcome.failed as u64, Ordering::Relaxed);
 }
 
+/// Record how many SIP messages and RTP packets this run analyzed.
+///
+/// Called once the input has ended and before the first report, by the default
+/// and the `--cores` reader alike.
+///
+/// # Side effects
+///
+/// Writes process-global counters.
+pub(crate) fn record_messages_read(sip: u64, rtp: u64) {
+    MESSAGES_READ.store(sip.saturating_add(rtp), Ordering::Relaxed);
+    MESSAGES_COUNTED.store(true, Ordering::Relaxed);
+}
+
 /// Record that an archive in the `-I` set could not be unpacked to its end.
 ///
 /// Data lost from the input, the same as a file whose read broke: the members
@@ -559,6 +611,24 @@ pub(crate) fn record_retention_drops(messages: u64) {
 /// Read every counter back as one value.
 #[must_use]
 pub fn snapshot() -> RunIntegrity {
+    let sip_outside_portrange = crate::pipeline::portrange_skip_report().messages;
+    let sip_outside_ws_ports = crate::pipeline::ws_port_skip_report().messages;
+    // SIP a port gate set aside was read, and has its own reason.
+    let found_nothing = FILES_GIVEN.load(Ordering::Relaxed) > 0
+        && MESSAGES_COUNTED.load(Ordering::Relaxed)
+        && MESSAGES_READ.load(Ordering::Relaxed) == 0
+        && sip_outside_portrange == 0
+        && sip_outside_ws_ports == 0;
+    let (unanswered_tls_records, unanswered_frames) = if found_nothing {
+        let undecodable = crate::capture::undecodable_frames();
+        let mostly_blind = undecodable.saturating_mul(2) >= crate::capture::captured_packets();
+        (
+            crate::capture::unread_tls_records(),
+            if mostly_blind { undecodable } else { 0 },
+        )
+    } else {
+        (0, 0)
+    };
     RunIntegrity {
         files_given: FILES_GIVEN.load(Ordering::Relaxed),
         files_read_in_full: FILES_READ_IN_FULL.load(Ordering::Relaxed),
@@ -574,8 +644,10 @@ pub fn snapshot() -> RunIntegrity {
         // Read from the pipeline's own tallies rather than copied into this
         // module: the run summary, `--analyze` and the vCon note read the same
         // two, so no surface can count a different number.
-        sip_outside_portrange: crate::pipeline::portrange_skip_report().messages,
-        sip_outside_ws_ports: crate::pipeline::ws_port_skip_report().messages,
+        sip_outside_portrange,
+        sip_outside_ws_ports,
+        unanswered_tls_records,
+        unanswered_frames,
     }
 }
 

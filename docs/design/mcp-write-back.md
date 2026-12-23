@@ -145,9 +145,9 @@ concrete rather than theoretical:
 
 - `DialogSummary.from_user` / `to_user` ([`model.rs:55-57`](https://github.com/NormB/sipnab/blob/main/src/output/model.rs#L55-L57)<!-- "pub from_user: Option<String>," -->,
   populated at `:91-92`) are copied off the From/To URIs.
-- `get_message` ([`server.rs:6133`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L6133)<!-- "pub async fn get_message(" -->) returns headers and
+- `get_message` ([`server.rs:6149`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L6149)<!-- "pub async fn get_message(" -->) returns headers and
   body.
-- `search_messages` ([`server.rs:6599`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L6599)<!-- "pub async fn search_messages(" -->) returns a
+- `search_messages` ([`server.rs:6615`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L6615)<!-- "pub async fn search_messages(" -->) returns a
   `snippet` built at [`:1391`](https://github.com/NormB/sipnab/blob/42250716e8bb6c220ed7665cafd26fc43aa50739/src/mcp/server.rs#L1391) from
   `truncate_string(&String::from_utf8_lossy(&msg.raw), …)` — raw bytes off the
   wire, unmodified.

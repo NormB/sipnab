@@ -725,7 +725,7 @@ fi
 # is precisely the hole this gate closes. VALIDATED and NOT VALIDATED are
 # different words on purpose, and neither one of them is silence.
 #
-# LAST in the hook, after five cheap gates that fail in seconds. Waiting a
+# LAST in the hook, after the cheap gates, which fail in seconds. Waiting a
 # minute on the corpus only to be told the tree does not compile wastes the
 # minute; this way every fast verdict lands first.
 #
@@ -798,7 +798,7 @@ fi
 # Emergency bypass, deliberately its OWN variable. SKIP_FMT_HOOK=1 switches off
 # every gate in this hook, which is far too much to reach for when the only
 # problem is a corpus that is temporarily unavailable. SKIP_CORPUS_HOOK=1 drops
-# this gate and leaves the other five standing, and prints a line loud enough
+# this gate and leaves the others standing, and prints a line loud enough
 # that the push it let through stays on the record. Awkward on purpose: it is
 # not the variable anyone already has in their shell history.
 

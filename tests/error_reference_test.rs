@@ -691,6 +691,10 @@ struct Accounted {
     /// another site. Each must be a string literal in `file`'s production
     /// source, and each becomes a template the page must list.
     carries: Vec<String>,
+    /// The other files that hold a carried message, when the call prints text
+    /// built elsewhere.
+    #[serde(default)]
+    text_in: Vec<String>,
     /// Where the text comes from, or why it cannot be listed.
     why: String,
 }
@@ -831,8 +835,10 @@ fn every_carried_message_is_a_literal_in_its_file() -> Result<(), TestError> {
         );
     }
     for a in &lists.resolved {
-        let text = std::fs::read_to_string(repo().join(&a.file))?;
-        let literals = file_literals(&text);
+        let mut literals = file_literals(&std::fs::read_to_string(repo().join(&a.file))?);
+        for file in &a.text_in {
+            literals.extend(file_literals(&std::fs::read_to_string(repo().join(file))?));
+        }
         for t in &a.carries {
             if !literals.contains(t) {
                 wrong.push(format!("{}: `{t}`", a.file));

@@ -1657,6 +1657,11 @@ pub(in crate::tui) fn capture_health_text(q: &crate::output::prometheus::Capture
         "    Snapped (truncated) frames:   {}",
         q.snapped_frames
     );
+    let _ = writeln!(
+        out,
+        "    Undecrypted TLS records:      {}",
+        q.undecrypted_tls_records
+    );
     let _ = writeln!(out);
     let _ = writeln!(out, "  Network (media-path signals):");
     let _ = writeln!(

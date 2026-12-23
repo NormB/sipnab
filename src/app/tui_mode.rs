@@ -1214,6 +1214,7 @@ fn start_tui_servers(
             metrics_allowed_hosts: cli.metrics_allowed_hosts(config),
             api_console: cli.api_console(config),
             hep_listening: cli.hep_listen(config).is_some(),
+            live_source: crate::app::servers::live_source_name(cli, config),
             api_tls: cli.api_tls_files(config),
             mcp_tls: cli.mcp_tls_files(config),
             metrics_tls: cli.metrics_tls_files(config),
@@ -1437,6 +1438,13 @@ impl TuiProcessor {
             finish_by: None,
         };
         let mut total_count: u64 = 0;
+        if !self.reads_file
+            && let Err(e) = self.thread.output.open_at_start()
+        {
+            let ended = output_failed(&e);
+            self.close();
+            return (ended, self.thread.output.packets_lost());
+        }
         let ended = loop {
             match self.step(&mut clock, &mut total_count) {
                 std::ops::ControlFlow::Continue(()) => {}
@@ -1731,9 +1739,31 @@ impl TuiOutput {
         self
     }
 
-    /// Open the writer on the first packet, then hold `packet` (decrypted
-    /// export) or write it.
-    fn on_packet(&mut self, packet: &capture::Packet) -> anyhow::Result<()> {
+    /// Open the writer before the first packet of a live run, as the headless
+    /// run does.
+    fn open_at_start(&mut self) -> anyhow::Result<()> {
+        if self
+            .path
+            .as_deref()
+            .is_none_or(|path| !crate::capture::writer::opens_before_the_first_packet(path))
+        {
+            return Ok(());
+        }
+        // Ethernet, until the first packet says otherwise.
+        self.open(1)?;
+        if let Some(writer) = self.writer.take() {
+            self.writer = Some(
+                writer
+                    .before_the_first_packet()
+                    .map_err(|e| output_failure(&e))?,
+            );
+        }
+        Ok(())
+    }
+
+    /// Open the writer for packets of `link_type`, when a path was given and
+    /// it is not open.
+    fn open(&mut self, link_type: i32) -> anyhow::Result<()> {
         if self.writer.is_none()
             && let Some(ref path) = self.path
         {
@@ -1744,7 +1774,7 @@ impl TuiOutput {
             let section_note: Option<String> = None;
             match PcapWriter::with_provenance(
                 path,
-                packet.link_type,
+                link_type,
                 crate::capture::PcapWriterOptions {
                     max_file_bytes: self.split.0,
                     max_file_duration: self.split.1,
@@ -1778,6 +1808,13 @@ impl TuiOutput {
                 ),
             }
         }
+        Ok(())
+    }
+
+    /// Open the writer on the first packet when it is not open yet, then hold
+    /// `packet` (decrypted export) or write it.
+    fn on_packet(&mut self, packet: &capture::Packet) -> anyhow::Result<()> {
+        self.open(packet.link_type)?;
         // The persistence gate covers `-O` as it covers the exporter: a
         // closed gate keeps the packet out of the file, the decrypted
         // export's hold included, and `close` says how many.
@@ -2009,6 +2046,7 @@ impl TuiPacketThread {
                     continue;
                 };
                 let pp: &capture::ParsedPacket = &pp;
+                capture::note_unkeyed_tls(pp);
                 #[cfg(feature = "tls")]
                 let mut media_decrypt = crate::pipeline::MediaDecrypt {
                     srtp: media.srtp.as_mut(),
@@ -3777,7 +3815,7 @@ mod processor_tests {
             "no packet, no limit reached: {:?}",
             run.said
         );
-        assert!(run.written.is_empty(), "no packet opens no -O");
+        assert_eq!(run.written.len(), 24, "-O holds a header and no packet");
         Ok(())
     }
 

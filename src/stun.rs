@@ -1311,8 +1311,8 @@ pub struct StunTransaction {
     /// The `PRIORITY` the request carried, when it carried one.
     ///
     /// Kept because it is half of what separates an ICE CONNECTIVITY CHECK
-    /// from a plain server-reflexive probe: [RFC 8445 section 7.2.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.2.1) requires a check
-    /// to carry `PRIORITY` and a role attribute, and a Binding Request sent to
+    /// from a plain server-reflexive probe: a check carries `PRIORITY` ([RFC 8445 section 7.1.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.1.1))
+    /// and a role attribute ([RFC 8445 section 7.1.3](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.1.3)), and a Binding Request sent to
     /// a STUN server to learn a reflexive address carries neither. See
     /// [`Self::is_ice_check`] — without that discriminator, "ICE never
     /// completed" and "the STUN server did not answer" are the same sentence,

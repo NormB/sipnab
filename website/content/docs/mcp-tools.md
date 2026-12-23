@@ -131,17 +131,17 @@ resource.
 
 | Bundle | Tools | Bytes (default) | Bytes with output schemas |
 |---|---|---|---|
-| core | 9 | 12,959 | 62,965 |
-| signaling | 22 | 24,046 | 80,515 |
-| captures | 11 | 12,723 | 30,259 |
+| core | 9 | 12,439 | 62,735 |
+| signaling | 22 | 24,361 | 81,391 |
+| captures | 11 | 12,986 | 30,678 |
 | security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,681 | 17,404 |
-| server | 8 | 5,992 | 40,033 |
-| vcon | 7 | 10,913 | 36,035 |
-| tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,455 | 347,557 |
+| server | 8 | 5,992 | 40,229 |
+| vcon | 7 | 10,624 | 35,826 |
+| tls | 3 | 2,283 | 4,389 |
+| full | 82 | 93,604 | 347,989 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -349,8 +349,9 @@ afterwards.
 
 **A `limit` of `0` means the default, not "no rows".**
 
-- `limit` defaults to 50 on every tool except `fleet_traffic` (default 100)
-  and `tfps_labels` (default: the `--mcp-max-rows` ceiling).
+- `limit` defaults to 50 on every tool except `fleet_traffic` (default 100),
+  and `tfps_labels`, `timeline` and `list_captures` (default: the
+  `--mcp-max-rows` ceiling).
 - The server clamps anything larger to `--mcp-max-rows` (1000 unless the
   operator lowered it). It returns the clamped page without an error.
 - Both edges bite the same caller:

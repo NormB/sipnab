@@ -878,8 +878,14 @@ const DLT_NULL: i32 = 0;
 const DLT_EN10MB: i32 = 1;
 /// Pcap link type for OpenBSD loopback encapsulation (DLT_LOOP).
 const DLT_LOOP: i32 = 108;
-/// Pcap link type for raw IPv4/IPv6 (DLT_RAW).
+/// Link type for raw IPv4/IPv6 (DLT_RAW), as libpcap hands it to a program.
 const DLT_RAW: i32 = 12;
+/// The number a capture FILE names raw IP by (LINKTYPE_RAW), which tcpdump
+/// writes for a tun or WireGuard interface. libpcap turns it into [`DLT_RAW`]
+/// as it opens a file; sipnab's own readers hand on what the file says.
+const LINKTYPE_RAW: i32 = 101;
+/// DLT_RAW on OpenBSD, whose tcpdump writes it to a file as it is.
+const OPENBSD_RAW: i32 = 14;
 /// Pcap link type for Linux cooked capture v1 (DLT_LINUX_SLL).
 const DLT_LINUX_SLL: i32 = 113;
 /// Pcap link type for Linux cooked capture v2 (DLT_LINUX_SLL2).
@@ -968,7 +974,7 @@ impl LinkType {
             DLT_EN10MB => Self::Ethernet,
             DLT_LINUX_SLL => Self::LinuxSll,
             DLT_LINUX_SLL2 => Self::LinuxSll2,
-            DLT_RAW => Self::Raw,
+            DLT_RAW | LINKTYPE_RAW | OPENBSD_RAW => Self::Raw,
             DLT_IPV4 => Self::BareIpv4,
             DLT_IPV6 => Self::BareIpv6,
             DLT_NULL => Self::BsdNull,
@@ -1109,6 +1115,21 @@ const ETHERTYPE_NSH: u16 = 0x894F;
 const ETHERTYPE_MACSEC: u16 = 0x88E5;
 /// Provider Backbone Bridge I-TAG ([IEEE Std 802.1Q-2014](https://standards.ieee.org/ieee/802.1Q/5801/) section 9.7).
 const ETHERTYPE_PBB_ITAG: u16 = 0x88E7;
+
+/// Address Resolution Protocol, the most common frame with no IP layer.
+const ETHERTYPE_ARP: u16 = 0x0806;
+/// The refusal of an ARP frame, which decodes and carries no IP.
+const ARP_PACKET: CaptureError = CaptureError::NotIp {
+    what: "ARP packet",
+    ethertype: Some(ETHERTYPE_ARP),
+};
+
+/// `value` when it names a protocol: in the same field an IEEE 802.3 frame
+/// carries its length, at most 1500, and EtherTypes begin at 0x0600
+/// ([RFC 9542 section 3](https://www.rfc-editor.org/rfc/rfc9542.html#section-3)).
+fn named_ethertype(value: u16) -> Option<u16> {
+    (value >= 0x0600).then_some(value)
+}
 
 /// What an unreadable MACsec frame is called in the diagnosis.
 ///
@@ -2464,7 +2485,10 @@ fn slice_link_layer<'a>(
                 // Recognized and unreadable. Named, so the report can say
                 // *which* encapsulation the operator is looking at rather
                 // than counting another anonymous non-IP frame.
-                Some(EthPayload::Opaque(what)) => Err(CaptureError::NotIp { what }),
+                Some(EthPayload::Opaque(what)) => Err(CaptureError::NotIp {
+                    what,
+                    ethertype: Some(ETHERTYPE_MACSEC),
+                }),
                 // Not an encapsulation this parser walks: keep the original
                 // slice so ARP and friends still report `NotIp` rather than a
                 // decode failure.
@@ -2516,6 +2540,7 @@ fn slice_link_layer<'a>(
                     None => {
                         return Err(CaptureError::NotIp {
                             what: "Linux SLL packet",
+                            ethertype: None,
                         });
                     }
                 };
@@ -2543,6 +2568,7 @@ fn slice_link_layer<'a>(
                 } else {
                     "non-IPv6 frame in a DLT_IPV6 capture"
                 },
+                ethertype: None,
             })?;
             slice_ip_at(data, off, "bare IP packet")
         }
@@ -2555,7 +2581,10 @@ fn slice_link_layer<'a>(
             } else {
                 "PPP frame"
             };
-            let off = ppp_link_ip_offset(data, link).ok_or(CaptureError::NotIp { what })?;
+            let off = ppp_link_ip_offset(data, link).ok_or(CaptureError::NotIp {
+                what,
+                ethertype: None,
+            })?;
             slice_ip_at(data, off, "IP from PPP frame")
         }
         // BSD loopback: a 4-byte address family, then the IP header. The
@@ -2572,6 +2601,7 @@ fn slice_link_layer<'a>(
             }
             let off = loopback_ip_offset(data, link).ok_or(CaptureError::NotIp {
                 what: "BSD loopback packet",
+                ethertype: None,
             })?;
             let ip = data.get(off..).ok_or(CaptureError::TooShort {
                 what: "BSD loopback packet",
@@ -2602,10 +2632,22 @@ fn slice_link_layer<'a>(
                 budget,
             ) {
                 Some(EthPayload::Ip(off)) => off,
-                Some(_) => SLL2_HEADER_LEN,
+                // The field is an EtherType, and not one this walk follows:
+                // ARP, LLDP. Read as IP it failed as a decode error, which
+                // named nothing.
+                Some(_) => {
+                    return Err(CaptureError::NotIp {
+                        what: "Linux SLL2 packet",
+                        ethertype: named_ethertype(u16::from_be_bytes([
+                            data[SLL2_PROTO_OFF],
+                            data[SLL2_PROTO_OFF + 1],
+                        ])),
+                    });
+                }
                 None => {
                     return Err(CaptureError::NotIp {
                         what: "Linux SLL2 packet",
+                        ethertype: None,
                     });
                 }
             };
@@ -2774,10 +2816,15 @@ fn parse_packet_unstamped(packet: &Packet) -> Result<ParsedPacket, CaptureError>
     let sliced = slice_link_layer(packet.link_type, data, budget)?;
 
     // Extract IP-layer information
-    let net = sliced
-        .net
-        .as_ref()
-        .ok_or(CaptureError::NotIp { what: "packet" })?;
+    let net = sliced.net.as_ref().ok_or_else(|| CaptureError::NotIp {
+        what: "packet",
+        ethertype: sliced
+            .payload_ether_type()
+            .and_then(|t| named_ethertype(t.0)),
+    })?;
+    if matches!(net, NetSlice::Arp(_)) {
+        return Err(ARP_PACKET);
+    }
 
     // Check for encapsulation and handle recursively
     let ip_payload = net
@@ -2961,6 +3008,7 @@ fn parse_inner_ip(
 
     let net = sliced.net.as_ref().ok_or(CaptureError::NotIp {
         what: "inner packet",
+        ethertype: None,
     })?;
 
     // Check for nested encapsulation (unlikely but possible)
@@ -3006,6 +3054,7 @@ fn parse_mpls_in_ip(
     budget.charge("MPLS-in-IP")?;
     const UNREADABLE: CaptureError = CaptureError::NotIp {
         what: "MPLS-in-IP payload",
+        ethertype: None,
     };
     let base = subslice_range(data, ip_data).ok_or(UNREADABLE)?;
     let inner = tunnel::mpls::decap(data, base.start).ok_or(UNREADABLE)?;
@@ -3044,7 +3093,10 @@ fn parse_tunnel_inner(
         Inner::Ethernet(off) => parse_encapsulated_ethernet(timestamp, data, off, budget),
         // A diagnosis, not a decode failure: the frame was understood well
         // enough to say what is in it and why it cannot be read.
-        Inner::Opaque(what) => Err(CaptureError::NotIp { what }),
+        Inner::Opaque(what) => Err(CaptureError::NotIp {
+            what,
+            ethertype: None,
+        }),
     }
 }
 
@@ -3075,12 +3127,16 @@ fn parse_encapsulated_ethernet(
             })?;
             parse_inner_ip(timestamp, data, ip, budget)
         }
-        Some(EthPayload::Opaque(what)) => Err(CaptureError::NotIp { what }),
+        Some(EthPayload::Opaque(what)) => Err(CaptureError::NotIp {
+            what,
+            ethertype: Some(ETHERTYPE_MACSEC),
+        }),
         // An inner ARP / LLDP / unknown EtherType, or a walk that ran out of
         // budget or off the end of the capture. Either way there is no inner
         // IP packet to report.
         Some(EthPayload::Other) | None => Err(CaptureError::NotIp {
             what: "encapsulated Ethernet frame",
+            ethertype: None,
         }),
     }
 }
@@ -3576,7 +3632,7 @@ fn extract_parsed_packet(
         }
         // ARP (added as a NetSlice variant in etherparse 0.20) carries no IP
         // layer; sipnab only parses SIP/RTP over IP, so reject it here.
-        NetSlice::Arp(_) => return Err(CaptureError::NotIp { what: "ARP packet" }),
+        NetSlice::Arp(_) => return Err(ARP_PACKET),
     };
 
     // The DSCP the network was asked to honor for this packet.
@@ -5638,6 +5694,15 @@ mod tests {
         Ok(())
     }
 
+    /// Raw IP has one link type for programs and another in capture files, and
+    /// every reader's number for it names the same layout.
+    #[test]
+    fn every_number_for_raw_ip_is_decoded() {
+        for number in [12, 14, 101] {
+            assert_eq!(LinkType::from_dlt(number), Some(LinkType::Raw), "{number}");
+        }
+    }
+
     /// A DLT_RAW packet (IP header first, no Ethernet) parses correctly.
     #[test]
     fn parse_raw_ip_link_type() -> Result<(), TestError> {
@@ -6673,7 +6738,7 @@ mod tests {
             .err()
             .ok_or("expected an error, got Ok")?;
         assert!(
-            matches!(err, CaptureError::NotIp { what } if what == MACSEC_OPAQUE),
+            matches!(err, CaptureError::NotIp { what, .. } if what == MACSEC_OPAQUE),
             "encrypted MACsec must be named, got {err:?}"
         );
         Ok(())
@@ -7554,15 +7619,13 @@ mod tests {
         data.extend_from_slice(&[10, 0, 0, 2]); // target protocol address
         let pkt = make_packet(data, DLT_EN10MB)?;
         assert_eq!(peek_host_pair(&pkt), None, "no key from undecoded bytes");
-        // `etherparse` slices ARP into `NetSlice::Arp`, which has no IP
-        // payload to walk into, so the full parse's refusal is `NoIpPayload`.
-        // `classify_undecodable` files it beside `NotIp` for exactly that
-        // reason: a well-formed ARP frame is the commonest non-IP frame on
-        // any Ethernet capture, not a truncation.
         assert!(
             matches!(
                 parse_packet(&pkt),
-                Err(CaptureError::NoIpPayload { what: "packet" })
+                Err(CaptureError::NotIp {
+                    ethertype: Some(ETHERTYPE_ARP),
+                    ..
+                })
             ),
             "and the full parse agrees there is no IP layer"
         );

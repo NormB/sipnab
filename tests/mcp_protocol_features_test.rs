@@ -1452,3 +1452,303 @@ fn every_excused_tool_refuses_on_a_stock_server() -> Result<(), TestError> {
 }
 
 include!("support/child_lifetime.rs");
+
+/// Arguments for the tools [`schema_probes`] does not drive, or drives with
+/// arguments that give a short answer, chosen so each answer is as long as the
+/// loaded captures can make it.
+fn long_answer_probes(call_id: &str) -> Vec<(&'static str, Value)> {
+    let one_call = || json!({"call_id": call_id});
+    vec![
+        ("aggregate_dialogs", json!({"group_by": "from.user"})),
+        ("group_dialogs", json!({"by": "from.user"})),
+        ("timeline", json!({"bucket_seconds": 10})),
+        ("export_vcon", json!({"filter": "response_code >= 100"})),
+        ("search_messages", json!({"query": "SIP"})),
+        ("search_by_time", json!({"start": "1990-01-01T00:00:00Z"})),
+        ("list_captures", json!({})),
+        ("rtp_stats", json!({})),
+        ("top_talkers", json!({"by": "ip"})),
+        ("describe_endpoint", json!({"ip": "127.0.0.1"})),
+        ("security_findings", json!({})),
+        ("runtime_stats", json!({})),
+        ("get_capture_report", json!({})),
+        (
+            "compare_captures",
+            json!({"a": "sipp-branch-scenario.pcapng", "b": "sip-rtp-g711.pcap"}),
+        ),
+        ("find_in_captures", json!({"filter": "method == 'INVITE'"})),
+        ("get_dialog", one_call()),
+        ("get_dialog_report", one_call()),
+        ("get_sdp_timeline", one_call()),
+        ("lint_dialog", one_call()),
+        ("media_diagnostics", one_call()),
+        ("render_ladder", one_call()),
+        ("check_codec_negotiation", one_call()),
+        ("diagnose_registration", one_call()),
+        ("generate_wireshark_filter", one_call()),
+        ("siprec_metadata", one_call()),
+        ("explain_response_code", json!({"code": 486})),
+    ]
+}
+
+/// Rows that a ceiling of their own bounds, by tool and JSON pointer.
+const ROWS_BOUNDED_ELSEWHERE: &[(&str, &str, &str)] = &[(
+    "find_in_captures",
+    "/sweep/matches",
+    "one row per file read, and --mcp-sweep-max-files bounds the files",
+)];
+
+/// Tools with no probe here, each with why its answer cannot outgrow the
+/// ceilings.
+const ANSWER_NOT_MADE_OF_ROWS: &[(&str, &str)] = &[
+    (
+        "compare_dialogs",
+        "two named dialogs, one set of differences",
+    ),
+    ("get_message", "one message, cut at --mcp-max-body-bytes"),
+    ("decode_evidence", "one frame"),
+    (
+        "show_evidence",
+        "the frames the caller names, cut at max_bytes",
+    ),
+    ("explain_rule", "one rule of the catalog"),
+    ("validate_message", "the message the caller gives"),
+    (
+        "evaluate_expectations",
+        "one verdict per rule the caller gives",
+    ),
+    ("generate_repro", "one dialog as a scenario"),
+    ("generate_fail2ban_rule", "one finding as a rule"),
+    (
+        "build_evidence_package",
+        "writes files and answers with their names",
+    ),
+    ("export_capture", "writes a file and answers with its name"),
+    ("export_audio", "one dialog, under the inline media ceiling"),
+    (
+        "open_capture",
+        "replaces the capture; answers with its status",
+    ),
+    ("stop_capture", "ends the capture; answers with its status"),
+    (
+        "shutdown_server",
+        "ends the server; answers with its status",
+    ),
+    (
+        "start_tls_capture",
+        "starts a probe; answers with its status",
+    ),
+    ("stop_tls_capture", "stops a probe; answers with its status"),
+    ("query_relay", "the relay's answer about one call"),
+    ("relay_stats", "the relay's own counters"),
+    ("relay_compare", "one call's counters, twice"),
+    (
+        "fleet_traffic",
+        "the center's page, under the center's limits",
+    ),
+    (
+        "fleet_alerts",
+        "the center's page, under the center's limits",
+    ),
+];
+
+/// Every array of objects under `value` longer than `cap`, as its JSON
+/// pointer and its length.
+fn rows_over(value: &Value, at: &str, cap: usize, over: &mut Vec<(String, usize)>) {
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                rows_over(inner, &format!("{at}/{key}"), cap, over);
+            }
+        }
+        Value::Array(rows) => {
+            if rows.len() > cap && rows.iter().any(Value::is_object) {
+                over.push((at.to_string(), rows.len()));
+            }
+            for (index, inner) in rows.iter().enumerate() {
+                rows_over(inner, &format!("{at}/{index}"), cap, over);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The operator's two ceilings bound every tool, not the ones whose authors
+/// thought of them. `timeline` took neither: a 610-byte capture with two calls
+/// thirty years apart answered 14.2 MB under a ceiling of 64 KiB.
+///
+/// A tool added tomorrow fails here until it has a probe or a stated reason.
+#[test]
+fn the_operators_ceilings_bound_every_tool() -> Result<(), TestError> {
+    const ROWS: usize = 10;
+    const BYTES: usize = 65_536;
+    let fake = fake_tfps_ctl()?;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pcap-samples");
+    let root = root.display().to_string();
+    let many = format!("{root}/sipp-branch-scenario.pcapng");
+    let (rows, bytes) = (ROWS.to_string(), BYTES.to_string());
+    let mut args: Vec<String> = tfps_action_args(&fake)?;
+    args.extend(vcon_spool_args(&fake)?);
+    args.extend(
+        [
+            "-I",
+            &many,
+            "--mcp-file-root",
+            &root,
+            "--mcp-max-rows",
+            &rows,
+            "--mcp-max-response-bytes",
+            &bytes,
+            "--mcp-rate-limit-per-peer",
+            "0",
+        ]
+        .map(str::to_string),
+    );
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut wire = Wire::start_with(&args)?;
+    let call_id = wire.a_call_id()?;
+    let mut probes = long_answer_probes(&call_id);
+    probes.extend(schema_probes(&call_id));
+
+    let mut unbounded = Vec::new();
+    for tool in wire.tools()? {
+        let name = tool["name"].as_str().unwrap_or_default().to_string();
+        let Some((_, args)) = probes.iter().find(|(t, _)| *t == name) else {
+            assert!(
+                ANSWER_NOT_MADE_OF_ROWS.iter().any(|(t, _)| *t == name),
+                "{name} has neither a probe nor a reason why its answer cannot \
+                 outgrow --mcp-max-rows and --mcp-max-response-bytes"
+            );
+            continue;
+        };
+        before_probe(&name);
+        let args = probe_args(&mut wire, args.clone())?;
+        let reply = wire.call(&name, args, None)?;
+        let content = reply["result"]["content"].as_array().ok_or_else(|| {
+            format!("{name} was refused, so nothing here bounds its answer: {reply}")
+        })?;
+        let size: usize = content
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .map(str::len)
+            .sum();
+        if size > BYTES {
+            unbounded.push(format!("{name}: {size} bytes"));
+        }
+        // A drawing or a report in prose holds no rows.
+        let Ok(payload) = text_payload(&reply) else {
+            continue;
+        };
+        let mut over = Vec::new();
+        rows_over(&payload, "", ROWS, &mut over);
+        unbounded.extend(
+            over.into_iter()
+                .filter(|(at, _)| {
+                    !ROWS_BOUNDED_ELSEWHERE
+                        .iter()
+                        .any(|(t, pointer, _)| *t == name && pointer == at)
+                })
+                .map(|(at, len)| format!("{name}: {len} rows in {at}")),
+        );
+    }
+    assert!(
+        unbounded.is_empty(),
+        "past --mcp-max-rows {ROWS} or --mcp-max-response-bytes {BYTES}:\n{}",
+        unbounded.join("\n")
+    );
+    Ok(())
+}
+
+/// A page cut short says so and resumes: following `next_cursor` gives every
+/// row once, for the two listings that had no page before.
+#[test]
+fn a_bounded_listing_resumes_where_it_stopped() -> Result<(), TestError> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/pcap-samples");
+    let root = root.display().to_string();
+    let many = format!("{root}/sipp-branch-scenario.pcapng");
+    let mut wire = Wire::start_with(&["-I", &many, "--mcp-file-root", &root])?;
+    for (tool, rows_key, id, total, args) in [
+        (
+            "timeline",
+            "buckets",
+            "start",
+            "total_buckets",
+            json!({"bucket_seconds": 60, "limit": 1000}),
+        ),
+        (
+            "list_captures",
+            "captures",
+            "filename",
+            "total",
+            json!({"max_response_bytes": 1500}),
+        ),
+    ] {
+        let mut args = args;
+        let mut seen: Vec<String> = Vec::new();
+        let mut pages = 0;
+        loop {
+            let page = text_payload(&wire.call(tool, args.clone(), None)?)?;
+            pages += 1;
+            let rows = page[rows_key].as_array().ok_or("rows")?;
+            assert_eq!(page["returned"], rows.len(), "{tool}: {page}");
+            seen.extend(
+                rows.iter()
+                    .filter_map(|r| r[id].as_str().map(str::to_string)),
+            );
+            if page["truncated"] != true {
+                assert!(page["next_cursor"].is_null(), "{tool}: {page}");
+                assert_eq!(page[total], seen.len(), "{tool}: every row, once");
+                break;
+            }
+            args["cursor"] = page["next_cursor"].clone();
+            assert!(pages < 100, "{tool} never ends");
+        }
+        assert!(pages > 1, "{tool}: the premise, more than one page");
+        let mut once = seen.clone();
+        once.sort();
+        once.dedup();
+        assert_eq!(once.len(), seen.len(), "{tool}: no row twice");
+    }
+    Ok(())
+}
+
+/// An empty `kinds` reads as an omitted one, as the reference says: a client
+/// with a list to fill sends `[]` when nothing was picked, and was told there
+/// were no problems.
+#[test]
+fn find_problems_reads_an_empty_kinds_as_omitted() -> Result<(), TestError> {
+    let mut wire = Wire::start_with(&["-I", "tests/pcap-samples/sip-problem-call.pcap"])?;
+    let mut matched = |args: Value| -> Result<Value, TestError> {
+        Ok(text_payload(&wire.call("find_problems", args, None)?)?["total_matched"].clone())
+    };
+    let omitted = matched(json!({}))?;
+    assert!(
+        omitted.as_u64() > Some(0),
+        "the capture has problems: {omitted}"
+    );
+    assert_eq!(
+        matched(json!({"kinds": []}))?,
+        omitted,
+        "an empty list is an omitted one"
+    );
+    Ok(())
+}
+
+/// An argument a tool does not take is refused by name, with the ones it does
+/// take. Dropped, a mistyped `filter` answered about the whole capture. A tool
+/// without parameters has nothing to mistype, and takes a client's placeholder.
+#[test]
+fn an_unknown_argument_is_refused_by_name() -> Result<(), TestError> {
+    let mut wire = Wire::start()?;
+    let refused = wire.call("list_dialogs", json!({"fltr": "state == 'Failed'"}), None)?;
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    assert_eq!(refused["error"]["data"]["param"], "fltr", "{refused}");
+    let message = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("unknown argument 'fltr'") && message.contains("filter"),
+        "{message}"
+    );
+    let answered = wire.call("capture_status", json!({"random_string": "x"}), None)?;
+    assert!(answered["error"].is_null(), "{answered}");
+    Ok(())
+}

@@ -123,6 +123,56 @@ leaves it by gaining a real entry here, or by the file being deleted.
   `python3 tests/gen-pcap-samples.py --check` confirms both match it, and
   `the_fuzz_seed_matches_the_sample_it_copies` keeps the two identical.
 
+### tests/fixtures/tls_unread/tls12_rsa_cbc.pcap
+
+- **Category:** synthetic
+- **Generator:** `tests/fixtures/tls_unread/generate.py`
+- **SHA-256:** `ad09bbac5616b61ffb485e6ef50ca943c98e0ebb0f5f627929c62ceb031670eb`
+- **Holds:** one INVITE and its 180 over TLS between `openssl s_client` and
+  `openssl s_server`, on RFC 5737 addresses: a TLS 1.2 connection on `TLS_RSA_WITH_AES_128_CBC_SHA`, which sipnab does not decrypt.
+  The key log beside it opens it. A new run writes other random values, so
+  other bytes.
+
+### tests/fixtures/tls_unread/tls12_rsa_ems.pcap
+
+- **Category:** synthetic
+- **Generator:** `tests/fixtures/tls_unread/generate.py`
+- **SHA-256:** `e544647376216ce9af837ca124724d3f791d95016ee4385623aa2148828a38ab`
+- **Holds:** one INVITE and its 180 over TLS between `openssl s_client` and
+  `openssl s_server`, on RFC 5737 addresses: a TLS 1.2 connection with RSA key exchange, Extended Master Secret and AES-128-GCM.
+  The key log beside it opens it. A new run writes other random values, so
+  other bytes.
+
+### tests/fixtures/tls_unread/tls12_rsa_ems_sha384.pcap
+
+- **Category:** synthetic
+- **Generator:** `tests/fixtures/tls_unread/generate.py`
+- **SHA-256:** `36f38e81582203842482cc073180af0411f9e46da479e82cb881b2071c116640`
+- **Holds:** one INVITE and its 180 over TLS between `openssl s_client` and
+  `openssl s_server`, on RFC 5737 addresses: the same with AES-256-GCM and the SHA-384 PRF.
+  The key log beside it opens it. A new run writes other random values, so
+  other bytes.
+
+### tests/fixtures/tls_unread/tls13_chacha20.pcap
+
+- **Category:** synthetic
+- **Generator:** `tests/fixtures/tls_unread/generate.py`
+- **SHA-256:** `4713db0debe70e950b5b242ce31f5e589d4a96603fae4a8375d6ed9a81b4a1df`
+- **Holds:** one INVITE and its 180 over TLS between `openssl s_client` and
+  `openssl s_server`, on RFC 5737 addresses: a TLS 1.3 connection on `TLS_CHACHA20_POLY1305_SHA256`, which sipnab does not decrypt.
+  The key log beside it opens it. A new run writes other random values, so
+  other bytes.
+
+### tests/fixtures/tls_unread/tls13_gcm.pcap
+
+- **Category:** synthetic
+- **Generator:** `tests/fixtures/tls_unread/generate.py`
+- **SHA-256:** `3504e27925a57474da8dd40b506ecae2cf5829e90213eff55a8c0e9b878f56fa`
+- **Holds:** one INVITE and its 180 over TLS between `openssl s_client` and
+  `openssl s_server`, on RFC 5737 addresses: a TLS 1.3 connection on `TLS_AES_128_GCM_SHA256`.
+  The key log beside it opens it. A new run writes other random values, so
+  other bytes.
+
 ### website/static/demos/sample-call.pcap
 
 - **Category:** synthetic

@@ -3201,7 +3201,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 ```
 
 ```bash
-yanglint -t data sipnab-diagnosis@2026-11-20.yang analysis.json
+yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json
 ```
 
 It is the same analysis in a different encoding. The YANG section of
@@ -3225,7 +3225,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 64 Prometheus metrics. The listener that serves them is off
+sipnab exports 65 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.

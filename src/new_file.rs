@@ -69,6 +69,40 @@ pub fn open_for_write(
     }
 }
 
+/// Open `path` for writing as `mode` says, readable and writable by its owner
+/// alone: for a file that will hold secrets.
+///
+/// The mode is 0600 whatever the umask, and also for a file already at the
+/// path, which `Replace` empties: its old mode would show the new secrets to
+/// whoever could read the old contents. It is set before anything is written.
+/// A path that is not a regular file (a pipe, a device) keeps its mode.
+///
+/// # Errors
+///
+/// What the open returned, or the refusal to change the mode, which another
+/// user's file gives. Nothing is written then.
+pub fn open_owner_only(path: &Path, mode: CreateMode) -> std::io::Result<std::fs::File> {
+    const OWNER_ONLY: u32 = 0o600;
+    if mode != CreateMode::Replace {
+        return open_for_write(path, mode, OWNER_ONLY);
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        opts.mode(OWNER_ONLY);
+        let file = opts.open(path)?;
+        let metadata = file.metadata()?;
+        if metadata.is_file() && metadata.permissions().mode() & 0o777 != OWNER_ONLY {
+            file.set_permissions(std::fs::Permissions::from_mode(OWNER_ONLY))?;
+        }
+        Ok(file)
+    }
+    #[cfg(not(unix))]
+    opts.open(path)
+}
+
 /// Create `path` as a new file holding `bytes`.
 ///
 /// # Errors
@@ -245,6 +279,28 @@ mod tests {
              with NewOnly), not a create-or-truncate:\n{}",
             found.join("\n")
         );
+        Ok(())
+    }
+
+    /// A file for secrets is 0600 under any umask, new or replaced.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_for_secrets_is_owner_only_new_or_replaced() -> Result<(), TestError> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let old = dir.path().join("old");
+        std::fs::write(&old, b"what was there")?;
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o664))?;
+        for (path, mode) in [
+            (old, CreateMode::Replace),
+            (dir.path().join("new"), CreateMode::Replace),
+            (dir.path().join("only"), CreateMode::NewOnly),
+        ] {
+            open_owner_only(&path, mode)?;
+            let metadata = std::fs::metadata(&path)?;
+            assert_eq!(metadata.permissions().mode() & 0o777, 0o600, "{path:?}");
+            assert_eq!(metadata.len(), 0, "{path:?}");
+        }
         Ok(())
     }
 }

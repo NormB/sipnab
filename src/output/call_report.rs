@@ -127,6 +127,10 @@ impl StreamQuality {
 
 // ── Signaling diagnosis rendering ──────────────────────────────────
 
+/// What the issues section says of a call whose only issues are in its
+/// signaling, listed in the section after it.
+const NO_MEDIA_ISSUES: &str = "None in the media; see the signaling issues below";
+
 /// One `(headline, evidence)` pair per signaling detection, ready for either
 /// output format.
 ///
@@ -503,10 +507,20 @@ fn generate_text_report(
         }
     }
 
-    // Issues section
+    // Issues section. "None" is a verdict on the call, so a call whose
+    // signaling failed does not get it for its media alone.
+    let signaling = signaling_findings(dialog);
     let _ = writeln!(out);
     if diagnosis.hints.is_empty() {
-        let _ = writeln!(out, "Issues Detected: None");
+        let _ = writeln!(
+            out,
+            "Issues Detected: {}",
+            if signaling.is_empty() {
+                "None"
+            } else {
+                NO_MEDIA_ISSUES
+            }
+        );
     } else {
         let _ = writeln!(out, "Issues Detected:");
         for hint in &diagnosis.hints {
@@ -519,7 +533,6 @@ fn generate_text_report(
     // send you to different teams. Omitted when nothing was detected rather than
     // printing a reassuring "None" — the media section above already answers
     // whether anything was checked.
-    let signaling = signaling_findings(dialog);
     if !signaling.is_empty() {
         let _ = writeln!(out);
         let _ = writeln!(out, "Signaling Issues:");
@@ -661,10 +674,19 @@ fn generate_markdown_report(
     let _ = writeln!(out);
 
     // Issues
+    let signaling = signaling_findings(dialog);
     let _ = writeln!(out, "## Issues");
     let _ = writeln!(out);
     if diagnosis.hints.is_empty() {
-        let _ = writeln!(out, "No issues detected.");
+        let _ = writeln!(
+            out,
+            "{}.",
+            if signaling.is_empty() {
+                "No issues detected"
+            } else {
+                NO_MEDIA_ISSUES
+            }
+        );
     } else {
         for hint in &diagnosis.hints {
             let _ = writeln!(out, "- {hint}");
@@ -672,7 +694,6 @@ fn generate_markdown_report(
     }
 
     // Signaling, as its own section for the same reason as the text report.
-    let signaling = signaling_findings(dialog);
     if !signaling.is_empty() {
         let _ = writeln!(out);
         let _ = writeln!(out, "## Signaling");
@@ -1400,6 +1421,10 @@ mod tests {
             report.contains("Signaling Issues:"),
             "expected a signaling section:\n{report}"
         );
+        assert!(
+            report.contains("Issues Detected: None in the media; see the signaling issues"),
+            "a failed call has an issue:\n{report}"
+        );
         assert!(report.contains("Final failure: 503 Service Unavailable"));
         // The Reason header is the whole reason the detection carries it.
         assert!(
@@ -1431,6 +1456,7 @@ mod tests {
             report.contains("## Signaling"),
             "expected a Signaling header:\n{report}"
         );
+        assert!(!report.contains("No issues detected"), "{report}");
         assert!(report.contains("**Final failure: 503 Service Unavailable"));
         assert!(report.contains("- evidence: #1 503 Service Unavailable"));
         Ok(())

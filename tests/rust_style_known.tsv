@@ -61,7 +61,7 @@ AssertWithoutMessage	src/capture/input_set.rs	36
 AssertWithoutMessage	src/capture/keylog_source.rs	6
 AssertWithoutMessage	src/capture/libpcap.rs	15
 AssertWithoutMessage	src/capture/live.rs	51
-AssertWithoutMessage	src/capture/mapped.rs	20
+AssertWithoutMessage	src/capture/mapped.rs	19
 AssertWithoutMessage	src/capture/merged.rs	2
 AssertWithoutMessage	src/capture/mod.rs	76
 AssertWithoutMessage	src/capture/native.rs	26
@@ -96,7 +96,7 @@ AssertWithoutMessage	src/capture/writer.rs	43
 AssertWithoutMessage	src/cli.rs	220
 AssertWithoutMessage	src/cli/aggregate_args.rs	4
 AssertWithoutMessage	src/cli/one_shot.rs	6
-AssertWithoutMessage	src/config.rs	200
+AssertWithoutMessage	src/config.rs	199
 AssertWithoutMessage	src/crash.rs	42
 AssertWithoutMessage	src/crash/frames.rs	15
 AssertWithoutMessage	src/crypto.rs	16
@@ -549,7 +549,6 @@ AssertWithoutMessage	tests/tui_snapshot_test.rs	4
 AssertWithoutMessage	tests/tui_state_test.rs	433
 AssertWithoutMessage	tests/tunnel_integration_test.rs	1
 AssertWithoutMessage	tests/turn_test.rs	18
-AssertWithoutMessage	tests/undecodable_frames_test.rs	1
 AssertWithoutMessage	tests/unsafe_census_test.rs	2
 AssertWithoutMessage	tests/uprobe_cli_test.rs	12
 AssertWithoutMessage	tests/uprobe_pipeline_test.rs	9

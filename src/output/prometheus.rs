@@ -521,6 +521,14 @@ pub struct CaptureQuality {
     /// zero. Counted when reassembly gives the datagram up, at its TTL, at
     /// the entry cap, or at the end of the input.
     pub incomplete_ip_datagrams: u64,
+    /// TLS records that hold application data and that no key opened, counted
+    /// with a key and without one.
+    ///
+    /// SIP inside them is in no dialog, so a quiet dialog list beside a number
+    /// here is not a quiet network. Falls when a key that arrived late opens
+    /// one. Not part of [`Self::degraded`], for the reason undecodable frames
+    /// are not: a link that also carries HTTPS always has some.
+    pub undecrypted_tls_records: u64,
     /// STUN/TURN transactions that were sent and never answered.
     ///
     /// The only counter here that is about the NETWORK rather than about the
@@ -596,6 +604,7 @@ impl CaptureQuality {
                 undecodable_frames: crate::capture::undecodable_frames(),
                 snapped_frames: crate::capture::snapped_frames(),
                 incomplete_ip_datagrams: crate::capture::reassembly::incomplete_ip_datagrams(),
+                undecrypted_tls_records: crate::capture::unread_tls_records(),
                 unanswered_nat_requests: crate::stun::unanswered_requests().0.len() as u64,
                 lapsed_turn_allocations,
                 lapsed_turn_allocation_streams,
@@ -608,6 +617,7 @@ impl CaptureQuality {
                 undecodable_frames: crate::capture::undecodable_frames(),
                 snapped_frames: crate::capture::snapped_frames(),
                 incomplete_ip_datagrams: crate::capture::reassembly::incomplete_ip_datagrams(),
+                undecrypted_tls_records: crate::capture::unread_tls_records(),
                 unanswered_nat_requests: crate::stun::unanswered_requests().0.len() as u64,
                 lapsed_turn_allocations,
                 lapsed_turn_allocation_streams,
@@ -1238,6 +1248,19 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
         out,
         "sipnab_capture_incomplete_ip_datagrams_total {}",
         metrics.capture_quality.incomplete_ip_datagrams
+    );
+    out.push('\n');
+    // A gauge: a key that arrives late opens records and takes them back out.
+    write_help_type(
+        &mut out,
+        "sipnab_capture_undecrypted_tls_records",
+        "TLS application-data records no key opened, so the SIP in them is in no dialog",
+        "gauge",
+    );
+    let _ = writeln!(
+        out,
+        "sipnab_capture_undecrypted_tls_records {}",
+        metrics.capture_quality.undecrypted_tls_records
     );
     out.push('\n');
     // A GAUGE, not a counter: this is the number of transactions still
@@ -2766,6 +2789,7 @@ mod tests {
                 undecodable_frames: 0,
                 snapped_frames: 44,
                 incomplete_ip_datagrams: 99,
+                undecrypted_tls_records: 98,
                 unanswered_nat_requests: 55,
                 lapsed_turn_allocations: 66,
                 lapsed_turn_allocation_streams: 77,
@@ -2796,6 +2820,10 @@ mod tests {
         assert!(
             output.contains("sipnab_capture_incomplete_ip_datagrams_total 99"),
             "the incomplete-datagram count is exported (issue #926): {output}"
+        );
+        assert!(
+            output.contains("sipnab_capture_undecrypted_tls_records 98"),
+            "the records no key opened are exported: {output}"
         );
         Ok(())
     }

@@ -83,6 +83,8 @@
             "sip_discarded_by_websocket_ports",
             "retention_loss",
             "dropped_by_method",
+            "undecrypted_tls",
+            "capture_loss",
             "no_media",
             "one_way_audio",
             "stun_sdp_mismatch",
@@ -127,6 +129,7 @@
           "enum": [
             "frame",
             "message",
+            "item",
             "record",
             "call",
             "registration",

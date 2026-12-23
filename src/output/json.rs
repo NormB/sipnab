@@ -1253,6 +1253,9 @@ impl CaptureCaveats {
                     "app_data_records": tls.app_data_records,
                     "decrypted_records": tls.decrypted_records,
                     "undecrypted_records": tls.undecrypted_records(),
+                    // Those of them that hold application data: the rest are
+                    // handshake messages, which carry none.
+                    "unread_records": tls.unread_records(),
                     "late_recovered": tls.late_recovered,
                     "late_evicted": tls.late_evicted,
                     // The finding, decided by ONE predicate rather than by each

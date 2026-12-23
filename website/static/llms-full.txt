@@ -7124,6 +7124,7 @@ The metric families:
 | `sipnab_capture_undecodable_frames_total{reason}` | counter | Frames that reached the parser and produced no packet, grouped by reason. Labels are `unsupported_link_type_<dlt>`, `not_ip_ethertype_0x<hhhh>`, `no_transport_ip_protocol_<n>`, `truncated_frame`, `decode_error`, the `_unrecorded` variants of the EtherType and protocol labels (the decoder did not report the number), and `reason_not_retained` for frames past the tally's slot limit, so that `sum()` over the family equals the true total. `unsupported_link_type_0` is a `DLT_NULL` file, which `editcap -T ether` converts. Absent on a capture that decoded cleanly, so alert on `sipnab_capture_undecoded_fraction` instead. Both servers emit it. |
 | `sipnab_capture_snapped_frames_total` | counter | Frames the capture's own `--snaplen` cut short (`caplen < origlen`). The frames arrived and most decoded; what is missing is payload. Raise `--snaplen` if you need RTP payload, audio export, or a faithful `-O` re-emit. |
 | `sipnab_capture_incomplete_ip_datagrams_total` | counter | IP datagrams whose first fragment arrived and whose later fragments never did, counted when reassembly gives them up: at the reassembly TTL, at the entry cap, or at the end of the input. A SIP message in such a datagram is missing. The usual cause is a capture filter that tests ports, which passes only the first fragment; see [Requests missing, replies present](troubleshooting.md#requests-missing-replies-present). |
+| `sipnab_capture_undecrypted_tls_records` | gauge | TLS records that hold application data and that no key opened, with a TLS key or without one. The SIP in them is in no dialog, so a quiet `sipnab_messages_total` beside a number here is not a quiet network. A gauge: a key that arrives late opens records and lowers it. Not part of `sipnab_capture_quality_degraded`, because a link that also carries HTTPS always has some. In TLS 1.3 without the handshake's keys, the first 8 records of a direction (`MAX_HANDSHAKE_RECORDS`) can be the handshake, so they are not counted. Records are matched per connection, for 16384 connections at once (`MAX_CONNECTIONS`). |
 | `sipnab_nat_unanswered_requests` | gauge | STUN and TURN transactions that went out and never drew a reply. A refusal counts as answered. An endpoint that cannot learn its reflexive address advertises its private address in SDP, and the call then has one-way or no audio while signaling looks healthy. A common cause is a security appliance (web filter, secure web gateway, firewall or IPS) dropping UDP it does not recognize. A gauge: a late answer lowers it. |
 | `sipnab_nat_lapsed_turn_allocations` | gauge | TURN allocations still carrying traffic past the lifetime the server last granted, with no Refresh seen in between. A relay tears an allocation down when its lifetime lapses, and the relayed media stops mid-call with no SIP message to explain it. A capture that started late or lost a packet can miss a Refresh the client sent. A deliberate release (a Refresh with `LIFETIME` 0) is never counted. A gauge: a Refresh seen later lowers it. |
 | `sipnab_nat_lapsed_turn_allocation_streams` | gauge | Media streams observed crossing a TURN allocation that had already lapsed: the number of calls a lapse affected. Counted by distinct SSRC inside the ChannelData frames on the allocation's channels, so RTCP does not inflate it. A gauge: a Refresh seen later lowers it. |
@@ -10586,7 +10587,7 @@ curl -s -H "Authorization: Bearer $SIPNAB_API_KEY" \
 ```
 
 ```bash
-yanglint -t data sipnab-diagnosis@2026-11-20.yang analysis.json
+yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json
 ```
 
 It is the same analysis in a different encoding. The YANG section of
@@ -10610,7 +10611,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 64 Prometheus metrics. The listener that serves them is off
+sipnab exports 65 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -23512,9 +23513,9 @@ Multiple diagnostic flags combine with OR.
 - `sipnab -N -I capture.pcap --analyze --filter "state == 'Failed'" --no-cli-print` — narrow the DIALOG findings to failed calls. The capture-level evidence (undecodable frames, discarded ports, dropped records) is deliberately not narrowed, because it bounds every count in the report
 - `sipnab -N -I capture.pcap --json-analyze --no-cli-print | jq '.findings[] | select(.severity == "critical")'` — the critical findings only, for a pipeline
 - `sipnab -N -I capture.pcap --json-analyze --no-cli-print | jq '.complete'` — whether the capture decoded fully. `false` means every count in the analysis is a floor, so do not trust a clean-looking verdict
-- `sipnab -N -I capture.pcap --yang-analyze --no-cli-print > analysis.json` — the capture analysis as a YANG instance document. `yanglint -t data sipnab-diagnosis@2026-11-20.yang analysis.json` validates it
+- `sipnab -N -I capture.pcap --yang-analyze --no-cli-print > analysis.json` — the capture analysis as a YANG instance document. `yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json` validates it
 - `sipnab -N -I capture.pcap --json-analyze --yang-analyze --no-cli-print` — both encodings of ONE analysis, one line each: the same findings, the same counts, the same `rank` order
-- `sipnab --print-yang-module > sipnab-diagnosis@2026-11-20.yang` — save the YANG module this build's RFC 7951 export validates against, under the file name [RFC 7950](https://www.rfc-editor.org/rfc/rfc7950.html) gives it, for `yanglint` or `pyang`
+- `sipnab --print-yang-module > sipnab-diagnosis@2026-12-23.yang` — save the YANG module this build's RFC 7951 export validates against, under the file name [RFC 7950](https://www.rfc-editor.org/rfc/rfc7950.html) gives it, for `yanglint` or `pyang`
 - `sipnab --print-yang-module | pyang -f tree` — the shape of the capture analysis as a YANG tree: every node, its type, and which are lists
 - `sipnab -N -I capture.pcap --json-dialogs --no-cli-print --quiet | jq -c 'select(.state == "Failed")'` — one line per failed call, each carrying the code that failed it, instead of every message of every failed dialog
 - `sudo sipnab -d eth0 -N --json-dialogs --no-cli-print --line-buffer > calls.ndjson` — record one summary object per call from live traffic, flushed per line for a downstream collector
@@ -29507,12 +29508,13 @@ A `--mint-token` run asked for a fleet center's token with an MCP signing key.
 
 **Exit code:** 2.
 
-### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_FULL}, {SCOPE_ADMIN} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
+### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_METRICS}, {SCOPE_FULL}, {SCOPE_ADMIN} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
 
 A fleet center has no route the asked scope reaches.
 
 **What to do:** Mint `fleet-report` for a member, `inventory` or `full` for a
-reader, and, from 0.5.303, `admin` for the audit record of drill-downs.
+reader, from 0.5.303 `admin` for the audit record of drill-downs, and, from
+0.5.304, `metrics` for a scrape of the center's `/metrics`.
 
 **Exit code:** 2.
 
@@ -39175,16 +39177,16 @@ To check it, save the module this sipnab writes against. Then hand both to
 `yanglint`:
 
 ```bash
-sipnab --print-yang-module > sipnab-diagnosis@2026-11-20.yang
+sipnab --print-yang-module > sipnab-diagnosis@2026-12-23.yang
 ```
 
 ```bash
-yanglint -t data sipnab-diagnosis@2026-11-20.yang analysis.json
+yanglint -t data sipnab-diagnosis@2026-12-23.yang analysis.json
 ```
 
 `--print-yang-module` prints the module this sipnab validates against. The
 repository commits the same file at
-[`yang/sipnab-diagnosis@2026-11-20.yang`](../yang/sipnab-diagnosis@2026-11-20.yang).
+[`yang/sipnab-diagnosis@2026-12-23.yang`](../yang/sipnab-diagnosis@2026-12-23.yang).
 
 The document has one member, `sipnab-diagnosis:capture-analysis`. It differs
 from the `--json-analyze` object only in how it writes the same facts:
@@ -49636,17 +49638,17 @@ resource.
 
 | Bundle | Tools | Bytes (default) | Bytes with output schemas |
 |---|---|---|---|
-| core | 9 | 12,959 | 62,965 |
-| signaling | 22 | 24,046 | 80,515 |
-| captures | 11 | 12,723 | 30,259 |
+| core | 9 | 12,439 | 62,735 |
+| signaling | 22 | 24,361 | 81,391 |
+| captures | 11 | 12,986 | 30,678 |
 | security | 6 | 10,057 | 10,057 |
 | media | 4 | 3,853 | 16,495 |
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,681 | 17,404 |
-| server | 8 | 5,992 | 40,033 |
-| vcon | 7 | 10,913 | 36,035 |
-| tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,455 | 347,557 |
+| server | 8 | 5,992 | 40,229 |
+| vcon | 7 | 10,624 | 35,826 |
+| tls | 3 | 2,283 | 4,389 |
+| full | 82 | 93,604 | 347,989 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -49854,8 +49856,9 @@ afterwards.
 
 **A `limit` of `0` means the default, not "no rows".**
 
-- `limit` defaults to 50 on every tool except `fleet_traffic` (default 100)
-  and `tfps_labels` (default: the `--mcp-max-rows` ceiling).
+- `limit` defaults to 50 on every tool except `fleet_traffic` (default 100),
+  and `tfps_labels`, `timeline` and `list_captures` (default: the
+  `--mcp-max-rows` ceiling).
 - The server clamps anything larger to `--mcp-max-rows` (1000 unless the
   operator lowered it). It returns the clamped page without an error.
 - Both edges bite the same caller:
@@ -51801,7 +51804,7 @@ the other bundles and finds any tool by name.
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| [`timeline`](#timeline) | `bucket_seconds?` | Call volume per fixed-width interval, so a gap or a spike is visible without reading every dialog |
+| [`timeline`](#timeline) | `bucket_seconds?`, `limit?`, `cursor?`, `max_response_bytes?` | Call volume per fixed-width interval, so a gap or a spike is visible without reading every dialog |
 | [`group_dialogs`](#group_dialogs) | `by`, `metrics?`, `filter?`, `named?`, `top_n?` | Carrier metrics per group — ASR, NER, ACD, post-dial delay, MOS, retransmissions — each beside the population it rests on |
 | [`search_by_time`](#search_by_time) | `start`, `end?`, `filter?`, `named?`, `limit?`, `cursor?`, `fields?`, `max_response_bytes?` | Dialogs whose first message falls in an [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) window |
 | [`validate_filter`](#validate_filter) | `expr` | Whether a filter DSL expression parses, the parser's message and position when it does not, and how many dialogs it selects — with no rows |
@@ -51842,6 +51845,9 @@ by sipnab, so the agent does not fetch and bucket every dialog itself.
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
 | `bucket_seconds?` | integer? | Greater than zero. `0` fails with `invalid_params`. | 60. |
+| `limit?` | u32? | Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every bucket, up to the ceiling. |
+| `cursor?` | string? | The previous response's `next_cursor`, passed back verbatim with the same `bucket_seconds`. | The first page. |
+| `max_response_bytes?` | u64? | Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](mcp-tools.md#rules-every-tool-follows). | The ceiling. |
 
 **Returns** — an object wrapping the series, not a bare array:
 
@@ -51849,14 +51855,17 @@ by sipnab, so the agent does not fetch and bucket every dialog itself.
 |---|---|---|
 | `buckets` | object[] | One row per interval, oldest first. Each carries `start` (inclusive, RFC 3339), `bucket_seconds` and `dialogs`. |
 | `returned` | u64 | Rows in `buckets`, so counting the array is never necessary. |
+| `total_buckets` | u64 | Buckets the whole capture spans at this width. |
+| `truncated` | bool | `true` when buckets remain after this page. |
+| `truncated_by` | string? | What ended the page: `rows` or `bytes`. `null` on the last page. |
+| `next_cursor` | string? | The start of the last bucket, to pass back as `cursor`. `null` on the last page. |
 | `bucket_seconds` | u64 | The width actually used, echoed because you may have omitted it. |
 | `capture_identity` | object | Which capture answered — see [`capture_status`](mcp-tools-core.md#capture_status). |
 | `source_exhausted` | bool | `true` once sipnab has read the capture source to its end. |
 | `source_stopped_early` | bool | `true` when a source's read ended before the source did. |
 | `schema_version` | u32 | `1` for this shape. |
 
-There is no `truncated` and no cursor: this tool takes no `limit` and returns
-every bucket in the capture, up to 100,000. When the dialogs span more intervals
+One series holds at most 100,000 buckets. When the dialogs span more intervals
 of the width than that, the call fails with reason `limit_exceeded` on
 `bucket_seconds`, and the message names a width that fits. Ask again with that
 width or a wider one.
@@ -51875,6 +51884,10 @@ which holds five calls over about fifteen seconds:
     { "start": "2023-11-14T22:13:30Z", "bucket_seconds": 5, "dialogs": 1 }
   ],
   "returned": 3,
+  "total_buckets": 3,
+  "truncated": false,
+  "truncated_by": null,
+  "next_cursor": null,
   "bucket_seconds": 5,
   "capture_identity": {
     "node": "capture-01", "instance": "12de3118df112f1a869f03-2",
@@ -53800,7 +53813,7 @@ the other bundles and finds any tool by name.
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| [`list_captures`](#list_captures) | -- | Capture files and stored vCon containers in `--mcp-file-root`, with sizes and each one's kind |
+| [`list_captures`](#list_captures) | `limit?`, `cursor?`, `max_response_bytes?` | Capture files and stored vCon containers in `--mcp-file-root`, with sizes and each one's kind |
 | [`find_in_captures`](#find_in_captures) | `filter`, `max_files?`, `deadline_ms?`, `wait_seconds?` | Which capture files hold dialogs matching a filter, without opening any of them; a sweep that outlasts its wait returns a job |
 | [`find_in_captures_status`](#find_in_captures_status) | `job_id`, `wait_seconds?` | A `find_in_captures` job's progress, or its result once it finishes |
 | [`cancel_find_in_captures`](#cancel_find_in_captures) | `job_id` | Stops a running `find_in_captures` job |
@@ -53822,7 +53835,11 @@ Start here when you have a capture and no particular suspect. These answer "what
 Capture files and stored vCon containers in the configured root, with their
 sizes and the instant each one's first packet arrived.
 
-**Parameters:** none.
+| Name | Type | Legal values | If omitted |
+|---|---|---|---|
+| `limit?` | u32? | Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every file, up to the ceiling. |
+| `cursor?` | string? | The previous response's `next_cursor`, passed back verbatim. | The first page. |
+| `max_response_bytes?` | u64? | Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](mcp-tools.md#rules-every-tool-follows). | The ceiling. |
 
 **It lists what sipnab can open by name**, matched case-insensitively:
 
@@ -53856,7 +53873,8 @@ with a refusal, not an empty list:
 ```
 
 Otherwise it answers with `captures` sorted by filename (upper case first),
-plus `schema_version`. With `--mcp-file-root tests/pcap-samples` it returns 36
+plus `schema_version`, `returned`, `total` (every file the root offers),
+`truncated`, `truncated_by` and `next_cursor`. With `--mcp-file-root tests/pcap-samples` it returns 36
 of the directory's 38 entries. The two it leaves out are `PROVENANCE.md`,
 which is not a capture, and `SIP_CALL_RTP_G711`, a capture with no extension:
 
@@ -56978,7 +56996,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 64 Prometheus metrics, and the listener that serves them is off by
+exports 65 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -57795,7 +57813,7 @@ time and host. The other members match sipnab 0.5.299.
 | Tool | Parameters | Returns |
 |---|---|---|
 | [`siprec_metadata`](#siprec_metadata) | `call_id` | The SIPREC ([RFC 7866](https://www.rfc-editor.org/rfc/rfc7866.html)) recording metadata a call carried: session id, mode, participants with AOR and display name, and the recorded streams, each naming its `m=` line label and the participant that sends it |
-| [`export_vcon`](#export_vcon) | `call_id?`, `filter?`, `named?`, `limit?`, `cursor?`, `media?` | Dialogs as vCon conversation containers, structured JSON, each with its SHA-256. One `call_id` or a whole filtered set, paged with `cursor`. Unsigned, retained audio inline unless `media` is `omit`, and every omission stated in the response |
+| [`export_vcon`](#export_vcon) | `call_id?`, `filter?`, `named?`, `limit?`, `cursor?`, `media?`, `max_response_bytes?` | Dialogs as vCon conversation containers, structured JSON, each with its SHA-256. One `call_id` or a whole filtered set, paged with `cursor`. Unsigned, retained audio inline unless `media` is `omit`, and every omission stated in the response |
 | [`validate_vcon`](#validate_vcon) | `call_id?`, `container?` | Checks a container by the rules of the vCon version it names, `0.4.0` or `0.5.0`, and names every finding |
 | [`analyze_vcon`](#analyze_vcon) | `container?`, `container_base64?`, `limit?` (one of the first two) | Rebuilds the SIP messages a stored container holds and analyzes them apart from the loaded capture: per dialog the `--json-dialogs` object, the signaling diagnosis and the ladder, plus the capture analysis and what a container cannot reproduce |
 | [`fetch_vcon`](#fetch_vcon) | `uuid` | **Connects, off by default.** One container from the operator's `[vcon_fetch]` store by uuid, returned inline with the checks it passed. Needs `--mcp-allow-vcon-fetch`; the store and its keys come from operator configuration only |
@@ -57940,6 +57958,7 @@ container inline and is `readOnlyHint: true`.
 | `limit?` | integer | 1 to `--mcp-max-rows` (1000 by default). | 50. |
 | `cursor?` | string | The previous response's `next_cursor`, passed back verbatim. It is the `<RFC 3339 created_at>\|<Call-ID>` cursor [`list_dialogs`](mcp-tools-core.md#list_dialogs) uses. A cursor whose time half is not [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) fails with `invalid_params` (-32602). | The first page. |
 | `media?` | string | `inline`: audio the run retained travels inline in a `recording` Dialog Object. `omit`: the exporter considers no audio, and each container records `media: "not-considered"`. sipnab refuses any other value before the tool runs, with an error result that names `inline` and `omit`. | `inline`. |
+| `max_response_bytes?` | integer | The byte budget for this page. Ceiling `--mcp-max-response-bytes`. One container always comes back. | The ceiling. The budget cuts containers whole, and `truncated_by` says `bytes`. |
 
 Give `call_id`, `filter` or `named`: one of the three. The CLI refuses the
 same pair. `call_id` with `filter` fails with `invalid_params`, and

@@ -10,7 +10,6 @@ use std::fmt::Write;
 
 use crate::rtp::stream::RtpStream;
 use crate::sip::dialog::{DialogState, SipDialog};
-use crate::text::truncate_bytes;
 
 /// The SIPREC block for one recorded dialog, or `None` for a dialog no
 /// recorder described.
@@ -94,8 +93,7 @@ pub fn print_dialog_report(dialogs: &[&SipDialog], streams: &[&RtpStream]) -> St
 /// Markdown tables do not depend on column width, which is why `--markdown`
 /// also answers the OTHER half of #89: long From/To values overflowed the
 /// fixed-width columns and corrupted the alignment, breaking anything parsing
-/// the table. A pipe-delimited row cannot be corrupted that way, so the
-/// markdown form carries values in FULL where the text form truncates.
+/// the table. A pipe-delimited row cannot be corrupted that way.
 fn row(md: bool, widths: &[usize], cells: &[String]) -> String {
     if md {
         format!("| {} |\n", cells.join(" | "))
@@ -167,6 +165,11 @@ fn fitted_widths(minimums: &[usize], header: &[&str], rows: &[Vec<String>]) -> V
         .collect()
 }
 
+/// Widest a Call-ID column grows. A longer Call-ID still prints whole and moves
+/// the rest of its own row: whoever sends the call chooses its length, and one
+/// of 8 KB must not pad every other row of the table to match.
+const CALL_ID_MAX_W: usize = 72;
+
 /// The dashed rule under a fixed-width table: `base` long, plus however many
 /// characters [`fitted_widths`] added to the columns.
 fn rule_for(base: usize, minimums: &[usize], widths: &[usize]) -> String {
@@ -204,19 +207,27 @@ pub fn print_dialog_report_as(
     let headers = [
         "Call-ID", "From", "To", "State", "Code", "Duration", "Msgs", "PDD", "Tags",
     ];
+    // The Call-ID whole, so it can be copied from here to `--call-report` and
+    // every other option that takes one: a cut one names no call.
+    let longest = dialogs
+        .iter()
+        .map(|d| d.call_id.chars().count())
+        .max()
+        .unwrap_or_default();
+    let mut widths = SUMMARY_W;
+    widths[0] = longest.clamp(SUMMARY_W[0], CALL_ID_MAX_W);
     out.push_str(&row(
         md,
-        &SUMMARY_W,
+        &widths,
         &headers.iter().map(|h| (*h).to_string()).collect::<Vec<_>>(),
     ));
     if md {
         out.push_str(&md_rule(headers.len()));
     } else {
-        let _ = writeln!(out, "{}", "-".repeat(121));
+        let _ = writeln!(out, "{}", rule_for(121, &SUMMARY_W, &widths));
     }
 
     for dialog in dialogs {
-        let call_id = truncate_bytes(&dialog.call_id, 30);
         let from = dialog.from_user.as_deref().unwrap_or("-");
         let to = dialog.to_user.as_deref().unwrap_or("-");
         let state = state_str(dialog.state());
@@ -239,14 +250,11 @@ pub fn print_dialog_report_as(
             dialog.tags.join(", ")
         };
 
-        // Markdown carries the value in full: there is no column to overflow,
-        // and truncating would discard data the format can hold.
-        let call_id_cell = if md { dialog.call_id.clone() } else { call_id };
         out.push_str(&row(
             md,
-            &SUMMARY_W,
+            &widths,
             &[
-                call_id_cell,
+                dialog.call_id.clone(),
                 from.to_string(),
                 to.to_string(),
                 state.to_string(),
@@ -405,14 +413,11 @@ pub fn print_dialog_report_as(
             let _ = writeln!(out, "{}", "-".repeat(69));
         }
         for (call_id, count) in &relay_named {
-            // Markdown carries the Call-ID in full; the text form truncates to
-            // the column, exactly as the dialog table above does.
-            let shown = if md {
-                (*call_id).to_string()
-            } else {
-                truncate_bytes(call_id, 60)
-            };
-            out.push_str(&row(md, &widths, &[shown, count.to_string()]));
+            out.push_str(&row(
+                md,
+                &widths,
+                &[(*call_id).to_string(), count.to_string()],
+            ));
         }
     }
 
@@ -1130,6 +1135,27 @@ mod tests {
         let r = vcon_containers_report(&[], &[], &store);
         assert!(render_vcon_containers(&r, crate::output::ReportFormat::Text).is_empty());
         assert!(vcon_containers_json_line(&r, false).is_empty());
+    }
+
+    /// The Call-ID prints whole, so it can go straight to `--call-report`, and
+    /// the columns behind it stay under their headings up to a width no sender
+    /// can push further.
+    #[test]
+    fn a_long_call_id_prints_whole_in_a_straight_table() -> Result<(), TestError> {
+        let mut long = make_completed_dialog()?;
+        long.call_id = format!("{}@pbx.example.com", "a".repeat(45));
+        let mut huge = make_completed_dialog()?;
+        huge.call_id = "b".repeat(4_000);
+        let report = print_dialog_report(&[&long, &huge], &[]);
+        let mut lines = report.lines();
+        let header = lines.next().ok_or("a header")?;
+        let rule = lines.next().ok_or("a rule")?;
+        let row = lines.next().ok_or("a row")?;
+        assert!(row.starts_with(&format!("{} ", long.call_id)), "{row}");
+        assert_eq!(header.find("From"), row.find("1001"), "{header}\n{row}");
+        assert!(rule.len() < 200, "a hostile Call-ID widens nothing else");
+        assert!(report.contains(&huge.call_id), "and still prints whole");
+        Ok(())
     }
 
     /// A single completed dialog renders Call-ID, users, state, duration,

@@ -77,8 +77,8 @@ fn an_undecodable_capture_says_so_with_its_numbers() -> Result<(), TestError> {
     let (_, stderr, code) = run(&["-N", "-I", path.to_str().ok_or("utf-8 path")?])?;
     assert_eq!(
         code,
-        Some(0),
-        "a readable file is not a failed run: {stderr}"
+        Some(1),
+        "a run that could read nothing has no answer to give: {stderr}"
     );
 
     assert!(
@@ -182,7 +182,7 @@ fn the_report_carries_a_not_decoded_section() -> Result<(), TestError> {
     write_undecodable(&path)?;
 
     let (stdout, _, code) = run(&["-N", "-I", path.to_str().ok_or("utf-8 path")?, "--report"])?;
-    assert_eq!(code, Some(0));
+    assert_eq!(code, Some(1), "nothing in the file was read");
     assert!(
         stdout.contains("NOT DECODED (capture-wide):"),
         "the report must carry the section:\n{stdout}"

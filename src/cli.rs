@@ -2985,7 +2985,8 @@ pub struct SecurityArgs {
     /// with no window declared there is no "outside" for a call to fall in.
     /// A wrapping range (`22-6`) is the overnight window.
     ///
-    /// Requires `--fraud-detect`, which is what runs the detector.
+    /// Read by `--fraud-detect`, which is what runs the detector: without it
+    /// the window has no effect.
     #[arg(
         help_heading = "Security",
         long = "business-hours",
@@ -3541,8 +3542,10 @@ pub struct ListenerArgs {
     )]
     pub api_signing_key_file: Option<String>,
 
-    /// Revocation denylist file for REST API tokens: one revoked token id per
-    /// line (blanks and `#` comments ignored). Reloaded when the file changes.
+    /// Revocation denylist file for REST API tokens, one entry per line (blanks
+    /// and `#` comments ignored): a token `id`, `jti:<jti>` for one token, or
+    /// `<id> not-before=<RFC 3339 time>` for those minted before it. Reloaded
+    /// when the file changes.
     #[arg(
         help_heading = "Network listeners",
         long = "api-revoked-file",
@@ -3868,8 +3871,9 @@ pub struct McpArgs {
     )]
     pub mcp_signing_key_file: Option<String>,
 
-    /// Revocation denylist file for HTTP MCP tokens: one revoked token id per
-    /// line (blanks and `#` comments ignored). Reloaded when the file changes.
+    /// Revocation denylist file for HTTP MCP tokens, one entry per line, in the
+    /// form of `--api-revoked-file` (blanks and `#` comments ignored). Reloaded
+    /// when the file changes.
     #[arg(
         help_heading = "MCP (Model Context Protocol)",
         long = "mcp-revoked-file",
@@ -4595,7 +4599,7 @@ pub struct McpArgs {
     pub mcp_allow_vcon_fetch: bool,
 
     /// Let an agent install kernel uprobes and read TLS plaintext
-    /// (`start_tls_capture`, `stop_tls_capture`).
+    /// (`start_tls_capture`). `stop_tls_capture` answers without it.
     ///
     /// The most consequential opt-in on this surface. It lets an agent read the
     /// plaintext of TLS sessions belonging to processes it does not own, needs
@@ -5379,16 +5383,21 @@ pub struct TokenArgs {
     #[arg(help_heading = "Token minting", long = "mint-token")]
     pub mint_token: bool,
 
-    /// Token id (jti) for --mint-token. Defaults to a derived unique id.
+    /// Token id for --mint-token: the `id` that `--api-revoked-file` and
+    /// `--mcp-revoked-file` name to refuse every token minted for it. Defaults
+    /// to a derived unique id. Each token also carries a random `jti` of its
+    /// own.
     #[arg(help_heading = "Token minting", long = "token-id", value_name = "ID")]
     pub token_id: Option<String>,
 
     /// Scope for --mint-token: `full` (default), `metrics`, `read`, `actions`,
-    /// `admin`, `audio` or `inventory`.
+    /// `admin`, `audio`, `inventory`, `fleet-report`, `fleet-admin` or
+    /// `fleet-drill`.
     ///
     /// A `metrics` token reaches `GET /metrics` and nothing else — mint one for
     /// a scrape job rather than handing it a credential that also reads
-    /// /v1/dialogs and the message bodies underneath. REST API tokens only.
+    /// /v1/dialogs and the message bodies underneath. REST API tokens, and a
+    /// fleet center's with `--token-audience fleet`.
     ///
     /// A `read` token reaches the MCP tools annotated read-only and nothing
     /// else — mint one for a diagnostic agent rather than handing it a
@@ -5438,7 +5447,7 @@ pub struct TokenArgs {
     /// sets when this is absent, or `fleet`, a fleet center
     /// (`sipnab fleet serve`), minted from the center's key given as
     /// `--api-signing-key-file`. `fleet-report` and `fleet-admin` tokens are
-    /// always `fleet`; a center's `inventory`, `full` or `admin`
+    /// always `fleet`; a center's `inventory`, `metrics`, `full` or `admin`
     /// reader needs `--token-audience fleet`. An instance's REST API refuses a `fleet`
     /// token, and a center an instance's.
     #[arg(

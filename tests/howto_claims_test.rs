@@ -1133,7 +1133,7 @@ fn a_tls_capture_read_without_keys_names_the_records_and_the_flag() -> Result<()
     let dir = tempfile::tempdir()?;
     let (capture, _) = tls_call(dir.path())?;
     let run = sipnab(&["-N", "-I", &capture])?;
-    exited(&run, 0);
+    exited(&run, 1);
     assert_eq!(stdout(&run), "", "nothing decrypted, so no message line");
     let printed_text = stderr(&run);
     printed(&printed_text, "0 SIP messages");
@@ -1209,7 +1209,7 @@ fn a_key_log_with_no_key_line_gives_the_message_the_page_quotes() -> Result<(), 
         "--keylog",
         &empty.display().to_string(),
     ])?;
-    exited(&run, 0);
+    exited(&run, 1);
     assert_eq!(stdout(&run), "", "nothing decrypted, so no message line");
     printed(&stderr(&run), message);
     Ok(())
@@ -1246,7 +1246,7 @@ fn a_key_log_of_another_connection_gives_the_message_the_page_quotes() -> Result
         "--keylog",
         &other.display().to_string(),
     ])?;
-    exited(&run, 0);
+    exited(&run, 1);
     assert_eq!(stdout(&run), "", "nothing decrypted, so no message line");
     for quoted in [message, cause, remedy] {
         printed(&stderr(&run), quoted);
@@ -1302,7 +1302,7 @@ fn a_capture_without_the_handshake_gives_the_message_the_page_quotes() -> Result
         "--keylog",
         &keys.display().to_string(),
     ])?;
-    exited(&run, 0);
+    exited(&run, 1);
     assert_eq!(stdout(&run), "", "nothing decrypted, so no message line");
     for quoted in [message, cause] {
         printed(&stderr(&run), quoted);
@@ -1422,7 +1422,7 @@ fn records_behind_a_gap_read_without_keys_are_counted() -> Result<(), TestError>
     let dir = tempfile::tempdir()?;
     let (capture, _) = tls_call_without(dir.path(), &[2, 3])?;
     let run = sipnab(&["-N", "-I", &capture])?;
-    exited(&run, 0);
+    exited(&run, 1);
     assert_eq!(stdout(&run), "", "nothing decrypted, so no message line");
     printed(&stderr(&run), NO_TLS_KEY);
     assert!(
@@ -1451,7 +1451,7 @@ fn records_behind_a_gap_read_with_another_key_log_name_the_missing_handshake()
         ),
     )?;
     let run = sipnab(&["-N", "-I", &capture, "--keylog", &keys])?;
-    exited(&run, 0);
+    exited(&run, 1);
     assert_eq!(stdout(&run), "", "nothing decrypted, so no message line");
     for quoted in [
         "sipnab loaded 1 keylog line(s) and built no session from any of them",

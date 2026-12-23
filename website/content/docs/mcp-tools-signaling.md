@@ -21,7 +21,7 @@ the other bundles and finds any tool by name.
 
 | Tool | Parameters | Returns |
 |---|---|---|
-| [`timeline`](#timeline) | `bucket_seconds?` | Call volume per fixed-width interval, so a gap or a spike is visible without reading every dialog |
+| [`timeline`](#timeline) | `bucket_seconds?`, `limit?`, `cursor?`, `max_response_bytes?` | Call volume per fixed-width interval, so a gap or a spike is visible without reading every dialog |
 | [`group_dialogs`](#group-dialogs) | `by`, `metrics?`, `filter?`, `named?`, `top_n?` | Carrier metrics per group — ASR, NER, ACD, post-dial delay, MOS, retransmissions — each beside the population it rests on |
 | [`search_by_time`](#search-by-time) | `start`, `end?`, `filter?`, `named?`, `limit?`, `cursor?`, `fields?`, `max_response_bytes?` | Dialogs whose first message falls in an [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) window |
 | [`validate_filter`](#validate-filter) | `expr` | Whether a filter DSL expression parses, the parser's message and position when it does not, and how many dialogs it selects — with no rows |
@@ -62,6 +62,9 @@ by sipnab, so the agent does not fetch and bucket every dialog itself.
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
 | `bucket_seconds?` | integer? | Greater than zero. `0` fails with `invalid_params`. | 60. |
+| `limit?` | u32? | Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every bucket, up to the ceiling. |
+| `cursor?` | string? | The previous response's `next_cursor`, passed back verbatim with the same `bucket_seconds`. | The first page. |
+| `max_response_bytes?` | u64? | Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](@/docs/mcp-tools.md#rules-every-tool-follows). | The ceiling. |
 
 **Returns** — an object wrapping the series, not a bare array:
 
@@ -69,14 +72,17 @@ by sipnab, so the agent does not fetch and bucket every dialog itself.
 |---|---|---|
 | `buckets` | object[] | One row per interval, oldest first. Each carries `start` (inclusive, RFC 3339), `bucket_seconds` and `dialogs`. |
 | `returned` | u64 | Rows in `buckets`, so counting the array is never necessary. |
+| `total_buckets` | u64 | Buckets the whole capture spans at this width. |
+| `truncated` | bool | `true` when buckets remain after this page. |
+| `truncated_by` | string? | What ended the page: `rows` or `bytes`. `null` on the last page. |
+| `next_cursor` | string? | The start of the last bucket, to pass back as `cursor`. `null` on the last page. |
 | `bucket_seconds` | u64 | The width actually used, echoed because you may have omitted it. |
 | `capture_identity` | object | Which capture answered — see [`capture_status`](@/docs/mcp-tools-core.md#capture-status). |
 | `source_exhausted` | bool | `true` once sipnab has read the capture source to its end. |
 | `source_stopped_early` | bool | `true` when a source's read ended before the source did. |
 | `schema_version` | u32 | `1` for this shape. |
 
-There is no `truncated` and no cursor: this tool takes no `limit` and returns
-every bucket in the capture, up to 100,000. When the dialogs span more intervals
+One series holds at most 100,000 buckets. When the dialogs span more intervals
 of the width than that, the call fails with reason `limit_exceeded` on
 `bucket_seconds`, and the message names a width that fits. Ask again with that
 width or a wider one.
@@ -95,6 +101,10 @@ which holds five calls over about fifteen seconds:
     { "start": "2023-11-14T22:13:30Z", "bucket_seconds": 5, "dialogs": 1 }
   ],
   "returned": 3,
+  "total_buckets": 3,
+  "truncated": false,
+  "truncated_by": null,
+  "next_cursor": null,
   "bucket_seconds": 5,
   "capture_identity": {
     "node": "capture-01", "instance": "12de3118df112f1a869f03-2",

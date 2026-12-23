@@ -229,7 +229,10 @@ fn tls_call_read_with(keylog: &str, messages: usize) -> Result<String, TestError
         "warn",
         tmp.path(),
     )?;
-    assert_eq!(code, Some(0), "exit status\n{stderr}");
+    // A capture of TLS alone, read with keys that open none of it, answers
+    // nothing: that is a failed run.
+    let status = i32::from(messages == 0);
+    assert_eq!(code, Some(status), "exit status\n{stderr}");
     assert_eq!(
         stdout.lines().count(),
         messages,
