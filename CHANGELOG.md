@@ -10,6 +10,13 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **`--packet-buffered` (`-U`) writes each packet to the `-O` file as it arrives.**
+  - Effect: a program that follows the file sees a packet at once, not within about a tenth of a second.
+  - Limit: one write per packet costs throughput at high packet rates.
+  - Docs: [Rotate a capture file on demand](docs/run-as-a-service.md#rotate-a-capture-file-on-demand)
+
 ### Changed
 
 - **Reading 7z archives moves to `sevenz-rust2` 0.28.0.**
@@ -28,6 +35,31 @@ entry that carries them.
 
 ### Fixed
 
+- **A stop keeps every packet captured before it.**
+  - Was: a burst followed at once by `SIGINT` lost its last packets, 212 of 5,000 in one test, and the run said `no drops`.
+  - Effect: `SIGINT`, `SIGTERM`, `--duration`, `--autostop duration` and quitting the TUI first write what the kernel and sipnab's queue hold.
+  - Effect: this takes at most three seconds; a second signal, 200 ms or more after the first, ends it at once.
+  - Limit: a HEP listener over TCP or TLS still does not wait at a signal for what its peers are sending.
+  - Docs: [Record in a script](docs/examples.md#record-in-a-script)
+- **A stop writes the frames a decrypted export still holds.**
+  - Was: `--pcap-export-mode decrypted` discarded up to five seconds of frames at `SIGINT`, `SIGTERM` or quitting the TUI.
+  - Docs: [CLI reference](docs/cli-reference.md)
+- **`no drops` covers the whole way from the interface to the `-O` file.**
+  - Was: it read the kernel's counters only, so packets lost at the stop, or in a failed write, were in no count.
+  - Effect: a warning says how many packets were lost, and where; `/metrics`, `/v1/stats` and the MCP `stats` tool carry `lost_packets`.
+  - Docs: [Are you dropping packets?](docs/tuning-capture.md#are-you-dropping-packets)
+- **A packet is in the `-O` file within a tenth of a second.**
+  - Was: on a quiet link packets stayed in a buffer until others came, and the file often ended in the middle of one.
+  - Effect: after each write the file ends with a whole packet, and a rotated file has its header at once.
+  - Docs: [Record in a script](docs/examples.md#record-in-a-script)
+- **`SIGUSR1` and `--split duration` rotate on an idle link, without waiting for a packet.**
+  - Effect: file names and their order are unchanged, and the finished file is complete before the next one appears.
+  - Effect: `--split duration` counts from a file's first packet and leaves an empty file open; `SIGUSR1` always rotates.
+  - Effect: only `-O` rotates on the signal; a file an MCP tool or the TUI saves meanwhile no longer splits.
+  - Docs: [Rotate a capture file on demand](docs/run-as-a-service.md#rotate-a-capture-file-on-demand)
+- **A live run whose output fails, or that reaches `--autostop filesize`, ends at once.**
+  - Was: on a silent link it waited for the next packet before it ended.
+  - Docs: [CLI reference](docs/cli-reference.md)
 - **A run that cannot read its revocation list no longer says the list revokes nothing.**
   - Was: the refusal said an unreadable list revokes nothing; since 0.5.301 sipnab refuses every token until it reads the list.
   - Effect: the message says that sipnab refuses every token until it has read the list once.

@@ -238,6 +238,18 @@ Stop the capture while 2 GiB are still free under `/var/captures`. The run close
 sipnab -N -d eth0 -O /var/captures/sip.pcapng --pcapng --split filesize:50 --min-free-disk 2G
 ```
 
+Follow a capture with another program as it grows. `--packet-buffered` puts each packet in the file as it arrives:
+
+```bash
+sipnab -N -d eth0 -O /var/captures/sip.pcap --packet-buffered
+```
+
+Pipe the packets to another program as they arrive:
+
+```bash
+sipnab -N -d eth0 -O /dev/stdout --packet-buffered --no-cli-print | tcpdump -n -r -
+```
+
 Turn the free-disk check off, the 1 GiB warning included, for a run on a disk that always has less than 1 GiB free:
 
 ```bash
@@ -314,6 +326,7 @@ sipnab -d eth0,eth1 --multi-device --delta-time
 | `--vcon-signer-sha256` | `<HEX>` | -- | 0.5.219 | Read a signed or encrypted vCon container only when its signing certificate has this SHA-256 fingerprint: 64 hex digits, plain or in colon-separated pairs, either case, as `openssl x509 -noout -fingerprint -sha256` prints it. While this flag is in force, sipnab refuses an unsigned container. Config: `[vcon_input] signer_sha256` |
 | `--vcon-x5u-ca` | `<FILE\|system>` | -- | 0.5.219 | Fetch the certificate chain of a signed vCon container that names it only by an `x5u` URL (draft-ietf-vcon-vcon-core-05 section 6.2.2), over HTTPS, trusting the server only when it chains to a CA certificate in this PEM file; `system` uses the host's CA bundle. sipnab reads at most 256 KiB of the answer, waits at most 10 seconds, fetches each URL once per run, and refuses an `x5u` that is not `https://`. Without this flag sipnab fetches nothing, and refuses such a container naming this flag. sipnab verifies a signature that carries `x5c` with it, and does not fetch its `x5u`. Config: `[vcon_input] x5u_ca` |
 | `-O`, `--output` | `<FILE>` | -- | 0.3.0 | Write captured packets to a pcap file. `--filter` chooses what sipnab shows and analyzes, not what this file holds: a BPF filter (the positional argument, such as `"udp port 5060"`) narrows the file. Run as root, sipnab creates this file, and every `--split` file, after it drops privileges, so the drop user (`nobody` unless `--user` names another) must be able to write the directory. sipnab checks this before it reads the first packet and exits `1` when the drop user cannot. See [the note above](#bound-split-and-multi-interface-captures) |
+| `-U`, `--packet-buffered` | -- | off | Unreleased | Write each packet to the `-O` file as it arrives. Without it, a packet is in the file within about a tenth of a second. See [Record in a script](@/docs/cookbook.md#record-in-a-script) |
 | `-B`, `--buffer` | `<MIB>` | `64` | 0.3.0 | Kernel capture buffer size in MiB (per device). See [Tuning capture](@/docs/tuning-capture.md). sipnab refuses `0` (no ring at all) with exit `2`, and `[capture] buffer = 0` with exit `1`. Config: `[capture] buffer` |
 | `--buffer-budget` | `<MIB>` | `64` | 0.4.4 | Sets the size of the in-flight capture→processing queue. sipnab converts the budget to a packet count at an assumed 2048 bytes per packet, so `64` holds 32768 packets, and keeps the count between 10000 and 5000000: `0` and any value up to `19` give the 10000-packet floor. The limit counts packets, not bytes. A queued packet can be as large as the snapshot length, so with full 65535-byte packets the 64 MiB default can hold about 2 GiB; overrides `[capture] buffer_budget_mb`. Config: `[capture] buffer_budget_mb` |
 | `--snaplen` | `<BYTES>` | `65535` | 0.3.0 | Snapshot length for packet capture (bytes). sipnab refuses `0` (no byte of any packet) with exit `2`, and `[capture] snaplen = 0` with exit `1`. Config: `[capture] snaplen` |
@@ -2995,7 +3008,7 @@ The law regulates capturing or recording calls: see
 | `--tls-lockon-window` | `<RECORDS>` | 1048576 | 0.5.115 | How far into an established TLS connection a capture may start and still be readable. No TLS version puts the record number on the wire, so a capture that joined a running connection searches for it, widening only as records fail to open — raising this costs nothing on a connection captured from its handshake, because the search stops at the first candidate that authenticates. Raise it for a carrier trunk held open for days; lower it where key material for unrelated connections is common. At least 1: `0` would turn the search off, so sipnab refuses it with exit 2. Feature: `tls` |
 | `--dtls-keylog` | `<FILE>` | -- | 0.3.0 | DTLS key log (NSS `SSLKEYLOGFILE`); extracts SRTP keys from DTLS-SRTP handshakes ([RFC 5764](https://www.rfc-editor.org/rfc/rfc5764.html) exporter, AES-CM profiles). sipnab does not treat a record declaring more than 2^14 + 2048 bytes as DTLS (the ciphertext limit TLS sets and DTLS inherits). Feature: `tls` |
 | `--srtp-keys` | `<FILE>` | -- | 0.3.0 | SRTP master-keys file for media decryption (AES-CM, [RFC 3711](https://www.rfc-editor.org/rfc/rfc3711.html)); also honors SDES `a=crypto` keys from SDP. Feature: `tls` The file format, with an example: [The `--srtp-keys` file](@/docs/tls-capture.md#the-srtp-keys-file). |
-| `--pcap-export-mode` | `<MODE>` | `raw` | 0.3.0 | `raw` writes original packets without TLS keys. `encrypted+dsb` explicitly embeds TLS keys in PCAP-NG for Wireshark. `decrypted` writes what sipnab decrypted as plaintext, and no keys: SIP from TLS and WSS as plain TCP frames and SRTP as plain RTP, on the captured addresses, ports and times, with everything else as captured. The file can hold readable signaling and listenable audio. Frames wait up to 5 s of capture time for a late decryption, and a stop discards what is still waiting. The TUI's live `-O` rewrites SRTP only, because the TUI does not decrypt TLS What each mode writes, with output: [Write the decrypted call to a file](@/docs/tls-capture.md#write-the-decrypted-call-to-a-file). |
+| `--pcap-export-mode` | `<MODE>` | `raw` | 0.3.0 | `raw` writes original packets without TLS keys. `encrypted+dsb` explicitly embeds TLS keys in PCAP-NG for Wireshark. `decrypted` writes what sipnab decrypted as plaintext, and no keys: SIP from TLS and WSS as plain TCP frames and SRTP as plain RTP, on the captured addresses, ports and times, with everything else as captured. The file can hold readable signaling and listenable audio. Frames wait up to 5 s of capture time for a late decryption. A stop writes what is still waiting, and a second stop signal discards it. The TUI's live `-O` rewrites SRTP only, because the TUI does not decrypt TLS What each mode writes, with output: [Write the decrypted call to a file](@/docs/tls-capture.md#write-the-decrypted-call-to-a-file). |
 | `--allow-coredump` | -- | off | 0.3.0 | Allow core dumps (do not call `prctl` to disable them) |
 | `--uprobe-tls` | -- | off | 0.5.102 | Read SIP plaintext straight out of the TLS libraries this host is running, using kernel uprobes. **No certificate, no private key, no keylog and no restart** of the process it observes. Probes **every** mapped TLS library rather than one, because an ordinary host runs OpenSSL and wolfSSL together. Needs root and a mounted `tracefs`. Without root: `CAP_PERFMON` + `CAP_DAC_OVERRIDE` where `tracefs` is root's alone (mode `0700`), plus `CAP_SYS_PTRACE` to find libraries in other users' processes; such a `tracefs` refuses `CAP_SYS_ADMIN` + `CAP_PERFMON` alone. Linux only. **Read [the walkthrough](@/docs/uprobe-walkthrough.md) before using this**: it reads the plaintext of every SIP session on the host, and states what that means. Feature: `native` |
 | `--uprobe-library` | `<PATH>` | discovered | 0.5.102 | Probe this library instead of discovering them; repeatable. Bypasses discovery, so it also reaches a library nothing has mapped **yet**. For a process inside a container, give the path as sipnab sees it: `/proc/<pid>/root/usr/lib/libssl.so.3`. Feature: `native` |
@@ -3615,7 +3628,7 @@ So a run that could not deliver the whole answer also says so in its output:
 - **`--report`** ends with an `INCOMPLETE RUN` block naming each reason.
 
 ```json
-{"sipnab_run":{"archives":{"cut_short":false},"files":{"given":1,"not_reached":0,"read_in_full":0,"skipped":0,"stopped_early":1},"input_complete":false,"plugins":{"failed":0,"loaded":0,"requested":0},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 capture file(s) was not read to the end; every report from this run rests on a partial read"],"retention":{"messages_dropped":0}}}
+{"sipnab_run":{"archives":{"cut_short":false},"capture":{"packets_lost":0},"files":{"given":1,"not_reached":0,"read_in_full":0,"skipped":0,"stopped_early":1},"input_complete":false,"plugins":{"failed":0,"loaded":0,"requested":0},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 capture file(s) was not read to the end; every report from this run rests on a partial read"],"retention":{"messages_dropped":0}}}
 ```
 
 `input_complete` is the same predicate as the exit status. So a script reading

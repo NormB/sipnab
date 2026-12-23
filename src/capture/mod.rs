@@ -611,6 +611,18 @@ static NO_TRANSPORT: NumTally = NumTally::new();
 /// Frames shorter than the header they claim.
 static TRUNCATED_FRAMES: AtomicU64 = AtomicU64::new(0);
 
+/// Captured packets that did not reach the output: left unread in the capture
+/// buffer or in sipnab's queue by a stop that could not wait for them, or not
+/// written to `-O`. Counted once, as the capture ends.
+pub(crate) static LOST_PACKETS: AtomicU64 = AtomicU64::new(0);
+
+/// How many captured packets did not reach the output, known once the capture
+/// has ended.
+#[must_use]
+pub fn lost_packets() -> u64 {
+    LOST_PACKETS.load(Ordering::Relaxed)
+}
+
 /// Frames the CAPTURE truncated: `caplen < origlen`, meaning a snaplen cut the
 /// frame short before sipnab ever saw it.
 ///

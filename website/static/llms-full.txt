@@ -5208,9 +5208,11 @@ INFO sipnab::app::batch: sipnab: 1 older split file(s) deleted by --split-keep (
 ```
 
 The first file takes the name you gave, and each rotation adds a five-digit
-number before the extension: `sip_00001.pcapng`, `sip_00002.pcapng`. A
-rotation happens when the next packet arrives after the bound, so a quiet link
-rotates late. [Collect a directory of rotated captures into one
+number before the extension: `sip_00001.pcapng`, `sip_00002.pcapng`. The
+time counts from a file's first packet. When it is up, sipnab closes the file
+and opens the next, also on a quiet link. A file with no packet in it stays
+open until it has one. Releases up to 0.5.301 rotated only when the next packet
+arrived. [Collect a directory of rotated captures into one
 analysis](#collect-a-directory-of-rotated-captures-into-one-analysis) reads the
 set back as one capture.
 
@@ -5233,6 +5235,110 @@ set back as one capture.
   - But leave it off whenever the capture is evidence you cannot retake.
 - A run killed mid-capture leaves behind whatever it had not yet deleted.
   - The next run does not adopt it.
+
+### Record in a script
+
+A script or a test starts the capture, waits until it runs, makes the calls,
+stops it and checks that no packet is missing. You need the capture rights
+[Install](install.md) describes, and a directory you can write. No other system
+changes.
+
+```bash
+# Run all of these, in order.
+sipnab -N --no-config --no-cli-print -d eth0 -O run.pcap "udp port 5060" 2> run.log &
+pid=$!
+
+# 1. Ready: the interface is open and every packet from here on is captured.
+until grep -q "Capturing on 'eth0'" run.log; do
+  kill -0 "$pid" 2> /dev/null || { cat run.log; exit 1; }
+  sleep 0.1
+done
+
+# 2. Make the calls here.
+
+# 3. Stop, and wait for the file to be complete.
+kill -INT "$pid"
+wait "$pid" || { cat run.log; exit 1; }
+
+# 4. Check: this line says that nothing is missing.
+grep "no drops" run.log || { cat run.log; exit 1; }
+```
+
+```text
+INFO sipnab::capture::live: Live capture on 'eth0' finished: 5000 packets, no drops
+```
+
+- **`--no-config` (`-F`) reads no config file.** Otherwise a filter, a port
+  range or a limit in the `sipnab.toml` of the machine changes what the test
+  records.
+- **`Capturing on '<device>'` is the ready signal.** sipnab logs it on standard
+  error once the capture is open, one line for each device. Leave `SIPNAB_LOG`
+  unset or at `info`: `warn` and `off` hide it.
+- **One stop signal is enough, with no pause before it.** sipnab reads what
+  the kernel and its own queue still hold, writes it and closes the file.
+  - That takes well under a second, and at most three.
+  - A second signal ends it at once, and so gives up the rest. One within 200 ms
+    of the first counts as the same signal, because `timeout` sends its signal
+    twice.
+  - Releases up to 0.5.301 lost the packets of the last moment, and still said
+    `no drops`. With one of those, wait 0.1 s before the signal.
+- **`no drops` covers the whole way** from the interface to the file. When
+  something is missing, a warning says how many packets, and where:
+
+  ```text
+  WARN sipnab::capture::live: Captured packets were lost — THIS CAPTURE IS INCOMPLETE: 133 left unread in the capture buffer at the stop, 79 left in sipnab's queue at the stop
+  ```
+
+- **The exit status** is `1` when sipnab could not write the file, and `0` for a
+  stop, drops included. So check the line too.
+
+**Read the file while the capture runs.** A packet is in the file within about a
+tenth of a second, also when no other follows. `--packet-buffered` (`-U`, as in
+tcpdump) writes each packet as it arrives. After each write, the file ends with
+a whole packet. A reader that catches sipnab in the middle of a write can see
+part of one, so read again before you call the file cut.
+
+**Rotate between the steps of a test.** `SIGUSR1` closes the current file and
+opens the next, within about a tenth of a second and without waiting for a
+packet:
+
+```bash
+# Run all of these, in order.
+kill -USR1 "$pid"
+until [ -e run_00001.pcap ]; do sleep 0.01; done
+capinfos -c run.pcap
+```
+
+- When the next file exists, the one before it is complete.
+- No packet is in two files, and none is in no file. So `mergecap` over all of
+  them gives the whole capture.
+- A packet that arrives close to the signal can be on either side of it.
+- Two signals within a tenth of a second can make one rotation. Wait for the
+  next file before you send another.
+- A signal with nothing captured since the last one rotates too, and leaves a
+  valid file with no packets. Before the first packet there is no file yet, so
+  the rotation waits for it.
+
+**If root cannot create the file.** Started as root, sipnab opens the interface
+and then becomes the user `nobody`. That user creates every file, so sipnab
+stops at the start when `nobody` cannot write the directory:
+
+```text
+Failed to create output file 'run.pcap': Permission denied (os error 13). sipnab dropped privileges to user 'nobody' before opening output; make the directory writable by that user (e.g. install -d -o nobody <dir>), pass --user <name> for a user that can write there, or --no-priv-drop.
+```
+
+There are three ways out:
+
+- **Give `nobody` a directory:** `sudo install -d -o nobody /var/capture`.
+- **Become somebody else:** `--user "$USER"` writes as you, into your own
+  directory.
+- **Stay root:** `--no-priv-drop`. Then root parses what arrives from the
+  network, so keep it to a test network.
+
+sipnab does not open the file before it changes user. The kernel checks who
+creates a file at each new file, so the first would open and the next rotation
+would fail in the middle of the capture. The files belong to the user sipnab
+became, with the mode your `umask` leaves of `0666`.
 
 ---
 
@@ -7012,6 +7118,7 @@ The metric families:
 | `sipnab_reassembly_timeouts_total` | counter | IP fragments whose datagram never completed, plus TCP streams that went idle, dropped once older than the 30-second reassembly TTL. Entries evicted because the reassembly table was full are not counted here. |
 | `sipnab_capture_kernel_dropped_packets_total` | counter | Packets the kernel discarded because the capture ring buffer was full when they arrived (`ps_drop`). Non-zero means the analysis is incomplete: dialogs may be missing messages, and RTP loss figures overstate what was on the wire. The remedy is a larger `-B`/`--buffer`, a narrower BPF filter, or a smaller `--snaplen`. Always zero for a `-I` file replay, which has no ring. |
 | `sipnab_capture_interface_dropped_packets_total` | counter | Packets the interface or its driver discarded before libpcap saw them (`ps_ifdrop`). A larger `-B` does not recover these; look at the NIC, the driver, or the mirror. Alert on it separately from the kernel drops, because the remedies differ. |
+| `sipnab_capture_lost_packets_total` | counter | Captured packets that did not reach the output: a stop left them in the capture buffer or in sipnab's queue, or sipnab could not write them to `-O`. It moves when the capture ends. |
 | `sipnab_capture_invalid_timestamps_total` | counter | Packets whose pcap timestamp did not parse, which sipnab stamped with the wall clock instead. sipnab loses no packet, but every timing figure from the run reads a substituted clock: post-dial delay, [RFC 3550](https://www.rfc-editor.org/rfc/rfc3550.html) jitter, MOS and call duration. |
 | `sipnab_capture_undecodable_frames_total{reason}` | counter | Frames that reached the parser and produced no packet, grouped by reason. Labels are `unsupported_link_type_<dlt>`, `not_ip_ethertype_0x<hhhh>`, `no_transport_ip_protocol_<n>`, `truncated_frame`, `decode_error`, the `_unrecorded` variants of the EtherType and protocol labels (the decoder did not report the number), and `reason_not_retained` for frames past the tally's slot limit, so that `sum()` over the family equals the true total. `unsupported_link_type_0` is a `DLT_NULL` file, which `editcap -T ether` converts. Absent on a capture that decoded cleanly, so alert on `sipnab_capture_undecoded_fraction` instead. Both servers emit it. |
 | `sipnab_capture_snapped_frames_total` | counter | Frames the capture's own `--snaplen` cut short (`caplen < origlen`). The frames arrived and most decoded; what is missing is payload. Raise `--snaplen` if you need RTP payload, audio export, or a faithful `-O` re-emit. |
@@ -7021,7 +7128,7 @@ The metric families:
 | `sipnab_nat_lapsed_turn_allocation_streams` | gauge | Media streams observed crossing a TURN allocation that had already lapsed: the number of calls a lapse affected. Counted by distinct SSRC inside the ChannelData frames on the allocation's channels, so RTCP does not inflate it. A gauge: a Refresh seen later lowers it. |
 | `sipnab_nat_ice_role_conflicts` | gauge | Candidate pairs where both ICE agents claimed the same role, or where one answered `487 Role Conflict` ([RFC 8445 section 7.3.1.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.3.1.1)). ICE usually resolves a conflict itself, at the cost of repeated checks; a steady rate points at two endpoints configured with the same role, or a B2BUA relaying one side's role attribute to the other. Where no pair between the two was ever nominated, the conflict is a candidate cause of media that never started. A gauge: a later nomination on the same pair lowers it. |
 | `sipnab_capture_undecoded_fraction` | gauge | Share of captured frames sipnab could not decode, `0` to `1`, on every scrape. It separates "this capture holds no SIP" from "sipnab could not read this capture", which otherwise both show `sipnab_messages_total` at zero. At `1`, nothing else in the scrape describes traffic sipnab read. A small non-zero value is normal on Ethernet, where ARP and other non-IP traffic is undecodable. |
-| `sipnab_capture_quality_degraded` | gauge | `1` when any of the three loss counters (kernel drops, interface drops, invalid timestamps) is above zero, `0` otherwise. Undecodable frames are not included; use `sipnab_capture_undecoded_fraction` with a threshold for those. `0` means nothing surfaced as wrong. Loss upstream of the capture point, such as an oversubscribed SPAN port, a tap mirroring one direction, or a filter that excluded the traffic, does not appear in any of the three counters. |
+| `sipnab_capture_quality_degraded` | gauge | `1` when any of the four loss counters (kernel drops, interface drops, lost packets, invalid timestamps) is above zero, `0` otherwise. Undecodable frames are not included; use `sipnab_capture_undecoded_fraction` with a threshold for those. `0` means nothing surfaced as wrong. Loss upstream of the capture point, such as an oversubscribed SPAN port, a tap mirroring one direction, or a filter that excluded the traffic, does not appear in any of them. |
 | `sipnab_capture_queue_depth_packets` | gauge | Packets currently queued between the capture reader and the processing thread. |
 | `sipnab_capture_backpressure_blocks_total` | counter | Times the capture reader blocked on a full queue. |
 | `sipnab_capture_sources` | gauge | Capture sources held in the source table: input files, the device, HEP senders, traced processes. Both servers fill it. |
@@ -7063,9 +7170,10 @@ These count events since the process started and only ever climb:
 - the two MCP counters:
   - `sipnab_mcp_tool_calls_total`
   - `sipnab_mcp_tool_response_bytes_total`
-- the three capture-quality counters:
+- the four capture-quality counters:
   - `sipnab_capture_kernel_dropped_packets_total`
   - `sipnab_capture_interface_dropped_packets_total`
+  - `sipnab_capture_lost_packets_total`
   - `sipnab_capture_invalid_timestamps_total`
 - the HEP listener and exporter counters:
   - `sipnab_hep_datagrams_received_total`
@@ -10483,7 +10591,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 59 Prometheus metrics. The listener that serves them is off
+sipnab exports 60 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -11326,6 +11434,7 @@ console.log(`PDD p50: ${timing.pdd_p50_ms}ms, p95: ${timing.pdd_p95_ms}ms`);
   "capture_quality": {
     "kernel_dropped_packets": 0,
     "interface_dropped_packets": 0,
+    "lost_packets": 0,
     "invalid_timestamps": 0,
     "undecodable_frames": 0,
     "snapped_frames": 0,
@@ -11560,13 +11669,16 @@ from. Read it before the counts, not after. With `degraded` true:
 - the `timing` percentiles may rest
   on substituted clock readings.
 
-The three counters stay apart because their remedies disagree:
+The four counters stay apart because their remedies disagree:
 
 - **`kernel_dropped_packets`** — the capture ring was full when the packet
   arrived. Raise `-B`/`--buffer`, narrow the BPF filter, or cut `--snaplen`.
 - **`interface_dropped_packets`** — the NIC or its driver discarded the packet
   before libpcap saw it. Look at the NIC, the driver or the mirror. **A bigger
   buffer cannot recover these.**
+- **`lost_packets`** — libpcap had the packet and the output does not. A stop
+  left it behind, or sipnab could not write it to `-O`. It moves when the capture
+  ends. See [Are you dropping packets?](tuning-capture.md#are-you-dropping-packets).
 - **`invalid_timestamps`** — the pcap timestamp was unusable. So the packet
   carries the wall clock instead. Nothing went missing. But treat post-dial delay,
   jitter, MOS and duration for this run as unreliable.
@@ -11638,13 +11750,13 @@ Neither `snapped_frames`, `incomplete_ip_datagrams` nor any of those four
 counts toward `degraded`.
 It stays a statement about packets this host lost.
 
-`degraded` is `true` when any of the three is non-zero.
+`degraded` is `true` when any of the four is non-zero.
 
 - `false` means nothing
   was *observed* to go wrong.
 - It does not mean the capture provably saw every packet.
 - Loss upstream of the capture point is invisible to
-  all three counters. Examples:
+  all of them. Examples:
   - an oversubscribed SPAN port,
   - a tap mirroring one direction,
   - a filter that excluded the traffic.
@@ -22385,6 +22497,18 @@ Stop the capture while 2 GiB are still free under `/var/captures`. The run close
 sipnab -N -d eth0 -O /var/captures/sip.pcapng --pcapng --split filesize:50 --min-free-disk 2G
 ```
 
+Follow a capture with another program as it grows. `--packet-buffered` puts each packet in the file as it arrives:
+
+```bash
+sipnab -N -d eth0 -O /var/captures/sip.pcap --packet-buffered
+```
+
+Pipe the packets to another program as they arrive:
+
+```bash
+sipnab -N -d eth0 -O /dev/stdout --packet-buffered --no-cli-print | tcpdump -n -r -
+```
+
 Turn the free-disk check off, the 1 GiB warning included, for a run on a disk that always has less than 1 GiB free:
 
 ```bash
@@ -22461,6 +22585,7 @@ sipnab -d eth0,eth1 --multi-device --delta-time
 | `--vcon-signer-sha256` | `<HEX>` | -- | 0.5.219 | Read a signed or encrypted vCon container only when its signing certificate has this SHA-256 fingerprint: 64 hex digits, plain or in colon-separated pairs, either case, as `openssl x509 -noout -fingerprint -sha256` prints it. While this flag is in force, sipnab refuses an unsigned container. Config: `[vcon_input] signer_sha256` |
 | `--vcon-x5u-ca` | `<FILE\|system>` | -- | 0.5.219 | Fetch the certificate chain of a signed vCon container that names it only by an `x5u` URL (draft-ietf-vcon-vcon-core-05 section 6.2.2), over HTTPS, trusting the server only when it chains to a CA certificate in this PEM file; `system` uses the host's CA bundle. sipnab reads at most 256 KiB of the answer, waits at most 10 seconds, fetches each URL once per run, and refuses an `x5u` that is not `https://`. Without this flag sipnab fetches nothing, and refuses such a container naming this flag. sipnab verifies a signature that carries `x5c` with it, and does not fetch its `x5u`. Config: `[vcon_input] x5u_ca` |
 | `-O`, `--output` | `<FILE>` | -- | 0.3.0 | Write captured packets to a pcap file. `--filter` chooses what sipnab shows and analyzes, not what this file holds: a BPF filter (the positional argument, such as `"udp port 5060"`) narrows the file. Run as root, sipnab creates this file, and every `--split` file, after it drops privileges, so the drop user (`nobody` unless `--user` names another) must be able to write the directory. sipnab checks this before it reads the first packet and exits `1` when the drop user cannot. See [the note above](#bound-split-and-multi-interface-captures) |
+| `-U`, `--packet-buffered` | -- | off | Unreleased | Write each packet to the `-O` file as it arrives. Without it, a packet is in the file within about a tenth of a second. See [Record in a script](examples.md#record-in-a-script) |
 | `-B`, `--buffer` | `<MIB>` | `64` | 0.3.0 | Kernel capture buffer size in MiB (per device). See [Tuning capture](tuning-capture.md). sipnab refuses `0` (no ring at all) with exit `2`, and `[capture] buffer = 0` with exit `1`. Config: `[capture] buffer` |
 | `--buffer-budget` | `<MIB>` | `64` | 0.4.4 | Sets the size of the in-flight capture→processing queue. sipnab converts the budget to a packet count at an assumed 2048 bytes per packet, so `64` holds 32768 packets, and keeps the count between 10000 and 5000000: `0` and any value up to `19` give the 10000-packet floor. The limit counts packets, not bytes. A queued packet can be as large as the snapshot length, so with full 65535-byte packets the 64 MiB default can hold about 2 GiB; overrides `[capture] buffer_budget_mb`. Config: `[capture] buffer_budget_mb` |
 | `--snaplen` | `<BYTES>` | `65535` | 0.3.0 | Snapshot length for packet capture (bytes). sipnab refuses `0` (no byte of any packet) with exit `2`, and `[capture] snaplen = 0` with exit `1`. Config: `[capture] snaplen` |
@@ -25142,7 +25267,7 @@ The law regulates capturing or recording calls: see
 | `--tls-lockon-window` | `<RECORDS>` | 1048576 | 0.5.115 | How far into an established TLS connection a capture may start and still be readable. No TLS version puts the record number on the wire, so a capture that joined a running connection searches for it, widening only as records fail to open — raising this costs nothing on a connection captured from its handshake, because the search stops at the first candidate that authenticates. Raise it for a carrier trunk held open for days; lower it where key material for unrelated connections is common. At least 1: `0` would turn the search off, so sipnab refuses it with exit 2. Feature: `tls` |
 | `--dtls-keylog` | `<FILE>` | -- | 0.3.0 | DTLS key log (NSS `SSLKEYLOGFILE`); extracts SRTP keys from DTLS-SRTP handshakes ([RFC 5764](https://www.rfc-editor.org/rfc/rfc5764.html) exporter, AES-CM profiles). sipnab does not treat a record declaring more than 2^14 + 2048 bytes as DTLS (the ciphertext limit TLS sets and DTLS inherits). Feature: `tls` |
 | `--srtp-keys` | `<FILE>` | -- | 0.3.0 | SRTP master-keys file for media decryption (AES-CM, [RFC 3711](https://www.rfc-editor.org/rfc/rfc3711.html)); also honors SDES `a=crypto` keys from SDP. Feature: `tls` The file format, with an example: [The `--srtp-keys` file](tls-capture.md#the---srtp-keys-file). |
-| `--pcap-export-mode` | `<MODE>` | `raw` | 0.3.0 | `raw` writes original packets without TLS keys. `encrypted+dsb` explicitly embeds TLS keys in PCAP-NG for Wireshark. `decrypted` writes what sipnab decrypted as plaintext, and no keys: SIP from TLS and WSS as plain TCP frames and SRTP as plain RTP, on the captured addresses, ports and times, with everything else as captured. The file can hold readable signaling and listenable audio. Frames wait up to 5 s of capture time for a late decryption, and a stop discards what is still waiting. The TUI's live `-O` rewrites SRTP only, because the TUI does not decrypt TLS What each mode writes, with output: [Write the decrypted call to a file](tls-capture.md#write-the-decrypted-call-to-a-file). |
+| `--pcap-export-mode` | `<MODE>` | `raw` | 0.3.0 | `raw` writes original packets without TLS keys. `encrypted+dsb` explicitly embeds TLS keys in PCAP-NG for Wireshark. `decrypted` writes what sipnab decrypted as plaintext, and no keys: SIP from TLS and WSS as plain TCP frames and SRTP as plain RTP, on the captured addresses, ports and times, with everything else as captured. The file can hold readable signaling and listenable audio. Frames wait up to 5 s of capture time for a late decryption. A stop writes what is still waiting, and a second stop signal discards it. The TUI's live `-O` rewrites SRTP only, because the TUI does not decrypt TLS What each mode writes, with output: [Write the decrypted call to a file](tls-capture.md#write-the-decrypted-call-to-a-file). |
 | `--allow-coredump` | -- | off | 0.3.0 | Allow core dumps (do not call `prctl` to disable them) |
 | `--uprobe-tls` | -- | off | 0.5.102 | Read SIP plaintext straight out of the TLS libraries this host is running, using kernel uprobes. **No certificate, no private key, no keylog and no restart** of the process it observes. Probes **every** mapped TLS library rather than one, because an ordinary host runs OpenSSL and wolfSSL together. Needs root and a mounted `tracefs`. Without root: `CAP_PERFMON` + `CAP_DAC_OVERRIDE` where `tracefs` is root's alone (mode `0700`), plus `CAP_SYS_PTRACE` to find libraries in other users' processes; such a `tracefs` refuses `CAP_SYS_ADMIN` + `CAP_PERFMON` alone. Linux only. **Read [the walkthrough](uprobe-walkthrough.md) before using this**: it reads the plaintext of every SIP session on the host, and states what that means. Feature: `native` |
 | `--uprobe-library` | `<PATH>` | discovered | 0.5.102 | Probe this library instead of discovering them; repeatable. Bypasses discovery, so it also reaches a library nothing has mapped **yet**. For a process inside a container, give the path as sipnab sees it: `/proc/<pid>/root/usr/lib/libssl.so.3`. Feature: `native` |
@@ -25762,7 +25887,7 @@ So a run that could not deliver the whole answer also says so in its output:
 - **`--report`** ends with an `INCOMPLETE RUN` block naming each reason.
 
 ```json
-{"sipnab_run":{"archives":{"cut_short":false},"files":{"given":1,"not_reached":0,"read_in_full":0,"skipped":0,"stopped_early":1},"input_complete":false,"plugins":{"failed":0,"loaded":0,"requested":0},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 capture file(s) was not read to the end; every report from this run rests on a partial read"],"retention":{"messages_dropped":0}}}
+{"sipnab_run":{"archives":{"cut_short":false},"capture":{"packets_lost":0},"files":{"given":1,"not_reached":0,"read_in_full":0,"skipped":0,"stopped_early":1},"input_complete":false,"plugins":{"failed":0,"loaded":0,"requested":0},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 capture file(s) was not read to the end; every report from this run rests on a partial read"],"retention":{"messages_dropped":0}}}
 ```
 
 `input_complete` is the same predicate as the exit status. So a script reading
@@ -38526,6 +38651,8 @@ With TLS decryption, `--pcap-export-mode` controls whether decryption secrets
 
 [Examples](examples.md) shows it. Rotation: `--split filesize:N` /
 `--split duration:N`, or SIGUSR1 on demand.
+[Record in a script](examples.md#record-in-a-script) covers a file another
+program reads while it grows.
 
 pcapng timestamps are nanosecond-resolution. sipnab declares this with
 `if_tsresol=9` in the Interface Description Block.
@@ -49066,6 +49193,7 @@ No parameters. Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.c
     "kernel_dropped_packets": 0,
     "lapsed_turn_allocation_streams": 0,
     "lapsed_turn_allocations": 0,
+    "lost_packets": 0,
     "snapped_frames": 0,
     "unanswered_nat_requests": 0,
     "undecodable_frames": 0
@@ -55647,7 +55775,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 59 Prometheus metrics, and the listener that serves them is off by
+exports 60 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -59973,6 +60101,24 @@ A run with no drops ends with this line:
 Live capture on 'eth0' finished: 4821003 packets, no drops
 ```
 
+`no drops` covers the whole way from the interface to the `-O` file. sipnab
+can still lose a packet after the kernel captured it. Then the line leaves out
+`no drops`, and a warning says how many packets, and where:
+
+```text
+Captured packets were lost — THIS CAPTURE IS INCOMPLETE: 133 left unread in the
+capture buffer at the stop, 79 left in sipnab's queue at the stop
+```
+
+| Where | Why | What to do |
+|---|---|---|
+| in the capture buffer, in sipnab's queue | A stop reads on for at most three seconds, or until a second stop signal. The rest stays behind. | Send one signal and wait. If three seconds are not enough, give sipnab less work: see [Give sipnab less work](#give-sipnab-less-work). |
+| not written to `-O` | The disk is full, or a write failed. The run exits `1`. | Free the disk, or set `--min-free-disk`. |
+
+Packets that arrive after a stop, or past `--count` and `--autostop filesize`,
+are not lost and not counted. Releases up to 0.5.301 counted none of these, and
+said `no drops`.
+
 ### The two counters mean different things
 
 | Counter | libpcap field | What it means | What fixes it |
@@ -60029,6 +60175,9 @@ sum of the two does not say which fix applies.
 The REST API and MCP report the same pair on the capture-quality object:
 
 - `kernel_dropped_packets` and `interface_dropped_packets`.
+- `lost_packets` counts the captured packets a stop left behind or `-O` did
+  not take. It moves when the capture ends. In Prometheus it is
+  `sipnab_capture_lost_packets_total`.
 - They sit beside the `invalid_timestamps`, `undecodable_frames` and
   snapped-frame counts. Those make up the rest of a capture's quality.
 - See [`GET /v1/stats`](rest-api.md#get-v1stats).
@@ -73614,10 +73763,10 @@ sipnab handles four signals:
 
 | Signal | What sipnab does |
 |---|---|
-| `SIGTERM` (`systemctl stop`) | Stops capturing, flushes the open `-O` file, prints the end-of-run summary, and exits 0. |
+| `SIGTERM` (`systemctl stop`) | Stops capturing, writes what it captured before the signal to the `-O` file, for at most three seconds, closes the file, prints the end-of-run summary, and exits 0. A second signal, 200 ms or more after the first, ends the writing at once. |
 | `SIGINT` (Ctrl-C) | The same as `SIGTERM`. |
 | `SIGHUP` | The same stop as `SIGTERM`, then exits 129. |
-| `SIGUSR1` | Starts a new `-O` file at the next captured packet. |
+| `SIGUSR1` | Closes the open `-O` file and starts the next. |
 
 A stop under systemd ends with lines such as these:
 
@@ -73715,10 +73864,15 @@ INFO sipnab::capture::writer: Rotating output to '/root/cap/sip_00001.pcap' (seq
 INFO sipnab::capture::writer: Rotating output to '/root/cap/sip_00002.pcap' (seq=2, wrote 578 bytes in 2.027884822s)
 ```
 
-- The new file opens when the next packet arrives, not when the signal does.
-  On an idle link the file named in the last line appears later.
-- sipnab buffers the open file. It can read as 0 bytes until sipnab flushes it at
-  the next rotation or at the stop.
+- The new file opens within about a tenth of a second, also on an idle link.
+  By then the file before it is complete.
+  - Releases up to 0.5.301 waited for the next packet.
+- A signal with nothing captured since the last one rotates too, and leaves a
+  valid file with no packets.
+- A captured packet is in the open file within about a tenth of a second.
+  `--packet-buffered` writes each one as it arrives.
+- [Record in a script](examples.md#record-in-a-script) shows how to rotate
+  between the steps of a test.
 - To rotate by size or time instead, use `--split filesize:N` or
   `--split duration:N`, and `--split-keep N` to delete the oldest files. See
   [Run a capture that stops on its own](examples.md#run-a-capture-that-stops-on-its-own).
@@ -89246,7 +89400,7 @@ that plugin would have added. It logs the reason, and the run exits 1. The
 last line of `--json-dialogs` says so as well:
 
 ```json
-{"sipnab_run":{"archives":{"cut_short":false},"files":{"given":1,"not_reached":0,"read_in_full":1,"skipped":0,"stopped_early":0},"input_complete":false,"plugins":{"failed":1,"loaded":0,"requested":1},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 requested --plugin(s) did not load; findings they would have contributed are absent"],"retention":{"messages_dropped":0}}}
+{"sipnab_run":{"archives":{"cut_short":false},"capture":{"packets_lost":0},"files":{"given":1,"not_reached":0,"read_in_full":1,"skipped":0,"stopped_early":0},"input_complete":false,"plugins":{"failed":1,"loaded":0,"requested":1},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 requested --plugin(s) did not load; findings they would have contributed are absent"],"retention":{"messages_dropped":0}}}
 ```
 
 | Logged reason | Cause | What to do |
@@ -96023,7 +96177,7 @@ It also runs on a push to `main` that changes a file those suites compile.
 The borrow checker does not help here either.
 
 - It stops at `unsafe`.
-- Most of this crate's 170 `unsafe` blocks are libc FFI.
+- Most of this crate's 172 `unsafe` blocks are libc FFI.
 - They concentrate in privilege dropping ([`privilege.rs`](../../src/privilege.rs)
   and [`process_isolation.rs`](../../src/process_isolation.rs)) and capture setup.
 - Recount with `grep -rc 'unsafe {' src/` rather than trusting that figure.
@@ -99551,7 +99705,12 @@ Both signals matter, and neither is redundant.
   - So on a silent link the flag check is never reached.
   - For that read, the capture's `capture-stop:<device>` thread sees the same flag
     and calls `pcap_breakloop`.
-  - The loop takes the broken read as a stop.
+  - The loop goes back to its flag check, and the thread breaks each later read
+    that blocks until the capture ends.
+- After the flag, a live capture sends what the kernel captured before it.
+  - It stops the kernel from adding more, then reads until the buffer is empty,
+    for at most `DRAIN_LIMIT`.
+  - A dropped receiver ends that at once, and the capture counts what it leaves.
 - The join has no timeout.
   - That matches the one the batch receive loop already performs at end of capture.
 - A HEP listener blocked on its socket returns in milliseconds rather than hanging it.

@@ -102,6 +102,9 @@ Fetch the certificate chain of a signed vCon container that names it only by an 
 \fB\-O\fR, \fB\-\-output\fR \fIFILE\fR
 Write captured packets to a pcap file.
 .TP
+\fB\-U\fR, \fB\-\-packet\-buffered\fR
+Write each packet to the \-O file as it arrives. Without it a packet is in the file within about a tenth of a second.
+.TP
 \fB\-B\fR, \fB\-\-buffer\fR \fIMIB\fR
 Kernel capture buffer size in MiB (default 64). The ring libpcap fills and sipnab drains: raise it on busy links, lower it on small hosts or when capturing many interfaces at once (the cost is per device). See \fBdocs/tuning\-capture.md\fR. Accepts 1 and up.
 .TP

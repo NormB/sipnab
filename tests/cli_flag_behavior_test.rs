@@ -1767,13 +1767,12 @@ fn a_stopped_live_single_vcon_export_writes_nothing() -> Result<(), TestError> {
 }
 
 /// PCAPX-DEC D4: a live `--pcap-export-mode decrypted` run stopped by a signal
-/// writes none of the frames its reorder buffer held, and says how many it
-/// discarded. Stop means stop (Norm, 2026-09-24): nothing held is drained on
-/// the way out. The call's seven messages arrive well inside the buffer's
+/// writes the frames its reorder buffer held: they were captured before the
+/// stop, so they belong in the file. The call's seven messages arrive well inside the buffer's
 /// five-second window, so every one of them is still held at the stop.
 #[cfg(all(feature = "hep", feature = "tls", target_os = "linux"))]
 #[test]
-fn a_stopped_live_decrypted_export_writes_nothing_it_held() -> Result<(), TestError> {
+fn a_stopped_live_decrypted_export_writes_what_it_held() -> Result<(), TestError> {
     use chrono::Utc;
     use sipnab::capture::hep::{HepProtocol, build_hep_v3};
     use std::io::BufRead;
@@ -1882,12 +1881,12 @@ fn a_stopped_live_decrypted_export_writes_nothing_it_held() -> Result<(), TestEr
             n
         }
     };
-    assert_eq!(frames, 0, "a stopped run wrote frames it held:\n{stderr}");
-    let discarded = format!("{} discarded at stop", call.len());
-    assert!(
-        stderr.contains(&discarded),
-        "expected {discarded:?}:\n{stderr}"
+    assert_eq!(
+        frames,
+        call.len(),
+        "a stopped run dropped frames it held:\n{stderr}"
     );
+    assert!(stderr.contains(" 0 discarded at stop"), "{stderr}");
     Ok(())
 }
 

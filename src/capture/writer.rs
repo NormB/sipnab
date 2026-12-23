@@ -11,9 +11,8 @@
 //! - Export mode control via `--pcap-export-mode` for TLS traffic
 
 use std::borrow::Cow;
-use std::io::BufWriter;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use pcap_file::DataLink;
@@ -84,12 +83,140 @@ enum WriterBackend {
     /// Standard pcap via the hand-rolled buffered writer.
     Pcap(RawPcapWriter),
     /// PCAP-NG via the `pcap-file` crate.
-    PcapNg(PcapFileNgWriter<BufWriter<std::fs::File>>),
+    PcapNg(PcapFileNgWriter<RecordFile>),
 }
 
-/// Buffer for the raw classic-pcap writer: large enough that an offline
-/// re-emit spills to the kernel thousands of packets at a time.
-const RAW_PCAP_BUF_BYTES: usize = 512 * 1024;
+impl WriterBackend {
+    /// The buffered file under either format.
+    fn file(&mut self) -> &mut RecordFile {
+        match self {
+            Self::Pcap(w) => &mut w.out,
+            Self::PcapNg(w) => w.get_mut(),
+        }
+    }
+}
+
+/// How much a [`RecordFile`] gathers before it writes: large enough that an
+/// offline re-emit spills to the kernel thousands of packets at a time.
+const RECORD_BUF_BYTES: usize = 256 * 1024;
+
+/// How long a packet may wait in the buffer while more keep coming. When none
+/// come it is written as soon as the receive loop finds its queue empty, or
+/// after one empty wait of that loop, which is as long as this.
+///
+/// A tenth of a second is below what somebody following the file notices, and
+/// at most ten extra `write(2)` calls a second, whatever the packet rate.
+const FLUSH_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How many packets a busy writer takes between two looks at the clock. A
+/// clock read per packet is a measurable share of a file run.
+const CLOCK_EVERY: u64 = 256;
+
+/// A capture file written in whole records.
+///
+/// What a caller writes gathers in memory, and only [`flush_records`] moves it
+/// to the file, all of it, so between two flushes the file ends where a record
+/// ends. `BufWriter` spills whenever it is full, in the middle of a record as
+/// soon as not, and left that half record at the end of the file until the
+/// next spill, for whoever was reading along.
+///
+/// [`flush_records`]: Self::flush_records
+struct RecordFile {
+    /// The destination.
+    file: std::fs::File,
+    /// Whole records not yet in the file.
+    buf: Vec<u8>,
+    /// Packets among them.
+    packets: u64,
+    /// Bytes in the file: the end of its last whole record.
+    on_disk: u64,
+}
+
+impl RecordFile {
+    /// Gather records for `file`, which is empty.
+    fn new(file: std::fs::File) -> Self {
+        Self {
+            file,
+            buf: Vec::new(),
+            packets: 0,
+            on_disk: 0,
+        }
+    }
+
+    /// Write everything gathered to the file.
+    ///
+    /// # Errors
+    ///
+    /// The write's own error. The records stay gathered, so a later flush can
+    /// still write them, and what the failed one put in the file is taken out
+    /// again, so the file still ends at a whole record. A pipe or a device
+    /// cannot take bytes back: there only the rest stays owed.
+    fn flush_records(&mut self) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut sent = 0;
+        while sent < self.buf.len() {
+            let failed = match self.file.write(&self.buf[sent..]) {
+                Ok(0) => std::io::ErrorKind::WriteZero.into(),
+                Ok(n) => {
+                    sent += n;
+                    continue;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => e,
+            };
+            if sent > 0 && self.take_back().is_err() {
+                self.buf.drain(..sent);
+                self.on_disk += sent as u64;
+            }
+            return Err(failed);
+        }
+        self.on_disk += sent as u64;
+        self.buf.clear();
+        self.packets = 0;
+        Ok(())
+    }
+
+    /// Cut the file back to its last whole record.
+    fn take_back(&mut self) -> std::io::Result<()> {
+        use std::io::{Seek, SeekFrom};
+        self.file.set_len(self.on_disk)?;
+        self.file.seek(SeekFrom::Start(self.on_disk))?;
+        Ok(())
+    }
+
+    /// Flush when the buffer is full. Called before a record, never inside
+    /// one, so a failure leaves that record out of the buffer.
+    #[inline]
+    fn make_room(&mut self) -> std::io::Result<()> {
+        if self.buf.len() >= RECORD_BUF_BYTES {
+            self.flush_records()
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl std::io::Write for RecordFile {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    /// Does nothing: the format writers do not know where a flush is wanted.
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for RecordFile {
+    /// For a writer dropped without [`PcapWriter::finish`]. Nobody is left to
+    /// tell about an error.
+    fn drop(&mut self) {
+        let _ = self.flush_records();
+    }
+}
+
 /// Snap length recorded in the classic-pcap global header (matches the
 /// pcapng backend's IDB snaplen).
 const RAW_PCAP_SNAPLEN: u32 = 0xFFFF;
@@ -99,12 +226,12 @@ const RAW_PCAP_SNAPLEN: u32 = 0xFFFF;
 /// Replaces libpcap's `Savefile` on the plain-pcap output path: `Savefile`
 /// costs an FFI call plus a locked stdio `fwrite` per packet and silently
 /// discards write errors. Classic pcap is a 24-byte global header followed
-/// by 16-byte little-endian record headers, so writing it directly through
-/// a large `BufWriter` turns the per-packet cost into a bounds-checked
+/// by 16-byte little-endian record headers, so writing it directly into
+/// a large buffer turns the per-packet cost into a bounds-checked
 /// memcpy — and write failures surface as errors.
 struct RawPcapWriter {
     /// Buffered handle to the destination capture file.
-    out: BufWriter<std::fs::File>,
+    out: RecordFile,
 }
 
 impl RawPcapWriter {
@@ -114,7 +241,7 @@ impl RawPcapWriter {
         use std::io::Write;
         let file = crate::new_file::open_for_write(path, mode, 0o666)
             .with_context(|| format!("Failed to create output file '{}'", path.display()))?;
-        let mut out = BufWriter::with_capacity(RAW_PCAP_BUF_BYTES, file);
+        let mut out = RecordFile::new(file);
         let mut header = [0u8; 24];
         header[0..4].copy_from_slice(&0xA1B2_C3D4u32.to_le_bytes());
         header[4..6].copy_from_slice(&2u16.to_le_bytes()); // version major
@@ -139,6 +266,7 @@ impl RawPcapWriter {
         data: &[u8],
     ) -> Result<()> {
         use std::io::Write;
+        self.out.make_room().context("pcap output write")?;
         let mut rec = [0u8; 16];
         // Classic pcap carries 32-bit timestamps; saturate rather than wrap
         // (matches the format's own 2038 horizon).
@@ -153,12 +281,6 @@ impl RawPcapWriter {
             .context("pcap record header write")?;
         self.out.write_all(data).context("pcap record data write")?;
         Ok(())
-    }
-
-    /// Flush buffered records to the file, surfacing any deferred error.
-    fn flush(&mut self) -> Result<()> {
-        use std::io::Write;
-        self.out.flush().context("pcap output flush")
     }
 }
 
@@ -205,11 +327,26 @@ pub struct PcapWriter {
     /// [`run_bytes_written`](Self::run_bytes_written).
     closed_files_bytes: u64,
     /// When the current file was opened.
-    file_opened_at: std::time::Instant,
+    file_opened_at: Instant,
     /// Rotate when file exceeds this size in bytes (from `--split filesize:N`).
     max_file_bytes: Option<u64>,
     /// Rotate when file has been open for this duration (from `--split duration:N`).
     max_file_duration: Option<std::time::Duration>,
+    /// Whether SIGUSR1 rotates this file; see
+    /// [`rotate_on_signal`](Self::rotate_on_signal).
+    on_signal: bool,
+    /// Whether every packet is flushed as it is written; see
+    /// [`packet_buffered`](Self::packet_buffered).
+    packet_buffered: bool,
+    /// When the buffer was last flushed; `None` before the first flush, which
+    /// is due at once.
+    flushed_at: Option<Instant>,
+    /// Packets this writer was given.
+    offered: u64,
+    /// Packets it took into its buffer.
+    taken: u64,
+    /// Packets taken since the current file was opened.
+    in_file: u64,
     /// How encrypted traffic should be exported (controls DSB inclusion).
     export_mode: PcapExportMode,
     /// Whether a DSB has already been written to the current file.
@@ -445,9 +582,15 @@ impl PcapWriter {
             sequence: 0,
             bytes_written: header_bytes,
             closed_files_bytes: 0,
-            file_opened_at: std::time::Instant::now(),
+            file_opened_at: Instant::now(),
             max_file_bytes,
             max_file_duration,
+            on_signal: false,
+            packet_buffered: false,
+            flushed_at: None,
+            offered: 0,
+            taken: 0,
+            in_file: 0,
             export_mode,
             dsb_written: false,
             provenance,
@@ -507,6 +650,84 @@ impl PcapWriter {
             self.created.push_back(self.current_path());
         }
         self
+    }
+
+    /// Rotate this file on SIGUSR1. For the `-O` output alone: the signal is
+    /// one request, and an export written meanwhile must not take it.
+    #[must_use]
+    pub fn rotate_on_signal(mut self) -> Self {
+        self.on_signal = true;
+        self
+    }
+
+    /// Write each packet to the file as it arrives (`--packet-buffered`)
+    /// instead of within a tenth of a second.
+    #[must_use]
+    pub fn packet_buffered(mut self, on: bool) -> Self {
+        self.packet_buffered = on;
+        self
+    }
+
+    /// Packets written to the output, those still in the buffer excluded.
+    #[must_use]
+    pub fn packets_written(&mut self) -> u64 {
+        self.taken - self.backend.file().packets
+    }
+
+    /// Packets this writer was given that are not in the output: a write that
+    /// failed, and what a failed flush left in the buffer. Final after
+    /// [`finish`](Self::finish).
+    #[must_use]
+    pub fn packets_lost(&mut self) -> u64 {
+        self.offered - self.packets_written()
+    }
+
+    /// Flush what the buffer holds unless a flush was less than
+    /// a tenth of a second ago. The receive loop calls it whenever its queue
+    /// is empty.
+    ///
+    /// # Errors
+    ///
+    /// The write failed; the packets stay in the buffer.
+    pub fn flush_when_due(&mut self) -> Result<()> {
+        if self.backend.file().buf.is_empty() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if self
+            .flushed_at
+            .is_some_and(|at| now.duration_since(at) < FLUSH_INTERVAL)
+        {
+            return Ok(());
+        }
+        self.flush_at(now)
+    }
+
+    /// What an idle link owes the output: a rotation that is due, by SIGUSR1
+    /// or `--split duration:N`, and the packets still in the buffer. The
+    /// receive loop calls it each time it waited and nothing came.
+    ///
+    /// # Errors
+    ///
+    /// The write failed, or the next file could not be created.
+    pub fn on_quiet_link(&mut self) -> Result<()> {
+        if self.should_rotate() {
+            self.rotate()?;
+        }
+        if self.backend.file().buf.is_empty() {
+            return Ok(());
+        }
+        self.flush_at(Instant::now())
+    }
+
+    /// Flush the buffer at `now`.
+    fn flush_at(&mut self, now: Instant) -> Result<()> {
+        self.backend
+            .file()
+            .flush_records()
+            .context("writing buffered packets")?;
+        self.flushed_at = Some(now);
+        Ok(())
     }
 
     /// The file this writer has open: the constructor's path until the first
@@ -586,6 +807,7 @@ impl PcapWriter {
                 comments.len(),
             );
         }
+        self.offered += 1;
         // A frame the kernel truncated at snaplen goes into the output at its
         // captured length, and nothing in the file says the rest existed. The
         // count is right, every frame is there, and each one stops early —
@@ -609,6 +831,15 @@ impl PcapWriter {
         // Check if rotation is needed before writing
         if self.should_rotate() {
             self.rotate()?;
+        }
+        // `--split duration:N` counts from a file's first packet: a file that
+        // waited empty through a silence is not due the moment one arrives.
+        if self.in_file == 0 && self.max_file_duration.is_some() {
+            self.file_opened_at = Instant::now();
+        }
+        // A queue that never empties never calls `flush_when_due`.
+        if self.in_file.is_multiple_of(CLOCK_EVERY) && self.in_file > 0 {
+            self.flush_when_due()?;
         }
 
         match &mut self.backend {
@@ -645,6 +876,10 @@ impl PcapWriter {
                 self.bytes_written += 16 + packet.data.len() as u64;
             }
             WriterBackend::PcapNg(writer) => {
+                writer
+                    .get_mut()
+                    .make_room()
+                    .context("pcapng output write")?;
                 // Resolve the packet to its pcapng interface_id, appending an
                 // IDB the first time an unseen interface appears (the format
                 // allows IDBs interleaved with packet blocks).
@@ -723,7 +958,13 @@ impl PcapWriter {
                 self.bytes_written += epb_bytes as u64;
             }
         }
+        self.backend.file().packets += 1;
+        self.taken += 1;
+        self.in_file += 1;
 
+        if self.packet_buffered {
+            self.flush_at(Instant::now())?;
+        }
         Ok(())
     }
 
@@ -797,6 +1038,7 @@ impl PcapWriter {
                         Cow::Borrowed("name resolution added by sipnab"),
                     ))],
                 };
+                writer.get_mut().make_room().context("NRB write")?;
                 let nrb_bytes = writer
                     .write_pcapng_block(block)
                     .map_err(|e| anyhow::anyhow!("NRB write error: {e}"))?;
@@ -885,6 +1127,7 @@ impl PcapWriter {
                     length: (12 + body.len()) as u32,
                     value: Cow::Owned(body),
                 };
+                writer.get_mut().make_room().context("DSB write")?;
                 let dsb_bytes = writer
                     .write_pcapng_block(block)
                     .map_err(|e| anyhow::anyhow!("DSB write error: {e}"))?;
@@ -918,7 +1161,7 @@ impl PcapWriter {
 
     /// Flush buffered output to disk, surfacing any deferred write error.
     ///
-    /// The PCAP-NG backend buffers through a `BufWriter`, whose `Drop`
+    /// Both backends buffer whole records in memory, and the buffer's `Drop`
     /// flushes but silently DISCARDS errors — without an explicit
     /// `finish()` at end of capture, the tail of the file can be lost
     /// (ENOSPC, revoked permissions, dead NFS mount) with exit code 0
@@ -943,16 +1186,11 @@ impl PcapWriter {
                 self.truncated_written,
             );
         }
-        match &mut self.backend {
-            WriterBackend::Pcap(w) => w.flush().context("flushing pcap output at end of capture"),
-            WriterBackend::PcapNg(writer) => {
-                use std::io::Write;
-                writer
-                    .get_mut()
-                    .flush()
-                    .context("flushing pcapng output at end of capture")
-            }
-        }
+        let format = if self.use_pcapng { "pcapng" } else { "pcap" };
+        self.backend
+            .file()
+            .flush_records()
+            .with_context(|| format!("flushing {format} output at end of capture"))
     }
 
     /// Write interface 0's IDB from the constructor-supplied source if no
@@ -993,12 +1231,14 @@ impl PcapWriter {
     ///
     /// # Errors
     ///
-    /// Fails when the new sequenced file cannot be created.
+    /// Fails when the old file cannot be completed or the new sequenced file
+    /// cannot be created. The old file then stays the one written to.
     ///
     /// # Side effects
     ///
-    /// Drops the old backend (flushing and closing its file), creates the new
-    /// file, resets `bytes_written` (to the new file's SHB+IDB header size for
+    /// Completes the old file BEFORE the new one appears, so that whoever
+    /// waits for the new name finds the old file whole, creates the new file
+    /// with its header in it, closes the old one, resets `bytes_written` (to the new file's SHB+IDB header size for
     /// pcapng, 0 for classic pcap), resets `dsb_written`/`file_opened_at`, and
     /// logs the rotation at info level.
     pub fn rotate(&mut self) -> Result<()> {
@@ -1008,19 +1248,21 @@ impl PcapWriter {
         // reachable when rotation fires before the first packet (a duration
         // split, or SIGUSR1 on an idle capture).
         self.ensure_pcapng_interface()?;
+        // Checked here, not left to the drop below: that discards the error,
+        // and a full disk then cost the old file its last packets unsaid.
+        self.flush_at(Instant::now())?;
 
-        self.sequence += 1;
-        let new_path = rotated_path(&self.base_path, self.sequence);
+        let new_path = rotated_path(&self.base_path, self.sequence + 1);
 
         tracing::info!(
             "Rotating output to '{}' (seq={}, wrote {} bytes in {:?})",
             new_path.display(),
-            self.sequence,
+            self.sequence + 1,
             self.bytes_written,
             self.file_opened_at.elapsed(),
         );
 
-        // Drop the old backend (flushes and closes) by replacing it
+        // Close the old file by replacing its backend.
         let (backend, header_bytes) = if self.use_pcapng {
             create_pcapng_backend(
                 &new_path,
@@ -1039,12 +1281,18 @@ impl PcapWriter {
             )
         };
         self.backend = backend;
+        self.sequence += 1;
         // Only once the new file exists: a rotation that failed above left
         // the old file open, still counted by `bytes_written` alone.
         self.closed_files_bytes = self.closed_files_bytes.saturating_add(self.bytes_written);
         self.bytes_written = header_bytes;
         self.dsb_written = false;
-        self.file_opened_at = std::time::Instant::now();
+        self.file_opened_at = Instant::now();
+        self.in_file = 0;
+        // The header now, not with the first packet: until it is there the new
+        // file is not a capture file to anything that opens it. A failure here
+        // comes back with the next flush.
+        let _ = self.backend.file().flush_records();
 
         // Only now, with the previous backend dropped — which is what flushes
         // and closes its file — may anything be considered for deletion.
@@ -1103,13 +1351,18 @@ impl PcapWriter {
     /// request, the size cap, or the duration cap. Returns `true` if the next
     /// write should go to a fresh file.
     ///
+    /// SIGUSR1 rotates a file with no packet in it too: whoever sends it waits
+    /// for the next name, and the empty file is a valid capture. The duration
+    /// cap does not: a silent link would fill the directory with empty files,
+    /// and `--split-keep` would delete the ones with packets for them.
+    ///
     /// # Side effects
     ///
     /// Reading the SIGUSR1 flag consumes the pending rotation request (the
     /// signal module's check-and-clear); logs the trigger at debug level.
     fn should_rotate(&self) -> bool {
         // SIGUSR1-triggered rotation
-        if signals::rotation_requested() {
+        if self.on_signal && signals::rotation_requested() {
             tracing::debug!("Rotation triggered by SIGUSR1");
             return true;
         }
@@ -1127,6 +1380,7 @@ impl PcapWriter {
 
         // Duration-based rotation
         if let Some(max_dur) = self.max_file_duration
+            && self.in_file > 0
             && self.file_opened_at.elapsed() >= max_dur
         {
             tracing::debug!("Rotation triggered by duration ({:?})", max_dur);
@@ -1183,7 +1437,7 @@ fn create_pcapng_backend(
 ) -> Result<(WriterBackend, u64)> {
     let file = crate::new_file::open_for_write(path, mode, 0o666)
         .with_context(|| format!("Failed to create output file '{}'", path.display()))?;
-    let buf_writer = BufWriter::new(file);
+    let buf_writer = RecordFile::new(file);
 
     // Section Header Block with producer + OS, so the file is self-describing.
     //
@@ -1209,7 +1463,7 @@ fn create_pcapng_backend(
 
     // Measure the SHB's serialized size by writing the same section into a
     // throwaway Vec (the crate's constructor doesn't report it, and flushing
-    // the real BufWriter to seek would defeat its buffering).
+    // the real file to seek would defeat its buffering).
     let shb_bytes = PcapFileNgWriter::with_section_header(Vec::new(), section.clone())
         .map_err(|e| anyhow::anyhow!("Failed to measure PCAP-NG section header: {e}"))?
         .into_inner()
@@ -1744,14 +1998,14 @@ mod tests {
             .map_err(|e| format!("open /dev/full (writes are buffered): {e:?}"))?;
 
             let pkt = small_packet();
-            // BufWriter defaults to 8 KiB; well under 4096 × 64B writes
+            // The buffer holds 256 KiB; well under 4096 × 64B writes
             // the buffer must spill to the device and hit ENOSPC.
             let failed = (0..4096).any(|_| w.write(&pkt).is_err());
             assert!(failed, "writing 256 KiB to /dev/full must surface an error");
             Ok(())
         }
 
-        /// A small tail of packets can sit in the BufWriter when capture
+        /// A small tail of packets can sit in the buffer when capture
         /// ends; Drop discards flush errors silently. finish() must
         /// surface the deferred failure so the operator learns the file
         /// is incomplete.
@@ -4041,7 +4295,7 @@ mod raw_pcap_writer_tests {
         let path = dir.path().join("hdr.pcap");
         {
             let mut w = RawPcapWriter::create(&path, 1, crate::new_file::CreateMode::Replace)?;
-            w.flush()?;
+            w.out.flush_records()?;
         }
         let bytes = std::fs::read(&path)?;
         assert_eq!(bytes.len(), 24, "header only");
@@ -4120,7 +4374,7 @@ mod raw_pcap_writer_tests {
             }
         }
         if result.is_ok() {
-            result = w.flush();
+            result = w.out.flush_records().map_err(Into::into);
         }
         assert!(result.is_err(), "write/flush to a full device must error");
         Ok(())
@@ -4931,6 +5185,198 @@ mod name_and_key_block_count_tests {
             start + accepted * nrb,
             "only the {accepted} accepted NRBs count"
         );
+        Ok(())
+    }
+}
+
+/// A file somebody reads while it grows, and the packets a writer owes it.
+#[cfg(test)]
+mod growing_file_tests {
+    use super::*;
+
+    type TestError = Box<dyn std::error::Error>;
+
+    fn pkt(len: usize) -> Packet {
+        Packet::new(chrono::Utc::now(), vec![7; len], len, len, None, 1)
+    }
+
+    fn writer(path: &Path, pcapng: bool, split: Option<Duration>) -> Result<PcapWriter> {
+        PcapWriter::with_format(path, 1, None, split, pcapng, PcapExportMode::Raw)
+    }
+
+    /// How many packets the file at `path` holds; an error when it does not
+    /// end where a record ends.
+    fn whole_packets(path: &Path, pcapng: bool) -> Result<usize, TestError> {
+        let bytes = std::fs::read(path)?;
+        let len = |at: usize| -> Option<usize> {
+            Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?) as usize)
+        };
+        let (mut at, mut packets) = (if pcapng { 0 } else { 24 }, 0);
+        while at < bytes.len() {
+            if pcapng {
+                packets += usize::from(bytes[at] == 6);
+                at += len(at + 4).ok_or("cut in a block header")?;
+            } else {
+                packets += 1;
+                at += 16 + len(at + 8).ok_or("cut in a record header")?;
+            }
+        }
+        if at == bytes.len() {
+            Ok(packets)
+        } else {
+            Err(format!("cut {} bytes into a record", at - bytes.len()).into())
+        }
+    }
+
+    /// However full the buffer gets, the file ends at a record after every
+    /// write. Record sizes that divide nothing, so a spill at a fixed size
+    /// would cut one.
+    #[test]
+    fn the_file_always_ends_at_a_record() -> Result<(), TestError> {
+        for pcapng in [false, true] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("a");
+            let mut w = writer(&path, pcapng, None)?;
+            let mut seen = 0;
+            for n in 0..4_000 {
+                w.write(&pkt(101 + n % 997))?;
+                if n % 16 == 0 && std::fs::metadata(&path)?.len() > 0 {
+                    let now = whole_packets(&path, pcapng)
+                        .map_err(|e| format!("pcapng={pcapng}, packet {n}: {e}"))?;
+                    assert!(now >= seen, "the file shrank");
+                    seen = now;
+                }
+            }
+            assert!(seen > 0, "the buffer spilled at least once");
+            w.finish()?;
+            assert_eq!(whole_packets(&path, pcapng)?, 4_000, "every packet");
+            assert_eq!(
+                (w.packets_written(), w.packets_lost()),
+                (4_000, 0),
+                "counted"
+            );
+        }
+        Ok(())
+    }
+
+    /// The first packet is flushed the first time the queue is empty, the next
+    /// one within the interval, and a quiet link flushes whatever is left.
+    #[test]
+    fn an_empty_queue_flushes_when_due_and_a_quiet_link_at_once() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("a.pcap");
+        let mut w = writer(&path, false, None)?;
+        w.write(&pkt(50))?;
+        assert_eq!(std::fs::metadata(&path)?.len(), 0, "still buffered");
+        w.flush_when_due()?;
+        assert_eq!(whole_packets(&path, false)?, 1, "the first is due at once");
+        w.flushed_at = Some(Instant::now() + Duration::from_secs(3600));
+        w.write(&pkt(50))?;
+        w.flush_when_due()?;
+        assert_eq!(whole_packets(&path, false)?, 1, "flushed just now");
+        assert_eq!(
+            (w.packets_written(), w.packets_lost()),
+            (1, 1),
+            "one buffered"
+        );
+        w.on_quiet_link()?;
+        assert_eq!(whole_packets(&path, false)?, 2, "quiet flushes");
+        assert_eq!(
+            (w.packets_written(), w.packets_lost()),
+            (2, 0),
+            "none buffered"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_packet_buffered_file_holds_each_packet_as_it_is_written() -> Result<(), TestError> {
+        for pcapng in [false, true] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("a");
+            let mut w = writer(&path, pcapng, None)?.packet_buffered(true);
+            for n in 1..=5 {
+                w.write(&pkt(50))?;
+                assert_eq!(whole_packets(&path, pcapng)?, n, "pcapng={pcapng}");
+            }
+        }
+        Ok(())
+    }
+
+    /// The finished file is whole before the next one exists, and the next one
+    /// is a valid capture from the start.
+    #[test]
+    fn a_rotation_leaves_two_whole_files() -> Result<(), TestError> {
+        for pcapng in [false, true] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("a.cap");
+            let mut w = writer(&path, pcapng, None)?;
+            for _ in 0..3 {
+                w.write(&pkt(50))?;
+            }
+            w.rotate()?;
+            let next = rotated_path(&path, 1);
+            assert_eq!(whole_packets(&path, pcapng)?, 3, "the finished file");
+            assert!(std::fs::metadata(&next)?.len() >= 24, "no header yet");
+            assert_eq!(whole_packets(&next, pcapng)?, 0, "the new file");
+        }
+        Ok(())
+    }
+
+    /// `--split duration` needs a packet in the file, and counts from it.
+    #[test]
+    fn a_split_by_time_leaves_an_empty_file_alone() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("a.pcap");
+        let mut w = writer(&path, false, Some(Duration::from_millis(30)))?;
+        std::thread::sleep(Duration::from_millis(40));
+        w.on_quiet_link()?;
+        assert!(!rotated_path(&path, 1).exists(), "nothing to split off");
+        w.write(&pkt(50))?;
+        assert!(!rotated_path(&path, 1).exists(), "its time starts now");
+        std::thread::sleep(Duration::from_millis(40));
+        w.on_quiet_link()?;
+        assert_eq!(whole_packets(&path, false)?, 1, "the finished file");
+        assert!(rotated_path(&path, 1).exists(), "its time was up");
+        std::thread::sleep(Duration::from_millis(40));
+        w.on_quiet_link()?;
+        assert!(!rotated_path(&path, 2).exists(), "the new one is empty");
+        Ok(())
+    }
+
+    /// A full device takes nothing, and every packet given to the writer is
+    /// counted as lost, whether its write or a later flush failed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn packets_a_full_device_refuses_are_counted() -> Result<(), TestError> {
+        let mut w = writer(Path::new("/dev/full"), false, None)?;
+        for _ in 0..5 {
+            w.write(&pkt(50))?;
+        }
+        assert!(w.on_quiet_link().is_err(), "the flush fails");
+        assert!(w.finish().is_err(), "and fails again at the end");
+        assert_eq!((w.packets_written(), w.packets_lost()), (0, 5), "all lost");
+        Ok(())
+    }
+
+    /// A write that fails part way is taken out of the file again, and the
+    /// records are still there for the next try.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_partial_write_leaves_the_file_at_a_record() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("a");
+        let mut f = RecordFile::new(std::fs::File::create(&path)?);
+        f.buf = vec![1; 100];
+        f.flush_records()?;
+        // What a failed write left behind, as `flush_records` finds it.
+        std::io::Write::write_all(&mut f.file, &[2; 30])?;
+        f.take_back()?;
+        assert_eq!(std::fs::read(&path)?, vec![1; 100], "the half is gone");
+        f.buf = vec![3; 10];
+        f.flush_records()?;
+        assert_eq!(std::fs::read(&path)?.len(), 110, "no gap");
+        assert!(std::fs::read(&path)?.ends_with(&[3; 10]), "the next record");
         Ok(())
     }
 }

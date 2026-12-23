@@ -64,6 +64,7 @@ No parameters. Against [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.c
     "kernel_dropped_packets": 0,
     "lapsed_turn_allocation_streams": 0,
     "lapsed_turn_allocations": 0,
+    "lost_packets": 0,
     "snapped_frames": 0,
     "unanswered_nat_requests": 0,
     "undecodable_frames": 0

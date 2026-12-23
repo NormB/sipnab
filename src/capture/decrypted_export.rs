@@ -22,8 +22,8 @@
 //!   in order. A connection that never decrypts is written as captured.
 //! * D3, WSS. The SIP message is written as plain SIP over TCP; the frame's
 //!   comment says it came over WSS.
-//! * D4, stop. A stop discards what is held and counts it; the end of an input
-//!   writes it all.
+//! * D4, stop. A stop writes what is held, as the end of an input does: it was
+//!   captured before the stop. A second stop signal discards it and counts it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};

@@ -447,8 +447,8 @@ impl PrometheusMetrics {
 /// How much of the wire the analysis actually saw, and whether its clock can
 /// be believed.
 ///
-/// Three separate counters rather than one "lost" total, because the three
-/// have three different remedies and an operator who reads a sum is pushed
+/// Separate counters rather than one total, because they
+/// have different remedies and an operator who reads a sum is pushed
 /// toward the wrong one:
 ///
 /// * `kernel_dropped_packets` — the capture ring was full when the packet
@@ -458,13 +458,16 @@ impl PrometheusMetrics {
 ///   before libpcap ever saw it. **A bigger buffer cannot recover these**;
 ///   the link is faster than the host can accept, so the answer is at the
 ///   NIC, the driver, or the mirror configuration.
+/// * `lost_packets` — libpcap had the packet and the output does not: the
+///   stop gave up on it, or a write failed. Give the stop its time, or the
+///   output its disk.
 /// * `invalid_timestamps` — the pcap timestamp was unusable and the packet
 ///   was stamped with the wall clock instead. Nothing was lost, but every
 ///   timing figure derived from that run (post-dial delay, RFC 3550 jitter,
 ///   MOS, call duration) is unreliable.
 ///
 /// Reported on every machine-readable surface — `/v1/stats`, the MCP `stats`
-/// tool and the Prometheus exposition. The three counters existed for some
+/// tool and the Prometheus exposition. The first of them existed for some
 /// time before that and reached only a `warn` line on stderr, which neither
 /// an agent driving the MCP tools nor a dashboard ever reads: a run could
 /// drop a third of the wire and every machine-readable answer about it looked
@@ -479,6 +482,10 @@ pub struct CaptureQuality {
     /// (`ps_ifdrop`). Counted apart from the kernel drops because raising the
     /// buffer does nothing for these.
     pub interface_dropped_packets: u64,
+    /// Packets libpcap had captured that did not reach the output: left in the
+    /// capture buffer or in sipnab's queue by a stop that could not wait for
+    /// them, or not written to `-O`. Known once the capture has ended.
+    pub lost_packets: u64,
     /// Packets whose pcap timestamp was corrupt and were stamped with the
     /// wall clock instead. Non-zero means the run's timing analysis is
     /// unreliable even where no packet was lost.
@@ -580,6 +587,7 @@ impl CaptureQuality {
             Self {
                 kernel_dropped_packets,
                 interface_dropped_packets,
+                lost_packets: crate::capture::lost_packets(),
                 invalid_timestamps: crate::capture::live::INVALID_PCAP_TIMESTAMPS
                     .load(std::sync::atomic::Ordering::Relaxed),
                 undecodable_frames: crate::capture::undecodable_frames(),
@@ -607,7 +615,7 @@ impl CaptureQuality {
     }
 
     /// Whether anything was observed to be wrong with this capture: `true`
-    /// when any of the three LOSS counters has moved.
+    /// when any of the four LOSS counters has moved.
     ///
     /// Deliberately not called "complete". `false` means **nothing was
     /// observed to go wrong**, not that the capture provably saw every
@@ -630,6 +638,7 @@ impl CaptureQuality {
     pub fn degraded(&self) -> bool {
         self.kernel_dropped_packets > 0
             || self.interface_dropped_packets > 0
+            || self.lost_packets > 0
             || self.invalid_timestamps > 0
     }
 }
@@ -1147,7 +1156,7 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
         out.push('\n');
     }
 
-    // Capture quality. Three counters, never a sum: a bigger ring buffer
+    // Capture quality. Separate counters, never a sum: a bigger ring buffer
     // fixes kernel drops and does nothing for interface drops, and a corrupt
     // timestamp loses no packet at all — it invalidates the timing figures.
     // A single "lost" series would point an operator at the wrong remedy.
@@ -1173,6 +1182,18 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
         out,
         "sipnab_capture_interface_dropped_packets_total {}",
         metrics.capture_quality.interface_dropped_packets
+    );
+    out.push('\n');
+    write_help_type(
+        &mut out,
+        "sipnab_capture_lost_packets_total",
+        "Captured packets a stop left behind or -O did not take",
+        "counter",
+    );
+    let _ = writeln!(
+        out,
+        "sipnab_capture_lost_packets_total {}",
+        metrics.capture_quality.lost_packets
     );
     out.push('\n');
     write_help_type(
@@ -2681,6 +2702,7 @@ mod tests {
             capture_quality: CaptureQuality {
                 kernel_dropped_packets: 11,
                 interface_dropped_packets: 22,
+                lost_packets: 23,
                 invalid_timestamps: 33,
                 undecodable_frames: 0,
                 snapped_frames: 44,
@@ -2698,6 +2720,14 @@ mod tests {
         assert!(output.contains("sipnab_capture_kernel_dropped_packets_total 11"));
         assert!(output.contains("# TYPE sipnab_capture_interface_dropped_packets_total counter"));
         assert!(output.contains("sipnab_capture_interface_dropped_packets_total 22"));
+        assert!(
+            output.contains("# TYPE sipnab_capture_lost_packets_total counter"),
+            "packets lost behind libpcap are a counter of their own: {output}"
+        );
+        assert!(
+            output.contains("sipnab_capture_lost_packets_total 23"),
+            "with their own value: {output}"
+        );
         assert!(output.contains("# TYPE sipnab_capture_invalid_timestamps_total counter"));
         assert!(output.contains("sipnab_capture_invalid_timestamps_total 33"));
         assert!(

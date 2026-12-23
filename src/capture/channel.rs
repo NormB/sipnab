@@ -36,7 +36,7 @@
 //! and handed out one packet at a time through the same API.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded, unbounded};
@@ -103,6 +103,43 @@ pub struct CaptureMeter {
     /// The `--hep-send` exporter's delivery counters, once the run attaches
     /// them — carried here for the reason [`Self::hep_roster`] is.
     hep_export: Arc<std::sync::OnceLock<crate::capture::hep_export::HepExportCounters>>,
+    /// How the capture ends: what its receiver asked of its sources and what
+    /// each source left behind.
+    ending: Arc<Ending>,
+}
+
+/// The end of a capture, shared by its sources and its receiver.
+#[derive(Default)]
+struct Ending {
+    /// The receiver wants no packet captured from now on, and will read on
+    /// until the sources have sent what they captured before this.
+    finish_requested: AtomicBool,
+    /// A source on this channel honors `finish_requested`.
+    finishes_on_request: AtomicBool,
+    /// Packets a source sent after the receiver had gone.
+    refused: AtomicU64,
+    /// What each live source reported when its read loop ended.
+    sources: parking_lot::Mutex<Vec<SourceEnd>>,
+}
+
+/// What one live source read, and what it left in the capture buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceEnd {
+    /// The device.
+    pub device: String,
+    /// Packets read from libpcap and sent on.
+    pub read: u64,
+    /// Packets captured before the stop and left unread in the capture buffer.
+    pub unread: Unread,
+}
+
+/// How many packets a stop left unread in the capture buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// Exactly this many.
+    Exactly(u64),
+    /// This many were counted before the time to count them ran out.
+    OrMore(u64),
 }
 
 impl CaptureMeter {
@@ -115,7 +152,55 @@ impl CaptureMeter {
             capacity_hits: Arc::new(AtomicU64::new(0)),
             hep_roster: Arc::new(std::sync::OnceLock::new()),
             hep_export: Arc::new(std::sync::OnceLock::new()),
+            ending: Arc::new(Ending::default()),
         }
+    }
+
+    /// Ask the sources to capture nothing more, send what they captured and
+    /// end. Only a source that called [`finishes_on_request`] answers.
+    ///
+    /// [`finishes_on_request`]: Self::finishes_on_request
+    pub fn request_finish(&self) {
+        self.ending.finish_requested.store(true, Ordering::Release);
+    }
+
+    /// Whether the receiver asked the sources to finish.
+    #[must_use]
+    pub fn finish_requested(&self) -> bool {
+        self.ending.finish_requested.load(Ordering::Acquire)
+    }
+
+    /// Say that this channel has a source that answers
+    /// [`request_finish`](Self::request_finish).
+    pub fn set_finishes_on_request(&self) {
+        self.ending
+            .finishes_on_request
+            .store(true, Ordering::Release);
+    }
+
+    /// Whether a source on this channel answers
+    /// [`request_finish`](Self::request_finish).
+    #[must_use]
+    pub fn finishes_on_request(&self) -> bool {
+        self.ending.finishes_on_request.load(Ordering::Acquire)
+    }
+
+    /// Record how a live source ended.
+    pub fn note_source_end(&self, end: SourceEnd) {
+        self.ending.sources.lock().push(end);
+    }
+
+    /// How each live source ended, in the order they did.
+    #[must_use]
+    pub fn source_ends(&self) -> Vec<SourceEnd> {
+        self.ending.sources.lock().clone()
+    }
+
+    /// Packets the sources sent and the receiver never took: still queued when
+    /// it went away, or sent after that. Final once the sources have ended.
+    #[must_use]
+    pub fn never_received(&self) -> u64 {
+        self.in_flight() as u64 + self.ending.refused.load(Ordering::Relaxed)
     }
 
     /// Attach the delivery counters of the run's `--hep-send` exporter.
@@ -350,7 +435,7 @@ impl PacketTx {
                 self.meter.capacity_hits.fetch_add(1, Ordering::Relaxed);
                 let wait_start = std::time::Instant::now();
                 if self.slot_tx.send(()).is_err() {
-                    return Err(Closed);
+                    return self.refused(n);
                 }
                 if is_genuine_block(wait_start.elapsed()) {
                     self.meter
@@ -358,7 +443,7 @@ impl PacketTx {
                         .fetch_add(1, Ordering::Relaxed);
                 }
             }
-            Err(TrySendError::Disconnected(())) => return Err(Closed),
+            Err(TrySendError::Disconnected(())) => return self.refused(n),
         }
         self.meter.in_flight.fetch_add(n, Ordering::Relaxed);
         match self.data_tx.send(item) {
@@ -366,14 +451,29 @@ impl PacketTx {
             Err(crossbeam_channel::SendError(_)) => {
                 // Receiver gone between claiming the slot and enqueueing.
                 self.meter.in_flight.fetch_sub(n, Ordering::Relaxed);
-                Err(Closed)
+                self.refused(n)
             }
         }
+    }
+
+    /// Count `n` packets the receiver was no longer there to take.
+    #[cold]
+    fn refused(&self, n: usize) -> Result<(), Closed> {
+        self.meter
+            .ending
+            .refused
+            .fetch_add(n as u64, Ordering::Relaxed);
+        Err(Closed)
     }
 
     /// A metrics handle for this channel (cheap clone of the shared meter).
     pub fn meter(&self) -> CaptureMeter {
         self.meter.clone()
+    }
+
+    /// Whether the receiver asked for the end of the capture.
+    pub(crate) fn finish_requested(&self) -> bool {
+        self.meter.finish_requested()
     }
 }
 
@@ -474,6 +574,21 @@ impl PacketRx {
     /// A metrics handle for this channel (cheap clone of the shared meter).
     pub fn meter(&self) -> CaptureMeter {
         self.meter.clone()
+    }
+
+    /// See [`CaptureMeter::request_finish`].
+    pub(crate) fn request_finish(&self) {
+        self.meter.request_finish();
+    }
+
+    /// See [`CaptureMeter::finish_requested`].
+    pub(crate) fn finish_requested(&self) -> bool {
+        self.meter.finish_requested()
+    }
+
+    /// See [`CaptureMeter::finishes_on_request`].
+    pub(crate) fn finishes_on_request(&self) -> bool {
+        self.meter.finishes_on_request()
     }
 
     /// `true` when no packet is immediately available. The batch loop uses
@@ -953,6 +1068,27 @@ mod tests {
             rx.recv_timeout(Duration::from_millis(10)),
             Err(RecvTimeoutError::Timeout)
         ));
+        Ok(())
+    }
+
+    /// What a receiver that goes away leaves is counted: queued packets and
+    /// the ones sent after it, whichever way the send found out.
+    #[test]
+    fn packets_no_receiver_took_are_counted() -> Result<(), TestError> {
+        let (tx, rx) = packet_channel(4);
+        let meter = tx.meter();
+        for _ in 0..3 {
+            assert!(tx.send(pkt(1)?).is_ok(), "below the cap");
+        }
+        assert!(
+            rx.recv_timeout(Duration::from_secs(1)).is_ok(),
+            "one queued"
+        );
+        assert_eq!(meter.never_received(), 2, "two still queued");
+        drop(rx);
+        assert!(tx.send(pkt(1)?).is_err(), "nobody takes it");
+        assert!(tx.send_many(vec![pkt(1)?, pkt(1)?]).is_err(), "nor these");
+        assert_eq!(meter.never_received(), 5, "two queued, three refused");
         Ok(())
     }
 }
