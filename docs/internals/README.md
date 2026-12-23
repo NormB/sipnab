@@ -5,8 +5,8 @@ Documentation for people changing sipnab, not people running it.
 - Operator documentation lives one level up in `docs/`.
 - The polished site is [sipnab.com](https://sipnab.com).
 
-These pages describe the `main` branch. A release tag can lack what a page
-describes, until the next release.
+These pages describe the `main` branch. They can describe a change that the
+newest release tag does not hold yet.
 
 Pages here link directly into the source tree. That is deliberate.
 

@@ -144,7 +144,8 @@ fn recipes() -> Result<Vec<Recipe>, TestError> {
                 Mode::Fleet
             } else if let Some(flag) = query {
                 Mode::Query(flag)
-            } else if block.contains("--json-dialogs") {
+            } else if block.contains("--json-dialogs") || block.contains("--call-report") {
+                // `--call-report --json` prints its one dialog in the same shape.
                 Mode::Dialogs
             } else if block.contains("--json-stun") {
                 Mode::Stun
