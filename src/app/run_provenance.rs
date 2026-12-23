@@ -179,7 +179,7 @@ impl RunProvenance {
 }
 
 /// The effective uid of this process.
-fn effective_uid() -> u32 {
+pub(crate) fn effective_uid() -> u32 {
     // SAFETY: `geteuid` takes no arguments, reads kernel state and is defined
     // never to fail. There is no pointer and no error case.
     unsafe { libc::geteuid() }

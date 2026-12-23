@@ -81,6 +81,11 @@ entry that carries them.
 
 ### Security
 
+- **The files of the operations journal are opened through no link (GHSA-g2j2-4jgg-5j48).**
+  - Was: a command run as root, such as `sipnab --revert-actions`, followed a link the service user had put there.
+  - Effect: a journal file must be a regular file with one name; only a file sipnab has just created changes its owner.
+  - Do: upgrade before you run `sipnab --revert-actions` as root again; the advisory has the conditions and a check.
+  - Docs: [the revert command](docs/cli-reference.md#security)
 - **A fleet center counts and logs the records a member sends twice.**
   - Was: a repeated record was answered `200` and dropped with no trace on the center.
   - Effect: `verified.duplicates` in the members answer counts them; the center logs them, one line a minute per member.
@@ -97,6 +102,9 @@ entry that carries them.
 
 ### Fixed
 
+- **A journal record that could not be written no longer damages the next ones.**
+  - Was: after a full disk the next record joined the cut one, and actions stayed off after the next start.
+  - Effect: the cut part is removed; when that fails too, the run records nothing more and says so.
 - **A later call with the Call-ID of an ended call is its own call.**
   - Was: it joined the ended call, whose start, `uuid` and vCon it kept, so a store refused its record.
   - Effect: it has its own dialog, streams, `uuid` and file, on every surface, and `<Call-ID>;call=2` names it.
