@@ -226,7 +226,7 @@ being exceptions and start being a replication problem.
 
 **The TUI depends on being able to *fail* to read.** The main render pass reads
 the stores with `try_read()`, and a contended read deliberately skips a frame
-([`threading.md:393-398`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L393-L398)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
+([`threading.md:394-399`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L394-L399)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
 over a socket.
 
 **A merged view is the deliverable.** Multi-device capture merges N interfaces
@@ -240,7 +240,7 @@ invites back.
 
 **`fork()` in a multithreaded process is a trap.** Only async-signal-safe calls
 are legal in the child. sipnab spawns the capture thread *before* the privilege
-drop and chroot ([`threading.md:152-160`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L152-L160)<!-- "The reason is where" -->), so any fork
+drop and chroot ([`threading.md:153-161`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L153-L161)<!-- "The reason is where" -->), so any fork
 would have to happen in a narrow window before that — which is what D16
 actually specified, and it is the hardest part of D16 to get right.
 

@@ -125,6 +125,7 @@ A name in a backtrace maps straight back to a row here.
 | `metrics-server` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | Raw TCP accept loop for Prometheus scrapes. |
 | `metrics-conn` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | One short-lived thread per accepted scrape, capped at `--metrics-max-conn` concurrent (16 by default). |
 | `fleet-member` | both | [`app/fleet_member.rs`](../../src/app/fleet_member.rs) | Sends this run's heartbeat to a fleet center (`sipnab fleet serve`) through its spool, started from the `servers` setup. |
+| `fleet-asks` | both | [`app/fleet_asks.rs`](../../src/app/fleet_asks.rs) | With `[fleet] answer_asks`: holds the check-in for relayed asks open at the center and answers each drill-down ask, started by `fleet-member`. |
 | `actions-watch` | both | [`security/actions/service.rs`](../../src/security/actions/service.rs) | Checks the actions journal against TFPS every 60 s, so it notices a ban TFPS dropped early and records it in the journal. |
 | `mcp-pcap-load` | both | [`mcp/load.rs`](../../src/mcp/load.rs) | MCP `open_capture`: loads the new file into both stores. |
 | `mcp-tls-capture` | both | [`mcp/tls_capture.rs`](../../src/mcp/tls_capture.rs) | MCP `start_tls_capture`: installs the uprobes, writes both stores, and removes the probes before it exits. |

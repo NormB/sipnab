@@ -238,7 +238,7 @@ only.
 | `--api-token-ttl <SECS>` | Lifetime of a minted token. Default `3600`. |
 | `--mint-token` | Sign a token with the first configured key, print it, and exit. Starts no capture and no server. |
 | `--token-id <ID>` | The token's `id`, used later for revocation. Defaults to a generated id. Each token also carries its mint time and a `jti` of its own. |
-| `--token-scope <SCOPE>` | `full` (default), `metrics`, `actions`, `admin`, `audio` or `inventory` for the REST API; `fleet-report`, `fleet-admin`, `inventory` or `full` for a fleet center. See **Scope** below. |
+| `--token-scope <SCOPE>` | `full` (default), `metrics`, `actions`, `admin`, `audio`, `inventory` or `fleet-drill` for the REST API; `fleet-report`, `fleet-admin`, `inventory` or `full` for a fleet center. See **Scope** below. |
 | `--token-audience <AUDIENCE>` | `fleet` for a fleet center's token; `fleet-report` and `fleet-admin` are always `fleet`. Without it, the audience of the signing key's surface. |
 | `--api-revoked-file <FILE>` | Denylist, one entry per line: a token id, `jti:<jti>`, or `<id> not-before=<RFC 3339 time>` (blanks and `#` comments ignored). See [Revocation](auth.md#revocation). |
 
@@ -246,13 +246,14 @@ only.
 
 | Scope | Reaches | Mint it for |
 |---|---|---|
-| `full` (default) | Every read route and `/metrics`. Not the action routes (`/v1/tfps/ban`, `/v1/tfps/unban`, `/v1/actions/revert`) and not the live-audio routes (`/v1/calls/live`). On a fleet center it reads the call records, `GET /v1/fleet/calls`, and the legs joined across members, `GET /v1/fleet/correlated`. | A dashboard or script that reads calls and streams. |
+| `full` (default) | Every read route and `/metrics`. Not the action routes (`/v1/tfps/ban`, `/v1/tfps/unban`, `/v1/actions/revert`) and not the live-audio routes (`/v1/calls/live`). On a fleet center it reads the call records, `GET /v1/fleet/calls`, the legs joined across members, `GET /v1/fleet/correlated`, and, from 0.5.303, drill-downs into members, `GET /v1/fleet/dialogs`. | A dashboard or script that reads calls and streams. |
 | `metrics` | `GET /metrics` only. Every other route returns `401`. | A Prometheus scrape job. |
 | `actions` | Everything `full` reaches, plus the action routes that ask TFPS to ban or unban a source. The run must also enable them with `--allow-action tfps:rest`. It lifts only the bans it placed. | The system that decides to block a source. |
-| `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. | An operator who must be able to lift any ban. |
+| `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. On a fleet center, from 0.5.303, it reads the audit record of drill-downs, `GET /v1/fleet/audit`. | An operator who must be able to lift any ban. |
 | `audio` | The live-audio routes a `live_audio` vCon rule serves, and nothing else. | A speech-to-text consumer. |
 | `inventory` | `GET /v1/inventory` only. Every other route returns `401`. `full` reaches the inventory too. On a fleet center it also reads `GET /v1/fleet/members` and a member's heartbeats, `GET /v1/fleet/members/{id}/history`, the traffic and alerts from its members' rollups, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and not the call records: `GET /v1/fleet/calls` answers it `401`. | A fleet controller running [`sipnab fleet inventory`](fleet.md). |
-| `fleet-report` | Nothing on this API: every route returns `401`, and the token's audience is `fleet`. A fleet center's `POST /v1/fleet/ingest`, which no other scope reaches. | A fleet member reporting to [a fleet center](fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
+| `fleet-report` | Nothing on this API: every route returns `401`, and the token's audience is `fleet`. A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, which no other scope reaches. | A fleet member reporting to [a fleet center](fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
+| `fleet-drill` | `GET /v1/fleet/drill` only, which no other scope reaches. Every other route returns `401`. From 0.5.303. | A fleet center's [drill-down](fleet.md#drill-into-a-call-the-center-does-not-hold) into this instance, minted with this instance's own key. |
 
 The `read` scope is for MCP tokens. Minting it with `--api-signing-key`
 refuses.

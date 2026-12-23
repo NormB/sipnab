@@ -253,6 +253,7 @@ async fn rest_and_mcp_return_the_same_record() -> Result<(), TestError> {
         capture_interfaces: interfaces.clone(),
         capture_meter: meter.clone(),
         started_at: started,
+        fleet_history: None,
         persistence_gate: Arc::new(sipnab::output::persistence::PersistenceGate::new(false)),
         tfps: Default::default(),
         actions: Default::default(),

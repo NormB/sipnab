@@ -456,13 +456,14 @@ the run used.
 - **Bounds.** Each request passes these checks before the center reads its
   body:
   - The center handles at most 256 requests at once (`MAX_IN_FLIGHT`); past that
-    the answer is `503` with `Retry-After: 1`.
+    the answer is `503` with `Retry-After: 1`. A member's check-in for asks
+    stops counting once its token passes, since it waits up to a minute.
   - `--rate-limit-per-peer` counts requests per address for IPv4 and per
     `/64` for IPv6. The count holds 4096 networks (`MAX_TRACKED`) and drops
     the one heard from longest ago to take a new one, so a flood from many
     addresses cannot lock a member out.
   - A request without a token the center accepts gets `401`. The ingest
-    takes a `fleet-report` token only.
+    and the check-in for asks take a `fleet-report` token only.
   - `--rate-limit-per-peer` counts requests per token id too, however many
     addresses use the token.
   - A member that sent more than 4 MiB (`MEMBER_BYTES_PER_SEC`) or 2000
@@ -484,7 +485,11 @@ the run used.
   neither this nor the sandbox below. `fleet serve` installs a Landlock path sandbox
   after it drops privileges: it reaches the directory of `--store` (the store,
   its intake and its history) and the directory of `--revoked-file`, and no
-  other file. `--sandbox best-effort`, the default, serves without the sandbox
+  other file. With `--drill-token-dir` it also reads that directory, the
+  directory of the CA for the members' certificates, and the files name lookups read
+  (`/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`,
+  `/etc/gai.conf`). When a program replaces one of those files in `/etc`,
+  restart the center, which still sees the old one. `--sandbox best-effort`, the default, serves without the sandbox
   on a kernel without Landlock and logs a warning; `--sandbox required`
   refuses to start there; `--sandbox off` installs none. With `--alert-exec`
   the center installs none either, because the command would run inside it and
@@ -1381,6 +1386,8 @@ joined each leg.
   topology-hiding strategies stay on the member that holds the secret.
 - The center joins only the legs it holds: it does not find a leg its member
   did not push, such as a good call under `call_push = "exceptions"`.
+  [Drill into a call the center does not hold](#drill-into-a-call-the-center-does-not-hold)
+  asks the members for it.
 - An answer lists at most 100 legs (`MAX_LEGS`); `total_matched` counts all.
 
 #### Troubleshoot following a call
@@ -1392,6 +1399,253 @@ joined each leg.
   earlier pushed it. Upgrade the member.
 - **`incomplete:`.** The center could not read a file of call records.
   [Verify the history store](#verify-the-history-store) names it.
+
+### Drill into a call the center does not hold
+
+**Purpose.** The center holds the calls its members pushed: under
+`call_push = "exceptions"` that is the failed and degraded ones. For any
+other call, a drill-down asks the members: each answers from the dialogs it
+holds in memory and, where you turn it on, from the capture files it
+writes. Available from 0.5.303.
+
+#### Before you start a drill-down
+
+- Each member to pull runs its REST API with a signing key
+  (`--api-signing-key-file`), over TLS when the center reaches it across a
+  network: the drill route refuses every request on a member that checks no
+  credentials.
+- The center reaches each member's REST API port.
+- A token of scope `full` for the center, minted with the center's key and
+  `--token-audience fleet`, in the center file's `token_file`: the answer
+  holds calls. A token with `--token-members` drills into those members only,
+  and the center answers `403` when it names another.
+
+#### Steps to drill into a call
+
+1. **[member]** Name the URL the center pulls from, in the member's
+   configuration file, and restart the member:
+
+   ```toml
+   [fleet]
+   advertise_url = "https://edge-a.example.net:8443"
+   ```
+
+   The URL travels in each heartbeat, and the center pulls only while it
+   matches the URL the operator pins in step 3. The member refuses
+   `http://` except to loopback.
+
+2. **[member]** Mint the center's drill token with the member's own API
+   signing key:
+
+   ```bash
+   sipnab --mint-token --token-scope fleet-drill --token-id center \
+     --api-signing-key-file /etc/sipnab/api.key --api-token-ttl 2592000 > edge-a.token
+   ```
+
+   A `fleet-drill` token reaches `GET /v1/fleet/drill` and nothing else, and
+   no other scope reaches that route: not `full`, `actions` or `admin`.
+
+3. **[center]** Put the token in the center's drill-token directory as
+   `<member>.token`, mode 0600, and the member's URL, one line, as
+   `<member>.url`, writable by this user only. Start the center with it:
+
+   ```bash
+   sipnab fleet serve --listen 0.0.0.0:8444 --store /var/lib/sipnab/center.store \
+     --store-key-file /etc/sipnab/store.key --signing-key-file /etc/sipnab/center.signing \
+     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key \
+     --drill-token-dir /etc/sipnab/drill \
+     --drill-ca-file /etc/sipnab/members-ca.pem
+   ```
+
+   The center pulls only the URL in `<member>.url`, never the member's own
+   claim: a member whose heartbeat advertises another URL is not pulled.
+   The center refuses a URL that resolves to a link-local, unspecified or
+   multicast address or to a cloud metadata service, and to loopback unless
+   `--drill-allow-loopback`. It connects only to an address it checked. It
+   sends only a `fleet-drill` token that expires within 31 days, so mint
+   it with `--api-token-ttl 2678400` or less. A member without both files
+   is not pulled. `--drill-ca-file` names the CA of the members'
+   certificates when it is not in the host's bundle.
+
+4. **[operator]** Ask for a call in a window of at most a day:
+
+   ```bash
+   sipnab fleet dialogs --center center.toml --call-id a-leg@sbc \
+     --from 2026-12-19T10:00:00Z --to 2026-12-19T11:00:00Z
+   ```
+
+   ```text
+   Drill-down 2026-12-19T10:00:00Z to 2026-12-19T11:00:00Z: 3 member(s) asked, 2 answered, 0 aged out, 1 unreachable, 0 pending, 0 timed out; 1 dialog(s) found
+   sbc: answered
+     CALL-ID    SOURCE  STATE   NOTE
+     a-leg@sbc  memory  Failed  -
+   pbx: answered
+   dark: unreachable (the center holds no fleet-drill token for it: /etc/sipnab/drill/dark.token is missing)
+   partial: a member did not answer whole; see each member above
+   ```
+
+   `--filter` takes a filter expression in place of, or beside, `--call-id`.
+   `--member` (repeatable) asks only the members named. `--json` prints the
+   center's answer. `GET /v1/fleet/dialogs` with `call_id`, `from` and `to`
+   returns the same answer, with `filter`, `member` (comma-separated) and
+   `limit` optional.
+
+#### Ask a member the center cannot reach
+
+The center cannot pull a member behind NAT, or one that serves no REST
+API. From 0.5.303 such a member can check in at the center instead and
+answer on its own connection:
+
+```toml
+[fleet]
+answer_asks = true
+```
+
+The member then holds `GET /v1/fleet/asks?wait=25` open at the center with
+its `fleet-report` token, and checks in again after each answer. A
+drill-down asks it through the center when the center pins no URL or token
+for it:
+
+- The center queues the question for the member and hands it out on the
+  member's next check-in, at once when one is open.
+- The member answers from memory and, with `drill_history`, from its
+  capture files, by `POST /v1/fleet/answers`.
+- The drill-down waits `wait_secs` for the answer (default
+  `--drill-timeout-secs`, at most `--ask-ttl-secs`). A member not answered
+  by then is `pending`, and the answer carries a `drill_id`.
+- Collect the rest with `sipnab fleet dialogs --center center.toml
+  --drill-id <ID>`, or `GET /v1/fleet/dialogs?drill_id=<ID>`, with the same
+  token. Only the token that asked collects.
+- A member that has not answered `--ask-ttl-secs` after the ask (default
+  120) is `timed_out`.
+
+`GET /v1/fleet/members` gives such a member the `reach` `relayed`, and
+`checks_in: true`, while it checks in.
+
+The check-in answer is a JSON object, `{"asks": [<ask>, <ask>]}`. Each ask holds
+`id`, `kind` (`drill`), `question` (`call_id`, `filter`, `from`, `to` and
+`limit`) and `expires_at`. A member reads the asks of a kind it knows and
+ignores every other field and kind. An answer is `{"kind": "drill", "id":
+<ask id>, "answer": <the member's drill answer>}`, or `"refused": <why>` in
+place of `answer`.
+
+#### Answer from capture files too
+
+A member answers from memory while it holds the dialog. To answer for calls
+it no longer holds, it reads the capture files it writes:
+
+```toml
+[fleet]
+drill_history = true
+history_hours = 24
+drill_max_mib = 64
+```
+
+The run must write its capture with `-O FILE` and `--split`. Then:
+
+- A drill-down whose window starts before what memory holds reads the files
+  of the `-O` base whose packets overlap the window, oldest first, until
+  it has read `drill_max_mib` of them.
+- The answer marks a call found in a file `capture_files`. The member
+  rebuilds its answer from the file, so it carries `unfilled: ["media"]` when the files hold no
+  RTP of it, as a signaling-only capture filter leaves them.
+- The member deletes every file of the `-O` base last written more than
+  `history_hours` ago, whichever run wrote it, and never the newest.
+  `--split-keep` deletes only files the running process created.
+
+The capture files hold signaling in clear on the member's disk.
+
+#### Verify a drill-down
+
+- The answer lists each member asked with `answered`, `aged_out`,
+  `unreachable`, `pending` or `timed_out`, and an `unreachable` or
+  `timed_out` member says why.
+- `GET /v1/fleet/members` gives each member a `reach`: `direct` after a pull
+  answered, `relayed` when the center has no URL or token for it and it
+  checks in for asks, `unreachable` when it is silent, has no URL or token
+  file and does not check in, or the last pull failed, and `untried` before
+  any pull. `self_reported.drill` holds its URL and since when it holds
+  calls (`holds`).
+- `GET /v1/fleet/audit`, with a token of scope `admin` minted with
+  `--token-audience fleet`, lists each
+  drill-down: when, the token id that asked, the address, the question and the
+  members asked. The center writes the record, sealed under the store key,
+  before it asks any member, and keeps it `--audit-retention-days` (default
+  365).
+
+#### What a drill-down covers and what it does not
+
+- `partial` is true when a member is unreachable, `pending`, `timed_out` or
+  answered with `complete: false`. `sipnab fleet dialogs` exits 1 then, and
+  prints the `--drill-id` to collect a `pending` member with. A member's answer
+  is incomplete when the window starts before what it holds, its dialog
+  store refused dialogs at `--limit`, more dialogs matched than `limit`
+  (default 20, `DEFAULT_LIMIT`; at most 100, `MAX_LIMIT`), the byte cap or
+  the 15-second read deadline cut the files, the member could not read a
+  file, or the member cut the answer to fit 4 MiB (`MAX_ANSWER_BYTES`).
+- `aged_out` means the member found nothing and the window ends before
+  anything it holds, in memory or in capture files. It is an answer, not a
+  gap.
+- One drill-down asks at most `--drill-max-members` members (default 50,
+  `DEFAULT_MAX_MEMBERS`), at most 8 at once (`MAX_PULLS_AT_ONCE`), and ends
+  within `--drill-timeout-secs` (default 20, `DEFAULT_DRILL_TIMEOUT_SECS`):
+  a member not reached by then is `unreachable`. The center runs at most 4
+  drill-downs at once (`MAX_DRILLS_AT_ONCE`), one per token, and answers
+  `429` past that. When an asker hangs up, no further pull starts, and the
+  drill-down keeps its place until the pulls under way end, so the center
+  runs at most 32 pulls at once in all (`MAX_PULLS_IN_ALL`). Without `member`, the center asks every member it holds.
+- A question names a window of at most a day (`MAX_WINDOW_SECS`), a Call-ID
+  of at most 512 characters (`MAX_CALL_ID_CHARS`) and a filter of at most
+  2048 characters (`MAX_FILTER_CHARS`).
+- The center reads at most 16 KiB of a member's answer head
+  (`MAX_HEAD_BYTES`), the member's 4 MiB answer plus 64 KiB of slack
+  (`MAX_PULL_BYTES`), and 4096 bytes of a `<member>.url` file
+  (`MAX_URL_FILE_BYTES`). It keeps at most 300 characters of a member's
+  error (`MAX_ERROR_CHARS`). One drill-down answer carries at most 7 MiB of
+  the members' dialogs (`MAX_DIALOGS_BYTES`); past that the center leaves a
+  member's dialogs out, its answer says so, and the drill-down is `partial`.
+- `GET /v1/fleet/audit` lists `limit` drill-downs, default 100 and at most
+  1000 (`MAX_AUDIT_ROWS`), and the center keeps each for
+  `--audit-retention-days` (default 365,
+  `DEFAULT_AUDIT_RETENTION_DAYS`).
+- `[fleet] advertise_url` holds at most 2048 bytes
+  (`MAX_ADVERTISE_URL_BYTES`). `[fleet] history_hours` is 1 to 168
+  (default 24, `DEFAULT_HISTORY_HOURS`; at most `MAX_HISTORY_HOURS`), and
+  `[fleet] drill_max_mib` is 1 to 4096 (default 64, `DEFAULT_MAX_MIB`; at
+  most `MAX_MAX_MIB`).
+- A member behind NAT, that the center cannot reach, is `unreachable`
+  unless it checks in for asks (`answer_asks`).
+- Relayed asks: at most 8 wait for one member (`MAX_ASKS_PER_MEMBER`), and
+  a member past that is `unreachable`. An ask lives `--ask-ttl-secs`
+  (default 120, `DEFAULT_ASK_TTL_SECS`; at most 600, `MAX_ASK_TTL_SECS`). A
+  member holds a check-in open `wait` seconds (25, `DEFAULT_ASK_WAIT_SECS`;
+  the center takes at most 60, `MAX_ASK_WAIT_SECS`), and at most 2 at once
+  (`MAX_CHECK_INS_PER_MEMBER`); it reads at most 256 KiB of asks
+  (`MAX_ASKS_BYTES`). A member counts as checking in for 75 seconds after
+  its last check-in ended. The center keeps at most 64 drill-downs with
+  relayed asks for collection (`MAX_KEPT_DRILLS`), each for twice
+  `--ask-ttl-secs`; past that it forgets the oldest.
+- The center holds every pulled member's drill token: whoever holds the
+  center's disk reads those members' recent calls until the tokens expire.
+- A member with `answer_asks` answers every drill-down its center relays,
+  with no token of its own key: whoever holds a `full` token at the center
+  reads its recent calls. Turn it on only for a center trusted that far.
+
+#### Troubleshoot a drill-down
+
+- **`the center pins no URL for it`.** Put the member's URL in
+  `<member>.url` in `--drill-token-dir`.
+- **The member advertises another URL than the one the center pins.** The member's
+  `advertise_url` changed. Check the change, then update `<member>.url`.
+- **`the center holds no fleet-drill token for it`.** Put `<member>.token` in
+  `--drill-token-dir`.
+- **`its drill route answered 401`.** The token was not minted with that
+  member's API signing key, or is not of scope `fleet-drill`.
+- **`its drill route answered 403`.** The member checks no credentials.
+  Start it with `--api-signing-key-file`.
+- **`the center could not write the audit record of this drill-down, so it asked no member`.**
+  The center answered `503`: it could not write the audit
+  record, so it asked no member. Check the disk beside `--store`.
 
 ### Step 3: send a heartbeat by hand
 

@@ -80,6 +80,46 @@ pub struct MemberPlan {
     /// `[fleet] rollup_secs`: the seconds of a rollup interval; 0 when the
     /// member sends no rollup.
     pub rollup_secs: u64,
+    /// `[fleet] advertise_url`: where the center pulls drill-downs from,
+    /// sent in each heartbeat.
+    pub advertise_url: Option<String>,
+    /// `[fleet] drill_history`: the capture files a drill-down reads, which
+    /// the member prunes to `history_hours`.
+    pub history: Option<super::fleet_drill::HistoryPlan>,
+    /// `[fleet] answer_asks`: check in at the center for relayed asks.
+    pub answer_asks: bool,
+}
+
+/// How often a member with a fleet history prunes it.
+const PRUNE_EVERY: Duration = Duration::from_secs(60);
+
+/// The longest `[fleet] advertise_url`, in bytes.
+pub const MAX_ADVERTISE_URL_BYTES: usize = 2048;
+
+/// `[fleet] advertise_url`, checked: an `http://` or `https://` URL of at
+/// most [`MAX_ADVERTISE_URL_BYTES`], plain HTTP to loopback only.
+///
+/// # Errors
+///
+/// The URL is too long, does not parse, or is plain HTTP to another
+/// machine. The message names the key.
+pub fn advertise_url(url: &str) -> Result<String, String> {
+    use super::https_client::{Endpoint, UrlUse};
+    if url.len() > MAX_ADVERTISE_URL_BYTES {
+        return Err(format!(
+            "[fleet] advertise_url is longer than {MAX_ADVERTISE_URL_BYTES} bytes"
+        ));
+    }
+    let endpoint =
+        Endpoint::parse(url, UrlUse::FLEET).map_err(|e| format!("[fleet] advertise_url {e}"))?;
+    if !endpoint.tls && !endpoint.is_loopback() {
+        return Err(format!(
+            "[fleet] advertise_url {url}: plain HTTP is refused except to loopback, because the \
+             center's drill token and the calls it asks for would cross the network \
+             unencrypted; use https://"
+        ));
+    }
+    Ok(url.to_string())
 }
 
 /// How a member pushes its ended calls.
@@ -184,9 +224,41 @@ impl MemberPlan {
         }
         let rollup_secs = rollup_secs(keys)?;
         let calls = call_plan(keys)?;
+        let advertise = keys
+            .advertise_url
+            .as_deref()
+            .map(advertise_url)
+            .transpose()?;
+        let history = super::fleet_drill::HistoryPlan::resolve(
+            keys,
+            cli.capture_args.output.as_deref(),
+            cli.capture_args.split.is_some(),
+        )?;
+        let answer_asks = keys.answer_asks.unwrap_or(false);
         let (url, url_from) = match (&args.fleet_report_url, &keys.report_url) {
             (Some(url), _) => (url.clone(), "--fleet-report-url"),
             (None, Some(url)) => (url.clone(), "[fleet] report_url"),
+            (None, None) if history.is_some() => {
+                return Err(
+                    "[fleet] drill_history needs [fleet] report_url: the fleet member prunes the \
+                     capture files, and a run that reports to no center would fill the disk"
+                        .to_string(),
+                );
+            }
+            (None, None) if advertise.is_some() => {
+                return Err(
+                    "[fleet] advertise_url needs [fleet] report_url: the URL travels in the \
+                     heartbeat"
+                        .to_string(),
+                );
+            }
+            (None, None) if answer_asks => {
+                return Err(
+                    "[fleet] answer_asks needs [fleet] report_url: the member checks in at its \
+                     center"
+                        .to_string(),
+                );
+            }
             (None, None) => return Ok(None),
         };
         let endpoint =
@@ -232,6 +304,9 @@ impl MemberPlan {
             spool_max_files,
             calls,
             rollup_secs,
+            advertise_url: advertise,
+            history,
+            answer_asks,
         }))
     }
 }
@@ -370,7 +445,7 @@ pub fn heartbeat_line(
     heartbeat_secs: u64,
     inventory: &serde_json::Value,
 ) -> String {
-    heartbeat_line_with(stream, seq, sent_at, heartbeat_secs, inventory, None)
+    heartbeat_line_with(stream, seq, sent_at, heartbeat_secs, inventory, None, None)
 }
 
 /// [`heartbeat_line`] for a member that pushes call records: the line
@@ -383,6 +458,7 @@ pub fn heartbeat_line_with(
     heartbeat_secs: u64,
     inventory: &serde_json::Value,
     calls: Option<super::fleet_calls::CallCounts>,
+    drill: Option<&super::fleet_dialogs::DrillReport>,
 ) -> String {
     let mut record = serde_json::json!({
         "schema_version": super::fleet_center::RECORD_SCHEMA_VERSION,
@@ -395,6 +471,9 @@ pub fn heartbeat_line_with(
     });
     if let Some(calls) = calls {
         record["calls"] = serde_json::json!(calls);
+    }
+    if let Some(drill) = drill {
+        record["drill"] = serde_json::json!(drill);
     }
     let mut line = record.to_string();
     line.push('\n');
@@ -757,6 +836,19 @@ fn run(plan: &MemberPlan, sources: &Sources, stop: &std::sync::mpsc::Receiver<()
     } = ready;
     let keys =
         spool_key.map(|key| std::sync::Arc::new(super::fleet_seal::Keys::new(key, Vec::new())));
+    if plan.answer_asks {
+        let asks = super::fleet_asks::Asker {
+            url: plan.url.clone(),
+            tls: tls.clone(),
+            token: token.copy(),
+            history: plan.history.clone(),
+            sources: sources.clone(),
+            backoff: Duration::from_secs(plan.heartbeat_secs),
+        };
+        if let Err(e) = asks.spawn() {
+            tracing::warn!("fleet member: the check-in for asks did not start: {e}");
+        }
+    }
     let mut calls = plan
         .calls
         .as_ref()
@@ -775,6 +867,7 @@ fn run(plan: &MemberPlan, sources: &Sources, stop: &std::sync::mpsc::Receiver<()
     };
     let interval = Duration::from_secs(plan.heartbeat_secs);
     let mut next_beat = Instant::now();
+    let mut next_prune = Instant::now();
     let mut rollups = (plan.rollup_secs > 0).then(|| RollupState {
         roller: super::fleet_rollups::Roller::new(plan.rollup_secs, Utc::now(), drops(sources)),
         next_look: Instant::now(),
@@ -795,6 +888,12 @@ fn run(plan: &MemberPlan, sources: &Sources, stop: &std::sync::mpsc::Receiver<()
             let spooled = push_calls(plan, sources, &mut stream, state, CALL_SETTLE);
             courier.spooled(spooled, "call records were");
         }
+        if let Some(history) = &plan.history
+            && now >= next_prune
+        {
+            next_prune = now + PRUNE_EVERY;
+            super::fleet_drill::prune_and_log(history, Utc::now());
+        }
         if now >= next_beat {
             next_beat = now + interval;
             let counts = calls.as_ref().map(|state| state.pusher.counts());
@@ -803,7 +902,8 @@ fn run(plan: &MemberPlan, sources: &Sources, stop: &std::sync::mpsc::Receiver<()
         }
         let look = calls.as_ref().map_or(next_beat, |state| state.next_look);
         let roll_look = rollups.as_ref().map_or(next_beat, |state| state.next_look);
-        let until = next_beat.min(look).min(roll_look);
+        let prune_look = plan.history.as_ref().map_or(next_beat, |_| next_prune);
+        let until = next_beat.min(look).min(roll_look).min(prune_look);
         let wait = until.saturating_duration_since(Instant::now());
         if stop.recv_timeout(wait) != Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
             break;
@@ -1468,7 +1568,45 @@ struct MemberToken {
     warned_on: Option<chrono::NaiveDate>,
 }
 
+/// The member's token for a thread of its own: read again when its file
+/// changes, with no log line of its own, since the delivery thread's
+/// `MemberToken` logs the change and a file that cannot be read.
+#[derive(Debug)]
+pub struct TokenCopy {
+    /// `--fleet-report-token-file`.
+    path: PathBuf,
+    /// The token in use.
+    token: String,
+    /// The file as it was when `token` was read.
+    stamp: Option<FileStamp>,
+}
+
+impl TokenCopy {
+    /// The token in use, read again first when the file changed. A file
+    /// that cannot be read keeps the token in use.
+    pub fn current(&mut self) -> &str {
+        if let Some(stamp) = FileStamp::of(&self.path)
+            && self.stamp != Some(stamp)
+            && let Ok(token) = read_token_again(&self.path)
+        {
+            self.token = token;
+            self.stamp = Some(stamp);
+        }
+        &self.token
+    }
+}
+
 impl MemberToken {
+    /// A copy of the token for another thread, which reads the file again
+    /// on its own.
+    fn copy(&self) -> TokenCopy {
+        TokenCopy {
+            path: self.path.clone(),
+            token: self.token.clone(),
+            stamp: self.stamp,
+        }
+    }
+
     /// `token`, read from `path` just now.
     fn new(path: PathBuf, token: String) -> Self {
         let stamp = FileStamp::of(&path);
@@ -1635,6 +1773,16 @@ fn write_heartbeat(
         sources.started.elapsed().as_secs(),
     );
     let inventory = serde_json::to_value(&inventory).map_err(|e| e.to_string())?;
+    let started =
+        Utc::now() - chrono::Duration::from_std(sources.started.elapsed()).unwrap_or_default();
+    let drill = super::fleet_dialogs::DrillReport {
+        advertise_url: plan.advertise_url.clone(),
+        holds: Some(super::fleet_drill::holds(
+            &sources.dialogs,
+            started,
+            plan.history.as_ref(),
+        )),
+    };
     let dropped = spool_heartbeat(
         &plan.spool,
         stream,
@@ -1642,10 +1790,22 @@ fn write_heartbeat(
         Utc::now(),
         plan.heartbeat_secs,
         plan.spool_max_files,
-        calls,
+        Extras {
+            calls,
+            drill: Some(&drill),
+        },
     )?;
     warn_capped(plan, dropped);
     Ok(())
+}
+
+/// What a heartbeat carries beyond the inventory.
+#[derive(Debug, Default, Clone, Copy)]
+struct Extras<'a> {
+    /// The call counts, when the member pushes calls.
+    calls: Option<super::fleet_calls::CallCounts>,
+    /// What the member says about drill-downs.
+    drill: Option<&'a super::fleet_dialogs::DrillReport>,
 }
 
 /// Write `inventory` as the next heartbeat of `stream` into `spool`, sent at
@@ -1662,10 +1822,18 @@ fn spool_heartbeat(
     now: DateTime<Utc>,
     heartbeat_secs: u64,
     max: u64,
-    calls: Option<super::fleet_calls::CallCounts>,
+    extras: Extras<'_>,
 ) -> Result<Dropped, String> {
     let seq = stream.take(spool).map_err(|e| e.to_string())?;
-    let line = heartbeat_line_with(&stream.stream, seq, now, heartbeat_secs, inventory, calls);
+    let line = heartbeat_line_with(
+        &stream.stream,
+        seq,
+        now,
+        heartbeat_secs,
+        inventory,
+        extras.calls,
+        extras.drill,
+    );
     super::spool::write_private(&spool.join(file_name(seq)), line.as_bytes())
         .map_err(|e| e.to_string())?;
     enforce_cap(spool, max).map_err(|e| e.to_string())
@@ -2628,7 +2796,15 @@ mod behavior_tests {
         let mut stream = SpoolStream::open(dir.path())?;
         let inv = serde_json::json!({"node_name": "edge-a"});
         let now = Utc::now();
-        spool_heartbeat(dir.path(), &mut stream, &inv, now, 30, 10, None)?;
+        spool_heartbeat(
+            dir.path(),
+            &mut stream,
+            &inv,
+            now,
+            30,
+            10,
+            Extras::default(),
+        )?;
         assert_eq!(left(dir.path())?, [file_name(1)], "one file, position 1");
         let text = std::fs::read_to_string(dir.path().join(file_name(1)))?;
         assert_eq!(
@@ -2646,7 +2822,15 @@ mod behavior_tests {
         let mut stream = SpoolStream::open(dir.path())?;
         let inv = serde_json::json!({});
         for _ in 0..3 {
-            spool_heartbeat(dir.path(), &mut stream, &inv, Utc::now(), 30, 10, None)?;
+            spool_heartbeat(
+                dir.path(),
+                &mut stream,
+                &inv,
+                Utc::now(),
+                30,
+                10,
+                Extras::default(),
+            )?;
         }
         assert_eq!(
             left(dir.path())?,
@@ -3055,7 +3239,7 @@ mod behavior_tests {
             Utc::now(),
             30,
             10,
-            None,
+            Extras::default(),
         );
         assert!(
             got.is_err(),
@@ -3516,7 +3700,7 @@ mod behavior_tests {
                 Utc::now(),
                 30,
                 10,
-                None,
+                Extras::default(),
             )?;
         }
         let (send, _) = scripted(vec![ok(200), ok(200), Err("stopped".into())]);
@@ -4198,7 +4382,7 @@ mod behavior_tests {
             Utc::now(),
             30,
             100,
-            None,
+            Extras::default(),
         )?;
         let (send, seen) = scripted(vec![ok(200)]);
         assert_eq!(
@@ -4292,7 +4476,8 @@ mod behavior_tests {
             left_out: 1,
             spooled: 4,
         };
-        let line = heartbeat_line_with("s-1", 7, at, 30, &serde_json::json!({}), Some(counts));
+        let line =
+            heartbeat_line_with("s-1", 7, at, 30, &serde_json::json!({}), Some(counts), None);
         let got = crate::app::fleet_center::parse_heartbeats(line.as_bytes())?;
         assert_eq!(
             got[0].calls,
@@ -4556,7 +4741,7 @@ mod operation_tests {
             Utc::now(),
             30,
             10,
-            None,
+            Extras::default(),
         )?;
         for name in [file_name(1).as_str(), STREAM_FILE, SEQ_FILE] {
             assert_eq!(

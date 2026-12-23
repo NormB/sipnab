@@ -11,11 +11,17 @@ pub mod bootstrap;
 #[cfg(feature = "api")]
 pub mod fleet;
 #[cfg(feature = "api")]
+pub mod fleet_asks;
+#[cfg(feature = "api")]
 pub mod fleet_calls;
 #[cfg(feature = "api")]
 pub mod fleet_center;
 #[cfg(feature = "api")]
 pub mod fleet_correlate;
+#[cfg(feature = "api")]
+pub mod fleet_dialogs;
+#[cfg(feature = "api")]
+pub mod fleet_drill;
 #[cfg(feature = "api")]
 pub mod fleet_gate;
 #[cfg(feature = "fleet-store")]

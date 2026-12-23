@@ -106,6 +106,7 @@ fn rest_state(meter: sipnab::capture::channel::CaptureMeter) -> ApiState {
         capture_interfaces: Vec::new(),
         capture_meter: Some(meter),
         started_at: std::time::Instant::now(),
+        fleet_history: None,
         persistence_gate: Arc::new(PersistenceGate::new(false)),
         tfps: Default::default(),
         actions: Default::default(),

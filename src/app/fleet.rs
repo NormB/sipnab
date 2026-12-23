@@ -437,6 +437,14 @@ pub struct HostFiles {
     tls: Option<std::sync::Arc<rustls::ClientConfig>>,
 }
 
+impl HostFiles {
+    /// The bearer token read from the token file.
+    #[must_use]
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+}
+
 /// Read the token file and the CA file of `entry`. Makes no connection and
 /// resolves no name.
 ///
@@ -515,14 +523,46 @@ pub(crate) fn get_with<T>(
     timeout: std::time::Duration,
     read: &mut dyn FnMut(&mut dyn std::io::BufRead) -> Result<T, String>,
 ) -> Result<T, String> {
-    let HostFiles { base, token, tls } = files;
+    let request = get_request(files, route);
+    let HostFiles { base, tls, .. } = files;
+    super::https_client::exchange(base, timeout, tls.as_ref(), request.as_bytes(), |r| read(r))
+}
+
+/// [`get_with`] at `addrs`, whatever the URL's host resolves to by now, all
+/// of it by `deadline` ([`super::https_client::exchange_at`]).
+///
+/// # Errors
+///
+/// As [`get_with`], or `deadline` passed.
+#[cfg(feature = "api")]
+pub(crate) fn get_at<T>(
+    files: &HostFiles,
+    route: &str,
+    addrs: &[std::net::SocketAddr],
+    deadline: std::time::Instant,
+    read: &mut dyn FnMut(&mut dyn std::io::BufRead) -> Result<T, String>,
+) -> Result<T, String> {
+    let request = get_request(files, route);
+    let HostFiles { base, tls, .. } = files;
+    super::https_client::exchange_at(
+        base,
+        addrs,
+        deadline,
+        tls.as_ref(),
+        request.as_bytes(),
+        |r| read(r),
+    )
+}
+
+/// The request of a `GET route` on the instance `files` reach.
+fn get_request(files: &HostFiles, route: &str) -> String {
+    let HostFiles { base, token, .. } = files;
     let path = format!("{}{route}", base.target.trim_end_matches('/'));
-    let request = format!(
+    format!(
         "GET {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
          Accept: application/json\r\nConnection: close\r\n\r\n",
         base.host_header()
-    );
-    super::https_client::exchange(base, timeout, tls.as_ref(), request.as_bytes(), |r| read(r))
+    )
 }
 
 /// An instance's answer to `GET /v1/inventory`, read from `reader`.
@@ -677,6 +717,13 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 history_max_gib,
                 sandbox,
                 intake_high_water_mib,
+                drill_token_dir,
+                drill_ca_file,
+                drill_timeout_secs,
+                drill_max_members,
+                drill_allow_loopback,
+                ask_ttl_secs,
+                audit_retention_days,
                 run_as,
             } = *flags;
             crate::app::bootstrap::init_logging_at("info");
@@ -711,6 +758,15 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
                 history_max_gib,
                 sandbox: sandbox.into(),
                 intake_high_water_mib,
+                drill: super::fleet_dialogs::DrillSettings {
+                    token_dir: drill_token_dir,
+                    ca_file: drill_ca_file,
+                    timeout: std::time::Duration::from_secs(drill_timeout_secs),
+                    max_members: usize::try_from(drill_max_members).unwrap_or(usize::MAX),
+                    allow_loopback: drill_allow_loopback,
+                    ask_ttl: std::time::Duration::from_secs(ask_ttl_secs),
+                },
+                audit_retention_days,
                 run_as,
             });
         }
@@ -732,6 +788,9 @@ pub fn main(args: impl IntoIterator<Item = std::ffi::OsString>) -> i32 {
         }
         crate::cli::fleet_args::FleetCommand::Calls(flags) => {
             return super::fleet_query::calls_command(flags);
+        }
+        crate::cli::fleet_args::FleetCommand::Dialogs(flags) => {
+            return super::fleet_query::dialogs_command(flags);
         }
     };
     let mut err = std::io::stderr();

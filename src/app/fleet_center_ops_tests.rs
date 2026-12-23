@@ -29,6 +29,7 @@ fn hb(stream: &str, seq: u64, sent_at: DateTime<Utc>) -> Heartbeat {
         heartbeat_secs: 30,
         inventory: serde_json::json!({"node_name": "edge-a"}),
         calls: None,
+        drill: None,
     }
 }
 

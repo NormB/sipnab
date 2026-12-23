@@ -2762,16 +2762,17 @@ fn token_members_bounds_a_fleet_centers_reader_to_the_matching_members() -> Resu
     Ok(())
 }
 
-/// `--token-scope audio`, `--token-scope inventory` and `--token-scope
-/// fleet-report` are refused for the MCP surface at mint time.
+/// `--token-scope audio`, `--token-scope inventory`, `--token-scope
+/// fleet-report` and `--token-scope fleet-drill` are refused for the MCP
+/// surface at mint time.
 ///
-/// MCP has no call audio routes, no inventory route and no fleet ingest, so
-/// the token could
-/// never authenticate anything there. Failing at mint beats handing the
-/// operator a token that silently works nowhere.
+/// MCP has no call audio routes, no inventory route, no fleet ingest and no
+/// drill route, so the token could never authenticate anything there.
+/// Failing at mint beats handing the operator a token that silently works
+/// nowhere.
 #[test]
 fn rest_only_scopes_are_refused_for_the_mcp_surface() -> Result<(), TestError> {
-    for scope in ["audio", "inventory", "fleet-report"] {
+    for scope in ["audio", "inventory", "fleet-report", "fleet-drill"] {
         rest_only_scope_is_refused_for_mcp(scope)?;
     }
     Ok(())

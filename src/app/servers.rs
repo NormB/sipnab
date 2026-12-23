@@ -752,6 +752,10 @@ pub fn start_servers(
             // different population from the capture handle's `ps_ifdrop`.
             capture_interfaces: cli.capture_args.device.clone().into_iter().collect(),
             started_at: std::time::Instant::now(),
+            fleet_history: selection
+                .fleet_member
+                .as_ref()
+                .and_then(|member| member.history.clone()),
             persistence_gate: Arc::clone(&persistence_gate),
             tfps: selection.tfps.clone(),
             actions: selection.actions.clone(),

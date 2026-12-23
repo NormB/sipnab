@@ -88,6 +88,11 @@ static KNOWN_KEYS: LazyLock<HashMap<&'static str, &'static [&'static str]>> = La
             "rollup_secs",
             "center_file",
             "mcp_tools",
+            "advertise_url",
+            "drill_history",
+            "history_hours",
+            "drill_max_mib",
+            "answer_asks",
         ]
         .as_slice(),
     );
@@ -689,6 +694,24 @@ pub struct FleetConfig {
     /// scope `read` reads the fleet's traffic and alerts through the token
     /// in the center file.
     pub mcp_tools: bool,
+    /// The URL of this member's REST API the center pulls drill-downs from,
+    /// `https://HOST:PORT` (`http://` only to loopback), sent in each
+    /// heartbeat. Unset, the center cannot pull from this member.
+    pub advertise_url: Option<String>,
+    /// Answer drill-downs from the capture files this run writes with `-O`
+    /// and `--split` too, and prune those files to `history_hours`
+    /// (default: false). The files hold signaling in clear.
+    pub drill_history: Option<bool>,
+    /// Hours of capture files the fleet history keeps, 1 to 168; older files
+    /// of the `-O` base are deleted whichever run wrote them. Default 24.
+    pub history_hours: Option<u32>,
+    /// MiB of capture files one drill-down reads at most, 1 to 4096.
+    /// Default 64.
+    pub drill_max_mib: Option<u64>,
+    /// Check in at the center for relayed drill-down asks and answer them
+    /// on this member's own connection, so a center that cannot reach this
+    /// member can still ask it (default: false).
+    pub answer_asks: Option<bool>,
 }
 
 impl FleetConfig {

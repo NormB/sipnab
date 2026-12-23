@@ -165,17 +165,32 @@ pub const SCOPE_FLEET_REPORT: &str = "fleet-report";
 /// the request's verified client certificate names the token's id
 /// (`--tls-bind-token-to-cert`).
 pub const SCOPE_FLEET_ADMIN: &str = "fleet-admin";
+/// A fleet center's drill-downs into one member: `GET /v1/fleet/drill` on
+/// that member's REST API, and nothing else.
+///
+/// The member mints it with its own key, with the center as its id, and the
+/// center holds it. It reads the calls of a window the member still holds
+/// and nothing more: not the dialogs list, the inventory or the metrics. And
+/// nothing but this scope reaches the drill route, `full`, `actions` and
+/// `admin` included: the route reads capture files on disk at the asker's
+/// bidding, and every drill-down is meant to pass through the center that
+/// keeps the audit record of it.
+pub const SCOPE_FLEET_DRILL: &str = "fleet-drill";
 
 /// Whether a token holding `held` may reach something that requires `required`.
 ///
 /// One rule for every surface. `admin` satisfies everything; `actions`
 /// satisfies everything except `admin`; `full` satisfies everything except
 /// `actions` and `admin`; a narrower scope satisfies only itself; and only
-/// `audio` reaches `audio`, and only `fleet-report` reaches `fleet-report`. `full` stopping short of `actions` is the point:
-/// reading must not imply changing another system.
+/// `audio` reaches `audio`, only `fleet-report` reaches `fleet-report`, and
+/// only `fleet-drill` reaches `fleet-drill`. `full` stopping short of
+/// `actions` is the point: reading must not imply changing another system.
 #[must_use]
 pub fn scope_satisfies(held: &str, required: &str) -> bool {
-    if required == SCOPE_AUDIO || required == SCOPE_FLEET_REPORT || required == SCOPE_FLEET_ADMIN {
+    if matches!(
+        required,
+        SCOPE_AUDIO | SCOPE_FLEET_REPORT | SCOPE_FLEET_ADMIN | SCOPE_FLEET_DRILL
+    ) {
         return held == required;
     }
     match held {
@@ -378,6 +393,22 @@ fn unverified_payload(token: &str) -> Option<Payload> {
     };
     let json = URL_SAFE_NO_PAD.decode(payload).ok()?;
     serde_json::from_slice::<Payload>(&json).ok()
+}
+
+/// The scope and expiry (Unix seconds) an `s2` token claims, read without
+/// its key and so not verified: for a holder that cannot verify it, such as
+/// a fleet center holding a member's drill token, to refuse a token of the
+/// wrong scope or too long a life before it sends it anywhere. `None` when
+/// `token` is not an `s2` token.
+#[must_use]
+pub fn claimed_scope_and_expiry(token: &str) -> Option<(String, i64)> {
+    let (payload_b64, _) = token.strip_prefix("s2.")?.split_once('.')?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload_b64).ok()?;
+    let payload: Payload = serde_json::from_slice(&bytes).ok()?;
+    Some((
+        payload.scope.unwrap_or_else(|| SCOPE_FULL.to_string()),
+        payload.exp,
+    ))
 }
 
 /// Compute HMAC-SHA256 over `msg` with `key`. Never fails (HMAC accepts keys
@@ -1116,6 +1147,42 @@ mod tests {
             assert!(
                 !scope_satisfies(other, SCOPE_FLEET_REPORT),
                 "{other} reaches the ingest: only a member credential may"
+            );
+        }
+    }
+
+    /// A `fleet-drill` token reaches a member's drill route and nothing
+    /// else, and nothing but a `fleet-drill` token reaches it: not `full`,
+    /// `actions` or `admin`, so every drill-down passes through the center
+    /// that audits it, and not `fleet-report`, the member's own credential.
+    #[test]
+    fn fleet_drill_reaches_the_drill_route_alone_and_only_it_does() {
+        assert_eq!(
+            SCOPE_FLEET_DRILL, "fleet-drill",
+            "the scope's wire name is what --token-scope fleet-drill mints"
+        );
+        assert!(
+            scope_satisfies(SCOPE_FLEET_DRILL, SCOPE_FLEET_DRILL),
+            "a fleet-drill token must reach the drill route"
+        );
+        let others = [
+            SCOPE_FULL,
+            SCOPE_ACTIONS,
+            SCOPE_READ,
+            SCOPE_METRICS,
+            SCOPE_ADMIN,
+            SCOPE_AUDIO,
+            SCOPE_INVENTORY,
+            SCOPE_FLEET_REPORT,
+        ];
+        for other in others {
+            assert!(
+                !scope_satisfies(SCOPE_FLEET_DRILL, other),
+                "fleet-drill reaches {other}: it must read the drill route only"
+            );
+            assert!(
+                !scope_satisfies(other, SCOPE_FLEET_DRILL),
+                "{other} reaches the drill route: only the center's drill credential may"
             );
         }
     }

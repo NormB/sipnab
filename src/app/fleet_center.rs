@@ -121,6 +121,8 @@ pub struct Heartbeat {
     /// What the member says it did with its ended calls, when it pushes
     /// call records.
     pub calls: Option<super::fleet_calls::CallCounts>,
+    /// Where the member serves drill-downs and what it holds, when it says.
+    pub drill: Option<super::fleet_dialogs::DrillReport>,
 }
 
 /// One call record, as a member sent it.
@@ -216,6 +218,8 @@ struct WireRecord {
     inventory: Option<serde_json::Value>,
     /// See [`Heartbeat::calls`].
     calls: Option<super::fleet_calls::CallCounts>,
+    /// See [`Heartbeat::drill`].
+    drill: Option<super::fleet_dialogs::DrillReport>,
     /// See [`CallRecord::selected_by`]. A call record carries it.
     selected_by: Option<String>,
     /// See [`CallRecord::call`]. A call record carries it.
@@ -358,6 +362,9 @@ fn record(record: WireRecord) -> Result<Record, String> {
         .filter(serde_json::Value::is_object)
         .ok_or("inventory must be a JSON object")?;
     check_size("inventory", &inventory, MAX_INVENTORY_BYTES)?;
+    if let Some(drill) = &record.drill {
+        drill.check().map_err(|e| format!("drill: {e}"))?;
+    }
     Ok(Record::Heartbeat(Heartbeat {
         stream: record.stream,
         seq: record.seq,
@@ -365,6 +372,7 @@ fn record(record: WireRecord) -> Result<Record, String> {
         heartbeat_secs,
         inventory,
         calls: record.calls,
+        drill: record.drill,
     }))
 }
 
@@ -1604,6 +1612,11 @@ pub struct ServeArgs {
     /// `--intake-high-water-mib`: the most MiB of call records and rollups
     /// the intake holds before the center refuses more with `503`.
     pub intake_high_water_mib: u32,
+    /// `--drill-token-dir`, `--drill-ca-file`, `--drill-timeout-secs` and
+    /// `--drill-max-members`: how the center pulls drill-downs.
+    pub drill: super::fleet_dialogs::DrillSettings,
+    /// `--audit-retention-days`: the days of drill-down audit records kept.
+    pub audit_retention_days: u32,
     /// `--user` and `--no-priv-drop`: the user a center started as root
     /// serves as.
     pub run_as: crate::cli::fleet_args::RunAs,
@@ -2236,6 +2249,12 @@ struct CenterState {
     /// do not file the same rows at once.
     #[cfg(feature = "fleet-store")]
     filing: Arc<parking_lot::Mutex<()>>,
+    /// The members' drill reports and reach, and how the center pulls.
+    drill: Arc<super::fleet_dialogs::DrillCenter>,
+    /// The audit record of drill-downs.
+    audit: Arc<parking_lot::Mutex<super::fleet_dialogs::Audit>>,
+    /// `--audit-retention-days`.
+    audit_retention_days: u32,
 }
 
 impl CenterState {
@@ -2305,7 +2324,26 @@ fn needs_after_the_drop(args: &ServeArgs) -> Vec<crate::early_exit::Need> {
             what: "the intake of --store",
             access: Access::ReadWrite,
         },
+        Need {
+            path: super::fleet_dialogs::audit_path_for(&args.store),
+            what: "the audit record of --store",
+            access: Access::ReadWrite,
+        },
     ];
+    if let Some(dir) = &args.drill.token_dir {
+        needs.push(Need {
+            path: dir.clone(),
+            what: "--drill-token-dir",
+            access: Access::ReadDir,
+        });
+    }
+    if let Some(ca) = &args.drill.ca_file {
+        needs.push(Need {
+            path: ca.clone(),
+            what: "--drill-ca-file",
+            access: Access::Read,
+        });
+    }
     #[cfg(feature = "fleet-store")]
     needs.extend(crate::early_exit::tree_needs(
         &super::fleet_history::dir_for(&args.store),
@@ -2341,6 +2379,7 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         return Err(refusal);
     }
     crate::cli::client_auth_problem(FLEET_CLIENT_AUTH_LABELS, &args.client_auth, tls)?;
+    drill_settings_problem(&args.drill)?;
     let mut key = String::new();
     crate::privilege::open_private_file(&args.signing_key_file, "--signing-key-file")?
         .read_to_string(&mut key)
@@ -2425,6 +2464,8 @@ fn prepare(args: &ServeArgs) -> Result<ServePlan, String> {
         #[cfg(feature = "fleet-store")]
         history_max_bytes: history_max_bytes(args.history_max_gib),
         intake_max_bytes: u64::from(args.intake_high_water_mib) << 20,
+        drill: args.drill.clone(),
+        audit_retention_days: args.audit_retention_days,
     };
     Ok(ServePlan {
         listener: (addr, listener),
@@ -2447,12 +2488,27 @@ fn dir_of(path: &Path) -> PathBuf {
 /// The directory and not the file: an editor that saves the list writes a
 /// new file in its place, which a rule on the old file would not reach.
 /// The keys and the TLS files were read before.
+///
+/// With `--drill-token-dir`, also what a pull reads when it is made: that
+/// directory, the directory of the CA its TLS trusts, and the resolver's
+/// files ([`super::fleet_dialogs::resolver_paths`]).
 fn sandbox_paths(args: &ServeArgs) -> crate::sandbox::SandboxPaths {
-    crate::sandbox::SandboxPaths {
+    let mut paths = crate::sandbox::SandboxPaths {
         output_dirs: vec![dir_of(&args.store)],
         read_files: args.revoked_file.iter().map(|file| dir_of(file)).collect(),
         ..crate::sandbox::SandboxPaths::default()
+    };
+    if let Some(tokens) = &args.drill.token_dir {
+        paths.read_files.push(tokens.clone());
+        let ca = args
+            .drill
+            .ca_file
+            .clone()
+            .or_else(crate::tls_files::host_ca_bundle);
+        paths.read_files.extend(ca.iter().map(|file| dir_of(file)));
+        paths.resolver_files = super::fleet_dialogs::resolver_paths(Path::new("/etc/resolv.conf"));
     }
+    paths
 }
 
 /// Install the path sandbox `mode` asks for over `paths`, and log what is
@@ -2485,7 +2541,8 @@ fn install_sandbox(
         LandlockStatus::Enforced { abi, rules } => {
             tracing::info!(
                 "fleet center: path sandbox in force (Landlock ABI {abi}, {rules} path rule(s)): \
-                 no file outside the directory of --store and of --revoked-file can be opened"
+                 no file outside the directories of --store, --revoked-file and --drill-token-dir, \
+                 the drill-downs' CA and the resolver's files can be opened"
             );
             return Ok(());
         }
@@ -2566,6 +2623,35 @@ struct Opening {
     history_max_bytes: Option<u64>,
     /// `--intake-high-water-mib` in bytes.
     intake_max_bytes: u64,
+    /// How the center pulls drill-downs.
+    drill: super::fleet_dialogs::DrillSettings,
+    /// `--audit-retention-days`.
+    audit_retention_days: u32,
+}
+
+/// Refuse drill settings that cannot work, at start: a token directory
+/// that is not a directory, or a CA file that does not load.
+fn drill_settings_problem(drill: &super::fleet_dialogs::DrillSettings) -> Result<(), String> {
+    if let Some(dir) = &drill.token_dir
+        && !dir.is_dir()
+    {
+        return Err(format!(
+            "--drill-token-dir '{}' is not a directory",
+            dir.display()
+        ));
+    }
+    if let Some(ca) = &drill.ca_file {
+        super::https_client::client_config(
+            Some(ca),
+            None,
+            &crate::tls_files::TrustNames {
+                ca: "--drill-ca-file",
+                extra: "--drill-ca-file",
+                issuer: "the fleet members' issuer",
+            },
+        )?;
+    }
+    Ok(())
 }
 
 /// `--history-max-gib` in bytes; `None` for 0, which sets no bound.
@@ -2589,7 +2675,7 @@ fn open_center(
 ) -> Result<Option<CenterState>, String> {
     let Some((center, gone)) = Center::open(
         &opening.store,
-        opening.keys,
+        Arc::clone(&opening.keys),
         Utc::now(),
         (
             retention(opening.retention_hours),
@@ -2605,6 +2691,13 @@ fn open_center(
         );
         return Ok(None);
     };
+    // After the store, whose refusal of a wrong key comes first.
+    let audit = super::fleet_dialogs::Audit::open(
+        &super::fleet_dialogs::audit_path_for(&opening.store),
+        opening.keys,
+        Utc::now(),
+        opening.audit_retention_days,
+    )?;
     let center = Arc::new(parking_lot::Mutex::new(center));
     start_history(
         &center,
@@ -2646,6 +2739,9 @@ fn open_center(
         history_max_bytes: opening.history_max_bytes,
         #[cfg(feature = "fleet-store")]
         filing: Arc::new(parking_lot::Mutex::new(())),
+        drill: Arc::new(super::fleet_dialogs::DrillCenter::new(opening.drill)),
+        audit: Arc::new(parking_lot::Mutex::new(audit)),
+        audit_retention_days: opening.audit_retention_days,
     }))
 }
 
@@ -3406,7 +3502,13 @@ fn router(state: CenterState) -> axum::Router {
     for (path, handler) in reader_routes() {
         routes = routes.route(path, handler);
     }
+    // A member's own two: they answer about that member alone.
     routes
+        .route(super::fleet_gate::ASKS_PATH, axum::routing::get(asks))
+        .route(
+            super::fleet_asks::ANSWERS_ROUTE,
+            axum::routing::post(answers),
+        )
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state.gate),
             super::fleet_gate::front,
@@ -3434,6 +3536,8 @@ fn reader_routes() -> Vec<(&'static str, axum::routing::MethodRouter<CenterState
         ("/v1/fleet/alerts", get(alerts)),
         ("/metrics", get(metrics)),
         ("/v1/inventory", get(inventory)),
+        ("/v1/fleet/dialogs", get(dialogs)),
+        ("/v1/fleet/audit", get(audit)),
     ]
 }
 
@@ -3744,6 +3848,13 @@ async fn ingest(
         .map_err(super::fleet_gate::budget_spent)?;
     let now = Utc::now();
     let peer = peer.ip().to_canonical().to_string();
+    // Kept apart from the registry: what a member says about drill-downs
+    // is refreshed by every heartbeat and never stored.
+    for hb in batch.iter().filter_map(Record::heartbeat) {
+        if let Some(drill) = &hb.drill {
+            state.drill.note_report(&member, hb.sent_at, drill.clone());
+        }
+    }
     let center = Arc::clone(&state.center);
     let who = member.clone();
     let done = tokio::task::spawn_blocking(move || center.lock().take(&who, &peer, now, &batch))
@@ -3848,7 +3959,526 @@ async fn members(
         report
     })
     .await?;
+    let mut report = report;
+    if let Some(rows) = report["members"].as_array_mut() {
+        for row in rows {
+            let member = row["member"].as_str().unwrap_or_default().to_string();
+            let silent = row["silent"].as_bool().unwrap_or(true);
+            row["reach"] = state.drill.reach_json(&member, silent);
+            if let Some(drill) = state.drill.report(&member) {
+                row["self_reported"]["drill"] = serde_json::json!(drill);
+            }
+        }
+    }
     Ok(axum::Json(report))
+}
+
+/// The member a `fleet-report` token names: `401` without such a token,
+/// `403` for one whose id cannot name a member.
+fn reporting_member(
+    state: &CenterState,
+    headers: &axum::http::HeaderMap,
+) -> Result<String, crate::output::api::Problem> {
+    let token = crate::output::api::verify_bearer(
+        &state.verifier,
+        headers,
+        crate::auth::SCOPE_FLEET_REPORT,
+    )?;
+    token.id.filter(|id| is_valid_id(id)).ok_or_else(|| {
+        crate::output::api::Problem::detailed(
+            axum::http::StatusCode::FORBIDDEN,
+            format!(
+                "the token's id names no member: mint it with --token-id of 1 to {MAX_ID_LEN} \
+                 letters, digits, '.', '_' or '-'"
+            ),
+        )
+    })
+}
+
+/// `GET /v1/fleet/asks`: a member's check-in for relayed asks. Answers at
+/// once with the asks that wait for the member, else when one arrives or
+/// `wait` runs out, with `{"asks": [...]}`. Needs the member's
+/// `fleet-report` token; an ask is handed out once.
+///
+/// `400` for a `wait` past the most, `429` when the member holds
+/// [`super::fleet_asks::MAX_CHECK_INS_PER_MEMBER`] check-ins open already.
+async fn asks(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
+    use super::fleet_asks::{DEFAULT_ASK_WAIT_SECS, MAX_ASK_WAIT_SECS};
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    let member = reporting_member(&state, &headers)?;
+    let pairs = query_pairs(&uri)?;
+    let wait = super::fleet_drill::named_params(&pairs, &["wait"])
+        .and_then(|given| super::fleet_drill::number_param("wait", given[0]))
+        .and_then(|wait| match wait.unwrap_or(DEFAULT_ASK_WAIT_SECS) {
+            secs if secs > MAX_ASK_WAIT_SECS => {
+                Err(format!("wait {secs} is outside 0 to {MAX_ASK_WAIT_SECS}"))
+            }
+            secs => Ok(secs),
+        })
+        .map_err(|e| Problem::detailed(StatusCode::BAD_REQUEST, e))?;
+    let relay = &state.drill.relay;
+    let check_in = relay
+        .check_in(&member)
+        .map_err(|e| Problem::detailed(StatusCode::TOO_MANY_REQUESTS, e))?;
+    let until = tokio::time::Instant::now() + std::time::Duration::from_secs(wait);
+    loop {
+        // Registered before the look, so an ask queued between the look
+        // and the wait still wakes it.
+        let woken = check_in.wake.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        let got = relay.take(&member, std::time::Instant::now());
+        if !got.is_empty() || tokio::time::Instant::now() >= until {
+            return Ok(axum::Json(serde_json::json!({ "asks": got })));
+        }
+        if tokio::time::timeout_at(until, woken).await.is_err() {
+            let got = relay.take(&member, std::time::Instant::now());
+            return Ok(axum::Json(serde_json::json!({ "asks": got })));
+        }
+    }
+}
+
+/// `POST /v1/fleet/answers`: a member's answer to one relayed ask. Needs
+/// the member's `fleet-report` token, and the ask must be the member's.
+///
+/// `400` for a body that is not an answer of a kind the center reads,
+/// `404` when no ask of that id waits for this member's answer.
+async fn answers(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Body,
+) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
+    use super::fleet_asks::{Answer, KIND_DRILL};
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    let member = reporting_member(&state, &headers)?;
+    let no_ask = || {
+        Problem::detailed(
+            StatusCode::NOT_FOUND,
+            "no ask of this id waits for an answer from this member: it was answered, or is \
+             past --ask-ttl-secs",
+        )
+    };
+    // Before its body is read: a member nobody asked sends nothing here.
+    let relay = &state.drill.relay;
+    if !relay.waits_for(&member, std::time::Instant::now()) {
+        return Err(no_ask());
+    }
+    let body =
+        super::fleet_gate::read_body(body, MAX_INGEST_BYTES, super::fleet_gate::BODY_READ_TIMEOUT)
+            .await
+            .map_err(|refusal| refusal.problem(MAX_INGEST_BYTES))?;
+    let got: Answer = serde_json::from_slice(&body).map_err(|e| {
+        Problem::detailed(
+            StatusCode::BAD_REQUEST,
+            format!("the body is not an answer: {e}"),
+        )
+    })?;
+    if got.kind != KIND_DRILL {
+        return Err(Problem::detailed(
+            StatusCode::BAD_REQUEST,
+            format!(
+                "kind {:?} is not one this center reads; it reads drill",
+                got.kind.chars().take(64).collect::<String>()
+            ),
+        ));
+    }
+    let result = match (got.answer, got.refused) {
+        (Some(answer), None) => Ok(answer),
+        (None, Some(why)) => Err(why),
+        _ => {
+            return Err(Problem::detailed(
+                StatusCode::BAD_REQUEST,
+                "an answer holds answer or refused, not both and not neither",
+            ));
+        }
+    };
+    let asked = relay
+        .answer(&member, &got.id, result, std::time::Instant::now())
+        .map_err(|_| no_ask())?;
+    Ok(axum::Json(
+        serde_json::json!({ "taken": true, "status": asked.status }),
+    ))
+}
+
+/// Wait until drill-down `drill` has no pending member or `until` passes;
+/// its state then, or `None` when the center does not keep it for `asker`.
+async fn settle(
+    relay: &super::fleet_asks::Relay,
+    drill: &str,
+    asker: &str,
+    until: tokio::time::Instant,
+) -> Option<super::fleet_asks::Snapshot> {
+    loop {
+        let snap = relay.snapshot(drill, asker, std::time::Instant::now())?;
+        if !snap.pending || tokio::time::Instant::now() >= until {
+            return Some(snap);
+        }
+        let wake = Arc::clone(&snap.wake);
+        let woken = wake.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        // An answer between the look above and the registration is seen
+        // here.
+        let again = relay.snapshot(drill, asker, std::time::Instant::now())?;
+        if !again.pending {
+            return Some(again);
+        }
+        if tokio::time::timeout_at(until, woken).await.is_err() {
+            return relay.snapshot(drill, asker, std::time::Instant::now());
+        }
+    }
+}
+
+/// `GET /v1/fleet/dialogs`: a drill-down. The center asks each member
+/// named (every member when none is) for the dialogs of a window it still
+/// holds, and lists every member asked with its status. Needs scope
+/// `full`, as the call records do.
+///
+/// `400` names a parameter that is refused, or a fan-out past
+/// `--drill-max-members`. `503` when the audit record cannot be written:
+/// no drill-down goes out unrecorded.
+async fn dialogs(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<std::net::SocketAddr>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<axum::Json<serde_json::Value>, crate::output::api::Problem> {
+    use super::fleet_asks::MAX_KEPT_DRILLS;
+    use super::fleet_dialogs::assemble;
+    let mut plan = plan_dialogs(&state, peer, &headers, &uri)?;
+    let until = tokio::time::Instant::now() + plan.wait;
+    let mut kept = plan.collect.take();
+    let collects = kept.is_some();
+    if let Some(mut drill) = plan.ask.take() {
+        crate::output::api::run_json_work(drill.record).await?;
+        kept = send_asks(
+            &state,
+            &plan.asker,
+            &drill.query,
+            &drill.relayed,
+            &mut drill.asked,
+        )?;
+        let slot = Arc::clone(&plan.slot);
+        let asked =
+            super::fleet_dialogs::pull_all(slot, drill.query.clone(), drill.asked, drill.due).await;
+        match &kept {
+            None => return Ok(axum::Json(assemble(&drill.query, asked))),
+            Some(id) => state.drill.relay.set_direct(id, asked),
+        }
+    }
+    let id = kept.unwrap_or_default();
+    let snap = settle(&state.drill.relay, &id, &plan.asker, until).await;
+    let Some(mut snap) = snap else {
+        return Err(if collects {
+            crate::output::api::Problem::detailed(
+                axum::http::StatusCode::NOT_FOUND,
+                "the center keeps no drill-down of this id for this token: it was never asked, \
+                 or its asks are long past --ask-ttl-secs",
+            )
+        } else {
+            crate::output::api::Problem::detailed(
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "the center forgot this drill-down while it ran: more than \
+                     {MAX_KEPT_DRILLS} drill-downs with relayed asks were asked since; ask again"
+                ),
+            )
+        });
+    };
+    // Two tokens of one id can differ in reach: the one that collects sees
+    // its own members only.
+    snap.asked
+        .retain(|asked| plan.readable.admits(&asked.member));
+    let mut answer = assemble(&snap.query, snap.asked);
+    answer["drill_id"] = serde_json::json!(id);
+    Ok(axum::Json(answer))
+}
+
+/// What a `GET /v1/fleet/dialogs` asks for: a drill-down about to be made,
+/// or the answers of one made before.
+struct PlannedDialogs {
+    /// Its place among those the center runs.
+    slot: Arc<super::fleet_dialogs::DrillSlot>,
+    /// The id of the asker's token, or its address.
+    asker: String,
+    /// How long to wait for relayed members' answers.
+    wait: std::time::Duration,
+    /// The id of the drill-down whose answers it collects.
+    collect: Option<String>,
+    /// The drill-down it asks for.
+    ask: Option<PlannedDrill>,
+    /// The members the asker's token reaches.
+    readable: crate::auth::MemberScope,
+}
+
+/// A drill-down about to be made.
+struct PlannedDrill {
+    /// The question.
+    query: super::fleet_drill::DrillQuery,
+    /// The members asked other than through the relay, with why each is
+    /// unreachable until it answers.
+    asked: Vec<super::fleet_dialogs::Asked>,
+    /// The places in `asked` of the members to pull.
+    due: Vec<usize>,
+    /// The members to ask through the relay.
+    relayed: Vec<String>,
+    /// The write of its audit record, which comes before any member is
+    /// asked.
+    record: crate::output::api::JsonWork,
+}
+
+/// What `uri` asks for, or why it is refused. Outside the async handler,
+/// whose state machine would hold all of it.
+fn plan_dialogs(
+    state: &CenterState,
+    peer: std::net::SocketAddr,
+    headers: &axum::http::HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<PlannedDialogs, crate::output::api::Problem> {
+    use super::fleet_drill::{named_params, number_param};
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    let token =
+        crate::output::api::verify_bearer(&state.verifier, headers, crate::auth::SCOPE_FULL)?;
+    let refuse = |why: String| Problem::detailed(StatusCode::BAD_REQUEST, why);
+    let pairs = query_pairs(uri)?;
+    let names = [
+        "from",
+        "to",
+        "call_id",
+        "filter",
+        "limit",
+        "member",
+        "drill_id",
+        "wait_secs",
+    ];
+    let given = named_params(&pairs, &names).map_err(refuse)?;
+    let ttl = state.drill.relay.ttl();
+    let wait = match number_param("wait_secs", given[7]).map_err(refuse)? {
+        Some(secs) if secs > ttl.as_secs() => {
+            return Err(refuse(format!(
+                "wait_secs {secs} is outside 0 to {} (--ask-ttl-secs)",
+                ttl.as_secs()
+            )));
+        }
+        Some(secs) => std::time::Duration::from_secs(secs),
+        None => state.drill.settings.timeout,
+    };
+    let peer = peer.ip().to_canonical().to_string();
+    let asker = token.id.clone().unwrap_or_else(|| format!("peer {peer}"));
+    let ask = match given[6] {
+        None => Some(plan_drill(state, &token.members, token.id, peer, &given)?),
+        Some(_) if given[..6].iter().any(Option::is_some) => {
+            return Err(refuse(
+                "drill_id collects a drill-down already asked; it takes wait_secs and nothing else"
+                    .to_string(),
+            ));
+        }
+        Some(_) => None,
+    };
+    let slot = state
+        .drill
+        .begin(&asker)
+        .map_err(|e| Problem::detailed(StatusCode::TOO_MANY_REQUESTS, e))?;
+    Ok(PlannedDialogs {
+        slot: Arc::new(slot),
+        asker,
+        wait,
+        collect: given[6].map(str::to_string),
+        ask,
+        readable: token.members,
+    })
+}
+
+/// The drill-down that `from`, `to`, `call_id`, `filter`, `limit` and
+/// `member`, in this order in `given`, ask for, of the members `readable`
+/// reaches.
+fn plan_drill(
+    state: &CenterState,
+    readable: &crate::auth::MemberScope,
+    asker: Option<String>,
+    peer: String,
+    given: &[Option<&str>],
+) -> Result<PlannedDrill, crate::output::api::Problem> {
+    use super::fleet_dialogs::{Asked, AuditRecord, members_to_ask};
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    let refuse = |why: String| Problem::detailed(StatusCode::BAD_REQUEST, why);
+    let limit = super::fleet_drill::limit_param(given[4]).map_err(refuse)?;
+    let query = super::fleet_drill::DrillQuery::new(given[2], given[3], given[0], given[1], limit)
+        .map_err(refuse)?;
+    let now = Utc::now();
+    let (known, silent): (Vec<String>, Vec<String>) = {
+        let center = state.center.lock();
+        let known = center.registry.records();
+        (
+            known
+                .iter()
+                .map(|r| r.member.clone())
+                .filter(|member| readable.admits(member))
+                .collect(),
+            center.registry.silent(now, state.missed),
+        )
+    };
+    let members =
+        members_to_ask(given[5], &known, state.drill.settings.max_members).map_err(refuse)?;
+    if let Some(member) = members.iter().find(|m| !readable.admits(m)) {
+        return Err(not_reached(member));
+    }
+    let mut due = Vec::new();
+    let mut asked = Vec::with_capacity(members.len());
+    let mut relayed = Vec::new();
+    for member in &members {
+        // A member the center has a path to is pulled; one it has none to
+        // is asked when it checks in for asks, and is unreachable
+        // otherwise.
+        if !known.contains(member) {
+            asked.push(Asked::unreachable(
+                member,
+                "the center holds no heartbeat of it",
+            ));
+        } else if silent.contains(member) {
+            asked.push(Asked::unreachable(member, "it is silent"));
+        } else if state
+            .drill
+            .relay
+            .checks_in(member, std::time::Instant::now())
+            && state.drill.path(member).is_err()
+        {
+            relayed.push(member.clone());
+        } else {
+            due.push(asked.len());
+            asked.push(Asked::late(member));
+        }
+    }
+    let record = AuditRecord {
+        at: now,
+        asker,
+        peer,
+        call_id: query.call_id.clone(),
+        filter: query.filter.clone(),
+        after: query.after,
+        before: query.before,
+        members,
+    };
+    let audit = Arc::clone(&state.audit);
+    Ok(PlannedDrill {
+        query,
+        asked,
+        due,
+        relayed,
+        record: Box::new(move || {
+            audit.lock().append(&record).map_err(|e| {
+                tracing::error!("fleet center: the audit record could not be written: {e}");
+                Problem::detailed(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the center could not write the audit record of this drill-down, so it asked \
+                     no member",
+                )
+            })?;
+            Ok(Vec::new())
+        }),
+    })
+}
+
+/// Queue an ask of `query` for each of `relayed`, and return the id of the
+/// drill-down the center keeps for their answers; `None` when none is
+/// relayed. A member whose ask is refused goes to `asked`.
+fn send_asks(
+    state: &CenterState,
+    asker: &str,
+    query: &super::fleet_drill::DrillQuery,
+    relayed: &[String],
+    asked: &mut Vec<super::fleet_dialogs::Asked>,
+) -> Result<Option<String>, crate::output::api::Problem> {
+    if relayed.is_empty() {
+        return Ok(None);
+    }
+    let relay = &state.drill.relay;
+    let now = std::time::Instant::now();
+    let id = relay.open(asker, query, now).map_err(|e| {
+        crate::output::api::Problem::detailed(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e)
+    })?;
+    for member in relayed {
+        if let Err(why) = relay.ask(&id, member, now, Utc::now()) {
+            asked.push(super::fleet_dialogs::Asked::unreachable(member, &why));
+        }
+    }
+    Ok(Some(id))
+}
+
+/// `GET /v1/fleet/audit`: the audit record of drill-downs, newest first.
+/// Needs scope `admin`: it names who asked for which call.
+async fn audit(
+    axum::extract::State(state): axum::extract::State<CenterState>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Result<axum::response::Response, crate::output::api::Problem> {
+    let read = plan_audit(&state, &headers, &uri)?;
+    Ok(crate::output::api::json_answer(
+        crate::output::api::run_json_work(read).await?,
+    ))
+}
+
+/// The read of the audit rows `uri` asks for, or why it is refused.
+/// Parameters: `from` (included) and `to` (not included) as RFC 3339 times,
+/// and `limit` (100 when absent, at most
+/// [`super::fleet_dialogs::MAX_AUDIT_ROWS`]).
+fn plan_audit(
+    state: &CenterState,
+    headers: &axum::http::HeaderMap,
+    uri: &axum::http::Uri,
+) -> Result<crate::output::api::JsonWork, crate::output::api::Problem> {
+    use crate::output::api::Problem;
+    use axum::http::StatusCode;
+    let token =
+        crate::output::api::verify_bearer(&state.verifier, headers, crate::auth::SCOPE_ADMIN)?;
+    let refuse = |why: String| Problem::detailed(StatusCode::BAD_REQUEST, why);
+    let pairs = query_pairs(uri)?;
+    let given =
+        super::fleet_drill::named_params(&pairs, &["from", "to", "limit"]).map_err(refuse)?;
+    let mut times = [None, None];
+    for (at, name) in ["from", "to"].into_iter().enumerate() {
+        if let Some(text) = given[at] {
+            let time =
+                crate::cursor::parse_instant(text).map_err(|e| refuse(format!("{name}: {e}")))?;
+            times[at] = Some(time);
+        }
+    }
+    let max = super::fleet_dialogs::MAX_AUDIT_ROWS;
+    let limit = super::fleet_drill::limit_param(given[2])
+        .map_err(refuse)?
+        .unwrap_or(100);
+    if !(1..=max).contains(&limit) {
+        return Err(refuse(format!("limit {limit} is outside 1 to {max}")));
+    }
+    let audit = Arc::clone(&state.audit);
+    let retention_days = state.audit_retention_days;
+    Ok(Box::new(move || {
+        let (rows, more) = audit
+            .lock()
+            .rows(times[0], times[1], &token.members, limit)
+            .map_err(|e| {
+                tracing::error!("fleet center: {e}");
+                Problem::detailed(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "the audit record cannot be read",
+                )
+            })?;
+        let answer = serde_json::json!({
+            "retention_days": retention_days,
+            "count": rows.len(),
+            "more": more,
+            "records": rows,
+        });
+        Ok(answer.to_string().into_bytes())
+    }))
 }
 
 /// `GET /v1/fleet/members/{id}/history`: the heartbeats the center holds
@@ -4681,6 +5311,23 @@ fn upkeep_pass(
         for member in apply_retention(&mut center, now, state.retention_hours) {
             silent.remove(&member);
         }
+        let kept: BTreeSet<String> = center
+            .registry
+            .records()
+            .iter()
+            .map(|r| r.member.clone())
+            .collect();
+        drop(center);
+        state.drill.retain(&kept);
+        match state.audit.lock().trim(now, state.audit_retention_days) {
+            Ok(0) => {}
+            Ok(gone) => tracing::info!(
+                "fleet center: {gone} drill-down audit record(s) past --audit-retention-days {} \
+                 removed",
+                state.audit_retention_days
+            ),
+            Err(e) => tracing::warn!("fleet center: retention of the audit record: {e}"),
+        }
     }
     silent
 }
@@ -4853,6 +5500,7 @@ mod tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"node_name": "edge-a"}),
             calls: None,
+            drill: None,
         })
     }
 
@@ -5730,6 +6378,11 @@ mod tests {
 #[path = "fleet_center_ops_tests.rs"]
 mod ops_tests;
 
+/// Who reads a center's routes, and the bound on its pulls.
+#[cfg(test)]
+#[path = "fleet_center_drill_tests.rs"]
+mod drill_tests;
+
 /// One behavior each, by category, for the center's rules (SUCCESS, FAILURE,
 /// EDGE). The routes are driven in process through the router the center
 /// serves, with no socket; the rules through their functions.
@@ -5758,6 +6411,7 @@ mod behavior_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"node_name": "edge-a"}),
             calls: None,
+            drill: None,
         })
     }
 
@@ -5848,6 +6502,27 @@ mod behavior_tests {
             history_max_bytes: None,
             #[cfg(feature = "fleet-store")]
             filing: Arc::new(parking_lot::Mutex::new(())),
+            drill: Arc::new(crate::app::fleet_dialogs::DrillCenter::new(
+                crate::app::fleet_dialogs::DrillSettings {
+                    token_dir: Some(dir.to_path_buf()),
+                    ca_file: None,
+                    timeout: std::time::Duration::from_secs(2),
+                    max_members: 2,
+                    allow_loopback: true,
+                    ask_ttl: std::time::Duration::from_secs(
+                        crate::app::fleet_asks::DEFAULT_ASK_TTL_SECS,
+                    ),
+                },
+            )),
+            audit: Arc::new(parking_lot::Mutex::new(
+                crate::app::fleet_dialogs::Audit::open(
+                    &dir.join("center.store.audit"),
+                    test_keys(1),
+                    Utc::now(),
+                    365,
+                )?,
+            )),
+            audit_retention_days: 365,
         })
     }
 
@@ -7518,11 +8193,23 @@ mod behavior_tests {
         dns: Option<&str>,
         auth: &str,
     ) -> Result<(u16, String), TestError> {
+        call_with_cert(st, dns, ("POST", "/v1/fleet/ingest"), auth, line()).await
+    }
+
+    /// `body` to the route of `at`, a method and a path, by `auth` over a connection whose
+    /// certificate names `dns`, or that holds none.
+    pub(super) async fn call_with_cert(
+        st: &CenterState,
+        dns: Option<&str>,
+        at: (&str, &str),
+        auth: &str,
+        body: Vec<u8>,
+    ) -> Result<(u16, String), TestError> {
         let mut req = axum::http::Request::builder()
-            .method("POST")
-            .uri("/v1/fleet/ingest")
+            .method(at.0)
+            .uri(at.1)
             .header("authorization", auth)
-            .body(axum::body::Body::from(line()))?;
+            .body(axum::body::Body::from(body))?;
         req.extensions_mut()
             .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
                 [127, 0, 0, 1],
@@ -9512,6 +10199,7 @@ mod heartbeat_rows_tests {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com", "seq": seq}),
             calls: None,
+            drill: None,
         }))
     }
 
@@ -12628,6 +13316,16 @@ mod correlated_route_tests {
             "/v1/fleet/alerts" => ("/v1/fleet/alerts", true, None),
             "/metrics" => ("/metrics", false, None),
             "/v1/inventory" => ("/v1/inventory", false, None),
+            "/v1/fleet/dialogs" => (
+                "/v1/fleet/dialogs?call_id=a%40x&from=2026-12-19T10:00:00Z&to=2026-12-19T11:00:00Z",
+                true,
+                Some(
+                    "/v1/fleet/dialogs?call_id=a%40x&from=2026-12-19T10:00:00Z\
+                     &to=2026-12-19T11:00:00Z&member=west-a",
+                ),
+            ),
+            // Holds the drill-downs the walk asked just before.
+            "/v1/fleet/audit" => ("/v1/fleet/audit", true, None),
             _ => return None,
         })
     }
@@ -12700,7 +13398,8 @@ mod correlated_route_tests {
                     iat_unix: Utc::now().timestamp(),
                     exp_unix: Utc::now().timestamp() + 3600,
                     audience: crate::auth::AUDIENCE_FLEET,
-                    scope: crate::auth::SCOPE_FULL,
+                    // It reaches every route the walk asks.
+                    scope: crate::auth::SCOPE_ADMIN,
                     members,
                 },
             ))

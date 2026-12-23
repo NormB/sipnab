@@ -177,6 +177,13 @@ const WITHOUT_IDENTITY: &[(&str, &str)] = &[
          build can do, not what the capture holds",
     ),
     (
+        "/v1/fleet/drill",
+        "a fleet center's question, answered to a fleet-drill token only, \
+         from memory and from the capture files of the fleet history: the \
+         answer says what it holds (`holds`), and each dialog in it names \
+         its own frame",
+    ),
+    (
         "/v1/filters",
         "the MCP `list_named_filters` tool is source-independent and answers \
          the same document: the [filters] table read from the config file at \

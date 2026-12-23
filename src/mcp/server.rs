@@ -11823,6 +11823,7 @@ mod tests {
             capture_interfaces: Vec::new(),
             capture_meter: None,
             started_at: std::time::Instant::now(),
+            fleet_history: None,
             persistence_gate: Arc::new(crate::output::persistence::PersistenceGate::new(false)),
             tfps: Default::default(),
             actions: Default::default(),

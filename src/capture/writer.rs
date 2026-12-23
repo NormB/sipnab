@@ -1454,6 +1454,34 @@ fn rotated_path(base: &Path, sequence: u32) -> PathBuf {
     parent.join(format!("{stem}_{sequence:05}.{ext}"))
 }
 
+/// Whether the file named `name` is `base` itself or one of its rotations
+/// (`rotated_path`): `output.pcap`, or `output_00001.pcap` with five or
+/// more digits.
+///
+/// The one rule for which files a `-O` base wrote, so the fleet history's
+/// pruning ([`crate::app::fleet_drill::prune`]) and its drill-down read
+/// exactly the names this writer gives and no other file in the directory.
+#[must_use]
+pub fn is_rotation_of(base: &Path, name: &str) -> bool {
+    if base.file_name().and_then(|n| n.to_str()) == Some(name) {
+        return true;
+    }
+    let stem = base
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("capture");
+    let ext = base.extension().and_then(|s| s.to_str()).unwrap_or("pcap");
+    let Some(digits) = name
+        .strip_prefix(stem)
+        .and_then(|rest| rest.strip_prefix('_'))
+        .and_then(|rest| rest.strip_suffix(ext))
+        .and_then(|rest| rest.strip_suffix('.'))
+    else {
+        return false;
+    };
+    digits.len() >= 5 && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// Bytes in the unit every `filesize:N` condition counts in.
 ///
 /// **MiB, not MB**, and the same judgement `-B/--buffer` records: the help
@@ -1935,6 +1963,38 @@ mod tests {
             PathBuf::from("/tmp/output_00042.pcap")
         );
         Ok(())
+    }
+
+    /// The fleet history reads and prunes the base and its numbered
+    /// rotations, and no other file of the directory.
+    #[test]
+    fn rotation_names_are_the_base_and_its_numbered_files_only() {
+        let base = Path::new("/var/sipnab/out.pcap");
+        for name in ["out.pcap", "out_00001.pcap", "out_123456.pcap"] {
+            assert!(
+                is_rotation_of(base, name),
+                "{name} is a file the writer names"
+            );
+        }
+        for name in [
+            "out_0001.pcap",
+            "out_00001.pcapng",
+            "out_0000a.pcap",
+            "other_00001.pcap",
+            "out_00001.pcap.gz",
+            "out.pcap.bak",
+            "out__00001.pcap",
+        ] {
+            assert!(
+                !is_rotation_of(base, name),
+                "{name} is no file the writer names"
+            );
+        }
+        assert!(
+            rotated_path(base, 7).file_name().and_then(|n| n.to_str()) == Some("out_00007.pcap")
+                && is_rotation_of(base, "out_00007.pcap"),
+            "the rule reads back the name rotated_path gives"
+        );
     }
 
     /// A base path without an extension gets the default `.pcap` appended.

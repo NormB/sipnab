@@ -7500,7 +7500,7 @@ only.
 | `--api-token-ttl <SECS>` | Lifetime of a minted token. Default `3600`. |
 | `--mint-token` | Sign a token with the first configured key, print it, and exit. Starts no capture and no server. |
 | `--token-id <ID>` | The token's `id`, used later for revocation. Defaults to a generated id. Each token also carries its mint time and a `jti` of its own. |
-| `--token-scope <SCOPE>` | `full` (default), `metrics`, `actions`, `admin`, `audio` or `inventory` for the REST API; `fleet-report`, `fleet-admin`, `inventory` or `full` for a fleet center. See **Scope** below. |
+| `--token-scope <SCOPE>` | `full` (default), `metrics`, `actions`, `admin`, `audio`, `inventory` or `fleet-drill` for the REST API; `fleet-report`, `fleet-admin`, `inventory` or `full` for a fleet center. See **Scope** below. |
 | `--token-audience <AUDIENCE>` | `fleet` for a fleet center's token; `fleet-report` and `fleet-admin` are always `fleet`. Without it, the audience of the signing key's surface. |
 | `--api-revoked-file <FILE>` | Denylist, one entry per line: a token id, `jti:<jti>`, or `<id> not-before=<RFC 3339 time>` (blanks and `#` comments ignored). See [Revocation](auth.md#revocation). |
 
@@ -7508,13 +7508,14 @@ only.
 
 | Scope | Reaches | Mint it for |
 |---|---|---|
-| `full` (default) | Every read route and `/metrics`. Not the action routes (`/v1/tfps/ban`, `/v1/tfps/unban`, `/v1/actions/revert`) and not the live-audio routes (`/v1/calls/live`). On a fleet center it reads the call records, `GET /v1/fleet/calls`, and the legs joined across members, `GET /v1/fleet/correlated`. | A dashboard or script that reads calls and streams. |
+| `full` (default) | Every read route and `/metrics`. Not the action routes (`/v1/tfps/ban`, `/v1/tfps/unban`, `/v1/actions/revert`) and not the live-audio routes (`/v1/calls/live`). On a fleet center it reads the call records, `GET /v1/fleet/calls`, the legs joined across members, `GET /v1/fleet/correlated`, and, from 0.5.303, drill-downs into members, `GET /v1/fleet/dialogs`. | A dashboard or script that reads calls and streams. |
 | `metrics` | `GET /metrics` only. Every other route returns `401`. | A Prometheus scrape job. |
 | `actions` | Everything `full` reaches, plus the action routes that ask TFPS to ban or unban a source. The run must also enable them with `--allow-action tfps:rest`. It lifts only the bans it placed. | The system that decides to block a source. |
-| `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. | An operator who must be able to lift any ban. |
+| `admin` | Everything `actions` reaches, and it also lifts a ban another caller placed. On a fleet center, from 0.5.303, it reads the audit record of drill-downs, `GET /v1/fleet/audit`. | An operator who must be able to lift any ban. |
 | `audio` | The live-audio routes a `live_audio` vCon rule serves, and nothing else. | A speech-to-text consumer. |
 | `inventory` | `GET /v1/inventory` only. Every other route returns `401`. `full` reaches the inventory too. On a fleet center it also reads `GET /v1/fleet/members` and a member's heartbeats, `GET /v1/fleet/members/{id}/history`, the traffic and alerts from its members' rollups, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and not the call records: `GET /v1/fleet/calls` answers it `401`. | A fleet controller running [`sipnab fleet inventory`](fleet.md). |
-| `fleet-report` | Nothing on this API: every route returns `401`, and the token's audience is `fleet`. A fleet center's `POST /v1/fleet/ingest`, which no other scope reaches. | A fleet member reporting to [a fleet center](fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
+| `fleet-report` | Nothing on this API: every route returns `401`, and the token's audience is `fleet`. A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, which no other scope reaches. | A fleet member reporting to [a fleet center](fleet.md#run-a-fleet-center), minted with the center's key and the member's name as `--token-id`. |
+| `fleet-drill` | `GET /v1/fleet/drill` only, which no other scope reaches. Every other route returns `401`. From 0.5.303. | A fleet center's [drill-down](fleet.md#drill-into-a-call-the-center-does-not-hold) into this instance, minted with this instance's own key. |
 
 The `read` scope is for MCP tokens. Minting it with `--api-signing-key`
 refuses.
@@ -24783,9 +24784,9 @@ This applies to root runs and to unprivileged runs set up with
 | `--syslog` | -- | off | 0.3.0 | Send alerts to syslog. Config: `[security] alert` |
 | `--mint-token` | -- | off | 0.4.3 | Mint a signed bearer token from the first configured signing key (API or MCP), print it to stdout, and exit (no capture/servers). See [`auth.md`](./auth.md). |
 | `--token-id` | `<ID>` | -- | 0.4.3 | Token id for `--mint-token`, used for revocation. Defaults to a generated id. Each token also carries its mint time (`iat`) and a `jti` of its own, which a revocation entry `jti:<jti>` names. |
-| `--token-scope` | `<full\|metrics\|read\|actions\|admin\|audio\|inventory\|fleet-report\|fleet-admin>` | `full` | 0.5.59 | Scope for `--mint-token`. `metrics` reaches `GET /metrics` and returns `401` everywhere else — mint one for a scrape job rather than a credential that also reads `/v1/dialogs` and the message bodies underneath. `read` is the MCP counterpart: it reaches the tools annotated read-only and refuses every tool that writes or replaces state (`export_capture`, `open_capture`, `shutdown_server`, `tfps_ban` and the rest; `tools/list` marks each one with `readOnlyHint: false`). `actions` reaches everything `full` does plus the actions that change another system, such as TFPS ban and unban, where the server enabled them with [`--allow-action`](#security); a `full` token never reaches an action. A ban belongs to the caller that placed it, so an `actions` token lifts only its own bans; `admin` reaches everything `actions` does and also lifts a ban another caller placed. `audio` reaches the REST API's live call audio routes (`GET /v1/calls/live`, `GET /v1/calls/live/events` and `GET /v1/calls/{call_id}/audio`) and nothing else, and no other scope reaches them. `inventory` reaches the REST API's `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, and nothing else, for [`sipnab fleet inventory`](fleet.md). `fleet-report` reaches a fleet center's `POST /v1/fleet/ingest` and nothing else, and no other scope reaches it: the token's `--token-id` is the member's name ([Run a fleet center](fleet.md#run-a-fleet-center)). A cross-surface mint fails at mint time, so sipnab refuses `metrics`, `audio`, `inventory` and `fleet-report` with MCP and `read` with the REST API rather than issuing them and then rejecting them. |
+| `--token-scope` | `<full\|metrics\|read\|actions\|admin\|audio\|inventory\|fleet-report\|fleet-admin\|fleet-drill>` | `full` | 0.5.59 | Scope for `--mint-token`. `metrics` reaches `GET /metrics` and returns `401` everywhere else — mint one for a scrape job rather than a credential that also reads `/v1/dialogs` and the message bodies underneath. `read` is the MCP counterpart: it reaches the tools annotated read-only and refuses every tool that writes or replaces state (`export_capture`, `open_capture`, `shutdown_server`, `tfps_ban` and the rest; `tools/list` marks each one with `readOnlyHint: false`). `actions` reaches everything `full` does plus the actions that change another system, such as TFPS ban and unban, where the server enabled them with [`--allow-action`](#security); a `full` token never reaches an action. A ban belongs to the caller that placed it, so an `actions` token lifts only its own bans; `admin` reaches everything `actions` does and also lifts a ban another caller placed. `audio` reaches the REST API's live call audio routes (`GET /v1/calls/live`, `GET /v1/calls/live/events` and `GET /v1/calls/{call_id}/audio`) and nothing else, and no other scope reaches them. `inventory` reaches the REST API's `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, and nothing else, for [`sipnab fleet inventory`](fleet.md). `fleet-report` reaches a fleet center's `POST /v1/fleet/ingest` and nothing else, and no other scope reaches it: the token's `--token-id` is the member's name ([Run a fleet center](fleet.md#run-a-fleet-center)). A cross-surface mint fails at mint time, so sipnab refuses `metrics`, `audio`, `inventory` and `fleet-report` with MCP and `read` with the REST API rather than issuing them and then rejecting them. |
 | `--token-members` | `<PATTERNS>` | every member | Unreleased | The fleet members a center's reader token reaches: patterns, comma-separated or the flag repeated, in which `*` stands for any run of characters and `?` for one (`edge-*`). Each reader route of the center answers about those members only, and `403` about another. Takes `--token-audience fleet` with `--token-scope inventory` or `full`. See [Scope a reader to some members](fleet.md#scope-a-reader-to-some-members). |
-| `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | 0.5.301 | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory` or `full` reader needs it. An instance's REST API refuses a `fleet` token. |
+| `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | 0.5.301 | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory`, `full` or, from 0.5.303, `admin` reader needs it. An instance's REST API refuses a `fleet` token. |
 
 **Examples**
 - `sipnab -N -I capture.pcap --no-hep-parse --report` — read HEP datagrams as plain UDP when your config file sets `[capture] hep_parse = true`
@@ -25537,6 +25538,13 @@ It exits `0` when every instance answered and there is no finding, `1` when an i
 - `--sandbox <off|best-effort|required>`: bound the files the center can reach with Landlock, after it drops privileges: the directory of `--store` (the store, its intake and its history) and the directory of `--revoked-file`. Default `best-effort`: install what the kernel supports and serve either way, with a warning when nothing is in force. `required` refuses to start without the sandbox; `off` installs none. With `--alert-exec` the center installs none, because its command would run inside it: `best-effort` warns and `required` refuses to start. Every `sipnab fleet` command also sets no-new-privs. Since 0.5.303.
 - `--history-max-gib <GIB>`: the most GiB the history store holds, 0 to 1048576. Default `0`, no bound. Past it the center removes the oldest day of call records, rollups and heartbeats, then the next, logging each; it never removes today's files, and when they alone are over the bound it files nothing more until they are within it, so members wait. A build without the history store does not use it.
 - `--intake-high-water-mib <MIB>`: the most MiB of acknowledged call records and rollups the intake holds while they wait for a filing, 1 to 65536. Default `64`. Past it the center answers a batch that holds any with `503` and `Retry-After` and keeps taking heartbeats; one member holds at most a quarter of it. The center removes no record it acknowledged for room. Since 0.5.301.
+- `--drill-token-dir <DIR>`: the members' drill tokens, `<member>.token`, each the `fleet-drill` token that member's own key minted, readable by this user only. The center pulls a drill-down only from a member with a file here. Default: none, and the center pulls no member. From 0.5.303.
+- `--drill-ca-file <FILE>`: a PEM CA file to trust for the members' REST API certificates instead of the host's bundle. The center refuses to start when it does not load. From 0.5.303.
+- `--drill-timeout-secs <SECS>`: seconds one drill-down waits for each member to connect and answer, 1 to 120. Default `20`. From 0.5.303.
+- `--drill-max-members <N>`: the most members one drill-down asks, 1 to 1000. Default `50`. The center refuses a question that would ask more with `400`. From 0.5.303.
+- `--drill-allow-loopback`: pull members whose `<member>.url` resolves to loopback, as when the center and its members share one host. Link-local, unspecified and multicast addresses stay refused. From 0.5.303.
+- `--ask-ttl-secs <SECS>`: seconds a relayed ask waits for its member's answer, 10 to 600. Default `120`. A member not answered by then is `timed_out`. From 0.5.303.
+- `--audit-retention-days <DAYS>`: days of drill-down audit records the center keeps in `<store>.audit`, sealed under the store key, 1 to 3650. Default `365`. From 0.5.303.
 - `--user <USER>`: started as root, read the key files and bind the listener, then serve as this user. Default `nobody`. The store, its directory and the history beside it must be this user's, or the center refuses to start ([Run the center as a service](fleet.md#run-the-center-as-a-service)). Since 0.5.256.
 - `--no-priv-drop`: started as root, stay root. One warning line says so. Since 0.5.256.
 
@@ -25597,6 +25605,18 @@ They exit `0` when the center answered whole, `1` when it left a file unread, re
 - `--window-secs <SECS>`: how long after the call ended the center still searches for a leg's record, 60 to 604800 seconds. Default `86400`. The center searches by the call's own time, so it finds a record delivered late. From 0.5.302 on: a 0.5.301 center reads it as the receive time searched on each side of the call's record, 60 to 86400 seconds, default `3600`.
 
 It exits `0` when the center answered whole, `1` when it holds no such record, left a file unread, refused the question or did not answer, and `2` when it cannot use the center file. [Follow a call to its other legs on other members](fleet.md#follow-a-call-to-its-other-legs-on-other-members) is the how-to.
+
+`sipnab fleet dialogs` asks a fleet center to drill into its members for the calls of a window (`GET /v1/fleet/dialogs`): each member answers from its memory and, with `[fleet] drill_history`, from its capture files, and the answer lists every member asked as `answered`, `aged_out`, `unreachable`, `pending` or `timed_out`. It takes `--center`, `--json`, `--timeout`, `--tls-profile`, `--user` and `--no-priv-drop` as `sipnab fleet traffic` does, with a center file whose token is of scope `full`, and:
+
+- `--from <TIME>` and `--to <TIME>`: the window, RFC 3339, of at most a day. Required without `--drill-id`.
+- `--call-id <CALL_ID>`: the Call-ID asked for.
+- `--filter <EXPR>`: a filter expression the dialogs must match. `--call-id`, `--filter` or both.
+- `--member <MEMBER>`: ask this member only (repeatable). Default: every member, at most the center's `--drill-max-members`.
+- `--limit <N>`: the most dialogs each member lists, 1 to 100. Default `20`.
+- `--drill-id <ID>`: collect the answers of a drill-down asked before, by the `drill_id` its answer printed, in place of the window and the question. Only the token that asked collects.
+- `--wait-secs <SECS>`: seconds the center waits for the members it asks through the relay, 0 to its `--ask-ttl-secs`. Default: its `--drill-timeout-secs`.
+
+It exits `0` when every member asked answered whole or aged out, `1` when the answer is `partial` (a member unreachable, pending or timed out, or its answer incomplete), the center refused the question or did not answer, and `2` when it cannot use the center file. From 0.5.303. [Drill into a call the center does not hold](fleet.md#drill-into-a-call-the-center-does-not-hold) is the how-to.
 
 ## G.729 tables (`sipnab g729`)
 
@@ -29254,12 +29274,12 @@ A `--mint-token` run asked for a fleet center's token with an MCP signing key.
 
 **Exit code:** 2.
 
-### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_FULL} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
+### `--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, {SCOPE_INVENTORY}, {SCOPE_FULL}, {SCOPE_ADMIN} or {SCOPE_FLEET_ADMIN}: a fleet center serves no route for {scope}`
 
 A fleet center has no route the asked scope reaches.
 
 **What to do:** Mint `fleet-report` for a member, `inventory` or `full` for a
-reader.
+reader, and, from 0.5.303, `admin` for the audit record of drill-downs.
 
 **Exit code:** 2.
 
@@ -31829,6 +31849,106 @@ the newest 1000, and the member removed older ones.
 
 **What to do:** Read the refusals logged before it, and fix their cause.
 
+### `[fleet] advertise_url is longer than {MAX_ADVERTISE_URL_BYTES} bytes`
+
+`[fleet] advertise_url` holds more than 2048 bytes.
+
+**What to do:** Give the URL of the member's REST API alone, with no path or
+query.
+
+**Exit code:** 1.
+
+### `[fleet] advertise_url {url}: plain HTTP is refused except to loopback, because the center's drill token and the calls it asks for would cross the network unencrypted; use https://`
+
+`[fleet] advertise_url` is `http://` to another machine. A center refuses a
+heartbeat that advertises such a URL for the same reason.
+
+**What to do:** Serve the member's REST API over TLS (`--api-tls-cert`,
+`--api-tls-key`) and give an `https://` URL.
+
+**Exit code:** 1.
+
+### `[fleet] history_hours {hours} is outside 1 to {MAX_HISTORY_HOURS}`
+
+`[fleet] history_hours` is 0 or over 168, a week.
+
+**What to do:** Give the hours of capture files the member keeps for a
+drill-down, 1 to 168. The default is 24.
+
+**Exit code:** 1.
+
+### `[fleet] drill_max_mib {mib} is outside 1 to {MAX_MAX_MIB}`
+
+`[fleet] drill_max_mib` is 0 or over 4096.
+
+**What to do:** Give the MiB of capture files one drill-down reads, 1 to
+4096. The default is 64.
+
+**Exit code:** 1.
+
+### `fleet history: '{}' is past [fleet] history_hours {} and could not be deleted: {why}`
+
+A warning. With `[fleet] drill_history`, the member deletes the capture
+files of its `-O` base last written more than `history_hours` ago, and the
+member could not delete one of them. The member tries again a minute later, and the
+capture goes on.
+
+**What to do:** Check the file's directory permissions and owner: the
+member's user must be able to delete files there.
+
+### `fleet history: the directory of '{}' cannot be read to prune it: {e}`
+
+A warning. The member could not list the directory of its `-O` base to find
+capture files past `[fleet] history_hours`. It deleted nothing, and the
+member tries again a minute later.
+
+**What to do:** Check that the directory exists and that the member's user
+can read it.
+
+### `fleet member: the check-in for asks did not start: {e}`
+
+A warning. The member could not start the thread that checks in for relayed
+asks. It reports heartbeats as before, and the center cannot ask it through
+the relay.
+
+**What to do:** Restart the run. The rest of the message says what the
+system refused, most often a limit on threads.
+
+### `fleet member: the check-in for asks failed: {why}; it is tried again every {} s`
+
+A warning, written once until the check-in works again. With `[fleet]
+answer_asks`, the member could not hold `GET /v1/fleet/asks` open at its
+center. The rest of the message says why: one of the reasons below.
+
+**What to do:** Fix what the reason names. A center of 0.5.300 or earlier
+has no such route and answers `404`: upgrade the center, or remove
+`answer_asks`.
+
+### `the center answered HTTP {status}: {}`
+
+A reason after `fleet member: the check-in for asks failed:` or `fleet
+member: the answer to ask`: the center refused the check-in or the answer,
+with the start of its answer.
+
+**What to do:** For `401`, mint the member's `fleet-report` token again
+with the center's key. For `429`, another process checks in with the same
+token: run one member for each token. For `404` on an answer, the ask was
+past `--ask-ttl-secs`, and the member loses only that answer.
+
+### `the center's asks are larger than {MAX_ASKS_BYTES} bytes`
+
+A reason after `fleet member: the check-in for asks failed:`: the center's
+answer to the check-in is over 256 KiB, more than a full queue of asks.
+
+**What to do:** Check that `report_url` names a sipnab fleet center.
+
+### `fleet member: the answer to ask {} did not reach the center: {e}`
+
+A warning. The member answered a relayed ask and could not send the answer.
+The drill-down shows the member `pending`, then `timed_out`.
+
+**What to do:** Fix what the rest of the message names, then ask again.
+
 ## Fleet center (`sipnab fleet serve`)
 
 `sipnab fleet serve` prints these messages, and answers a member with some of
@@ -32928,6 +33048,253 @@ The `detail` of a `400` from `GET /v1/fleet/members`: `member` is no member
 id.
 
 **What to do:** Give the id the member's token carries.
+
+### `--drill-token-dir '{}' is not a directory`
+
+The path `--drill-token-dir` names does not exist or is a file. The message
+follows `sipnab fleet serve:`.
+
+**What to do:** Create the directory, holding `<member>.token` and
+`<member>.url` for each member to pull, or give its path.
+
+**Exit code:** 2.
+
+### `{MAX_DRILLS_AT_ONCE} drill-downs run now, the most the center runs at once; ask again shortly`
+
+The `detail` of a `429` from `GET /v1/fleet/dialogs`: 4 drill-downs run now,
+and the center runs no more at once.
+
+**What to do:** Ask again once one of them has answered, within
+`--drill-timeout-secs`.
+
+### `{} members would be asked and one drill-down asks at most {max} (--drill-max-members); name them with member=`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs`: the question names no
+`member`, and the center holds more members than `--drill-max-members`
+(default 50).
+
+**What to do:** Name the members to ask, `--member` on `sipnab fleet
+dialogs` or `member=` on the route, or start the center with a larger
+`--drill-max-members`.
+
+### `member must be a comma-separated list of member ids; {:?} is not one`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs`: an entry of `member`
+is not a member's name. The message quotes at most 64 characters of it.
+
+**What to do:** Give the members' token ids, as `GET /v1/fleet/members` lists
+them, separated by commas.
+
+### `member {member} is named twice`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs`: `member` names one
+member more than once.
+
+**What to do:** Name each member once.
+
+### `the window is {span} s; one drill-down asks for at most {MAX_WINDOW_SECS} s`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+`GET /v1/fleet/drill`: `from` to `to` spans more than a day.
+
+**What to do:** Ask for a window of at most 86400 seconds, and ask again for
+the rest.
+
+### `limit {} is outside 1 to {MAX_LIMIT}`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+`GET /v1/fleet/drill`: `limit` is 0 or over 100.
+
+**What to do:** Give a `limit` from 1 to 100. The default is 20.
+
+### `{name} must be 1 to {max} characters`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+`GET /v1/fleet/drill`: `call_id` (at most 512 characters) or `filter` (at
+most 2048) is empty or longer.
+
+**What to do:** Give the whole Call-ID, or a shorter filter.
+
+### `{name} holds a control character`
+
+The `detail` of a `400` from `GET /v1/fleet/dialogs` or a member's
+`GET /v1/fleet/drill`: `call_id` or `filter` holds a control character, such
+as a line break.
+
+**What to do:** Remove it. A Call-ID never holds one.
+
+### `fleet center: the audit record could not be written: {e}`
+
+The center could not append a drill-down to its audit record, beside
+`--store`, so it asked no member. It answers `503` with `the center could not
+write the audit record of this drill-down, so it asked no member`.
+
+**What to do:** Check the disk and the permissions of the directory of
+`--store`, then ask again.
+
+### `fleet center: {e}`
+
+The center could not read its audit record for `GET /v1/fleet/audit`, and
+answered `503` with `the audit record cannot be read`. The rest of the
+message says why.
+
+**What to do:** Fix what the rest of the message names. An entry below
+covers each reason the audit record gives.
+
+### `fleet center: retention of the audit record: {e}`
+
+A warning. The center could not drop the drill-downs older than
+`--audit-retention-days` from its audit record. It keeps them and tries
+again at its next sweep.
+
+**What to do:** Fix what the rest of the message names: most often the disk
+beside `--store`.
+
+### `the audit record '{shown}': {e}`
+
+The center could not read or write its audit record, `<store>.audit`. The
+message follows `fleet center:` or `sipnab fleet serve:`.
+
+**What to do:** Check the file and its directory: they belong to the
+center's user. Restore the file from a backup if a line of it does not open.
+
+### `the audit record '{}' can be read or written by other users (mode {:04o}); chmod 600 it`
+
+The audit record, `<store>.audit`, has group or other permission bits. It
+names who asked for which calls, so the center does not use it.
+
+**What to do:** Run `chmod 600` on the file.
+
+### `the center holds no fleet-drill token for it: {} is missing`
+
+A member's reason for `unreachable` in a drill-down: `--drill-token-dir`
+holds no `<member>.token` for it.
+
+**What to do:** Mint a `fleet-drill` token with the member's API signing
+key and put it in the directory as `<member>.token`, mode 0600.
+
+### `it advertises {advertised}, not the {url} the center pins for it in {}; the center pulls only the pinned URL`
+
+A member's reason for `unreachable` in a drill-down: its heartbeat's
+`[fleet] advertise_url` is not the URL in `<member>.url`. The center never
+follows a URL a member claims.
+
+**What to do:** Find out why the member's URL changed. If the change is
+yours, write the new URL in `<member>.url`.
+
+### `{} is writable by other users; the center pulls from no URL another user can change`
+
+A member's reason for `unreachable` in a drill-down: `<member>.url` has
+group or other write permission.
+
+**What to do:** Run `chmod 644` (or `600`) on the file.
+
+### `{} is over {MAX_URL_FILE_BYTES} bytes; it holds one URL`
+
+A member's reason for `unreachable` in a drill-down: `<member>.url` holds
+more than 4096 bytes.
+
+**What to do:** Write the member's URL alone, on one line.
+
+### `'{}' resolves to {ip}, a link-local, unspecified or multicast address, which the center never pulls from`
+
+A member's reason for `unreachable` in a drill-down: the host of its pinned
+URL resolves to an address no member's REST API serves on, such as
+`169.254.169.254`, where most clouds serve metadata.
+
+**What to do:** Check the URL in `<member>.url` and the host's DNS record.
+
+### `'{}' resolves to {ip}, a cloud metadata service, which the center never pulls from`
+
+A member's reason for `unreachable` in a drill-down: the host of its pinned
+URL resolves to an address where a cloud provider serves a host's own
+credentials or configuration, such as `100.100.100.200`.
+
+**What to do:** Check the URL in `<member>.url` and the host's DNS record.
+
+### `'{}' resolves to {ip}, a loopback address; the center pulls there only with --drill-allow-loopback`
+
+A member's reason for `unreachable` in a drill-down: the host of its pinned
+URL resolves to loopback.
+
+**What to do:** If the member runs on the center's host, start the center
+with `--drill-allow-loopback`. Otherwise check the URL and the host's DNS
+record.
+
+### `its drill route answered {status}: {detail}`
+
+A member's reason for `unreachable` in a drill-down: the member's
+`GET /v1/fleet/drill` answered another status than `200`, with the start of
+its answer.
+
+**What to do:** For `401`, mint the `fleet-drill` token again with that
+member's own API signing key. For `403`, start the member with
+`--api-signing-key-file`. For `404`, upgrade the member to 0.5.303 or later.
+
+### `its token file holds a token of scope {scope}; the center sends a member only a fleet-drill token`
+
+A member's reason for `unreachable` in a drill-down: `<member>.token` holds
+a token of another scope. The center sends no token that reaches more than
+the drill route.
+
+**What to do:** Mint a token with `--token-scope fleet-drill` and replace
+the file.
+
+### `its fleet-drill token expires in {} days, past the {MAX_DRILL_TOKEN_DAYS} the center accepts; mint one with --api-token-ttl {} or less`
+
+A member's reason for `unreachable` in a drill-down: `<member>.token` lives
+longer than 31 days, so a stolen center would reach the member for longer.
+
+**What to do:** Mint a token with the `--api-token-ttl` the message names or
+less, and replace the file before it expires.
+
+### `its URL {url} is plain HTTP off loopback; the center sends no token there`
+
+A member's reason for `unreachable` in a drill-down: `<member>.url` is
+`http://` to another machine.
+
+**What to do:** Serve the member's REST API over TLS and write its
+`https://` URL in `<member>.url`.
+
+### `its answer is larger than the {} bytes a drill answer may be; it was refused`
+
+A member's reason for `unreachable` in a drill-down: its answer was larger
+than a member writes one. The center read none of it.
+
+**What to do:** Check that `<member>.url` names a sipnab member. Ask with a
+smaller `limit` or a shorter window.
+
+### `the member answered schema_version {}; this center reads {}`
+
+A member's reason for `unreachable` in a drill-down: the member's release
+writes another answer than the center's reads.
+
+**What to do:** Run the same sipnab release on the center and its members.
+
+### `wait {secs} is outside 0 to {MAX_ASK_WAIT_SECS}`
+
+The `detail` of a `400` from `GET /v1/fleet/asks`: the check-in asks the
+center to hold it open for more than 60 seconds.
+
+**What to do:** Give a `wait` of 0 to 60 seconds. sipnab's own member asks
+for 25.
+
+### `this member holds {MAX_CHECK_INS_PER_MEMBER} check-ins open already, the most the center keeps for one member`
+
+The `detail` of a `429` from `GET /v1/fleet/asks`: two check-ins with this
+member's token are open already.
+
+**What to do:** Run one member for each `fleet-report` token. A restarted
+member's old check-in ends within its `wait`.
+
+### `{MAX_ASKS_PER_MEMBER} asks wait for it already, the most the center queues for one member`
+
+A member's reason for `unreachable` in a drill-down: 8 relayed asks wait
+for the member, which has not checked in to take them.
+
+**What to do:** Check that the member runs and checks in (`reach` is
+`relayed` on `GET /v1/fleet/members`). The asks leave the queue once taken
+or past `--ask-ttl-secs`.
 
 ## Fleet verify (`sipnab fleet verify`)
 
@@ -40219,6 +40586,11 @@ is the how-to. Unset `report_url`, the run reports nothing.
 | `rollup_secs` | integer | `60` (`DEFAULT_ROLLUP_SECS`) | Seconds of one rollup interval, at most 3600 (`MAX_ROLLUP_SECS`). Each interval the member sends the center one rollup of the calls that ended in it: counts only, no number, URI or Call-ID. `0` sends none. See [Send rollups and watch the fleet's traffic](fleet.md#send-rollups-and-watch-the-fleets-traffic) |
 | `center_file` | string | -- | A center file: a hosts file with one `[[host]]`, the center, and a token of scope `inventory`. The MCP tools `fleet_traffic` and `fleet_alerts` ask this center, from 0.5.303 on only when `mcp_tools` is on; otherwise they fail with `no fleet center`. Needs no `report_url` |
 | `mcp_tools` | bool | `false` | From 0.5.303 on; in 0.5.302 `center_file` alone turns the tools on. Let the MCP tools `fleet_traffic` and `fleet_alerts` ask the center of `center_file`. With it on, every MCP token of scope `read` reads the fleet's traffic and alerts through the center file's token: mint that token with `--token-members` to bound the members it reaches |
+| `advertise_url` | string | -- | The URL of this member's REST API, `https://HOST:PORT` (`http://` only to loopback), sent in each heartbeat: the center pulls drill-downs from it. Needs `report_url`. From 0.5.303. See [Drill into a call the center does not hold](fleet.md#drill-into-a-call-the-center-does-not-hold) |
+| `drill_history` | boolean | `false` | Answer drill-downs from the capture files this run writes with `-O` and `--split` too, and delete every file of that `-O` base last written more than `history_hours` ago, whichever run wrote it. Needs `report_url`, `-O FILE` and `--split`. The files hold signaling in clear. From 0.5.303 |
+| `history_hours` | integer | `24` (`DEFAULT_HISTORY_HOURS`) | Hours of capture files `drill_history` keeps, 1 to 168 (`MAX_HISTORY_HOURS`). The newest file is never deleted. From 0.5.303 |
+| `drill_max_mib` | integer | `64` (`DEFAULT_MAX_MIB`) | MiB of capture files one drill-down reads at most, 1 to 4096 (`MAX_MAX_MIB`). An answer the cap cut says so. From 0.5.303 |
+| `answer_asks` | boolean | `false` | Check in at the center for relayed drill-down asks and answer them on this member's own connection, so a center that cannot reach this member can still ask it. Needs `report_url`. Whoever holds a `full` token at the center then reads this member's recent calls. From 0.5.303. See [Ask a member the center cannot reach](fleet.md#ask-a-member-the-center-cannot-reach) |
 
 ```toml
 [fleet]
@@ -45179,13 +45551,14 @@ the run used.
 - **Bounds.** Each request passes these checks before the center reads its
   body:
   - The center handles at most 256 requests at once (`MAX_IN_FLIGHT`); past that
-    the answer is `503` with `Retry-After: 1`.
+    the answer is `503` with `Retry-After: 1`. A member's check-in for asks
+    stops counting once its token passes, since it waits up to a minute.
   - `--rate-limit-per-peer` counts requests per address for IPv4 and per
     `/64` for IPv6. The count holds 4096 networks (`MAX_TRACKED`) and drops
     the one heard from longest ago to take a new one, so a flood from many
     addresses cannot lock a member out.
   - A request without a token the center accepts gets `401`. The ingest
-    takes a `fleet-report` token only.
+    and the check-in for asks take a `fleet-report` token only.
   - `--rate-limit-per-peer` counts requests per token id too, however many
     addresses use the token.
   - A member that sent more than 4 MiB (`MEMBER_BYTES_PER_SEC`) or 2000
@@ -45207,7 +45580,11 @@ the run used.
   neither this nor the sandbox below. `fleet serve` installs a Landlock path sandbox
   after it drops privileges: it reaches the directory of `--store` (the store,
   its intake and its history) and the directory of `--revoked-file`, and no
-  other file. `--sandbox best-effort`, the default, serves without the sandbox
+  other file. With `--drill-token-dir` it also reads that directory, the
+  directory of the CA for the members' certificates, and the files name lookups read
+  (`/etc/resolv.conf`, `/etc/hosts`, `/etc/nsswitch.conf`, `/etc/host.conf`,
+  `/etc/gai.conf`). When a program replaces one of those files in `/etc`,
+  restart the center, which still sees the old one. `--sandbox best-effort`, the default, serves without the sandbox
   on a kernel without Landlock and logs a warning; `--sandbox required`
   refuses to start there; `--sandbox off` installs none. With `--alert-exec`
   the center installs none either, because the command would run inside it and
@@ -46104,6 +46481,8 @@ joined each leg.
   topology-hiding strategies stay on the member that holds the secret.
 - The center joins only the legs it holds: it does not find a leg its member
   did not push, such as a good call under `call_push = "exceptions"`.
+  [Drill into a call the center does not hold](#drill-into-a-call-the-center-does-not-hold)
+  asks the members for it.
 - An answer lists at most 100 legs (`MAX_LEGS`); `total_matched` counts all.
 
 #### Troubleshoot following a call
@@ -46115,6 +46494,253 @@ joined each leg.
   earlier pushed it. Upgrade the member.
 - **`incomplete:`.** The center could not read a file of call records.
   [Verify the history store](#verify-the-history-store) names it.
+
+### Drill into a call the center does not hold
+
+**Purpose.** The center holds the calls its members pushed: under
+`call_push = "exceptions"` that is the failed and degraded ones. For any
+other call, a drill-down asks the members: each answers from the dialogs it
+holds in memory and, where you turn it on, from the capture files it
+writes. Available from 0.5.303.
+
+#### Before you start a drill-down
+
+- Each member to pull runs its REST API with a signing key
+  (`--api-signing-key-file`), over TLS when the center reaches it across a
+  network: the drill route refuses every request on a member that checks no
+  credentials.
+- The center reaches each member's REST API port.
+- A token of scope `full` for the center, minted with the center's key and
+  `--token-audience fleet`, in the center file's `token_file`: the answer
+  holds calls. A token with `--token-members` drills into those members only,
+  and the center answers `403` when it names another.
+
+#### Steps to drill into a call
+
+1. **[member]** Name the URL the center pulls from, in the member's
+   configuration file, and restart the member:
+
+   ```toml
+   [fleet]
+   advertise_url = "https://edge-a.example.net:8443"
+   ```
+
+   The URL travels in each heartbeat, and the center pulls only while it
+   matches the URL the operator pins in step 3. The member refuses
+   `http://` except to loopback.
+
+2. **[member]** Mint the center's drill token with the member's own API
+   signing key:
+
+   ```bash
+   sipnab --mint-token --token-scope fleet-drill --token-id center \
+     --api-signing-key-file /etc/sipnab/api.key --api-token-ttl 2592000 > edge-a.token
+   ```
+
+   A `fleet-drill` token reaches `GET /v1/fleet/drill` and nothing else, and
+   no other scope reaches that route: not `full`, `actions` or `admin`.
+
+3. **[center]** Put the token in the center's drill-token directory as
+   `<member>.token`, mode 0600, and the member's URL, one line, as
+   `<member>.url`, writable by this user only. Start the center with it:
+
+   ```bash
+   sipnab fleet serve --listen 0.0.0.0:8444 --store /var/lib/sipnab/center.store \
+     --store-key-file /etc/sipnab/store.key --signing-key-file /etc/sipnab/center.signing \
+     --tls-cert /etc/sipnab/center.crt --tls-key /etc/sipnab/center.key \
+     --drill-token-dir /etc/sipnab/drill \
+     --drill-ca-file /etc/sipnab/members-ca.pem
+   ```
+
+   The center pulls only the URL in `<member>.url`, never the member's own
+   claim: a member whose heartbeat advertises another URL is not pulled.
+   The center refuses a URL that resolves to a link-local, unspecified or
+   multicast address or to a cloud metadata service, and to loopback unless
+   `--drill-allow-loopback`. It connects only to an address it checked. It
+   sends only a `fleet-drill` token that expires within 31 days, so mint
+   it with `--api-token-ttl 2678400` or less. A member without both files
+   is not pulled. `--drill-ca-file` names the CA of the members'
+   certificates when it is not in the host's bundle.
+
+4. **[operator]** Ask for a call in a window of at most a day:
+
+   ```bash
+   sipnab fleet dialogs --center center.toml --call-id a-leg@sbc \
+     --from 2026-12-19T10:00:00Z --to 2026-12-19T11:00:00Z
+   ```
+
+   ```text
+   Drill-down 2026-12-19T10:00:00Z to 2026-12-19T11:00:00Z: 3 member(s) asked, 2 answered, 0 aged out, 1 unreachable, 0 pending, 0 timed out; 1 dialog(s) found
+   sbc: answered
+     CALL-ID    SOURCE  STATE   NOTE
+     a-leg@sbc  memory  Failed  -
+   pbx: answered
+   dark: unreachable (the center holds no fleet-drill token for it: /etc/sipnab/drill/dark.token is missing)
+   partial: a member did not answer whole; see each member above
+   ```
+
+   `--filter` takes a filter expression in place of, or beside, `--call-id`.
+   `--member` (repeatable) asks only the members named. `--json` prints the
+   center's answer. `GET /v1/fleet/dialogs` with `call_id`, `from` and `to`
+   returns the same answer, with `filter`, `member` (comma-separated) and
+   `limit` optional.
+
+#### Ask a member the center cannot reach
+
+The center cannot pull a member behind NAT, or one that serves no REST
+API. From 0.5.303 such a member can check in at the center instead and
+answer on its own connection:
+
+```toml
+[fleet]
+answer_asks = true
+```
+
+The member then holds `GET /v1/fleet/asks?wait=25` open at the center with
+its `fleet-report` token, and checks in again after each answer. A
+drill-down asks it through the center when the center pins no URL or token
+for it:
+
+- The center queues the question for the member and hands it out on the
+  member's next check-in, at once when one is open.
+- The member answers from memory and, with `drill_history`, from its
+  capture files, by `POST /v1/fleet/answers`.
+- The drill-down waits `wait_secs` for the answer (default
+  `--drill-timeout-secs`, at most `--ask-ttl-secs`). A member not answered
+  by then is `pending`, and the answer carries a `drill_id`.
+- Collect the rest with `sipnab fleet dialogs --center center.toml
+  --drill-id <ID>`, or `GET /v1/fleet/dialogs?drill_id=<ID>`, with the same
+  token. Only the token that asked collects.
+- A member that has not answered `--ask-ttl-secs` after the ask (default
+  120) is `timed_out`.
+
+`GET /v1/fleet/members` gives such a member the `reach` `relayed`, and
+`checks_in: true`, while it checks in.
+
+The check-in answer is a JSON object, `{"asks": [<ask>, <ask>]}`. Each ask holds
+`id`, `kind` (`drill`), `question` (`call_id`, `filter`, `from`, `to` and
+`limit`) and `expires_at`. A member reads the asks of a kind it knows and
+ignores every other field and kind. An answer is `{"kind": "drill", "id":
+<ask id>, "answer": <the member's drill answer>}`, or `"refused": <why>` in
+place of `answer`.
+
+#### Answer from capture files too
+
+A member answers from memory while it holds the dialog. To answer for calls
+it no longer holds, it reads the capture files it writes:
+
+```toml
+[fleet]
+drill_history = true
+history_hours = 24
+drill_max_mib = 64
+```
+
+The run must write its capture with `-O FILE` and `--split`. Then:
+
+- A drill-down whose window starts before what memory holds reads the files
+  of the `-O` base whose packets overlap the window, oldest first, until
+  it has read `drill_max_mib` of them.
+- The answer marks a call found in a file `capture_files`. The member
+  rebuilds its answer from the file, so it carries `unfilled: ["media"]` when the files hold no
+  RTP of it, as a signaling-only capture filter leaves them.
+- The member deletes every file of the `-O` base last written more than
+  `history_hours` ago, whichever run wrote it, and never the newest.
+  `--split-keep` deletes only files the running process created.
+
+The capture files hold signaling in clear on the member's disk.
+
+#### Verify a drill-down
+
+- The answer lists each member asked with `answered`, `aged_out`,
+  `unreachable`, `pending` or `timed_out`, and an `unreachable` or
+  `timed_out` member says why.
+- `GET /v1/fleet/members` gives each member a `reach`: `direct` after a pull
+  answered, `relayed` when the center has no URL or token for it and it
+  checks in for asks, `unreachable` when it is silent, has no URL or token
+  file and does not check in, or the last pull failed, and `untried` before
+  any pull. `self_reported.drill` holds its URL and since when it holds
+  calls (`holds`).
+- `GET /v1/fleet/audit`, with a token of scope `admin` minted with
+  `--token-audience fleet`, lists each
+  drill-down: when, the token id that asked, the address, the question and the
+  members asked. The center writes the record, sealed under the store key,
+  before it asks any member, and keeps it `--audit-retention-days` (default
+  365).
+
+#### What a drill-down covers and what it does not
+
+- `partial` is true when a member is unreachable, `pending`, `timed_out` or
+  answered with `complete: false`. `sipnab fleet dialogs` exits 1 then, and
+  prints the `--drill-id` to collect a `pending` member with. A member's answer
+  is incomplete when the window starts before what it holds, its dialog
+  store refused dialogs at `--limit`, more dialogs matched than `limit`
+  (default 20, `DEFAULT_LIMIT`; at most 100, `MAX_LIMIT`), the byte cap or
+  the 15-second read deadline cut the files, the member could not read a
+  file, or the member cut the answer to fit 4 MiB (`MAX_ANSWER_BYTES`).
+- `aged_out` means the member found nothing and the window ends before
+  anything it holds, in memory or in capture files. It is an answer, not a
+  gap.
+- One drill-down asks at most `--drill-max-members` members (default 50,
+  `DEFAULT_MAX_MEMBERS`), at most 8 at once (`MAX_PULLS_AT_ONCE`), and ends
+  within `--drill-timeout-secs` (default 20, `DEFAULT_DRILL_TIMEOUT_SECS`):
+  a member not reached by then is `unreachable`. The center runs at most 4
+  drill-downs at once (`MAX_DRILLS_AT_ONCE`), one per token, and answers
+  `429` past that. When an asker hangs up, no further pull starts, and the
+  drill-down keeps its place until the pulls under way end, so the center
+  runs at most 32 pulls at once in all (`MAX_PULLS_IN_ALL`). Without `member`, the center asks every member it holds.
+- A question names a window of at most a day (`MAX_WINDOW_SECS`), a Call-ID
+  of at most 512 characters (`MAX_CALL_ID_CHARS`) and a filter of at most
+  2048 characters (`MAX_FILTER_CHARS`).
+- The center reads at most 16 KiB of a member's answer head
+  (`MAX_HEAD_BYTES`), the member's 4 MiB answer plus 64 KiB of slack
+  (`MAX_PULL_BYTES`), and 4096 bytes of a `<member>.url` file
+  (`MAX_URL_FILE_BYTES`). It keeps at most 300 characters of a member's
+  error (`MAX_ERROR_CHARS`). One drill-down answer carries at most 7 MiB of
+  the members' dialogs (`MAX_DIALOGS_BYTES`); past that the center leaves a
+  member's dialogs out, its answer says so, and the drill-down is `partial`.
+- `GET /v1/fleet/audit` lists `limit` drill-downs, default 100 and at most
+  1000 (`MAX_AUDIT_ROWS`), and the center keeps each for
+  `--audit-retention-days` (default 365,
+  `DEFAULT_AUDIT_RETENTION_DAYS`).
+- `[fleet] advertise_url` holds at most 2048 bytes
+  (`MAX_ADVERTISE_URL_BYTES`). `[fleet] history_hours` is 1 to 168
+  (default 24, `DEFAULT_HISTORY_HOURS`; at most `MAX_HISTORY_HOURS`), and
+  `[fleet] drill_max_mib` is 1 to 4096 (default 64, `DEFAULT_MAX_MIB`; at
+  most `MAX_MAX_MIB`).
+- A member behind NAT, that the center cannot reach, is `unreachable`
+  unless it checks in for asks (`answer_asks`).
+- Relayed asks: at most 8 wait for one member (`MAX_ASKS_PER_MEMBER`), and
+  a member past that is `unreachable`. An ask lives `--ask-ttl-secs`
+  (default 120, `DEFAULT_ASK_TTL_SECS`; at most 600, `MAX_ASK_TTL_SECS`). A
+  member holds a check-in open `wait` seconds (25, `DEFAULT_ASK_WAIT_SECS`;
+  the center takes at most 60, `MAX_ASK_WAIT_SECS`), and at most 2 at once
+  (`MAX_CHECK_INS_PER_MEMBER`); it reads at most 256 KiB of asks
+  (`MAX_ASKS_BYTES`). A member counts as checking in for 75 seconds after
+  its last check-in ended. The center keeps at most 64 drill-downs with
+  relayed asks for collection (`MAX_KEPT_DRILLS`), each for twice
+  `--ask-ttl-secs`; past that it forgets the oldest.
+- The center holds every pulled member's drill token: whoever holds the
+  center's disk reads those members' recent calls until the tokens expire.
+- A member with `answer_asks` answers every drill-down its center relays,
+  with no token of its own key: whoever holds a `full` token at the center
+  reads its recent calls. Turn it on only for a center trusted that far.
+
+#### Troubleshoot a drill-down
+
+- **`the center pins no URL for it`.** Put the member's URL in
+  `<member>.url` in `--drill-token-dir`.
+- **The member advertises another URL than the one the center pins.** The member's
+  `advertise_url` changed. Check the change, then update `<member>.url`.
+- **`the center holds no fleet-drill token for it`.** Put `<member>.token` in
+  `--drill-token-dir`.
+- **`its drill route answered 401`.** The token was not minted with that
+  member's API signing key, or is not of scope `fleet-drill`.
+- **`its drill route answered 403`.** The member checks no credentials.
+  Start it with `--api-signing-key-file`.
+- **`the center could not write the audit record of this drill-down, so it asked no member`.**
+  The center answered `503`: it could not write the audit
+  record, so it asked no member. Check the disk beside `--store`.
 
 ### Step 3: send a heartbeat by hand
 
@@ -61173,7 +61799,7 @@ started as root changes in nothing.
 | `sipnab fleet serve` | Reads its key files and binds as root, then runs as `--user`, else `nobody`, before it opens the store or accepts |
 | `sipnab fleet inventory` | Reads the hosts file and every token file as root, then asks each instance as `--user`, else `nobody` |
 | `sipnab fleet verify` | Reads its key files as root, then lists and reads the history files as `--user`, else `nobody` |
-| `sipnab fleet traffic`, `sipnab fleet alerts`, `sipnab fleet correlated`, `sipnab fleet members`, `sipnab fleet history`, `sipnab fleet calls` | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
+| `sipnab fleet traffic`, `sipnab fleet alerts`, `sipnab fleet correlated`, `sipnab fleet members`, `sipnab fleet history`, `sipnab fleet calls`, `sipnab fleet dialogs` | Reads the center file and its token file as root, then asks the center as `--user`, else `nobody` |
 | `--vcon-forward`, `--vcon-fetch`, `--vcon-audio-fetch` | Reads its credential, key and CA files as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it creates a directory or connects |
 | `--relay-holdings`, `--relay-sessions` | Runs as `--user`, else `[privilege] user`, else `nobody`, before it asks the relay |
 | `--show-frame`, `--strip-secrets`, `--write-annotated`, `--find-in-files`, `--compare-captures` | Since 0.5.257: names and opens its capture files (and the notes file) as root, then runs as `--user`, else `[privilege] user`, else `nobody`, before it unpacks or parses any of them |
@@ -71548,20 +72174,21 @@ Distribute the printed token to clients.
 ### Scope: what a token may reach
 
 `--token-scope` sets what a token may reach. It takes `full` (the default),
-`metrics`, `read`, `actions`, `admin`, `audio`, `inventory`, `fleet-report` or
-`fleet-admin`:
+`metrics`, `read`, `actions`, `admin`, `audio`, `inventory`, `fleet-report`,
+`fleet-admin` or `fleet-drill`:
 
 | Scope | Surface | What it reaches |
 |---|---|---|
-| `full` | either | Every read route or tool on the token's audience. Not the actions, and not the live-audio routes. On a fleet center it reads the call records, `GET /v1/fleet/calls`, and the legs joined across members, `GET /v1/fleet/correlated`. |
+| `full` | either | Every read route or tool on the token's audience. Not the actions, and not the live-audio routes. On a fleet center it reads the call records, `GET /v1/fleet/calls`, the legs joined across members, `GET /v1/fleet/correlated`, and, from 0.5.303, drill-downs into members, `GET /v1/fleet/dialogs`. |
 | `metrics` | REST API | `GET /metrics`, and nothing else. Every `/v1/` route answers `401`. A fleet center's `GET /healthz` and `GET /readyz` take no token at all. |
 | `read` | MCP | Only the tools `tools/list` marks read-only. Calling any other tool gets a JSON-RPC error refusal, not a `401`. |
 | `actions` | either | Everything `full` reaches, plus the actions that change another system, such as a TFPS ban, where the server enables them with `--allow-action`. It lifts only the bans it placed. |
-| `admin` | either | Everything `actions` reaches, and it also lifts a ban another caller placed, for example one placed by a token since lost. |
+| `admin` | either | Everything `actions` reaches, and it also lifts a ban another caller placed, for example one placed by a token since lost. On a fleet center, from 0.5.303, it reads the audit record of drill-downs, `GET /v1/fleet/audit`. |
 | `audio` | REST API | The live-audio routes under `/v1/calls/`, and nothing else. No other scope reaches them. |
 | `inventory` | REST API | `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, `GET /v1/fleet/members/{id}/history`, `GET /v1/fleet/traffic` and `GET /v1/fleet/alerts`, and nothing else. It does not read a center's call records: `GET /v1/fleet/calls` answers it `401`. `full`, `actions` and `admin` reach what it reaches. For [`sipnab fleet inventory`](fleet.md). |
-| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest`, and nothing else; no other scope reaches it. Its `--token-id` is the member's name. Audience `fleet`. For [a fleet center](fleet.md#run-a-fleet-center). |
+| `fleet-report` | fleet center | A fleet center's `POST /v1/fleet/ingest` and, from 0.5.303, its relayed asks, `GET /v1/fleet/asks` and `POST /v1/fleet/answers`, and nothing else; no other scope reaches them. Its `--token-id` is the member's name: a member takes and answers only its own asks. Audience `fleet`. For [a fleet center](fleet.md#run-a-fleet-center). |
 | `fleet-admin` | fleet center | A fleet center's write routes, which no release serves yet, and nothing else; `admin` does not reach them. A center takes it only with `--tls-bind-token-to-cert`, from a client whose certificate names its id. Audience `fleet`. |
+| `fleet-drill` | REST API | A fleet member's `GET /v1/fleet/drill`, and nothing else; no other scope reaches it, `full`, `actions` and `admin` included. Mint it with the member's own key and give it to the fleet center. From 0.5.303. For [a drill-down](fleet.md#drill-into-a-call-the-center-does-not-hold). |
 
 Give each client the narrowest scope that does its job:
 
@@ -72062,7 +72689,7 @@ s2.<base64url(payload)>.<base64url(HMAC-SHA256)>
 ```
 
 - `payload` is compact JSON
-  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>","scope":"<metrics|read|actions|admin|audio|inventory|fleet-report>"}`.
+  `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>","scope":"<metrics|read|actions|admin|audio|inventory|fleet-report|fleet-drill>"}`.
 - The signature is `HMAC-SHA256(signing_key, "s2." + base64url(payload))`.
 - base64url is URL-safe, no padding.
 
@@ -72428,8 +73055,8 @@ It needs `--tls-client-ca` with `--tls-client-auth required`, and the center
 does not start without them. A member whose certificate does not name its
 token's id then gets `403`, and the center logs `its client certificate does
 not name it`. A member holding its own certificate and another member's
-stolen token can no longer report as that member. The setting does not bind
-readers. A center without the setting refuses a `fleet-admin` token. The
+stolen token can no longer report as that member, nor, from 0.5.303, take
+or answer the asks relayed to it. The setting does not bind readers. A center without the setting refuses a `fleet-admin` token. The
 setting is off by default in this release. A later release turns it on by
 default with `--tls-client-auth required`, so issue each member's certificate
 with its name now.
@@ -99681,6 +100308,7 @@ A name in a backtrace maps straight back to a row here.
 | `metrics-server` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | Raw TCP accept loop for Prometheus scrapes. |
 | `metrics-conn` | both | [`output/prometheus_server.rs`](../../src/output/prometheus_server.rs) | One short-lived thread per accepted scrape, capped at `--metrics-max-conn` concurrent (16 by default). |
 | `fleet-member` | both | [`app/fleet_member.rs`](../../src/app/fleet_member.rs) | Sends this run's heartbeat to a fleet center (`sipnab fleet serve`) through its spool, started from the `servers` setup. |
+| `fleet-asks` | both | [`app/fleet_asks.rs`](../../src/app/fleet_asks.rs) | With `[fleet] answer_asks`: holds the check-in for relayed asks open at the center and answers each drill-down ask, started by `fleet-member`. |
 | `actions-watch` | both | [`security/actions/service.rs`](../../src/security/actions/service.rs) | Checks the actions journal against TFPS every 60 s, so it notices a ban TFPS dropped early and records it in the journal. |
 | `mcp-pcap-load` | both | [`mcp/load.rs`](../../src/mcp/load.rs) | MCP `open_capture`: loads the new file into both stores. |
 | `mcp-tls-capture` | both | [`mcp/tls_capture.rs`](../../src/mcp/tls_capture.rs) | MCP `start_tls_capture`: installs the uprobes, writes both stores, and removes the probes before it exits. |

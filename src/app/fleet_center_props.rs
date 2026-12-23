@@ -53,6 +53,7 @@ fn record(kind: Kind, seq: u64) -> Record {
             heartbeat_secs: 30,
             inventory: serde_json::json!({"host": "edge.example.com"}),
             calls: None,
+            drill: None,
         }),
         Kind::Call => Record::Call(Box::new(CallRecord {
             stream: "s".to_string(),

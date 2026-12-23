@@ -1414,6 +1414,7 @@ fn edge_a_new_store_is_sealed_before_the_first_heartbeat() -> Result<(), TestErr
     // the first call record is filed.
     let mut expected = vec![
         "center.store".to_string(),
+        "center.store.audit".to_string(),
         "center.store.intake".to_string(),
     ];
     if cfg!(feature = "fleet-store") {
@@ -1421,12 +1422,17 @@ fn edge_a_new_store_is_sealed_before_the_first_heartbeat() -> Result<(), TestErr
     }
     assert_eq!(
         names, expected,
-        "the store and its intake, and no staged file beside them"
+        "the store, its audit record and its intake, and no staged file beside them"
     );
-    assert!(
-        sealed(&sub.join("center.store.intake"))?,
-        "the intake is sealed before any call record"
-    );
+    for (file, what) in [
+        ("center.store.intake", "the intake, before any call record"),
+        (
+            "center.store.audit",
+            "the audit record, before any drill-down",
+        ),
+    ] {
+        assert!(sealed(&sub.join(file))?, "sealed: {what}");
+    }
     drop(c);
     Ok(())
 }

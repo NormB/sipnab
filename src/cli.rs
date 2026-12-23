@@ -5416,20 +5416,25 @@ pub struct TokenArgs {
     /// A `fleet-admin` token reaches a fleet center's write routes, which no
     /// release serves yet, and nothing else; `admin` does not reach them.
     /// Audience `fleet`.
+    ///
+    /// A `fleet-drill` token reaches a fleet member's `GET /v1/fleet/drill`
+    /// and nothing else, and no other scope reaches it: mint it with the
+    /// member's own key and give it to the fleet center. REST API tokens
+    /// only.
     #[arg(
         help_heading = "Token minting",
         long = "token-scope",
         value_name = "SCOPE",
         default_value = "full",
-        value_parser = ["full", "metrics", "read", "actions", "admin", "audio", "inventory", "fleet-report", "fleet-admin"]
+        value_parser = ["full", "metrics", "read", "actions", "admin", "audio", "inventory", "fleet-report", "fleet-admin", "fleet-drill"]
     )]
     pub token_scope: String,
     /// The surface the token is for: `api` or `mcp`, which the signing key
     /// sets when this is absent, or `fleet`, a fleet center
     /// (`sipnab fleet serve`), minted from the center's key given as
     /// `--api-signing-key-file`. `fleet-report` and `fleet-admin` tokens are
-    /// always `fleet`; a center's `inventory` or `full` reader needs
-    /// `--token-audience fleet`. An instance's REST API refuses a `fleet`
+    /// always `fleet`; a center's `inventory`, `full` or `admin`
+    /// reader needs `--token-audience fleet`. An instance's REST API refuses a `fleet`
     /// token, and a center an instance's.
     #[arg(
         help_heading = "Token minting",

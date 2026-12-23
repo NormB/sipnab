@@ -270,8 +270,9 @@ mod tests {
             "legs": [{"member": "pbx", "call_id": "b@y", "strategy": "session_id",
                       "selected_by": "all"}],
             "members": [{"member": "edge-a", "status": "answered", "error": ATTACK,
-                         "answer": {"dialogs": [{"call_id": "c@z", "from": ATTACK,
-                                                 "user_agent": ATTACK}]}}],
+                         "answer": {"dialogs": [{"call_id": "c@z", "source": "memory",
+                                                 "dialog": {"from": ATTACK,
+                                                            "user_agent": ATTACK}}]}}],
             "complete": true, "refused": [], "files_not_read": 0
         })
     }
@@ -340,7 +341,10 @@ mod tests {
     /// Every fleet tool, the ones registered now and any added later,
     /// returns member and wire text only inside the D22 fence, each value
     /// field-safe, with the provenance note after the answer; identifiers
-    /// the center checked stay verbatim, to be passed back.
+    /// the center checked stay verbatim, to be passed back. So do the
+    /// answers of the two routes no tool asks yet, the joined legs and the
+    /// drill-down, through the one function a tool of theirs would ask
+    /// with.
     #[tokio::test]
     async fn failure_every_fleet_tool_fences_member_and_wire_text() -> Result<(), TestError> {
         use crate::mcp::shape::{UNTRUSTED_CLOSE, UNTRUSTED_OPEN, payload_is_field_safe};
@@ -349,7 +353,14 @@ mod tests {
             .into_iter()
             .map(|t| t.name.to_string())
             .collect();
-        let addr = hostile_center(names.len())?;
+        let untooled = [
+            (
+                "fleet_correlated",
+                "/v1/fleet/correlated?member=sbc&call_id=a%40x",
+            ),
+            ("fleet_dialogs", "/v1/fleet/dialogs?call_id=a%40x"),
+        ];
+        let addr = hostile_center(names.len() + untooled.len())?;
         let dir = tempfile::tempdir()?;
         let token = dir.path().join("t.token");
         std::fs::write(&token, "tok\n")?;
@@ -369,8 +380,15 @@ mod tests {
         let client =
             crate::app::fleet_query::CenterClient::open(&file, std::time::Duration::from_secs(5))?;
         let srv = server().with_fleet_center(Some(Arc::new(client)));
+        let mut results = Vec::new();
         for name in &names {
-            let result = call(&srv, name).await?;
+            results.push((name.as_str(), call(&srv, name).await?));
+        }
+        for (name, target) in untooled {
+            let result = srv.ask_center(target.to_string()).await;
+            results.push((name, result.map_err(|e| e.message.to_string())?));
+        }
+        for (name, result) in results {
             let texts: Vec<&str> = result
                 .content
                 .iter()

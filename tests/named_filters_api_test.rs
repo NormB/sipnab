@@ -129,6 +129,7 @@ fn api_state(ds: Arc<RwLock<DialogStore>>, ss: Arc<RwLock<StreamStore>>) -> ApiS
         capture_interfaces: Vec::new(),
         capture_meter: None,
         started_at: std::time::Instant::now(),
+        fleet_history: None,
         persistence_gate: Arc::new(PersistenceGate::new(false)),
         tfps: Default::default(),
         actions: Default::default(),

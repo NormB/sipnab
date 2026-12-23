@@ -9557,6 +9557,16 @@ fn mint_token(cli: &Cli) -> Result<String, String> {
                 .to_string(),
         );
     }
+    // Nor the center's drill credential: the drill route is a REST route.
+    if cli.token_args.token_scope == crate::auth::SCOPE_FLEET_DRILL
+        && audience == crate::auth::AUDIENCE_MCP
+    {
+        return Err(
+            "--token-scope fleet-drill applies to the REST API only: it is a fleet \
+             center's credential for one member's GET /v1/fleet/drill"
+                .to_string(),
+        );
+    }
     // And the REST API has no read-only scope: its routes are one trust
     // domain apart from /metrics, so a `read` API token would verify and then
     // be refused by every scope check — worse than failing at mint time,
@@ -9638,8 +9648,8 @@ fn token_members_problem(audience: &str, scope: &str, members: &[String]) -> Res
 /// with `--token-audience` `asked` and `--token-scope` `scope`.
 ///
 /// A fleet center's tokens are of the audience `fleet`: `fleet-report` and
-/// `fleet-admin` always, and `inventory` or `full` with `--token-audience
-/// fleet`. They are minted from the center's key given as the REST API's.
+/// `fleet-admin` always, and `inventory`, `full` or `admin` with
+/// `--token-audience fleet`. They are minted from the center's key given as the REST API's.
 ///
 /// # Errors
 ///
@@ -9653,8 +9663,8 @@ fn token_audience(
     scope: &str,
 ) -> Result<&'static str, String> {
     use crate::auth::{
-        AUDIENCE_API, AUDIENCE_FLEET, SCOPE_FLEET_ADMIN, SCOPE_FLEET_REPORT, SCOPE_FULL,
-        SCOPE_INVENTORY,
+        AUDIENCE_API, AUDIENCE_FLEET, SCOPE_ADMIN, SCOPE_FLEET_ADMIN, SCOPE_FLEET_REPORT,
+        SCOPE_FULL, SCOPE_INVENTORY,
     };
     let center_only = scope == SCOPE_FLEET_REPORT || scope == SCOPE_FLEET_ADMIN;
     match asked {
@@ -9688,11 +9698,11 @@ fn token_audience(
              --api-signing-key-file, not an MCP key"
         ));
     }
-    if !(center_only || scope == SCOPE_INVENTORY || scope == SCOPE_FULL) {
+    if !(center_only || matches!(scope, SCOPE_INVENTORY | SCOPE_FULL | SCOPE_ADMIN)) {
         return Err(format!(
             "--token-audience {AUDIENCE_FLEET} takes --token-scope {SCOPE_FLEET_REPORT}, \
-             {SCOPE_INVENTORY}, {SCOPE_FULL} or {SCOPE_FLEET_ADMIN}: a fleet center serves no \
-             route for {scope}"
+             {SCOPE_INVENTORY}, {SCOPE_FULL}, {SCOPE_ADMIN} or {SCOPE_FLEET_ADMIN}: a fleet \
+             center serves no route for {scope}"
         ));
     }
     Ok(AUDIENCE_FLEET)
@@ -15589,10 +15599,20 @@ mod startup_refusal_tests {
         /// The key's surface, `--token-audience`, the scope, and the audience or a
         /// part of the refusal.
         type Case<'a> = (&'a str, Option<&'a str>, &'a str, Result<&'a str, &'a str>);
-        let cases: [Case<'_>; 10] = [
+        let cases: [Case<'_>; 13] = [
             (AUDIENCE_API, None, "fleet-report", Ok(AUDIENCE_FLEET)),
             (AUDIENCE_API, None, "fleet-admin", Ok(AUDIENCE_FLEET)),
             (AUDIENCE_API, Some("fleet"), "inventory", Ok(AUDIENCE_FLEET)),
+            // The center's audit record takes an admin.
+            (AUDIENCE_API, Some("fleet"), "admin", Ok(AUDIENCE_FLEET)),
+            // A member's own API takes the center's drill token.
+            (AUDIENCE_API, None, "fleet-drill", Ok(AUDIENCE_API)),
+            (
+                AUDIENCE_API,
+                Some("fleet"),
+                "fleet-drill",
+                Err("serves no route for fleet-drill"),
+            ),
             (AUDIENCE_API, None, "inventory", Ok(AUDIENCE_API)),
             (AUDIENCE_API, Some("api"), "full", Ok(AUDIENCE_API)),
             (

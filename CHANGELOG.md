@@ -10,6 +10,21 @@ entry that carries them.
 
 ## [Unreleased]
 
+### Added
+
+- **A fleet center drills into its members for calls it does not hold.**
+  - Effect: `GET /v1/fleet/dialogs` and `sipnab fleet dialogs` pull each member's new `GET /v1/fleet/drill` at the URL the operator pins.
+  - Effect: every member asked is `answered`, `aged_out` or `unreachable`; `partial` marks a missing one, and the command exits 1.
+  - Effect: with `[fleet] drill_history`, a member also reads its `-O --split` files, up to `drill_max_mib`, and prunes them to `history_hours`.
+  - Do: mint a `fleet-drill` token with each member's key for `--drill-token-dir`; no other scope reaches the drill route.
+  - Docs: [Drill into a call the center does not hold](docs/fleet.md#drill-into-a-call-the-center-does-not-hold)
+- **A fleet member the center cannot reach answers drill-downs through the center.**
+  - Effect: with `[fleet] answer_asks`, a member long-polls `GET /v1/fleet/asks` and answers by `POST /v1/fleet/answers`.
+  - Effect: a member not answered in time is `pending`; collect it with `sipnab fleet dialogs --drill-id`.
+  - Limit: an ask lives `--ask-ttl-secs` (default 120), then `timed_out`; 8 asks wait per member.
+  - Do: turn it on only for a center whose `full` tokens may read the member's calls.
+  - Docs: [Ask a member the center cannot reach](docs/fleet.md#ask-a-member-the-center-cannot-reach)
+
 ### Changed
 
 - **The MCP tools `fleet_traffic` and `fleet_alerts` need `[fleet] mcp_tools = true`.**

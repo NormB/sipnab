@@ -7,7 +7,10 @@
 //! In order, for every route the center serves:
 //!
 //! 1. **In flight.** At most [`MAX_IN_FLIGHT`] requests are handled at
-//!    once; past that the answer is `503` with `Retry-After`.
+//!    once; past that the answer is `503` with `Retry-After`. A member's
+//!    check-in for asks ([`ASKS_PATH`]) gives its place back once its token
+//!    passes step 3: it waits up to a minute, and the relay holds at most
+//!    two of them a member.
 //! 2. **Before login.** Requests are counted per network ([`network_of`]:
 //!    the address for IPv4, the `/64` for IPv6) against
 //!    `--rate-limit-per-peer`. The table of networks holds
@@ -16,11 +19,13 @@
 //!    lock a member out: the flood only forgets its own counts, and each of
 //!    its requests still ends at step 3.
 //! 3. **The token.** A request without a token the verifier accepts gets
-//!    `401` here, before its body is read; the ingest takes a
-//!    `fleet-report` token only. A route still checks the scope it needs.
+//!    `401` here, before its body is read; the ingest and the check-in
+//!    take a `fleet-report` token only. A route still checks the scope it
+//!    needs.
 //! 4. **After login.** Requests are counted per token id against
 //!    `--rate-limit-per-peer`: one token cannot spend its allowance from
-//!    many addresses. With `--tls-bind-token-to-cert`, an ingest whose
+//!    many addresses. With `--tls-bind-token-to-cert`, a member's
+//!    request (its ingest, its check-in for asks and its answers) whose
 //!    verified client certificate does not name the token's id gets `403`
 //!    ([`CertBinding`]); a `fleet-admin` token always needs that binding.
 //!    A token of the audience `api`, minted before the audience `fleet`,
@@ -71,6 +76,10 @@ pub const MEMBER_RECORDS_PER_SEC: u64 = 2000;
 
 /// The ingest route, which takes a `fleet-report` token only.
 pub const INGEST_PATH: &str = "/v1/fleet/ingest";
+
+/// A member's check-in for relayed asks, a long poll that takes a
+/// `fleet-report` token only.
+pub const ASKS_PATH: &str = "/v1/fleet/asks";
 
 /// The network a request is counted against before login: the address
 /// for IPv4 (an IPv4-mapped IPv6 address included), its `/64` for IPv6,
@@ -364,7 +373,7 @@ pub async fn front(
     mut request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    let Ok(_permit) = Arc::clone(&gate.in_flight).try_acquire_owned() else {
+    let Ok(permit) = Arc::clone(&gate.in_flight).try_acquire_owned() else {
         return Problem::detailed(
             StatusCode::SERVICE_UNAVAILABLE,
             format!("the center is answering {MAX_IN_FLIGHT} requests; try again"),
@@ -377,9 +386,11 @@ pub async fn front(
         return Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
     }
     let ingest = request.uri().path() == INGEST_PATH;
+    let check_in = request.uri().path() == ASKS_PATH;
     let token =
         crate::output::api::bearer_claims(&gate.verifier, request.headers()).filter(|token| {
-            !ingest || crate::auth::scope_satisfies(&token.scope, crate::auth::SCOPE_FLEET_REPORT)
+            !(ingest || check_in)
+                || crate::auth::scope_satisfies(&token.scope, crate::auth::SCOPE_FLEET_REPORT)
         });
     let Some(token) = token else {
         return Problem::new(StatusCode::UNAUTHORIZED).into_response();
@@ -389,7 +400,9 @@ pub async fn front(
         return Problem::new(StatusCode::SERVICE_UNAVAILABLE).into_response();
     }
     let admin = token.scope == crate::auth::SCOPE_FLEET_ADMIN;
-    if ingest || admin {
+    // Whatever route it asks: a member's relayed asks and answers are its
+    // own as much as its records are.
+    if admin || token.scope == crate::auth::SCOPE_FLEET_REPORT {
         let bound = match gate.binding {
             Some(binding) => request
                 .extensions()
@@ -418,6 +431,7 @@ pub async fn front(
     if ingest && let Some(wait) = gate.budgets.lock().exhausted(&id, now) {
         return budget_spent(wait).into_response();
     }
+    let _permit = (!check_in).then_some(permit);
     request.extensions_mut().insert(token);
     next.run(request).await
 }

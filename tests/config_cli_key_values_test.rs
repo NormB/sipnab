@@ -629,6 +629,23 @@ static KEY_SPECS: &[KeySpec] = &[
     ("fleet", "rollup_secs", KeyKind::Int { lo: 0, hi: 3600 }),
     (
         "fleet",
+        "advertise_url",
+        KeyKind::Literal {
+            accept: &[
+                "\"https://edge.example.net:8443\"",
+                "\"http://127.0.0.1:8443\"",
+            ],
+            reject: &["\"\"", "\"x\"", "\"http://192.0.2.10:8443\""],
+            ctx: "report_url = \"http://127.0.0.1:8444\"\nreport_token_file = \"x\"\n\
+                  spool_dir = \"y\"",
+        },
+    ),
+    ("fleet", "drill_history", KeyKind::Bool),
+    ("fleet", "answer_asks", KeyKind::Bool),
+    ("fleet", "history_hours", KeyKind::Int { lo: 1, hi: 168 }),
+    ("fleet", "drill_max_mib", KeyKind::Int { lo: 1, hi: 4096 }),
+    (
+        "fleet",
         "center_file",
         KeyKind::Literal {
             accept: &["\"x\"", "\" \"", "\"0\""],
@@ -2648,7 +2665,31 @@ fn every_key_has_exactly_one_spec_row() -> Result<(), TestError> {
     verdict(failures)
 }
 
-/// Booleans: both values load and read back; anything else is refused.
+/// Boolean keys whose `true` cannot work from the key alone, and why: a
+/// run of this file's keys refuses it, naming the key.
+const BOOL_TRUE_NEEDS_MORE: &[(&str, &str, &str)] = &[
+    (
+        "fleet",
+        "drill_history",
+        "the capture files it reads are the ones this run writes with -O FILE and --split",
+    ),
+    (
+        "fleet",
+        "answer_asks",
+        "the member checks in at the center [fleet] report_url names",
+    ),
+];
+
+/// Whether `[section] key = true` needs more than the key.
+fn bool_true_needs_more(section: &str, key: &str) -> bool {
+    BOOL_TRUE_NEEDS_MORE
+        .iter()
+        .any(|(s, k, _)| *s == section && *k == key)
+}
+
+/// Booleans: both values load and read back, or `true` is refused naming
+/// the key where it needs more ([`BOOL_TRUE_NEEDS_MORE`]); anything else is
+/// refused.
 #[test]
 fn bool_keys_accept_both_values_and_refuse_others() -> Result<(), TestError> {
     let mut failures = Vec::new();
@@ -2657,7 +2698,11 @@ fn bool_keys_accept_both_values_and_refuse_others() -> Result<(), TestError> {
             continue;
         }
         for v in ["true", "false"] {
-            failures.extend(check_accepted(section, key, v, "")?);
+            if v == "true" && bool_true_needs_more(section, key) {
+                failures.extend(check_refused(section, key, v, "")?);
+            } else {
+                failures.extend(check_accepted(section, key, v, "")?);
+            }
         }
         for v in ["\"true\"", "1", "\"yes\""] {
             failures.extend(check_refused(section, key, v, "")?);
@@ -2906,9 +2951,15 @@ fn random_config_files_hold_the_invariants() -> Result<(), TestError> {
             if written.contains(&(*section, *key)) {
                 continue;
             }
-            let Some(lit) = drawn_literal(kind, accept, pick) else {
-                continue;
-            };
+            let lit =
+                if accept && matches!(kind, KeyKind::Bool) && bool_true_needs_more(section, key) {
+                    "false".to_string()
+                } else {
+                    let Some(lit) = drawn_literal(kind, accept, pick) else {
+                        continue;
+                    };
+                    lit
+                };
             // The other half of a pair is written once, as context, and is
             // then not drawn again. A context can hold several lines (a
             // client CA needs the certificate and the key): each line is

@@ -239,6 +239,8 @@ pub enum Kind {
     Members,
     /// A Parquet file of rollups in the center's history store.
     Rollups,
+    /// The center's audit record of drill-downs.
+    Audit,
 }
 
 impl Kind {
@@ -251,6 +253,7 @@ impl Kind {
             Self::Calls => 4,
             Self::Members => 5,
             Self::Rollups => 6,
+            Self::Audit => 7,
         }
     }
 
@@ -263,6 +266,7 @@ impl Kind {
             Self::Calls => "calls",
             Self::Members => "members",
             Self::Rollups => "rollups",
+            Self::Audit => "audit",
         }
     }
 
@@ -275,6 +279,7 @@ impl Kind {
             4 => Some(Self::Calls),
             5 => Some(Self::Members),
             6 => Some(Self::Rollups),
+            7 => Some(Self::Audit),
             _ => None,
         }
     }
