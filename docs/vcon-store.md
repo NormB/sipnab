@@ -264,17 +264,19 @@ A capture run with `--mcp` or `--api` answers the same through:
 
 ## Replace a container the store already holds
 
-vcon.store answers `409` to a `POST` of a uuid it already holds. By default
-the forwarder treats that as a refusal:
+vcon.store answers `409` to a `POST` of a uuid it already holds. The forwarder
+then reads the held copy and compares the two:
 
-- The container goes to `spool/failed`.
-- The store's answer is in its `.error.json` record.
-- `--vcon-forward-once` exits `1`.
+- A held copy with everything the new container has: the forwarder sends
+  nothing more, and moves the container to `spool/delivered`.
+- Any other: by default it is a refusal. The container goes to
+  `spool/failed`, its `.error.json` record says why in `reason`, and
+  `--vcon-forward-once` exits `1`.
 
 The log line reads:
 
 ```text
-WARN sipnab::app::vcon_forward: refused 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST http://127.0.0.1:18777/v1/vcons answered 409; moved to 'spool/failed' beside 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json.error.json
+WARN sipnab::app::vcon_forward: refused 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST http://127.0.0.1:18777/v1/vcons answered 409; moved to 'spool/failed' beside 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json.error.json. Why: the store holds an earlier version with less in it, and named no version to replace (no ETag), so it was not replaced
 ```
 
 To replace the held copy instead, name the store's `PUT` endpoint with
@@ -285,7 +287,10 @@ after the `409`. `{uuid}` in the template becomes the container's uuid:
 sipnab --vcon-forward spool --vcon-forward-kind vcon-store --vcon-forward-url https://api.vcon.store --vcon-forward-auth-file vcon-store.key --vcon-forward-replace-url 'https://api.vcon.store/v1/vcons/{uuid}'
 ```
 
-Replacing is off by default, because it overwrites what the store holds.
+Replacing is off by default, because it overwrites what the store holds. With
+the flag, the forwarder still does not replace a held copy that has something
+the new container lacks. When the key may not read the held copy
+(`401` or `403`), it replaces it. For any other failed read, it does not.
 
 To send a container that is already in `spool/failed` again, move it back into
 `spool` and run the forwarder with `--vcon-forward-replace-url`.

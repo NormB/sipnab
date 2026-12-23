@@ -11,6 +11,7 @@
 use indexmap::IndexMap;
 
 use super::SipMessage;
+use super::call_reuse::{NEWEST_CALLS, Owner, identity, owner, starts_new_call};
 use super::dialog::{DialogState, SipDialog, update_state};
 use super::method::SipMethod;
 use super::sdp::SdpRead;
@@ -387,8 +388,6 @@ pub struct CorrelationResult<'a> {
 /// before it compares the source with the candidates: read once per source,
 /// not once per candidate.
 struct CorrelationSource<'a> {
-    /// The Call-ID asked for.
-    call_id: &'a str,
     /// The source dialog.
     dialog: &'a SipDialog,
     /// Correlation-header values the source carried, every configured name.
@@ -575,6 +574,10 @@ pub struct DialogStore {
     /// [`Self::rebuild_first_units`] after anything that removes or reorders
     /// units.
     first_units: std::collections::HashMap<String, String, ahash::RandomState>,
+    /// Each Call-ID more than one call used, and those calls. Empty in a
+    /// capture that keeps RFC 3261's rule, which is what the message path
+    /// asks first. Under `CallId` tracking only.
+    reused: std::collections::HashMap<String, ReusedCallId, ahash::RandomState>,
     /// Maximum number of dialogs to retain.
     max_dialogs: usize,
     /// Whether to evict the oldest dialog when at capacity.
@@ -682,6 +685,36 @@ pub struct DialogStore {
     /// rtpengine's control traffic. Kept apart from the dialogs: a capture
     /// on a relay host sees the control traffic and no SIP.
     engine_sightings: crate::relay_vocab::EngineSightings,
+}
+
+/// The calls that used one Call-ID.
+#[derive(Debug, Default)]
+struct ReusedCallId {
+    /// The keys of the ones the store holds, by when each began.
+    keys: Vec<String>,
+    /// The place the next one gets.
+    next: u32,
+}
+
+impl ReusedCallId {
+    /// The keys of the calls a message is compared with ([`NEWEST_CALLS`]).
+    fn newest(&self) -> &[String] {
+        &self.keys[self.keys.len().saturating_sub(NEWEST_CALLS)..]
+    }
+}
+
+/// Where [`DialogStore::route`] says a message goes.
+enum Routed {
+    /// To the dialog at this index of the store's map.
+    To(usize),
+    /// To a dialog the store does not hold, under the key the message was
+    /// looked up by.
+    Unknown,
+    /// To a new call, under this key and at this place among the calls with
+    /// its Call-ID.
+    Another(String, u32),
+    /// Nowhere: it belongs to a later call the store refused at capacity.
+    Refused,
 }
 
 /// The process-wide topology-hiding decoder; see [`set_th_callid`].
@@ -1167,6 +1200,7 @@ impl DialogStore {
             rotate,
             tracking: DialogTracking::default(),
             first_units: std::collections::HashMap::default(),
+            reused: std::collections::HashMap::default(),
             dialogs_opened_by_method: std::collections::BTreeMap::new(),
             idle_messages_evicted: 0,
             capacity_dialogs_dropped: 0,
@@ -1257,9 +1291,10 @@ impl DialogStore {
         {
             return;
         }
-        let dialogs = &self.dialogs;
-        self.th_mappings
-            .sweep(now, |call_id| dialogs.contains_key(call_id));
+        let (dialogs, reused) = (&self.dialogs, &self.reused);
+        self.th_mappings.sweep(now, |id| {
+            dialogs.contains_key(id) || reused.contains_key(id)
+        });
         self.th_mappings_swept = Some(now);
     }
 
@@ -1276,7 +1311,7 @@ impl DialogStore {
     #[must_use]
     pub fn th_mapping_counts(&self) -> crate::sip::th_mapping::ThMappingCounts {
         self.th_mappings
-            .counts(|call_id| self.dialogs.contains_key(call_id))
+            .counts(|id| self.dialogs.contains_key(id) || self.reused.contains_key(id))
     }
 
     /// Set (or clear, with `None`) the topology-hiding Call-ID decoder,
@@ -1309,7 +1344,7 @@ impl DialogStore {
     ) -> bool {
         fn leg(d: &SipDialog) -> crate::sip::th_callid::Leg<'_> {
             crate::sip::th_callid::Leg {
-                call_id: d.call_id.as_str(),
+                call_id: d.sip_call_id(),
                 from_tag: d.from_tag.as_deref(),
                 to_tag: d.to_tag.as_deref(),
             }
@@ -1327,7 +1362,7 @@ impl DialogStore {
     #[must_use]
     pub fn th_callid_status(&self, call_id: &str) -> Option<ThCallidStatus> {
         let d = self.get(call_id)?;
-        if let Some(status) = self.th_mapping_status(call_id) {
+        if let Some(status) = self.th_mapping_status(d.sip_call_id()) {
             return Some(status);
         }
         #[cfg(feature = "tls")]
@@ -1351,8 +1386,7 @@ impl DialogStore {
             return Some(ThCallidStatus::Conflict);
         }
         let caller = self.th_mappings.partner(call_id)?;
-        self.dialogs
-            .contains_key(caller)
+        (self.dialogs.contains_key(caller) || self.reused.contains_key(caller))
             .then_some(ThCallidStatus::Mapped)
     }
 
@@ -1361,19 +1395,31 @@ impl DialogStore {
     #[cfg(feature = "tls")]
     fn th_status_of(&self, d: &SipDialog) -> Option<ThCallidStatus> {
         use crate::sip::th_callid::{Decode, is_hidden};
-        if !is_hidden(&d.call_id, self.th_prefix()) {
+        if !is_hidden(d.sip_call_id(), self.th_prefix()) {
             return None;
         }
         let Some(th) = self.th_callid.as_deref() else {
             return Some(ThCallidStatus::NotConfigured);
         };
-        let decoded = th.decode(&d.call_id);
+        let decoded = th.decode(d.sip_call_id());
         Some(match &decoded {
             Decode::NotHidden | Decode::Undecodable => ThCallidStatus::Undecodable,
-            Decode::Decoded { call_id, .. } => match self.get(call_id) {
-                Some(caller) if Self::th_joins(&decoded, d, caller) => ThCallidStatus::Decoded,
-                _ => ThCallidStatus::Unmatched,
-            },
+            Decode::Decoded { call_id, .. } => {
+                let joins = |caller: &SipDialog| Self::th_joins(&decoded, d, caller);
+                let joined = match self.reused.get(call_id) {
+                    Some(reused) => reused
+                        .keys
+                        .iter()
+                        .filter_map(|key| self.dialogs.get(key))
+                        .any(joins),
+                    None => self.get(call_id).is_some_and(joins),
+                };
+                if joined {
+                    ThCallidStatus::Decoded
+                } else {
+                    ThCallidStatus::Unmatched
+                }
+            }
         })
     }
 
@@ -1388,7 +1434,7 @@ impl DialogStore {
             let prefix = self.th_prefix();
             self.dialogs
                 .values()
-                .filter(|d| !is_hidden(&d.call_id, prefix))
+                .filter(|d| !is_hidden(d.sip_call_id(), prefix))
                 .filter_map(|d| d.from_tag.as_deref())
                 .collect()
         };
@@ -1936,7 +1982,16 @@ impl DialogStore {
             (None, Some(id)) => id,
             (None, None) => return Err(back(msg)),
         };
-        let dialog_idx = self.key_index(lookup);
+        let (dialog_idx, another) = if composed.is_some() {
+            (self.key_index(lookup), None)
+        } else {
+            match self.route(lookup, &msg) {
+                Routed::To(index) => (Some(index), None),
+                Routed::Unknown => (None, None),
+                Routed::Another(key, occurrence) => (None, Some((key, occurrence))),
+                Routed::Refused => return Err(back(msg)),
+            }
+        };
         watch.keyed();
         // The method filter decides ONCE per dialog, on the message that
         // would open it: a message of a dialog already kept is always kept
@@ -1980,7 +2035,12 @@ impl DialogStore {
             };
             // Insert under the SAME key the lookup used, or the next
             // message for this unit would miss and create a duplicate.
-            let key = match composed {
+            let (another, occurrence) = match another {
+                Some((key, occurrence)) => (Some(key), occurrence),
+                None => (None, 1),
+            };
+            let later = another.is_some();
+            let key = match composed.or(another) {
                 Some(k) => k,
                 None => match msg.call_id() {
                     Some(id) => id.to_string(),
@@ -1996,6 +2056,11 @@ impl DialogStore {
                     // Full and not rotating: this new Call-ID is dropped.
                     // Counted once per Call-ID, the observability sibling of
                     // idle eviction.
+                    if later && let Some(call_id) = msg.call_id() {
+                        // So the refused call's next messages are not taken
+                        // for the earlier call's.
+                        self.note_reuse(call_id, None);
+                    }
                     self.refuse(key);
                     return Err(back(msg));
                 }
@@ -2008,6 +2073,13 @@ impl DialogStore {
                 .entry(dialog.method.as_str().to_string())
                 .or_insert(0) += 1;
             let mut dialog = dialog;
+            if later {
+                dialog.call_id.clone_from(&key);
+                dialog.occurrence = occurrence;
+                if let Some(call_id) = msg.call_id() {
+                    self.note_reuse(call_id, Some((&key, occurrence, msg.timestamp)));
+                }
+            }
             self.changes += 1;
             dialog.change_seq = self.changes;
             self.numbered += 1;
@@ -2020,6 +2092,171 @@ impl DialogStore {
             watch.inserted(index);
             Ok(index)
         }
+    }
+
+    /// Where `msg`, which carries `call_id`, goes: to a call the store holds,
+    /// or to a new one ([`crate::sip::call_reuse`]).
+    ///
+    /// One lookup of the map for a Call-ID one call uses.
+    fn route(&self, call_id: &str, msg: &SipMessage) -> Routed {
+        if let Some(reused) = self.reused.get(call_id) {
+            let calls: Vec<(usize, &SipDialog)> = reused
+                .newest()
+                .iter()
+                .filter_map(|key| self.key_index(key))
+                .filter_map(|index| Some((index, self.dialog_at(index)?)))
+                .collect();
+            let dialogs: Vec<&SipDialog> = calls.iter().map(|(_, d)| *d).collect();
+            let Some(Owner { index, named }) = owner(&dialogs, msg) else {
+                return Routed::Unknown;
+            };
+            if starts_new_call(dialogs[index], msg) {
+                return self.another(call_id, reused.next);
+            }
+            if !named && self.refused.contains(&identity(call_id, reused.next)) {
+                return Routed::Refused;
+            }
+            return Routed::To(calls[index].0);
+        }
+        let Some(index) = self.key_index(call_id) else {
+            return Routed::Unknown;
+        };
+        let Some(dialog) = self.dialog_at(index) else {
+            return Routed::Unknown;
+        };
+        // A Call-ID spelled as the identity of another Call-ID's later call
+        // (no RFC 3261 Call-ID holds a `;`) is not that call.
+        if dialog.occurrence > 1 || starts_new_call(dialog, msg) {
+            return self.another(call_id, 2);
+        }
+        Routed::To(index)
+    }
+
+    /// The key of the next call that uses `call_id`, at place `from` or the
+    /// first place after it whose key no dialog holds.
+    fn another(&self, call_id: &str, from: u32) -> Routed {
+        let mut occurrence = from;
+        loop {
+            let key = identity(call_id, occurrence);
+            if !self.dialogs.contains_key(&key) {
+                return Routed::Another(key, occurrence);
+            }
+            occurrence = occurrence.saturating_add(1);
+        }
+    }
+
+    /// Record that `call_id` was used again. `opened`: the key, the place and
+    /// the first message's time of the call that did; `None` when the store
+    /// refused it.
+    fn note_reuse(
+        &mut self,
+        call_id: &str,
+        opened: Option<(&str, u32, chrono::DateTime<chrono::Utc>)>,
+    ) {
+        if !self.reused.contains_key(call_id) {
+            let first = self
+                .dialogs
+                .get(call_id)
+                .filter(|d| d.occurrence == 1)
+                .map(|d| d.call_id.clone());
+            self.reused.insert(
+                call_id.to_owned(),
+                ReusedCallId {
+                    keys: first.into_iter().collect(),
+                    next: 2,
+                },
+            );
+        }
+        let Some((key, occurrence, at)) = opened else {
+            return;
+        };
+        let dialogs = &self.dialogs;
+        if let Some(reused) = self.reused.get_mut(call_id) {
+            // In the order the calls began, which is the order they were read
+            // in unless a set of files was read in another order than recorded.
+            let place = reused
+                .keys
+                .partition_point(|k| dialogs.get(k).is_none_or(|d| d.earliest_message_at <= at));
+            reused.keys.insert(place, key.to_owned());
+            reused.next = occurrence.saturating_add(1);
+        }
+    }
+
+    /// Forget the calls of a reused Call-ID that the store no longer holds.
+    fn forget_reused(&mut self) {
+        let dialogs = &self.dialogs;
+        self.reused.retain(|_, reused| {
+            reused.keys.retain(|key| dialogs.contains_key(key));
+            !reused.keys.is_empty()
+        });
+    }
+
+    /// The dialog a message the store took in belongs to. [`Self::get`] of
+    /// its Call-ID answers the first call that used the Call-ID; this answers
+    /// the one the message is part of.
+    #[must_use]
+    pub fn dialog_of(&self, msg: &SipMessage) -> Option<&SipDialog> {
+        let call_id = msg.call_id()?;
+        let Some(reused) = self.reused.get(call_id) else {
+            return self.get(call_id);
+        };
+        let calls: Vec<&SipDialog> = reused
+            .newest()
+            .iter()
+            .filter_map(|key| self.dialogs.get(key))
+            .collect();
+        owner(&calls, msg).map(|o| calls[o.index])
+    }
+
+    /// The key of the call that uses `call_id`'s Call-ID and had begun at `at`,
+    /// the newest of them; `None` when one call uses it. `call_id` is a
+    /// Call-ID or a later call's key.
+    #[must_use]
+    pub fn call_at(&self, call_id: &str, at: chrono::DateTime<chrono::Utc>) -> Option<String> {
+        if self.reused.is_empty() {
+            return None;
+        }
+        let reused = self.reused.get(call_id).or_else(|| {
+            let (wire, _) = call_id.rsplit_once(super::call_reuse::MARK)?;
+            self.reused.get(wire)
+        })?;
+        let begun = reused.keys.iter().rev().find(|key| {
+            self.dialogs
+                .get(*key)
+                .is_some_and(|d| d.earliest_message_at <= at)
+        });
+        begun.or(reused.keys.first()).cloned()
+    }
+
+    /// The newest call that uses the Call-ID `sip_call_id`, when more than
+    /// one did: the key a surface that knows the Call-ID alone (a media
+    /// relay's control traffic) links to. `None` when one call uses it.
+    #[must_use]
+    pub fn newest_reuse(&self, sip_call_id: &str) -> Option<&str> {
+        self.reused
+            .get(sip_call_id)
+            .and_then(|reused| reused.keys.last())
+            .map(String::as_str)
+    }
+
+    /// [`Self::process_message_read`], answering the key of the call the
+    /// message went to when its Call-ID was used by more than one call.
+    /// `None` otherwise: the key is then the Call-ID.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn process_message_of_call(
+        &mut self,
+        msg: SipMessage,
+        sdp: &SdpRead,
+    ) -> Option<String> {
+        let mut at = At::default();
+        let _ = self.place(msg, sdp, max_messages_per_dialog(), drop, &mut at);
+        if self.reused.is_empty() {
+            return None;
+        }
+        let dialog = self.dialog_at(at.0?)?;
+        self.reused
+            .contains_key(dialog.sip_call_id())
+            .then(|| dialog.call_id.clone())
     }
 
     /// Count `key` as a dialog refused at capacity, unless it already was.
@@ -2084,6 +2321,7 @@ impl DialogStore {
     /// removal (eviction, retain, clear) or a reorder (sort, merge), which
     /// can change which unit of a Call-ID comes first.
     fn rebuild_first_units(&mut self) {
+        self.forget_reused();
         self.first_units.clear();
         if self.tracking != DialogTracking::Branch {
             return;
@@ -2124,8 +2362,22 @@ impl DialogStore {
     /// transaction), and this returns the FIRST in insertion order. That keeps
     /// `--call-report`, the REST API, the MCP tools and the TUI working on a
     /// Call-ID as they always have; `get_by_key` addresses one specific unit.
+    ///
+    /// A Call-ID several calls used names the oldest one the store holds. Code
+    /// that keeps something for each call asks [`Self::get_call`] instead,
+    /// which does not answer with another call once its own has left.
     pub fn get(&self, call_id: &str) -> Option<&SipDialog> {
-        self.find_dialog(call_id)
+        self.get_call(call_id).or_else(|| {
+            let oldest = self.reused.get(call_id)?.keys.first()?;
+            self.dialogs.get(oldest)
+        })
+    }
+
+    /// The dialog whose [`SipDialog::call_id`] is `key`, and never another
+    /// call that uses its Call-ID.
+    #[must_use]
+    pub fn get_call(&self, key: &str) -> Option<&SipDialog> {
+        self.find_dialog(key)
             .and_then(|at| self.dialog_at(at.index))
     }
 
@@ -2274,13 +2526,23 @@ impl DialogStore {
         // in the order given. The order only breaks ties between positions.
         let mut fragments: IndexMap<String, Vec<SipDialog>, ahash::RandomState> =
             IndexMap::default();
+        // A worker that read one side of two calls with one Call-ID may have
+        // seen another number of them than a worker that read the other side,
+        // so the calls of one Call-ID are told apart again below, from all of
+        // its fragments together.
+        let by_call_id = |key: String, dialog: &SipDialog| match dialog.occurrence {
+            0 | 1 => key,
+            _ => dialog.sip_call_id().to_owned(),
+        };
         for (key, dialog) in std::mem::take(&mut self.dialogs) {
+            let key = by_call_id(key, &dialog);
             fragments.entry(key).or_default().push(dialog);
         }
         // Every dialog is numbered again below, in the merged order, from 1.
         self.numbered = 0;
         for other in others {
             for (key, dialog) in other.dialogs {
+                let key = by_call_id(key, &dialog);
                 fragments.entry(key).or_default().push(dialog);
             }
             // Summed from the source, exactly like the counters below.
@@ -2312,38 +2574,45 @@ impl DialogStore {
         let cap = MAX_MESSAGES_PER_DIALOG.load(std::sync::atomic::Ordering::Relaxed);
         let keep = keep_messages_per_idle_dialog();
         let mut compacted = CompactStats::default();
+        let by_calls = self.tracking == DialogTracking::CallId;
         let mut dialogs: Vec<(Option<K>, String, SipDialog)> = fragments
             .into_iter()
-            .filter_map(|(key, mut parts)| {
-                let dialog = if parts.len() == 1
+            .flat_map(|(key, parts)| {
+                let calls = if parts.len() == 1
+                    && parts[0].occurrence == 1
                     && !compaction_due(&parts[0], &message_position, sweeps, keep)
                 {
-                    parts.pop()?
+                    parts
                 } else {
                     // Each worker counted its fragment as a dialog opened;
-                    // `process_message` opens the key once.
-                    let split = parts.len() > 1;
-                    if split {
-                        for part in &parts {
-                            self.forget_opened(part.method.as_str());
-                        }
+                    // `process_message` opens each call once.
+                    for part in &parts {
+                        self.forget_opened(part.method.as_str());
                     }
-                    let (dialog, evicted) =
-                        rebuild_in_read_order(parts, &message_position, cap, sweeps);
+                    let (calls, evicted) =
+                        rebuild_in_read_order(parts, &message_position, cap, sweeps, by_calls);
                     if evicted > 0 {
                         compacted.dialogs_compacted += 1;
                         compacted.messages_evicted += evicted;
                     }
-                    if split {
+                    for dialog in &calls {
                         *self
                             .dialogs_opened_by_method
                             .entry(dialog.method.as_str().to_string())
                             .or_insert(0) += 1;
                     }
-                    dialog
+                    calls
                 };
-                let first = dialog.messages.first().map(message_position);
-                Some((first, key, dialog))
+                let message_position = &message_position;
+                calls.into_iter().map(move |dialog| {
+                    let first = dialog.messages.first().map(message_position);
+                    let key = if dialog.occurrence > 1 {
+                        dialog.call_id.clone()
+                    } else {
+                        key.clone()
+                    };
+                    (first, key, dialog)
+                })
             })
             .collect();
         self.note_compacted(compacted);
@@ -2377,7 +2646,26 @@ impl DialogStore {
             dialog.number = self.numbered;
             self.dialogs.insert(key, dialog);
         }
+        self.index_reused();
         self.rebuild_first_units();
+    }
+
+    /// Rebuild `reused` from the dialogs a merge inserted.
+    fn index_reused(&mut self) {
+        self.reused.clear();
+        for d in self.dialogs.values().filter(|d| d.occurrence > 1) {
+            let reused = self.reused.entry(d.sip_call_id().to_owned()).or_default();
+            reused.keys.push(d.call_id.clone());
+            reused.next = reused.next.max(d.occurrence.saturating_add(1));
+        }
+        for (call_id, reused) in &mut self.reused {
+            if self.dialogs.get(call_id).is_some_and(|d| d.occurrence == 1) {
+                reused.keys.push(call_id.clone());
+            }
+            reused
+                .keys
+                .sort_by_key(|key| self.dialogs.get(key).map(|d| d.earliest_message_at));
+        }
     }
 
     /// [`Self::merge_replaying`] when the fragments hold more keys than the
@@ -2428,7 +2716,14 @@ impl DialogStore {
             self.compact_idle(*now);
         }
         for (key, tail) in &tails {
-            if let Some(dialog) = self.dialogs.get_mut(key) {
+            let key = match self.reused.get(key) {
+                Some(reused) => {
+                    let calls = reused.keys.iter().filter_map(|k| self.dialogs.get(k));
+                    tail.call_among(calls).and_then(|i| reused.keys.get(i))
+                }
+                None => Some(key),
+            };
+            if let Some(dialog) = key.and_then(|key| self.dialogs.get_mut(key)) {
                 UnkeptTail::fold_all(std::slice::from_ref(tail), dialog);
             }
         }
@@ -2665,10 +2960,9 @@ impl DialogStore {
     ) -> Vec<Vec<CorrelationResult<'_>>> {
         let sources: Vec<Option<&SipDialog>> = call_ids.iter().map(|id| self.get(id)).collect();
         let origin_joined = self.sdp_origin_joins_many(&sources);
-        let probes: Vec<Option<CorrelationSource<'_>>> = call_ids
+        let probes: Vec<Option<CorrelationSource<'_>>> = sources
             .iter()
-            .zip(&sources)
-            .map(|(id, source)| source.map(|d| self.correlation_source(id, d)))
+            .map(|source| source.map(|d| self.correlation_source(d)))
             .collect();
         let mut results: Vec<Vec<CorrelationResult<'_>>> = vec![Vec::new(); call_ids.len()];
         for candidate in self.dialogs.values() {
@@ -2691,11 +2985,7 @@ impl DialogStore {
 
     /// What `find_correlated_scored` reads off the source dialog once, before
     /// it compares the source with every candidate.
-    fn correlation_source<'a>(
-        &'a self,
-        call_id: &'a str,
-        dialog: &'a SipDialog,
-    ) -> CorrelationSource<'a> {
+    fn correlation_source<'a>(&'a self, dialog: &'a SipDialog) -> CorrelationSource<'a> {
         // Strategy 1 data: correlation-header values from the source dialog,
         // across every configured xcid header name. A set gives O(1)
         // membership per candidate instead of a linear scan.
@@ -2758,10 +3048,12 @@ impl DialogStore {
 
         // Strategy 0.5 data: the source decoded once, when it is a hidden leg.
         #[cfg(feature = "tls")]
-        let src_th = self.th_callid.as_deref().map(|th| (th, th.decode(call_id)));
+        let src_th = self
+            .th_callid
+            .as_deref()
+            .map(|th| (th, th.decode(dialog.sip_call_id())));
 
         CorrelationSource {
-            call_id,
             dialog,
             x_call_ids,
             src_session_ids,
@@ -2785,8 +3077,8 @@ impl DialogStore {
         origin_joined: &std::collections::HashSet<&str>,
         candidate: &'a SipDialog,
     ) -> Option<CorrelationResult<'a>> {
-        let call_id: &str = src.call_id;
         let dialog: &SipDialog = src.dialog;
+        let call_id: &str = dialog.sip_call_id();
         let x_call_ids = &src.x_call_ids;
         let src_session_ids = &src.src_session_ids;
         let src_icids = &src.src_icids;
@@ -2796,7 +3088,10 @@ impl DialogStore {
         let is_invite = src.is_invite;
         #[cfg(feature = "tls")]
         let src_th = &src.src_th;
-        if candidate.call_id == call_id {
+        // Two calls with one Call-ID are two calls, not two legs of one: the
+        // identifiers a reused Call-ID comes with (a load generator's
+        // branches, say) are reused as well.
+        if candidate.sip_call_id() == call_id {
             return None;
         }
 
@@ -2826,7 +3121,7 @@ impl DialogStore {
         // Strategy 0.4: OpenSIPS named the pair in an E_SIPNAB_TH_MAP event
         // (score=100). Checked before the decode, because it is what
         // OpenSIPS stated rather than what sipnab worked out.
-        if self.th_mappings.links(call_id, &candidate.call_id) {
+        if self.th_mappings.links(call_id, candidate.sip_call_id()) {
             return Some(CorrelationResult {
                 dialog: candidate,
                 score: CorrelationReason::TopologyHidingMapping.score(),
@@ -2842,7 +3137,7 @@ impl DialogStore {
             use crate::sip::th_callid::Decode;
             let joined = match src_decoded {
                 Decode::NotHidden => {
-                    let cand = th.decode(&candidate.call_id);
+                    let cand = th.decode(candidate.sip_call_id());
                     Self::th_joins(&cand, candidate, dialog)
                 }
                 decoded => Self::th_joins(decoded, dialog, candidate),
@@ -2857,7 +3152,7 @@ impl DialogStore {
         }
 
         // Strategy 1: correlation-header match (score=100)
-        let xcid_match = x_call_ids.contains(candidate.call_id.as_str())
+        let xcid_match = x_call_ids.contains(candidate.sip_call_id())
             || candidate.messages.iter().any(|m| {
                 self.xcid_headers
                     .iter()
@@ -3386,7 +3681,9 @@ fn compact_dialog(dialog: &mut SipDialog, now: chrono::DateTime<chrono::Utc>) ->
         keep_this
     });
     dialog.messages.shrink_to_fit();
-    before - dialog.messages.len()
+    let dropped = before - dialog.messages.len();
+    dialog.messages_compacted += dropped;
+    dropped
 }
 
 /// Open a dialog from the first message seen for its key: the rule both
@@ -3563,6 +3860,7 @@ fn advance_dialog_read(
 
     // Update state machine
     update_state(dialog, &msg);
+    dialog.opening_invite_seen |= super::call_reuse::is_opening_invite(&msg);
 
     // Update timing
     update_timing(&mut dialog.timing, &msg, &dialog.method);
@@ -3672,7 +3970,8 @@ fn rebuild_in_read_order<K: Ord>(
     read_position: &impl Fn(&SipMessage) -> K,
     cap: usize,
     sweeps: &[(K, chrono::DateTime<chrono::Utc>)],
-) -> (SipDialog, usize) {
+    by_calls: bool,
+) -> (Vec<SipDialog>, usize) {
     let tails: Vec<UnkeptTail> = fragments
         .iter()
         .filter(|f| f.messages.len() >= cap)
@@ -3687,13 +3986,17 @@ fn rebuild_in_read_order<K: Ord>(
         .collect();
     let mut messages = in_read_order(lanes, read_position).into_iter();
     let Some((first_at, first)) = messages.next() else {
-        return (fragments.swap_remove(0), 0);
+        fragments.truncate(1);
+        return (fragments, 0);
     };
-    let Some(mut dialog) = open_dialog(&first) else {
+    let Some(dialog) = open_dialog(&first) else {
         // No fragment kept a message that opens a dialog. Nothing can be
         // replayed, so the first fragment stands for the key.
-        return (fragments.swap_remove(0), 0);
+        fragments.truncate(1);
+        return (fragments, 0);
     };
+    // By when each began, as `ReusedCallId::keys` holds them.
+    let mut calls = vec![dialog];
     let mut next_sweep = sweeps.partition_point(|(at, _)| *at < first_at);
     let mut evicted = 0usize;
     for (position, msg) in messages {
@@ -3705,15 +4008,55 @@ fn rebuild_in_read_order<K: Ord>(
             next_sweep += 1;
         }
         if let Some(now) = due {
-            evicted += compact_dialog(&mut dialog, now);
+            for dialog in &mut calls {
+                evicted += compact_dialog(dialog, now);
+            }
         }
-        advance_dialog(&mut dialog, msg, cap);
+        match call_of(&calls, &msg, by_calls) {
+            Some(index) => advance_dialog(&mut calls[index], msg, cap),
+            None => {
+                if let Some(mut dialog) = open_dialog(&msg) {
+                    let place = u32::try_from(calls.len()).unwrap_or(u32::MAX - 1) + 1;
+                    dialog.call_id = identity(&dialog.call_id, place);
+                    dialog.occurrence = place;
+                    let began = dialog.earliest_message_at;
+                    let at = calls.partition_point(|d| d.earliest_message_at <= began);
+                    calls.insert(at, dialog);
+                }
+            }
+        }
     }
     if let Some((_, now)) = sweeps.get(next_sweep..).and_then(<[_]>::last) {
-        evicted += compact_dialog(&mut dialog, *now);
+        for dialog in &mut calls {
+            evicted += compact_dialog(dialog, *now);
+        }
     }
-    UnkeptTail::fold_all(&tails, &mut dialog);
-    (dialog, evicted)
+    if calls.len() == 1 {
+        UnkeptTail::fold_all(&tails, &mut calls[0]);
+    } else {
+        for tail in &tails {
+            if let Some(index) = tail.call_among(calls.iter()) {
+                UnkeptTail::fold_all(std::slice::from_ref(tail), &mut calls[index]);
+            }
+        }
+    }
+    (calls, evicted)
+}
+
+/// The index of the call `msg` belongs to among `calls`, the ones rebuilt so
+/// far for one key; `None` when it opens another. With `by_calls` false (under
+/// `Branch` tracking) a key is one unit whatever is sent in it.
+fn call_of(calls: &[SipDialog], msg: &SipMessage, by_calls: bool) -> Option<usize> {
+    if !by_calls {
+        return Some(0);
+    }
+    if let [only] = calls {
+        return (!starts_new_call(only, msg)).then_some(0);
+    }
+    let older = calls.len().saturating_sub(NEWEST_CALLS);
+    let dialogs: Vec<&SipDialog> = calls[older..].iter().collect();
+    let index = owner(&dialogs, msg)?.index;
+    (!starts_new_call(dialogs[index], msg)).then_some(older + index)
 }
 
 /// Whether replaying `sweeps` between the messages of `dialog`, a single
@@ -3850,6 +4193,16 @@ impl UnkeptTail {
             earliest_message_at: fragment.earliest_message_at,
             seen_cseq: fragment.seen_cseq.clone(),
         }
+    }
+
+    /// The index of the call this tail belongs to among `calls`, in the order
+    /// they began: the newest that had begun by the tail's last message.
+    fn call_among<'a>(&self, calls: impl Iterator<Item = &'a SipDialog>) -> Option<usize> {
+        calls
+            .enumerate()
+            .filter(|(i, d)| *i == 0 || d.earliest_message_at <= self.updated_at)
+            .last()
+            .map(|(i, _)| i)
     }
 
     /// Fold every full fragment's tail into the rebuilt `dialog`.
@@ -4104,6 +4457,21 @@ trait PlaceWatch {
 
 impl PlaceWatch for () {}
 
+/// The index of the dialog [`DialogStore::place`] put a message in.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+struct At(Option<usize>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PlaceWatch for At {
+    fn existing(&mut self, _: &SipDialog, index: usize) {
+        self.0 = Some(index);
+    }
+    fn inserted(&mut self, index: usize) {
+        self.0 = Some(index);
+    }
+}
+
 /// What [`DialogStore::place`] saw of the dialog under the message's key.
 #[cfg(feature = "native")]
 #[derive(Debug, Default)]
@@ -4166,6 +4534,8 @@ mod compact_walk_tests;
 // native-only.
 #[cfg(all(test, feature = "native"))]
 mod placed_tests;
+#[cfg(test)]
+mod reuse_tests;
 #[cfg(test)]
 mod sdp_origin_tests;
 
@@ -4644,7 +5014,9 @@ mod tests {
                  m=audio 40000 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n"
             )
         });
-        let via = format!("Via: SIP/2.0/UDP {src}:5060;branch=z9hG4bK-{branch}");
+        // Without the RFC 3261 cookie, so one branch from two clients is
+        // the retransmission this fixture needs, not two transactions.
+        let via = format!("Via: SIP/2.0/UDP {src}:5060;branch={branch}");
         let call = format!("Call-ID: {call_id}");
         let cseq = format!("CSeq: {cseq}");
         let to = if to_tag {
@@ -5199,8 +5571,12 @@ mod tests {
                 .swap_remove("tail@h")
                 .ok_or("other fragment")?)
         };
-        let (forward, _) = rebuild_in_read_order(vec![full()?, other()?], &read_index, CAP, &[]);
-        let (backward, _) = rebuild_in_read_order(vec![other()?, full()?], &read_index, CAP, &[]);
+        let (mut forward, _) =
+            rebuild_in_read_order(vec![full()?, other()?], &read_index, CAP, &[], true);
+        let (mut backward, _) =
+            rebuild_in_read_order(vec![other()?, full()?], &read_index, CAP, &[], true);
+        let forward = forward.pop().ok_or("one call")?;
+        let backward = backward.pop().ok_or("one call")?;
         assert_eq!(
             observable(&forward),
             observable(&backward),
@@ -5708,33 +6084,45 @@ mod tests {
 
     // ── compact_idle: long-run memory bound for idle dialogs ─────────
 
+    /// The INVITE number `cseq` of a caller that sends it again after each
+    /// challenge, at `ts`.
+    fn make_challenged_invite(
+        call_id: &str,
+        cseq: u32,
+        ts: DateTime<Utc>,
+    ) -> Result<SipMessage, TestError> {
+        let raw = build_sip(
+            "INVITE sip:bob@example.com SIP/2.0",
+            &[
+                "From: <sip:alice@example.com>;tag=t1",
+                "To: <sip:bob@example.com>",
+                &format!("Call-ID: {call_id}"),
+                &format!("CSeq: {cseq} INVITE"),
+                "Content-Length: 0",
+            ],
+            b"",
+        );
+        Ok(parse_sip(
+            &raw,
+            ts,
+            localhost(),
+            localhost(),
+            5060,
+            5060,
+            TransportProto::Udp,
+        )?)
+    }
+
     /// Build a dialog with `n` stored messages by feeding distinct CSeqs.
     fn store_with_messages(call_id: &str, n: usize) -> Result<DialogStore, TestError> {
         let mut store = DialogStore::new(100, false);
         store.process_message(make_invite_msg(call_id, base_ts()?)?);
         for i in 2..=n {
-            let raw = build_sip(
-                "INVITE sip:bob@example.com SIP/2.0",
-                &[
-                    "From: <sip:alice@example.com>;tag=t1",
-                    "To: <sip:bob@example.com>",
-                    &format!("Call-ID: {call_id}"),
-                    &format!("CSeq: {i} INVITE"),
-                    "Content-Length: 0",
-                ],
-                b"",
-            );
-            let msg = parse_sip(
-                &raw,
+            store.process_message(make_challenged_invite(
+                call_id,
+                u32::try_from(i)?,
                 base_ts()?,
-                localhost(),
-                localhost(),
-                5060,
-                5060,
-                TransportProto::Udp,
-            )
-            .map_err(|e| format!("should parse: {e:?}"))?;
-            store.process_message(msg);
+            )?);
         }
         Ok(store)
     }
@@ -5855,12 +6243,14 @@ mod tests {
     /// a per-dialog seen-CSeq set, independent of message retention.
     #[test]
     fn retransmission_detected_after_compaction() -> Result<(), TestError> {
-        let n = keep_messages_per_idle_dialog() + 10;
-        let mut store = store_with_messages("retx-c", n)?;
+        let n = u32::try_from(keep_messages_per_idle_dialog())? + 10;
+        let mut store = store_with_messages("retx-c", 1)?;
+        for cseq in 2..=n {
+            store.process_message(make_in_dialog_filler("retx-c", cseq, base_ts()?)?);
+        }
         store.compact_idle(idle_now()?);
-        // CSeq 1 (the initial INVITE) was compacted away; retransmit it.
-        let retx = make_invite_msg("retx-c", idle_now()?)?;
-        store.process_message(retx);
+        // CSeq 2 was compacted away; retransmit it.
+        store.process_message(make_in_dialog_filler("retx-c", 2, idle_now()?)?);
         let d = store.get("retx-c").ok_or("retx-c is in the store")?;
         let last = d.messages.last().ok_or("a last element")?;
         assert!(
@@ -5888,10 +6278,15 @@ mod tests {
             "dialog must start at the message cap"
         );
 
-        // Retransmit the initial INVITE at the idle cutoff; at the cap
-        // the message itself is dropped, but it is still traffic.
+        // Retransmit until the idle cutoff, as a client does without an
+        // answer; at the cap the message itself is dropped, but it is still
+        // traffic.
         let retx_ts = base_ts()? + idle_compact_after();
-        store.process_message(make_invite_msg("retx-cap", retx_ts)?);
+        let mut at = base_ts()?;
+        while at < retx_ts {
+            at = (at + TimeDelta::seconds(30)).min(retx_ts);
+            store.process_message(make_invite_msg("retx-cap", at)?);
+        }
         let d = store.get("retx-cap").ok_or("retx-cap is in the store")?;
         assert_eq!(d.messages.len(), cap, "capped retransmission is not stored");
         assert_eq!(
@@ -10761,7 +11156,8 @@ Content-Type: application/rs-metadata+xml\r\n\r\n\
             .dialogs
             .swap_remove("fold@h")
             .ok_or("other fragment")?;
-        let (merged, _) = rebuild_in_read_order(vec![full, other], &read_index, CAP, &[]);
+        let (mut merged, _) = rebuild_in_read_order(vec![full, other], &read_index, CAP, &[], true);
+        let merged = merged.pop().ok_or("one call")?;
         assert_eq!(
             merged.earliest_message_at,
             at_ms(1_000)?,

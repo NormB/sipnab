@@ -369,8 +369,8 @@ CI's full feature matrix is not in the hook. That matrix is every combination
 `.github/feature-combos.txt` lists, linted with clippy under CI's
 `RUSTFLAGS=-Dwarnings`.
 
-- The Features job lints and tests it on the project's aarch64 self-hosted
-  runners within minutes of every push.
+- The Features job lints and tests it on GitHub's aarch64 runners on every
+  pull request from a branch of this repository and every push to `main`.
 - To see it before you push, run `python3 scripts/check-feature-matrix.py`.
   It reads the combos and the flags out of `ci.yml` rather than restating
   them.

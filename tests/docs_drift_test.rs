@@ -442,17 +442,10 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/least-privilege.md",
         ],
     ),
-    // The feature-matrix entry: `scripts/check-feature-matrix.py --group I
-    // --pool P` runs one group. The script's flags, not sipnab's.
+    // The feature-matrix entry: `scripts/check-feature-matrix.py --group I`
+    // runs one group. The script's flag, not sipnab's.
     (
         "group",
-        &[
-            "docs/internals/build-ci-release.md",
-            "website/content/docs/internals/build-ci-release.md",
-        ],
-    ),
-    (
-        "pool",
         &[
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",
@@ -7065,7 +7058,9 @@ fn every_packet_applier_carries_sdp_provenance() -> Result<(), TestError> {
         // name, so count the bare form only where it is NOT the `_from` call.
         let with = text.matches("link_to_dialog_with_sdp_from(").count();
         let total = text.matches("link_to_dialog_with_sdp").count();
-        if with > 0 {
+        // `pipeline::link_sdp` makes the `_from` call for every applier and
+        // takes the provenance as an argument, so calling it is carrying it.
+        if with > 0 || text.contains("pipeline::link_sdp(") {
             carrying += 1;
         }
         // Every mention must be the `_from` form, discounting doc references.

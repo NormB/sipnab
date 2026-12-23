@@ -167,8 +167,9 @@ pub trait Row: Clone + Sized {
     fn identity(&self) -> (&str, u64, DateTime<Utc>);
     /// What makes this row a version of the same thing as another row of
     /// its member, which a later row of it supersedes: a call record's
-    /// Call-ID. `None` for a row that nothing supersedes.
-    fn version_of(&self) -> Option<&str> {
+    /// Call-ID and the time the call began, because a Call-ID can be used
+    /// again. `None` for a row that nothing supersedes.
+    fn version_of(&self) -> Option<String> {
         None
     }
     /// Whether the row answers what `query` asks of this class beyond the
@@ -402,8 +403,14 @@ impl Row for IntakeRecord {
         super::fleet_correlate::index_of(call_id_of(self), self.keys.as_ref())
     }
 
-    fn version_of(&self) -> Option<&str> {
-        Some(call_id_of(self)).filter(|call_id| !call_id.is_empty())
+    fn version_of(&self) -> Option<String> {
+        let call_id = Some(call_id_of(self)).filter(|call_id| !call_id.is_empty())?;
+        // A record without keys, from a member of an earlier release, is told
+        // apart by its Call-ID alone.
+        Some(match &self.keys {
+            Some(keys) => format!("{call_id}\n{}", keys.first_at.timestamp_micros()),
+            None => call_id.to_owned(),
+        })
     }
 
     fn columns(rows: &[Self]) -> Result<Vec<Column>, String> {
@@ -1039,7 +1046,7 @@ pub struct Query {
     pub after: Option<Position>,
     /// `versions=all`: every record of a call a member pushed more than
     /// once. Without it, a call record answers with the newest record of
-    /// its member and Call-ID only ([`Row::version_of`]).
+    /// its member, Call-ID and start only ([`Row::version_of`]).
     pub all_versions: bool,
 }
 
@@ -2311,7 +2318,7 @@ impl Answered {
                 self.0
                     .entry(row.member().to_string())
                     .or_default()
-                    .insert(version.to_string());
+                    .insert(version);
             }
             later
         });
@@ -2319,7 +2326,7 @@ impl Answered {
             row.version_of().is_none_or(|version| {
                 self.0
                     .get(row.member())
-                    .is_none_or(|calls| !calls.contains(version))
+                    .is_none_or(|calls| !calls.contains(&version))
             })
         });
     }
@@ -2346,7 +2353,7 @@ pub fn newest<R: Row>(rows: Vec<R>, limit: usize, all_versions: bool) -> (Vec<R>
         let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
         rows.retain(|row| {
             row.version_of()
-                .is_none_or(|version| seen.insert((row.member().to_string(), version.to_string())))
+                .is_none_or(|version| seen.insert((row.member().to_string(), version)))
         });
     }
     let more = rows.len() > limit;
@@ -5498,6 +5505,28 @@ mod tests {
         assert!(!more, "success a superseded record is not counted as more");
         let (every, _) = newest(rows, 10, true);
         assert_eq!(every.len(), 4, "success versions=all answers every record");
+    }
+
+    /// A member that restarted names a call by the Call-ID an earlier call of
+    /// its used: the start tells them apart, and neither hides the other.
+    #[test]
+    fn success_two_calls_with_one_call_id_are_two_calls() {
+        let of_call = |ms: i64, seq: u64, began: i64| {
+            let mut row = version("edge-a", ms, seq);
+            row.keys = Some(crate::app::fleet_correlate::CallKeys::bare(at_ms(began)));
+            row
+        };
+        let rows = vec![
+            of_call(1000, 1, 0),
+            of_call(2000, 2, 0),
+            of_call(9000, 3, 8000),
+        ];
+        let (got, _) = newest(rows, 10, false);
+        assert_eq!(
+            got.iter().map(|r| r.seq).collect::<Vec<_>>(),
+            vec![3, 2],
+            "success the later call, and the newest version of the earlier one"
+        );
     }
 
     #[test]

@@ -469,8 +469,8 @@ jobs:
           #
           # No actions cache here, unlike .github/actions/pinned-download: a
           # release runs on a tag, an entry a tag run saves is readable only by
-          # that tag, and nothing on main fetches bpf-linker, so a restore
-          # would always miss. tests/ci_local_fetch_gate_test.rs holds the
+          # that tag, and nothing on main fetches this x86_64 archive, so a
+          # restore would always miss. tests/ci_local_fetch_gate_test.rs holds the
           # fetch and the two messages below.
           tarball="bpf-linker-x86_64-unknown-linux-musl.tar.zst"
           rc=0

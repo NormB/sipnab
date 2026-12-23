@@ -26,6 +26,11 @@
 //!   fixture key, and what is inside is compared as above. The protected
 //!   and unprotected headers are compared as they are.
 //!
+//! Two captures are held to a digest of their own ([`CORRECTED`]): 0.5.295
+//! wrote a recording of two channels without `parties` where a channel could
+//! not be attributed, which breaks core-04 section 4.3.4, and vcon-server
+//! refuses such a container.
+//!
 //! To see a difference line by line, or to write the digests again, name
 //! the released binary:
 //!
@@ -55,6 +60,19 @@ const RELEASE_ENV: &str = "SIPNAB_0_5_295";
 const BLESS_ENV: &str = "SIPNAB_BLESS_VCON_0_4_0";
 /// The digests the released binary produced, one per case and capture.
 const GOLDEN: &str = "tests/fixtures/vcon-syntax-0.4.0/golden.json";
+/// The cases 0.5.295 wrote against the draft, and the digest of what is
+/// written now: each channel of a recording of two has a party, one that is
+/// not known where the capture does not name it (rule `4.3.4-channels`).
+const CORRECTED: [(&str, &str); 2] = [
+    (
+        "audio/tests/fixtures/stun_sdp_mismatch.pcap",
+        "1c9b671530234550ef59b752988dae1fe2e1fabe6085b8d3498389303d1f6bae",
+    ),
+    (
+        "audio/tests/pcap-samples/SIP_DTMF2.cap",
+        "5419db08c9aa528426bfcc16e5ff4a9bdfe39a64fc13c5c52ca469df609453ee",
+    ),
+];
 /// The sipnab version in a normalized container.
 const VERSION_MARK: &str = "{sipnab-version}";
 /// The run's clock in a normalized container.
@@ -608,9 +626,17 @@ fn the_0_4_0_syntax_writes_what_0_5_295_wrote() -> Result<(), TestError> {
             failures.push(format!("{}: nothing written holds {marker}", case.name));
         }
         let ours_digest = digest(&ours);
+        let corrected = CORRECTED.iter().find(|(name, _)| *name == case.name);
+        if let Some((name, expected)) = corrected
+            && *expected != ours_digest
+        {
+            failures.push(format!(
+                "{name}: digest {ours_digest}, corrected {expected}"
+            ));
+        }
         if let Some(release) = &release {
             let theirs = written(release, RELEASE, case, "", home.path(), stage.path())?;
-            for (name, text) in &theirs {
+            for (name, text) in theirs.iter().filter(|_| corrected.is_none()) {
                 match ours.get(name) {
                     None => failures.push(format!("{}: {name} is not written", case.name)),
                     Some(mine) if mine != text => failures.push(format!(
@@ -635,7 +661,7 @@ fn the_0_4_0_syntax_writes_what_0_5_295_wrote() -> Result<(), TestError> {
             let expected = golden
                 .get(&case.name)
                 .ok_or_else(|| format!("{}: not in {GOLDEN}; see this file's header", case.name))?;
-            if expected["sha256"] != ours_digest.as_str() {
+            if corrected.is_none() && expected["sha256"] != ours_digest.as_str() {
                 failures.push(format!(
                     "{}: {} file(s) with digest {ours_digest}; {RELEASE} wrote {} with {}",
                     case.name,

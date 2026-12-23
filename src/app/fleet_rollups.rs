@@ -664,7 +664,8 @@ impl Roller {
         now: DateTime<Utc>,
         settle: chrono::TimeDelta,
     ) -> usize {
-        self.seen.prune(|call_id| dialogs.get(call_id).is_some());
+        self.seen
+            .prune(|call_id| dialogs.get_call(call_id).is_some());
         let delay = crate::rtp::quality::MosDelay::from_capture(streams);
         let mut counted = 0;
         for dialog in dialogs.iter() {

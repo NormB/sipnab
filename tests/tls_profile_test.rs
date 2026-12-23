@@ -937,7 +937,12 @@ mod vcon_clients {
         std::fs::create_dir(&spool)?;
         std::fs::write(
             spool.join(format!("{UUID}.vcon.json")),
-            format!("{{\"vcon\":\"0.0.1\",\"uuid\":\"{UUID}\"}}"),
+            // One sipnab's own check passes, so the forwarder sends it.
+            format!(
+                "{{\"vcon\":\"0.4.0\",\"uuid\":\"{UUID}\",\
+                 \"created_at\":\"2026-01-05T12:00:00Z\",\"parties\":[],\"dialog\":[],\
+                 \"attachments\":[],\"analysis\":[]}}"
+            ),
         )?;
         let url = format!("https://{addr}/v1/vcons");
         let auth = auth_file(pki.dir.path(), "Authorization: Bearer not-a-real-token\n")?;

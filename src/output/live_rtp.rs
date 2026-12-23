@@ -672,7 +672,7 @@ impl Forwarder {
         input_ended: bool,
     ) -> Vec<Datagram> {
         let mut out = Vec::new();
-        self.done.retain(|(_, id)| ds.get(id).is_some());
+        self.done.retain(|(_, id)| ds.get_call(id).is_some());
         for (r, rule) in self.rules.iter().enumerate() {
             for dialog in crate::output::vcon::live_calls([&rule.filter], ds, ss, deny_header) {
                 let id = &dialog.call_id;
@@ -730,7 +730,7 @@ impl Forwarder {
                         s.take(stream);
                     }
                 }
-                call.ending = match ds.get(&call.call_id) {
+                call.ending = match ds.get_call(&call.call_id) {
                     None => Some(GONE),
                     Some(d) if crate::output::vcon::denied_by_header(d, deny_header) => {
                         call.legs

@@ -17,16 +17,14 @@ its source of truth drifts from it, and a local gate that checks a stale set
 of combos is worse than none: it reports a pass CI will contradict.
 
     check-feature-matrix.py                         lint every combo
-    check-feature-matrix.py --group I --pool P      CI: run group I on pool P
+    check-feature-matrix.py --group I               CI: run group I
 
-CI folds the combos into a few groups (ci-extended.yml's `features` job), each on a
-pool of self-hosted runners. `GROUPS` names
-each group's pool, `POOLS` what each pool can run, and `partition` is the
-one rule for which group runs what: every combo in exactly one group, with
-the tests the file lists beside it, on a pool that has what it needs. A
-group first checks that the machine has what its pool promises, then lints
-its combos as this script always has, runs those tests, and fails if
-anything failed.
+CI folds the combos into a few groups (ci-extended.yml's `features` job), one
+GitHub runner each. `GROUPS` is how many, and `partition` is the one rule for
+which group runs what: every combo in exactly one group, with the tests the
+file lists beside it. A group first checks that the machine has what its
+combos need, then lints them as this script always has, runs those tests, and
+fails if anything failed.
 
 Exit codes follow the convention the other pre-push gates use:
   0  every combo checked and passed
@@ -34,7 +32,6 @@ Exit codes follow the convention the other pre-push gates use:
   2  could not run (no cargo, workflow file missing or unparsable)
 """
 import argparse
-import json
 import os
 import re
 import subprocess
@@ -70,91 +67,20 @@ COMBOS = ROOT / ".github/feature-combos.txt"
 SUITE_WEIGHT = 8
 
 
-# What each pool of runners can run beyond a lint: `tests` (test targets
-# and the full suite), and the tools a combination may need. `overflow` is
-# the aarch64 host's two lowest-priority runners, with clippy, the wasm32
-# target and cmake installed. Nothing is installed: a group that finds a
-# tool missing stops and says which.
-#
-# The x86_64 runner was a third pool for one lint-only group on PR #626's
-# run 41768214411 (2026-11-04), and is not one now. A 4-core virtual
-# machine with about 2.5 GB of memory in use and up to 2.2 GB swapped while
-# it built, it took 19 minutes for its first combination from a cold build
-# directory and was canceled at its 45-minute timeout during the eighth of
-# its ten, while the two overflow groups finished theirs (23 weight units)
-# in 12.3 and 13.6 minutes.
-POOLS: dict[str, set[str]] = {
-    "overflow": {"tests", "wasm32", "cmake"},
+# How many groups CI splits the combinations into; ci-extended.yml's matrix
+# runs each index once. Each group is one job on a four-core GitHub runner,
+# and together they took 54 minutes in two groups on the 14-core host they ran
+# on before (run 51352745536). Five keeps the longest group near the length of
+# the full suite's own, which cannot be split further here, and takes few of
+# the 20 hosted jobs an account runs at once.
+GROUPS = 5
+
+# What a combination may need beyond cargo and clippy (`needs=` in the file),
+# and how to say it is missing.
+NEEDS: dict[str, str] = {
+    "wasm32": "the wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown)",
+    "cmake": "cmake, which the opus combination builds libopus with",
 }
-# The pool each group runs on, by index; ci-extended.yml runs each index once, on
-# that pool. Two groups, because two runners carry `overflow`.
-GROUPS: list[str] = ["overflow", "overflow"]
-
-# The runner labels ci-extended.yml's `features` job asks for. Pull request runs use
-# the two runners labeled `overflow`. A push to main uses any of the host's
-# four aarch64 runners (all carry `jetson`; the overflow pair carries both
-# labels): on 2026-11-11 the run for a push to main (run 42977445618) had its
-# two groups queued for 34 and 68 minutes behind pull request and Dependabot
-# runs that held the overflow pair. The pool a group names stays `overflow`
-# either way: the four runners are one host with one toolchain.
-#
-# A release pull request (head branch `release/...` in this repository) asks
-# for the four runners too: on 2026-11-14 release PR #808's two Features jobs
-# queued from 23:15Z while another pull request's job held one of the
-# overflow pair. A fork's branch never does, whatever it is named: the check
-# is on the head repository, not only on the name. This is capacity, not
-# priority: GitHub documents no order among queued jobs.
-MAIN_RUNNER: list[str] = ["self-hosted", "jetson"]
-OVERFLOW_RUNNER: list[str] = ["self-hosted", "overflow"]
-MAIN_EVENT = "push"
-MAIN_REF = "refs/heads/main"
-RELEASE_EVENT = "pull_request"
-RELEASE_PREFIX = "release/"
-
-
-def runner_labels(
-    event_name: str,
-    ref: str,
-    head_ref: str = "",
-    head_repo: "str | None" = None,
-    repository: str = "",
-) -> list[str]:
-    """The labels the `features` job runs on for one event.
-
-    `head_ref` is `github.head_ref`, `head_repo` is
-    `github.event.pull_request.head.repo.full_name` (None when the event has
-    no pull request or the fork was deleted) and `repository` is
-    `github.repository`. Case is ignored, as GitHub's `==` and `startsWith`
-    ignore it in a workflow expression.
-    """
-    texts = (event_name, ref, head_ref, repository)
-    if not all(isinstance(t, str) for t in texts) or not (head_repo is None or isinstance(head_repo, str)):
-        raise TypeError("the values are the text GitHub gives a workflow")
-    main = event_name.casefold() == MAIN_EVENT and ref.casefold() == MAIN_REF
-    release = (
-        event_name.casefold() == RELEASE_EVENT
-        and head_ref.casefold().startswith(RELEASE_PREFIX)
-        and head_repo is not None
-        and head_repo.casefold() == repository.casefold()
-    )
-    return list(MAIN_RUNNER if main or release else OVERFLOW_RUNNER)
-
-
-def runs_on_expression() -> str:
-    """`runner_labels` as the expression after `runs-on: ` in ci-extended.yml.
-
-    scripts/tests/test_feature_matrix_runner.py holds the workflow to this
-    text and evaluates it against `runner_labels`.
-    """
-    def array(labels: list[str]) -> str:
-        return "fromJSON('" + json.dumps(labels, separators=(",", ":")) + "')"
-
-    return (
-        f"${{{{ (github.event_name == '{MAIN_EVENT}' && github.ref == '{MAIN_REF}' "
-        f"|| github.event_name == '{RELEASE_EVENT}' && startsWith(github.head_ref, '{RELEASE_PREFIX}') "
-        "&& github.event.pull_request.head.repo.full_name == github.repository) "
-        f"&& {array(MAIN_RUNNER)} || {array(OVERFLOW_RUNNER)} }}}}"
-    )
 
 
 @dataclass
@@ -173,13 +99,6 @@ class Combo:
     # CI runs the row the same with or without the mark.
     hook: bool = False
 
-    def requires(self) -> set[str]:
-        """What a pool must have to run this combination."""
-        out = set(self.needs)
-        if self.tests or self.suite or self.lib:
-            out.add("tests")
-        return out
-
     def weight(self) -> int:
         return 1 + len(self.tests) + int(self.lib) + (SUITE_WEIGHT if self.suite else 0)
 
@@ -189,9 +108,9 @@ def parse_combos(text: str) -> list[Combo]:
 
     One per line: the comma-separated features, then optionally `suite` (run
     the whole test suite with them), `lib` (run the library's unit tests with
-    them), `test=NAME` (run that test target with them), `needs=TOOL` (only
-    a pool with TOOL can run it) or `hook` (the pre-push hook lints the row,
-    see `hook_rows`), separated by spaces. `#` starts a comment.
+    them), `test=NAME` (run that test target with them), `needs=TOOL` (the
+    machine must have TOOL, one of NEEDS) or `hook` (the pre-push hook lints
+    the row, see `hook_rows`), separated by spaces. `#` starts a comment.
     """
     out: list[Combo] = []
     for n, raw in enumerate(text.splitlines(), 1):
@@ -209,7 +128,7 @@ def parse_combos(text: str) -> list[Combo]:
                 combo.lib = True
             elif word.startswith("test=") and len(word) > len("test="):
                 combo.tests.append(word[len("test="):])
-            elif word.startswith("needs=") and len(word) > len("needs="):
+            elif word.startswith("needs=") and word[len("needs="):] in NEEDS:
                 combo.needs.append(word[len("needs="):])
             elif word == "hook":
                 if combo.hook:
@@ -239,36 +158,21 @@ def combos() -> list[str]:
         return []
 
 
-def partition(
-    items: list[Combo],
-    groups_pools: list[str] | None = None,
-    pools: dict[str, set[str]] | None = None,
-) -> list[list[Combo]]:
-    """Split the combinations into groups: the one rule for CI's jobs.
+def partition(items: list[Combo], count: int = GROUPS) -> list[list[Combo]]:
+    """Split the combinations into `count` groups: the one rule for CI's jobs.
 
-    `groups_pools` names each group's pool (GROUPS by default), and `pools`
-    what each pool can run (POOLS). Heaviest first (name order on a tie),
-    each combination goes to the group with the least weight so far, the
-    lowest index on a tie, among the groups whose pool has what it requires.
-    The result depends only on the set of combinations; every one is in
-    exactly one group; and a combination no group can run, or a group that
-    would run nothing, is refused.
+    Heaviest first (name order on a tie), each combination goes to the group
+    with the least weight so far, the lowest index on a tie. So the full
+    suite is always in group 0, whose job installs the suite's tools. The
+    result depends only on the set of combinations; every one is in exactly
+    one group; and a group that would run nothing is refused.
     """
-    groups_pools = GROUPS if groups_pools is None else groups_pools
-    pools = POOLS if pools is None else pools
-    count = len(groups_pools)
     if count < 1:
         raise ValueError("there must be at least one group")
-    unknown = sorted(set(groups_pools) - set(pools))
-    if unknown:
-        raise ValueError(f"unknown pool(s) {unknown}")
     groups: list[list[Combo]] = [[] for _ in range(count)]
     load = [0] * count
     for combo in sorted(items, key=lambda c: (-c.weight(), c.features)):
-        able = [k for k in range(count) if combo.requires() <= pools[groups_pools[k]]]
-        if not able:
-            raise ValueError(f"no group's pool can run {combo.features!r} (it requires {sorted(combo.requires())})")
-        i = min(able, key=lambda k: (load[k], k))
+        i = load.index(min(load))
         groups[i].append(combo)
         load[i] += combo.weight()
     empty = [i for i, g in enumerate(groups) if not g]
@@ -860,56 +764,51 @@ def ci_env() -> dict[str, str] | None:
     return env
 
 
-def missing_tools(pool: str) -> list[str]:
-    """What this machine lacks of what `pool` promises, by name."""
-    caps = POOLS[pool]
+def missing_tools(group: list[Combo]) -> list[str]:
+    """What this machine lacks of what `group` needs, by name."""
+    needs = {need for combo in group for need in combo.needs}
     missing = []
     if subprocess.run(["cargo", "clippy", "--version"], cwd=ROOT,
                       capture_output=True).returncode != 0:
         missing.append("clippy (rustup component add clippy)")
-    if "wasm32" in caps and not has_wasm_target():
-        missing.append("the wasm32-unknown-unknown target (rustup target add wasm32-unknown-unknown)")
-    if "cmake" in caps:
+    if "wasm32" in needs and not has_wasm_target():
+        missing.append(NEEDS["wasm32"])
+    if "cmake" in needs:
         try:
             ok = subprocess.run(["cmake", "--version"], capture_output=True).returncode == 0
         except OSError:
             ok = False
         if not ok:
-            missing.append("cmake, which the opus combination builds libopus with")
+            missing.append(NEEDS["cmake"])
     return missing
 
 
-def run_group(index: int, pool: str) -> int:
-    """Run group `index` on `pool`, as ci-extended.yml's feature jobs do.
+def run_group(index: int) -> int:
+    """Run group `index`, as ci-extended.yml's `features` jobs do.
 
     Every command runs even after one fails; the exit status is 1 if any
-    failed. Nothing is skipped and nothing is installed: a tool the pool
-    promises and the machine lacks stops the group before it builds.
+    failed. Nothing is skipped and nothing is installed: a tool the group
+    needs and the machine lacks stops it before it builds.
     """
-    if not 0 <= index < len(GROUPS):
-        print(f"check-feature-matrix: group index {index} is outside 0..{len(GROUPS) - 1}")
-        return 2
-    if GROUPS[index] != pool:
-        print(f"check-feature-matrix: group {index} runs on the {GROUPS[index]!r} pool, "
-              f"not {pool!r}; ci-extended.yml and GROUPS disagree")
+    if not 0 <= index < GROUPS:
+        print(f"check-feature-matrix: group index {index} is outside 0..{GROUPS - 1}")
         return 2
     try:
-        groups = partition(parse_combos(COMBOS.read_text(encoding="utf-8")))
+        group = partition(parse_combos(COMBOS.read_text(encoding="utf-8")))[index]
     except (OSError, ValueError) as e:
         print(f"check-feature-matrix: {e}")
         return 2
-    missing = missing_tools(pool)
+    missing = missing_tools(group)
     if missing:
         for m in missing:
-            print(f"::error::this {pool} runner lacks {m}")
+            print(f"::error::this runner lacks {m}")
         return 2
     env = ci_env()
     if env is None:
         print("no RUSTFLAGS in the workflow env block; refusing to check with "
               "weaker flags than CI")
         return 2
-    group = groups[index]
-    print(f"check-feature-matrix: group {index} of {len(GROUPS)} ({pool}): "
+    print(f"check-feature-matrix: group {index} of {GROUPS}: "
           + "; ".join(c.features for c in group), flush=True)
     failed = []
     for cmd in group_commands(group):
@@ -926,7 +825,6 @@ def run_group(index: int, pool: str) -> int:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--group", type=int)
-    p.add_argument("--pool", choices=sorted(POOLS))
     p.add_argument("--hook-rows", action="store_true",
                    help="print the rows marked `hook`: step, features, command")
     p.add_argument("--lint-row", metavar="FEATURES",
@@ -934,8 +832,6 @@ def main() -> int:
     p.add_argument("--push-rows", action="store_true",
                    help="read pre-push's input; print the rows this push lints")
     a = p.parse_args()
-    if (a.group is None) != (a.pool is None):
-        p.error("--group and --pool go together")
     if sum([a.group is not None, a.hook_rows, a.lint_row is not None, a.push_rows]) > 1:
         p.error("--group, --hook-rows, --lint-row and --push-rows are separate modes")
     if a.hook_rows:
@@ -949,7 +845,7 @@ def main() -> int:
     if a.lint_row is not None:
         return lint_row(a.lint_row)
     if a.group is not None:
-        return run_group(a.group, a.pool)
+        return run_group(a.group)
     names = combos()
     if not names:
         print(f"no feature combinations found in {COMBOS.relative_to(ROOT)}")

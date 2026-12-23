@@ -301,6 +301,47 @@ pub fn spools(cli: &crate::cli::Cli, config: &crate::config::Config) -> Vec<Spoo
     out
 }
 
+/// The spools whose counts a metrics scrape publishes ([`watched_counts`]).
+static WATCHED: parking_lot::RwLock<Vec<Spool>> = parking_lot::RwLock::new(Vec::new());
+
+/// [`spools`], remembered for [`watched_counts`]: what a run that writes them
+/// calls as it starts.
+#[must_use]
+pub fn watched_spools(cli: &crate::cli::Cli, config: &crate::config::Config) -> Vec<Spool> {
+    let found = spools(cli, config);
+    WATCHED.write().clone_from(&found);
+    found
+}
+
+/// How many containers one rule's spool holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpoolCounts {
+    /// The rule's name.
+    pub rule: String,
+    /// Containers waiting to be delivered.
+    pub waiting: u64,
+    /// Refused containers in the default failed directory.
+    pub failed: u64,
+}
+
+/// The counts of every spool this run writes, as the directories are now. A
+/// spool that cannot be read is left out, so its series is absent and not 0.
+#[must_use]
+pub fn watched_counts() -> Vec<SpoolCounts> {
+    WATCHED.read().iter().filter_map(counts).collect()
+}
+
+/// The counts of one spool; `None` when a directory of it cannot be read.
+fn counts(spool: &Spool) -> Option<SpoolCounts> {
+    let (_, waiting) = read_names(&spool.dir, pending).ok()?;
+    let (_, failed) = read_names(&default_failed_dir(&spool.dir), failed_containers).ok()?;
+    Some(SpoolCounts {
+        rule: spool.rule.clone(),
+        waiting: waiting.len() as u64,
+        failed: failed.len() as u64,
+    })
+}
+
 /// Why no spool was picked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickError {

@@ -19,9 +19,7 @@ name: Reproducible build
 on:
   schedule:
     # Thursdays 04:37 UTC: clear of fuzz.yml (Mon), sanitizers.yml and
-    # codeql.yml (Tue) and osv-scanner.yml (Wed), and after bench.yml's daily
-    # 03:29 run on the same host, whose 45-minute bound ends by 04:14, so the
-    # throughput baseline never measures this build.
+    # codeql.yml (Tue) and osv-scanner.yml (Wed).
     - cron: '37 4 * * 4'
   workflow_dispatch:
   pull_request:
@@ -35,6 +33,7 @@ on:
       - 'crates/sipnab-bpf-types/**'
       - 'scripts/reproducible-build.sh'
       - 'scripts/split-debuginfo.sh'
+      - 'tests/ci_runner_target_test.rs'
       - '.github/workflows/reproducible.yml'
       - '.github/workflows/release.yml'
 
@@ -51,16 +50,10 @@ env:
 jobs:
   reproducible:
     name: Reproducible build (aarch64-unknown-linux-gnu, full,bpf)
-    # Self-hosted because: two LTO release builds need the eBPF toolchain's bpf-linker, which is installed there.
-    # The aarch64 self-hosted runners: two LTO release builds are the heavy,
-    # repeatable kind of job they exist for, and they already carry the eBPF
-    # toolchain's bpf-linker. Safe on pull_request for the reason ci.yml's
-    # feature matrix is: the repository requires approval before an external
-    # contributor's workflow runs (fork-pr-contributor-approval =
-    # all_external_contributors).
-    runs-on: [self-hosted, jetson]
-    # Two full builds, each 10-23 minutes measured on the aarch64 self-hosted runner under load on
-    # 2026-09-30, plus a fresh CARGO_HOME's crate fetch for the second.
+    # aarch64, so both builds are native.
+    runs-on: ubuntu-24.04-arm
+    # Two full LTO builds, plus a fresh CARGO_HOME's crate fetch for the
+    # second.
     timeout-minutes: 120
     permissions:
       contents: read
@@ -77,36 +70,50 @@ jobs:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
           persist-credentials: false
 
+      - name: Free disk space
+        uses: ./.github/actions/free-disk
+
+      # cmake builds libopus for the `opus` feature, which `full` has.
       - name: Install system deps
         uses: ./.github/actions/system-deps
         with:
-          packages: libpcap-dev libasound2-dev
+          packages: libpcap-dev libasound2-dev cmake
 
       # llvm-tools carries the llvm-objcopy the symbol split uses.
       - uses: ./.github/actions/rust-toolchain
         with:
           components: llvm-tools
 
+      # The bpf-linker version release.yml pins, for this runner's
+      # architecture: release.yml installs the x86_64 one. The sha256 is the
+      # release asset's `digest` in GitHub's API.
+      - name: Fetch bpf-linker (pinned, cached)
+        id: bpf-linker
+        uses: ./.github/actions/pinned-download
+        with:
+          name: bpf-linker-linux-arm64
+          version: 0.11.0
+          sha256: d09ddd83303e9ab1443f51e0e284680154009646a3ce141c63d838ee61b73eb9
+          url: https://github.com/aya-rs/bpf-linker/releases/download/v0.11.0/bpf-linker-aarch64-unknown-linux-musl.tar.zst
+          file: bpf-linker.tar.zst
+
       # The dated nightly bpf/rust-toolchain.toml pins, installed the way
       # release.yml installs it.
-      - name: Install the pinned eBPF nightly
-        run: (cd bpf && bash ../scripts/rustup-retry.sh toolchain install --profile minimal && rustc --version) && bpf-linker --version
+      - name: Install the eBPF build toolchain
+        env:
+          TARBALL: ${{ steps.bpf-linker.outputs.path }}
+        run: |
+          set -euo pipefail
+          (cd bpf && bash ../scripts/rustup-retry.sh toolchain install --profile minimal && rustc --version)
+          tar --zstd -xf "$TARBALL" -C "$RUNNER_TEMP" bpf-linker
+          sudo install -m 0755 "$RUNNER_TEMP/bpf-linker" /usr/local/bin/bpf-linker
+          bpf-linker --version
 
-      # Deliberately NOT ./.github/actions/runner-target, which the other
-      # self-hosted jobs use to keep a warm target directory between runs. This
-      # job's point is two builds in fresh trees under runner.temp; a warm
-      # directory would let the second build reuse the first's artifacts.
-      # The runner-target workflow-shape test holds this exemption by name.
+      # No cargo cache and no shared build directory: this job's point is two
+      # builds in fresh trees under runner.temp, and a warm directory would let
+      # the second build reuse the first's artifacts.
+      # tests/ci_runner_target_test.rs holds that by the job's name.
       - name: Build twice and compare
         env:
           WORK: ${{ runner.temp }}/reproducible
         run: bash scripts/reproducible-build.sh check aarch64-unknown-linux-gnu full,bpf "$WORK"
-
-      # `check` keeps its two trees on failure for a local investigation. On a
-      # runner that is gigabytes left behind on a real machine, and the
-      # evidence is already in the log above.
-      - name: Remove the build trees
-        if: always()
-        env:
-          WORK: ${{ runner.temp }}/reproducible
-        run: rm -rf "$WORK"

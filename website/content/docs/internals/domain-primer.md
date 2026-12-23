@@ -38,11 +38,17 @@ A **dialog** is the longer-lived relationship a successful INVITE establishes.
 
 [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) identifies a dialog by the triple Call-ID + From-tag + To-tag.
 
-- sipnab's [`DialogStore`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs) keys its map on **Call-ID alone**.
+- sipnab's [`DialogStore`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs) keys its map on the **Call-ID**, not on the tags.
 - It keeps `from_tag`/`to_tag` as fields on [`SipDialog`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs).
 - That is a deliberate simplification for a capture tool.
   - At capture time the To-tag does not exist yet (it arrives in the first response).
   - So keying on the full triple would mean re-keying every dialog mid-flight.
+
+A later call can use a Call-ID again, against RFC 3261.
+
+- [`call_reuse.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/call_reuse.rs) decides when an INVITE starts another call, and which call a message belongs to.
+- `SipDialog::call_id` is then the key, `<Call-ID>;call=2`, and `SipDialog::sip_call_id()` the Call-ID on the wire.
+- Use `call_id` to look a call up, to count it and to link streams to it. Use `sip_call_id()` for anything compared with a message, or sent to another system.
 
 sipnab still captures the tags.
 It tells forked calls that share a Call-ID apart downstream, not by the map key.

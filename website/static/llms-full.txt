@@ -7207,6 +7207,21 @@ Alert on the current value or on a ratio there, never on `increase()`.
 and is absent from the scrape until the first alert. An absent series means
 no alert of that type has fired since the process started.
 
+### vCon export spools
+
+A run that writes a vCon spool (`--export-vcon-dir`, or a `[[vcon.rule]]`)
+publishes these. A run that writes none publishes none of them. sipnab counts
+the files at each scrape, in the spool and in its default `failed/` directory.
+A forwarder started with `--vcon-forward-failed` puts refused containers
+elsewhere, and they are not counted.
+
+| Metric | Type | Description |
+|---|---|---|
+| `sipnab_vcon_spool_waiting_containers{rule}` | gauge | Containers waiting for the forwarder. A value that keeps rising means the forwarder has stopped, or cannot reach the store. |
+| `sipnab_vcon_spool_failed_containers{rule}` | gauge | Containers a store or sipnab's own check refused. Alert on any value above `0`: each one needs a person. See [Find and resend refused containers](vcon.md#find-and-resend-refused-containers). |
+| `sipnab_vcon_versions_withheld_total` | counter | Calls that changed after sipnab wrote their vCon, and that it did not write again, because the new container would have held less. |
+| `sipnab_vcon_versions_unchanged_total` | counter | Times messages arrived for a call after sipnab wrote its vCon, and the vCon holds all of them already, such as retransmissions. sipnab wrote nothing. |
+
 ### Fleet member reporting
 
 A run that reports to a fleet center (`[fleet] report_url`) publishes these
@@ -8618,6 +8633,8 @@ then fetches a dialog reads both spellings.
 ### GET /v1/dialogs/:call_id
 
 Get full details for a single dialog by Call-ID, including associated RTP streams and media diagnosis.
+
+When a later call uses a Call-ID again, its `call_id` is `<Call-ID>;call=2`, and its `sip_call_id` is the Call-ID its messages carry. Ask for it by its `call_id`. The Call-ID alone names the oldest of them that sipnab still holds. See [When two calls use one Call-ID](vcon.md#when-two-calls-use-one-call-id).
 
 **curl:**
 
@@ -10593,7 +10610,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 60 Prometheus metrics. The listener that serves them is off
+sipnab exports 64 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.
@@ -14331,7 +14348,7 @@ Two environment variables tune it. To pin a specific version instead of taking
 whatever the latest release is:
 
 ```bash
-curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.301 sh
+curl -fsSL https://sipnab.com/install.sh | SIPNAB_VERSION=0.5.302 sh
 ```
 
 To install somewhere other than `/usr/local/bin`, use a directory you already
@@ -14354,7 +14371,7 @@ When the installer stops, its last line names the reason:
 
 | The installer prints | Cause | Fix |
 |---|---|---|
-| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.301` |
+| `sipnab-install: error: could not determine the latest version (set SIPNAB_VERSION to pin one)` | It could not reach `api.github.com`, or GitHub refused the request, for example for its rate limit | Pin the release: `SIPNAB_VERSION=0.5.302` |
 | `sipnab-install: error: download failed: https://github.com/NormB/sipnab/releases/download/v9.9.9/sipnab-9.9.9-aarch64-unknown-linux-gnu.tar.gz` | No release has that version, or `github.com` is unreachable | Check the version on the [releases page](https://github.com/NormB/sipnab/releases) |
 | `sipnab-install: error: sha256 mismatch for <file> — download corrupted or tampered, aborting` | The tarball does not match its `.sha256` file | Run it again. If it repeats, download by hand and [verify the download](#verify-a-download-is-genuine) |
 | `sipnab-install: error: neither sha256sum nor shasum found; refusing to install unverified binary` | The host has no checksum tool | Install `coreutils` (Linux) |
@@ -14587,7 +14604,7 @@ Live audio playback in the TUI loads a separate plugin,
 held no plugin, and the packages recommended no sound library. 0.5.233 ships
 the plugin again:
 
-| Artifact (0.5.301) | Plugin | `Recommends` |
+| Artifact (0.5.302) | Plugin | `Recommends` |
 |---|---|---|
 | `sipnab_<version>_<arch>.deb` | `/usr/lib/sipnab/libsipnab_audio.so` | `libasound2` or `libasound2t64` |
 | `sipnab-<version>-1.<arch>.rpm` | `/usr/lib/sipnab/libsipnab_audio.so` | `alsa-lib` |
@@ -14627,11 +14644,11 @@ target triple (`arch-vendor-os-abi`).
   all use the same names.
 
 Every command below reads the release number from a `VERSION` variable. Set
-it first, in the same shell, to the release you want, e.g. 0.5.301 for the
+it first, in the same shell, to the release you want, e.g. 0.5.302 for the
 latest:
 
 ```bash
-VERSION=0.5.301
+VERSION=0.5.302
 ```
 
 On Linux x86_64, the static musl tarball runs on any distro and any glibc,
@@ -14771,13 +14788,13 @@ Download the `.deb` for your architecture from the [latest release](https://gith
 - On older releases use the static musl tarball above.
 
 Download and install the amd64 (x86_64) package. Set `VERSION` to the release
-you want, e.g. 0.5.301, as in
+you want, e.g. 0.5.302, as in
 [Download a release binary yourself](#download-a-release-binary-yourself):
 
 - Set the version:
 
    ```bash
-   VERSION=0.5.301
+   VERSION=0.5.302
    ```
 
 - Download the package:
@@ -14898,25 +14915,25 @@ matches `uname -m` (`x86_64` or `aarch64`).
 The standard package on an x86_64 host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.301-1.x86_64.rpm
+sudo dnf install ./sipnab-0.5.302-1.x86_64.rpm
 ```
 
 The headless / no-ALSA variant on the same architecture:
 
 ```bash
-sudo dnf install ./sipnab-0.5.301-1.x86_64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.302-1.x86_64-noaudio.rpm
 ```
 
 The standard package on an aarch64 (arm64) host:
 
 ```bash
-sudo dnf install ./sipnab-0.5.301-1.aarch64.rpm
+sudo dnf install ./sipnab-0.5.302-1.aarch64.rpm
 ```
 
 The headless / no-ALSA variant on aarch64:
 
 ```bash
-sudo dnf install ./sipnab-0.5.301-1.aarch64-noaudio.rpm
+sudo dnf install ./sipnab-0.5.302-1.aarch64-noaudio.rpm
 ```
 
 `rpm -i` does not fetch dependencies. On a host without libpcap it refuses:
@@ -15407,14 +15424,14 @@ The cross images automatically install the required `libpcap-dev` headers for th
 The image is `ghcr.io/normb/sipnab`. Pin a release tag:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.301
+docker pull ghcr.io/normb/sipnab:0.5.302
 ```
 
 The tags follow the [Docker workflow](https://github.com/NormB/sipnab/blob/main/.github/workflows/docker.yml):
 
 | Tag | Points at |
 |---|---|
-| `0.5.301` | That release |
+| `0.5.302` | That release |
 | `0.5` | The newest release in the 0.5 series |
 | `latest` | The newest release. A pre-release tag such as `v0.2.0-beta` does not move it |
 | `edge` | The newest commit on `main`, which can be ahead of every release |
@@ -15451,7 +15468,7 @@ Read a capture file by mounting it:
 
 ```bash
 docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
-  ghcr.io/normb/sipnab:0.5.301 -N -I /data/capture.pcap
+  ghcr.io/normb/sipnab:0.5.302 -N -I /data/capture.pcap
 ```
 
 - `--net=host` lets the container see the host's interfaces.
@@ -15464,11 +15481,11 @@ docker run --rm -v /path/to/capture.pcap:/data/capture.pcap:ro \
 Check where an image came from before you run it:
 
 ```bash
-gh attestation verify oci://ghcr.io/normb/sipnab:0.5.301 --repo NormB/sipnab
+gh attestation verify oci://ghcr.io/normb/sipnab:0.5.302 --repo NormB/sipnab
 ```
 
-It names the workflow and the ref that built the image. For `0.5.301` that is
-`.github/workflows/docker.yml@refs/tags/v0.5.301`, and for `latest` the tag of
+It names the workflow and the ref that built the image. For `0.5.302` that is
+`.github/workflows/docker.yml@refs/tags/v0.5.302`, and for `latest` the tag of
 the newest release. For `edge` it is
 `.github/workflows/docker.yml@refs/heads/main`. The workflow makes the
 attestation for the digest of the manifest list, which is what the tag names.
@@ -15670,7 +15687,7 @@ sipnab -D
 line it shows the libpcap it is running, e.g.
 
 ```text
-sipnab 0.5.302 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+sipnab 0.5.303 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
 libpcap version 1.10.5 (with TPACKET_V3); alternate capture backends named: none
 ```
 
@@ -15894,7 +15911,7 @@ git pull
 Pull the new release's tag, and use that tag in your `docker run` command:
 
 ```bash
-docker pull ghcr.io/normb/sipnab:0.5.301
+docker pull ghcr.io/normb/sipnab:0.5.302
 ```
 
 `latest` is the newest release, and `edge` is the newest `main` commit. See
@@ -24983,7 +25000,7 @@ This applies to root runs and to unprivileged runs set up with
 | `--mint-token` | -- | off | 0.4.3 | Mint a signed bearer token from the first configured signing key (API or MCP), print it to stdout, and exit (no capture/servers). See [`auth.md`](./auth.md). |
 | `--token-id` | `<ID>` | -- | 0.4.3 | Token id for `--mint-token`, used for revocation. Defaults to a generated id. Each token also carries its mint time (`iat`) and a `jti` of its own, which a revocation entry `jti:<jti>` names. |
 | `--token-scope` | `<full\|metrics\|read\|actions\|admin\|audio\|inventory\|fleet-report\|fleet-admin\|fleet-drill>` | `full` | 0.5.59 | Scope for `--mint-token`. `metrics` reaches `GET /metrics` and returns `401` everywhere else — mint one for a scrape job rather than a credential that also reads `/v1/dialogs` and the message bodies underneath. `read` is the MCP counterpart: it reaches the tools annotated read-only and refuses every tool that writes or replaces state (`export_capture`, `open_capture`, `shutdown_server`, `tfps_ban` and the rest; `tools/list` marks each one with `readOnlyHint: false`). `actions` reaches everything `full` does plus the actions that change another system, such as TFPS ban and unban, where the server enabled them with [`--allow-action`](#security); a `full` token never reaches an action. A ban belongs to the caller that placed it, so an `actions` token lifts only its own bans; `admin` reaches everything `actions` does and also lifts a ban another caller placed. `audio` reaches the REST API's live call audio routes (`GET /v1/calls/live`, `GET /v1/calls/live/events` and `GET /v1/calls/{call_id}/audio`) and nothing else, and no other scope reaches them. `inventory` reaches the REST API's `GET /v1/inventory`, and a fleet center's `GET /v1/fleet/members`, and nothing else, for [`sipnab fleet inventory`](fleet.md). `fleet-report` reaches a fleet center's `POST /v1/fleet/ingest` and nothing else, and no other scope reaches it: the token's `--token-id` is the member's name ([Run a fleet center](fleet.md#run-a-fleet-center)). A cross-surface mint fails at mint time, so sipnab refuses `metrics`, `audio`, `inventory` and `fleet-report` with MCP and `read` with the REST API rather than issuing them and then rejecting them. |
-| `--token-members` | `<PATTERNS>` | every member | Unreleased | The fleet members a center's reader token reaches: patterns, comma-separated or the flag repeated, in which `*` stands for any run of characters and `?` for one (`edge-*`). Each reader route of the center answers about those members only, and `403` about another. Takes `--token-audience fleet` with `--token-scope inventory` or `full`. See [Scope a reader to some members](fleet.md#scope-a-reader-to-some-members). |
+| `--token-members` | `<PATTERNS>` | every member | 0.5.303 | The fleet members a center's reader token reaches: patterns, comma-separated or the flag repeated, in which `*` stands for any run of characters and `?` for one (`edge-*`). Each reader route of the center answers about those members only, and `403` about another. Takes `--token-audience fleet` with `--token-scope inventory` or `full`. See [Scope a reader to some members](fleet.md#scope-a-reader-to-some-members). |
 | `--token-audience` | `<api\|mcp\|fleet>` | the key's surface | 0.5.301 | Audience for `--mint-token`. `fleet` mints a fleet center's token from the center's key given as `--api-signing-key-file`; `fleet-report` and `fleet-admin` tokens are always `fleet`, and a center's `inventory`, `full` or, from 0.5.303, `admin` reader needs it. An instance's REST API refuses a `fleet` token. |
 
 **Examples**
@@ -30909,43 +30926,123 @@ So `--redact` has nothing to act on. vCon is a JSON format for a recorded conver
 
 **Exit code:** 2.
 
-### `refused {name}: {method} {url} answered {}; moved to '{}' beside {record_name}`
+### `refused {name}: {method} {url} answered {}; moved to '{}' beside {record_name}. Why: {words}`
 
 The store answered with a 4xx status that a retry does not change. So the forwarder moved the container to the failed directory.
 
-- Such a status is any 4xx except 401 and 403, and except 409 when you set a replace URL.
+- Such a status is any 4xx except 401 and 403.
+- After a 409, the forwarder compares the container with the stored one. It refuses the container only when it cannot replace the stored one without a loss.
 - `{name}` is the container file.
 - `{method}` is POST or PUT.
 - `{url}` is where the forwarder sent it.
 - The first `{}` is the status. The second is the failed directory.
 - `{record_name}` is `<name>.error.json`. It holds the store's answer with the credential removed.
+- `{words}` is the reason in words, which the record also holds as `reason`.
 
 **What to do:**
 
-- Read `<name>.error.json` for the store's reason.
+- Read the reason. [Find and resend refused containers](vcon.md#find-and-resend-refused-containers) says what to do for the common ones.
 - Correct the container or the forwarder settings. For example, `--vcon-forward-url`, `--vcon-forward-kind`, or `--vcon-forward-replace-url` for a 409.
 - Move the container back into the spool to send it again.
 
 **Exit code:** None. This is a warning, and the run continues. With `--vcon-forward-once`, the run exits 1.
 
-### `refused {name}: not sent: {reason} Moved to '{}' beside {record_name}`
+### `{name}: the store holds a vCon with this uuid, and it could not be read to compare: {why}; will retry`
 
-The store answered 409 (it already holds this uuid), and you set a replace URL. But the forwarder could not build the PUT request. The forwarder moved the container to the failed directory without sending it.
+The store answered 409, so it holds another version of this container. The forwarder replaces that one only after it compared the two, and the store did not let it read the stored one.
 
 - `{name}` is the container file.
-- `{reason}` says why:
-  - the container is not JSON;
-  - it has no `uuid`;
-  - its `uuid` is not 1 to 64 letters, digits or `-`;
-  - the filled-in replace URL does not parse.
+- `{why}` is what went wrong: no connection, or a status 408, 429 or 5xx.
+
+**What to do:** Nothing at first. The forwarder tries again after its back-off, 12 times. When it keeps failing, check the store's own log.
+
+**Exit code:** None. This is a warning, and the container stays in the spool. With `--vcon-forward-once`, the run exits 1.
+
+### `{name}: PUT {endpoint}: the stored version changed since it was read; will look again`
+
+Another program changed or removed the stored vCon between the forwarder's read and its replacement. The forwarder replaced nothing.
+
+- `{name}` is the container file.
+- `{endpoint}` is the address of the stored vCon.
+
+**What to do:** Nothing at first. The forwarder reads the stored vCon again on a later pass, 12 times at most. When the line repeats, find the program that writes to the same vCon.
+
+**Exit code:** None. This is a warning, and the container stays in the spool. With `--vcon-forward-once`, the run exits 1.
+
+### `{} refused container(s) are in '{}'. Each has a <name>{ERROR_RECORD_SUFFIX} beside it that says why; sipnab --vcon-spool-status '{}' prints them`
+
+Containers the store or sipnab's own check refused wait in the failed directory. The forwarder logs this line when it starts and when it stops, and does not send them again.
+
+- The first `{}` is how many. The second is the failed directory, and the third the spool.
+- `{ERROR_RECORD_SUFFIX}` is `.error.json`.
+
+**What to do:** Follow [Find and resend refused containers](vcon.md#find-and-resend-refused-containers).
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot list the failed directory '{}': {e}`
+
+The forwarder could not list its failed directory, so it does not know how many refused containers wait there.
+
+- `{}` is the directory.
+- `{e}` is the operating system's reason.
+
+**What to do:** Give the user the forwarder runs as the right to read the directory.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot keep the store's answer for {uuid}: {e}; a later version of it is compared with the stored vCon instead`
+
+The store accepted the container, but the forwarder could not write `<uuid>.etag` into the delivered directory. That file names the stored version. The delivery stands.
+
+- `{uuid}` is the container's uuid.
+- `{e}` is the operating system's reason.
+
+**What to do:** Free space in the delivered directory, or give the forwarder's user the right to write there. Without the file, the key needs the scope to read before a later version can replace this one.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `cannot remove the receipt of {uuid}: {e}`
+
+The store no longer holds the version that `<uuid>.etag` in the delivered directory names, and the forwarder could not remove that file.
+
+- `{uuid}` is the container's uuid.
+- `{e}` is the operating system's reason.
+
+**What to do:** Remove the file, and give the forwarder's user the right to write in the delivered directory.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `Call-ID '{call_id}' changed after its vCon was written, and part of its {what} is no longer held: the written container is kept, because a new one would hold less.`
+
+A live run wrote this call's vCon, and more of the call arrived later. sipnab no longer has all that the first container holds, so it kept that one. What a new one would hold is beside it, as `<container>.withheld`.
+
+- `{call_id}` is the call.
+- `{what}` is what is missing: `audio`, `media streams` or `messages`.
+
+**What to do:**
+
+- Keep the first container. It is the fuller one. Read the late messages in the `.withheld` file. A run with `--export-vcon` and no `--vcon-out` writes no such file.
+- For `audio`, raise `[limits] max_audio_bytes` when the log also names released audio.
+- For `messages`, raise `[limits] idle_compact_after_secs`.
+- [When a call changes after sipnab wrote it](vcon.md#when-a-call-changes-after-sipnab-wrote-it) describes the rule.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `refused {name}: not sent: {reason} Moved to '{}' beside {record_name}`
+
+sipnab's own check refused the container, the check `--vcon-validate` runs. The forwarder moved it to the failed directory without sending it.
+
+- `{name}` is the container file.
+- `{reason}` says why: the file is not a JSON object, or it breaks the rules it names. Each rule comes with the place in the container.
 - `{}` is the failed directory.
 - `{record_name}` is `<name>.error.json`. It holds the same reason.
 
 **What to do:**
 
-- Read `<name>.error.json` in the failed directory.
-- Correct the container or the replace URL (`--vcon-forward-replace-url`).
-- Move the container back into the spool to send it again.
+- Run `sipnab --vcon-validate <file>` for every fault it has.
+- Write the container again from the capture, or correct the program that wrote it.
+- Move the corrected container into the spool.
 
 **Exit code:** None. This is a warning, and the run continues. With `--vcon-forward-once`, the run exits 1.
 
@@ -36071,7 +36168,7 @@ All 42 addressable fields, organized by type.
 | `endpoint` | The name the run gives the source or destination address, from the hosts file, `--names` files and `[names.manual]`; matches when either end's name matches. Reverse DNS is never used here | `"pbx-1"`, `"carrier-a-gw"` |
 | `method` | SIP request method | `"INVITE"`, `"REGISTER"`, `"BYE"` |
 | `ua` | User-Agent header (first non-empty across dialog messages) | `"Olle"`, `"friendly-scanner"` |
-| `call_id` | SIP Call-ID header | `"abc123@host"` |
+| `call_id` | SIP Call-ID header. When several calls used one Call-ID, it selects all of them, and `<Call-ID>;call=2` selects the second alone | `"abc123@host"` |
 | `payload` | Raw message content — matches when ANY message in the dialog contains/matches the value (payload grep) | `"X-Custom-Header"`, `"sipsak"` |
 | `src.ip` | Source IP address (first message) | `"192.0.2.1"` |
 | `dst.ip` | Destination IP address (first message) | `"192.0.2.2"` |
@@ -41935,7 +42032,7 @@ that's the laptop itself):
    host (1.10.4 on Ubuntu 24.04, for example):
 
    ```text
-   sipnab 0.5.302 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
+   sipnab 0.5.303 (<hash>) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,bpf,vcon,opus,archive,g729,fleet-store
    libpcap version 1.10.4 (with TPACKET_V3); alternate capture backends named: none
    ```
 
@@ -42641,7 +42738,7 @@ data:
 id: 0
 retry: 3000
 
-data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.302"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+data: {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.303"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 **`Accept` must offer both types.** Not one, not the wrong one:
@@ -43337,7 +43434,7 @@ Then confirm the build can do what you are about to ask of it:
 ```json
 {
   "schema_version": 1,
-  "version": "0.5.302",
+  "version": "0.5.303",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep",
                "mcp", "mcp-http", "metrics", "native", "opus", "plugins",
                "tls", "tui", "vcon"],
@@ -44268,7 +44365,7 @@ client. The whole block is one pipeline.
 Expected first line of response:
 
 ```json
-{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.302"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"completions":{},"prompts":{},"resources":{"subscribe":true},"tools":{}},"serverInfo":{"name":"sipnab","version":"0.5.303"},"instructions":"sipnab MCP server — queries captured SIP dialogs, RTP streams, diagnostics and security findings. No tool edits a capture's contents. `open_capture` can change WHICH capture is loaded and stays off unless enabled server-side; every response carries `capture_identity`, so a swap is visible rather than silent. File exports write only under the configured file root, and stopping the server requires an explicit server-side opt-in. This server changes no external system: the tools that would (actions_revert, tfps_ban, tfps_unban) refuse unless the operator enables them with --allow-action. Tools loaded: full."}}
 ```
 
 ### Test the HTTP wire by hand
@@ -47819,8 +47916,9 @@ answer with this page.
    A member pushes a call again when it changes after its push, and a member
    that restarts and reads the same input again pushes its calls again. The
    center keeps every record it accepted. From 0.5.303 on, the answer holds
-   by default the newest record the center received of each member and
-   Call-ID, so a call counts once and `limit` counts calls. `versions=all`
+   by default the newest record the center received of each member, Call-ID
+   and start of the call, so a call counts once and `limit` counts calls.
+   A later call that uses the same Call-ID counts as another call. `versions=all`
    returns every record, newest first, which is what release 0.5.302 always
    does.
 
@@ -49546,9 +49644,9 @@ resource.
 | relay | 5 | 5,328 | 48,785 |
 | tfps | 7 | 5,681 | 17,404 |
 | server | 8 | 5,992 | 40,033 |
-| vcon | 7 | 10,913 | 35,973 |
+| vcon | 7 | 10,913 | 36,035 |
 | tls | 3 | 2,903 | 5,009 |
-| full | 82 | 94,455 | 347,495 |
+| full | 82 | 94,455 | 347,557 |
 
 Bytes are the compact JSON of each tool's `tools/list` entry, summed over the
 bundle.
@@ -56880,7 +56978,7 @@ Start here when you have a capture and no particular suspect. These answer "what
 What sipnab is doing, and what it is costing the host it runs on.
 
 Use it to answer "is this server healthy" without a metrics listener. sipnab
-exports 60 Prometheus metrics, and the listener that serves them is off by
+exports 64 Prometheus metrics, and the listener that serves them is off by
 default. This tool reports process, host and store state over MCP without
 that listener.
 
@@ -57471,7 +57569,7 @@ opt-in flags:
 // server_capabilities {}
 {
   "schema_version": 1,
-  "version": "0.5.302",
+  "version": "0.5.303",
   "features": ["api", "archive", "audio", "bpf", "fleet-store", "g729", "hep", "mcp",
                "mcp-http", "metrics", "native", "opus", "plugins", "tls", "tui", "vcon"],
   "can_decrypt": true,           // tls
@@ -64913,6 +65011,7 @@ the same rules by the same ids.
 | `4.2.3-range` to `4.7.5-range`, and `4.5.12-range` | Each index in a Session, Dialog, Event, Attachment or Analysis Object, or in a redacted segment, names an element of the array it points into |
 | `4.2.8-session` | A session reference names a Session Object |
 | `4.3.5-recording`, `4.3.6-range` | A `channel-contributors` event names a `recording` Dialog Object, and each `channel` is below its channel count |
+| `4.5.4-channels` | A `recording` of two or more channels has a `parties` array with one entry for each. sipnab counts the channels from the header of an inline WAV, FLAC or Ogg body. In a `0.4.0` container the rule is `4.3.4-channels` |
 | `4.4.6-did` | A `did` is a DID: `did:`, a method of lowercase letters and digits, a colon and an identifier |
 | `4.8.1-unique` | No two entries of `redacted_strings` have the same `ref` |
 | `6.4-no-form` | The vCon has one of the members that mark the unsigned form: `parties`, `dialog`, `analysis`, `attachments`, `sessions` or `events` |
@@ -66005,6 +66104,9 @@ live = true
   the time of the first write.
 - Until the call ends, the completeness block records `call_ended: false`. The
   last write, after the call ends, records `true`.
+- Until then the block also has `in_progress: true` (from 0.5.303): the next
+  write takes this one's place. The forwarder then replaces the stored version,
+  even when a long call has fewer of its messages left than before.
 - A container written while the call is in progress carries no audio, whatever
   `audio` says.
   - The write after the call ends carries it.
@@ -66588,10 +66690,8 @@ These are the guarantees a forwarder may rely on.
   - It writes a call once the call has ended and has been quiet for five seconds.
     Ended means Completed, Canceled, Failed, Redirected, Expired or Terminated.
   - Expect the container about ten seconds after the call's last message, at the latest.
-  - The call can change after that. For example, a late `200 OK` answers a canceled
-    call. sipnab then writes the container again under the same name.
-    - The rewrite keeps the `created_at` of the first write and carries `updated_at`, the time of the rewrite.
-    - The first write has no `updated_at`, unless the rule is `live = true`.
+  - The call can change after that. [When a call changes after sipnab wrote it](#when-a-call-changes-after-sipnab-wrote-it)
+    says when sipnab writes it again.
 - sipnab writes a call that has not ended once it has carried no SIP message
   and no RTP packet for 120 seconds.
   - This covers a call whose BYE sipnab never saw. For example, a phone lost power, or the capture point missed the
@@ -66600,11 +66700,7 @@ These are the guarantees a forwarder may rely on.
   - The container's `call_ended` field is `false`. Its completeness note says the call had not
     ended when sipnab wrote it (see
     [When the call had not ended](#when-the-call-had-not-ended)).
-  - If the BYE, or any other message, arrives later, sipnab writes the container again under
-    the same name.
-  - A forwarder that already delivered the first copy may be
-    refused the second by its store. For example, vcon.store answers `409` for
-    a uuid it already holds.
+  - If the BYE, or any other new message, arrives later, sipnab writes the call again.
   - sipnab writes a call on hold with no media for 120 seconds early, in the same way.
   - Idle compaction keeps a quiet call's opening request and outcome. It drops the messages between them.
     - It runs after `[limits] idle_compact_after_secs` (600 seconds by default).
@@ -66630,6 +66726,90 @@ sipnab refuses some flags on a live capture:
 - `--redact` and `--redact-map` with `--export-vcon`.
 
 These flags write their files at the end of the run. A stopped live run never gets there. Use them with `-I`.
+
+### When a call changes after sipnab wrote it
+
+A message can arrive after a live export wrote the call: the BYE of a call
+whose media stopped long before, or a late answer. sipnab compares what the
+call holds now with what its container holds:
+
+| The call now has | sipnab |
+|---|---|
+| Nothing the container lacks, such as a retransmission only | writes nothing, and counts it in `sipnab_vcon_versions_unchanged_total` |
+| More, and everything the container holds | writes the call again, under the same name and `uuid` |
+| More, but no longer part of what the container holds, such as audio that `[limits] max_audio_bytes` released | keeps the container, writes the new version beside it as `<container>.withheld`, and logs one warning that names the call |
+
+A `.withheld` file is a vCon with the late messages, for a person to read. No
+forwarder sends it, because its name does not end in `.json`, and nothing
+deletes it but you. sipnab writes it when the call ends or goes quiet, and
+again only when the call has more to say after that. Its audio file, for
+`audio = "url"`, has `-withheld` in its name. `--export-vcon` writes the file
+beside `--vcon-out`. On stdout there is only the warning.
+
+A new version says that it replaces the first:
+
+- It keeps the `uuid` and the `created_at`, and carries `updated_at`, the time of this write.
+  The first version has no `updated_at`, unless the rule is `live = true`.
+- Its `sipnab-capture-completeness` attachment has a `replaces` member. For example:
+
+  ```json
+  "replaces": {
+    "written_at": "2026-01-05T12:02:10+00:00",
+    "because": "the call ended"
+  }
+  ```
+
+- A rule with `live = true` writes versions all through a call, and adds no `replaces`.
+  The table applies to it from the version of the ended call on, which it always writes.
+- A rule that seals its containers also gives the new version a `uuid` of its own and `amended_from`. See
+  [Encrypt what a rule writes](#encrypt-what-a-rule-writes).
+
+So that a later version has the audio of the first, sipnab keeps the audio of
+a written call:
+
+- for 32 seconds after the last message and the last RTP packet of a call that
+  ended, the longest a sender repeats a SIP message;
+- for `--active-idle-window` (3600 seconds by default) after the last message
+  or RTP packet of a call that did not end.
+
+`[limits] max_audio_bytes` bounds all of it.
+
+### When two calls use one Call-ID
+
+[RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) asks for a Call-ID no other call uses. Load generators, replayed
+captures and some systems that count Call-IDs from a process number use one
+again. sipnab takes the later call as a call of its
+own, with its own container:
+
+- Its `uuid` comes from its own first message, so it is the same whichever
+  call sipnab saw first.
+- `sip_call_id` is the Call-ID on the wire.
+- The file name has `_call_2`, `_call_3` and so on after the Call-ID. When the
+  spool still holds another call's container under a name, the new file has
+  the `uuid` in its name.
+- Everywhere sipnab names a call by its Call-ID, the later call is
+  `<Call-ID>;call=2`. Give that to `--export-vcon`, to the REST API or to an
+  MCP tool. The Call-ID alone names the oldest of them that sipnab still holds.
+
+In doubt, sipnab keeps one call. An INVITE without a `To` tag starts a later
+call only 32 seconds or more after the last message of the first one, and only
+when one of these holds:
+
+- The first call ended with a BYE.
+- The INVITE is the first call's own again, with the same CSeq and Via branch,
+  more than 64 seconds after that message.
+- The first call ended without an answer, and the INVITE comes from another
+  caller (`From` tag).
+
+So these stay one call:
+
+- a proxy that tries one target after another, whatever the time between them;
+- two calls that use one Call-ID at the same time, or within 32 seconds. The
+  vCon then holds what the second one adds to the first. When the second only
+  repeats the messages of the first, as a replayed capture does, sipnab writes
+  nothing for it and counts it in `sipnab_vcon_versions_unchanged_total`.
+
+`--dialog-track branch` groups by transaction, so these rules do not apply to it.
 
 **A name resolves to a whole container, or to nothing.** Every write:
 
@@ -66930,7 +67110,7 @@ Stores differ in three ways:
 | Kind | Ingest path added to a base URL | The header a bare key goes in | A uuid it holds |
 |---|---|---|---|
 | `generic` (default) | none: the URL is the endpoint | not accepted: give `Header-Name: value` | not measured |
-| `vcon-store` | `/v1/vcons` | `Authorization: Bearer <key>` | `409`: the container goes to the failed directory, or to `--vcon-forward-replace-url` when you set one |
+| `vcon-store` | `/v1/vcons` | `Authorization: Bearer <key>` | `409`: see [When the store already holds the uuid](#when-the-store-already-holds-the-uuid) |
 | `conserver` | `/vcon/external-ingress?ingress_list=sipnab` | `x-conserver-api-token: <key>` | `204`, and the store replaces its copy |
 
 No kind changes the container sent. The last column is what each store
@@ -66986,8 +67166,10 @@ syntax = "0.4.0"
   - [`tests/vcon_syntax_0_4_0_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/vcon_syntax_0_4_0_test.rs)
     compares them byte for byte with what the released 0.5.295 binary wrote
     from every capture in the repository.
-  - Two things differ: the sipnab version a container carries, and the time
-    of the run.
+  - Three things differ: the sipnab version a container carries, the time
+    of the run, and the `parties` of a recording of two channels. 0.5.295 left
+    `parties` out when it could not attribute a channel, against section 4.3.4
+    of the draft.
 - **This is a deprecated setting.** sipnab logs one warning at startup when
   it finds the key, and a later release removes it. Delete the key once your
   store accepts `0.5.0`.
@@ -67139,21 +67321,31 @@ forwarder never sends `Content-Encoding`.
   - The forwarder keeps the back-off in memory, so after a restart it starts
     again at `--vcon-forward-backoff-first`.
 
+Before it sends a container, the forwarder runs sipnab's own check on it, the
+one `--vcon-validate` runs. The forwarder does not send a container that
+breaks a rule, and moves it to the failed directory.
+
 Then it moves the file by the answer:
 
 | The store answers | The forwarder |
 |---|---|
 | `2xx` | moves the file to `--vcon-forward-done`, `delivered/` in the spool by default, under its own name, and logs a `delivered` line |
 | `401` or `403` | stops. The answer refuses the credentials or the client, so every container would draw it: the forwarder sends nothing more, moves no file, logs one error line naming the status and the first 200 bytes of the answer, and exits `3`, with or without `--vcon-forward-once` |
-| `409`, with `--vcon-forward-replace-url` | PUTs the same bytes to that URL, with `{uuid}` replaced by the container's `uuid`, and acts on that answer |
-| any other `4xx`, `409` included without a replace URL | moves the file to `--vcon-forward-failed`, `failed/` in the spool by default, beside `<name>.error.json`, and logs one line naming the file and the status |
+| `409`: the store holds another container with this `uuid` | compares the two. See [When the store already holds the uuid](#when-the-store-already-holds-the-uuid) |
+| any other `4xx` | moves the file to `--vcon-forward-failed`, `failed/` in the spool by default, beside `<name>.error.json`, and logs one line naming the file, the status and the reason |
 | `5xx`, a timeout, or no connection | leaves the file in the spool and tries it again after `--vcon-forward-backoff-first` seconds (default 2), then twice that, and so on up to `--vcon-forward-backoff-cap` seconds (default 300). The other containers are not held up |
 
 `<name>.error.json` holds:
 
 - the status,
 - the method and URL,
-- the first `--vcon-forward-max-error-body` bytes (default 8192) of the store's answer.
+- the first `--vcon-forward-max-error-body` bytes (default 8192) of the store's answer,
+- `reason`: why, in words. The log line ends with the same words. It quotes at
+  most 500 bytes of the store's answer (`MAX_WORDS`), or names at most 3
+  faults of sipnab's own check (`MAX_NAMED_FAULTS`).
+
+A file never takes the place of another call's in either directory: the
+second gets a number, as in `<name>.2.vcon.json`.
 
 Some answers count as no answer:
 
@@ -67243,6 +67435,83 @@ The forwarder reads the spool by the contract above.
   - The forwarder checks that the file it moves is the file it
     sent. It leaves a newer one in the spool for the next pass.
 
+### When the store already holds the uuid
+
+sipnab writes a call again when it has more to say of it, under the same
+`uuid` ([When a call changes after sipnab wrote it](#when-a-call-changes-after-sipnab-wrote-it)).
+The forwarder replaces the stored container with a later version only when
+that version holds everything the stored one does. It compares the SIP
+messages, the recordings, and the number of attachments, analyses, dialogs and
+events:
+
+| The stored container | The forwarder |
+|---|---|
+| holds everything this one does | sends nothing more, and moves the file to `delivered/` |
+| holds less, and nothing this one lacks | replaces it with a `PUT` whose `If-Match` names the stored version |
+| holds something this one lacks, such as a transcript another program added | moves the file to `failed/`, and the reason says what each holds |
+| does not open to the forwarder's key (`401` or `403`), or the store serves none there (`405` or `501`) | moves the file to `failed/`, and the reason says so. With `--vcon-forward-replace-url`, it replaces the stored one |
+| does not arrive: the store does not answer, or answers `408`, `429` or `5xx` | tries again after its back-off, 12 times (`MAX_LOOKS`), counted from the forwarder's start. Then it moves the file to `failed/` |
+| does not come back for another reason, such as `404` or a redirect, with or without `--vcon-forward-replace-url` | moves the file to `failed/`, and the reason names the status |
+
+The forwarder learns what the store holds in one of two ways:
+
+- **From the first delivery.** A store such as vcon-server answers an accepted
+  container with `Location` and `ETag`. The forwarder keeps both in the
+  delivered directory, as `<uuid>.etag`, with a list of what the container
+  held. The key needs no scope but the one to write.
+- **From the store.** With no `.etag` file, the forwarder reads the stored
+  container after the `409`: at the replace URL, at the read path of the
+  store's kind, or at the ingest URL with `/<uuid>` after it. The key then
+  needs the scope to read.
+
+A store that gives no `ETag` needs `--vcon-forward-replace-url` for a replace.
+A `409` never counts as delivered on its own.
+
+### Find and resend refused containers
+
+A refusal needs a person: the forwarder does not send the container again.
+
+**How you learn of one.**
+
+- Each refusal logs one warning. It starts with `refused <name>`, and ends
+  with `Why:` and the reason.
+- The forwarder logs how many refused containers are in the failed directory
+  when it starts and when it stops. As it stops, it also logs how many it
+  delivered and refused, and how many still wait.
+- With `--vcon-forward-once`, a refusal makes the exit code `1`.
+- The capture process publishes
+  `sipnab_vcon_spool_failed_containers{rule="<name>"}` on its metrics endpoint.
+  See [vCon export spools](prometheus-metrics.md#vcon-export-spools).
+
+**Look at them.** This prints the reason for each:
+
+```sh
+sipnab --vcon-spool-status ./spool | jq -r '.failures[] | "\(.file): \(.record.reason)"'
+```
+
+**Resend one.** Correct the cause, such as the key's scope or a rule of the
+store. Then move the container back into the spool, without its record:
+
+```sh
+# Run all of these, in order.
+NAME=1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json
+rm "./spool/failed/$NAME.error.json"
+mv "./spool/failed/$NAME" ./spool/
+```
+
+A running forwarder sends it on its next pass. **Verify** with
+`--vcon-spool-status`: `failed` is one lower, and `delivered` one higher.
+
+**When the store refuses it again:**
+
+- `sipnab's own check refuses it`: write the container again from the capture
+  with this version of sipnab. Sending a file again does not change it.
+- `neither holds all of the other`: compare the two. Fetch the stored one with
+  [`--vcon-fetch`](#fetch-a-stored-vcon) and keep both. The refused file is
+  the only copy of what the stored one lacks.
+- `Give the key the scope to read`: the forwarder has no `.etag` file for this
+  `uuid`, because an earlier release delivered it, or somebody deleted the file.
+
 ### Trust a store's certificate
 
 Over `https://`, the forwarder and the fetcher verify the store's
@@ -67289,10 +67558,13 @@ every sipnab TLS client does
   - A store can answer `204` for a container it then fails to write.
   - To know the store kept a container, fetch it back
     (see [Fetch a stored vCon](#fetch-a-stored-vcon)).
+- **It never makes a stored container poorer.**
+  - It replaces one only with a version that holds everything the stored one does, unless
+    you name a replace URL for a store it cannot read.
 - **The bytes are sipnab's.** The forwarder never changes a container. It
   sends the file's bytes, whatever the kind.
 - **It does not retry a refusal.**
-  - This covers a `4xx` other than a `401`, a `403` or a `409` it can replace.
+  - This covers a `4xx` other than a `401`, a `403` or a `409` it can settle.
   - That container stays in the failed directory until a person reads the
     record and decides.
 - **A refused credential stops it, and moves nothing.**
@@ -68448,7 +68720,9 @@ The first Dialog Object of a leg describes its signaling.
 - `parties` names who contributed to the dialog, per [section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4).
   - On a `recording` with no content it is `[0, 1]`, the `From` party and the `To` party.
   - On an `incomplete` object it is the caller alone, because the call it tried to place never carried the other party.
-  - A container that carries audio lists the parties per channel instead, and only when sipnab can attribute every channel.
+  - A container that carries audio lists the party of each channel instead.
+  - On a recording of two channels, a channel sipnab cannot attribute names a Party Object of its own that holds only `validation: "none"`. sipnab does not guess that it is the other party.
+  - On a recording of one channel that sipnab cannot attribute, `parties` is absent.
 - `duration` is the conversation in seconds, from the 200 to the initial INVITE to the BYE.
   - [Section 4.5.3](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.3) defines `duration` in seconds.
   - It is absent when the capture lacks the initial INVITE, its 200 or the BYE.
@@ -68600,7 +68874,7 @@ When the recording session's INVITE, or a later request from the SRC, carries me
   - sipnab matches the address and port that sent the RTP to the m-line that names them, then follows the label to the stream and the stream to its sender.
   - The labels come from the SDP in the same message as the metadata.
     [RFC 7866 section 7.1.1](https://www.rfc-editor.org/rfc/rfc7866.html#section-7.1.1) limits a label's scope to "the SDP and metadata conveyed in the bodies of the SIP request or response that the label appeared in."
-  - When a channel's address and port match no labeled m-line, the rule for an ordinary call applies, and `parties` is usually absent.
+  - When a channel's address and port match no labeled m-line, [the rule for an ordinary call](#the-signaling-object-in-dialog) applies to every channel.
 - The completeness note says that the dialog is a SIPREC recording session, and where the participants came from.
 
 A recording session whose metadata names no participant keeps the container of an ordinary call: three parties, no roles and no stream map.
@@ -68938,7 +69212,7 @@ participant.
 | an absent field | the capture did not carry it | that the call lacked it |
 | a `dialog[]` object with no media fields | this export carries no media | that the call had none |
 | `parties` on a `recording` with a `body` | the stream on each channel came from the address and port the named party advertised in its own SDP | that the party spoke, or that the channel holds only that party's audio |
-| a `recording` with a `body` and no `parties` | at least one channel came from an address and port no party advertised in its SDP, such as a media relay's | that nobody was on that channel |
+| a channel of a `recording` whose party holds only `validation: "none"`, or a one-channel `recording` with no `parties` | the channel came from an address and port no party advertised in its SDP, such as a media relay's | that nobody was on that channel |
 
 Three rules follow from that table.
 
@@ -77312,17 +77586,19 @@ A capture run with `--mcp` or `--api` answers the same through:
 
 ## Replace a container the store already holds
 
-vcon.store answers `409` to a `POST` of a uuid it already holds. By default
-the forwarder treats that as a refusal:
+vcon.store answers `409` to a `POST` of a uuid it already holds. The forwarder
+then reads the held copy and compares the two:
 
-- The container goes to `spool/failed`.
-- The store's answer is in its `.error.json` record.
-- `--vcon-forward-once` exits `1`.
+- A held copy with everything the new container has: the forwarder sends
+  nothing more, and moves the container to `spool/delivered`.
+- Any other: by default it is a refusal. The container goes to
+  `spool/failed`, its `.error.json` record says why in `reason`, and
+  `--vcon-forward-once` exits `1`.
 
 The log line reads:
 
 ```text
-WARN sipnab::app::vcon_forward: refused 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST http://127.0.0.1:18777/v1/vcons answered 409; moved to 'spool/failed' beside 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json.error.json
+WARN sipnab::app::vcon_forward: refused 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json: POST http://127.0.0.1:18777/v1/vcons answered 409; moved to 'spool/failed' beside 1-1966_10.0.2.20-1cc03f180ff8a774.vcon.json.error.json. Why: the store holds an earlier version with less in it, and named no version to replace (no ETag), so it was not replaced
 ```
 
 To replace the held copy instead, name the store's `PUT` endpoint with
@@ -77333,7 +77609,10 @@ after the `409`. `{uuid}` in the template becomes the container's uuid:
 sipnab --vcon-forward spool --vcon-forward-kind vcon-store --vcon-forward-url https://api.vcon.store --vcon-forward-auth-file vcon-store.key --vcon-forward-replace-url 'https://api.vcon.store/v1/vcons/{uuid}'
 ```
 
-Replacing is off by default, because it overwrites what the store holds.
+Replacing is off by default, because it overwrites what the store holds. With
+the flag, the forwarder still does not replace a held copy that has something
+the new container lacks. When the key may not read the held copy
+(`401` or `403`), it replaces it. For any other failed read, it does not.
 
 To send a container that is already in `spool/failed` again, move it back into
 `spool` and run the forwarder with `--vcon-forward-replace-url`.
@@ -77993,20 +78272,25 @@ forwarder's flags are the same there.
     `Another vCon holds the uuid`. The log line reads:
 
     ```text
-    WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json
+    WARN sipnab::app::vcon_forward: refused a.vcon.json: POST https://localhost:8443/vcons answered 409; moved to 'spool/failed' beside a.vcon.json.error.json. Why: the store holds another vCon with this uuid, and whether that one holds as much as this one could not be read: GET https://localhost:8443/vcons/018bcfe5-6800-834d-872c-02716ccaa297 answered 403. Give the key the scope to read
     ```
 
-  - sipnab rewrites a container when a call changes after sipnab wrote it.
-    vcon-server replaces a stored vCon only with a `PUT` that carries
-    `If-Match` with the stored version. The forwarder's
-    `--vcon-forward-replace-url` sends no `If-Match`, so vcon-server answers
-    it `428`. Leave that flag out against vcon-server.
+  - sipnab writes a call again when it has more to say of it. The forwarder
+    replaces the stored vCon with a `PUT` that names the stored version in
+    `If-Match`, as vcon-server requires. It does so only when the new version
+    holds everything the stored one does.
+  - A key with the `write` scope is enough for the containers this release
+    delivered. The forwarder keeps vcon-server's `ETag` beside them, in
+    `<uuid>.etag`. For a container an earlier release delivered, the forwarder
+    reads the stored vCon, so the key also needs the `read` scope.
+  - [Find and resend refused containers](vcon.md#find-and-resend-refused-containers)
+    says how to send it again.
 - **A container lands in `spool/failed` with status `422`.**
   - vcon-server read the container and found that it breaks a rule the server
     checks. The log line reads:
 
     ```text
-    WARN sipnab::app::vcon_forward: refused c.vcon.json: POST https://localhost:8443/vcons answered 422; moved to 'spool/failed' beside c.vcon.json.error.json
+    WARN sipnab::app::vcon_forward: refused c.vcon.json: POST https://localhost:8443/vcons answered 422; moved to 'spool/failed' beside c.vcon.json.error.json. Why: The vCon has no uuid
     ```
 
   - The run exits `1`. The forwarder does not send that container again,
@@ -91862,8 +92146,8 @@ CI's full feature matrix is not in the hook. That matrix is every combination
 `.github/feature-combos.txt` lists, linted with clippy under CI's
 `RUSTFLAGS=-Dwarnings`.
 
-- The Features job lints and tests it on the project's aarch64 self-hosted
-  runners within minutes of every push.
+- The Features job lints and tests it on GitHub's aarch64 runners on every
+  pull request from a branch of this repository and every push to `main`.
 - To see it before you push, run `python3 scripts/check-feature-matrix.py`.
   It reads the combos and the flags out of `ci.yml` rather than restating
   them.
@@ -93523,11 +93807,17 @@ A **dialog** is the longer-lived relationship a successful INVITE establishes.
 
 [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261.html) identifies a dialog by the triple Call-ID + From-tag + To-tag.
 
-- sipnab's [`DialogStore`](../../src/sip/dialog_store.rs) keys its map on **Call-ID alone**.
+- sipnab's [`DialogStore`](../../src/sip/dialog_store.rs) keys its map on the **Call-ID**, not on the tags.
 - It keeps `from_tag`/`to_tag` as fields on [`SipDialog`](../../src/sip/dialog.rs).
 - That is a deliberate simplification for a capture tool.
   - At capture time the To-tag does not exist yet (it arrives in the first response).
   - So keying on the full triple would mean re-keying every dialog mid-flight.
+
+A later call can use a Call-ID again, against RFC 3261.
+
+- [`call_reuse.rs`](../../src/sip/call_reuse.rs) decides when an INVITE starts another call, and which call a message belongs to.
+- `SipDialog::call_id` is then the key, `<Call-ID>;call=2`, and `SipDialog::sip_call_id()` the Call-ID on the wire.
+- Use `call_id` to look a call up, to count it and to link streams to it. Use `sip_call_id()` for anything compared with a message, or sent to another system.
 
 sipnab still captures the tags.
 It tells forked calls that share a Call-ID apart downstream, not by the map key.
@@ -97233,7 +97523,7 @@ That is exactly why CI has a feature matrix.
 | `wiki-sync.yml` | push to main (path-filtered) | Regenerates the wiki from `docs/` via [`scripts/build-wiki.py`](../../scripts/build-wiki.py). |
 | `release.yml` | `v*` tags | The release. See below. |
 | `sanitizers.yml` | weekly cron (Tuesdays 06:11 UTC) + manual + a push to `main` that changes its own files or a file its suites compile | ThreadSanitizer over the threaded integration suites. Nightly as a tool, not as the toolchain. |
-| `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](../../scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. Runs on the local runners. |
+| `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](../../scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. |
 | `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a push to `main` that changes its own file or [`.cargo/mutants.toml`](../../.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a push to its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](testing.md#mutation-testing). |
 | `self-hosted-smoke.yml` | manual (`workflow_dispatch`) | Proves the self-hosted runner can build sipnab before any production job runs on it. Fires on no automatic event, so no PR can execute on the box. |
 | `pr-text.yml` | `pull_request_target`: PR opened, edited, reopened or pushed to | Checks the text a pull request publishes for the lab's private identities and for AI attribution with [`scripts/check-message-identity.sh`](../../scripts/check-message-identity.sh), the script the `commit-msg` hook runs. The `Commit messages and PR title name no private identity` job reads the title, the branch name and every commit message in the pull request's range, which is what a merge puts on `main`, and fails on a finding. The `PR description names no private identity (advisory)` job reads the description, which stays on the pull request page, and reports a finding as a warning without failing. Both jobs check out the base branch (no checkout names a ref, which Scorecard's Dangerous-Workflow check would report), so main's workflow, script and test judge the pull request, and the job fetches the pull request's commits from `refs/pull/N/head` as data and never checks them out or runs them; the fetched head must equal the event's head SHA. `contents: read` at the workflow level and no cache, because a `pull_request_target` run otherwise holds a write token and a cache it saves is restorable on main. Every value from the event reaches the shell only through `env:`. The pull request that added the workflow was not checked by it, because main had no `pr-text.yml` yet. Not required by `ci-success`. |
@@ -97242,7 +97532,7 @@ That is exactly why CI has a feature matrix.
 | `osv-scanner.yml` | push to main, PR, weekly cron (Wednesdays 05:41 UTC) + manual | Vulnerability matching against osv.dev for EVERY lockfile, not just the crate graph. Not redundant with `cargo audit`: that reads Cargo.lock and RustSec only, so advisories against the Actions pins, the Dockerfiles or the fuzz workspace are invisible to it. It also queries a service rather than keeping a local advisory clone, so it does not share the stale-cache failure that broke every `cargo audit` for a day on 2026-08-09. |
 | `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](../../bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. |
 | `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](../../scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
-| `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, on the self-hosted runner, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
+| `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
 | `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
 ### Scorecard token
@@ -97679,11 +97969,10 @@ Most of that time went to waiting for a runner, not to running.
     Each step takes under 0.3 minutes, and each job had waited 9 to 23 minutes (median) for a runner.
 - **Tier 2, `ci-extended.yml`, `CI extended success`**: `features`, `kani`, `miri` and `rpm-packaging`.
   - It runs on every push to `main` and on a pull request from a branch of this repository.
-    The feature matrix and the RPM job take self-hosted runners, so each job has the job-level condition that skips a fork's pull request.
+    The tier decides a release, and no release comes from a fork, so each job has the job-level condition that skips a fork's pull request.
   - The feature matrix caught defects that nothing in tier 1 catches: per-combination clippy failures on 3 of the 20 pull requests.
     It does not block the merge; it blocks the release.
-  - Kani and Miri stay on GitHub's `ubuntu-24.04-arm` runners.
-    Their setup installs a toolchain and makes it the default, which on the shared self-hosted machine would change what its local builds use.
+  - Every job runs on GitHub's runners.
 - **Tier 3, `ci-full.yml`, `CI full success`**: `crate-package`, `symbol-split` and `symbol-split-macos`.
   - It runs on every push to `main`, nightly, on a manual run and on a release pull request.
     An ordinary pull request starts the workflow and skips every job, the aggregator too.
@@ -97698,7 +97987,7 @@ Most of that time went to waiting for a runner, not to running.
   - `release.yml`'s preflight runs [`scripts/tier-gate.py`](../../scripts/tier-gate.py) on the tagged commit.
     `CI full success` must have passed on that commit, or on the head of the merged pull request with the same tree.
     This stops a tag pushed outside the train.
-- `ci_success_gates_every_job` and `each_ci_tier_gates_every_job_and_keeps_forks_off_its_runners` in
+- `ci_success_gates_every_job` and `each_ci_tier_gates_every_job_and_skips_forks` in
   [`site_journey_test`](../../tests/site_journey_test.rs) hold each aggregator to every job of its file, and each tier's jobs to the events above.
 
 #### The macOS jobs
@@ -97768,18 +98057,15 @@ Their contents are worth spelling out.
     `plugins`, `archive` and `g729`, the three reduced sets of the release
     builds (the third is what the `-noaudio` packages carried up to
     0.5.251), and `wasm`.
-  - Two groups build them one after another, through [`scripts/check-feature-matrix.py`](../../scripts/check-feature-matrix.py) `--group I --pool P`.
+  - Five groups, one `ubuntu-24.04-arm` job each, build them one after another, through [`scripts/check-feature-matrix.py`](../../scripts/check-feature-matrix.py) `--group I`.
     Until 2026-11-03 each set was a hosted job of its own, and those 21 jobs queued for the account's 20 concurrent hosted jobs: on pull request #626's runs they queued up to 29 minutes.
-    - The groups run on the two aarch64 runners labeled `overflow`, whose services run at CPUWeight=1, IOWeight=1 and Nice=19, so they use only the CPU and I/O the local gates leave idle.
-    - The x86_64 runner ran a third, lint-only group on pull request #626's run 41768214411 and does not now.
-      A 4-core virtual machine with about 2.5 GB of memory in use and up to 2.2 GB swapped, it took 19 minutes for its first set from a cold build directory, and its 45-minute timeout canceled it during the eighth of its ten.
-      The two `overflow` groups finished theirs in 12.3 and 13.6 minutes.
-    - `partition` in the script decides which group runs which set, given each group's pool (`GROUPS`) and what each pool has (`POOLS`).
-      [`scripts/tests/test_feature_matrix_groups.py`](../../scripts/tests/test_feature_matrix_groups.py) holds it to every set and test CI checked on 2026-11-03.
-    - The jobs install nothing on the machine. A group first checks that the machine has what its pool promises, and stops with the name of anything missing.
-      The one tool a job fetches, the pinned cargo-nextest that runs the `suite` set, goes into the job's own temporary directory.
-    - Each job builds in its own directory under the runner's per-job temporary directory, and its last step removes it, `if: always()`.
-    - The RPM packaging job, on the x86_64 runner, refuses to start with less than 25 GiB free ([`scripts/ci-disk-floor.sh`](../../scripts/ci-disk-floor.sh)).
+    - From 2026-11-03 to 2026-12-23 two groups ran on the project's self-hosted aarch64 machine.
+      They took 25.6 and 28.4 minutes there (run 51352745536) and used the cores its owner's own work needed.
+    - `GROUPS` in the script is the number of groups, and `partition` decides which group runs which set.
+      [`scripts/tests/test_feature_matrix_groups.py`](../../scripts/tests/test_feature_matrix_groups.py) holds it to every set and test CI checked on 2026-11-03, each in exactly one group.
+    - Group 0 has the set that runs the full suite. Its job alone installs what the suite runs beside cargo, and a missing one fails a test instead of skipping it.
+    - A group first checks that the machine has what its sets need, and stops with the name of anything missing.
+    - The groups restore one cargo cache, `cargo-features`, which group 0 saves on `main`.
     - A fork's pull request skips these jobs: each has a job-level condition that runs it on a pull request from a branch of this repository only.
       The repository's fork pull request approval policy, `all_external_contributors`, holds a fork's workflow until a maintainer approves it besides.
   - `wasm` is lib-only, and gets a `cargo check` of the library for the
@@ -98383,7 +98669,8 @@ The matrix has moved twice.
 - From 2026-09-29 to 2026-10-27 the Features job ran on the project's aarch64 self-hosted runners.
   - The hook stopped repeating it on every push then, and still does not.
 - From 2026-10-27 it ran on GitHub's `ubuntu-24.04-arm`.
-- Since 2026-11-03 it runs in two groups on the `overflow` self-hosted runners (tier 2, `ci-extended.yml`), as described above.
+- From 2026-11-03 to 2026-12-23 it ran in two groups on the self-hosted runners.
+- Since 2026-12-23 it runs in five groups on `ubuntu-24.04-arm` (tier 2, `ci-extended.yml`), as described above.
 - The script still runs it by hand.
 - Until 2026-12-02 pre-push checked the reduced combinations and linted the
   rows described below. It left them to CI's Features job that day; the row
@@ -98421,8 +98708,8 @@ The self-hosted jobs keep their builds between runs.
 - Before each build, [`scripts/ci-target-cap.sh`](../../scripts/ci-target-cap.sh) removes that
   directory when it is over 64 GiB.
   - The action's header gives the measurements behind the number.
-- `memcheck.yml`, `bench.yml` and `self-hosted-smoke.yml` use it on the self-hosted runners.
-- The Features job, the Linux leg of the Check job and the Coverage job carry it too.
+- `bench.yml` and `self-hosted-smoke.yml` use it on the self-hosted runners.
+- The Linux leg of the Check job, the `test` shards and the Coverage job carry it too.
   On GitHub's runners it does nothing.
   It stays so that moving one of them back is a change to its `runs-on:` alone.
 - Coverage passes `dir: coverage-target`.
@@ -98435,27 +98722,16 @@ The self-hosted jobs keep their builds between runs.
 
 The workflow-shape test holds each job's runner.
 
-- Every job runs on one GitHub-hosted image, or on `self-hosted` with exactly one pool label.
-  - `jetson` is the four aarch64 runners.
-  - `overflow` is two of them, whose services run at the lowest CPU and I/O priority.
-  - `X64` is the one x86_64 runner, a four-core VM with 6 GB of memory, registered for this repository only.
-  - The test refuses a bare `self-hosted`: it takes either pool, so the job's architecture would depend on which was idle.
-  - A hardware label names each pool, never a machine's name.
+- Every job runs on one GitHub-hosted image, or on `[self-hosted, jetson]`, the project's aarch64 machine.
+  - The label names the hardware, never the machine.
+  - The test refuses a bare `self-hosted`: it takes any self-hosted runner, so the job's architecture would depend on which was idle.
 - A self-hosted job says why in a `# Self-hosted because:` comment beside its `runs-on:`.
-- On the aarch64 runners: `memcheck.yml` (those runners have valgrind), `bench.yml` (its baseline is a property of that hardware),
-  `reproducible.yml` (those runners have bpf-linker) and `self-hosted-smoke.yml` (it exists to prove that runner works).
-- On the `overflow` runners: two groups of the feature combinations.
-  On a push to `main` the two groups take any of the four aarch64 runners instead.
-  On 2026-11-11 a push to `main` waited 34 and 68 minutes for the two `overflow` runners behind pull request runs.
-  A release pull request takes the four runners too: one whose head branch starts with `release/` and lives in this repository, never a fork's.
-  On 2026-11-14 the 0.5.256 release pull request's two groups queued behind another pull request's job on the `overflow` pair.
-  This adds runners, not priority: GitHub documents no order among queued jobs for self-hosted runners.
-  `test_the_workflow_carries_the_rendered_expression` holds the workflow to that rule.
-- On the x86_64 runner: the RPM packaging job.
-  The RPM job builds no Rust, and the runner has every package it names, so it installs nothing there.
-- Only the four jobs above, and the feature combinations on a push to `main` or a release pull request, may take a `jetson` runner. Every other self-hosted job takes `overflow` or `X64`.
-  `a_self_hosted_job_takes_overflow_or_x64_unless_it_needs_the_aarch64_host` holds that, `an_x64_job_refuses_to_start_with_less_than_25_gb_free` the disk floor, and `a_pooled_job_builds_in_its_own_directory_and_removes_it` the build directory.
+- Two jobs run on the self-hosted machine: `bench.yml` (its baseline is a property of that hardware)
+  and `self-hosted-smoke.yml` (it exists to prove that runner works).
+  - The machine is also a development machine, so no push and no pull request starts a job there: `bench.yml` runs nightly and by hand, `self-hosted-smoke.yml` by hand.
+  - `no_push_or_pull_request_starts_a_self_hosted_job` holds both rules.
 - Everything else runs on GitHub's runners. The repository is public, so they cost nothing.
+  - Until 2026-12-23 the feature combinations, the reproducible build, `memcheck.yml` and the RPM packaging job ran on self-hosted runners.
 
 The Linux leg of the Check job, the `test` shards and the `Quality` workflow's Coverage job run on GitHub's `ubuntu-24.04-arm`.
 
@@ -100398,7 +100674,7 @@ Checked and not a cause:
 - both scripts
 - the release workflow
 
-On the aarch64 self-hosted runner it runs
+On GitHub's `ubuntu-24.04-arm` it runs
 `bash scripts/reproducible-build.sh check aarch64-unknown-linux-gnu full,bpf <dir>`:
 
 - two clean clones of the commit in two directories
@@ -103328,6 +103604,7 @@ Each successful run gets a row here.
 | 0.5.299 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-18 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.300 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | not recorded | 2026-12-21 | attached, 2 libraries plus `tcp_sendmsg` |
 | 0.5.301 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-22 | attached, 2 libraries plus `tcp_sendmsg` |
+| 0.5.302 | x86_64-unknown-linux-gnu | Debian 13, x86_64 | 6.12.118+deb13-amd64 | 2026-12-23 | attached, 2 libraries plus `tcp_sendmsg` |
 
 That requirement makes this file part of every advertisement commit, the commit
 a release pull request carries for the release before it
@@ -106294,7 +106571,9 @@ src/
 │   ├── batch.rs          # BatchRunner: batch/offline receive loop, reports
 │   ├── servers.rs        # API + MCP servers on one shared tokio runtime
 │   ├── tui_mode.rs       # TUI mode entry
-│   └── vcon_forward.rs   # --vcon-forward: a separate process that delivers a vCon spool to a store (vcon feature)
+│   ├── vcon_forward.rs   # --vcon-forward: a separate process that delivers a vCon spool to a store (vcon feature)
+│   ├── vcon_contents.rs  # what a vCon holds of a call: which of two with one uuid holds more
+│   └── vcon_versions.rs  # when a live run writes a call again, and when its audio may go
 ├── cli.rs                # clap definitions (the terminal SIP tools flag superset)
 ├── config.rs             # sipnabrc parsing/merging (toml_edit for surgical writes)
 ├── pipeline.rs           # THE shared per-packet protocol router (all four paths)
@@ -106327,6 +106606,7 @@ src/
 │   ├── parser.rs         # zero-copy-spine SIP parser (DoS caps on headers/line length)
 │   ├── message.rs        # SipMessage (raw/body are Bytes slices; lazy accessors)
 │   ├── dialog.rs         # SipDialog state machine
+│   ├── call_reuse.rs     # two calls with one Call-ID: when an INVITE starts another call
 │   ├── dialog_store.rs   # capped store; Call-ID map + endpoint index; batched eviction
 │   ├── sdp.rs / sdp_timeline.rs   # SDP parse; offer/answer timeline (hold/resume/T.38)
 │   ├── dsl.rs            # --filter expression language (nom); regexes compiled at parse

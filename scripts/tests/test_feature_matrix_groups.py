@@ -6,8 +6,8 @@
 `.github/feature-combos.txt` lists the combinations, the tests that run only
 where a feature is absent beside the combination that lacks it, and what a
 combination needs from the machine. ci-extended.yml's `features` job runs
-`scripts/check-feature-matrix.py --group I --pool P`, one group per leg; `partition` in that script decides which group runs what, given the
-pool each group runs on (`GROUPS`) and what each pool can run (`POOLS`).
+`scripts/check-feature-matrix.py --group I`, one group per leg; `partition` in
+that script decides which of the `GROUPS` groups runs what.
 These hold the rule complete, disjoint and deterministic, and hold the real
 file and ci-extended.yml to it, so no combination can drop out of CI unnoticed.
 """
@@ -38,10 +38,6 @@ wasm needs=wasm32
 opus needs=cmake
 """
 
-# Two pools: one runs everything, one only lints and has no wasm32 or cmake.
-POOLS = {"big": {"tests", "wasm32", "cmake"}, "small": set()}
-GROUPS = ["big", "big", "small"]
-
 
 def test_the_file_is_parsed_into_combinations_and_their_tests():
     combos = fm.parse_combos(SAMPLE)
@@ -59,6 +55,7 @@ def test_the_file_is_parsed_into_combinations_and_their_tests():
         "native frobnicate\n",  # unknown annotation
         "native test=\n",  # empty test name
         "native needs=\n",  # empty need
+        "native needs=frob\n",  # a need the script cannot check for
         "# nothing\n",  # no combination at all
     ],
 )
@@ -71,30 +68,22 @@ def flat(groups):
     return [c.features for g in groups for c in g]
 
 
-@pytest.mark.parametrize("groups", [["big"], ["big", "big"], GROUPS, ["big", "small", "small", "big"]])
-def test_every_combination_runs_in_exactly_one_group(groups):
+@pytest.mark.parametrize("count", [1, 2, 3, 5, 12])
+def test_every_combination_runs_in_exactly_one_group(count):
     combos = fm.parse_combos(SAMPLE + "".join(f"c{i}\n" for i in range(6)))
-    out = fm.partition(combos, groups, POOLS)
-    assert len(out) == len(groups)
+    out = fm.partition(combos, count)
+    assert len(out) == count
     assert sorted(flat(out)) == sorted(c.features for c in combos)
-
-
-def test_a_group_runs_only_what_its_pool_can():
-    combos = fm.parse_combos(SAMPLE + "".join(f"c{i}\n" for i in range(6)))
-    out = fm.partition(combos, GROUPS, POOLS)
-    small = out[2]
-    assert small, "the lint-only pool must get work"
-    assert all(not c.tests and not c.suite and not c.needs for c in small)
 
 
 def test_the_partition_does_not_depend_on_the_file_order():
     combos = fm.parse_combos(SAMPLE)
-    assert fm.partition(combos, GROUPS, POOLS) == fm.partition(list(reversed(combos)), GROUPS, POOLS)
+    assert fm.partition(combos, 3) == fm.partition(list(reversed(combos)), 3)
 
 
 def test_the_full_suite_is_weighed_so_its_group_gets_little_else():
     combos = fm.parse_combos(SAMPLE + "".join(f"c{i}\n" for i in range(20)))
-    groups = fm.partition(combos, ["big", "big", "big"], POOLS)
+    groups = fm.partition(combos, 3)
     suite = next(g for g in groups if any(c.suite for c in g))
     others = [g for g in groups if g is not suite]
     assert all(len(suite) < len(g) for g in others)
@@ -102,22 +91,12 @@ def test_the_full_suite_is_weighed_so_its_group_gets_little_else():
 
 def test_no_groups_is_refused():
     with pytest.raises(ValueError):
-        fm.partition(fm.parse_combos(SAMPLE), [], POOLS)
+        fm.partition(fm.parse_combos(SAMPLE), 0)
 
 
 def test_a_group_that_would_run_nothing_is_refused():
     with pytest.raises(ValueError):
-        fm.partition(fm.parse_combos("native\n"), ["big", "big"], POOLS)
-
-
-def test_a_combination_no_pool_can_run_is_refused():
-    with pytest.raises(ValueError):
-        fm.partition(fm.parse_combos("opus needs=cmake\ntls\n"), ["small", "small"], POOLS)
-
-
-def test_an_unknown_pool_is_refused():
-    with pytest.raises(ValueError):
-        fm.partition(fm.parse_combos(SAMPLE), ["big", "nowhere"], POOLS)
+        fm.partition(fm.parse_combos("native\n"), 2)
 
 
 def test_the_commands_lint_each_combination_and_run_its_tests():
@@ -150,32 +129,20 @@ def ci_job(job_id):
     return re.split(r"\n  [a-z0-9_-]+:\n", job, maxsplit=1)[0]
 
 
-def ci_groups():
-    """(group index, pool) for every group ci-extended.yml runs, from both jobs.
-
-    A job names its group either literally or as `${{ matrix.group }}`, whose
-    values its `group:` matrix list gives.
-    """
-    out = []
-    for job_id in ("features",):
-        job = ci_job(job_id)
-        m = re.search(r"python3 scripts/check-feature-matrix.py --group (\$\{\{ matrix.group \}\}|\d+) --pool (\S+)", job)
-        assert m, f"ci-extended.yml's {job_id} job does not run check-feature-matrix.py --group I --pool P"
-        index, pool = m.groups()
-        if index.isdigit():
-            out.append((int(index), pool))
-            continue
-        lst = re.search(r"(?m)^\s+group: \[([^\]]*)\]", job)
-        assert lst, f"{job_id} names matrix.group and has no group list"
-        out += [(int(v), pool) for v in lst.group(1).split(",")]
-    return out
+def test_ci_runs_every_group_once():
+    job = ci_job("features")
+    assert re.search(r"(?m)python3 scripts/check-feature-matrix.py --group \$\{\{ matrix.group \}\}$", job), (
+        "ci-extended.yml's features job does not run check-feature-matrix.py --group ${{ matrix.group }}"
+    )
+    lst = re.search(r"(?m)^\s+group: \[([^\]]*)\]", job)
+    assert lst, "the features job has no `group:` matrix list"
+    assert [int(v) for v in lst.group(1).split(",")] == list(range(fm.GROUPS))
 
 
-def test_ci_runs_every_group_once_on_its_own_pool():
-    groups = ci_groups()
-    assert sorted(i for i, _ in groups) == list(range(len(fm.GROUPS))), groups
-    for index, pool in groups:
-        assert fm.GROUPS[index] == pool, (index, pool)
+def test_the_full_suite_is_in_group_0_whose_job_installs_its_tools():
+    groups = fm.partition(fm.parse_combos(COMBOS.read_text()))
+    assert [i for i, g in enumerate(groups) if any(c.suite for c in g)] == [0]
+    assert "if: matrix.group == 0" in ci_job("features")
 
 
 def test_the_real_combinations_split_completely_and_disjointly():
@@ -260,14 +227,14 @@ def calls(log):
     return [line for line in log.read_text().splitlines() if not line.startswith(PROBE)]
 
 
-def run_group(tmp_path, bindir, index, pool, combos_text):
+def run_group(tmp_path, bindir, index, combos_text):
     crate = tmp_path / "crate"
     (crate / ".github/workflows").mkdir(parents=True)
     (crate / ".github/workflows/ci-extended.yml").write_text("name: CI\nenv:\n  RUSTFLAGS: -Dwarnings\njobs: {}\n")
     (crate / ".github/feature-combos.txt").write_text(combos_text)
     subprocess.run(["git", "init", "-q", str(crate)], check=True)
     return subprocess.run(
-        ["/usr/bin/python3", str(REPO / "scripts/check-feature-matrix.py"), "--group", str(index), "--pool", pool],
+        ["/usr/bin/python3", str(REPO / "scripts/check-feature-matrix.py"), "--group", str(index)],
         cwd=crate,
         capture_output=True,
         text=True,
@@ -282,7 +249,7 @@ def test_a_group_runs_exactly_its_share(tmp_path):
         d = tmp_path / f"g{i}"
         d.mkdir()
         bindir, log = fake_tools(d)
-        proc = run_group(d, bindir, i, fm.GROUPS[i], SAMPLE)
+        proc = run_group(d, bindir, i, SAMPLE)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert calls(log) == [" ".join(c) for c in fm.group_commands(group)]
 
@@ -291,32 +258,25 @@ def test_a_failing_command_fails_the_group_and_the_rest_still_run(tmp_path):
     group = fm.partition(fm.parse_combos(SAMPLE))[0]
     victim = fm.lint_command(group[-1].features)
     bindir, log = fake_tools(tmp_path, fail=" ".join(victim[1:]))
-    proc = run_group(tmp_path, bindir, 0, fm.GROUPS[0], SAMPLE)
+    proc = run_group(tmp_path, bindir, 0, SAMPLE)
     assert proc.returncode == 1, proc.stdout
     assert len(calls(log)) == len(fm.group_commands(group))
 
 
-def test_a_group_on_the_wrong_pool_is_refused(capsys):
-    # In process: with one pool, the command line's `--pool` choices admit
-    # no other name, so run_group is called with one directly.
-    assert fm.run_group(0, "not-" + fm.GROUPS[0]) == 2
-    assert "ci-extended.yml and GROUPS disagree" in capsys.readouterr().out
-
-
 def test_a_group_index_outside_the_groups_is_refused(tmp_path):
     bindir, log = fake_tools(tmp_path)
-    proc = run_group(tmp_path, bindir, len(fm.GROUPS), fm.GROUPS[0], SAMPLE)
+    proc = run_group(tmp_path, bindir, fm.GROUPS, SAMPLE)
     assert proc.returncode == 2
     assert calls(log) == []
 
 
-def test_a_machine_missing_what_its_pool_needs_is_refused_with_the_reason(tmp_path):
+def test_a_machine_missing_what_its_group_needs_is_refused_with_the_reason(tmp_path):
     bindir, log = fake_tools(tmp_path)
     # A cmake that is not there: the stand-in fails as `command not found` would.
     (bindir / "cmake").write_text("#!/bin/sh\nexit 127\n")
-    pool = next(p for p, caps in fm.POOLS.items() if "cmake" in caps)
-    index = fm.GROUPS.index(pool)
-    proc = run_group(tmp_path, bindir, index, pool, SAMPLE)
+    groups = fm.partition(fm.parse_combos(SAMPLE))
+    index = next(i for i, g in enumerate(groups) if any("cmake" in c.needs for c in g))
+    proc = run_group(tmp_path, bindir, index, SAMPLE)
     assert proc.returncode == 2
     assert "cmake" in proc.stdout
     assert calls(log) == []
@@ -343,13 +303,6 @@ def test_lib_is_parsed_and_runs_the_library_unit_tests():
 def test_lib_is_listed_once_per_combination():
     with pytest.raises(ValueError):
         fm.parse_combos("native lib lib\n")
-
-
-def test_lib_needs_a_pool_that_runs_tests():
-    combo = fm.parse_combos("native lib\n")[0]
-    assert "tests" in combo.requires()
-    with pytest.raises(ValueError):
-        fm.partition(fm.parse_combos("native lib\ntls\n"), ["small", "small"], POOLS)
 
 
 def test_lib_is_weighed_like_one_test_target():

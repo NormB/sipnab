@@ -109,9 +109,9 @@ pub fn update_state(dialog: &mut SipDialog, msg: &SipMessage) {
 `SipMethod::Cancel` fall into `_`.
 
 `dialog.method` is set once, by `SipDialog::new`
-([`dialog.rs:685-697`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L685-L697)<!-- "pub fn new(msg: &SipMessage)" -->), from the request's own method
+([`dialog.rs:711-723`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L711-L723)<!-- "pub fn new(msg: &SipMessage)" -->), from the request's own method
 when the first message is a request and from CSeq when it is a response — and the
-rustdoc at [`:669-684`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L669-L684)<!-- "/// The second case" --> says plainly that it is *"set
+rustdoc at [`:695-710`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L695-L710)<!-- "/// The second case" --> says plainly that it is *"set
 once here and never corrected"*. A leading response is therefore safe: CSeq says
 INVITE, so the INVITE machine is selected. A leading **request** that is not an
 INVITE is not.
@@ -127,10 +127,10 @@ already up is the normal way this tool is used.
 ### What it costs, which is more than a wrong label
 
 `Trying` is in the **active** set
-([`dialog_store.rs:2524-2534`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2524-L2534)<!-- "fn is_active_dialog_state(state: &DialogState)" -->) and is not `InCall`,
+([`dialog_store.rs:2819-2829`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2819-L2829)<!-- "fn is_active_dialog_state(state: &DialogState)" -->) and is not `InCall`,
 so a mid-dialog-seeded call is wrong in both directions on the two numbers
 operators graph: counted in `active_dialog_count` forever, invisible to
-`active_call_count` ([`:2582-2592`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2582-L2592)<!-- "/// Count calls that are up: dialogs in `InCall`" -->), whose doc calls
+`active_call_count` ([`:2877-2887`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2877-L2887)<!-- "/// Count calls that are up: dialogs in `InCall`" -->), whose doc calls
 it *"the concurrent-call figure — the one that maps to channels in use, to a
 carrier's simultaneous-call limit, and to the alert an operator actually
 wants."*
@@ -265,7 +265,7 @@ matches!(dialog.state, DialogState::Trying | DialogState::Ringing | DialogState:
 ```
 
 That is the [RFC 3261 section 9](https://www.rfc-editor.org/rfc/rfc3261.html#section-9)/[RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15) rule the domain primer already documents
-([`domain-primer.md:214-234`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L214-L234)<!-- "### CANCEL versus 200 OK is a race" -->): once a final 2xx
+([`domain-primer.md:220-240`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L220-L240)<!-- "### CANCEL versus 200 OK is a race" -->): once a final 2xx
 has established the call, a CANCEL has no effect, so a late 487 must not
 un-answer it.
 
@@ -278,9 +278,9 @@ instinct — *"dispatch-only rather than relabeling the user-visible
 the guards at the same time.
 
 **The seed method's only remaining job is the initial state**
-([`dialog.rs:694-696`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L694-L696)<!-- "let initial_state" -->), and for the two methods that
+([`dialog.rs:720-722`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L720-L722)<!-- "let initial_state" -->), and for the two methods that
 matter it barely matters: since the creation branch now applies the creating
-message's own transition ([`dialog_store.rs:3411`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3411)<!-- "update_state(&mut dialog, msg);" -->),
+message's own transition ([`dialog_store.rs:3708`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L3708)<!-- "update_state(&mut dialog, msg);" -->),
 a BYE-seeded dialog goes `Trying → Completed` on its own first message, and a
 CANCEL-seeded one goes `Trying → Canceled`. Which is exactly the outcome the
 pinned defect test is waiting for.
@@ -317,7 +317,7 @@ transition or declares a no-change with a reason.** Three cell kinds:
 network is unlikely to produce. There is exactly one such family today, and it is
 already load-bearing: a message with no CSeq and no method never reaches
 `update_state` at all, because `SipDialog::new` returns `None`
-([`dialog.rs:686-691`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L686-L691)<!-- "let call_id = msg.call_id()?.to_string();" -->). The existing prover already
+([`dialog.rs:712-717`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L712-L717)<!-- "let call_id = msg.call_id()?.to_string();" -->). The existing prover already
 guards this in miniature with its `pairs` count assertion
 ([`dialog.rs:1000-1006`](https://github.com/NormB/sipnab/blob/72c2b5b7b37f8dbce9d9702e6d24f577e70e73bc/src/sip/dialog.rs#L1000-L1006)): *"a method stopped
 constructing a dialog and its whole row went unchecked."*
@@ -347,7 +347,7 @@ does not exist anywhere in the 1050-cell sweep.
 **Axis 2 — starting state.** The prover builds a fresh dialog per cell and applies
 exactly one response, so `start` is only ever `Trying` or `Pending`
 (the two `SipDialog::new` initial states,
-[`dialog.rs:694-696`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L694-L696)<!-- "let initial_state" -->). **The state axis is entirely
+[`dialog.rs:720-722`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L720-L722)<!-- "let initial_state" -->). **The state axis is entirely
 unexercised.** That is not a minor gap: three of the four INVITE response arms are
 *state*-guarded, and the CANCEL-versus-200 race the domain primer documents —
 `Canceled → InCall` on a 2xx ([`dialog.rs:433-447`](https://github.com/NormB/sipnab/blob/72c2b5b7b37f8dbce9d9702e6d24f577e70e73bc/src/sip/dialog.rs#L433-L447)) —
@@ -364,8 +364,8 @@ arrival = Request(method)
         | Response(cseq_method, code)
 ```
 
-with 14 methods ([`dialog.rs:2140-2155`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2140-L2155)<!-- "const METHODS: [&str;" -->), 75 codes
-([`:2162-2168`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2162-L2168)<!-- "const CODES: [u16;" -->), 7 response classes
+with 14 methods ([`dialog.rs:2169-2184`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2169-L2184)<!-- "const METHODS: [&str;" -->), 75 codes
+([`:2191-2197`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L2191-L2197)<!-- "const CODES: [u16;" -->), 7 response classes
 ([`response_codes.rs:27-43`](https://github.com/NormB/sipnab/blob/main/src/sip/response_codes.rs#L27-L43)<!-- "pub enum ResponseClass" -->) and 13 dialog
 states ([`dialog.rs:24-59`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog.rs#L24-L59)<!-- "pub enum DialogState" -->).
 
@@ -460,7 +460,7 @@ it. Properties, each a quantified statement over every cell:
   `InCall` to `Trying` or `Ringing`.
 - **The 2xx/CANCEL race resolves one way.** A 2xx in the INVITE family from
   `Canceled` reaches `InCall`; no 487 may move `InCall`. [RFC 3261 section 9](https://www.rfc-editor.org/rfc/rfc3261.html#section-9) and [RFC 3261 section 15](https://www.rfc-editor.org/rfc/rfc3261.html#section-15),
-  and [`domain-primer.md:214-234`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L214-L234)<!-- "### CANCEL versus 200 OK is a race" -->.
+  and [`domain-primer.md:220-240`](https://github.com/NormB/sipnab/blob/main/docs/internals/domain-primer.md#L220-L240)<!-- "### CANCEL versus 200 OK is a race" -->.
 - **Provisional and Challenge never decide an outcome.**
   `ResponseClass::Provisional` and `ResponseClass::Challenge` may only produce
   `To(Ringing)` or `Stay(_)` — never a terminal state.

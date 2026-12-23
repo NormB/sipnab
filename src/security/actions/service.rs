@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -391,10 +391,6 @@ struct Inner {
     run: String,
     /// The next action number in this run.
     next: u64,
-    /// The journal directory, for pruning.
-    dir: PathBuf,
-    /// When a segment is full and how long closed ones are kept.
-    journal_limits: JournalLimits,
     /// Refusals this minute past the first of each caller and reason.
     folds: BTreeMap<(String, String), u64>,
     /// The minute `folds` counts, as Unix seconds divided by 60.
@@ -460,8 +456,6 @@ impl ActionService {
                     governor,
                     run,
                     next: 1,
-                    dir: dir.to_path_buf(),
-                    journal_limits,
                     folds: BTreeMap::new(),
                     fold_minute: now_unix / 60,
                 };
@@ -487,8 +481,6 @@ impl ActionService {
             governor,
             run,
             next: 1,
-            dir: dir.to_path_buf(),
-            journal_limits,
             folds: BTreeMap::new(),
             fold_minute: now_unix / 60,
         };
@@ -1018,7 +1010,7 @@ impl Inner {
                 .roll_over(self.ledger.checkpoint_state())
                 .map_err(|e| ActionError::JournalUnusable(e.to_string()))?;
             // A prune that fails leaves an extra segment, never a gap.
-            let _ = Journal::prune(&self.dir, self.journal_limits.retention);
+            let _ = journal.prune_closed();
         }
         Ok(())
     }

@@ -252,6 +252,21 @@ Alert on the current value or on a ratio there, never on `increase()`.
 and is absent from the scrape until the first alert. An absent series means
 no alert of that type has fired since the process started.
 
+### vCon export spools
+
+A run that writes a vCon spool (`--export-vcon-dir`, or a `[[vcon.rule]]`)
+publishes these. A run that writes none publishes none of them. sipnab counts
+the files at each scrape, in the spool and in its default `failed/` directory.
+A forwarder started with `--vcon-forward-failed` puts refused containers
+elsewhere, and they are not counted.
+
+| Metric | Type | Description |
+|---|---|---|
+| `sipnab_vcon_spool_waiting_containers{rule}` | gauge | Containers waiting for the forwarder. A value that keeps rising means the forwarder has stopped, or cannot reach the store. |
+| `sipnab_vcon_spool_failed_containers{rule}` | gauge | Containers a store or sipnab's own check refused. Alert on any value above `0`: each one needs a person. See [Find and resend refused containers](@/docs/vcon.md#find-and-resend-refused-containers). |
+| `sipnab_vcon_versions_withheld_total` | counter | Calls that changed after sipnab wrote their vCon, and that it did not write again, because the new container would have held less. |
+| `sipnab_vcon_versions_unchanged_total` | counter | Times messages arrived for a call after sipnab wrote its vCon, and the vCon holds all of them already, such as retransmissions. sipnab wrote nothing. |
+
 ### Fleet member reporting
 
 A run that reports to a fleet center (`[fleet] report_url`) publishes these

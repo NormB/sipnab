@@ -741,7 +741,7 @@ fn load_one_capture(
         match action {
             crate::pipeline::PacketAction::None => {}
             crate::pipeline::PacketAction::Sip { msg, sdp_links } => {
-                dialog_store.write().process_message_read(*msg, &sdp);
+                let reused = dialog_store.write().process_message_of_call(*msg, &sdp);
                 totals.sip += 1;
                 if !sdp_links.is_empty() {
                     let mut ss = stream_store.write();
@@ -752,9 +752,7 @@ fn load_one_capture(
                         parsed.input_origin,
                         parsed.timestamp,
                     );
-                    for (ip, port, call_id, media) in &sdp_links {
-                        ss.link_to_dialog_with_sdp_from(*ip, *port, call_id, media, provenance);
-                    }
+                    crate::pipeline::link_sdp(&mut ss, reused.as_deref(), &sdp_links, provenance);
                 }
             }
             crate::pipeline::PacketAction::ThMapping(event) => {

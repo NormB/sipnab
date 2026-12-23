@@ -50,7 +50,7 @@ def test_hook_does_not_change_what_ci_runs_or_how_a_row_is_weighed():
     plain = fm.parse_combos("native lib\n")
     assert fm.group_commands(marked) == fm.group_commands(plain)
     assert marked[0].weight() == plain[0].weight()
-    assert marked[0].requires() == plain[0].requires()
+    assert marked[0].needs == plain[0].needs
 
 
 @pytest.mark.parametrize(
@@ -233,8 +233,8 @@ def test_lint_row_refuses_a_row_that_is_not_listed(tmp_path):
     "args",
     [
         ["--hook-rows", "--lint-row", "native"],
-        ["--hook-rows", "--group", "0", "--pool", "overflow"],
-        ["--lint-row", "native", "--group", "0", "--pool", "overflow"],
+        ["--hook-rows", "--group", "0"],
+        ["--lint-row", "native", "--group", "0"],
     ],
 )
 def test_the_modes_do_not_combine(tmp_path, args):

@@ -272,6 +272,26 @@
     "sipnab_th_mappings_pending": {
       "labels": [],
       "type": "gauge"
+    },
+    "sipnab_vcon_spool_failed_containers": {
+      "labels": [
+        "rule"
+      ],
+      "type": "gauge"
+    },
+    "sipnab_vcon_spool_waiting_containers": {
+      "labels": [
+        "rule"
+      ],
+      "type": "gauge"
+    },
+    "sipnab_vcon_versions_unchanged_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_vcon_versions_withheld_total": {
+      "labels": [],
+      "type": "counter"
     }
   }
 }

@@ -163,7 +163,7 @@ retains no record of which capture anything came from.**
   `SipDialog` is the operator's `--tag` string, not provenance.
 - The TUI's only notion of where its data came from is one display string,
   `capture_mode` ([`tui/mod.rs:282`](https://github.com/NormB/sipnab/blob/main/src/tui/mod.rs#L282)<!-- "/// Capture mode" -->), overwritten wholesale
-  on each in-TUI open ([`file_open.rs:834`](https://github.com/NormB/sipnab/blob/main/src/tui/controllers/file_open.rs#L834)<!-- "app.set_capture_mode(outcome.capture_mode);" -->).
+  on each in-TUI open ([`file_open.rs:832`](https://github.com/NormB/sipnab/blob/main/src/tui/controllers/file_open.rs#L832)<!-- "app.set_capture_mode(outcome.capture_mode);" -->).
   The `-I` set never reaches the TUI: `plan.source` is consumed by
   `bootstrap::launch` ([`main.rs:544-547`](https://github.com/NormB/sipnab/blob/main/src/main.rs#L544-L547)<!-- "let launched = bootstrap::launch(" -->) and `TuiOptions`
   ([`state.rs:218-229`](https://github.com/NormB/sipnab/blob/11a9d71d93b62b3d3ba665dfbfcd2d11cc7f9f39/src/tui/state.rs#L218-L229)) carries no path.
@@ -198,7 +198,7 @@ The cheap version — load both captures into one store and add a "capture A / B
 column — cannot work, because the column has nothing to read. There is no field
 to populate. Adding one means touching `Packet`, `ParsedPacket`, `SipMessage`
 and `SipDialog`, which is the zero-copy payload spine (D3) and the hot path;
-`process_message` ([`dialog_store.rs:1922-1924`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1922-L1924)<!-- "// Look up by the borrowed Call-ID" -->) is
+`process_message` ([`dialog_store.rs:1968-1970`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1968-L1970)<!-- "// Look up by the borrowed Call-ID" -->) is
 written to avoid even a single owned-key allocation per message. A per-message
 `String` source label is a straightforward regression of that work.
 
@@ -615,10 +615,10 @@ the *action* — a `Finding` has no field saying whether a kill went out. The on
 durable-ish signal is two success counters,
 `sipnab_kill_responses_sent_total{mode}`
 ([`process_isolation.rs:386-398`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L386-L398)<!-- "/// The process-global send counters behind" -->,
-[`prometheus.rs:1322-1337`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1322-L1337)<!-- "let (raw, ephemeral)" -->), which count sends
+[`prometheus.rs:1330-1345`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1330-L1345)<!-- "let (raw, ephemeral)" -->), which count sends
 and nothing else. `sipnab_security_alerts_total` is declared
 ([`prometheus.rs:385`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L385)<!-- "pub security_alerts_total:" -->) and formatted
-([`:1311-1315`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1311-L1315)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
+([`:1319-1323`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus.rs#L1319-L1323)<!-- ""sipnab_security_alerts_total"," -->) but written only in that file's
 own tests, so it renders empty in a live process.
 
 ### Why the ledger is deferred, which is not the same as "not now"

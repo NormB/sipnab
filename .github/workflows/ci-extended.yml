@@ -1,7 +1,7 @@
 name: CI extended
 
-# Tier 2 of CI: the jobs that catch real defects but are too slow, or need a
-# self-hosted runner, to hold every pull request's merge. `CI success`
+# Tier 2 of CI: the jobs that catch real defects but are too slow to hold
+# every pull request's merge. They run on GitHub's runners. `CI success`
 # (ci.yml, tier 1) is the required check and does not wait for them;
 # `CI extended success` below reports beside it on the pull request, and
 # scripts/release-train.py lands a release only when it is green too.
@@ -9,9 +9,9 @@ name: CI extended
 # says which job is in which tier and why.
 #
 # A pull request runs these jobs only from a branch of this repository: the
-# feature matrix and the RPM job take self-hosted runners, and no fork's
-# workflow may reach one. Every job carries that condition at job level, the
-# aggregator too, so a fork's pull request shows the run as skipped.
+# tier decides a release, not a merge, and a release comes from no fork. Every
+# job carries that condition at job level, the aggregator too, so a fork's
+# pull request shows the run as skipped.
 on:
   push:
     branches: [main]
@@ -44,58 +44,22 @@ jobs:
   features:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # Bounds how long this job can hold the main-branch concurrency
-    # group, which never supersedes. Observed: 13.4 min, the headless recipe
-    # leg alone (its full test suite took 10.1 of them), on ubuntu-24.04-arm
-    # with no cargo cache to restore (pull request #601, run 40815803913),
-    # before the combinations were folded into groups and moved to the
-    # overflow runners, where every run builds from nothing at the lowest
-    # CPU priority. The timeout leaves room for that.
+    # group, which never supersedes.
     # Slowest run measured on GitHub's runners: 13.4 min
     timeout-minutes: 45
     name: Features (group ${{ matrix.group }}, aarch64)
-    # Self-hosted because: the 21 feature combinations queued for GitHub's 20 concurrent hosted jobs, and the aarch64 host's overflow runners take them from what its local gates leave idle.
-    #
     # The combinations, the tests that run beside them, and what each needs
-    # are listed in .github/feature-combos.txt. They ran as 21 hosted jobs,
-    # one per combination, until 2026-11-03. A free account runs at most 20
-    # hosted jobs at once, across every workflow, and on pull request #626's
-    # runs those legs, two to four minutes each of which about 1.5 was setup,
-    # queued for up to 29 minutes and held the runners the long jobs waited
-    # for (runs 41640843394 and 41729921358). Now two groups build them one
-    # after another, on the two aarch64 runners labeled `overflow`, whose
-    # services run at CPUWeight=1, IOWeight=1 and Nice=19, so they use only
-    # the CPU and I/O the host's local gates leave idle.
-    # scripts/check-feature-matrix.py's `partition` decides which group runs
-    # which, and scripts/tests/test_feature_matrix_groups.py holds it to every
-    # combination. The script says why the x86_64 runner is not a third pool.
-    #
-    # Pull requests reach a self-hosted runner here, and only from a branch
-    # of this repository: the job-level `if:` skips a fork's. The
-    # repository's fork pull request approval policy is
-    # `all_external_contributors` (checked 2026-11-03) besides, so no
-    # workflow from a fork runs until a maintainer approves it.
-    #
-    # The runner's own toolchain, targets and packages are used as they are:
-    # nothing is installed, and the script stops with the name of anything
-    # missing. The build directory is the job's own, under the runner's
-    # per-job temporary directory, and is removed however the job ends.
-    #
-    # A push to main asks for any of the host's four aarch64 runners (all
-    # carry `jetson`), not only the overflow pair: on 2026-11-11 the run for
-    # a push to main (run 42977445618) had its two groups queued for 34 and
-    # 68 minutes behind pull request and Dependabot runs. `runner_labels` in
-    # scripts/check-feature-matrix.py is the rule and renders this line;
-    # scripts/tests/test_feature_matrix_runner.py holds the two together.
-    #
-    # A release pull request (head branch `release/...` of this repository,
-    # never a fork's) asks for the four runners too: on 2026-11-14 release
-    # PR #808's two groups queued from 23:15Z behind another pull request's
-    # job on the overflow pair.
-    runs-on: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'pull_request' && startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","jetson"]') || fromJSON('["self-hosted","overflow"]') }}
+    # are listed in .github/feature-combos.txt. scripts/check-feature-matrix.py's
+    # `partition` decides which group runs which, and
+    # scripts/tests/test_feature_matrix_groups.py holds it to every
+    # combination. Groups, not a job a combination: 21 such jobs queued for
+    # the 20 hosted jobs an account runs at once (pull request #626, runs
+    # 41640843394 and 41729921358), and half of each was setup.
+    runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
       matrix:
-        group: [0, 1]
+        group: [0, 1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -111,6 +75,64 @@ jobs:
           # the gate is real here rather than skipped where it matters most.
           fetch-tags: true
           fetch-depth: 0
+      # A group builds several feature sets into one target directory.
+      - name: Free disk space
+        uses: ./.github/actions/free-disk
+
+      # cmake builds libopus for the `opus` combination.
+      - name: Install system deps
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev libasound2-dev cmake
+
+      - id: toolchain
+        uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+
+      # One entry serves every group, and only group 0 saves it.
+      - name: Restore the cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-features-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            cargo-features-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.cachekey }}-
+
+      # Every platform's crates first, as in `test`: scripts/check-suite-fetch.py.
+      - name: Fetch every platform's crates
+        run: cargo fetch --locked
+
+      # What the full suite runs beside cargo, as in ci.yml's `test`. Group 0
+      # is the one with the `suite` combination.
+      - name: Install the suite's packages
+        if: matrix.group == 0
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libyang2-tools tmux groff-base tshark
+          debconf: wireshark-common wireshark-common/install-setuid boolean false
+      - name: Install the pinned rustfmt for the suite
+        if: matrix.group == 0
+        run: bash scripts/rustup-retry.sh toolchain install "$(cat .rustfmt-toolchain)" --profile minimal --component rustfmt
+      - name: Install the pinned Go for the suite
+        if: matrix.group == 0
+        uses: ./.github/actions/pinned-tool
+        with:
+          tool: go
+      - name: Install the pinned Node.js for the suite
+        if: matrix.group == 0
+        uses: ./.github/actions/pinned-tool
+        with:
+          tool: node
+      - uses: ./.github/actions/g729-vectors
+
+      - name: Install cargo-nextest
+        uses: ./.github/actions/nextest
 
       # Each combination of this group, linted with its tests, then the
       # tests the file lists beside it. Every command runs even after one
@@ -119,31 +141,28 @@ jobs:
       # hook leaves this to CI; the same script with no arguments runs every
       # lint locally.
       # A `suite` combination runs through scripts/parallel-tests.py, under
-      # the cargo-nextest version .config/nextest.toml pins.
-      # Every platform's crates first, as in `test`: scripts/check-suite-fetch.py.
-      # A fetch builds nothing; the build directory is set here too so that
-      # no cargo command of this self-hosted job runs without it.
-      - name: Fetch every platform's crates
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
-        run: cargo fetch --locked
-
-      - name: Install cargo-nextest
-        uses: ./.github/actions/nextest
-
-      # The build directory is set per step: the `runner` context exists in
-      # a step's env, not in the job's.
+      # the cargo-nextest version .config/nextest.toml pins, and its log ends
+      # with the count of tests that skipped on a missing prerequisite.
+      # SIPNAB_REQUIRE_PREREQS is ci.yml's `test` list for Linux: a test that
+      # needs one of them fails here instead of skipping.
       - name: Lint and test the feature combinations
         env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
-        run: env -u SIPNAB_CORPUS -u SIPNAB_VCON_DATASETS python3 scripts/check-feature-matrix.py --group ${{ matrix.group }} --pool overflow
+          SIPNAB_REQUIRE_PREREQS: ${{ matrix.group == 0 && 'sudo,non-root,seccomp,landlock,lsm-list,dev-full,proc-maps,separate-shm,ca-bundle,capture-refused,no-new-privs-off,non-loopback-address,editcap,tshark,node,groff,strings,setcap,setpriv,git-checkout,git-dir,release-history' || '' }}
+        run: env -u SIPNAB_CORPUS -u SIPNAB_VCON_DATASETS python3 scripts/check-feature-matrix.py --group ${{ matrix.group }}
 
-      - name: Remove the build directory
-        if: always()
-        env:
-          CARGO_TARGET_DIR: ${{ runner.temp }}/cargo-target
-        run: rm -rf "$CARGO_TARGET_DIR"
-
+      # Every run, so the log records the size the entry would have.
+      - name: Prune the cargo cache
+        if: matrix.group == 0
+        run: bash scripts/ci-cache-prune.sh "$GITHUB_WORKSPACE/target"
+      - name: Save the cargo cache
+        if: matrix.group == 0 && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   # Kani, a bounded model checker for Rust, proves every `#[kani::proof]`
   # harness under src/: for each one, that no input within its stated bound
@@ -342,21 +361,10 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes.
-    # 0.1 to 0.2 min on GitHub's runners; 0.5 min (29 s) on the x86_64
-    # self-hosted runner (pull request #601, run 40735575581).
-    # Slowest run measured on the self-hosted runners: 0.5 min
+    # Slowest run measured on GitHub's runners: 0.2 min
     timeout-minutes: 10
     name: RPM packaging (build-rpm.sh)
-    # Self-hosted because: the x86_64 self-hosted runner was added on 2026-10-27 to add CI capacity beside the aarch64 ones, and this is the lightest job that runs there unchanged.
-    # That runner is a four-core VM with 6 GB of memory, registered for this
-    # repository only, and holds one Rust build at a time. This job builds no
-    # Rust: rpmbuild over stub ELFs. Every package it names (rpm, patchelf,
-    # gcc) and every tool its harness checks for is installed there, so
-    # system-deps installs nothing and the job changes nothing on the machine.
-    # It selects the runner by GitHub's architecture label `X64`, not by name:
-    # tests/private_identity_test.rs B6 says why. Safe on pull_request for
-    # the reason the feature matrix is: a fork's pull request skips the job.
-    runs-on: [self-hosted, X64]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -364,10 +372,6 @@ jobs:
           # third-party actions to read. Nothing here pushes with it:
           # wiki-sync and release pass the token explicitly via GH_TOKEN.
           persist-credentials: false
-      # The runner is a virtual machine on a host that runs other virtual
-      # machines, and a job that filled its disk would stop them as well.
-      - name: Refuse to start with less than 25 GB free
-        run: bash scripts/ci-disk-floor.sh 25
       - name: Install rpmbuild and patchelf
         # rpm and patchelf are what the release workflow installs before
         # calling the builder; ubuntu-24.04 ships neither. gcc builds the

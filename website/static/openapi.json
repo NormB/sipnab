@@ -443,6 +443,9 @@
           "signaling_diagnosis": {
             "$ref": "#/components/schemas/CallReport_signaling_diagnosis"
           },
+          "sip_call_id": {
+            "type": "string"
+          },
           "siprec": {
             "additionalProperties": false,
             "description": "Recording metadata, when this call carried SIPREC (RFC 7866). Omitted, never null, on a call that is not recorded. Declared here because `additionalProperties` is false: it has been emitted since 0.5.x and was never in this schema, so every consumer validating sipnab's output rejected the report of a recorded call outright.",
@@ -3510,7 +3513,7 @@
             ]
           },
           "reason": {
-            "description": "The forwarder's own reason, when the container was refused before it\nwas sent. Null when the store answered.",
+            "description": "Why the container was refused, in words: what the store's answer says,\nor what the forwarder found. Null in a record a release before 0.5.303\nwrote for a store's answer.",
             "type": [
               "string",
               "null"

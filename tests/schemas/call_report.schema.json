@@ -36,6 +36,9 @@
     "call_id": {
       "type": "string"
     },
+    "sip_call_id": {
+      "type": "string"
+    },
     "from": {
       "type": "string"
     },

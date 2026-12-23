@@ -8,9 +8,8 @@ name: Memcheck
 
 on:
   schedule:
-    # Wednesdays 07:23 UTC, offset from bench.yml (daily 03:29), fuzz.yml
-    # (Mondays 05:17) and sanitizers.yml (Tuesdays 06:11), so the long jobs
-    # do not contend on the local runners.
+    # Wednesdays 07:23 UTC, offset from fuzz.yml (Mondays 05:17) and
+    # sanitizers.yml (Tuesdays 06:11).
     - cron: '23 7 * * 3'
   workflow_dispatch:
   push:
@@ -32,15 +31,19 @@ env:
 jobs:
   memcheck:
     name: Valgrind memcheck
-    # Self-hosted because: valgrind, zip and libpcap are installed on the aarch64 self-hosted runners.
     # A heavy, repeatable check that runs on a push touching its own files,
     # on a schedule or by hand, never per pull request.
-    runs-on: [self-hosted, jetson]
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # cmake builds libopus for the `opus` feature, which `full` has.
+      - name: Install system deps
+        uses: ./.github/actions/system-deps
+        with:
+          packages: libpcap-dev libasound2-dev cmake valgrind zip
       - uses: ./.github/actions/rust-toolchain
 
       # A runner without the tools fails here, by name, rather than as a
@@ -52,9 +55,6 @@ jobs:
             command -v "$tool" >/dev/null || { echo "::error::$tool is not installed on this runner"; exit 1; }
           done
           valgrind --version
-
-      # Per-runner target directory outside the workspace; see the action.
-      - uses: ./.github/actions/runner-target
 
       # Memcheck only sees the C library's heap. Without this cfg sipnab
       # allocates through mimalloc and memcheck would see none of it.
@@ -77,7 +77,7 @@ jobs:
           fi
 
       - name: Run sipnab's workloads under memcheck
-        run: bash scripts/memcheck-workloads.sh "${CARGO_TARGET_DIR:-target}/profiling/sipnab" memcheck-logs "$GITHUB_WORKSPACE"
+        run: bash scripts/memcheck-workloads.sh target/profiling/sipnab memcheck-logs "$GITHUB_WORKSPACE"
 
       - name: Judge the logs
         run: python3 scripts/memcheck-verdict.py memcheck-logs/*.log

@@ -609,20 +609,29 @@ fn interleave_channels(
 ///
 /// Measured from the retained frames themselves: the span between the oldest
 /// and newest RTP timestamps still in the ring, subtracted from the stream's
-/// last packet. The alternative — reporting
-/// [`first_seen`](RtpStream::first_seen) — dates a file to a packet the ring
+/// last packet. The alternative, reporting
+/// [`first_seen`](RtpStream::first_seen), dates a file to a packet the ring
 /// evicted, which is a `start` that is simply wrong whenever retention
 /// mattered, and wrong in the direction that makes the file look longer than
 /// it is.
 ///
-/// Falls back to `first_seen` when the ring is empty or the stream reported no
-/// clock rate, because with neither there is nothing to measure and an
-/// invented offset would be worse than the stream's own first packet.
+/// The sender controls the timestamps, so the measurement is held to when the
+/// oldest retained frame can have arrived at the earliest
+/// ([`retained_floor`]). A sender that starts its timestamps again, as a load
+/// generator that replays one recording for each call does, leaves a newest
+/// timestamp below the oldest, and the unsigned span is then most of 2^32: at
+/// 8 kHz up to 6.2 days, and the recording was dated that long before the
+/// call. A start less than [`MAX_JITTER`] before the floor is a first packet
+/// the network held up, and stands.
+///
+/// The floor stands when the stream reported no clock rate, because there is
+/// nothing to measure and an invented offset would be worse.
 ///
 /// `wrapping_sub` is deliberate: RTP timestamps are 32-bit and wrap, and a
 /// saturating subtraction across the wrap would collapse the span to zero,
 /// which reads as "the file starts where the stream ends".
 fn retained_window_start(stream: &RtpStream) -> DateTime<Utc> {
+    let floor = retained_floor(stream);
     let (
         Some(RetainedFrame {
             timestamp: oldest, ..
@@ -632,28 +641,36 @@ fn retained_window_start(stream: &RtpStream) -> DateTime<Utc> {
         }),
     ) = (stream.payload_buffer.front(), stream.payload_buffer.back())
     else {
-        return stream.first_seen;
+        return floor;
     };
     if stream.clock_rate == 0 {
-        return stream.first_seen;
+        return floor;
     }
     let ticks = newest.wrapping_sub(*oldest);
     let millis = (f64::from(ticks) / f64::from(stream.clock_rate) * 1000.0).round() as i64;
     chrono::TimeDelta::try_milliseconds(millis)
         .and_then(|span| stream.last_seen.checked_sub_signed(span))
-        .unwrap_or(stream.first_seen)
+        .filter(|start| floor - *start < MAX_JITTER)
+        .unwrap_or(floor)
+}
+
+/// How much earlier than its first packet arrived a recording may be dated by
+/// its RTP timestamps: well past any delay a packet of a live call survives.
+const MAX_JITTER: chrono::TimeDelta = chrono::TimeDelta::seconds(1);
+
+/// The earliest time a frame `stream` retains can have arrived: when the
+/// first one came into the empty buffer, or the stream's first packet.
+fn retained_floor(stream: &RtpStream) -> DateTime<Utc> {
+    stream
+        .payload_since
+        .map_or(stream.first_seen, |at| at.max(stream.first_seen))
 }
 
 /// When `stream`'s first retained sample was captured, for lining up the two
-/// channels of a stereo file.
-///
-/// [`retained_window_start`] measures it from the RTP timestamp span, which
-/// the sender controls: a span of a day would put the start a day before the
-/// stream's first packet and fill the other channel with a day of silence.
-/// It is clamped to the first packet's capture time, which the sender does
-/// not control.
+/// channels of a stereo file: [`retained_window_start`], and never before
+/// [`retained_floor`].
 fn aligned_start(stream: &RtpStream) -> DateTime<Utc> {
-    retained_window_start(stream).max(stream.first_seen)
+    retained_window_start(stream).max(retained_floor(stream))
 }
 
 /// How the audio in an artefact was obtained.
@@ -3300,6 +3317,26 @@ mod tests {
         assert!(right.len() < 2_000, "{} samples per channel", right.len());
         assert!(right[..800].iter().all(|&x| x == 0));
         assert_eq!(right[800], ulaw(0x10));
+        Ok(())
+    }
+
+    /// A sender that starts its RTP timestamps again leaves a newest
+    /// timestamp below the oldest. The recording is dated by its first
+    /// retained packet, not 2^32 timestamp ticks before its last.
+    #[test]
+    fn restarted_timestamps_do_not_date_a_recording_days_early() -> Result<(), TestError> {
+        let mut s = party(1, 0x00, 0, 6)?;
+        let kept_from = s.first_seen + chrono::Duration::hours(1);
+        s.payload_since = Some(kept_from);
+        s.last_seen = kept_from + chrono::Duration::milliseconds(100);
+        for (i, frame) in s.payload_buffer.iter_mut().enumerate() {
+            frame.timestamp = [4800, 4960, 5120, 0, 160, 320][i];
+        }
+        let audio = decode_dialog_audio(&[&s])?;
+        assert_eq!(
+            audio.first_retained, kept_from,
+            "dated by its first retained packet"
+        );
         Ok(())
     }
 }

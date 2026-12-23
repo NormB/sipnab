@@ -304,7 +304,7 @@ fn the_binary_ceiling_keeps_a_readable_margin() -> Result<(), TestError> {
          three there is no trend to read a margin from",
         found.len()
     );
-    let (margin, largest, ceiling) = margin_of(&src, &found)?;
+    let (margin, largest, ceiling) = margin_of(&src, &superseded(found))?;
     let pending: i64 = pending_growth(&src)?.iter().map(|p| p.bytes).sum();
     assert!(
         margin > 0,
@@ -448,6 +448,52 @@ binary_size_ceiling_mb = \"16\"\n";
         margin < THIN_MARGIN,
         "16,100,000 bytes under a 16 MB ceiling leaves 677,216, and a pending \
          +524,800 leaves {margin}: that must read as thin"
+    );
+    Ok(())
+}
+
+/// The one release whose size does not count against the margin, with the size
+/// that counts in its place: `(version, shipped bytes, bytes after the cuts)`.
+///
+/// Decided on 2026-12-23. 0.5.302 shipped at 29,164,512 bytes. It is
+/// superseded by 0.5.303, which holds the size cuts of #1127: binary-size.yml
+/// measured that tree at 28,183,984 bytes. The ceiling and `THIN_MARGIN` stay
+/// as they are, and the record keeps the size that shipped. This names one
+/// version and one size, so it excuses no other release.
+const SUPERSEDED: (&str, i64, i64) = ("0.5.302", 29_164_512, 28_183_984);
+
+/// The record as the margin reads it, with [`SUPERSEDED`] applied.
+fn superseded(mut found: Vec<Measurement>) -> Vec<Measurement> {
+    let (version, shipped, after) = SUPERSEDED;
+    for m in &mut found {
+        if m.version == version && m.bytes == shipped {
+            m.bytes = after;
+        }
+    }
+    found
+}
+
+/// The exception reaches its own release at its own size, and nothing else.
+#[test]
+fn the_superseded_release_is_the_only_one_excused() -> Result<(), TestError> {
+    let record = "\
+# 0.5.301  29,164,512 bytes\n\
+# 0.5.302  29,164,512 bytes\n\
+# 0.5.303  29,164,512 bytes\n";
+    let sizes: Vec<i64> = superseded(measurements(record)?)
+        .iter()
+        .map(|m| m.bytes)
+        .collect();
+    assert_eq!(
+        sizes,
+        [29_164_512, 28_183_984, 29_164_512],
+        "only 0.5.302 counts at the size measured after the cuts"
+    );
+    let other = superseded(measurements("# 0.5.302  29,300,000 bytes\n")?);
+    assert_eq!(
+        other.first().map(|m| m.bytes),
+        Some(29_300_000),
+        "another size for 0.5.302 is not the one that was excused"
     );
     Ok(())
 }

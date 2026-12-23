@@ -13,9 +13,35 @@
 //! |---|---|
 //! | `2xx` | moves the container to the delivered directory |
 //! | `401` or `403` | stops: sends nothing more, moves nothing, logs the status and the start of the answer, and exits 3 |
-//! | `409`, with `--vcon-forward-replace-url` | PUTs it to that URL, uuid filled in, and acts on that answer |
+//! | `409`: the store holds another vCon with the uuid | compares the two, and replaces the stored one only with a container that holds everything it does (below) |
 //! | any other `4xx` | moves it to the failed directory beside `<name>.error.json` |
 //! | `5xx`, a timeout, or no connection | leaves it, and retries with a doubling delay |
+//!
+//! Before a container is sent, sipnab's own check reads it
+//! ([`crate::output::query::vcon_validate`], what `--vcon-validate` runs). One
+//! that breaks a rule is refused without being sent.
+//!
+//! # A uuid the store holds
+//!
+//! sipnab writes a call again when it has more to say of it, under the uuid
+//! of the first version ([`crate::app::vcon_versions`]). A store answers `409`
+//! to that. [`crate::app::vcon_contents::Contents::covers`] then decides from
+//! the two containers:
+//!
+//! - The stored one holds everything this one does: nothing is sent, and the
+//!   container counts as delivered.
+//! - This one holds everything the stored one does, and more: it replaces it,
+//!   with a `PUT` that names the version it replaces in `If-Match`
+//!   ([RFC 9110 section 13.1.1](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1)).
+//! - Each holds something the other lacks, or the stored one cannot be read:
+//!   it is refused, and the reason says so.
+//!
+//! What the store holds is known from two sources. The answer to an accepted
+//! container names its place and version (`Location`, `ETag`), which the
+//! forwarder keeps in the delivered directory as `<uuid>.etag` with what the
+//! container held (a `Receipt`); the key then needs no scope but the one to
+//! write. Without it the forwarder reads the stored vCon, which needs a key
+//! that may.
 //!
 //! Every number it works by is a setting with a flag and a `[vcon_forward]`
 //! key (see [`ForwardPlan::resolve`]), except the constants below, each of
@@ -37,6 +63,8 @@ use std::io::{BufRead, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use crate::app::vcon_contents::Contents;
 
 // The spool's rules live in `spool`, shared with the fleet member's heartbeat
 // spool, so the two read and write a spool the same way.
@@ -539,6 +567,25 @@ pub fn is_path_uuid(uuid: &str) -> bool {
         && uuid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// The suffix of the file the forwarder keeps an accepted container's
+/// [`Receipt`] in: `<uuid>.etag`. Not `.json`, which every spool reader takes
+/// for a container.
+const RECEIPT_SUFFIX: &str = ".etag";
+
+/// What a store answered to a container it accepted, and what that container
+/// held: enough to replace it with a later version that holds more.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Receipt {
+    /// The path of the stored vCon on the store, from `Location`.
+    location: String,
+    /// The stored version, from `ETag`, quotes included.
+    etag: String,
+    /// SHA-256 of the bytes sent, in hexadecimal.
+    sha256: String,
+    /// What the container held.
+    contents: Contents,
+}
+
 /// The suffix of the record the forwarder writes beside a refused container:
 /// `<name>.error.json`.
 pub const ERROR_RECORD_SUFFIX: &str = ".error.json";
@@ -593,8 +640,9 @@ pub struct FailureRecord {
     pub file: String,
     /// `POST` or `PUT`. Null when the container was refused before it was sent.
     pub method: Option<String>,
-    /// The forwarder's own reason, when the container was refused before it
-    /// was sent. Null when the store answered.
+    /// Why the container was refused, in words: what the store's answer says,
+    /// or what the forwarder found. Null in a record a release before 0.5.303
+    /// wrote for a store's answer.
     pub reason: Option<String>,
     /// The status the store answered with. Null when the container was refused
     /// before it was sent.
@@ -1338,12 +1386,18 @@ pub struct PassReport {
 /// What became of one container.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Outcome {
-    /// Accepted, and moved to the delivered directory.
-    Delivered,
+    /// Accepted, and moved to the delivered directory under this name.
+    Delivered(String),
+    /// Not sent, because the store holds at least as much under the uuid;
+    /// moved to the delivered directory.
+    Held,
     /// Refused, and moved to the failed directory.
     Refused,
     /// Try again after the back-off.
     Retry,
+    /// The same, because what the store holds under the uuid could not be
+    /// settled: counted apart ([`MAX_LOOKS`]).
+    LookAgain,
     /// Rewritten during the send: try again next pass, no back-off.
     Changed,
     /// Gone before it could be read.
@@ -1387,12 +1441,16 @@ struct Answer {
     body: Vec<u8>,
     /// The body was longer than what was kept.
     truncated: bool,
+    /// The `Location` header.
+    location: Option<String>,
+    /// The `ETag` header.
+    etag: Option<String>,
 }
 
 /// Why a container went to the failed directory.
 enum Refusal<'a> {
-    /// The store answered this.
-    Answered(&'a Answer, &'a str, &'a Endpoint),
+    /// The store answered this, which means the last in words.
+    Answered(&'a Answer, &'a str, &'a Endpoint, &'a str),
     /// The forwarder refused it before sending.
     Before(&'a str),
 }
@@ -1407,6 +1465,10 @@ pub struct Forwarder {
     tls: Option<Arc<rustls::ClientConfig>>,
     /// The back-off of each container that failed a try, by name.
     waiting: HashMap<String, Backoff>,
+    /// How often the store was asked in vain what it holds under the uuid of a
+    /// waiting container, by name. Apart from `waiting`: an outage in which no
+    /// container was sent says nothing of a stored one.
+    looks: HashMap<String, u32>,
     /// The TLS client configuration for an `https://` transparency service.
     scitt_tls: Option<Arc<rustls::ClientConfig>>,
 }
@@ -1502,6 +1564,7 @@ impl Forwarder {
             settings,
             tls,
             waiting: HashMap::new(),
+            looks: HashMap::new(),
             scitt_tls,
         })
     }
@@ -1531,6 +1594,7 @@ impl Forwarder {
             }
         };
         self.waiting.retain(|name, _| names.contains(name));
+        self.looks.retain(|name, _| names.contains(name));
         let mut rest = names.into_iter();
         while let Some(name) = rest.next() {
             if stop() {
@@ -1554,18 +1618,45 @@ impl Forwarder {
         report
     }
 
+    /// Say how many refused containers wait in the failed directory for a
+    /// person, whichever run refused them, and how to read why.
+    fn say_refused(&self) {
+        let failed = &self.settings.failed_dir;
+        match failed_containers(failed) {
+            Ok(names) if names.is_empty() => {}
+            Ok(names) => tracing::warn!(
+                "{} refused container(s) are in '{}'. Each has a <name>{ERROR_RECORD_SUFFIX} \
+                 beside it that says why; sipnab --vcon-spool-status '{}' prints them",
+                names.len(),
+                failed.display(),
+                self.settings.spool.display()
+            ),
+            Err(e) => {
+                tracing::warn!(
+                    "cannot list the failed directory '{}': {e}",
+                    failed.display()
+                );
+            }
+        }
+    }
+
     /// Account for one container's outcome in the back-offs and the report.
     fn record(&mut self, name: String, outcome: Outcome, now: Instant, report: &mut PassReport) {
         match outcome {
-            Outcome::Delivered => {
+            Outcome::Delivered(_) | Outcome::Held => {
                 self.waiting.remove(&name);
+                self.looks.remove(&name);
                 report.delivered.push(name);
             }
             Outcome::Refused => {
                 self.waiting.remove(&name);
+                self.looks.remove(&name);
                 report.refused.push(name);
             }
-            Outcome::Retry => {
+            Outcome::Retry | Outcome::LookAgain => {
+                if outcome == Outcome::LookAgain {
+                    *self.looks.entry(name.clone()).or_insert(0) += 1;
+                }
                 let attempts = self.waiting.get(&name).map_or(0, |b| b.attempts) + 1;
                 let policy = self.settings.backoff;
                 let next = now + backoff_delay(attempts, policy.first_secs, policy.cap_secs);
@@ -1589,27 +1680,338 @@ impl Forwarder {
                 return Outcome::Retry;
             }
         };
+        if let Some(fault) = own_check(&bytes) {
+            return self.refuse(name, &before, &Refusal::Before(&fault));
+        }
+        let outcome = self.deliver(name, &before, &bytes);
+        if let Outcome::Delivered(kept_as) = &outcome {
+            self.register_lifecycle(kept_as, &bytes, stop);
+        }
+        outcome
+    }
+
+    /// Send one container the own check passed: to replace the version the
+    /// store accepted before, when a [`Receipt`] says it did, else as a new
+    /// one.
+    fn deliver(&self, name: &str, before: &Identity, bytes: &[u8]) -> Outcome {
+        let uuid = container_uuid(bytes).ok();
+        if let Some(uuid) = &uuid
+            && let Some(receipt) = self.receipt(uuid)
+            && receipt.sha256 != crate::output::vcon::container_digest(bytes)
+            && let Some(endpoint) = self.on_the_store(&receipt.location, uuid)
+        {
+            match self.compare(bytes, &receipt.contents) {
+                Compared::Held => return self.keep_held(name, before),
+                Compared::More => {
+                    if let Some(outcome) =
+                        self.replace(name, before, bytes, &endpoint, Some(&receipt.etag))
+                    {
+                        return outcome;
+                    }
+                    // The stored version is another one by now, or gone.
+                    self.forget_receipt(uuid);
+                }
+                // What another program added since would not be in the
+                // receipt, so the store's own copy is asked below.
+                Compared::Neither(_) => {}
+            }
+        }
         let url = &self.settings.url;
-        let answer = match self.send(url, "POST", &bytes) {
+        let answer = match self.send(url, "POST", bytes, None) {
             Ok(answer) => answer,
             Err(e) => {
                 tracing::warn!("{name}: {url} not reached: {e}; will retry");
                 return Outcome::Retry;
             }
         };
-        let delivered = self.settings.kind.facts().delivered;
-        let outcome = match classify(
-            answer.status,
-            self.settings.replace_url.is_some(),
-            delivered,
-        ) {
-            Verdict::Replace => self.replace(name, &before, &bytes),
-            verdict => self.act_on(name, &before, verdict, &answer, "POST", url),
-        };
-        if outcome == Outcome::Delivered {
-            self.register_lifecycle(name, &bytes, stop);
+        if let (409, Some(uuid)) = (answer.status, &uuid) {
+            return self.held_uuid(name, before, bytes, uuid, &answer);
         }
-        outcome
+        self.act_on(name, before, bytes, &answer, "POST", url)
+    }
+
+    /// The store answered `409`, `answer`, to the container `bytes`: it holds
+    /// another vCon with `uuid`. Read that one and act on what the two hold.
+    fn held_uuid(
+        &self,
+        name: &str,
+        before: &Identity,
+        bytes: &[u8],
+        uuid: &str,
+        answer: &Answer,
+    ) -> Outcome {
+        let url = &self.settings.url;
+        let refuse =
+            |why: &str| self.refuse(name, before, &Refusal::Answered(answer, "POST", url, why));
+        let replace_url = self
+            .settings
+            .replace_url
+            .as_deref()
+            .map(|template| replace_endpoint(template, uuid));
+        let target = match &replace_url {
+            Some(Ok(endpoint)) => Some(endpoint.clone()),
+            Some(Err(e)) => return refuse(&format!("409, and the replace URL {e}")),
+            None => None,
+        };
+        let stored = match self.stored(uuid) {
+            Ok(stored) => stored,
+            // The operator named a replace URL, for a store whose vCons this
+            // key cannot read: replacing unread is what it asks for. Any
+            // other failure says nothing of what would be replaced.
+            Err(Unread::Scope(_)) if target.is_some() => Stored::default(),
+            Err(Unread::Later(why)) if self.may_look_again(name) => {
+                tracing::warn!(
+                    "{name}: the store holds a vCon with this uuid, and it could not be read \
+                     to compare: {why}; will retry"
+                );
+                return Outcome::LookAgain;
+            }
+            Err(Unread::Scope(why) | Unread::Later(why) | Unread::Never(why)) => {
+                return refuse(&format!(
+                    "the store holds another vCon with this uuid, and whether that one holds \
+                     as much as this one could not be read: {why}"
+                ));
+            }
+        };
+        if stored.bytes == bytes {
+            return self.keep_held(name, before);
+        }
+        let compared = match (&stored.contents, stored.bytes.is_empty()) {
+            (Some(contents), _) => self.compare(bytes, contents),
+            (None, true) => Compared::More,
+            // Nobody without the key can compare two encrypted versions. The
+            // rule that writes both under one uuid writes no version that
+            // holds less, and a replace URL is the operator's word to replace.
+            (None, false) if target.is_some() && Contents::read(bytes).is_none() => Compared::More,
+            (None, false) => Compared::Neither("the stored vCon is encrypted".to_owned()),
+        };
+        let endpoint = target.or(stored.endpoint);
+        match (compared, endpoint) {
+            (Compared::Held, _) => self.keep_held(name, before),
+            (Compared::More, Some(endpoint))
+                if stored.etag.is_some() || self.settings.replace_url.is_some() =>
+            {
+                if let Some(outcome) =
+                    self.replace(name, before, bytes, &endpoint, stored.etag.as_deref())
+                {
+                    return outcome;
+                }
+                if !self.may_look_again(name) {
+                    return refuse(
+                        "the store holds an earlier version, and refused each replacement of \
+                         the version it named (404 or 412)",
+                    );
+                }
+                tracing::warn!(
+                    "{name}: PUT {endpoint}: the stored version changed since it was read; \
+                     will look again"
+                );
+                Outcome::LookAgain
+            }
+            (Compared::More, _) => refuse(
+                "the store holds an earlier version with less in it, and named no version to \
+                 replace (no ETag), so it was not replaced",
+            ),
+            (Compared::Neither(why), _) => refuse(&format!(
+                "the store holds another vCon with this uuid, and neither holds all of the \
+                 other: {why}"
+            )),
+        }
+    }
+
+    /// Whether the store may be asked once more what it holds under the uuid of
+    /// `name` ([`MAX_LOOKS`]).
+    fn may_look_again(&self, name: &str) -> bool {
+        self.looks.get(name).is_none_or(|looks| *looks < MAX_LOOKS)
+    }
+
+    /// How the container `ours` compares with what the store holds.
+    fn compare(&self, ours: &[u8], stored: &Contents) -> Compared {
+        let Some(ours) = Contents::read(ours) else {
+            return Compared::Neither("this one is encrypted".to_owned());
+        };
+        if stored.covers(&ours) {
+            Compared::Held
+        } else if ours.covers(stored) || ours.takes_over(stored) {
+            Compared::More
+        } else {
+            Compared::Neither(format!(
+                "stored: {}; this one: {}",
+                stored.in_words(),
+                ours.in_words()
+            ))
+        }
+    }
+
+    /// Read the vCon the store holds under `uuid`.
+    ///
+    /// # Errors
+    ///
+    /// The store was not reached, did not answer with that vCon, or answered
+    /// with more than [`crate::config::FETCH_MAX_SIZE`]'s default.
+    fn stored(&self, uuid: &str) -> Result<Stored, Unread> {
+        let endpoint = self
+            .read_endpoint(uuid)
+            .ok_or_else(|| Unread::Never("no URL to read it at".to_owned()))?;
+        let request = request_head(&endpoint, "GET", &self.settings.auth, None);
+        let max = usize::try_from(crate::config::FETCH_MAX_SIZE.default).unwrap_or(usize::MAX);
+        let head_max = self.settings.limits.response_head;
+        let (head, bytes, more) = exchange(
+            &endpoint,
+            self.settings.timeout,
+            self.tls.as_ref(),
+            &request,
+            |reader| {
+                loop {
+                    let head = read_head(reader, head_max, MAX_HEAD_FLAG)?;
+                    if !(100..200).contains(&status_of(&head)?) {
+                        let (body, more) = read_body(reader, &head, max)?;
+                        return Ok((head, body, more));
+                    }
+                }
+            },
+        )
+        .map_err(|e| Unread::Later(format!("GET {endpoint}: {e}")))?;
+        let status = status_of(&head).map_err(Unread::Later)?;
+        match status {
+            200 if more => {
+                return Err(Unread::Never("it is larger than sipnab reads".to_owned()));
+            }
+            200 => {}
+            401 | 403 => {
+                return Err(Unread::Scope(format!(
+                    "GET {endpoint} answered {status}. Give the key the scope to read"
+                )));
+            }
+            // The store lets no vCon be read there, whatever the key.
+            405 | 501 => {
+                return Err(Unread::Scope(format!(
+                    "GET {endpoint} answered {status}: that store lets no vCon be read"
+                )));
+            }
+            408 | 429 | 500..=599 => {
+                return Err(Unread::Later(format!("GET {endpoint} answered {status}")));
+            }
+            _ => return Err(Unread::Never(format!("GET {endpoint} answered {status}"))),
+        }
+        let bytes =
+            crate::app::vcon_fetch::unwrap_container(self.settings.kind, &bytes).unwrap_or(bytes);
+        if container_uuid(&bytes).ok().as_deref() != Some(uuid) {
+            return Err(Unread::Never(format!(
+                "GET {endpoint} did not answer with that vCon"
+            )));
+        }
+        Ok(Stored {
+            contents: Contents::read(&bytes),
+            etag: header_value(&head, "etag").and_then(strong_tag),
+            endpoint: Some(endpoint),
+            bytes,
+        })
+    }
+
+    /// Where the store's vCon with `uuid` is read: at the replace URL, at the
+    /// kind's read path, or below the URL containers are sent to.
+    fn read_endpoint(&self, uuid: &str) -> Option<Endpoint> {
+        if let Some(template) = &self.settings.replace_url {
+            return replace_endpoint(template, uuid).ok();
+        }
+        let url = &self.settings.url;
+        let target = match self.settings.kind.facts().read_path {
+            Some(path) => path.replace("{uuid}", uuid),
+            None if url.target.contains('?') => return None,
+            None => format!("{}/{uuid}", url.target.trim_end_matches('/')),
+        };
+        Some(Endpoint {
+            target,
+            ..url.clone()
+        })
+    }
+
+    /// The endpoint a `Location` names on the store itself; `None` for one on
+    /// another server, and one that does not name `uuid`.
+    fn on_the_store(&self, location: &str, uuid: &str) -> Option<Endpoint> {
+        let url = &self.settings.url;
+        let named = if location.starts_with('/') && !location.starts_with("//") {
+            Endpoint {
+                target: location.to_owned(),
+                ..url.clone()
+            }
+        } else {
+            Endpoint::parse(location, UrlUse::FORWARDER).ok()?
+        };
+        let same_server =
+            (named.tls, named.host.as_str(), named.port) == (url.tls, url.host.as_str(), url.port);
+        (same_server && named.target.contains(uuid)).then_some(named)
+    }
+
+    /// Where the [`Receipt`] of the vCon `uuid` is kept.
+    fn receipt_path(&self, uuid: &str) -> PathBuf {
+        self.settings
+            .done_dir
+            .join(format!("{uuid}{RECEIPT_SUFFIX}"))
+    }
+
+    /// The [`Receipt`] of the vCon `uuid`, when the store accepted one.
+    fn receipt(&self, uuid: &str) -> Option<Receipt> {
+        let text = std::fs::read(self.receipt_path(uuid)).ok()?;
+        serde_json::from_slice(&text).ok()
+    }
+
+    /// Forget the [`Receipt`] of the vCon `uuid`.
+    fn forget_receipt(&self, uuid: &str) {
+        if let Err(e) = std::fs::remove_file(self.receipt_path(uuid)) {
+            tracing::warn!("cannot remove the receipt of {uuid}: {e}");
+        }
+    }
+
+    /// Keep what the store answered to the container `bytes` it accepted at
+    /// `at`, when it named the vCon's place and version. Kept before the
+    /// container is moved: a rewrite that landed during the send goes out
+    /// next, and replaces this version.
+    fn keep_receipt(&self, bytes: &[u8], answer: &Answer, at: &Endpoint) {
+        let Ok(uuid) = container_uuid(bytes) else {
+            return;
+        };
+        let location = answer
+            .location
+            .clone()
+            .or_else(|| at.target.contains(&uuid).then(|| at.target.clone()));
+        let (Some(location), Some(etag), Some(contents)) = (
+            location,
+            answer.etag.as_deref().and_then(strong_tag),
+            Contents::read(bytes),
+        ) else {
+            return;
+        };
+        let receipt = Receipt {
+            location,
+            etag,
+            sha256: crate::output::vcon::container_digest(bytes),
+            contents,
+        };
+        let written = serde_json::to_vec(&receipt)
+            .map_err(std::io::Error::other)
+            .and_then(|text| write_atomically(&self.receipt_path(&uuid), &text));
+        if let Err(e) = written {
+            tracing::warn!(
+                "cannot keep the store's answer for {uuid}: {e}; a later version of it is \
+                 compared with the stored vCon instead"
+            );
+        }
+    }
+
+    /// Move a container out of the spool as delivered without sending it: the
+    /// store holds everything it does.
+    fn keep_held(&self, name: &str, before: &Identity) -> Outcome {
+        let Some(kept_as) = self.settle(name, before, &self.settings.done_dir, false) else {
+            return Outcome::Changed;
+        };
+        tracing::info!(
+            "{name}: the store already holds a vCon with this uuid and everything this one \
+             does; not sent, moved to '{}' as {kept_as}",
+            self.settings.done_dir.display()
+        );
+        Outcome::Held
     }
 
     /// Register the delivered container's lifecycle statements, when a
@@ -1646,52 +2048,49 @@ impl Forwarder {
         }
     }
 
-    /// The store already holds this uuid: PUT the container to the replace
-    /// URL, and act on that answer.
-    fn replace(&self, name: &str, before: &Identity, body: &[u8]) -> Outcome {
-        let target = container_uuid(body).and_then(|uuid| match &self.settings.replace_url {
-            Some(template) => {
-                replace_endpoint(template, &uuid).map_err(|e| format!("the replace URL {e}"))
-            }
-            None => Err("no replace URL".to_string()),
-        });
-        let endpoint = match target {
-            Ok(endpoint) => endpoint,
-            Err(reason) => return self.refuse(name, before, &Refusal::Before(&reason)),
-        };
-        match self.send(&endpoint, "PUT", body) {
-            Ok(answer) => {
-                let verdict = classify(answer.status, false, self.settings.kind.facts().delivered);
-                self.act_on(name, before, verdict, &answer, "PUT", &endpoint)
-            }
+    /// PUT the container to `endpoint` in the place of the version `etag`
+    /// names, and act on the answer. `None` when the store holds another
+    /// version by now, or none (`404`, `412`).
+    fn replace(
+        &self,
+        name: &str,
+        before: &Identity,
+        body: &[u8],
+        endpoint: &Endpoint,
+        etag: Option<&str>,
+    ) -> Option<Outcome> {
+        match self.send(endpoint, "PUT", body, etag) {
+            Ok(answer) if etag.is_some() && matches!(answer.status, 404 | 412) => None,
+            Ok(answer) => Some(self.act_on(name, before, body, &answer, "PUT", endpoint)),
             Err(e) => {
                 tracing::warn!("{name}: {endpoint} not reached: {e}; will retry");
-                Outcome::Retry
+                Some(Outcome::Retry)
             }
         }
     }
 
-    /// Move the container by `verdict`.
+    /// Move the container by what the store answered to it.
     fn act_on(
         &self,
         name: &str,
         before: &Identity,
-        verdict: Verdict,
+        body: &[u8],
         answer: &Answer,
         method: &str,
         url: &Endpoint,
     ) -> Outcome {
         let status = answer.status;
-        match verdict {
+        match classify(status, false, self.settings.kind.facts().delivered) {
             Verdict::Delivered => {
-                if !self.settle(name, before, &self.settings.done_dir) {
+                self.keep_receipt(body, answer, url);
+                let Some(kept_as) = self.settle(name, before, &self.settings.done_dir, true) else {
                     return Outcome::Changed;
-                }
+                };
                 tracing::info!(
                     "delivered {name}: {method} {url} answered {status}; moved to '{}'",
                     self.settings.done_dir.display()
                 );
-                Outcome::Delivered
+                Outcome::Delivered(kept_as)
             }
             Verdict::Retry => {
                 tracing::warn!("{name}: {method} {url} answered {status}; will retry");
@@ -1699,7 +2098,8 @@ impl Forwarder {
             }
             Verdict::Halt => Outcome::Halted(self.halt_reason(name, answer, method, url)),
             Verdict::Refused | Verdict::Replace => {
-                self.refuse(name, before, &Refusal::Answered(answer, method, url))
+                let why = in_words(status, &self.scrubbed(answer));
+                self.refuse(name, before, &Refusal::Answered(answer, method, url, &why))
             }
         }
     }
@@ -1708,17 +2108,18 @@ impl Forwarder {
     /// record beside it.
     fn refuse(&self, name: &str, before: &Identity, why: &Refusal<'_>) -> Outcome {
         let failed = &self.settings.failed_dir;
-        if !self.settle(name, before, failed) {
+        let Some(kept_as) = self.settle(name, before, failed, false) else {
             return Outcome::Changed;
-        }
-        let record = self.failure_record(name, why);
-        let record_name = format!("{name}{ERROR_RECORD_SUFFIX}");
+        };
+        let record = self.failure_record(&kept_as, why);
+        let record_name = format!("{kept_as}{ERROR_RECORD_SUFFIX}");
         if let Err(e) = write_atomically(&failed.join(&record_name), record.as_bytes()) {
             tracing::error!("{name}: could not write {record_name}: {e}");
         }
         match why {
-            Refusal::Answered(answer, method, url) => tracing::warn!(
-                "refused {name}: {method} {url} answered {}; moved to '{}' beside {record_name}",
+            Refusal::Answered(answer, method, url, words) => tracing::warn!(
+                "refused {name}: {method} {url} answered {}; moved to '{}' beside {record_name}. \
+                 Why: {words}",
                 answer.status,
                 failed.display()
             ),
@@ -1734,10 +2135,7 @@ impl Forwarder {
     /// the store's answer with the auth value removed, so a CDN's
     /// `error code: 1010` is recognizable from the log line alone.
     fn halt_reason(&self, name: &str, answer: &Answer, method: &str, url: &Endpoint) -> String {
-        let text = self
-            .settings
-            .auth
-            .scrub(&String::from_utf8_lossy(&answer.body));
+        let text = self.scrubbed(answer);
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let (start, cut) = cut_to(&flat, MAX_HALT_BODY);
         let more = if cut { "…" } else { "" };
@@ -1751,6 +2149,13 @@ impl Forwarder {
         )
     }
 
+    /// The text of a store's answer, the auth value removed.
+    fn scrubbed(&self, answer: &Answer) -> String {
+        self.settings
+            .auth
+            .scrub(&String::from_utf8_lossy(&answer.body))
+    }
+
     /// The `<name>.error.json` text: the status and the store's answer, or
     /// the forwarder's own reason. The auth value is scrubbed from the answer
     /// before it is cut to [`ReadLimits::error_body`], so a cut cannot leave
@@ -1758,11 +2163,8 @@ impl Forwarder {
     fn failure_record(&self, name: &str, why: &Refusal<'_>) -> String {
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let record = match why {
-            Refusal::Answered(answer, method, url) => {
-                let text = self
-                    .settings
-                    .auth
-                    .scrub(&String::from_utf8_lossy(&answer.body));
+            Refusal::Answered(answer, method, url, words) => {
+                let text = self.scrubbed(answer);
                 let (body, cut) = cut_to(&text, self.settings.limits.error_body);
                 FailureRecord {
                     at,
@@ -1770,7 +2172,7 @@ impl Forwarder {
                     body_truncated: cut || answer.truncated,
                     file: name.to_owned(),
                     method: Some((*method).to_owned()),
-                    reason: None,
+                    reason: Some((*words).to_owned()),
                     status: Some(answer.status),
                     url: Some(url.to_string()),
                 }
@@ -1792,41 +2194,55 @@ impl Forwarder {
     }
 
     /// Move `name` from the spool into `dir`, if it is still the file that
-    /// was read. Returns whether it was.
+    /// was read. Returns the name it has there, or `None` when it was not.
+    ///
+    /// The name is its own, unless another container has it in `dir`: another
+    /// call's, or, unless `newer`, another version of this one. Then a number
+    /// is added, so no container takes another's place. With `newer` this is
+    /// the version the store now holds, and it replaces the earlier one.
     ///
     /// The move comes first and the check after it, on the moved file: a
     /// rewrite that lands between a check and a move would otherwise carry a
     /// container the store never saw out of the queue. When the moved file is
     /// not the one sent, it goes back to the spool (by a link that refuses to
     /// replace a still newer one) and the next pass sends it.
-    fn settle(&self, name: &str, before: &Identity, dir: &Path) -> bool {
+    fn settle(&self, name: &str, before: &Identity, dir: &Path, newer: bool) -> Option<String> {
         let from = self.settings.spool.join(name);
-        let to = dir.join(name);
+        let kept_as = free_name(&from, dir, name, newer);
+        let to = dir.join(&kept_as);
         if let Err(e) = std::fs::rename(&from, &to) {
             tracing::error!("{name}: could not move it to '{}': {e}", dir.display());
-            return false;
+            return None;
         }
         let moved = std::fs::symlink_metadata(&to).map(|m| identity(&m));
         if moved.as_ref().is_ok_and(|id| id == before) {
-            return true;
+            return Some(kept_as);
         }
         if let Err(e) = std::fs::hard_link(&to, &from)
             && e.kind() != std::io::ErrorKind::AlreadyExists
         {
             tracing::error!("{name}: could not return the rewritten container to the spool: {e}");
-            return false;
+            return None;
         }
         let _ = std::fs::remove_file(&to);
         tracing::info!("{name}: rewritten during the send; it goes again on the next pass");
-        false
+        None
     }
 
-    /// One request to `endpoint`, over TLS when it is `https://`.
-    fn send(&self, endpoint: &Endpoint, method: &str, body: &[u8]) -> Result<Answer, String> {
+    /// One request to `endpoint`, over TLS when it is `https://`. With
+    /// `if_match` it asks for the store's version of that tag alone.
+    fn send(
+        &self,
+        endpoint: &Endpoint,
+        method: &str,
+        body: &[u8],
+        if_match: Option<&str>,
+    ) -> Result<Answer, String> {
         let mut request = request_head_typed(
             endpoint,
             method,
             &self.settings.auth,
+            if_match,
             Some((
                 body.len(),
                 body_content_type(body, &self.settings.content_type),
@@ -1863,6 +2279,7 @@ pub(crate) fn request_head(
         endpoint,
         method,
         auth,
+        None,
         body_len.map(|len| (len, crate::config::FORWARD_CONTENT_TYPES[0])),
     )
 }
@@ -1882,11 +2299,13 @@ pub fn body_content_type<'a>(body: &[u8], json_type: &'a str) -> &'a str {
     }
 }
 
-/// [`request_head`], with the body's length and `Content-Type`.
+/// [`request_head`], with an `If-Match` and the body's length and
+/// `Content-Type`.
 pub(crate) fn request_head_typed(
     endpoint: &Endpoint,
     method: &str,
     auth: &AuthHeader,
+    if_match: Option<&str>,
     body: Option<(usize, &str)>,
 ) -> Vec<u8> {
     let mut head = format!(
@@ -1899,6 +2318,9 @@ pub(crate) fn request_head_typed(
             "Content-Type: {content_type}\r\nContent-Length: {len}\r\n"
         )),
         None => head.push_str("Accept: application/json\r\n"),
+    }
+    if let Some(tag) = if_match {
+        head.push_str(&format!("If-Match: {tag}\r\n"));
     }
     head.push_str("Connection: close\r\n");
     head.push_str(&auth.name);
@@ -1948,11 +2370,15 @@ fn answer(reader: &mut dyn BufRead, limits: ReadLimits) -> Result<Answer, String
         if (100..200).contains(&status) {
             continue;
         }
+        let header = |name| header_value(&headers, name).map(str::to_owned);
+        let (location, etag) = (header("location"), header("etag"));
         if (200..300).contains(&status) || status == 304 {
             return Ok(Answer {
                 status,
                 body: Vec::new(),
                 truncated: false,
+                location,
+                etag,
             });
         }
         let (body, truncated) = read_quoted_body(reader, &headers, limits.error_body);
@@ -1960,8 +2386,172 @@ fn answer(reader: &mut dyn BufRead, limits: ReadLimits) -> Result<Answer, String
             status,
             body,
             truncated,
+            location,
+            etag,
         });
     }
+}
+
+/// How often the store is asked in vain what it holds under a container's uuid
+/// before the container is refused. Counted from the forwarder's start.
+///
+/// Not a setting: with the default back-off it is about half an hour, which
+/// outlasts a restart of a store, and then a person is told.
+const MAX_LOOKS: u32 = 12;
+
+/// Why the vCon a store holds was not read, with the reason in words.
+enum Unread {
+    /// The store lets this key read none (`401`, `403`), or no key any (`405`,
+    /// `501`).
+    Scope(String),
+    /// It may work later: not reached, `408`, `429` or `5xx`.
+    Later(String),
+    /// Another try will not change it.
+    Never(String),
+}
+
+/// The vCon a store holds, as [`Forwarder::stored`] read it.
+#[derive(Default)]
+struct Stored {
+    /// Its bytes; empty when it was not read.
+    bytes: Vec<u8>,
+    /// What it holds; `None` for an encrypted one.
+    contents: Option<Contents>,
+    /// Its version, from `ETag`.
+    etag: Option<String>,
+    /// Where it was read.
+    endpoint: Option<Endpoint>,
+}
+
+/// How a container compares with the one the store holds under its uuid.
+enum Compared {
+    /// The store's holds everything it does.
+    Held,
+    /// It holds everything the store's does, and more.
+    More,
+    /// Neither, or it cannot be told: this is why.
+    Neither(String),
+}
+
+/// `tag` when it is a strong entity tag that can go into `If-Match`: quoted,
+/// not weak, and with no control character.
+fn strong_tag(tag: &str) -> Option<String> {
+    let tag = tag.trim();
+    let quoted = tag.len() >= 2 && tag.starts_with('"') && tag.ends_with('"');
+    (quoted && !tag.chars().any(char::is_control)).then(|| tag.to_owned())
+}
+
+/// The most faults of its own check a refusal names.
+///
+/// Not a setting: the reason is one log line, and `--vcon-validate` prints
+/// every fault.
+const MAX_NAMED_FAULTS: usize = 3;
+
+/// Why sipnab's own check refuses the container `bytes`, or `None`.
+///
+/// The check `--vcon-validate` runs. A container it cannot judge, one with an
+/// extension sipnab does not implement for example, is not refused: that is
+/// the store's to judge.
+fn own_check(bytes: &[u8]) -> Option<String> {
+    use crate::output::query::vcon_validate::{NotValidated, validate_bytes};
+    let found = match validate_bytes(bytes) {
+        Ok(report) => report.errors,
+        Err(e @ (NotValidated::NotJson | NotValidated::NotObject)) => {
+            return Some(format!("it is not a vCon: {e}."));
+        }
+        Err(NotValidated::Unopened(_) | NotValidated::Critical(_)) => return None,
+    };
+    if found.is_empty() {
+        return None;
+    }
+    let mut named: Vec<String> = found
+        .iter()
+        .take(MAX_NAMED_FAULTS)
+        .map(|f| format!("{} at {}: {}", f.keyword, f.instance_path, f.detail))
+        .collect();
+    if found.len() > MAX_NAMED_FAULTS {
+        named.push(format!("and {} more", found.len() - MAX_NAMED_FAULTS));
+    }
+    Some(format!(
+        "sipnab's own check refuses it (sipnab --vcon-validate): {}.",
+        one_line(&named.join("; "))
+    ))
+}
+
+/// `text` on one line, without control characters: a store's answer is
+/// quoted in a log line.
+fn one_line(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// What a store's refusal says, in words: the members of a problem document
+/// ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html)) that say why, or
+/// the start of any other answer. `body` has the auth value removed.
+fn in_words(status: u16, body: &str) -> String {
+    let doc: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    let text = |name: &str| doc[name].as_str().filter(|t| !t.is_empty());
+    let mut said: Vec<String> = ["title", "error", "message", "detail"]
+        .into_iter()
+        .filter_map(|name| text(name).map(str::to_owned))
+        .collect();
+    match (text("rule"), text("pointer")) {
+        (Some(rule), Some(at)) => said.push(format!("rule {rule} at {at}")),
+        (Some(rule), None) => said.push(format!("rule {rule}")),
+        _ => {}
+    }
+    let said = if said.is_empty() {
+        one_line(body)
+    } else {
+        one_line(&said.join(": "))
+    };
+    if said.is_empty() {
+        return format!("the store answered {status} and said nothing more");
+    }
+    let (start, cut) = cut_to(&said, MAX_WORDS);
+    format!("{start}{}", if cut { "…" } else { "" })
+}
+
+/// The most of a store's refusal [`in_words`] quotes, in bytes.
+///
+/// Not a setting: the record keeps the answer itself
+/// (`--vcon-forward-max-error-body`).
+const MAX_WORDS: usize = 500;
+
+/// The name the container at `from` gets in `dir`: `name`, or `name` with a
+/// number before its ending when another container has it there. With `newer`
+/// one of the same uuid gives way.
+fn free_name(from: &Path, dir: &Path, name: &str, newer: bool) -> String {
+    let taken = |candidate: &str| {
+        let Ok(there) = std::fs::read(dir.join(candidate)) else {
+            // Nothing there, or nothing a container can be compared with.
+            return false;
+        };
+        let Ok(ours) = std::fs::read(from) else {
+            return false;
+        };
+        let same_uuid = || {
+            container_uuid(&there)
+                .is_ok_and(|uuid| container_uuid(&ours).is_ok_and(|own| own == uuid))
+        };
+        there != ours && !(newer && same_uuid())
+    };
+    if !taken(name) {
+        return name.to_owned();
+    }
+    let ending = [".vcon.json", ".json"]
+        .into_iter()
+        .find(|ending| name.ends_with(ending))
+        .unwrap_or_default();
+    let stem = name.strip_suffix(ending).unwrap_or(name);
+    (2u32..)
+        .map(|n| format!("{stem}.{n}{ending}"))
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| name.to_owned())
 }
 
 /// `text` cut to at most `max` bytes on a character boundary, and whether it
@@ -2013,17 +2603,27 @@ pub fn run_confined(
     let Some(mut forwarder) = start(settings, confine) else {
         return 2;
     };
+    let (mut delivered, mut refused) = (0usize, 0usize);
     loop {
         let report = forwarder.pass(Instant::now(), stop);
+        delivered = delivered.saturating_add(report.delivered.len());
+        refused = refused.saturating_add(report.refused.len());
         if let Some(why) = &report.halted {
             tracing::error!("vCon forwarder stopped: {why}");
         }
-        if let Some(code) = pass_outcome(&report, once) {
-            return code;
-        }
-        if !sleep_unless_stopped(interval, stop) || report.stopped {
-            tracing::info!("vCon forwarder stopping: a stop was asked for; nothing more is sent");
-            return 0;
+        let code = pass_outcome(&report, once);
+        if code.is_some() || !sleep_unless_stopped(interval, stop) || report.stopped {
+            if code.is_none() {
+                tracing::info!(
+                    "vCon forwarder stopping: a stop was asked for; nothing more is sent"
+                );
+            }
+            tracing::info!(
+                "vCon forwarder: {delivered} delivered, {refused} refused, {} still waiting",
+                report.waiting.len()
+            );
+            forwarder.say_refused();
+            return code.unwrap_or(0);
         }
     }
 }
@@ -2042,6 +2642,7 @@ fn start(
     match Forwarder::new_confined(settings, confine) {
         Ok(forwarder) => {
             tracing::info!("vCon forwarder watching '{spool}', delivering to {url}");
+            forwarder.say_refused();
             Some(forwarder)
         }
         Err(e) => {

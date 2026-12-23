@@ -50,7 +50,7 @@ it is not the same guarantee:
    `KillUdpSocket::bind` ([`:335`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L335)<!-- "fn bind(_permit:" -->) take it by
    reference, and `spawn_scanner_kill_worker`
    ([`:1651`](https://github.com/NormB/sipnab/blob/main/src/process_isolation.rs#L1651)<!-- "pub fn spawn_scanner_kill_worker(" -->) and `BatchRunner::new`
-   ([`batch.rs:4170`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4170)<!-- "fn new( cli: Cli, config: &Config, mut batch: BatchProcessing," -->) by value. The sends themselves
+   ([`batch.rs:4172`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L4172)<!-- "fn new( cli: Cli, config: &Config, mut batch: BatchProcessing," -->) by value. The sends themselves
    take none, and that is the design rather than a gap: they happen in the
    scanner-kill worker, a process of its own, and a proof token cannot cross a
    pipe. The worker's capability is the descriptors it inherited — all of
@@ -67,7 +67,7 @@ it is not the same guarantee:
    no guard at all.
 
 The permit is derived once, from the source the capture thread actually opened
-rather than from the flags ([`batch.rs:3162-3163`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3162-L3163)<!-- "let transmit_permit" -->), with
+rather than from the flags ([`batch.rs:3164-3165`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L3164-L3165)<!-- "let transmit_permit" -->), with
 the reasoning recorded above it — `-I` beating `-d`, device auto-detection and
 `--hep-listen` are already resolved into `handle.source`, so re-deriving it from
 `cli` would be a second copy of that precedence to get wrong.

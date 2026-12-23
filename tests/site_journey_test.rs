@@ -6319,11 +6319,11 @@ fn the_macos_symbol_split_runs_on_no_pull_request() -> Result<(), TestError> {
 /// aggregator, `CI extended success` and `CI full success`, that
 /// scripts/release-train.py and scripts/tier-gate.py read; like
 /// `CI success`, an aggregator that does not need every job of its file is
-/// green over a red job. Tier 2 takes self-hosted runners, so each of its
+/// green over a red job. Tier 2 decides a release, not a merge, so each of its
 /// jobs runs on a pull request from a branch of this repository only, never
 /// a fork's; tier 3 runs on a release pull request and on no other.
 #[test]
-fn each_ci_tier_gates_every_job_and_keeps_forks_off_its_runners() -> Result<(), TestError> {
+fn each_ci_tier_gates_every_job_and_skips_forks() -> Result<(), TestError> {
     const SAME_REPO: &str = "github.event.pull_request.head.repo.full_name == github.repository";
     for (file, aggregator, name, pr_rule) in [
         (

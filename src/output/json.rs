@@ -529,8 +529,12 @@ struct IcmpMediaFindingJson {
 struct DialogJson {
     /// Always 1 under the current schema.
     schema_version: u32,
-    /// Call-ID identifying the dialog.
+    /// Call-ID identifying the dialog. A later call that uses a Call-ID again
+    /// has its place added, `<Call-ID>;call=2`.
     call_id: String,
+    /// The Call-ID the messages carry. Omitted when `call_id` is that value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sip_call_id: Option<String>,
     /// User portion of the From URI, if present.
     #[serde(skip_serializing_if = "Option::is_none")]
     from: Option<String>,
@@ -945,6 +949,7 @@ pub fn dialog_to_json(
     let json = DialogJson {
         schema_version: 1,
         call_id: dialog.call_id.clone(),
+        sip_call_id: (dialog.occurrence > 1).then(|| dialog.sip_call_id().to_owned()),
         from: dialog.from_user.clone(),
         to: dialog.to_user.clone(),
         from_display: dialog.from_display.clone(),

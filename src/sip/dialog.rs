@@ -161,8 +161,18 @@ impl std::fmt::Display for DialogState {
 /// Updated by subsequent messages via [`update_state`].
 #[derive(Debug)]
 pub struct SipDialog {
-    /// Call-ID that uniquely identifies this dialog.
+    /// What identifies this call: its Call-ID, or, for a later call that uses
+    /// a Call-ID again, the Call-ID and the call's place
+    /// (`<Call-ID>;call=2`; see [`crate::sip::call_reuse`]).
+    ///
+    /// Unique in a store that tracks by Call-ID, so every map of calls,
+    /// every stream's `associated_dialog` and every surface that takes a
+    /// Call-ID uses this value. For what the messages carry, read
+    /// [`Self::sip_call_id`].
     pub call_id: String,
+    /// The call's place among the calls the store opened with one Call-ID: 1
+    /// for the first, and the only one unless the Call-ID was used again.
+    pub occurrence: u32,
     /// User part extracted from the From URI.
     pub from_user: Option<String>,
     /// User part extracted from the To URI.
@@ -332,6 +342,10 @@ pub struct SipDialog {
     /// `Canceled` ([RFC 3261 section 9.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-9.1)),
     /// on the capture clock: see [`Self::state_at`] and [`update_state`].
     pub(crate) cancel_seen_at: Option<DateTime<Utc>>,
+    /// Messages idle compaction dropped from [`Self::messages`].
+    pub(crate) messages_compacted: usize,
+    /// Whether an INVITE without a `To` tag, one that asks for a call, was seen.
+    pub(crate) opening_invite_seen: bool,
     /// The CSeq numbers of the re-INVITEs this dialog carried: INVITE
     /// requests sent inside an established dialog, which carry a `To` tag
     /// ([RFC 3261 section 12.2.1.1](https://www.rfc-editor.org/rfc/rfc3261.html#section-12.2.1.1))
@@ -496,6 +510,18 @@ impl SipDialog {
     #[must_use]
     pub fn forked_answers(&self) -> &[String] {
         &self.forked_answers
+    }
+
+    /// The Call-ID the dialog's messages carry: [`Self::call_id`] without the
+    /// place of a later call.
+    #[must_use]
+    pub fn sip_call_id(&self) -> &str {
+        if self.occurrence <= 1 {
+            return &self.call_id;
+        }
+        self.call_id
+            .rsplit_once(crate::sip::call_reuse::MARK)
+            .map_or(self.call_id.as_str(), |(wire, _)| wire)
     }
 
     /// Returns a reference to the current dialog state.
@@ -698,6 +724,7 @@ impl SipDialog {
 
         Some(SipDialog {
             call_id,
+            occurrence: 1,
             from_user: msg.from_user(),
             to_user: msg.to_user(),
             from_host: msg.from_host(),
@@ -740,6 +767,8 @@ impl SipDialog {
             bye_seen: false,
             reinvite_cseqs: Vec::new(),
             cancel_seen_at: None,
+            messages_compacted: 0,
+            opening_invite_seen: crate::sip::call_reuse::is_opening_invite(msg),
         })
     }
 }

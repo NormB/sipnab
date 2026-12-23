@@ -36,6 +36,13 @@
 //! second sipnab pointed at the same journal is refused rather than allowed to
 //! interleave records.
 //!
+//! # Files
+//!
+//! Every file is opened inside the directory through no link, and must be a
+//! regular file with one name that belongs to the directory's owner, to root
+//! or to this process. Only a file this process has just created is given the
+//! directory's owner.
+//!
 //! # Size
 //!
 //! A segment closes at [`JournalLimits::segment_bytes`]; the next one opens
@@ -46,13 +53,15 @@
 
 pub mod ledger;
 
-use std::fs::{File, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::fs::File;
+use std::io::{Read as _, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sha2::Digest;
+
+use crate::no_links::{self, Access};
 
 /// The record format version this build writes and reads.
 pub const VERSION: u64 = 1;
@@ -174,11 +183,18 @@ fn io(what: &str, path: &Path, e: std::io::Error) -> JournalError {
 trait Segment: Write + Send + Sync + std::fmt::Debug {
     /// Flush the written bytes to the device, as [`File::sync_data`] does.
     fn sync_data(&mut self) -> std::io::Result<()>;
+
+    /// Cut the segment to `len` bytes, as [`File::set_len`] does.
+    fn cut(&mut self, len: u64) -> std::io::Result<()>;
 }
 
 impl Segment for File {
     fn sync_data(&mut self) -> std::io::Result<()> {
         File::sync_data(self)
+    }
+
+    fn cut(&mut self, len: u64) -> std::io::Result<()> {
+        self.set_len(len)
     }
 }
 
@@ -195,8 +211,10 @@ pub struct Journal {
     segment: PathBuf,
     /// Its number.
     segment_no: u64,
-    /// Its length in bytes.
+    /// The length in bytes of its records whose append succeeded.
     segment_len: u64,
+    /// Whether a failed append left bytes that could not be cut off again.
+    unusable: bool,
     /// The sequence number of the last record written.
     seq: u64,
     /// The hash of the last line written, chained into the next.
@@ -234,32 +252,40 @@ impl Journal {
             .mode(0o700)
             .create(dir)
             .map_err(|e| io("creating", dir, e))?;
+        let named = dir;
+        let (dir, owner) = resolve(named)?;
+        let dir = dir.as_path();
         let lock_path = dir.join(".lock");
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&lock_path)
-            .map_err(|e| io("opening", &lock_path, e))?;
-        adopt_directory_owner(&lock, &lock_path)?;
+        let lock = open_or_create(&lock_path, Access::Update, owner)?;
         match lock.try_lock() {
             Ok(()) => {}
             Err(std::fs::TryLockError::WouldBlock) => {
-                return Err(JournalError::Locked(dir.to_path_buf()));
+                return Err(JournalError::Locked(named.to_path_buf()));
             }
             Err(std::fs::TryLockError::Error(e)) => return Err(io("locking", &lock_path, e)),
         }
 
-        let segments = list_segments(dir)?;
-        let (recovered, prev, next_seq) = read_segments(&segments, true)?;
+        let mut segments = list_segments(dir)?;
+        // A run that ended between making a segment and its checkpoint left
+        // it empty or with part of a line: it holds no record, and the next
+        // rotation makes it again.
+        if let [.., _, (_, last)] = segments.as_slice()
+            && holds_no_record(last, owner)?
+        {
+            std::fs::remove_file(last).map_err(|e| io("removing", last, e))?;
+            segments.pop();
+        }
+        let (recovered, prev, next_seq) = read_segments(&segments, owner, true)?;
 
         let (segment_no, segment) = match segments.last() {
             Some((n, p)) => (*n, p.clone()),
             None => (1, segment_path(dir, 1)),
         };
-        let file = open_segment(&segment, segments.is_empty())?;
+        let file = if segments.is_empty() {
+            create_segment(&segment, owner)?
+        } else {
+            open_plain(&segment, Access::Append, owner)?
+        };
         if segments.is_empty() {
             sync_dir(dir)?;
         }
@@ -275,6 +301,7 @@ impl Journal {
             segment,
             segment_no,
             segment_len,
+            unusable: false,
             seq: next_seq.map_or(0, |n| n - 1),
             prev,
             run: run.to_string(),
@@ -299,11 +326,12 @@ impl Journal {
         if !dir.is_dir() {
             return Err(JournalError::Absent(dir.to_path_buf()));
         }
-        let segments = list_segments(dir)?;
+        let (resolved, owner) = resolve(dir)?;
+        let segments = list_segments(&resolved)?;
         if segments.is_empty() {
             return Err(JournalError::Absent(dir.to_path_buf()));
         }
-        read_segments(&segments, false).map(|(recovered, _, _)| recovered)
+        read_segments(&segments, owner, false).map(|(recovered, _, _)| recovered)
     }
 
     /// Append one record and return its sequence number, once it is on disk.
@@ -313,12 +341,19 @@ impl Journal {
     /// [`JournalError::ReservedField`] when `body` sets an envelope field or is
     /// not an object, and [`JournalError::Io`] when the write or the sync
     /// fails. A caller that cannot journal an intent must not act on it.
+    ///
+    /// A record that failed is cut off the segment again, so that the next
+    /// one follows the last that succeeded. When that fails too, every later
+    /// append of this run is refused.
     pub fn append(&mut self, kind: &str, body: serde_json::Value) -> Result<u64, JournalError> {
         let serde_json::Value::Object(fields) = body else {
             return Err(JournalError::ReservedField("(not an object)".to_string()));
         };
         if let Some(k) = ENVELOPE.iter().find(|k| fields.contains_key(**k)) {
             return Err(JournalError::ReservedField((*k).to_string()));
+        }
+        if self.unusable {
+            return Err(self.records_nothing_more());
         }
         let seq = self.seq + 1;
         let mut record = serde_json::Map::new();
@@ -340,16 +375,53 @@ impl Journal {
             .map_err(|e| JournalError::Io(format!("encoding a journal record: {e}")))?;
         let mut bytes = line.clone().into_bytes();
         bytes.push(b'\n');
-        self.file
+        let written = self
+            .file
             .write_all(&bytes)
-            .map_err(|e| io("writing", &self.segment, e))?;
-        self.file
-            .sync_data()
-            .map_err(|e| io("syncing", &self.segment, e))?;
+            .map_err(|e| io("writing", &self.segment, e))
+            .and_then(|()| {
+                self.file
+                    .sync_data()
+                    .map_err(|e| io("syncing", &self.segment, e))
+            });
+        if let Err(e) = written {
+            let cut = self
+                .file
+                .cut(self.segment_len)
+                .and_then(|()| self.file.sync_data());
+            self.unusable = cut.is_err();
+            return Err(e);
+        }
         self.seq = seq;
         self.prev = Some(line_hash(line.as_bytes()));
         self.segment_len += bytes.len() as u64;
         Ok(seq)
+    }
+
+    /// The refusal of every write after a failed one that could not be undone.
+    fn records_nothing_more(&self) -> JournalError {
+        JournalError::Io(format!(
+            "writing {}: an earlier record could not be written or cut off again, so this run \
+             records nothing more; free the disk or repair it, then restart sipnab",
+            self.segment.display()
+        ))
+    }
+
+    /// Delete the closed segments past the retention window, as
+    /// [`Self::prune`] does, in the directory this journal was opened in.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::prune`].
+    pub fn prune_closed(&self) -> Result<usize, JournalError> {
+        let meta = std::fs::symlink_metadata(&self.dir).map_err(|e| io("opening", &self.dir, e))?;
+        if !meta.is_dir() {
+            return Err(JournalError::Io(format!(
+                "opening {}: no longer a directory",
+                self.dir.display()
+            )));
+        }
+        prune_in(&self.dir, self.limits.retention)
     }
 
     /// Whether the current segment has reached its size bound.
@@ -366,14 +438,28 @@ impl Journal {
     ///
     /// [`JournalError::Io`] when the new segment cannot be created or written.
     pub fn roll_over(&mut self, state: serde_json::Value) -> Result<u64, JournalError> {
+        if self.unusable {
+            return Err(self.records_nothing_more());
+        }
         let no = self.segment_no + 1;
         let path = segment_path(&self.dir, no);
-        self.file = Box::new(open_segment(&path, true)?);
-        sync_dir(&self.dir)?;
+        let owner = resolve(&self.dir)?.1;
+        let next = create_segment(&path, owner)?;
+        // Durable before it is used: until then the old segment stays the
+        // one written, and a next try finds the number free.
+        if let Err(e) = sync_dir(&self.dir) {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+        self.file = Box::new(next);
         self.segment = path;
         self.segment_no = no;
         self.segment_len = 0;
-        self.append(CHECKPOINT_KIND, serde_json::json!({ "state": state }))
+        let checkpoint = self.append(CHECKPOINT_KIND, serde_json::json!({ "state": state }));
+        // A segment must open with its checkpoint, or the journal no longer
+        // verifies once the ones before it are pruned.
+        self.unusable |= checkpoint.is_err();
+        checkpoint
     }
 
     /// Delete closed segments whose last write is older than `keep`, oldest
@@ -386,24 +472,7 @@ impl Journal {
     /// [`JournalError::Io`] naming the first segment that could not be read
     /// or deleted.
     pub fn prune(dir: &Path, keep: Duration) -> Result<usize, JournalError> {
-        let segments = list_segments(dir)?;
-        let now = std::time::SystemTime::now();
-        let mut removed = 0;
-        for (_, path) in segments.iter().take(segments.len().saturating_sub(1)) {
-            let modified = std::fs::metadata(path)
-                .and_then(|m| m.modified())
-                .map_err(|e| io("reading the age of", path, e))?;
-            let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
-            if age < keep {
-                break;
-            }
-            std::fs::remove_file(path).map_err(|e| io("removing", path, e))?;
-            removed += 1;
-        }
-        if removed > 0 {
-            sync_dir(dir)?;
-        }
-        Ok(removed)
+        prune_in(&resolve(dir)?.0, keep)
     }
 
     /// The segment being written.
@@ -419,11 +488,34 @@ impl Journal {
     }
 }
 
+/// [`Journal::prune`] in `dir`, a path with its links resolved.
+fn prune_in(dir: &Path, keep: Duration) -> Result<usize, JournalError> {
+    let segments = list_segments(dir)?;
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for (_, path) in segments.iter().take(segments.len().saturating_sub(1)) {
+        let modified = std::fs::symlink_metadata(path)
+            .and_then(|m| m.modified())
+            .map_err(|e| io("reading the age of", path, e))?;
+        let age = now.duration_since(modified).unwrap_or(Duration::ZERO);
+        if age < keep {
+            break;
+        }
+        std::fs::remove_file(path).map_err(|e| io("removing", path, e))?;
+        removed += 1;
+    }
+    if removed > 0 {
+        sync_dir(dir)?;
+    }
+    Ok(removed)
+}
+
 /// Read and verify `segments` in order. A torn last line is counted; with
 /// `repair` it is also cut off the file, which only the lock holder may do.
 /// Returns the records, the last line's hash and the next sequence number.
 fn read_segments(
     segments: &[(u64, PathBuf)],
+    owner: Owner,
     repair: bool,
 ) -> Result<(Recovered, Option<String>, Option<u64>), JournalError> {
     let mut recovered = Recovered::default();
@@ -431,7 +523,10 @@ fn read_segments(
     let mut next_seq: Option<u64> = None;
     let last = segments.len().saturating_sub(1);
     for (i, (_, path)) in segments.iter().enumerate() {
-        let bytes = std::fs::read(path).map_err(|e| io("reading", path, e))?;
+        let mut bytes = Vec::new();
+        open_plain(path, Access::Read, owner)?
+            .read_to_end(&mut bytes)
+            .map_err(|e| io("reading", path, e))?;
         let mut offset = 0usize;
         while offset < bytes.len() {
             let end = bytes[offset..].iter().position(|b| *b == b'\n');
@@ -449,10 +544,7 @@ fn read_segments(
                     if !repair {
                         break;
                     }
-                    let f = OpenOptions::new()
-                        .write(true)
-                        .open(path)
-                        .map_err(|e| io("opening", path, e))?;
+                    let f = open_plain(path, Access::Update, owner)?;
                     f.set_len(offset as u64)
                         .map_err(|e| io("truncating", path, e))?;
                     f.sync_all().map_err(|e| io("syncing", path, e))?;
@@ -567,18 +659,149 @@ fn list_segments(dir: &Path) -> Result<Vec<(u64, PathBuf)>, JournalError> {
     Ok(out)
 }
 
-/// Open a segment to append to, private to the owner.
-fn open_segment(path: &Path, create_new: bool) -> Result<File, JournalError> {
-    let mut o = OpenOptions::new();
-    o.append(true).mode(0o600);
-    if create_new {
-        o.create_new(true);
+/// Whether the segment at `path` ends before its first line does.
+fn holds_no_record(path: &Path, owner: Owner) -> Result<bool, JournalError> {
+    let mut bytes = Vec::new();
+    open_plain(path, Access::Read, owner)?
+        .read_to_end(&mut bytes)
+        .map_err(|e| io("reading", path, e))?;
+    Ok(!bytes.contains(&b'\n'))
+}
+
+/// A user and a group.
+type Owner = (u32, u32);
+
+/// The journal directory with every link in its path resolved, and its owner.
+/// All files are then opened below that path through no link, so a directory
+/// changed for a link afterwards fails the open.
+fn resolve(dir: &Path) -> Result<(PathBuf, Owner), JournalError> {
+    // Without a trailing `/` or `/.`, which would name what a link leads to.
+    let dir: &Path = &dir.components().collect::<PathBuf>();
+    let own = std::fs::symlink_metadata(dir).map_err(|e| io("opening", dir, e))?;
+    if own.is_symlink() && link_of_another(own.uid(), crate::app::run_provenance::effective_uid()) {
+        return Err(JournalError::Io(format!(
+            "opening {}: a link that does not belong to root; name the directory it leads to",
+            dir.display()
+        )));
     }
-    let file = o.open(path).map_err(|e| io("opening", path, e))?;
-    if create_new {
-        adopt_directory_owner(&file, path)?;
+    let real = dir
+        .canonicalize()
+        .map_err(|e| io("resolving the path of", dir, e))?;
+    let meta = std::fs::symlink_metadata(&real).map_err(|e| io("reading the owner of", dir, e))?;
+    if !meta.is_dir() {
+        return Err(JournalError::Io(format!(
+            "opening {}: not a directory",
+            dir.display()
+        )));
     }
-    Ok(file)
+    Ok((real, (meta.uid(), meta.gid())))
+}
+
+/// Whether root (`own_uid` 0) should not follow a link of the user `link_uid`.
+fn link_of_another(link_uid: u32, own_uid: u32) -> bool {
+    own_uid == 0 && link_uid != 0
+}
+
+/// Why a file with these properties is not one of a journal's, or `None`.
+fn not_plain(
+    is_file: bool,
+    names: u64,
+    file_uid: u32,
+    dir_uid: u32,
+    own_uid: u32,
+) -> Option<&'static str> {
+    if !is_file {
+        Some("it is not a regular file; move it away")
+    } else if names != 1 {
+        Some("the file has more than one name; remove the other hard link")
+    } else if file_uid != dir_uid && file_uid != 0 && file_uid != own_uid {
+        Some(
+            "the file belongs to another user than its directory; give both to the user the service runs as",
+        )
+    } else {
+        None
+    }
+}
+
+/// Open a file of the journal that is there, through no link, and refuse
+/// anything but a regular file with one name and an expected owner.
+fn open_plain(path: &Path, access: Access, owner: Owner) -> Result<File, JournalError> {
+    let file = no_links::open(path, access).map_err(|e| {
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
+            JournalError::Io(format!(
+                "opening {}: it is a link; a journal file must be a regular file, only the \
+                 directory may be reached through a link",
+                path.display()
+            ))
+        } else {
+            io("opening", path, e)
+        }
+    })?;
+    let meta = file
+        .metadata()
+        .map_err(|e| io("reading the owner of", path, e))?;
+    // Reading changes nothing, so any owner will do: root shows a journal
+    // that a service writes into a directory of root through its group.
+    let dir_uid = if access == Access::Read {
+        meta.uid()
+    } else {
+        owner.0
+    };
+    match not_plain(
+        meta.is_file(),
+        meta.nlink(),
+        meta.uid(),
+        dir_uid,
+        crate::app::run_provenance::effective_uid(),
+    ) {
+        Some(why) => Err(JournalError::Io(format!(
+            "opening {}: {why}",
+            path.display()
+        ))),
+        None => Ok(file),
+    }
+}
+
+/// Create a file of the journal, private to its owner (0600), and give it the
+/// directory's owner when [`owner_for_new_file`] says so. Fails when anything
+/// is at `path`, so only a file made here ever changes its owner.
+fn create_plain(path: &Path, owner: Owner) -> Result<(), JournalError> {
+    let file =
+        no_links::open(path, Access::CreateNew(0o600)).map_err(|e| io("creating", path, e))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| io("reading the owner of", path, e))?;
+    if let Some((uid, gid)) = owner_for_new_file(owner, (meta.uid(), meta.gid()))
+        && let Err(e) = std::os::unix::fs::fchown(&file, Some(uid), Some(gid))
+    {
+        // The service could not open what stays root's.
+        let _ = std::fs::remove_file(path);
+        return Err(io("giving the directory's owner", path, e));
+    }
+    Ok(())
+}
+
+/// Open the file at `path`, created first when nothing is there.
+fn open_or_create(path: &Path, access: Access, owner: Owner) -> Result<File, JournalError> {
+    let absent =
+        std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if absent {
+        let created = create_plain(path, owner);
+        // Another sipnab may have made it meanwhile: then it is there.
+        if created.is_err() && std::fs::symlink_metadata(path).is_err() {
+            created?;
+        }
+    }
+    open_plain(path, access, owner)
+}
+
+/// Create the segment at `path` and open it to append to.
+fn create_segment(path: &Path, owner: Owner) -> Result<File, JournalError> {
+    create_plain(path, owner)?;
+    open_plain(path, Access::Append, owner).inspect_err(|_| {
+        // Left there, it would take the number of the next try.
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 /// The owner a file root just created in the journal should be given: the
@@ -594,29 +817,16 @@ fn owner_for_new_file(dir_owner: (u32, u32), file_owner: (u32, u32)) -> Option<(
     (file_owner.0 == 0 && file_owner != dir_owner).then_some(dir_owner)
 }
 
-/// Give `file`, just created at `path`, its directory's owner when
-/// [`owner_for_new_file`] says so.
-fn adopt_directory_owner(file: &File, path: &Path) -> Result<(), JournalError> {
-    use std::os::unix::fs::MetadataExt;
-    let Some(dir) = path.parent() else {
-        return Ok(());
-    };
-    let d = std::fs::metadata(dir).map_err(|e| io("reading the owner of", dir, e))?;
-    let f = file
-        .metadata()
-        .map_err(|e| io("reading the owner of", path, e))?;
-    if let Some((uid, gid)) = owner_for_new_file((d.uid(), d.gid()), (f.uid(), f.gid())) {
-        std::os::unix::fs::fchown(file, Some(uid), Some(gid))
-            .map_err(|e| io("giving the directory's owner", path, e))?;
-    }
-    Ok(())
-}
-
 /// Make a directory's entries durable.
 fn sync_dir(dir: &Path) -> Result<(), JournalError> {
-    File::open(dir)
-        .and_then(|d| d.sync_all())
-        .map_err(|e| io("syncing", dir, e))
+    let open = no_links::open(dir, Access::Read).map_err(|e| io("syncing", dir, e))?;
+    if !open.metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(JournalError::Io(format!(
+            "syncing {}: not a directory",
+            dir.display()
+        )));
+    }
+    open.sync_all().map_err(|e| io("syncing", dir, e))
 }
 
 #[cfg(test)]
@@ -637,17 +847,20 @@ mod append_order_tests {
         Write(Vec<u8>),
         Flush,
         Sync,
+        Cut(u64),
     }
 
     /// The calls a [`Recorder`] received, in order, shared with the test.
     type CallLog = Arc<Mutex<Vec<Call>>>;
 
-    /// A segment that logs each call, and fails the write or the sync on request.
+    /// A segment that logs each call, and fails the write, the sync or the
+    /// cut on request.
     #[derive(Debug)]
     struct Recorder {
         log: CallLog,
         fail_write: bool,
         fail_sync: bool,
+        fail_cut: bool,
     }
 
     impl std::io::Write for Recorder {
@@ -681,6 +894,16 @@ mod append_order_tests {
                 .push(Call::Sync);
             Ok(())
         }
+        fn cut(&mut self, len: u64) -> std::io::Result<()> {
+            if self.fail_cut {
+                return Err(std::io::Error::other("cut refused"));
+            }
+            self.log
+                .lock()
+                .map_err(|_| std::io::Error::other("poisoned"))?
+                .push(Call::Cut(len));
+            Ok(())
+        }
     }
 
     /// A journal in a fresh directory whose segment is a [`Recorder`].
@@ -695,6 +918,7 @@ mod append_order_tests {
             log: Arc::clone(&log),
             fail_write,
             fail_sync,
+            fail_cut: false,
         });
         Ok((dir, journal, log))
     }
@@ -750,8 +974,8 @@ mod append_order_tests {
         );
         assert_eq!(
             calls(&log)?,
-            Vec::new(),
-            "nothing is synced after a failed write"
+            [Call::Cut(0), Call::Sync],
+            "what a failed write left is cut off, and the cut is synced"
         );
         assert_eq!(j.seq, 0, "a record that was not written is not counted");
         Ok(())
@@ -771,6 +995,7 @@ mod append_order_tests {
                 Call::Write(_) => "write",
                 Call::Flush => "flush",
                 Call::Sync => "sync",
+                Call::Cut(_) => "cut",
             })
             .collect();
         assert_eq!(
@@ -780,11 +1005,263 @@ mod append_order_tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn after_a_record_that_could_not_be_cut_off_nothing_more_is_written() -> Result<(), TestError> {
+        let (_d, mut j, log) = recorded(false, false)?;
+        j.file = Box::new(Recorder {
+            log: Arc::clone(&log),
+            fail_write: true,
+            fail_sync: false,
+            fail_cut: true,
+        });
+        let first = j.append("action_intent", serde_json::json!({"id": "a-1"}));
+        assert!(first.is_err(), "the write was refused: {first:?}");
+        // The disk works again, but the segment may end in part of a record.
+        j.file = Box::new(Recorder {
+            log: Arc::clone(&log),
+            fail_write: false,
+            fail_sync: false,
+            fail_cut: false,
+        });
+        let second = j
+            .append("action_intent", serde_json::json!({"id": "a-2"}))
+            .err()
+            .ok_or("a record was appended after bytes that could not be cut off")?;
+        assert!(
+            second.to_string().contains("records nothing more"),
+            "the error says that this run records no more: {second}"
+        );
+        assert_eq!(calls(&log)?, Vec::new(), "nothing reached the segment");
+        Ok(())
+    }
+
+    #[test]
+    fn a_record_after_a_failed_one_follows_the_last_that_succeeded() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut j, _) = Journal::open(dir.path(), "run-1")?;
+        j.append("action_intent", serde_json::json!({"id": "a-1"}))?;
+        let segment = j.segment_path().to_path_buf();
+        // Part of a record, as a full disk leaves it, then the same failure
+        // the append saw: it cuts back to the length of the good records.
+        let good = std::fs::read(&segment)?;
+        std::fs::write(&segment, [good.as_slice(), b"{\"v\":1,"].concat())?;
+        j.file.cut(j.segment_len)?;
+        j.append("action_done", serde_json::json!({"id": "a-1"}))?;
+        drop(j);
+        let read = Journal::read(dir.path())?;
+        assert_eq!(read.torn_bytes, 0, "no part of a record is left");
+        let kinds: Vec<&str> = read.records.iter().map(|r| r.kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            ["action_intent", "action_done"],
+            "both records verify"
+        );
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::owner_for_new_file;
+    use super::{Journal, JournalError, not_plain, owner_for_new_file};
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// The error of opening a journal at `dir`, or a failed test.
+    fn refused(dir: &std::path::Path) -> Result<String, TestError> {
+        match Journal::open(dir, "run-files") {
+            Err(e @ JournalError::Io(_)) => Ok(e.to_string()),
+            other => Err(format!("expected an I/O refusal, got {other:?}").into()),
+        }
+    }
+
+    #[test]
+    fn a_link_in_place_of_a_journal_file_is_refused_and_not_followed() -> Result<(), TestError> {
+        for name in [".lock", "journal-000001.jsonl"] {
+            let dir = tempfile::tempdir()?;
+            let elsewhere = tempfile::tempdir()?;
+            let target = elsewhere.path().join("other");
+            std::fs::write(&target, b"kept")?;
+            std::os::unix::fs::symlink(&target, dir.path().join(name))?;
+            let why = refused(dir.path())?;
+            assert!(why.contains(name), "the refusal names the file: {why}");
+            assert_eq!(
+                std::fs::read(&target)?,
+                b"kept",
+                "{name}: the target is unchanged"
+            );
+
+            let dangling = tempfile::tempdir()?;
+            let absent = elsewhere.path().join("absent");
+            std::os::unix::fs::symlink(&absent, dangling.path().join(name))?;
+            refused(dangling.path())?;
+            assert!(
+                !absent.exists(),
+                "{name}: nothing is created through a link"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_with_a_second_name_is_refused() -> Result<(), TestError> {
+        for name in [".lock", "journal-000001.jsonl"] {
+            let dir = tempfile::tempdir()?;
+            let other = dir.path().join("other");
+            std::fs::write(&other, b"kept")?;
+            std::fs::hard_link(&other, dir.path().join(name))?;
+            let why = refused(dir.path())?;
+            assert!(why.contains("more than one name"), "{name}: {why}");
+            assert!(why.contains("hard link"), "{name}: the remedy: {why}");
+            assert_eq!(std::fs::read(&other)?, b"kept", "{name}: unchanged");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_directory_in_place_of_a_journal_file_is_refused() -> Result<(), TestError> {
+        for name in [".lock", "journal-000001.jsonl"] {
+            let dir = tempfile::tempdir()?;
+            std::fs::create_dir(dir.path().join(name))?;
+            refused(dir.path())?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_regular_file_with_one_name_and_an_expected_owner_is_used() {
+        assert_eq!(not_plain(true, 1, 998, 998, 0), None, "the service's file");
+        assert_eq!(not_plain(true, 1, 0, 998, 998), None, "a file of root");
+        assert_eq!(not_plain(true, 1, 1000, 998, 1000), None, "our own file");
+        assert!(
+            not_plain(false, 1, 998, 998, 0).is_some(),
+            "no regular file"
+        );
+        assert!(not_plain(true, 2, 0, 998, 0).is_some(), "a second name");
+        assert!(
+            not_plain(true, 0, 998, 998, 0).is_some(),
+            "no name any more"
+        );
+        assert!(not_plain(true, 1, 1000, 998, 0).is_some(), "another user's");
+    }
+
+    #[test]
+    fn root_follows_only_a_link_of_root_to_the_directory() {
+        use super::link_of_another;
+        assert!(link_of_another(998, 0), "root, a link of the service");
+        assert!(!link_of_another(0, 0), "root, a link of root");
+        assert!(!link_of_another(998, 998), "the service, its own link");
+        assert!(
+            !link_of_another(1000, 998),
+            "the service cannot give files away"
+        );
+    }
+
+    #[test]
+    fn a_trailing_slash_names_the_same_journal() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut j, _) = Journal::open(&dir.path().join("journal/"), "run-1")?;
+        j.append("action_intent", serde_json::json!({"id": "a-1"}))?;
+        drop(j);
+        for spelled in ["journal", "journal/", "journal/."] {
+            let read = Journal::read(&dir.path().join(spelled))?;
+            assert_eq!(read.records.len(), 1, "{spelled}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rotation_that_fails_leaves_the_segment_in_use() -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut j, _) = Journal::open(dir.path(), "run-1")?;
+        j.append("action_intent", serde_json::json!({"id": "a-1"}))?;
+        let before = j.segment_path().to_path_buf();
+        // The next number is taken, so the new segment cannot be made.
+        let taken = dir.path().join("journal-000002.jsonl");
+        std::fs::create_dir(&taken)?;
+        assert!(j.roll_over(serde_json::json!({})).is_err(), "it is taken");
+        assert_eq!(j.segment_path(), before, "the old segment stays in use");
+        std::fs::remove_dir(&taken)?;
+        j.append("action_done", serde_json::json!({"id": "a-1"}))?;
+        j.roll_over(serde_json::json!({}))?;
+        drop(j);
+        let read = Journal::read(dir.path())?;
+        assert_eq!(
+            read.records.len(),
+            3,
+            "both records and the checkpoint verify"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_segment_without_a_whole_record_after_others_is_made_again() -> Result<(), TestError> {
+        for left in [&b""[..], b"{\"v\":1,\"seq\""] {
+            segment_made_again(left)?;
+        }
+        Ok(())
+    }
+
+    /// A journal whose second segment holds `left`, opened and rotated.
+    fn segment_made_again(left: &[u8]) -> Result<(), TestError> {
+        let dir = tempfile::tempdir()?;
+        let (mut j, _) = Journal::open(dir.path(), "run-1")?;
+        j.append("action_intent", serde_json::json!({"id": "a-1"}))?;
+        drop(j);
+        std::fs::write(dir.path().join("journal-000002.jsonl"), left)?;
+        let (mut j, back) = Journal::open(dir.path(), "run-2")?;
+        assert_eq!(back.records.len(), 1, "the record before it is read back");
+        j.append("action_done", serde_json::json!({"id": "a-1"}))?;
+        j.roll_over(serde_json::json!({}))?;
+        drop(j);
+        assert_eq!(Journal::read(dir.path())?.records.len(), 3, "all verify");
+        Ok(())
+    }
+
+    #[test]
+    fn a_journal_directory_changed_for_a_link_is_not_pruned_or_rotated() -> Result<(), TestError> {
+        let above = tempfile::tempdir()?;
+        let dir = above.path().join("journal");
+        let limits = super::JournalLimits {
+            segment_bytes: 1,
+            retention: std::time::Duration::ZERO,
+        };
+        let (mut j, _) = Journal::open_with(&dir, "run-1", limits)?;
+        j.append("action_intent", serde_json::json!({"id": "a-1"}))?;
+        let elsewhere = tempfile::tempdir()?;
+        let names = ["journal-000001.jsonl", "journal-000003.jsonl"];
+        for n in names {
+            std::fs::write(elsewhere.path().join(n), b"kept")?;
+        }
+        std::fs::rename(&dir, above.path().join("moved"))?;
+        std::os::unix::fs::symlink(elsewhere.path(), &dir)?;
+        assert!(j.prune_closed().is_err(), "the link is not followed");
+        assert!(j.roll_over(serde_json::json!({})).is_err(), "nor to rotate");
+        for n in names {
+            assert_eq!(std::fs::read(elsewhere.path().join(n))?, b"kept", "{n}");
+        }
+        assert_eq!(
+            std::fs::read_dir(elsewhere.path())?.count(),
+            2,
+            "nothing new"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_journal_in_a_directory_reached_through_a_link_still_opens() -> Result<(), TestError> {
+        let real = tempfile::tempdir()?;
+        let above = tempfile::tempdir()?;
+        let link = above.path().join("state");
+        std::os::unix::fs::symlink(real.path(), &link)?;
+        let (mut j, _) = Journal::open(&link.join("journal"), "run-1")?;
+        j.append("action_intent", serde_json::json!({"id": "a-1"}))?;
+        j.roll_over(serde_json::json!({}))?;
+        drop(j);
+        let (_, back) = Journal::open(&link.join("journal"), "run-2")?;
+        assert_eq!(back.records.len(), 2, "both segments are read back");
+        Ok(())
+    }
 
     // The chown itself needs root, which no test here runs as; the rule it
     // follows is driven directly.

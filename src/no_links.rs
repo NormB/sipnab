@@ -32,6 +32,10 @@ pub enum Access {
     /// Write a new file, with these Unix permission bits before the umask;
     /// anything already at the path, a link included, fails the open.
     CreateNew(u32),
+    /// Read and write a file that is there; non-blocking, as [`Self::Read`].
+    Update,
+    /// Append to a file that is there; non-blocking, as [`Self::Read`].
+    Append,
 }
 
 /// Open `path`, a canonical path, as `access` says, through no symbolic
@@ -61,6 +65,15 @@ pub fn open(path: &Path, access: Access) -> std::io::Result<std::fs::File> {
                     .create_new(true)
                     .mode(bits)
                     .custom_flags(libc::O_NOFOLLOW);
+            }
+            Access::Update => {
+                opts.read(true)
+                    .write(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            }
+            Access::Append => {
+                opts.append(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
             }
         }
         opts.open(path)?
@@ -105,6 +118,11 @@ fn openat2_no_symlinks(path: &Path, access: Access) -> std::io::Result<std::fs::
         Access::CreateNew(bits) => (
             libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC,
             u64::from(bits),
+        ),
+        Access::Update => (libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC, 0),
+        Access::Append => (
+            libc::O_WRONLY | libc::O_APPEND | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            0,
         ),
     };
     // SAFETY: `open_how` is three integers, for which all-zero is valid; the

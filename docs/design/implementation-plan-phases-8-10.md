@@ -251,7 +251,7 @@ Two cleanups land before any MCP work because every subsequent sub-phase builds 
 
 **8.0a — Parse-path consolidation** (~1.5 days)
 
-- [ ] **Audit the double-parse in batch+API mode.** Verified call chain today: `processor.process()` ([`src/app/batch.rs:2480`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L2480)<!-- "tls.late_still_held ));" -->) does Ethernet/IP/TCP/UDP reassembly only — no SIP parsing. `process_parsed_packet()` ([`src/app/batch.rs:6515`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L6515)<!-- "fn process_parsed_packet(" -->) does the first SIP parse + `dialog_store.process_message` against the local store. `mirror_to_shared_stores()` (`:1326` invocation, `:2142` definition) does a second full SIP parse + a second `dialog_store.process_message` against the `Arc<RwLock<...>>` shared store. Result: every matching packet is parsed twice when `--api` is on in batch mode.
+- [ ] **Audit the double-parse in batch+API mode.** Verified call chain today: `processor.process()` ([`src/app/batch.rs:2482`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L2482)<!-- "tls.late_still_held ));" -->) does Ethernet/IP/TCP/UDP reassembly only — no SIP parsing. `process_parsed_packet()` ([`src/app/batch.rs:6522`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L6522)<!-- "fn process_parsed_packet(" -->) does the first SIP parse + `dialog_store.process_message` against the local store. `mirror_to_shared_stores()` (`:1326` invocation, `:2142` definition) does a second full SIP parse + a second `dialog_store.process_message` against the `Arc<RwLock<...>>` shared store. Result: every matching packet is parsed twice when `--api` is on in batch mode.
 - [ ] **Refactor batch mode to share stores from the start**, mirroring the TUI mode pattern (which already passes `Arc<RwLock<...>>` between the processing thread and `start_api_server`). After the refactor: one parse per packet, regardless of how many output sinks are attached. The EventBus from 8.4a will subscribe off this single parse path.
 - [ ] **Gate:** `cargo bench parser_bench` shows no regression in batch-without-API throughput, and shows the previous batch-with-API throughput approximately double (because the second parse is gone). An end-to-end test confirms `cargo run -- -I <pcap> --api :0 --json` produces JSON output identical to the pre-refactor output.
 
@@ -1671,12 +1671,12 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 
 | MCP tool | Wraps |
 |---|---|
-| `list_dialogs` | `DialogStore::iter` ([`src/sip/dialog_store.rs:2164`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2164)<!-- "pub fn iter(&self) -> impl Iterator<Item = &SipDialog> {" -->) + `FilterExpr::matches_dialog` ([`src/sip/dsl.rs:1350`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L1350)<!-- "/// `true` when the dialog" -->) + `expand_alias` ([`src/sip/dsl.rs:958`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L958)<!-- "pub fn expand_alias(alias:" -->) |
-| `get_dialog` | `DialogStore::get` ([`src/sip/dialog_store.rs:2127`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2127)<!-- "pub fn get(&self," -->) + iterate `dialog.messages` + `output::json::message_to_json` |
+| `list_dialogs` | `DialogStore::iter` ([`src/sip/dialog_store.rs:2416`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2416)<!-- "pub fn iter(&self) -> impl Iterator<Item = &SipDialog> {" -->) + `FilterExpr::matches_dialog` ([`src/sip/dsl.rs:1350`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L1350)<!-- "/// `true` when the dialog" -->) + `expand_alias` ([`src/sip/dsl.rs:958`](https://github.com/NormB/sipnab/blob/main/src/sip/dsl.rs#L958)<!-- "pub fn expand_alias(alias:" -->) |
+| `get_dialog` | `DialogStore::get` ([`src/sip/dialog_store.rs:2369`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L2369)<!-- "pub fn get(&self," -->) + iterate `dialog.messages` + `output::json::message_to_json` |
 | `get_dialog_report` | `output::generate_call_report` ([`src/output/call_report.rs:55`](https://github.com/NormB/sipnab/blob/main/src/output/call_report.rs#L55)<!-- "pub fn generate_call_report(" -->) with `ReportFormat::Json/Markdown/Text` |
-| `get_message` | `output::json::message_to_json` ([`src/output/json.rs:771`](https://github.com/NormB/sipnab/blob/main/src/output/json.rs#L771)<!-- "pub fn message_to_json(msg: &SipMessage) -> String {" -->) |
+| `get_message` | `output::json::message_to_json` ([`src/output/json.rs:775`](https://github.com/NormB/sipnab/blob/main/src/output/json.rs#L775)<!-- "pub fn message_to_json(msg: &SipMessage) -> String {" -->) |
 | `render_ladder` | `output::generate_call_report` with `ReportFormat::Markdown` (v0.4); rich SVG ladder deferred |
-| `rtp_stats` | `StreamStore::iter` ([`src/rtp/stream_store.rs:2651`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2651)<!-- "pub fn iter(&self)" -->) + `rtp::diagnosis::diagnose_media` + `output::json::stream_to_json` |
+| `rtp_stats` | `StreamStore::iter` ([`src/rtp/stream_store.rs:2725`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream_store.rs#L2725)<!-- "pub fn iter(&self)" -->) + `rtp::diagnosis::diagnose_media` + `output::json::stream_to_json` |
 | `search_messages` | Same iteration the `--filter` CLI path uses; `FilterExpr` covers most of it |
 | `find_problems` | `list_dialogs` with each `expand_alias` result OR'd |
 | `tail_dialogs` | `DialogStore::iter` filtered by `updated_at > cursor` |
@@ -1707,7 +1707,7 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 | Swagger UI mount | New `/docs` route on the existing axum Router |
 | OTel span on capture | `#[tracing::instrument]` on `capture::start_capture` ([`src/capture/mod.rs`](https://github.com/NormB/sipnab/blob/main/src/capture/mod.rs)) |
 | OTel span on parse | `#[tracing::instrument]` on `sip::parser::parse_sip` ([`src/sip/parser.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/parser.rs)) |
-| OTel span on dialog state | `#[tracing::instrument]` on `DialogStore::process_message` ([`src/sip/dialog_store.rs:1693`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1693)<!-- "pub fn process_message(&mut self, msg: SipMessage) {" -->) |
+| OTel span on dialog state | `#[tracing::instrument]` on `DialogStore::process_message` ([`src/sip/dialog_store.rs:1739`](https://github.com/NormB/sipnab/blob/main/src/sip/dialog_store.rs#L1739)<!-- "pub fn process_message(&mut self, msg: SipMessage) {" -->) |
 | OTel span on API handler | `#[tracing::instrument]` on each axum handler in [`src/output/api.rs`](https://github.com/NormB/sipnab/blob/main/src/output/api.rs) |
 | OTel span on MCP tool | `#[tracing::instrument]` on each `#[tool]` method in [`src/mcp/server.rs`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs) |
 | OTel metrics export | New layer on existing Prometheus endpoint ([`src/output/prometheus_server.rs`](https://github.com/NormB/sipnab/blob/main/src/output/prometheus_server.rs)) plus OTLP exporter |
@@ -1731,7 +1731,7 @@ For implementers picking this up, the bridge from each MCP tool to existing func
 | Phase 8.7 surface (★) | Wraps |
 |---|---|
 | `codec_asymmetry` | Compares `RtpStream::codec` (`src/rtp/stream.rs:309 codec_from_pt`) across the two streams of a dialog |
-| `ptime_asymmetry` | Inferred from RTP inter-arrival in `RtpStream::update` ([`src/rtp/stream.rs:1163`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L1163)<!-- "/// the current" -->) or SDP `a=ptime:` parsed in [`src/sip/sdp.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/sdp.rs) |
+| `ptime_asymmetry` | Inferred from RTP inter-arrival in `RtpStream::update` ([`src/rtp/stream.rs:1168`](https://github.com/NormB/sipnab/blob/main/src/rtp/stream.rs#L1168)<!-- "/// the current" -->) or SDP `a=ptime:` parsed in [`src/sip/sdp.rs`](https://github.com/NormB/sipnab/blob/main/src/sip/sdp.rs) |
 | `payload_asymmetry` | Compares payload types across streams; data already in `RtpStream` |
 | `duration_asymmetry` | Compares stream start/end timestamps already tracked in `RtpStream` |
 | `late_media` | Compares first RTP packet timestamp against dialog's 200 OK timestamp (already tracked in `dialog.timing`) |

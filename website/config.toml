@@ -34,7 +34,7 @@ theme = "ayu-dark"
 # download links came from here. They did once — `download.html` was moved to
 # `published_version` and the claim was never revisited, which is also how the
 # same sentence ended up in site_journey_test.rs and pages.yml.
-version = "0.5.302"
+version = "0.5.303"
 # The last version that actually EXISTS as a published GitHub release, which is
 # what every download link must point at.
 #
@@ -49,7 +49,7 @@ version = "0.5.302"
 # Bumped after a release finishes publishing, not while cutting it.
 # `site_advertises_only_a_released_version` requires a matching `v<x.y.z>` tag,
 # so advertising something unreleased fails the suite rather than the visitor.
-published_version = "0.5.301"
+published_version = "0.5.302"
 # Release date of `published_version` above -- NOT of `version`, further up.
 # `download.html` renders this beside `published_version` in a single sentence,
 # so the date belongs to the release a reader can actually download.
@@ -254,6 +254,7 @@ macos_floor_arm = "11.0"
 #   0.5.299  28,229,344 bytes   (+413,760, leaving 82,208 bytes of headroom under 27 MB)
 #   0.5.300  28,335,840 bytes   (+106,496, leaving 1,024,288 bytes of headroom under 28 MB)
 #   0.5.301  28,971,552 bytes   (+635,712, leaving 388,576 bytes of headroom under 28 MB)
+#   0.5.302  29,164,512 bytes   (+192,960, leaving 195,616 bytes of headroom under 28 MB)
 #
 # So 0.5.159 shipped one ordinary release away from tipping and nothing said
 # so. The 118,784 bytes are `find_in_captures` -- a 66th MCP tool with derived
@@ -434,6 +435,12 @@ macos_floor_arm = "11.0"
 # #1090 and the fleet call legs (#1091) measured 28,335,840 bytes in
 # binary-size.yml (feat/fleet-p4-legs f4c8b0721), 24,288 over 27 MB.
 # 28 MB is 29,360,128 bytes and leaves 1,024,288 over that measurement.
+#
+# 28 stays after 0.5.302 (2026-12-23). Its line above is the size that shipped,
+# 195,616 bytes under 28 MB and so under THIN_MARGIN. #1127 merged after it
+# with the size cuts, and binary-size.yml measured that tree at 28,183,984
+# bytes, 1,176,144 under 28 MB. The margin test counts 0.5.302 at that size:
+# `SUPERSEDED` in tests/release_gate_visibility_test.rs names this one release.
 #
 binary_size_ceiling_mb = "28"
 github_url = "https://github.com/NormB/sipnab"

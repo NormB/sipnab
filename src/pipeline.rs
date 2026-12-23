@@ -1812,6 +1812,28 @@ pub fn extract_sdp_links(
         .collect()
 }
 
+/// Bind the media sockets one SIP message's SDP named to its call, in `ss`.
+///
+/// `reused`: the key of the message's call when its Call-ID was used by more
+/// than one ([`sip::dialog_store::DialogStore::process_message_of_call`]
+/// answers it); `None` when the links' Call-ID is the key. Every applier of a
+/// SIP message calls this.
+pub(crate) fn link_sdp(
+    ss: &mut rtp::stream_store::StreamStore,
+    reused: Option<&str>,
+    links: &[(std::net::IpAddr, u16, String, sip::sdp::SdpMedia)],
+    provenance: rtp::stream_store::SdpProvenance,
+) {
+    for (ip, port, call_id, media) in links {
+        match reused {
+            Some(key) => ss.follow_call(call_id, key),
+            None => ss.forget_reuse(call_id),
+        }
+        let call = reused.unwrap_or(call_id);
+        ss.link_to_dialog_with_sdp_from(*ip, *port, call, media, provenance);
+    }
+}
+
 /// Apply media-relay-asserted SDP links to the stream store.
 ///
 /// The relay half of what the `Sip` arm does inline, factored out because it
@@ -1877,19 +1899,16 @@ pub fn learn_relay_links(
     message: &RelayControlMessage,
     provenance: rtp::stream_store::SdpProvenance,
 ) {
+    // The relay knows a call by its Call-ID alone, and commands the newest
+    // call that uses it.
     for (ip, port, call_id, media) in &message.sdp_links {
-        ss.link_to_dialog_with_sdp_from(*ip, *port, call_id, media, provenance);
+        let call = ss.newest_call(call_id).to_owned();
+        ss.link_to_dialog_with_sdp_from(*ip, *port, &call, media, provenance);
     }
     // No rtpmap and no ptime: the relay named a port, not a codec.
     for link in &message.relay_links {
-        ss.link_endpoint_from(
-            link.address,
-            link.port,
-            &link.call_id,
-            &[],
-            None,
-            provenance,
-        );
+        let call = ss.newest_call(&link.call_id).to_owned();
+        ss.link_endpoint_from(link.address, link.port, &call, &[], None, provenance);
     }
 }
 
@@ -3324,7 +3343,7 @@ pub fn process_packet(
             }
             // Quick write to dialog store, then release. The SDP the links
             // were read from goes with the message, so it is parsed once.
-            dialog_store.write().process_message_read(*msg, &sdp);
+            let reused = dialog_store.write().process_message_of_call(*msg, &sdp);
             // Link SDP media endpoints to RTP streams (separate lock).
             if !sdp_links.is_empty() {
                 let mut ss = stream_store.write();
@@ -3337,9 +3356,7 @@ pub fn process_packet(
                     pp.input_origin,
                     pp.timestamp,
                 );
-                for (ip, port, call_id, media) in &sdp_links {
-                    ss.link_to_dialog_with_sdp_from(*ip, *port, call_id, media, provenance);
-                }
+                link_sdp(&mut ss, reused.as_deref(), &sdp_links, provenance);
             }
         }
         PacketAction::ThMapping(event) => {

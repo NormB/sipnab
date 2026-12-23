@@ -86,7 +86,7 @@ def test_success_llvm_cov_collect_runs_the_suite():
 
 
 def test_success_feature_matrix_runs_the_suite():
-    s = step("      - name: Lint\n        run: env -u X python3 scripts/check-feature-matrix.py --group 1 --pool overflow\n")
+    s = step("      - name: Lint\n        run: env -u X python3 scripts/check-feature-matrix.py --group 1\n")
     assert sf.runs_suite(s), "check-feature-matrix.py runs suite combinations"
 
 
@@ -220,7 +220,7 @@ def test_failure_llvm_cov_without_fetch_is_refused():
 
 
 def test_failure_feature_matrix_without_fetch_is_refused():
-    fm = "      - name: Lint and test\n        run: python3 scripts/check-feature-matrix.py --group 2 --pool overflow\n"
+    fm = "      - name: Lint and test\n        run: python3 scripts/check-feature-matrix.py --group 2\n"
     assert len(sf.violations(workflow(("features", fm)), "ci.yml")) == 1, "feature combinations need the fetch too"
 
 

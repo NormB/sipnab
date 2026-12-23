@@ -1201,8 +1201,8 @@ pub(crate) mod shell_flags {
             line: None,
             guard: None,
             reason: "builds the .rpm: release.yml runs it only when matrix.target is \
-                     x86_64- or aarch64-unknown-linux-gnu, and ci.yml's RPM job runs on a \
-                     self-hosted Linux runner",
+                     x86_64- or aarch64-unknown-linux-gnu, and ci-extended.yml's RPM job \
+                     runs on ubuntu-24.04",
         },
         LinuxOnly {
             path: "scripts/check-non-linux.sh",

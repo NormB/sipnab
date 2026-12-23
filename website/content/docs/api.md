@@ -1249,6 +1249,8 @@ then fetches a dialog reads both spellings.
 
 Get full details for a single dialog by Call-ID, including associated RTP streams and media diagnosis.
 
+When a later call uses a Call-ID again, its `call_id` is `<Call-ID>;call=2`, and its `sip_call_id` is the Call-ID its messages carry. Ask for it by its `call_id`. The Call-ID alone names the oldest of them that sipnab still holds. See [When two calls use one Call-ID](@/docs/vcon.md#when-two-calls-use-one-call-id).
+
 **curl:**
 
 ```bash
@@ -3223,7 +3225,7 @@ The MCP `get_capture_report` tool answers the same question, with the same
 
 What sipnab is doing, and what it is costing the host it runs on.
 
-sipnab exports 60 Prometheus metrics. The listener that serves them is off
+sipnab exports 64 Prometheus metrics. The listener that serves them is off
 by default.
 
 - This endpoint answers the same questions without that listener.

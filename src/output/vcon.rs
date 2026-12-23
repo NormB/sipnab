@@ -2660,7 +2660,14 @@ fn object_model(
     // points at. The audio fills that object in place, so adding audio cannot
     // move the object the analysis describes.
     let mut dialog_objects = vec![dialog_object(dialog, started.to_string(), caller)];
-    let media = media_objects(dialog, audio, &mut dialog_objects, budget, recorded);
+    let media = media_objects(
+        dialog,
+        audio,
+        &mut dialog_objects,
+        budget,
+        recorded,
+        parties,
+    );
     // Text dialogs go last: appending never moves an existing index.
     dialog_objects.extend(text_dialogs_of(dialog));
 
@@ -2816,6 +2823,41 @@ pub fn export_dialog_and_completeness(
     ExportedDialog {
         container,
         completeness,
+    }
+}
+
+/// Say in `container` that it replaces the version of itself written at
+/// `written`, and why: `replaces` in the capture-completeness attachment.
+///
+/// The container keeps its `uuid` and `created_at` and carries `updated_at`
+/// (core-05 section 4.1.6). `amended_from` is not written: core-05 section
+/// 4.1.9 has it name the vCon with another `uuid` that this one was made from.
+pub fn note_replaced(container: &mut Vcon, written: DateTime<Utc>, because: &str) {
+    note_completeness(
+        container,
+        "replaces",
+        serde_json::json!({
+            "written_at": written.to_rfc3339(),
+            "because": because,
+        }),
+    );
+}
+
+/// Say in `container` that a `live = true` rule wrote it of a call in progress
+/// and its next version takes its place: `in_progress` in the
+/// capture-completeness attachment.
+pub fn note_in_progress(container: &mut Vcon) {
+    note_completeness(container, "in_progress", serde_json::Value::Bool(true));
+}
+
+/// Set `member` of the capture-completeness attachment of `container`.
+fn note_completeness(container: &mut Vcon, member: &str, value: serde_json::Value) {
+    let completeness = container
+        .attachments
+        .iter_mut()
+        .find(|a| a.purpose == COMPLETENESS_PURPOSE);
+    if let Some(body) = completeness.and_then(|a| a.body.as_object_mut()) {
+        body.insert(member.to_owned(), value);
     }
 }
 
@@ -3130,6 +3172,7 @@ fn media_objects(
     objects: &mut [Dialog],
     budget: usize,
     recorded: Option<&crate::output::vcon_siprec::Placed>,
+    parties: &mut Vec<Party>,
 ) -> MediaVerdict {
     let (decoded, encoded) = match audio {
         ObservedAudio::NotConsidered => {
@@ -3164,6 +3207,7 @@ fn media_objects(
                 decoded,
                 objects,
                 recorded,
+                parties,
                 MediaBody::Url {
                     url: file.url,
                     mediatype: file.mediatype,
@@ -3207,6 +3251,7 @@ fn media_objects(
         decoded,
         objects,
         recorded,
+        parties,
         MediaBody::Inline {
             body: &body,
             mediatype: encoded.mediatype,
@@ -3284,6 +3329,7 @@ fn place_recording(
     decoded: &DialogAudio,
     objects: &mut [Dialog],
     recorded: Option<&crate::output::vcon_siprec::Placed>,
+    parties: &mut Vec<Party>,
     media: MediaBody<'_>,
 ) -> Option<DateTime<Utc>> {
     // The media REPLACES the signaling object rather than sitting beside it.
@@ -3312,7 +3358,7 @@ fn place_recording(
     // with a `recording-set` wrapper, which core-05 removed.
     signaling.start = Some(decoded.first_retained.to_rfc3339());
     signaling.duration = Some(decoded.duration_secs);
-    signaling.parties = channel_parties(dialog, decoded, recorded);
+    signaling.parties = channel_parties(dialog, decoded, recorded, parties);
     media.fill(signaling);
     decoded.ring_wrapped.then_some(decoded.media_end)
 }
@@ -3329,46 +3375,61 @@ pub fn content_hash(media: &[u8]) -> String {
     format!("{CONTENT_HASH_PREFIX}{}", URL_SAFE_NO_PAD.encode(digest))
 }
 
-/// Which observed party's media is on each channel, or `None` when any channel
-/// cannot be attributed from evidence.
+/// Which party's media is on each channel of the recording.
 ///
 /// The evidence is a party's OWN advertised media endpoint matching the
 /// sending socket of the stream on that channel. Symmetric RTP (RFC 4961) is
 /// what makes that a match rather than a coincidence: an endpoint sends from
 /// the port it told the far end to send to.
 ///
-/// All or nothing, deliberately. [Section 4.5.4 of the core draft](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4) has a
-/// null placeholder and it means "no party on this channel", not "sipnab could
-/// not tell" — using it for the second would state, about a channel full of
-/// audio, that nobody was on it. And a partly-attributed list invites a reader
-/// to fill in the rest.
+/// A recording of two channels always names one party for each: core-05
+/// [section 4.5.4](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5.4)
+/// requires an entry per channel, and vcon-server answers `422`, rule
+/// `4.5.4-channels`, to one without. A channel no evidence attributes, which
+/// is common once a relay is in the media path, gets a party of its own that
+/// is not known ([`unknown_party`]). It does not get the draft's null entry:
+/// that means "no party on this channel", and there is audio on it. Nor does
+/// it get the call's other party: that is a guess.
 ///
-/// Absent is the common answer once a relay is in the media path, which is
-/// correct: the relay's socket is not either party's, and sipnab reconstructed
-/// the audio from a tap rather than receiving it from anyone.
+/// `None` only for one channel no evidence attributes, where the draft asks
+/// for `parties` with SHOULD.
 ///
 /// A SIPREC recording session is asked first. There the sockets are all the
 /// SRC's, and what tells the channels apart is the `a=label` on the m-line
 /// each was sent from, which the metadata ties to a recorded participant (see
 /// [`crate::output::vcon_siprec`]). When that does not resolve every channel,
 /// the rule above applies unchanged.
+///
+/// `parties` ends with the observer, which stays the last: an unknown party
+/// is put before it, and no index has been taken of it yet.
 fn channel_parties(
     dialog: &SipDialog,
     audio: &DialogAudio,
     recorded: Option<&crate::output::vcon_siprec::Placed>,
+    parties: &mut Vec<Party>,
 ) -> Option<Vec<usize>> {
-    if let Some(parties) = recorded.and_then(|r| r.channel_parties(audio)) {
-        return Some(parties);
+    if let Some(named) = recorded.and_then(|r| r.channel_parties(audio)) {
+        return Some(named);
     }
     let advertised = advertised_media_endpoints(dialog);
-    if advertised.is_empty() {
-        return None;
-    }
-    audio
+    let named = audio
         .sources
         .iter()
-        .map(|key| advertised_party(&advertised, key.src))
-        .collect()
+        .map(|key| advertised_party(&advertised, key.src));
+    if audio.channels < 2 {
+        return named.collect();
+    }
+    Some(
+        named
+            .map(|party| {
+                party.unwrap_or_else(|| {
+                    let observer = parties.len().saturating_sub(1);
+                    parties.insert(observer, unknown_party());
+                    observer
+                })
+            })
+            .collect(),
+    )
 }
 
 /// The party that advertised `socket` for itself, the first in message order
@@ -3677,7 +3738,7 @@ fn dialog_object(dialog: &SipDialog, start: String, caller: usize) -> Dialog {
         duration: conversation_secs(dialog),
         ..Dialog::bare(
             failure.map_or(RECORDING_TYPE, |_| INCOMPLETE_TYPE),
-            dialog.call_id.clone(),
+            dialog.sip_call_id().to_owned(),
         )
     }
 }
@@ -3859,7 +3920,7 @@ fn text_dialogs_of(dialog: &SipDialog) -> Vec<Dialog> {
             mediatype: Some(text_mediatype(m.content_type()).into()),
             encoding: Some(encoding),
             body: Some(body),
-            ..Dialog::bare(TEXT_TYPE, dialog.call_id.clone())
+            ..Dialog::bare(TEXT_TYPE, dialog.sip_call_id().to_owned())
         });
     }
     texts
@@ -4137,7 +4198,7 @@ fn text_mediatype(content_type: Option<&str>) -> String {
 /// a conversation was ABOUT, and a subject that tried would be the one field
 /// in the container asserting something nothing measured.
 fn subject_of(dialog: &SipDialog) -> String {
-    format!("SIP call {}", dialog.call_id)
+    format!("SIP call {}", dialog.sip_call_id())
 }
 
 /// When the dialog was first observed, RFC 3339, for `Dialog::start`.
@@ -4251,9 +4312,9 @@ fn message_trace_attachment(dialog: &SipDialog, observer: usize, start: String) 
         // unchanged.
         body: serde_json::json!({
             "version": TRACE_FORMAT_VERSION,
-            "call_id": dialog.call_id,
+            "call_id": dialog.sip_call_id(),
             "schema_version": DIAGNOSIS_SCHEMA_VERSION,
-            "sip_call_id": dialog.call_id,
+            "sip_call_id": dialog.sip_call_id(),
             "messages": messages,
         }),
     }
@@ -4936,7 +4997,7 @@ fn report(
     let signaling = crate::sip::diagnosis::diagnose_signaling(&dialog.messages);
     let mut body = serde_json::json!({
         "schema_version": DIAGNOSIS_SCHEMA_VERSION,
-        "sip_call_id": dialog.call_id,
+        "sip_call_id": dialog.sip_call_id(),
         "capture_completeness": to_value_or_note(completeness),
     });
     if let Some(map) = body.as_object_mut() {
@@ -5378,7 +5439,7 @@ pub fn uuid_domain() -> Option<&'static UuidDomain> {
 /// a per-process table stepping past a value already given in that millisecond.
 #[must_use]
 pub fn dialog_uuid(dialog: &SipDialog, capture_id: &str) -> String {
-    uuid_for(dialog.created_at, &dialog.call_id, capture_id)
+    uuid_for(dialog.created_at, dialog.sip_call_id(), capture_id)
 }
 
 /// The uuid of the one container a `grouping = "call"` rule writes for a call
@@ -5391,7 +5452,7 @@ pub fn dialog_uuid(dialog: &SipDialog, capture_id: &str) -> String {
 #[must_use]
 pub fn call_uuid(legs: &[&SipDialog], capture_id: &str) -> String {
     let started = legs.iter().map(|d| d.created_at).min().unwrap_or_default();
-    let mut ids: Vec<&str> = legs.iter().map(|d| d.call_id.as_str()).collect();
+    let mut ids: Vec<&str> = legs.iter().map(|d| d.sip_call_id()).collect();
     ids.sort_unstable();
     // `call` and the unit separator cannot open a Call-ID's own key the same
     // way: a Call-ID is a `word`, and 0x1f is not a word character.
