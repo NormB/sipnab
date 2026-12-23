@@ -8,6 +8,15 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
+## [Unreleased]
+
+### Changed
+
+- **sipnab.com has the same frame as vcon-server.com and scitt-server.com.**
+  - Effect: The bar starts with Get started and Docs and ends with GitHub and the search.
+  - Effect: The home page opens with the headline, three buttons and the install command.
+  - Effect: The footer groups its links as Project, Source and Related projects, and its version links the release notes.
+
 ## [0.5.303] - 2026-12-23
 
 ### Added

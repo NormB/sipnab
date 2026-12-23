@@ -48,8 +48,18 @@ type Landing = (&'static str, &'static str, &'static [&'static str]);
 const LANDINGS: &[Landing] = &[
     // Hero.
     ("@/docs/install.md", "Get started", &["install"]),
+    (
+        "@/docs/_index.md",
+        "Read the docs",
+        &["documentation", "role", "index"],
+    ),
+    (
+        "@/docs/install.md",
+        "Other ways to install",
+        &["install", "Homebrew", ".deb", ".rpm", "cargo", "source"],
+    ),
     ("@/analyze/_index.md", "Try a sample capture", &["pcap"]),
-    // The notice under the hero.
+    // The notice above the hero.
     (
         "@/docs/recording-law.md",
         "Laws on capturing and recording calls",

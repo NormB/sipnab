@@ -31,25 +31,38 @@
      tests/recording_law_notice_test.rs, and its place on the first screen by
      e2e/tests/recording-law.spec.js. -->
 <aside class="legal-note" role="note" aria-labelledby="legal-note-title">
-  <div class="legal-note-inner">
-    <p class="legal-note-label"><span class="legal-note-icon" aria-hidden="true">!</span>Important</p>
-    <h2 class="legal-note-title" id="legal-note-title">Check the law before you capture calls</h2>
-    <p class="legal-note-text">Capturing or recording telephone calls, or their audio, is regulated: in many places it needs the consent of one party or of every party, a notice to the people on the call, or a legal authorization, and some uses are crimes. You are responsible for determining that your capture is lawful before you start. See <a href="{{ get_url(path='@/docs/recording-law.md') }}">Laws on capturing and recording calls</a>, listed by jurisdiction. It is not legal advice.</p>
-  </div>
+  <p class="legal-note-label"><span class="legal-note-icon" aria-hidden="true">!</span>Important</p>
+  <h2 class="legal-note-title" id="legal-note-title">Check the law before you capture calls</h2>
+  <p class="legal-note-text">Capturing or recording telephone calls, or their audio, is regulated: in many places it needs the consent of one party or of every party, a notice to the people on the call, or a legal authorization, and some uses are crimes. You are responsible for determining that your capture is lawful before you start. See <a href="{{ get_url(path='@/docs/recording-law.md') }}">Laws on capturing and recording calls</a>, listed by jurisdiction. It is not legal advice.</p>
 </aside>
 
-<!-- Hero -->
+<!-- Hero: icon, line of facts, headline, what it does, three buttons, one
+     command. vcon-server.com and scitt-server.com open the same way. -->
 <section class="hero">
   <div class="hero-bg" aria-hidden="true"></div>
   <div class="hero-inner">
-    <h1 class="hero-title">sipnab <span class="version-badge" aria-hidden="true">v{{ config.extra.published_version }}</span></h1>
-    <p class="hero-tagline">See why a VoIP call failed, from its <a class="std-ref" href="https://www.rfc-editor.org/rfc/rfc3261.html" target="_blank" rel="noopener noreferrer">SIP</a> signaling and its <a class="std-ref" href="https://www.rfc-editor.org/rfc/rfc3550.html" target="_blank" rel="noopener noreferrer">RTP</a> audio.</p>
-    <p class="hero-pq"><a href="{{ get_url(path='@/docs/post-quantum-tls.md') }}">Post-quantum hybrid key exchange</a> (<code>X25519MLKEM768</code>) on by default, with an opt-in <a href="{{ get_url(path='@/docs/tls-cnsa2.md') }}">CNSA 2.0 profile</a> that uses ML-KEM-1024 alone. See <a href="{{ get_url(path='@/docs/post-quantum-tls.md') }}">post-quantum TLS</a>.</p>
+    <img class="hero-mark" src="{{ get_url(path='favicon.svg') }}" alt="" width="88" height="88">
+    <p class="hero-facts"><span class="version-badge">v{{ config.extra.published_version }}</span> Open source &middot; Written in Rust &middot; Linux and macOS</p>
+    <h1 class="hero-title">See why a VoIP call failed, from its <a class="std-ref" href="https://www.rfc-editor.org/rfc/rfc3261.html" target="_blank" rel="noopener noreferrer">SIP</a> signaling and its <a class="std-ref" href="https://www.rfc-editor.org/rfc/rfc3550.html" target="_blank" rel="noopener noreferrer">RTP</a> audio.</h1>
     <p class="hero-sub">Reads live traffic, a pcap file, or the copies your SIP proxies send (HEP). Shows the call flow, the audio quality and security warnings. One binary, no database, no server to run.</p>
+    <p class="hero-pq"><a href="{{ get_url(path='@/docs/post-quantum-tls.md') }}">Post-quantum hybrid key exchange</a> (<code>X25519MLKEM768</code>) on by default, with an opt-in <a href="{{ get_url(path='@/docs/tls-cnsa2.md') }}">CNSA 2.0 profile</a> that uses ML-KEM-1024 alone. See <a href="{{ get_url(path='@/docs/post-quantum-tls.md') }}">post-quantum TLS</a>.</p>
     <div class="hero-actions">
       <a href="{{ get_url(path='@/docs/install.md') }}" class="btn btn-primary">Get started &rarr;</a>
-      <a href="{{ get_url(path='@/analyze/_index.md') }}" class="btn btn-secondary">Try a sample capture &rarr;</a>
-      <a href="{{ config.extra.github_url }}" class="btn btn-secondary"{% if has_stars %} aria-label="View on GitHub, {{ gh.stars }} stars"{% endif %}>View on GitHub{% if has_stars %} <span class="gh-stars" data-stars="{{ gh.stars }}"><span aria-hidden="true">&#9733;</span> {{ gh.stars }}</span>{% endif %} &rarr;</a>
+      <a href="{{ get_url(path='@/docs/_index.md') }}" class="btn btn-secondary">Read the docs</a>
+      <a href="{{ config.extra.github_url }}" class="btn btn-secondary"{% if has_stars %} aria-label="View on GitHub, {{ gh.stars }} stars"{% endif %}>View on GitHub{% if has_stars %} <span class="gh-stars" data-stars="{{ gh.stars }}"><span aria-hidden="true">&#9733;</span> {{ gh.stars }}</span>{% endif %}</a>
+    </div>
+    <div class="hero-quick">
+      <p class="hero-quick-label">Install with one command</p>
+      <div class="code-block-wrap">
+        <div class="code-block-head">
+          <button class="copy-btn" aria-label="Copy to clipboard">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>
+            <span aria-live="polite">Copy</span>
+          </button>
+        </div>
+        <pre tabindex="0"><code class="language-bash">curl -fsSL https://sipnab.com/install.sh | sh</code></pre>
+      </div>
+      <p class="hero-quick-note"><a href="{{ get_url(path='@/docs/install.md') }}">Other ways to install</a></p>
     </div>
     {# The zero-install path. It is in the nav and the footer and was, until
        now, mentioned on the homepage only as one row of the capability table
@@ -65,7 +78,10 @@
        tag, so the pinned hash covers the whole page and every markup edit
        demands a re-pin. That was written here once, and moving the automated
        test count re-pinned the CSP. #}
-    <p class="hero-actions-note">&ldquo;Try a sample capture&rdquo; runs in your browser: it parses the file on your own machine, uploads nothing and installs nothing.</p>
+    <div class="hero-try">
+      <a href="{{ get_url(path='@/analyze/_index.md') }}" class="btn btn-secondary btn-small">Try a sample capture &rarr;</a>
+      <p class="hero-try-note">Runs in your browser: it parses the file on your own machine, uploads nothing and installs nothing.</p>
+    </div>
   </div>
 
 </section>
