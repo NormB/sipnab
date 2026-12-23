@@ -95,6 +95,17 @@ versions. The exceptions are the `[[vcon.rule]]` and `[[vcon.enrich]]`
 tables: an unknown key in one of them stops the run with exit `1`, naming the
 key and the keys the table accepts. See [`[[vcon.rule]]`](#vconrule).
 
+From 0.5.303, a key that a release renames keeps its old name. sipnab reads
+the old name as the new one and warns on stderr, naming both. In 0.5.302 an
+old name is an unknown key: sipnab warns and ignores it.
+
+```text
+WARN sipnab::config: Config key SECTION.OLD is deprecated: sipnab reads it as SECTION.NEW; rename it in the file
+```
+
+`-D` prints the new name. When a file sets both names, sipnab reads the new
+one and warns that it ignores the old one. No key has an old name yet.
+
 ## Environment variables in values
 
 Any string value may contain `${NAME}`. sipnab substitutes that environment

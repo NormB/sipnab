@@ -6728,7 +6728,7 @@ fn packaging_scripts_reference_existing_paths() -> Result<(), TestError> {
             //
             // `sipnab.js` is NOT here and must keep existing: it is text, the
             // export guard reads it, and its absence is a real failure.
-            const GENERATED: [&str; 9] = [
+            const GENERATED: [&str; 10] = [
                 "website/public",
                 "build/",
                 "target/",
@@ -6739,6 +6739,10 @@ fn packaging_scripts_reference_existing_paths() -> Result<(), TestError> {
                 // pages.yml copies the YANG module here at deploy; yang/ holds
                 // the one committed copy.
                 "website/static/yang",
+                // pages.yml copies the report schemas here at deploy
+                // (scripts/publish-schemas.py); tests/schemas/ holds the one
+                // committed copy.
+                "website/static/schemas",
                 // pages.yml writes the homepage test count here at deploy
                 // (scripts/published-test-count.py); it is never committed.
                 "website/data/test-count.toml",

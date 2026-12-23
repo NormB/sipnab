@@ -1,0 +1,1049 @@
+{
+  "aliases": {},
+  "keys": {
+    "action_limits.address_cooldown_secs": {
+      "default": "`60`",
+      "type": "integer"
+    },
+    "action_limits.default_ban_secs": {
+      "default": "`3600`",
+      "type": "integer"
+    },
+    "action_limits.max_ban_secs": {
+      "default": "`604800`",
+      "type": "integer"
+    },
+    "action_limits.per_caller_per_minute": {
+      "default": "`5`",
+      "type": "integer"
+    },
+    "action_limits.per_minute": {
+      "default": "`10`",
+      "type": "integer"
+    },
+    "actions.tfps": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "api.allowed_hosts": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "api.console": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "api.tls_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "api.tls_client_auth": {
+      "default": "`\"required\"` with `tls_client_ca`, else `\"off\"`",
+      "type": "string"
+    },
+    "api.tls_client_ca": {
+      "default": null,
+      "type": "string"
+    },
+    "api.tls_key": {
+      "default": null,
+      "type": "string"
+    },
+    "capture.bpf_filter": {
+      "default": null,
+      "type": "string"
+    },
+    "capture.buffer": {
+      "default": "`64`",
+      "type": "integer"
+    },
+    "capture.buffer_budget_mb": {
+      "default": "`64`",
+      "type": "integer"
+    },
+    "capture.device": {
+      "default": null,
+      "type": "string"
+    },
+    "capture.drop_methods": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "capture.hep_parse": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "capture.no_rtp": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "capture.node_name": {
+      "default": "hostname",
+      "type": "string"
+    },
+    "capture.only_methods": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "capture.portrange": {
+      "default": "`\"5060-5061\"`",
+      "type": "string"
+    },
+    "capture.promisc": {
+      "default": "`true`",
+      "type": "boolean"
+    },
+    "capture.recording_law_acknowledged": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "capture.snaplen": {
+      "default": "`65535`",
+      "type": "integer"
+    },
+    "capture.ws_ports": {
+      "default": "unset: ports 80, 443, 8080 and 8443",
+      "type": "string"
+    },
+    "crash.backtrace": {
+      "default": "`true`",
+      "type": "boolean"
+    },
+    "crash.core": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "crash.report_dir": {
+      "default": "`$STATE_DIRECTORY` (the first entry), else `~/.local/state/sipnab`",
+      "type": "string"
+    },
+    "crash.reports": {
+      "default": "`true`",
+      "type": "boolean"
+    },
+    "diagnosis.ack_timeout_secs": {
+      "default": "`32.0`",
+      "type": "float"
+    },
+    "diagnosis.cn_suppression_ratio": {
+      "default": "`0.3`",
+      "type": "float"
+    },
+    "diagnosis.duration_asymmetry_pct": {
+      "default": "`5.0`",
+      "type": "float"
+    },
+    "diagnosis.duration_asymmetry_secs": {
+      "default": "`2.0`",
+      "type": "float"
+    },
+    "diagnosis.late_media_ms": {
+      "default": "`500`",
+      "type": "integer"
+    },
+    "diagnosis.no_final_response_secs": {
+      "default": "`180.0`",
+      "type": "float"
+    },
+    "diagnosis.post_dial_delay_secs": {
+      "default": "`11.0`",
+      "type": "float"
+    },
+    "display.autoscroll": {
+      "default": "`true`",
+      "type": "boolean"
+    },
+    "display.color": {
+      "default": "`\"auto\"`",
+      "type": "string"
+    },
+    "display.color_mode": {
+      "default": "`\"method\"`",
+      "type": "string"
+    },
+    "display.csv_columns": {
+      "default": "`\"fixed\"`",
+      "type": "string"
+    },
+    "display.delta_time": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "display.extended_flow": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "display.fold": {
+      "default": "`true`",
+      "type": "boolean"
+    },
+    "display.from_to": {
+      "default": "`\"default\"`",
+      "type": "string"
+    },
+    "display.mouse_capture": {
+      "default": "`true`",
+      "type": "boolean"
+    },
+    "display.payload_limit": {
+      "default": null,
+      "type": "integer"
+    },
+    "display.sdp_display": {
+      "default": "`\"none\"`",
+      "type": "string"
+    },
+    "display.sngrep_mode": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "display.view_filter_detail": {
+      "default": "`\"summary\"`",
+      "type": "string"
+    },
+    "display.visible_columns": {
+      "default": "all columns",
+      "type": "array of strings"
+    },
+    "filter.expression": {
+      "default": null,
+      "type": "string"
+    },
+    "filter.from": {
+      "default": null,
+      "type": "string"
+    },
+    "filter.to": {
+      "default": null,
+      "type": "string"
+    },
+    "filters": {
+      "default": null,
+      "type": "table"
+    },
+    "fleet.advertise_url": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.answer_asks": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "fleet.call_push": {
+      "default": "`exceptions` with a `spool_key_file`, else `none`",
+      "type": "string"
+    },
+    "fleet.center_file": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.drill_history": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "fleet.drill_max_mib": {
+      "default": "`64` (`DEFAULT_MAX_MIB`)",
+      "type": "integer"
+    },
+    "fleet.exception_max_per_sec": {
+      "default": "`10` (`DEFAULT_EXCEPTION_MAX_PER_SEC`)",
+      "type": "integer"
+    },
+    "fleet.heartbeat_secs": {
+      "default": "`30` (`DEFAULT_HEARTBEAT_SECS`)",
+      "type": "integer"
+    },
+    "fleet.history_hours": {
+      "default": "`24` (`DEFAULT_HISTORY_HOURS`)",
+      "type": "integer"
+    },
+    "fleet.mcp_tools": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "fleet.report_ca_file": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.report_token_file": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.report_url": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.rollup_secs": {
+      "default": "`60` (`DEFAULT_ROLLUP_SECS`)",
+      "type": "integer"
+    },
+    "fleet.spool_dir": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.spool_key_file": {
+      "default": null,
+      "type": "string"
+    },
+    "fleet.spool_max_files": {
+      "default": "`2880`",
+      "type": "integer"
+    },
+    "g729.auto_install": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "g729.tables": {
+      "default": "`g729-tables.bin` beside the user config file",
+      "type": "string"
+    },
+    "hep.allow": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "hep.listen": {
+      "default": null,
+      "type": "string"
+    },
+    "hep.send_queue_mib": {
+      "default": "`64`",
+      "type": "integer"
+    },
+    "hep.send_timeout_secs": {
+      "default": "`3`",
+      "type": "integer"
+    },
+    "hep.tls_ca": {
+      "default": null,
+      "type": "string"
+    },
+    "hep.tls_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "hep.tls_extra_ca": {
+      "default": null,
+      "type": "string"
+    },
+    "hep.tls_key": {
+      "default": null,
+      "type": "string"
+    },
+    "journal.dir": {
+      "default": "`/var/lib/sipnab/journal`",
+      "type": "string"
+    },
+    "keybindings.autoscroll": {
+      "default": "`\"A\"`",
+      "type": "string"
+    },
+    "keybindings.clear_calls": {
+      "default": "`\"F5\"`",
+      "type": "string"
+    },
+    "keybindings.column_selector": {
+      "default": "`\"F10\"`",
+      "type": "string"
+    },
+    "keybindings.extended_flow": {
+      "default": "`\"F4\"`",
+      "type": "string"
+    },
+    "keybindings.filter": {
+      "default": "`\"F7\"`",
+      "type": "string"
+    },
+    "keybindings.filter_detail": {
+      "default": "`\"F\"`",
+      "type": "string"
+    },
+    "keybindings.help": {
+      "default": "`\"F1\"`",
+      "type": "string"
+    },
+    "keybindings.pause": {
+      "default": "`\"p\"`",
+      "type": "string"
+    },
+    "keybindings.quit": {
+      "default": "`\"q\"`",
+      "type": "string"
+    },
+    "keybindings.save": {
+      "default": "`\"F2\"`",
+      "type": "string"
+    },
+    "keybindings.search": {
+      "default": "`\"/\"`",
+      "type": "string"
+    },
+    "keybindings.settings": {
+      "default": "`\"F8\"`",
+      "type": "string"
+    },
+    "limits.api_max_rows": {
+      "default": "`1000`",
+      "type": "integer"
+    },
+    "limits.api_rate_limit_per_peer": {
+      "default": "`100`",
+      "type": "integer"
+    },
+    "limits.dialog_limit": {
+      "default": "`100000`",
+      "type": "integer"
+    },
+    "limits.exec_queue_depth": {
+      "default": "`100`",
+      "type": "integer"
+    },
+    "limits.hep_rate_limit": {
+      "default": "`50000`",
+      "type": "integer"
+    },
+    "limits.idle_compact_after_secs": {
+      "default": "`600`",
+      "type": "integer"
+    },
+    "limits.keep_messages_per_idle_dialog": {
+      "default": "`20`",
+      "type": "integer"
+    },
+    "limits.lint_max_per_rule": {
+      "default": "`25`",
+      "type": "integer"
+    },
+    "limits.max_audio_bytes": {
+      "default": "`1073741824`",
+      "type": "integer"
+    },
+    "limits.max_audio_frames": {
+      "default": "unset",
+      "type": "integer"
+    },
+    "limits.max_capture_sources": {
+      "default": "`65536`",
+      "type": "integer"
+    },
+    "limits.max_grouped_messages": {
+      "default": "`200000`",
+      "type": "integer"
+    },
+    "limits.max_groups": {
+      "default": "`100000`",
+      "type": "integer"
+    },
+    "limits.max_gunzip_bytes": {
+      "default": "`1073741824`",
+      "type": "integer"
+    },
+    "limits.max_header_line": {
+      "default": "`8192`",
+      "type": "integer"
+    },
+    "limits.max_headers_per_message": {
+      "default": "`200`",
+      "type": "integer"
+    },
+    "limits.max_lost_sequences": {
+      "default": "`1000`",
+      "type": "integer"
+    },
+    "limits.max_messages_per_dialog": {
+      "default": "`500`",
+      "type": "integer"
+    },
+    "limits.max_metadata_file_bytes": {
+      "default": "`2147483648`",
+      "type": "integer"
+    },
+    "limits.max_reassembly": {
+      "default": "`10000`",
+      "type": "integer"
+    },
+    "limits.max_streams": {
+      "default": "`50000`",
+      "type": "integer"
+    },
+    "limits.max_tcp_buffer": {
+      "default": "`65536`",
+      "type": "integer"
+    },
+    "limits.max_tracked_peers": {
+      "default": "`4096`",
+      "type": "integer"
+    },
+    "limits.mcp_max_body_bytes": {
+      "default": "`4096`",
+      "type": "integer"
+    },
+    "limits.mcp_max_findings": {
+      "default": "`1000`",
+      "type": "integer"
+    },
+    "limits.mcp_max_response_bytes": {
+      "default": "`1048576`",
+      "type": "integer"
+    },
+    "limits.mcp_max_rows": {
+      "default": "`1000`",
+      "type": "integer"
+    },
+    "limits.mcp_max_wait_seconds": {
+      "default": "`60`",
+      "type": "integer"
+    },
+    "limits.mcp_sweep_deadline_ms": {
+      "default": "`30000`",
+      "type": "integer"
+    },
+    "limits.mcp_sweep_max_files": {
+      "default": "`20`",
+      "type": "integer"
+    },
+    "limits.mcp_sweep_max_held_results": {
+      "default": "`16`",
+      "type": "integer"
+    },
+    "limits.mcp_sweep_max_running": {
+      "default": "`4`",
+      "type": "integer"
+    },
+    "limits.mcp_sweep_result_retention_secs": {
+      "default": "`600`",
+      "type": "integer"
+    },
+    "limits.metrics_max_conn": {
+      "default": "`16`",
+      "type": "integer"
+    },
+    "limits.quality_interval_secs": {
+      "default": "`5`",
+      "type": "integer"
+    },
+    "limits.reassembly_ttl_secs": {
+      "default": "`30`",
+      "type": "integer"
+    },
+    "mcp.bundles": {
+      "default": null,
+      "type": "table"
+    },
+    "mcp.output_schemas": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "mcp.tls_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "mcp.tls_client_auth": {
+      "default": "`\"required\"` with `tls_client_ca`, else `\"off\"`",
+      "type": "string"
+    },
+    "mcp.tls_client_ca": {
+      "default": null,
+      "type": "string"
+    },
+    "mcp.tls_key": {
+      "default": null,
+      "type": "string"
+    },
+    "mcp.tools": {
+      "default": "`[\"full\"]`",
+      "type": "array of strings"
+    },
+    "media.codec_ie": {
+      "default": null,
+      "type": "table"
+    },
+    "media.listening_context": {
+      "default": "`\"monotic\"`",
+      "type": "string"
+    },
+    "media.one_way_delay_ms": {
+      "default": null,
+      "type": "float"
+    },
+    "metrics.allowed_hosts": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "metrics.tls_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "metrics.tls_key": {
+      "default": null,
+      "type": "string"
+    },
+    "names.dns_cache_entries": {
+      "default": "`4096`",
+      "type": "integer"
+    },
+    "names.enabled": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "names.hosts_file": {
+      "default": null,
+      "type": "string"
+    },
+    "names.manual": {
+      "default": null,
+      "type": "table"
+    },
+    "names.persist_to_config": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "names.reverse_dns": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "pbx.addresses": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "privilege.chroot": {
+      "default": null,
+      "type": "string"
+    },
+    "privilege.no_priv_drop": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "privilege.user": {
+      "default": "`\"nobody\"`",
+      "type": "string"
+    },
+    "quality.jitter_bad_ms": {
+      "default": "`50.0`",
+      "type": "float"
+    },
+    "quality.jitter_warn_ms": {
+      "default": "`30.0`",
+      "type": "float"
+    },
+    "quality.loss_bad_pct": {
+      "default": "`5.0`",
+      "type": "float"
+    },
+    "quality.loss_warn_pct": {
+      "default": "`1.0`",
+      "type": "float"
+    },
+    "quality.mos_bad": {
+      "default": "`3.0`",
+      "type": "float"
+    },
+    "quality.mos_warn": {
+      "default": "`4.0`",
+      "type": "float"
+    },
+    "quality.rtt_bad_ms": {
+      "default": "`800.0`",
+      "type": "float"
+    },
+    "quality.rtt_warn_ms": {
+      "default": "`300.0`",
+      "type": "float"
+    },
+    "relay.engines": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "relay.ng_engines": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "security.alert": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "security.alert_exec": {
+      "default": null,
+      "type": "string"
+    },
+    "security.business_hours": {
+      "default": null,
+      "type": "string"
+    },
+    "security.exec_pass_env": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "security.findings_history": {
+      "default": "`1000`",
+      "type": "integer"
+    },
+    "security.fraud_destination": {
+      "default": null,
+      "type": "string"
+    },
+    "security.fraud_detect": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "security.fraud_sequential_calls": {
+      "default": "`3`",
+      "type": "integer"
+    },
+    "security.fraud_short_call_secs": {
+      "default": "`3`",
+      "type": "integer"
+    },
+    "security.fraud_volume_min_calls": {
+      "default": "`6`",
+      "type": "integer"
+    },
+    "security.fraud_volume_multiplier": {
+      "default": "`5`",
+      "type": "integer"
+    },
+    "security.fraud_volume_window_secs": {
+      "default": "`60`",
+      "type": "integer"
+    },
+    "security.fraud_wangiri_calls": {
+      "default": "`3`",
+      "type": "integer"
+    },
+    "security.fraud_wangiri_window_secs": {
+      "default": "`60`",
+      "type": "integer"
+    },
+    "security.hep_hmac_window_secs": {
+      "default": "`30`",
+      "type": "integer"
+    },
+    "security.kill_rate_limit": {
+      "default": "`10`",
+      "type": "integer"
+    },
+    "security.kill_response": {
+      "default": "`200`",
+      "type": "integer"
+    },
+    "security.kill_scanner": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "security.kill_scanner_detect_only": {
+      "default": "`false`",
+      "type": "boolean"
+    },
+    "security.reg_flood_threshold": {
+      "default": "`50`",
+      "type": "integer"
+    },
+    "security.reg_flood_transaction_timeout_ms": {
+      "default": "`32000`",
+      "type": "integer"
+    },
+    "security.reg_flood_window_secs": {
+      "default": "`1`",
+      "type": "integer"
+    },
+    "security.scanner_answer_grace_ms": {
+      "default": "`500`",
+      "type": "integer"
+    },
+    "security.scanner_behavioral_probes": {
+      "default": "`10`",
+      "type": "integer"
+    },
+    "security.scanner_enumeration_targets": {
+      "default": "`5`",
+      "type": "integer"
+    },
+    "security.scanner_established_factor": {
+      "default": "`4`",
+      "type": "integer"
+    },
+    "security.scanner_rejected_probes": {
+      "default": "`5`",
+      "type": "integer"
+    },
+    "security.scanner_unanswered_probes": {
+      "default": "`5`",
+      "type": "integer"
+    },
+    "security.scanner_window_secs": {
+      "default": "`5`",
+      "type": "integer"
+    },
+    "sip.active_idle_window_secs": {
+      "default": "`3600`",
+      "type": "integer"
+    },
+    "sip.leg_correlation_window_ms": {
+      "default": "`2000`",
+      "type": "integer"
+    },
+    "sip.th_callid_prefix": {
+      "default": "`\"DLGCH_\"`",
+      "type": "string"
+    },
+    "sip.th_callid_secret": {
+      "default": "none",
+      "type": "string"
+    },
+    "sip.th_callid_secret_file": {
+      "default": "none",
+      "type": "string"
+    },
+    "sip.th_mapping_max": {
+      "default": "`100000`",
+      "type": "integer"
+    },
+    "sip.th_mapping_ttl_secs": {
+      "default": "`300`",
+      "type": "integer"
+    },
+    "sip.xcid_headers": {
+      "default": "`[]`",
+      "type": "array"
+    },
+    "tfps.ctl": {
+      "default": null,
+      "type": "string"
+    },
+    "tfps.db": {
+      "default": null,
+      "type": "string"
+    },
+    "theme.accent": {
+      "default": "`\"magenta\"`",
+      "type": "string"
+    },
+    "theme.background": {
+      "default": "`\"reset\"` (terminal default)",
+      "type": "string"
+    },
+    "theme.bad": {
+      "default": "`\"red\"`",
+      "type": "string"
+    },
+    "theme.border": {
+      "default": "`\"white\"`",
+      "type": "string"
+    },
+    "theme.foreground": {
+      "default": "`\"reset\"`",
+      "type": "string"
+    },
+    "theme.good": {
+      "default": "`\"green\"`",
+      "type": "string"
+    },
+    "theme.header": {
+      "default": "`\"cyan\"`",
+      "type": "string"
+    },
+    "theme.highlight": {
+      "default": null,
+      "type": "string"
+    },
+    "theme.muted": {
+      "default": "`\"dark_gray\"`",
+      "type": "string"
+    },
+    "theme.selected": {
+      "default": "`\"yellow\"`",
+      "type": "string"
+    },
+    "theme.status_bg": {
+      "default": "`\"#303040\"`",
+      "type": "string"
+    },
+    "theme.warning": {
+      "default": "`\"yellow\"`",
+      "type": "string"
+    },
+    "tls.profile": {
+      "default": "`\"hybrid\"`",
+      "type": "string"
+    },
+    "vcon.compress": {
+      "default": "`none`",
+      "type": "string"
+    },
+    "vcon.encrypt_to": {
+      "default": null,
+      "type": "string or array"
+    },
+    "vcon.enrich": {
+      "default": "`[]`",
+      "type": "array of tables"
+    },
+    "vcon.rule": {
+      "default": "`[]`",
+      "type": "array of tables"
+    },
+    "vcon.sign_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon.sign_key": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon.syntax": {
+      "default": "`0.5.0`",
+      "type": "string"
+    },
+    "vcon.uuid_domain": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_fetch.auth_file": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_fetch.ca": {
+      "default": "host bundle",
+      "type": "string"
+    },
+    "vcon_fetch.decrypt_key": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_fetch.extra_ca": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_fetch.kind": {
+      "default": "`\"generic\"`",
+      "type": "string"
+    },
+    "vcon_fetch.max_response_head": {
+      "default": "`65536`",
+      "type": "integer"
+    },
+    "vcon_fetch.max_size": {
+      "default": "`67108864`",
+      "type": "integer"
+    },
+    "vcon_fetch.signer_ca": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_fetch.signer_sha256": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_fetch.timeout": {
+      "default": "`30`",
+      "type": "integer"
+    },
+    "vcon_fetch.url": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.auth_file": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.backoff_cap": {
+      "default": "`300`",
+      "type": "integer"
+    },
+    "vcon_forward.backoff_first": {
+      "default": "`2`",
+      "type": "integer"
+    },
+    "vcon_forward.ca": {
+      "default": "host bundle",
+      "type": "string"
+    },
+    "vcon_forward.content_type": {
+      "default": "`\"application/json\"`",
+      "type": "string"
+    },
+    "vcon_forward.done": {
+      "default": "`<SPOOL_DIR>/delivered`",
+      "type": "string"
+    },
+    "vcon_forward.extra_ca": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.failed": {
+      "default": "`<SPOOL_DIR>/failed`",
+      "type": "string"
+    },
+    "vcon_forward.interval": {
+      "default": "`5`",
+      "type": "integer"
+    },
+    "vcon_forward.kind": {
+      "default": "`\"generic\"`",
+      "type": "string"
+    },
+    "vcon_forward.max_error_body": {
+      "default": "`8192`",
+      "type": "integer"
+    },
+    "vcon_forward.max_response_head": {
+      "default": "`65536`",
+      "type": "integer"
+    },
+    "vcon_forward.replace_url": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.scitt_auth_file": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.scitt_ca": {
+      "default": "host bundle",
+      "type": "string"
+    },
+    "vcon_forward.scitt_issuer": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.scitt_sign_cert": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.scitt_sign_key": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.scitt_url": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_forward.timeout": {
+      "default": "`30`",
+      "type": "integer"
+    },
+    "vcon_forward.url": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_input.key": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_input.signer_ca": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_input.signer_sha256": {
+      "default": null,
+      "type": "string"
+    },
+    "vcon_input.supported_critical": {
+      "default": "`[]`",
+      "type": "array of strings"
+    },
+    "vcon_input.x5u_ca": {
+      "default": null,
+      "type": "string"
+    }
+  }
+}

@@ -536,6 +536,16 @@ impl SipnabMcp {
             .collect()
     }
 
+    /// Every tool this server currently registers, as `tools/list` describes
+    /// it (name, input schema, annotations), sorted by name.
+    /// tests/contract_snapshot_test.rs writes the MCP snapshot from it.
+    #[must_use]
+    pub fn registered_tools(&self) -> Vec<rmcp::model::Tool> {
+        let mut tools = self.tool_router.list_all();
+        tools.sort_by(|a, b| a.name.cmp(&b.name));
+        tools
+    }
+
     /// The registered tools that change a system outside sipnab (see
     /// [`is_action_tool`]), sorted by name. The handshake names these.
     fn action_tool_names(&self) -> Vec<String> {

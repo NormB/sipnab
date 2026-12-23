@@ -1002,6 +1002,22 @@ The file that `-f`/`--config` names does not exist. `{path}` is the path you gav
 
 **Exit code:** 1.
 
+### `Config key {} is deprecated: sipnab reads it as {}; rename it in the file`
+
+The config file sets a key by a name sipnab has since renamed. The first `{}` is the old name and the second is the new one. From 0.5.303, sipnab reads the value as the new key's, and `--dump-config` prints the new name.
+
+**What to do:** Rename the key in the file to the new name.
+
+**Exit code:** None. This is a warning, and the run continues.
+
+### `Config key {} is ignored: it is the old name of {}, which the file sets too`
+
+The config file sets both the old and the new name of a renamed key. The first `{}` is the old name and the second is the new one. sipnab reads the new name's value and drops the old one.
+
+**What to do:** Delete the old name from the file, after you copy its value to the new name if you want that value.
+
+**Exit code:** None. This is a warning, and the run continues.
+
 ### `could not load names file {f}: {e}`
 
 sipnab could not read a names file when it loaded names. A names file is an `/etc/hosts`-format file of IP-to-name mappings from `--names` or `[names] hosts_file`.

@@ -358,6 +358,16 @@
       "why": "shadowing_note in config.rs."
     },
     {
+      "file": "src/config.rs",
+      "call": "warn!(\"{warning}\")",
+      "count": 1,
+      "carries": [
+        "Config key {} is ignored: it is the old name of {}, which the file sets too",
+        "Config key {} is deprecated: sipnab reads it as {}; rename it in the file"
+      ],
+      "why": "Config::parse_toml_with_env in config.rs: each warning is a format! literal in config.rs::migrate_aliases."
+    },
+    {
       "file": "src/app/bootstrap.rs",
       "call": "PlanError::refused(origin, e.to_string())",
       "count": 2,

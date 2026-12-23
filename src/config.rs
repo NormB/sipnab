@@ -485,6 +485,99 @@ pub(crate) fn known_keys() -> &'static HashMap<&'static str, &'static [&'static 
     &KNOWN_KEYS
 }
 
+/// A config key that has a new name.
+///
+/// A file written before the rename still sets the old name. Without this
+/// row the old name would be an unknown key: the file loads, sipnab warns
+/// `Unknown config key` and ignores the setting. With it, sipnab reads the
+/// old key's value as the new key's and warns once, naming the new key, so
+/// the operator can rename it in the file. `--dump-config` prints the keys
+/// as sipnab read them, so it shows the new name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyAlias {
+    /// The old name, `section.key` (or `section` for a whole section).
+    pub old: &'static str,
+    /// The name sipnab reads it as, in the same form; a key `KNOWN_KEYS`
+    /// lists.
+    pub new: &'static str,
+    /// A value the key takes, as TOML, for the test that loads the old name
+    /// (for a section, the lines of its body).
+    pub example: &'static str,
+}
+
+/// Every renamed config key, oldest rename first. A rename adds a row here
+/// in the same change. No key has been renamed yet.
+pub const KEY_ALIASES: &[KeyAlias] = &[];
+
+/// The value at `path` (`section` or `section.key`) of a parsed file, taken
+/// out of it.
+fn take_key(value: &mut toml::Value, path: &str) -> Option<toml::Value> {
+    let table = value.as_table_mut()?;
+    match path.split_once('.') {
+        None => table.remove(path),
+        Some((section, key)) => {
+            let inner = table.get_mut(section)?.as_table_mut()?;
+            let taken = inner.remove(key);
+            if inner.is_empty() && taken.is_some() {
+                table.remove(section);
+            }
+            taken
+        }
+    }
+}
+
+/// Whether a parsed file sets `path` (`section` or `section.key`).
+fn has_key(value: &toml::Value, path: &str) -> bool {
+    match path.split_once('.') {
+        None => value.get(path).is_some(),
+        Some((section, key)) => value.get(section).and_then(|s| s.get(key)).is_some(),
+    }
+}
+
+/// Read each old key name of `aliases` that `value` sets as its new name:
+/// move its value to the new name, or drop it when the file sets the new
+/// name too. Returns one warning per old name met.
+fn migrate_aliases(value: &mut toml::Value, aliases: &[KeyAlias]) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for alias in aliases {
+        if !has_key(value, alias.old) {
+            continue;
+        }
+        let new_set = has_key(value, alias.new);
+        let Some(old) = take_key(value, alias.old) else {
+            continue;
+        };
+        if new_set {
+            warnings.push(format!(
+                "Config key {} is ignored: it is the old name of {}, which the file sets too",
+                alias.old, alias.new
+            ));
+            continue;
+        }
+        let Some(table) = value.as_table_mut() else {
+            continue;
+        };
+        match alias.new.split_once('.') {
+            None => {
+                table.insert(alias.new.to_string(), old);
+            }
+            Some((section, key)) => {
+                let entry = table
+                    .entry(section.to_string())
+                    .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+                if let Some(inner) = entry.as_table_mut() {
+                    inner.insert(key.to_string(), old);
+                }
+            }
+        }
+        warnings.push(format!(
+            "Config key {} is deprecated: sipnab reads it as {}; rename it in the file",
+            alias.old, alias.new
+        ));
+    }
+    warnings
+}
+
 /// Walk a parsed TOML value and collect every key not in the known set
 /// (`key` for root-level, `section.key` within a section).
 ///
@@ -4670,12 +4763,35 @@ impl Config {
     /// # Errors
     /// `content` is not valid TOML.
     pub fn unknown_keys(content: &str) -> Result<Vec<String>, crate::Error> {
-        let value: toml::Value =
+        let mut value: toml::Value =
             toml::from_str(content).map_err(|e| crate::Error::ConfigParse {
                 path: "<inline>".to_string(),
                 source: e,
             })?;
+        // An old name of a renamed key is read, so it is not unknown.
+        migrate_aliases(&mut value, KEY_ALIASES);
         Ok(collect_unknown_keys(&value))
+    }
+
+    /// Every key a file may set, as `section.key`, sorted. A section whose
+    /// keys are the operator's own names (`[filters]`) is listed as
+    /// `section`. tests/contract_snapshot_test.rs writes the configuration
+    /// snapshot from this list.
+    #[must_use]
+    pub fn known_key_paths() -> Vec<String> {
+        let known = known_keys();
+        let mut out: Vec<String> = known
+            .get("")
+            .map(|sections| sections.iter())
+            .into_iter()
+            .flatten()
+            .flat_map(|section| match known.get(section) {
+                Some(keys) => keys.iter().map(|key| format!("{section}.{key}")).collect(),
+                None => vec![(*section).to_string()],
+            })
+            .collect();
+        out.sort();
+        out
     }
 
     /// Load and parse a single config file.
@@ -4761,6 +4877,17 @@ impl Config {
         path: Option<&Path>,
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Config, crate::Error> {
+        Self::parse_toml_with_aliases(content, path, lookup, KEY_ALIASES)
+    }
+
+    /// `parse_toml_with_env` with the renamed keys supplied, so a test can
+    /// read a rename the table does not hold yet.
+    fn parse_toml_with_aliases(
+        content: &str,
+        path: Option<&Path>,
+        lookup: &dyn Fn(&str) -> Option<String>,
+        aliases: &[KeyAlias],
+    ) -> Result<Config, crate::Error> {
         let display = path
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "<inline>".to_string());
@@ -4768,19 +4895,21 @@ impl Config {
         // Parse into a generic TOML value to walk keys. Use `from_str` (full
         // document) rather than `str::parse`, which in toml 1.x parses a single
         // value expression (so `[capture]` would be read as an array).
-        let value: toml::Value =
+        let mut value: toml::Value =
             toml::from_str(content).map_err(|e| crate::Error::ConfigParse {
                 path: display.clone(),
                 source: e,
             })?;
 
+        for warning in migrate_aliases(&mut value, aliases) {
+            tracing::warn!("{warning}");
+        }
         warn_unknown_keys(&value);
 
         // Expanded BEFORE deserialization, so every string-valued setting is
         // covered by one rule rather than by whichever fields somebody
         // remembered to handle. Deserialization then sees the same shapes it
         // always did.
-        let mut value = value;
         expand_env_in_value(&mut value, lookup)
             .map_err(|e| crate::Error::ConfigInvalid(format!("{display}: {e}")))?;
 
@@ -9428,6 +9557,174 @@ pub(crate) mod save_permission_tests {
                 std::fs::read_to_string(&path)?,
                 "# mine\n",
                 "{label}: unchanged"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// A renamed config key still loads under its old name.
+#[cfg(test)]
+mod alias_tests {
+    use super::{Config, KEY_ALIASES, KeyAlias, has_key, known_keys, migrate_aliases};
+
+    type TestError = Box<dyn std::error::Error>;
+
+    /// A file that sets `path` (`section` or `section.key`) to `example`.
+    fn file_setting(path: &str, example: &str) -> String {
+        match path.split_once('.') {
+            Some((section, key)) => format!("[{section}]\n{key} = {example}\n"),
+            None => format!("[{path}]\n{example}\n"),
+        }
+    }
+
+    fn parse(text: &str, aliases: &[KeyAlias]) -> Result<Config, crate::Error> {
+        Config::parse_toml_with_aliases(text, None, &|_| None, aliases)
+    }
+
+    /// Whether `--dump-config`'s TOML for `config` sets `path`.
+    fn dump_sets(config: &Config, path: &str) -> Result<bool, TestError> {
+        let dumped: toml::Value = toml::from_str(&config.dump()?)?;
+        Ok(has_key(&dumped, path))
+    }
+
+    const SNAPLEN: KeyAlias = KeyAlias {
+        old: "capture.snap_length",
+        new: "capture.snaplen",
+        example: "1500",
+    };
+
+    #[test]
+    fn an_old_key_is_read_as_its_new_name() -> Result<(), TestError> {
+        let config = parse("[capture]\nsnap_length = 1500\n", &[SNAPLEN])?;
+        assert_eq!(
+            config.capture.snaplen,
+            Some(1500),
+            "the old name set snaplen"
+        );
+        assert!(
+            dump_sets(&config, "capture.snaplen")?,
+            "--dump-config shows the new name"
+        );
+        assert!(
+            !dump_sets(&config, "capture.snap_length")?,
+            "--dump-config does not show the old name"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_warning_names_the_new_key() -> Result<(), TestError> {
+        let mut value: toml::Value = toml::from_str("[capture]\nsnap_length = 1500\n")?;
+        let warnings = migrate_aliases(&mut value, &[SNAPLEN]);
+        assert_eq!(
+            warnings,
+            [
+                "Config key capture.snap_length is deprecated: sipnab reads it as capture.snaplen; rename it in the file"
+            ],
+            "one warning, naming both keys"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_new_name_wins_when_a_file_sets_both() -> Result<(), TestError> {
+        let text = "[capture]\nsnap_length = 1500\nsnaplen = 9000\n";
+        let config = parse(text, &[SNAPLEN])?;
+        assert_eq!(
+            config.capture.snaplen,
+            Some(9000),
+            "the new name's value is read"
+        );
+        let mut value: toml::Value = toml::from_str(text)?;
+        let warnings = migrate_aliases(&mut value, &[SNAPLEN]);
+        assert_eq!(warnings.len(), 1, "one warning: {warnings:?}");
+        assert!(
+            warnings[0].contains("is ignored"),
+            "the old key is said to be ignored: {warnings:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_renamed_section_is_read_whole() -> Result<(), TestError> {
+        let alias = KeyAlias {
+            old: "capturing",
+            new: "capture",
+            example: "snaplen = 1500",
+        };
+        let config = parse("[capturing]\nsnaplen = 1500\n", &[alias])?;
+        assert_eq!(
+            config.capture.snaplen,
+            Some(1500),
+            "the old section set snaplen"
+        );
+        assert!(
+            !dump_sets(&config, "capturing")?,
+            "--dump-config does not show the old section"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_without_old_names_is_untouched() -> Result<(), TestError> {
+        let mut value: toml::Value = toml::from_str("[capture]\nsnaplen = 9000\n")?;
+        let before = value.clone();
+        assert!(
+            migrate_aliases(&mut value, &[SNAPLEN]).is_empty(),
+            "no warning"
+        );
+        assert_eq!(value, before, "the file is read as written");
+        Ok(())
+    }
+
+    /// Each row of [`KEY_ALIASES`]: the old name is no known key of its own,
+    /// the new one is; a file setting the old name loads as the same file
+    /// setting the new name, is not reported unknown, and `--dump-config`
+    /// shows the new name.
+    #[test]
+    fn every_alias_loads_its_old_name_as_the_new_one() -> Result<(), TestError> {
+        let known = known_keys();
+        let is_known = |path: &str| match path.split_once('.') {
+            Some((section, key)) => known.get(section).is_some_and(|keys| keys.contains(&key)),
+            None => known
+                .get("")
+                .is_some_and(|sections| sections.contains(&path)),
+        };
+        for alias in KEY_ALIASES {
+            assert!(
+                !is_known(alias.old),
+                "{}: the old name is still a known key",
+                alias.old
+            );
+            assert!(
+                is_known(alias.new),
+                "{}: the new name {} is no known key",
+                alias.old,
+                alias.new
+            );
+            let old_file = file_setting(alias.old, alias.example);
+            let new_file = file_setting(alias.new, alias.example);
+            assert_eq!(
+                Config::unknown_keys(&old_file)?,
+                Vec::<String>::new(),
+                "{}: the old name is reported unknown",
+                alias.old
+            );
+            let old = parse(&old_file, KEY_ALIASES)?;
+            let new = parse(&new_file, KEY_ALIASES)?;
+            assert_eq!(
+                old.dump()?,
+                new.dump()?,
+                "{}: loads as {} does",
+                alias.old,
+                alias.new
+            );
+            assert!(
+                dump_sets(&old, alias.new)?,
+                "{}: --dump-config shows {}",
+                alias.old,
+                alias.new
             );
         }
         Ok(())

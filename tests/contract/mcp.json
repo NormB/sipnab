@@ -1,0 +1,2093 @@
+{
+  "tools": {
+    "actions_revert": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "all": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": false
+      }
+    },
+    "aggregate_dialogs": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "filter": {
+            "type": "string"
+          },
+          "group_by": {
+            "type": "string"
+          },
+          "named": {
+            "type": "string"
+          },
+          "top_n": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_by"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "analyze_vcon": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "container": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "container_base64": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "await_condition": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "filter": {
+            "type": "string"
+          },
+          "poll_interval_ms": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filter"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "build_evidence_package": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "filename": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_ids",
+          "filename"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "cancel_find_in_captures": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "capture_health": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "sample_seconds": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sample_seconds"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "capture_status": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "check_codec_negotiation": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "compare_captures": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "type": "string"
+          },
+          "b": {
+            "type": "string"
+          },
+          "dimensions": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "top_n": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "a",
+          "b"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "compare_dialogs": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id_a": {
+            "type": "string"
+          },
+          "call_id_b": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id_a",
+          "call_id_b"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "decode_evidence": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "field": {
+            "default": null,
+            "type": "string"
+          },
+          "frame_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame_ref"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "decode_ng": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "frame_ref": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame_ref"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "describe_endpoint": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "ip": {
+            "default": null,
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "user": {
+            "default": null,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "diagnose_registration": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "evaluate_expectations": {
+      "arguments": {
+        "$defs": {
+          "ExpectRule": {
+            "properties": {
+              "grounded_only": {
+                "type": "boolean"
+              },
+              "metric": {
+                "type": "string"
+              },
+              "min_sample": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "op": {
+                "$ref": "#/$defs/Op"
+              },
+              "scope": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "metric",
+              "op",
+              "value"
+            ],
+            "type": "object"
+          },
+          "Op": {
+            "oneOf": [
+              {
+                "const": ">=",
+                "type": "string"
+              },
+              {
+                "const": ">",
+                "type": "string"
+              },
+              {
+                "const": "<=",
+                "type": "string"
+              },
+              {
+                "const": "<",
+                "type": "string"
+              },
+              {
+                "const": "==",
+                "type": "string"
+              },
+              {
+                "const": "!=",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "rules": {
+            "default": null,
+            "items": {
+              "$ref": "#/$defs/ExpectRule"
+            },
+            "type": "array"
+          },
+          "rules_toml": {
+            "default": null,
+            "type": "string"
+          },
+          "suppression_file": {
+            "default": null,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "explain_attribution": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "explain_response_code": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "code": {
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "explain_rule": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "rule_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "rule_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "export_audio": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "dst": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "session": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "src": {
+            "type": "string"
+          },
+          "ssrc": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "filename"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "export_capture": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "filename": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "export_vcon": {
+      "arguments": {
+        "$defs": {
+          "VconMedia": {
+            "oneOf": [
+              {
+                "const": "inline",
+                "type": "string"
+              },
+              {
+                "const": "omit",
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/VconMedia"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "named": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "fetch_vcon": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "uuid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "uuid"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": true
+      }
+    },
+    "find_correlated": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "find_in_captures": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "deadline_ms": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "max_files": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "wait_seconds": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filter"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "find_in_captures_status": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "wait_seconds": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "find_problems": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "fields": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "named": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "fleet_alerts": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "baseline_hours": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "recent_mins": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": true
+      }
+    },
+    "fleet_inventory": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "fleet_traffic": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "group_by": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "member": {
+            "type": "string"
+          },
+          "step_secs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": true
+      }
+    },
+    "generate_fail2ban_rule": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "finding_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "finding_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "generate_repro": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "filename": {
+            "default": null,
+            "type": "string"
+          },
+          "format": {
+            "default": null,
+            "type": "string"
+          },
+          "pin": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "vary": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "generate_wireshark_filter": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "include_media": {
+            "default": null,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "get_call_tree": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "get_capture_report": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "format": {
+            "default": null,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "get_dialog": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "max_messages": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "get_dialog_report": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "format": {
+            "default": null,
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "get_message": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "call_id",
+          "index"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "get_sdp_timeline": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "group_dialogs": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "filter": {
+            "default": null,
+            "type": "string"
+          },
+          "metrics": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "named": {
+            "type": "string"
+          },
+          "top_n": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "by"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "hep_senders": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "limit": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "lint_dialog": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "rulesets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "severity_min": {
+            "type": "string"
+          },
+          "suppression_file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "list_captures": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "list_dialogs": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "fields": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "named": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "list_named_filters": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "list_tls_libraries": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "media_diagnostics": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "open_capture": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "filename": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "filename"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "query_relay": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "changed_since": {
+            "type": "string"
+          },
+          "max_calls": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "problems_only": {
+            "type": "boolean"
+          },
+          "scan": {
+            "type": "boolean"
+          },
+          "sessions": {
+            "type": "boolean"
+          },
+          "verdict": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": true
+      }
+    },
+    "reconcile_orphans": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "default": null,
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "relay_compare": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": true
+      }
+    },
+    "relay_stats": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "names_only": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": true,
+        "read_only": true
+      }
+    },
+    "relay_stats_polled": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "render_ladder": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "rtp_stats": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_mos": {
+            "type": "number"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "min_mos": {
+            "type": "number"
+          },
+          "orphaned": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "runtime_stats": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "sample_seconds": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "save_findings": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "search_by_time": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "fields": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "filter": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "named": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "start"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "search_messages": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "query": {
+            "type": "string"
+          },
+          "regex": {
+            "default": null,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "security_findings": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "since": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "server_capabilities": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "show_evidence": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "max_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "refs"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "shutdown_server": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "discard_unsaved": {
+            "type": "boolean"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "save_to": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "siprec_metadata": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "start_tls_capture": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "flavors": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "libraries": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "stop_tls_capture": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": false,
+        "read_only": false
+      }
+    },
+    "tail_dialogs": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "fields": {
+            "default": null,
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "tfps_ban": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "ttl_secs": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ip"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": false
+      }
+    },
+    "tfps_banned": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "tfps_dropped": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "tfps_labels": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "tfps_status": {
+      "arguments": {
+        "properties": {},
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "tfps_unban": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "ip": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ip"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": false,
+        "idempotent": true,
+        "open_world": true,
+        "read_only": false
+      }
+    },
+    "th_mappings": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "default": null,
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "default": null,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "timeline": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "bucket_seconds": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "top_talkers": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "filter": {
+            "default": null,
+            "type": "string"
+          },
+          "limit": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "named": {
+            "type": "string"
+          },
+          "prefix_digits": {
+            "default": null,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "by"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "triage_call": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "validate_filter": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "expr": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "expr"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "validate_message": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "suppression_file": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "index"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "validate_vcon": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "container": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "vcon_directory_report": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "max_response_bytes": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "directory"
+        ],
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    },
+    "vcon_spool_status": {
+      "arguments": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rule": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "hints": {
+        "destructive": true,
+        "idempotent": false,
+        "open_world": false,
+        "read_only": true
+      }
+    }
+  }
+}

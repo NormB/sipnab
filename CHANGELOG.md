@@ -10,8 +10,36 @@ entry that carries them.
 
 ## [Unreleased]
 
+**Held:** these changes wait for the 0.5.302 release of the capture file fix (#1125); they ship in the release after it.
+
 ### Added
 
+- **Each pull request's `Contract` job compares every surface with the newest release tag.**
+  - Effect: `scripts/contract-diff.py --against REF` reads openapi.json, the report schemas and tests/contract/ at REF and in the work tree.
+  - Effect: A breaking change fails the job; branch protection does not require it.
+  - Docs: [Compare a work tree with a release](docs/stability.md#compare-a-work-tree-with-a-release)
+- **`scripts/contract-diff.py --kind metrics` compares two releases' Prometheus metric families.**
+  - Effect: tests/contract/metrics.json lists each family with its type and labels.
+  - Effect: A removed family, a changed type, or a label removed or added is breaking; a new family is additive.
+  - Docs: [The Prometheus metrics](docs/stability.md#the-prometheus-metrics)
+- **`scripts/contract-diff.py --kind mcp` compares two releases' MCP tools, hints and argument schemas.**
+  - Effect: tests/contract/mcp.json lists every tool a server registers, its four hints and its argument schema.
+  - Effect: A removed tool, a less safe hint or an argument sipnab may now refuse is breaking.
+  - Docs: [The MCP tools](docs/stability.md#the-mcp-tools)
+- **`scripts/contract-diff.py --kind config` compares two releases' configuration keys.**
+  - Effect: tests/contract/config.json lists each key's type and default from the configuration reference, and the old names.
+  - Effect: A removed key, a changed type or a changed default value is breaking; a new or renamed key is additive.
+  - Effect: A renamed key's old name still loads as the new name, with a warning; no key has one yet.
+  - Docs: [The configuration file](docs/stability.md#the-configuration-file)
+- **`scripts/contract-diff.py --kind cli` compares two releases' command lines and exit codes.**
+  - Effect: tests/contract/cli.json lists every flag, its value, default, listed values and environment variable, and each exit code.
+  - Effect: A removed flag, a changed default or a new exit code is breaking; a new optional flag is additive.
+  - Limit: 0.5.303 is the first release with tests/contract/cli.json; older releases have no snapshot to compare.
+  - Docs: [The command line](docs/stability.md#the-command-line)
+- **sipnab.com serves the report schemas at the URLs their `$id` names.**
+  - Was: `https://sipnab.com/schemas/call_report.schema.json` and the other `$id` URLs answered 404.
+  - Effect: The site build copies each `tests/schemas/` schema with an `$id` under sipnab.com to that path.
+  - Docs: [The surfaces the script compares](docs/stability.md#the-surfaces-the-script-compares)
 - **A fleet center drills into its members for calls it does not hold.**
   - Effect: `GET /v1/fleet/dialogs` and `sipnab fleet dialogs` pull each member's new `GET /v1/fleet/drill` at the URL the operator pins.
   - Effect: every member asked is `answered`, `aged_out` or `unreachable`; `partial` marks a missing one, and the command exits 1.
@@ -27,6 +55,11 @@ entry that carries them.
 
 ### Changed
 
+- **`scripts/contract-diff.py` compares request bodies, parameter schemas, schema lists, bounds and `additionalProperties`.**
+  - Was: The script passed a change to any of them as no change.
+  - Effect: It reads a request body or a parameter as a client writes it: sipnab refusing a value it accepted is breaking.
+  - Effect: A changed `not` is breaking, because the script does not compare it.
+  - Docs: [Which changes break a program](docs/stability.md#which-changes-break-a-program)
 - **The MCP tools `fleet_traffic` and `fleet_alerts` need `[fleet] mcp_tools = true`.**
   - Was: `[fleet] center_file` alone let any MCP token of scope `read` read the whole fleet's traffic and alerts.
   - Do: add `mcp_tools = true` beside `center_file` where MCP callers should reach the center.

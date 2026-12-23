@@ -1,0 +1,4006 @@
+{
+  "commands": {
+    "sipnab": {
+      "arguments": [
+        {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<BPF_FILTER>",
+          "values": null
+        }
+      ],
+      "flags": {
+        "--ack-timeout": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--active-idle-window": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--after": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-A",
+          "value": "<N>",
+          "values": null
+        },
+        "--alert": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<CHANNEL>",
+          "values": null
+        },
+        "--alert-exec": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CMD>",
+          "values": null
+        },
+        "--alert-json": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--allow-action": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<TARGET:SURFACE[,SURFACE]>",
+          "values": null
+        },
+        "--allow-coredump": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--analyze": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--api": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ADDR>",
+          "values": null
+        },
+        "--api-accept-archive-passwords": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--api-allow-relay-query": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--api-allow-vcon-fetch": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--api-allowed-host": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<HOST>",
+          "values": null
+        },
+        "--api-console": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
+        "--api-file-root": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--api-key": {
+          "default": null,
+          "env": "SIPNAB_API_KEY",
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<KEY>",
+          "values": null
+        },
+        "--api-max-conn": {
+          "default": "100",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--api-max-rows": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--api-rate-limit-per-peer": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--api-revoked-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--api-signing-key": {
+          "default": null,
+          "env": "SIPNAB_API_SIGNING_KEY",
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<KEY>",
+          "values": null
+        },
+        "--api-signing-key-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--api-tls-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--api-tls-client-auth": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MODE>",
+          "values": [
+            "off",
+            "optional",
+            "required"
+          ]
+        },
+        "--api-tls-client-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--api-tls-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--api-token-ttl": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--archive-password": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PASSWORD>",
+          "values": null
+        },
+        "--archive-password-command": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CMD>",
+          "values": null
+        },
+        "--archive-password-encoding": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ENC>",
+          "values": null
+        },
+        "--archive-password-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--archive-password-stdin": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--autostop": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CONDITION>",
+          "values": null
+        },
+        "--bpf-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--buffer": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-B",
+          "value": "<MIB>",
+          "values": null
+        },
+        "--buffer-budget": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MIB>",
+          "values": null
+        },
+        "--business-hours": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<START-END>",
+          "values": null
+        },
+        "--call-report": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID>",
+          "values": null
+        },
+        "--call-tree": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID>",
+          "values": null
+        },
+        "--calls-only": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-c",
+          "value": null,
+          "values": null
+        },
+        "--capture-profile": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PROFILE>",
+          "values": [
+            "signaling",
+            "full"
+          ]
+        },
+        "--capture-tunnels": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<PORTS>]",
+          "values": null
+        },
+        "--chroot": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--cn-suppression-ratio": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<RATIO>",
+          "values": null
+        },
+        "--color": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<WHEN>",
+          "values": [
+            "auto",
+            "always",
+            "never"
+          ]
+        },
+        "--compare-captures": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<A> <B>",
+          "values": null
+        },
+        "--compare-dialogs": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID-A> <CALL-ID-B>",
+          "values": null
+        },
+        "--compare-dimensions": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<DIMENSIONS>",
+          "values": null
+        },
+        "--completions": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SHELL>",
+          "values": [
+            "bash",
+            "elvish",
+            "fish",
+            "powershell",
+            "zsh"
+          ]
+        },
+        "--config": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-f",
+          "value": "<FILE>",
+          "values": null
+        },
+        "--contact": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATTERN>",
+          "values": null
+        },
+        "--content-deny-header": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<NAME>",
+          "values": null
+        },
+        "--content-deny-tombstone": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--cores": {
+          "default": "1",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--correlate": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID>",
+          "values": null
+        },
+        "--count": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-n",
+          "value": "<N>",
+          "values": null
+        },
+        "--count-by": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIMENSION>",
+          "values": null
+        },
+        "--delta-time": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--device": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-d",
+          "value": "<IFACE>",
+          "values": null
+        },
+        "--dialog-track": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<METHOD>",
+          "values": null
+        },
+        "--digest-leak": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--dns-cache-entries": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--drop-method": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<METHOD>",
+          "values": null
+        },
+        "--dtls-keylog": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--dtmf-cleartext": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--dump-config": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-D",
+          "value": null,
+          "values": null
+        },
+        "--duration": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DURATION>",
+          "values": null
+        },
+        "--duration-asymmetry-pct": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PCT>",
+          "values": null
+        },
+        "--duration-asymmetry-secs": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--endpoint-ip": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<IP>",
+          "values": null
+        },
+        "--endpoint-user": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<USER>",
+          "values": null
+        },
+        "--evidence-out": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATH|->",
+          "values": null
+        },
+        "--exec-pass-env": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<NAME>",
+          "values": null
+        },
+        "--exec-queue-depth": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--exec-rate-limit": {
+          "default": "10",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--expect": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--export-audio": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID>",
+          "values": null
+        },
+        "--export-audio-dst": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<IP:PORT>",
+          "values": null
+        },
+        "--export-audio-out": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--export-audio-session": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--export-audio-src": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<IP:PORT>",
+          "values": null
+        },
+        "--export-audio-ssrc": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SSRC>",
+          "values": null
+        },
+        "--export-vcon": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID>",
+          "values": null
+        },
+        "--export-vcon-dir": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--export-vcon-when": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<EXPR>",
+          "values": null
+        },
+        "--fail2ban": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--filter": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<EXPR>",
+          "values": null
+        },
+        "--find-in-files": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<PATH>",
+          "values": null
+        },
+        "--findings-history": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--fleet-report-ca-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--fleet-report-token-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--fleet-report-url": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<URL>",
+          "values": null
+        },
+        "--fleet-spool-dir": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--fraud-destination": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ISO,...>",
+          "values": null
+        },
+        "--fraud-detect": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--fraud-sequential-calls": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--fraud-short-call": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--fraud-volume-min-calls": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--fraud-volume-multiplier": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--fraud-volume-window": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--fraud-wangiri-calls": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--fraud-wangiri-window": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--from": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATTERN>",
+          "values": null
+        },
+        "--from-to-mode": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MODE>",
+          "values": [
+            "default",
+            "host-port",
+            "user",
+            "user-host-port"
+          ]
+        },
+        "--full": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--g729-tables": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATH>",
+          "values": null
+        },
+        "--group-by": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FIELD>",
+          "values": null
+        },
+        "--help": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-h",
+          "value": null,
+          "values": null
+        },
+        "--hep-allow": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<ADDR>",
+          "values": null
+        },
+        "--hep-allow-kill": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--hep-auth": {
+          "default": null,
+          "env": "SIPNAB_HEP_AUTH",
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<KEY>",
+          "values": null
+        },
+        "--hep-auth-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--hep-auth-mode": {
+          "default": "plain",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<plain|hmac>",
+          "values": null
+        },
+        "--hep-hmac-window": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--hep-id": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ID>",
+          "values": null
+        },
+        "--hep-listen": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-L",
+          "value": "<ADDR>",
+          "values": null
+        },
+        "--hep-listen-transport": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<udp|tcp|tls>",
+          "values": null
+        },
+        "--hep-parse": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-E",
+          "value": null,
+          "values": null
+        },
+        "--hep-rate-limit": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--hep-rate-limit-per-peer": {
+          "default": "off",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N|auto|off>",
+          "values": null
+        },
+        "--hep-send": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-H",
+          "value": "<ADDR>",
+          "values": null
+        },
+        "--hep-send-queue": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MIB>",
+          "values": null
+        },
+        "--hep-send-timeout": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--hep-send-transport": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<udp|tcp|tls>",
+          "values": null
+        },
+        "--hep-senders": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--hep-silence-warn": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--hep-tls-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--hep-tls-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--hep-tls-extra-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--hep-tls-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--hexdump": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--ignore-case": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-i",
+          "value": null,
+          "values": null
+        },
+        "--input": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": "-I",
+          "value": "<FILE|DIR|GLOB>",
+          "values": null
+        },
+        "--input-name": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<GLOB>",
+          "values": null
+        },
+        "--invert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-v",
+          "value": null,
+          "values": null
+        },
+        "--jitter-bad-ms": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--jitter-warn-ms": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--journal-dir": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--journal-show": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--json": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--json-analyze": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--json-dialogs": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--json-pretty": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--json-stun": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--keylog": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--keylog-fd": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--keylog-watch": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--kill-rate-limit": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--kill-response": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CODE>",
+          "values": null
+        },
+        "--kill-scanner": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--kill-scanner-detect-only": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--kill-spoof": {
+          "default": "auto",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MODE>",
+          "values": [
+            "auto",
+            "raw",
+            "ephemeral"
+          ]
+        },
+        "--kill-target": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": "-K",
+          "value": "<ADDR[:PORT-RANGE]>",
+          "values": null
+        },
+        "--kill-ua": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATTERN>",
+          "values": null
+        },
+        "--late-media-ms": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--leg-correlation-window": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--limit": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-l",
+          "value": "<N>",
+          "values": null
+        },
+        "--limitlen": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-S",
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--line-buffer": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--lint": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--lint-fail-on": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SEVERITY>",
+          "values": null
+        },
+        "--lint-max-per-rule": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--lint-no-suppress": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--lint-suppress-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--loss-bad-pct": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PCT>",
+          "values": null
+        },
+        "--loss-warn-pct": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PCT>",
+          "values": null
+        },
+        "--markdown": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--match": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-e",
+          "value": "<PATTERN>",
+          "values": null
+        },
+        "--max-capture-sources": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--max-grouped-messages": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--max-groups": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--max-gunzip-bytes": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--max-lost-sequences": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--max-metadata-file-bytes": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--max-reassembly": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--max-streams": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--max-tcp-buffer": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--mcp": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--mcp-allow-open-capture": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--mcp-allow-relay-query": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--mcp-allow-save-findings": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--mcp-allow-shutdown": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--mcp-allow-tls-capture": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--mcp-allow-vcon-fetch": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--mcp-allowed-host": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<HOST>",
+          "values": null
+        },
+        "--mcp-audit-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--mcp-bind": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ADDR>",
+          "values": null
+        },
+        "--mcp-evidence-ring": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MIB>",
+          "values": null
+        },
+        "--mcp-file-root": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--mcp-max-body-bytes": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-max-concurrent": {
+          "default": "100",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-max-findings": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-max-response-bytes": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-max-rows": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-max-wait-seconds": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-output-schemas": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<BOOL>]",
+          "values": [
+            "true",
+            "false"
+          ]
+        },
+        "--mcp-rate-limit-per-peer": {
+          "default": "100",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-resource-url": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<URL>",
+          "values": null
+        },
+        "--mcp-revoked-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--mcp-sampling-budget": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PER_HOUR>",
+          "values": null
+        },
+        "--mcp-signing-key": {
+          "default": null,
+          "env": "SIPNAB_MCP_SIGNING_KEY",
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<KEY>",
+          "values": null
+        },
+        "--mcp-signing-key-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--mcp-sweep-deadline-ms": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--mcp-sweep-max-files": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-sweep-max-held-results": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-sweep-max-running": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--mcp-sweep-result-retention-secs": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--mcp-tls-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--mcp-tls-client-auth": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MODE>",
+          "values": [
+            "off",
+            "optional",
+            "required"
+          ]
+        },
+        "--mcp-tls-client-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--mcp-tls-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--mcp-token": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<TOKEN>",
+          "values": null
+        },
+        "--mcp-token-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--mcp-token-ttl": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--mcp-tools": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<LIST>",
+          "values": null
+        },
+        "--mcp-transport": {
+          "default": "stdio",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<TRANSPORT>",
+          "values": [
+            "stdio",
+            "http"
+          ]
+        },
+        "--metrics": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ADDR>",
+          "values": null
+        },
+        "--metrics-allowed-host": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<HOST>",
+          "values": null
+        },
+        "--metrics-auth": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<USER:PASS>",
+          "values": null
+        },
+        "--metrics-auth-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--metrics-max-conn": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--metrics-tls-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--metrics-tls-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--min-free-disk": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SIZE>",
+          "values": null
+        },
+        "--mint-token": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--mos-bad": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MOS>",
+          "values": null
+        },
+        "--mos-warn": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MOS>",
+          "values": null
+        },
+        "--multi-device": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--names": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--nat-issues": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-cli-print": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-config": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-F",
+          "value": null,
+          "values": null
+        },
+        "--no-delta-time": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-dialog": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-final-response-timeout": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--no-fraud-detect": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-hep-parse": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-kill-scanner": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-kill-scanner-detect-only": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-password-prompt": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-priv-drop": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-promisc": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-p",
+          "value": null,
+          "values": null
+        },
+        "--no-reassembly": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-resolve": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-reverse-dns": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-rotate": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-rtp": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-sngrep-mode": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--no-tui": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-N",
+          "value": null,
+          "values": null
+        },
+        "--node-name": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<NAME>",
+          "values": null
+        },
+        "--notes": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--on-dialog-exec": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CMD>",
+          "values": null
+        },
+        "--on-quality-exec": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CMD>",
+          "values": null
+        },
+        "--one-way": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--one-way-delay": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--only-method": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<METHOD>",
+          "values": null
+        },
+        "--output": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-O",
+          "value": "<FILE>",
+          "values": null
+        },
+        "--panic-selftest": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--payload-limit": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--pcap-export-mode": {
+          "default": "raw",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MODE>",
+          "values": [
+            "decrypted",
+            "encrypted+dsb",
+            "raw"
+          ]
+        },
+        "--pcapng": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--pdd-threshold": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--plugin": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<PATH>",
+          "values": null
+        },
+        "--portrange": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<RANGE>",
+          "values": null
+        },
+        "--prefix-digits": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--print-yang-module": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--priv-drop": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--problems": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--proto-number": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--quality-interval": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECONDS>",
+          "values": null
+        },
+        "--quality-threshold": {
+          "default": "3.0",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MOS>",
+          "values": null
+        },
+        "--quiet": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-q",
+          "value": null,
+          "values": null
+        },
+        "--quiet-bad-parse": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-x",
+          "value": null,
+          "values": null
+        },
+        "--rates-by": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIMENSION>",
+          "values": null
+        },
+        "--reassembly-ttl": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--recommend-block": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIALECT>",
+          "values": [
+            "fail2ban",
+            "nftables",
+            "iptables",
+            "all"
+          ]
+        },
+        "--recursive": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--redact": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--redact-keep-prefix": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--redact-key-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--redact-map": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--reg-flood": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--reg-flood-threshold": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--reg-flood-transaction-timeout": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--reg-flood-window": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--relay-compare": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID>",
+          "values": null
+        },
+        "--relay-holdings": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--relay-holdings-max": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALLS>",
+          "values": null
+        },
+        "--relay-previous-engine": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--relay-sessions": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--relay-sessions-call": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID>",
+          "values": null
+        },
+        "--relay-sessions-problems-only": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--relay-sessions-verdict": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<VERDICT>",
+          "values": [
+            "never_received",
+            "stalled",
+            "flowing",
+            "not_reported"
+          ]
+        },
+        "--relay-stats": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--relay-stats-call": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CALL-ID>",
+          "values": null
+        },
+        "--relay-stats-interval": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECONDS>",
+          "values": null
+        },
+        "--relay-stats-list": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--replay": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--report": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--resolve": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--retain-audio": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--reverse-dns": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--revert-actions": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<all|ACTION_ID>",
+          "values": null
+        },
+        "--rotate": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-R",
+          "value": null,
+          "values": null
+        },
+        "--rtp": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--rtpengine-control": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ADDR>",
+          "values": null
+        },
+        "--rtpengine-engine": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<MEDIA LOW-HIGH CONTROL>",
+          "values": null
+        },
+        "--rtpengine-ng-engine": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<[HOMER-ID] LISTEN-NG>",
+          "values": null
+        },
+        "--rtpengine-trust-sdp-address": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CONTROL-PORT>",
+          "values": null
+        },
+        "--rtpproxy-control": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ADDR:PORT>",
+          "values": null
+        },
+        "--rtt-bad-ms": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--rtt-warn-ms": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--run-provenance-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--sandbox": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MODE>",
+          "values": [
+            "off",
+            "best-effort",
+            "required"
+          ]
+        },
+        "--scanner-answer-grace": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MS>",
+          "values": null
+        },
+        "--scanner-behavioral-probes": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--scanner-enumeration-targets": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--scanner-established-factor": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--scanner-rejected-probes": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--scanner-unanswered-probes": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--scanner-window": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--seccomp": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MODE>",
+          "values": [
+            "off",
+            "log",
+            "enforce"
+          ]
+        },
+        "--setup-caps": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--short-calls": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--show-empty": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--show-frame": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<POINTER>",
+          "values": null
+        },
+        "--since": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<RFC3339>",
+          "values": null
+        },
+        "--single-line": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--slow-setup": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--snaplen": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--sngrep-mode": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--split": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<CONDITION>",
+          "values": null
+        },
+        "--split-keep": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--srtp-keys": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--stir-shaken": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--strip-secrets": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<OUTPUT>",
+          "values": null
+        },
+        "--stun": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--syslog": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--tag": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<TAG>",
+          "values": null
+        },
+        "--talkers": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BY>",
+          "values": null
+        },
+        "--telephone-event": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-t",
+          "value": null,
+          "values": null
+        },
+        "--text-dump": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-T",
+          "value": null,
+          "values": null
+        },
+        "--tfps-ctl": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATH>",
+          "values": null
+        },
+        "--th-mappings": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--timeline": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "[<SECONDS>]",
+          "values": null
+        },
+        "--tls-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-k",
+          "value": "<FILE>",
+          "values": null
+        },
+        "--tls-lockon-window": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<RECORDS>",
+          "values": null
+        },
+        "--tls-profile": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PROFILE>",
+          "values": [
+            "hybrid",
+            "cnsa2"
+          ]
+        },
+        "--to": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATTERN>",
+          "values": null
+        },
+        "--token-audience": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<AUDIENCE>",
+          "values": [
+            "api",
+            "mcp",
+            "fleet"
+          ]
+        },
+        "--token-id": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<ID>",
+          "values": null
+        },
+        "--token-members": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<PATTERNS>",
+          "values": null
+        },
+        "--token-scope": {
+          "default": "full",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SCOPE>",
+          "values": [
+            "full",
+            "metrics",
+            "read",
+            "actions",
+            "admin",
+            "audio",
+            "inventory",
+            "fleet-report",
+            "fleet-admin",
+            "fleet-drill"
+          ]
+        },
+        "--top": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<N>",
+          "values": null
+        },
+        "--tshark-filter": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<EXPR>",
+          "values": null
+        },
+        "--tui-audit-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--ua": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATTERN>",
+          "values": null
+        },
+        "--until": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<RFC3339>",
+          "values": null
+        },
+        "--uprobe-backend": {
+          "default": "tracefs",
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<NAME>",
+          "values": [
+            "tracefs",
+            "bpf"
+          ]
+        },
+        "--uprobe-flavor": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<NAME>",
+          "values": [
+            "openssl",
+            "wolfssl"
+          ]
+        },
+        "--uprobe-flavour": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<NAME>",
+          "values": [
+            "openssl",
+            "wolfssl"
+          ]
+        },
+        "--uprobe-library": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<PATH>",
+          "values": null
+        },
+        "--uprobe-list": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--uprobe-symbol": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<NAME>",
+          "values": null
+        },
+        "--uprobe-tls": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--user": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<USER>",
+          "values": null
+        },
+        "--vcon-audio-fetch": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-audio-fetch-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-audio-fetch-extra-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-audio-fetch-local": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--vcon-audio-fetch-max-size": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--vcon-audio-fetch-out": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--vcon-digest": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--vcon-fetch": {
+          "default": null,
+          "env": null,
+          "repeated": true,
+          "required": false,
+          "short": null,
+          "value": "<UUID>",
+          "values": null
+        },
+        "--vcon-fetch-auth-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-fetch-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-fetch-decrypt-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-fetch-extra-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-fetch-kind": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<KIND>",
+          "values": [
+            "generic",
+            "vcon-store",
+            "conserver",
+            "vcon-mcp"
+          ]
+        },
+        "--vcon-fetch-max-response-head": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--vcon-fetch-max-size": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--vcon-fetch-out": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--vcon-fetch-overwrite": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--vcon-fetch-signer-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE|system>",
+          "values": null
+        },
+        "--vcon-fetch-signer-sha256": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<HEX>",
+          "values": null
+        },
+        "--vcon-fetch-timeout": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--vcon-fetch-url": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<URL>",
+          "values": null
+        },
+        "--vcon-forward": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SPOOL_DIR>",
+          "values": null
+        },
+        "--vcon-forward-auth": {
+          "default": null,
+          "env": "SIPNAB_VCON_FORWARD_AUTH",
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<HEADER>",
+          "values": null
+        },
+        "--vcon-forward-auth-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-backoff-cap": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--vcon-forward-backoff-first": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--vcon-forward-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-content-type": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<TYPE>",
+          "values": null
+        },
+        "--vcon-forward-done": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--vcon-forward-extra-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-failed": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<DIR>",
+          "values": null
+        },
+        "--vcon-forward-interval": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--vcon-forward-kind": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<KIND>",
+          "values": [
+            "generic",
+            "vcon-store",
+            "conserver"
+          ]
+        },
+        "--vcon-forward-max-error-body": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--vcon-forward-max-response-head": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<BYTES>",
+          "values": null
+        },
+        "--vcon-forward-once": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--vcon-forward-replace-url": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<TEMPLATE>",
+          "values": null
+        },
+        "--vcon-forward-scitt-auth-file": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-scitt-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-scitt-issuer": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<URI>",
+          "values": null
+        },
+        "--vcon-forward-scitt-sign-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-scitt-sign-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-forward-scitt-url": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<URL>",
+          "values": null
+        },
+        "--vcon-forward-timeout": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SECS>",
+          "values": null
+        },
+        "--vcon-forward-url": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<URL>",
+          "values": null
+        },
+        "--vcon-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-max-inline-media": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<MIB>",
+          "values": null
+        },
+        "--vcon-out": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<PATH>",
+          "values": null
+        },
+        "--vcon-resign": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-resign-cert": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-resign-key": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-resign-out": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-signer-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE|system>",
+          "values": null
+        },
+        "--vcon-signer-sha256": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<HEX>",
+          "values": null
+        },
+        "--vcon-spool-status": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<SPOOL_DIR>",
+          "values": null
+        },
+        "--vcon-validate": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE>",
+          "values": null
+        },
+        "--vcon-x5u-ca": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<FILE|system>",
+          "values": null
+        },
+        "--version": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-V",
+          "value": null,
+          "values": null
+        },
+        "--wireshark": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "--word": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-w",
+          "value": null,
+          "values": null
+        },
+        "--write-annotated": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<OUTPUT>",
+          "values": null
+        },
+        "--ws-portrange": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": "<RANGE>",
+          "values": null
+        },
+        "--yang-analyze": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": null,
+          "value": null,
+          "values": null
+        },
+        "-r": {
+          "default": null,
+          "env": null,
+          "repeated": false,
+          "required": false,
+          "short": "-r",
+          "value": null,
+          "values": null
+        }
+      }
+    }
+  },
+  "exit_codes": {
+    "0": "Success",
+    "1": "Runtime failure",
+    "101": "Internal failure",
+    "129": "Stopped by `SIGHUP`, or the terminal of a terminal interface run went away",
+    "130": "Interrupted",
+    "2": "Invalid usage",
+    "3": "A check failed",
+    "4": "Stopped for disk space",
+    "6": "sipnab could not write standard output"
+  }
+}

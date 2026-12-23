@@ -1,9 +1,23 @@
-# Rust targets a test binary builds for, beyond the host. One table per test
-# binary, named as under tests/. The test reads its target from here, and
-# `python3 scripts/check-hook-prerequisites.py tests [NAME...]` checks that the
-# active toolchain has it, before the build (fix: `rustup target add <target>`).
-# No hook runs these tests (CI does); a hook prints their gap as a note.
+# What a single test binary needs beyond `cargo nextest run --test NAME`.
+# One table per test binary, named as under tests/. The test reads its own
+# table, and the tools below read the same entry.
+#
+# targets: Rust targets the test builds for, beyond the host.
+#   `python3 scripts/check-hook-prerequisites.py tests [NAME...]` checks that
+#   the active toolchain has them, before the build (fix: `rustup target add
+#   <target>`). No hook runs these tests (CI does); a hook prints their gap as
+#   a note.
+# build: cargo target selections the test runs that a `--test NAME` build does
+#   not build (--examples, --bins, --example=NAME, --bin=NAME).
+#   scripts/tests-for-paths.py puts a quick job before the test's line that
+#   builds them with the line's own cargo arguments, as CI's shards do
+#   (scripts/parallel-tests.py shard_commands). Features are not given here:
+#   they come from those arguments.
 
 # Builds crates/sipnab-plugin-example the way the plugin docs tell a reader to.
 [plugin_example_test]
 targets = ["wasm32-unknown-unknown"]
+
+# Runs the programs under examples/ as cargo builds them beside sipnab.
+[examples_run_test]
+build = ["--examples"]

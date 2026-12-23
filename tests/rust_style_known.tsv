@@ -497,7 +497,7 @@ AssertWithoutMessage	tests/release_delivery_test.rs	7
 AssertWithoutMessage	tests/release_gate_visibility_test.rs	1
 AssertWithoutMessage	tests/release_surface_test.rs	16
 AssertWithoutMessage	tests/released_port_scan_test.rs	6
-AssertWithoutMessage	tests/repo_hygiene_test.rs	5
+AssertWithoutMessage	tests/repo_hygiene_test.rs	3
 AssertWithoutMessage	tests/reproducible_build_test.rs	3
 AssertWithoutMessage	tests/resource_bounds_test.rs	2
 AssertWithoutMessage	tests/retention_limits_test.rs	2

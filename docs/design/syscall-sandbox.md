@@ -612,7 +612,7 @@ Reporting means three things:
    implemented".
 2. A field in the batch summary and in `capture_health` — the same structural
    discipline the rest of that response follows: a code, not a free string
-   ([`src/mcp/server.rs:3690-3700`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3690-L3700)<!-- "// That machine's traffic is confidential" -->).
+   ([`src/mcp/server.rs:3700-3710`](https://github.com/NormB/sipnab/blob/main/src/mcp/server.rs#L3700-L3710)<!-- "// That machine's traffic is confidential" -->).
 3. **`--require-sandbox`**, which turns degradation into a refusal. Opt-in,
    never the default, for the operator who would rather not capture than capture
    unsandboxed. Without this flag there is no way to express that preference; with

@@ -359,6 +359,43 @@ fn every_example_runs_as_its_comment_documents() -> Result<(), TestError> {
     Ok(())
 }
 
+/// What this test needs built before it runs, from `.config/test-toolchain.toml`,
+/// the one place it is declared. `scripts/tests-for-paths.py` reads the same
+/// entry and puts a `cargo build <the line's own cargo arguments> --examples`
+/// job before this test's quick line (TESTS-FOR-PATHS-EXAMPLES-NOT-BUILT: the
+/// line it printed failed in every fresh worktree, because a `--test` build
+/// does not build the examples).
+fn declared_build() -> Result<Vec<String>, TestError> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/.config/test-toolchain.toml");
+    let table: toml::Table = toml::from_str(&std::fs::read_to_string(path)?)?;
+    let build = table
+        .get("examples_run_test")
+        .and_then(|entry| entry.get("build"))
+        .and_then(toml::Value::as_array)
+        .ok_or_else(|| format!("{path} declares no build for examples_run_test"))?;
+    build
+        .iter()
+        .map(|v| {
+            v.as_str().map(str::to_owned).ok_or_else(|| {
+                format!("{path}: an examples_run_test build entry is not a string").into()
+            })
+        })
+        .collect()
+}
+
+/// The examples this test runs are declared as a build to run first, so the
+/// selector's quick line for this test builds them in a fresh worktree.
+#[test]
+fn the_examples_it_runs_are_declared_as_a_build_to_run_first() -> Result<(), TestError> {
+    let build = declared_build()?;
+    assert!(
+        build.iter().any(|b| b == "--examples"),
+        ".config/test-toolchain.toml must declare `build = [\"--examples\"]` for \
+         examples_run_test, or the selector's line fails in a fresh worktree; got {build:?}"
+    );
+    Ok(())
+}
+
 /// The command parser reads continuations, `text` fences, `sudo` and pipes
 /// the way the comments use them.
 #[test]

@@ -1,0 +1,273 @@
+{
+  "metrics": {
+    "sipnab_calls_active": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_capture_backpressure_blocks_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_capture_incomplete_ip_datagrams_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_capture_interface_dropped_packets_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_capture_invalid_timestamps_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_capture_kernel_dropped_packets_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_capture_packets_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_capture_quality_degraded": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_capture_queue_depth_packets": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_capture_snapped_frames_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_capture_sources": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_capture_sources_max": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_capture_sources_refused_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_capture_undecodable_frames_total": {
+      "labels": [
+        "reason"
+      ],
+      "type": "counter"
+    },
+    "sipnab_capture_undecoded_fraction": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_diagnosis_total": {
+      "labels": [
+        "type"
+      ],
+      "type": "counter"
+    },
+    "sipnab_dialogs_active": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_dialogs_total": {
+      "labels": [
+        "state"
+      ],
+      "type": "counter"
+    },
+    "sipnab_fleet_report_failed_files": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_fleet_report_last_delivered_timestamp_seconds": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_fleet_report_oldest_waiting_seconds": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_fleet_report_token_expires_timestamp_seconds": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_fleet_report_waiting": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_fleet_report_waiting_call_batches": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_fleet_report_waiting_files": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_hep_datagrams_received_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_hep_datagrams_refused_total": {
+      "labels": [
+        "reason"
+      ],
+      "type": "counter"
+    },
+    "sipnab_hep_export_dropped_total": {
+      "labels": [
+        "reason"
+      ],
+      "type": "counter"
+    },
+    "sipnab_hep_export_failures_total": {
+      "labels": [
+        "kind"
+      ],
+      "type": "counter"
+    },
+    "sipnab_hep_export_packets_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_hep_export_queue_depth": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_hep_export_queued_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_hep_export_reconnects_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_hep_export_replayed_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_hep_senders": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_jitter_ms": {
+      "labels": [],
+      "type": "histogram"
+    },
+    "sipnab_kill_responses_sent_total": {
+      "labels": [
+        "mode"
+      ],
+      "type": "counter"
+    },
+    "sipnab_loss_percent": {
+      "labels": [],
+      "type": "histogram"
+    },
+    "sipnab_mcp_tool_calls_total": {
+      "labels": [
+        "tool",
+        "outcome"
+      ],
+      "type": "counter"
+    },
+    "sipnab_mcp_tool_duration_seconds": {
+      "labels": [
+        "tool"
+      ],
+      "type": "histogram"
+    },
+    "sipnab_mcp_tool_response_bytes_total": {
+      "labels": [
+        "tool"
+      ],
+      "type": "counter"
+    },
+    "sipnab_messages_total": {
+      "labels": [
+        "method"
+      ],
+      "type": "counter"
+    },
+    "sipnab_mos": {
+      "labels": [],
+      "type": "histogram"
+    },
+    "sipnab_nat_ice_role_conflicts": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_nat_lapsed_turn_allocation_streams": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_nat_lapsed_turn_allocations": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_nat_unanswered_requests": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_pdd_seconds": {
+      "labels": [],
+      "type": "histogram"
+    },
+    "sipnab_reassembly_timeouts_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_responses_total": {
+      "labels": [
+        "code"
+      ],
+      "type": "counter"
+    },
+    "sipnab_rtp_streams_active": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_rtp_streams_total": {
+      "labels": [
+        "status"
+      ],
+      "type": "counter"
+    },
+    "sipnab_security_alerts_total": {
+      "labels": [
+        "type"
+      ],
+      "type": "counter"
+    },
+    "sipnab_th_callid_legs": {
+      "labels": [
+        "status"
+      ],
+      "type": "gauge"
+    },
+    "sipnab_th_callid_undecoded_with_peer": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_th_mapping_events_total": {
+      "labels": [
+        "outcome"
+      ],
+      "type": "counter"
+    },
+    "sipnab_th_mappings_expired_total": {
+      "labels": [],
+      "type": "counter"
+    },
+    "sipnab_th_mappings_held": {
+      "labels": [],
+      "type": "gauge"
+    },
+    "sipnab_th_mappings_pending": {
+      "labels": [],
+      "type": "gauge"
+    }
+  }
+}
