@@ -11019,6 +11019,114 @@
         ]
       }
     },
+    "/v1/fleet/drill": {
+      "get": {
+        "description": "A fleet center's question for the calls of a time window this member still holds: a Call-ID, a filter, or both, in a window of at most a day. The answer lists each dialog found as this member's own `GET /v1/dialogs/{call_id}` answer, from memory first and then, with `[fleet] drill_history` on, from the capture files this run writes with `-O` and `--split`, read up to `[fleet] drill_max_mib`. A dialog found in a capture file is marked `capture_files`, with `unfilled: [\"media\"]` when the files hold no RTP of it.\n\nOnly a token of scope `fleet-drill` reaches this route, and it reaches nothing else; `full`, `actions` and `admin` do not. A server that checks no credentials answers 403. `complete` is false, with each reason in `incomplete`, whenever something the window could hold was left out; `status` is `aged_out` when nothing was found and the window ends before anything this member holds.",
+        "operationId": "get_fleet_drill",
+        "parameters": [
+          {
+            "description": "The window's start, RFC 3339: dialogs that began at this time or\nlater. Required.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The window's end, RFC 3339: dialogs that began before it. Required;\nat most a day after `from`.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Call-ID asked for. `call_id`, `filter` or both.",
+            "in": "query",
+            "name": "call_id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A filter expression the dialogs must match (docs/filter-dsl.md).",
+            "in": "query",
+            "name": "filter",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The most dialogs the answer lists, 1 to 100. Default 20.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The member's answer: `status`, `holds`, `dialogs`, `matched`, `history`, `complete` and `incomplete`."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "A parameter is refused; the detail names it."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No bearer credential, or one that is not of scope `fleet-drill`."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This server checks no credentials, so it cannot tell a fleet center's token."
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Over the per-source-IP rate limit of 100 requests per second."
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fleet drill-down into this member",
+        "tags": [
+          "operations"
+        ]
+      }
+    },
     "/v1/hep/senders": {
       "get": {
         "description": "The HEP listener's sender roster: each sender keyed by the capture id it claims and the address it sent from, with its admitted packet count, when it was first and last heard, its idle seconds and whether it has been silent for the `--hep-silence-warn` threshold; the addresses the listener refused, with counts by reason; and refusal totals by reason that nothing evicts.\n\nThe capture id is the sender's claim, never proven, and every row says so in `identity`. A run with no HEP listener answers 200 with `listening: false` and a note, never an empty roster that would read as \"nobody is sending\".\n\nRequires a full-scope token: sender addresses describe the estate.",

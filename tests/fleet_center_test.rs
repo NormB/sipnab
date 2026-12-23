@@ -60,6 +60,10 @@ struct Center {
     /// Its log lines, as they come.
     log: std::sync::mpsc::Receiver<String>,
     /// Its log lines up to the one that says where it serves.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only the Linux sandbox test reads it")
+    )]
     early: Vec<String>,
 }
 

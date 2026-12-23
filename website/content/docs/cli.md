@@ -2713,6 +2713,8 @@ This applies to root runs and to unprivileged runs set up with
 - `sipnab --mint-token --token-id alice-2026 --api-signing-key-file /etc/sipnab/signing.key --api-token-ttl 3600` — mint a signed bearer token with a fixed id (for later revocation) and a 1-hour TTL, then exit
 - `sipnab --mint-token --token-scope metrics --token-id prom-scraper --api-signing-key-file /etc/sipnab/signing.key --api-token-ttl 86400` — mint a scrape-only token for Prometheus: it reaches `/metrics`, and every `/v1/` route refuses it
 - `sipnab --mint-token --token-scope full --token-id ops-oncall --api-signing-key-file /etc/sipnab/signing.key` — the default scope, stated explicitly: full access to the REST API surface
+- `sipnab --mint-token --token-audience fleet --token-scope inventory --token-members 'edge-*' --token-id reader-east --api-signing-key-file /etc/sipnab/center.signing` — mint a fleet center's reader that sees the members whose name starts with `edge-` and no other
+- `sipnab --mint-token --token-audience fleet --token-scope full --token-members edge-a,edge-b --token-id noc-east --api-signing-key-file /etc/sipnab/center.signing` — the same for two named members, with their call records and drill-downs
 
 ### What `--hep-send` sends
 

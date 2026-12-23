@@ -3941,6 +3941,70 @@ address is never in `senders`. The counts cover the listener's whole run.
 record its configuration at start. The MCP tool `fleet_inventory` returns the
 same fields and values.
 
+### GET /v1/fleet/drill
+
+The calls of a time window this instance still holds, for the
+[drill-down of a fleet center](@/docs/fleet.md#drill-into-a-call-the-center-does-not-hold).
+New in 0.5.303.
+
+It needs a token of scope `fleet-drill`, minted with this instance's own key,
+and no other scope reaches it. An instance that checks no credentials answers
+`403`.
+
+| Parameter | Value |
+|---|---|
+| `from` | The window's start, an RFC 3339 time. Required. |
+| `to` | The window's end, not included, at most a day after `from`. Required. |
+| `call_id` | A Call-ID. Give `call_id`, `filter` or both. |
+| `filter` | A [filter expression](@/docs/filter-dsl.md) the dialogs must match. |
+| `limit` | The most dialogs the answer lists, 1 to 100. Default 20. |
+
+**curl:**
+
+```bash
+curl -s -H "Authorization: Bearer $SIPNAB_DRILL_TOKEN" \
+  "http://127.0.0.1:8080/v1/fleet/drill?call_id=1-1966%4010.0.2.20&from=2016-11-26T14:52:00Z&to=2016-11-26T15:00:00Z" | jq .
+```
+
+**Response** (from a run on 2026-12-23 of a development build that read
+[`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap). The page shows four of the fields of
+`dialog`):
+
+```json
+{
+  "schema_version": 1,
+  "status": "answered",
+  "holds": {
+    "memory_since": "2016-11-26T14:52:59.666393Z"
+  },
+  "dialogs": [
+    {
+      "source": "memory",
+      "call_id": "1-1966@10.0.2.20",
+      "dialog": {
+        "call_id": "1-1966@10.0.2.20",
+        "state": "Completed",
+        "method": "INVITE",
+        "msg_count": 6
+      }
+    }
+  ],
+  "matched": 1,
+  "complete": false,
+  "incomplete": [
+    "this member holds calls from 2016-11-26T14:52:59Z on; the window starts before it"
+  ]
+}
+```
+
+- `status` is `answered`, or `aged_out` when the instance found nothing and the
+  window ends before anything it holds.
+- `dialog` is the answer of `GET /v1/dialogs/:call_id` for that call. `source`
+  is `memory`, or `capture_files` for a call read from the files
+  `[fleet] drill_history` keeps.
+- `complete` is `false` when something in the window can be missing, and
+  `incomplete` says why.
+
 ### GET /v1/stats
 
 Aggregate statistics across all dialogs and streams, including PDD percentiles.
@@ -6124,6 +6188,10 @@ tokens with the center's `--signing-key-file`.
 | `GET /v1/fleet/correlated` | `full` | `member`, `call_id`, `window_secs` | The other legs of one call |
 | `GET /v1/fleet/traffic` | `inventory` | `from`, `to`, `member`, `group_by`, `step_secs`, `limit` | Rollups grouped |
 | `GET /v1/fleet/alerts` | `inventory` | `recent_mins`, `baseline_hours` | The alerts, each with `since` |
+| `GET /v1/fleet/dialogs` (from 0.5.303) | `full` | `from`, `to`, `call_id`, `filter`, `limit`, `member`; or `drill_id`; `wait_secs` | A drill-down: every member asked, with its status and the calls it found |
+| `GET /v1/fleet/audit` (from 0.5.303) | `admin` | `from`, `to`, `limit` (at most 1000) | The drill-downs asked, newest first |
+| `GET /v1/fleet/asks` (from 0.5.303) | `fleet-report` | `wait` (at most 60) | The asks that wait for this member |
+| `POST /v1/fleet/answers` (from 0.5.303) | `fleet-report` | JSON body: `kind`, `id`, and `answer` or `refused` | `taken`, `status` |
 | `GET /v1/inventory` | `inventory` | none | The center's build, process, settings and counts |
 | `GET /metrics` | `metrics` | none | The center's series, Prometheus text format |
 | `GET /healthz` | none | none | `200` while the process answers |

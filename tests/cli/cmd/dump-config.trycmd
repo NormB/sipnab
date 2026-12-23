@@ -1,6 +1,6 @@
 ```
 $ sipnab --dump-config
-sipnab v[..]
+sipnab v0.5.301 (a2e823b0-dirty) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,vcon,opus,archive,g729,fleet-store
 
 # No config file loaded (defaults only)
 [capture]
@@ -72,6 +72,7 @@ engines = []
 ng_engines = []
 
 [fleet]
+mcp_tools = false
 
 [tls]
 
