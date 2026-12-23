@@ -658,6 +658,7 @@ pub const FLAGS: &[(&str, Link)] = &[
         Link::Key("media", "one_way_delay_ms", Merge::Override),
     ),
     ("output", Link::Input),
+    ("packet-buffered", Link::PerRun),
     ("panic-selftest", Link::Action),
     (
         "payload-limit",

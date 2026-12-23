@@ -3304,7 +3304,7 @@ pub struct CaptureQualityJson {
     pub interface_dropped_packets: u64,
     /// Captured packets that did not reach the output: a stop left them
     /// behind, or `-O` could not be written. Known once the capture ended.
-    pub lost_packets: u64,
+    pub unwritten_packets: u64,
     /// Packets whose pcap timestamp was unusable and were stamped with the
     /// wall clock instead. Timing figures for this run are unreliable.
     pub invalid_timestamps: u64,
@@ -3375,7 +3375,7 @@ impl From<crate::output::prometheus::CaptureQuality> for CaptureQualityJson {
         Self {
             kernel_dropped_packets: q.kernel_dropped_packets,
             interface_dropped_packets: q.interface_dropped_packets,
-            lost_packets: q.lost_packets,
+            unwritten_packets: q.unwritten_packets,
             invalid_timestamps: q.invalid_timestamps,
             undecodable_frames: q.undecodable_frames,
             snapped_frames: q.snapped_frames,
@@ -17289,7 +17289,7 @@ mod tests {
         for field in [
             "kernel_dropped_packets",
             "interface_dropped_packets",
-            "lost_packets",
+            "unwritten_packets",
             "invalid_timestamps",
             // The fourth channel: frames that arrived intact and that no
             // decoder here could read. Without it a reader cannot tell a
@@ -17346,7 +17346,7 @@ mod tests {
                 ..Default::default()
             },
             CaptureQuality {
-                lost_packets: 1,
+                unwritten_packets: 1,
                 ..Default::default()
             },
             CaptureQuality {

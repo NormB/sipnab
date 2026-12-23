@@ -348,7 +348,7 @@ moves work *toward* the thing that is already the limit.
 
 **Hand-vectorizing is a dead end because the hot loop is not arithmetic.** The
 per-packet cost is dominated by a `memcpy` and an allocation
-([`capture/live.rs:1189`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1189)<!-- "pkt.data.to_vec()," -->: `pkt.data.to_vec()`), a
+([`capture/live.rs:1209`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1209)<!-- "pkt.data.to_vec()," -->: `pkt.data.to_vec()`), a
 hash lookup, and pointer chasing through the stores. There is no scalar inner
 loop for SIMD to widen.
 

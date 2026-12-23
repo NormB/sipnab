@@ -458,7 +458,7 @@ impl PrometheusMetrics {
 ///   before libpcap ever saw it. **A bigger buffer cannot recover these**;
 ///   the link is faster than the host can accept, so the answer is at the
 ///   NIC, the driver, or the mirror configuration.
-/// * `lost_packets` — libpcap had the packet and the output does not: the
+/// * `unwritten_packets` — libpcap had the packet and the output does not: the
 ///   stop gave up on it, or a write failed. Give the stop its time, or the
 ///   output its disk.
 /// * `invalid_timestamps` — the pcap timestamp was unusable and the packet
@@ -485,7 +485,7 @@ pub struct CaptureQuality {
     /// Packets libpcap had captured that did not reach the output: left in the
     /// capture buffer or in sipnab's queue by a stop that could not wait for
     /// them, or not written to `-O`. Known once the capture has ended.
-    pub lost_packets: u64,
+    pub unwritten_packets: u64,
     /// Packets whose pcap timestamp was corrupt and were stamped with the
     /// wall clock instead. Non-zero means the run's timing analysis is
     /// unreliable even where no packet was lost.
@@ -587,7 +587,7 @@ impl CaptureQuality {
             Self {
                 kernel_dropped_packets,
                 interface_dropped_packets,
-                lost_packets: crate::capture::lost_packets(),
+                unwritten_packets: crate::capture::unwritten_packets(),
                 invalid_timestamps: crate::capture::live::INVALID_PCAP_TIMESTAMPS
                     .load(std::sync::atomic::Ordering::Relaxed),
                 undecodable_frames: crate::capture::undecodable_frames(),
@@ -638,7 +638,7 @@ impl CaptureQuality {
     pub fn degraded(&self) -> bool {
         self.kernel_dropped_packets > 0
             || self.interface_dropped_packets > 0
-            || self.lost_packets > 0
+            || self.unwritten_packets > 0
             || self.invalid_timestamps > 0
     }
 }
@@ -1186,14 +1186,14 @@ pub fn format_metrics(metrics: &PrometheusMetrics) -> String {
     out.push('\n');
     write_help_type(
         &mut out,
-        "sipnab_capture_lost_packets_total",
+        "sipnab_capture_unwritten_packets_total",
         "Captured packets a stop left behind or -O did not take",
         "counter",
     );
     let _ = writeln!(
         out,
-        "sipnab_capture_lost_packets_total {}",
-        metrics.capture_quality.lost_packets
+        "sipnab_capture_unwritten_packets_total {}",
+        metrics.capture_quality.unwritten_packets
     );
     out.push('\n');
     write_help_type(
@@ -2702,7 +2702,7 @@ mod tests {
             capture_quality: CaptureQuality {
                 kernel_dropped_packets: 11,
                 interface_dropped_packets: 22,
-                lost_packets: 23,
+                unwritten_packets: 23,
                 invalid_timestamps: 33,
                 undecodable_frames: 0,
                 snapped_frames: 44,
@@ -2721,11 +2721,11 @@ mod tests {
         assert!(output.contains("# TYPE sipnab_capture_interface_dropped_packets_total counter"));
         assert!(output.contains("sipnab_capture_interface_dropped_packets_total 22"));
         assert!(
-            output.contains("# TYPE sipnab_capture_lost_packets_total counter"),
+            output.contains("# TYPE sipnab_capture_unwritten_packets_total counter"),
             "packets lost behind libpcap are a counter of their own: {output}"
         );
         assert!(
-            output.contains("sipnab_capture_lost_packets_total 23"),
+            output.contains("sipnab_capture_unwritten_packets_total 23"),
             "with their own value: {output}"
         );
         assert!(output.contains("# TYPE sipnab_capture_invalid_timestamps_total counter"));

@@ -38,7 +38,7 @@ entry that carries them.
 - **A stop keeps every packet captured before it.**
   - Was: a burst followed at once by `SIGINT` lost its last packets, 212 of 5,000 in one test, and the run said `no drops`.
   - Effect: `SIGINT`, `SIGTERM`, `--duration`, `--autostop duration` and quitting the TUI first write what the kernel and sipnab's queue hold.
-  - Effect: this takes at most three seconds; a second signal, 200 ms or more after the first, ends it at once.
+  - Effect: this takes at most three seconds; a second signal, 200 ms or more after the stop began, ends it at once.
   - Limit: a HEP listener over TCP or TLS still does not wait at a signal for what its peers are sending.
   - Docs: [Record in a script](docs/examples.md#record-in-a-script)
 - **A stop writes the frames a decrypted export still holds.**
@@ -46,7 +46,7 @@ entry that carries them.
   - Docs: [CLI reference](docs/cli-reference.md)
 - **`no drops` covers the whole way from the interface to the `-O` file.**
   - Was: it read the kernel's counters only, so packets lost at the stop, or in a failed write, were in no count.
-  - Effect: a warning says how many packets were lost, and where; `/metrics`, `/v1/stats` and the MCP `stats` tool carry `lost_packets`.
+  - Effect: a warning says how many packets were lost, and where; `/metrics`, `/v1/stats` and the MCP `stats` tool carry `unwritten_packets`.
   - Docs: [Are you dropping packets?](docs/tuning-capture.md#are-you-dropping-packets)
 - **A packet is in the `-O` file within a tenth of a second.**
   - Was: on a quiet link packets stayed in a buffer until others came, and the file often ended in the middle of one.

@@ -241,6 +241,7 @@ static SPECS: &[Spec] = &[
         &[],
     ),
     ("multi-device", Kind::Switch, &[]),
+    ("packet-buffered", Kind::Switch, &[]),
     ("no-rtp", Kind::Switch, &[]),
     ("rtp", Kind::Switch, &[]),
     ("no-promisc", Kind::Switch, &[]),

@@ -7301,11 +7301,18 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "unwritten_packets": {
+            "description": "Captured packets a stop left behind or `-O` did not take.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "kernel_dropped_packets",
           "interface_dropped_packets",
+          "unwritten_packets",
           "invalid_timestamps",
           "undecodable_frames",
           "snapped_frames",

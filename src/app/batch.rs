@@ -5743,7 +5743,10 @@ pub(crate) fn finish_after_duration(
     finish_by: &mut Option<std::time::Instant>,
     now: std::time::Instant,
 ) -> std::ops::ControlFlow<()> {
-    let by = *finish_by.get_or_insert(now + DURATION_FINISH_GRACE);
+    let by = *finish_by.get_or_insert_with(|| {
+        signals::note_stop_begun();
+        now + DURATION_FINISH_GRACE
+    });
     if now >= by {
         std::ops::ControlFlow::Break(())
     } else {
@@ -5986,7 +5989,7 @@ pub(crate) fn drains_on(
 ///
 /// # Side effects
 ///
-/// Logs, and adds what was lost to [`crate::capture::LOST_PACKETS`], which the
+/// Logs, and adds what was lost to [`crate::capture::UNWRITTEN_PACKETS`], which the
 /// metrics and the run record read.
 pub(crate) fn report_capture_end(
     meter: &crate::capture::channel::CaptureMeter,
@@ -5996,7 +5999,7 @@ pub(crate) fn report_capture_end(
     let ends = meter.source_ends();
     let lost = lost_packets(&ends, meter.never_received(), ended, not_written);
     if let Some((count, _)) = &lost {
-        crate::capture::LOST_PACKETS.fetch_add(*count, std::sync::atomic::Ordering::Relaxed);
+        crate::capture::UNWRITTEN_PACKETS.fetch_add(*count, std::sync::atomic::Ordering::Relaxed);
     }
     crate::capture::live::log_capture_end(&ends, lost.as_ref().map(|(_, text)| text.as_str()));
 }

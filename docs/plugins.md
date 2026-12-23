@@ -296,7 +296,7 @@ that plugin would have added. It logs the reason, and the run exits 1. The
 last line of `--json-dialogs` says so as well:
 
 ```json
-{"sipnab_run":{"archives":{"cut_short":false},"capture":{"packets_lost":0},"files":{"given":1,"not_reached":0,"read_in_full":1,"skipped":0,"stopped_early":0},"input_complete":false,"plugins":{"failed":1,"loaded":0,"requested":1},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 requested --plugin(s) did not load; findings they would have contributed are absent"],"retention":{"messages_dropped":0}}}
+{"sipnab_run":{"archives":{"cut_short":false},"capture":{"unwritten_packets":0},"files":{"given":1,"not_reached":0,"read_in_full":1,"skipped":0,"stopped_early":0},"input_complete":false,"plugins":{"failed":1,"loaded":0,"requested":1},"port_gate":{"sip_outside_portrange":0,"sip_outside_ws_ports":0},"reasons":["1 of 1 requested --plugin(s) did not load; findings they would have contributed are absent"],"retention":{"messages_dropped":0}}}
 ```
 
 | Logged reason | Cause | What to do |

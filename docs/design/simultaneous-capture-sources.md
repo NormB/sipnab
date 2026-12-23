@@ -258,7 +258,7 @@ compliant proxy keeps an unanswered INVITE transaction alive.
 *sender's* clock, read from the `TS_SEC`/`TS_USEC` chunks by `parse_hep_v3`
 ([`src/capture/hep.rs:1182`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L1182)<!-- "/// declared length" --> onward) and carried verbatim into `Packet::timestamp`
 by `hep_to_packet` ([`src/capture/hep.rs:134`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L134)<!-- "/// * `hep` —" -->). A live packet's timestamp comes
-from the local kernel (`pcap_ts_to_chrono`, [`src/capture/live.rs:1522`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1522)<!-- "/// [`capture_time`]." -->). Two
+from the local kernel (`pcap_ts_to_chrono`, [`src/capture/live.rs:1623`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1623)<!-- "/// [`capture_time`]." -->). Two
 clocks, no discipline between them. Every figure that subtracts a signaling time
 from a media time — post-dial delay against first RTP, ringback analysis,
 one-way-audio onset — inherits the offset.
@@ -385,7 +385,7 @@ nothing.
 
 **`--count N` is enforced twice, and the run-level copy is the one that holds.**
 Each reader keeps a thread-local counter and stops at `config.count`
-([`src/capture/hep.rs:4094`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4094)<!-- "let mut count: u64" --> and its check; [`src/capture/live.rs:1124`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1124)<!-- "count_limit_reached(self.config.count, self.count)" -->), and the
+([`src/capture/hep.rs:4094`](https://github.com/NormB/sipnab/blob/main/src/capture/hep.rs#L4094)<!-- "let mut count: u64" --> and its check; [`src/capture/live.rs:1144`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1144)<!-- "count_limit_reached(self.config.count, self.count)" -->), and the
 consumer independently breaks at `total_count >= max_count`
 ([`src/app/batch.rs:5217`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5217)<!-- "if let Some(max_count) = capture_config.count && lp.total_count >= max_count" -->). Because each reader gets a clone of the same
 `CaptureConfig`, the per-reader copies are per source, so a member can stop
@@ -417,8 +417,8 @@ blocks at the cap ([`src/capture/channel.rs:398`](https://github.com/NormB/sipna
 on one slot pool with one `CaptureMeter`. A burst on either source blocks the
 other, and the two then fail *differently*: a blocked live reader stops calling
 `pcap_next`, the kernel ring overflows, and libpcap counts it — surfaced by
-`fold_stats` ([`src/capture/live.rs:1471`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1471)<!-- "/// `buffer_mb`" -->) and reported at
-[`src/capture/live.rs:1238`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1238)<!-- "self.tx.meter().note_source_end(SourceEnd {" -->. A blocked HEP listener stops calling `recv_from`, the
+`fold_stats` ([`src/capture/live.rs:1572`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1572)<!-- "/// `buffer_mb`" -->) and reported at
+[`src/capture/live.rs:1258`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1258)<!-- "self.tx.meter().note_source_end(SourceEnd {" -->. A blocked HEP listener stops calling `recv_from`, the
 kernel UDP receive buffer overflows, and **nothing counts it**, because UDP
 reports nothing to a receiver that was not listening. So the same backpressure
 event produces a loud number on one source and silence on the other. The one

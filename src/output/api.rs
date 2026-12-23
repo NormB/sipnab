@@ -6079,7 +6079,7 @@ fn with_capture_identity(
 /// 200 with `{schema_version, dialogs{total,active,completed,failed,
 /// canceled}, streams{total,orphaned}, timing{pdd_p50_ms,pdd_p95_ms,
 /// pdd_p99_ms}, capture_quality{kernel_dropped_packets,
-/// interface_dropped_packets, lost_packets, invalid_timestamps, undecodable_frames,
+/// interface_dropped_packets, unwritten_packets, invalid_timestamps, undecodable_frames,
 /// degraded}}`; the percentiles are `null` when no dialog has a PDD. 401/503
 /// from the guard.
 ///
@@ -6304,7 +6304,7 @@ async fn get_stats(
         "capture_quality": {
             "kernel_dropped_packets": quality.kernel_dropped_packets,
             "interface_dropped_packets": quality.interface_dropped_packets,
-            "lost_packets": quality.lost_packets,
+            "unwritten_packets": quality.unwritten_packets,
             "invalid_timestamps": quality.invalid_timestamps,
             "undecodable_frames": quality.undecodable_frames,
             "snapped_frames": quality.snapped_frames,
@@ -8184,7 +8184,7 @@ pub mod schema {
         /// Packets the interface dropped.
         pub interface_dropped_packets: u64,
         /// Captured packets a stop left behind or `-O` did not take.
-        pub lost_packets: u64,
+        pub unwritten_packets: u64,
         /// Frames carrying a timestamp that could not be believed.
         pub invalid_timestamps: u64,
         /// Frames sipnab could not decode at all.
@@ -13889,7 +13889,7 @@ mod tests {
         for field in [
             "kernel_dropped_packets",
             "interface_dropped_packets",
-            "lost_packets",
+            "unwritten_packets",
             "invalid_timestamps",
             // Frames that arrived intact and decoded to nothing. A zero
             // dialog count means opposite things with and without this.

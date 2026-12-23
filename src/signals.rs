@@ -37,11 +37,11 @@ struct SignalFlags {
     /// requested in code is not counted: a signal is what a user sends to
     /// end the hook wait at teardown.
     stops: AtomicU64,
-    /// When the first stop signal arrived, in milliseconds of
-    /// [`monotonic_ms`]; 0 before it.
+    /// When the stop was first asked for, by a signal or in code, in
+    /// milliseconds of [`monotonic_ms`]; 0 before it.
     first_stop_ms: AtomicU64,
-    /// Set when a stop signal repeats the first one [`REPEAT_WINDOW_MS`] or
-    /// more after it: what the stop still drains is given up.
+    /// Set when a stop signal comes [`REPEAT_WINDOW_MS`] or more after the stop
+    /// was first asked for: what the stop still drains is given up.
     insisted: AtomicBool,
 }
 
@@ -73,6 +73,17 @@ impl SignalFlags {
         {
             self.insisted.store(true, Ordering::SeqCst);
         }
+    }
+
+    /// Date a stop that no signal asked for, so that the first signal after it
+    /// counts as the second request it is.
+    fn note_stop_begun(&self, now_ms: u64) {
+        let _ = self.first_stop_ms.compare_exchange(
+            0,
+            now_ms.max(1),
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
     }
 
     /// Whether a second stop signal followed the first.
@@ -174,6 +185,7 @@ fn monotonic_ms() -> u64 {
 /// requests, ending in [`LOW_DISK_EXIT_CODE`]. `reason` is printed on stderr
 /// as the process exits ([`low_disk_reason`]).
 pub fn request_low_disk_stop(reason: String) {
+    note_stop_begun();
     FLAGS.request_low_disk_stop(reason);
 }
 
@@ -196,6 +208,7 @@ pub fn shutdown_requested() -> bool {
 /// Sets the same flag as the SIGINT/SIGTERM handler so all threads
 /// that check `shutdown_requested` will see it.
 pub fn request_shutdown() {
+    note_stop_begun();
     FLAGS.request_shutdown();
 }
 
@@ -206,6 +219,7 @@ pub fn request_shutdown() {
 /// when its terminal reports that it has gone, which a process whose
 /// terminal is not its controlling terminal sees with no SIGHUP at all.
 pub fn request_hangup() {
+    note_stop_begun();
     FLAGS.request_hangup();
 }
 
@@ -271,8 +285,15 @@ pub fn stop_signal_count() -> u64 {
     FLAGS.stop_signal_count()
 }
 
-/// Whether a second stop signal followed the first, 200 ms or more after it.
-/// The first stop drains what was already captured; the second gives that up.
+/// Say that a stop began that no signal asked for: `--duration`,
+/// `--autostop`, or one of the requests above. A signal during its drain then
+/// ends it, as a second signal does.
+pub(crate) fn note_stop_begun() {
+    FLAGS.note_stop_begun(monotonic_ms());
+}
+
+/// Whether a stop signal came 200 ms or more after the stop was first asked
+/// for. The first stop drains what was already captured; this gives that up.
 #[must_use]
 pub fn stop_insisted() -> bool {
     FLAGS.stop_insisted()
@@ -327,6 +348,18 @@ mod tests {
             flags.stop_insisted(),
             "measured from the first, not the last"
         );
+    }
+
+    #[test]
+    fn the_first_signal_after_a_stop_begun_in_code_insists() {
+        // `--duration` ran out, or the TUI quit, and the user presses Ctrl-C.
+        let flags = SignalFlags::new();
+        flags.note_stop_begun(5_000);
+        flags.note_stop_begun(5_900);
+        assert!(!flags.stop_insisted(), "no signal, nothing given up");
+        flags.note_stop_signal(5_000 + REPEAT_WINDOW_MS);
+        assert!(flags.stop_insisted(), "dated from the first request");
+        assert_eq!(flags.stop_signal_count(), 1, "only the signal is counted");
     }
 
     #[test]

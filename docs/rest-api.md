@@ -4064,7 +4064,7 @@ console.log(`PDD p50: ${timing.pdd_p50_ms}ms, p95: ${timing.pdd_p95_ms}ms`);
   "capture_quality": {
     "kernel_dropped_packets": 0,
     "interface_dropped_packets": 0,
-    "lost_packets": 0,
+    "unwritten_packets": 0,
     "invalid_timestamps": 0,
     "undecodable_frames": 0,
     "snapped_frames": 0,
@@ -4306,7 +4306,7 @@ The four counters stay apart because their remedies disagree:
 - **`interface_dropped_packets`** — the NIC or its driver discarded the packet
   before libpcap saw it. Look at the NIC, the driver or the mirror. **A bigger
   buffer cannot recover these.**
-- **`lost_packets`** — libpcap had the packet and the output does not. A stop
+- **`unwritten_packets`** — libpcap had the packet and the output does not. A stop
   left it behind, or sipnab could not write it to `-O`. It moves when the capture
   ends. See [Are you dropping packets?](tuning-capture.md#are-you-dropping-packets).
 - **`invalid_timestamps`** — the pcap timestamp was unusable. So the packet

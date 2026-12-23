@@ -3984,8 +3984,9 @@ INFO sipnab::capture::live: Live capture on 'eth0' finished: 5000 packets, no dr
 - **One stop signal is enough, with no pause before it.** sipnab reads what
   the kernel and its own queue still hold, writes it and closes the file.
   - That takes well under a second, and at most three.
-  - A second signal ends it at once, and so gives up the rest. One within 200 ms
-    of the first counts as the same signal, because `timeout` sends its signal
+  - A second signal ends it at once, and so gives up the rest. So does the first
+    one while a run past its `--duration` still writes. A signal within 200 ms
+    of the start of the stop is part of it, because `timeout` sends its signal
     twice.
   - Releases up to 0.5.301 lost the packets of the last moment, and still said
     `no drops`. With one of those, wait 0.1 s before the signal.

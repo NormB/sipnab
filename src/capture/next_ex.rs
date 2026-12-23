@@ -46,7 +46,8 @@ pub(crate) enum NextEx {
     Timeout,
     /// Return code -1: libpcap reports an error through `pcap_geterr`.
     Error,
-    /// Return code -2: end of a savefile, or `pcap_breakloop` on a live handle.
+    /// Return code -2 with no packet delivered: end of a savefile, or
+    /// `pcap_breakloop` on a live handle.
     End,
 }
 
@@ -79,7 +80,16 @@ pub(crate) fn classify(retcode: c_int, header: *const PacketHeader, data: *const
             _ => NextEx::Undelivered,
         },
         0 => NextEx::Timeout,
-        -2 => NextEx::End,
+        // `pcap_breakloop` can arrive while libpcap hands a packet over. The
+        // read then ends as broken with the packet already delivered: libpcap
+        // has taken it out of its buffer, so it is here or nowhere.
+        -2 => match (
+            NonNull::new(header.cast_mut()),
+            NonNull::new(data.cast_mut()),
+        ) {
+            (Some(header), Some(data)) => NextEx::Packet(header, data),
+            _ => NextEx::End,
+        },
         _ => NextEx::Error,
     }
 }
@@ -89,8 +99,8 @@ pub(crate) fn classify(retcode: c_int, header: *const PacketHeader, data: *const
 ///
 /// # Safety
 ///
-/// Whatever `read` stores in the two out-pointers when it returns 1 or more
-/// with both non-null must describe `caplen` readable bytes of packet data and
+/// Whatever `read` stores in the two out-pointers when it returns 1 or more,
+/// or -2, with both non-null must describe `caplen` readable bytes of packet data and
 /// one valid header, and both must stay valid and unmodified for `'a`.
 /// `pcap_next_ex` guarantees this until the next call on the same handle,
 /// which [`next_packet`] enforces by borrowing the capture for `'a`.
@@ -236,6 +246,26 @@ mod tests {
             "pcap_next_ex returned 1 but left the data pointer null: libpcap's \
              netmap module does this for every packet its filter rejects, and \
              copying it reads caplen bytes from address 0"
+        );
+        Ok(())
+    }
+
+    /// A read broken off while its packet was handed over still has the packet.
+    /// libpcap's TPACKET_V2 reader checks the break flag after each packet, so
+    /// every break during a drain cost one.
+    #[test]
+    fn a_broken_read_that_delivered_a_packet_is_that_packet() -> Result<(), TestError> {
+        let header = stale_header();
+        let byte = 0u8;
+        assert_eq!(
+            classify(-2, &header, &byte),
+            NextEx::Packet(NonNull::from(&header), NonNull::from(&byte)),
+            "the packet left libpcap's buffer with this read"
+        );
+        assert_eq!(
+            classify(-2, &header, std::ptr::null()),
+            NextEx::End,
+            "the header alone describes an older packet"
         );
         Ok(())
     }

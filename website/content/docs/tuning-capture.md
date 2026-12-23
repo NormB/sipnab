@@ -134,9 +134,9 @@ sum of the two does not say which fix applies.
 The REST API and MCP report the same pair on the capture-quality object:
 
 - `kernel_dropped_packets` and `interface_dropped_packets`.
-- `lost_packets` counts the captured packets a stop left behind or `-O` did
+- `unwritten_packets` counts the captured packets a stop left behind or `-O` did
   not take. It moves when the capture ends. In Prometheus it is
-  `sipnab_capture_lost_packets_total`.
+  `sipnab_capture_unwritten_packets_total`.
 - They sit beside the `invalid_timestamps`, `undecodable_frames` and
   snapped-frame counts. Those make up the rest of a capture's quality.
 - See [`GET /v1/stats`](@/docs/api.md#get-v1-stats).

@@ -145,10 +145,10 @@ pub struct RunIntegrity {
     /// ended inside a member. Its later members are not in the run.
     pub archives_cut_short: bool,
     /// Captured packets that did not reach the output, from
-    /// [`crate::capture::lost_packets`]. A fact, not a failure: the second stop
+    /// [`crate::capture::unwritten_packets`]. A fact, not a failure: the second stop
     /// signal that causes most of them was asked for, and a failed write exits
     /// 1 by itself.
-    pub packets_lost: u64,
+    pub unwritten_packets: u64,
     /// SIP messages skipped because both ports were outside `--portrange`,
     /// from [`crate::pipeline::portrange_skip_report`].
     ///
@@ -185,7 +185,7 @@ impl RunIntegrity {
     #[must_use]
     pub fn is_degraded(&self) -> bool {
         !self.input_complete()
-            || self.packets_lost > 0
+            || self.unwritten_packets > 0
             || self.retention_messages_dropped > 0
             || self.sip_outside_portrange > 0
             || self.sip_outside_ws_ports > 0
@@ -223,11 +223,11 @@ impl RunIntegrity {
                 self.plugins_failed, self.plugins_requested,
             ));
         }
-        if self.packets_lost > 0 {
+        if self.unwritten_packets > 0 {
             out.push(format!(
                 "{} captured packet(s) did not reach the output; the run stopped before \
                  it had read or written them",
-                self.packets_lost,
+                self.unwritten_packets,
             ));
         }
         if self.retention_messages_dropped > 0 {
@@ -305,7 +305,7 @@ impl RunIntegrity {
                     "cut_short": self.archives_cut_short,
                 },
                 "capture": {
-                    "packets_lost": self.packets_lost,
+                    "unwritten_packets": self.unwritten_packets,
                 },
                 "port_gate": {
                     "sip_outside_portrange": self.sip_outside_portrange,
@@ -570,7 +570,7 @@ pub fn snapshot() -> RunIntegrity {
         plugins_failed: PLUGINS_FAILED.load(Ordering::Relaxed),
         retention_messages_dropped: RETENTION_MESSAGES_DROPPED.load(Ordering::Relaxed),
         archives_cut_short: ARCHIVES_CUT_SHORT.load(Ordering::Relaxed),
-        packets_lost: crate::capture::lost_packets(),
+        unwritten_packets: crate::capture::unwritten_packets(),
         // Read from the pipeline's own tallies rather than copied into this
         // module: the run summary, `--analyze` and the vCon note read the same
         // two, so no surface can count a different number.

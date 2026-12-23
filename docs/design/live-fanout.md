@@ -307,7 +307,7 @@ to answer is what replaces the merge's replay of a schedule known only at EOF.
 ### Instruments
 
 `KERNEL_DROPPED` / `IFACE_DROPPED`
-([`live.rs:1425`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1425)<!-- "/// Packets dropped" -->) are the loss counters;
+([`live.rs:1526`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1526)<!-- "/// Packets dropped" -->) are the loss counters;
 `sipnab_capture_queue_depth_packets` and
 `sipnab_capture_backpressure_blocks_total` are the regime discriminator
 ([section 3, "What widening CAPTURE buys, exactly"](#3-what-widening-capture-buys-exactly)).
@@ -326,7 +326,7 @@ any measurement, and either failing writes nothing:
 - **Drop-instrument calibration.** The top rung is run once with a 2 MiB ring and
   **both** `_quality_degraded == 1` and `kernel_dropped > 0` are required,
   because `pcap_stats` failure is swallowed at `debug!`
-  ([`live.rs:1103`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1103)<!-- "Err(e) => tracing::debug!("pcap_stats" -->) while the default level is `info`
+  ([`live.rs:1123`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1123)<!-- "Err(e) => tracing::debug!("pcap_stats" -->) while the default level is `info`
    — *"a broken stats path reports a flawless capture."* (The script cites
   `live.rs:344` for that swallow; the file has drifted and the current line is
   `:523`. The reasoning is unaffected.)

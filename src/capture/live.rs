@@ -959,7 +959,7 @@ impl LiveSession<'_> {
             }
         }
         if self.receiver_gone {
-            self.count_unread(cap);
+            self.count_unread(cap, Utc::now());
         }
         Ok(())
     }
@@ -994,97 +994,117 @@ impl LiveSession<'_> {
     fn drain(&mut self, cap: &mut pcap::Capture<pcap::Active>) -> Result<()> {
         let ends_at = Utc::now() + STOP_GRACE;
         let began = std::time::Instant::now();
-        // Whether the buffer could be frozen, once that was tried.
-        let mut frozen = None;
-        let mut expected = None;
-        let mut last_packet = began;
+        // Set once the grace is over: from then on an empty buffer is the end.
+        let mut quiet: Option<Quiet> = None;
         loop {
+            // Read before the packet is: see `Quiet::is_empty`.
             let now = std::time::Instant::now();
             if signals::stop_insisted() || now.duration_since(began) >= DRAIN_LIMIT {
-                self.count_unread(cap);
+                self.count_unread(cap, ends_at);
                 return Ok(());
             }
-            if frozen.is_none() && now.duration_since(began) >= STOP_GRACE {
-                let froze = self.freeze();
-                frozen = Some(froze);
-                if froze {
-                    expected = self.passed_to_buffer(cap);
-                }
+            if quiet.is_none() && now.duration_since(began) >= STOP_GRACE {
+                quiet = Some(Quiet::new(self.freeze(), now));
             }
-            match super::next_ex::next_packet(cap) {
-                Ok(None) => self.seen = self.seen.wrapping_add(1),
+            let read = match super::next_ex::next_packet(cap) {
+                Ok(None) => {
+                    self.seen = self.seen.wrapping_add(1);
+                    continue;
+                }
                 Ok(Some(pkt)) => {
                     // A buffer that could not be frozen goes on filling: its
                     // first packet from after the stop ends the drain.
-                    if frozen == Some(false) && pcap_ts_to_chrono(pkt.header.ts) > ends_at {
-                        return Ok(());
-                    }
-                    if self.deliver(&pkt) == ReadStep::Stop {
-                        self.count_unread(cap);
-                        return Ok(());
-                    }
-                    last_packet = now;
-                }
-                // The breaker breaks a read that would block (netmap), which
-                // says the same thing as a timeout: nothing there now.
-                Err(pcap::Error::TimeoutExpired | pcap::Error::NoMorePackets) => {
-                    if frozen.is_some()
-                        && buffer_empty(expected, self.seen, now.duration_since(last_packet))
+                    if quiet.as_ref().is_some_and(|q| !q.frozen)
+                        && pcap_ts_to_chrono(pkt.header.ts) > ends_at
                     {
                         return Ok(());
                     }
-                    #[cfg(unix)]
-                    self.wait_for_ring(DRAIN_POLL)?;
+                    if self.deliver(&pkt) == ReadStep::Stop {
+                        self.count_unread(cap, ends_at);
+                        return Ok(());
+                    }
+                    if let Some(q) = quiet.as_mut() {
+                        // Now, not at the read: a full queue can have held the
+                        // packet for longer than the buffer has to stay empty.
+                        q.packet_done(std::time::Instant::now());
+                    }
+                    continue;
                 }
-                Err(e) => {
+                Err(e) => EmptyRead::of(e).map_err(|e| {
                     tracing::error!("Capture error on '{}': {e}", self.device);
-                    return Err(e).context("Fatal capture error");
-                }
+                    anyhow::Error::new(e).context("Fatal capture error")
+                })?,
+            };
+            if self.buffer_is_empty(cap, quiet.as_mut(), read, now) {
+                return Ok(());
+            }
+            #[cfg(unix)]
+            if read == EmptyRead::Timeout {
+                self.wait_for_ring(DRAIN_POLL)?;
             }
         }
     }
 
-    /// Count what is still in the capture buffer without sending it, for at
-    /// most [`COUNT_LIMIT`].
-    fn count_unread(&mut self, cap: &mut pcap::Capture<pcap::Active>) {
-        let expected = if self.freeze() {
+    /// Whether a read that brought nothing says the buffer is empty for good;
+    /// never while `quiet` is `None`, before the grace is over.
+    fn buffer_is_empty(
+        &mut self,
+        cap: &mut pcap::Capture<pcap::Active>,
+        quiet: Option<&mut Quiet>,
+        read: EmptyRead,
+        now: std::time::Instant,
+    ) -> bool {
+        let Some(quiet) = quiet else {
+            return false;
+        };
+        // Asked again at each empty read: a packet another processor was
+        // taking in when the filter went on is counted a moment later.
+        let expected = if quiet.counts_final(now) {
             self.passed_to_buffer(cap)
         } else {
             None
         };
+        quiet.is_empty(read, now, expected, self.seen)
+    }
+
+    /// Count what is still in the capture buffer without sending it, for at
+    /// most [`COUNT_LIMIT`]. A packet from after `ends_at` is not part of it.
+    fn count_unread(&mut self, cap: &mut pcap::Capture<pcap::Active>, ends_at: DateTime<Utc>) {
         let began = std::time::Instant::now();
-        let mut last_packet = began;
+        let mut quiet = Quiet::new(self.freeze(), began);
         let mut unread: u64 = 0;
-        loop {
+        self.unread = loop {
             let now = std::time::Instant::now();
             if now.duration_since(began) >= COUNT_LIMIT {
-                self.unread = Unread::OrMore(unread);
-                return;
+                break Unread::OrMore(unread);
             }
-            match super::next_ex::next_packet(cap) {
-                Ok(None) => self.seen = self.seen.wrapping_add(1),
-                Ok(Some(_)) => {
+            let read = match super::next_ex::next_packet(cap) {
+                Ok(None) => {
+                    self.seen = self.seen.wrapping_add(1);
+                    continue;
+                }
+                Ok(Some(pkt)) => {
+                    if !quiet.frozen && pcap_ts_to_chrono(pkt.header.ts) > ends_at {
+                        break Unread::Exactly(unread);
+                    }
                     self.seen = self.seen.wrapping_add(1);
                     unread += 1;
-                    last_packet = now;
+                    quiet.packet_done(now);
+                    continue;
                 }
-                Err(pcap::Error::TimeoutExpired | pcap::Error::NoMorePackets) => {
-                    if buffer_empty(expected, self.seen, now.duration_since(last_packet)) {
-                        self.unread = Unread::Exactly(unread);
-                        return;
-                    }
-                    #[cfg(unix)]
-                    if self.wait_for_ring(DRAIN_POLL).is_err() {
-                        self.unread = Unread::OrMore(unread);
-                        return;
-                    }
-                }
-                Err(_) => {
-                    self.unread = Unread::OrMore(unread);
-                    return;
-                }
+                Err(e) => match EmptyRead::of(e) {
+                    Ok(read) => read,
+                    Err(_) => break Unread::OrMore(unread),
+                },
+            };
+            if self.buffer_is_empty(cap, Some(&mut quiet), read, now) {
+                break Unread::Exactly(unread);
             }
-        }
+            #[cfg(unix)]
+            if read == EmptyRead::Timeout && self.wait_for_ring(DRAIN_POLL).is_err() {
+                break Unread::OrMore(unread);
+            }
+        };
     }
 
     /// Ask libpcap what the kernel threw away. On a timer rather than per
@@ -1243,17 +1263,98 @@ impl LiveSession<'_> {
     }
 }
 
-/// How long a drain waits on an empty buffer before it looks again.
-#[cfg(unix)]
+/// How long a drain waits on an empty buffer before it looks again, and how
+/// long after a freeze the kernel's own count is taken as final.
 const DRAIN_POLL: std::time::Duration = std::time::Duration::from_millis(5);
 
-/// Whether a frozen capture buffer that just read empty is empty: every packet
-/// the kernel put in it was `seen`, or it has been `quiet` for
-/// [`DRAIN_SETTLE`].
-fn buffer_empty(expected: Option<u32>, seen: u32, quiet: std::time::Duration) -> bool {
-    // Wrapping, as both counters do: at or past `expected` reads as a
-    // difference in the lower half.
-    expected.is_some_and(|e| seen.wrapping_sub(e) <= u32::MAX / 2) || quiet >= DRAIN_SETTLE
+/// A read that brought no packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyRead {
+    /// Nothing was in the buffer.
+    Timeout,
+    /// `pcap_breakloop` ended the read. libpcap looks at its break flag before
+    /// it looks at the buffer, so this says nothing about the buffer.
+    Broken,
+}
+
+impl EmptyRead {
+    /// The empty read `e` stands for, or `e` itself when it is a real error.
+    fn of(e: pcap::Error) -> Result<Self, pcap::Error> {
+        match e {
+            pcap::Error::TimeoutExpired => Ok(Self::Timeout),
+            pcap::Error::NoMorePackets => Ok(Self::Broken),
+            e => Err(e),
+        }
+    }
+}
+
+/// Decides when the capture buffer of a stopped capture holds nothing more
+/// from before the stop.
+struct Quiet {
+    /// Whether nothing new gets into the buffer.
+    frozen: bool,
+    /// When the buffer was frozen, or that was tried.
+    from: std::time::Instant,
+    /// When the last packet was done with, at first `from`.
+    since: std::time::Instant,
+    /// Broken reads since the last packet or empty read.
+    breaks: u32,
+}
+
+impl Quiet {
+    /// A buffer frozen, or not, at `now`.
+    fn new(frozen: bool, now: std::time::Instant) -> Self {
+        Self {
+            frozen,
+            from: now,
+            since: now,
+            breaks: 0,
+        }
+    }
+
+    /// A packet was read and, at `now`, sent on.
+    fn packet_done(&mut self, now: std::time::Instant) {
+        self.since = now;
+        self.breaks = 0;
+    }
+
+    /// Whether the kernel's count of what it put in the buffer is final.
+    fn counts_final(&self, now: std::time::Instant) -> bool {
+        self.frozen && now.duration_since(self.from) >= DRAIN_POLL
+    }
+
+    /// Whether `read` shows the buffer empty for good. `now` is a time before
+    /// the read: one after it would count a pause of this thread as time the
+    /// buffer was seen empty.
+    ///
+    /// Empty is when every packet the kernel put in was `seen`, or when it has
+    /// been so for [`DRAIN_SETTLE`]. The two counts do not always meet: the
+    /// loopback device counts each packet twice. Only equal counts say
+    /// anything, since both wrap.
+    ///
+    /// A broken read counts only where the buffer cannot be frozen, which is
+    /// where a read may block (netmap) and never report an empty buffer, and
+    /// only when the read before it was broken too: two of them are a whole
+    /// breaker interval in which no packet came.
+    fn is_empty(
+        &mut self,
+        read: EmptyRead,
+        now: std::time::Instant,
+        expected: Option<u32>,
+        seen: u32,
+    ) -> bool {
+        let settled = now.saturating_duration_since(self.since) >= DRAIN_SETTLE;
+        match read {
+            EmptyRead::Timeout => {
+                self.breaks = 0;
+                settled || expected == Some(seen)
+            }
+            EmptyRead::Broken => {
+                self.breaks += 1;
+                !self.frozen && self.breaks >= 2 && settled
+            }
+        }
+    }
 }
 
 /// Attach a filter that accepts nothing to the socket `fd`: what it already
@@ -2859,21 +2960,87 @@ mod tests {
     }
 
     /// A frozen buffer is empty once every packet the kernel put in it was
-    /// read, at once, or, where the two counts cannot agree (the loopback
-    /// device counts each packet twice), once it has stayed quiet.
+    /// read, at once, or, where the two counts cannot agree, once it has
+    /// stayed quiet.
     #[test]
     fn a_frozen_buffer_is_empty_when_all_was_seen_or_it_stays_quiet() {
-        let ms = std::time::Duration::from_millis;
-        assert!(buffer_empty(Some(10), 10, ms(0)), "all seen, no wait");
-        assert!(buffer_empty(Some(10), 11, ms(0)), "more than all");
-        assert!(!buffer_empty(Some(10), 9, ms(20)), "one still to come");
-        assert!(!buffer_empty(None, 9, ms(20)), "no count to go by");
-        assert!(buffer_empty(Some(20), 10, DRAIN_SETTLE), "quiet");
-        assert!(buffer_empty(None, 0, DRAIN_SETTLE), "quiet, no count");
-        // Both counters wrap at 2^32.
-        assert!(!buffer_empty(Some(3), u32::MAX, ms(0)), "4 to come");
-        assert!(buffer_empty(Some(3), 3, ms(0)), "all seen after the wrap");
-        assert!(buffer_empty(Some(u32::MAX), 0, ms(0)), "one past it");
+        use EmptyRead::Timeout;
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut q = Quiet::new(true, start);
+        assert!(
+            !q.counts_final(at(1)),
+            "a packet may still be on its way in"
+        );
+        assert!(q.counts_final(at(5)), "not after this long");
+        assert!(q.is_empty(Timeout, at(5), Some(10), 10), "all seen");
+        assert!(!q.is_empty(Timeout, at(5), Some(10), 9), "one to come");
+        assert!(!q.is_empty(Timeout, at(99), None, 9), "no count to go by");
+        assert!(q.is_empty(Timeout, at(100), Some(20), 10), "quiet for long");
+        assert!(q.is_empty(Timeout, at(100), None, 0), "quiet, no count");
+    }
+
+    /// The loopback device counts each packet twice. Past 2^31 packets the
+    /// counts are further apart than half their range, and that is still not
+    /// "all seen": only equal counts are, on either side of the wrap.
+    #[test]
+    fn counts_that_wrapped_are_all_seen_only_when_equal() {
+        let start = std::time::Instant::now();
+        let mut q = Quiet::new(true, start);
+        for packets in [1u64 << 31, (1 << 31) + 5, (1 << 32) - 1, (1 << 32) + 7] {
+            let (seen, twice) = (packets as u32, (packets * 2) as u32);
+            assert!(
+                !q.is_empty(EmptyRead::Timeout, start, Some(twice), seen),
+                "{packets} packets, each counted twice"
+            );
+            assert!(
+                q.is_empty(EmptyRead::Timeout, start, Some(seen), seen),
+                "{packets} packets, each counted once"
+            );
+            assert!(
+                !q.is_empty(EmptyRead::Timeout, start, Some(seen.wrapping_add(1)), seen),
+                "{packets} packets, one of them still to come"
+            );
+        }
+    }
+
+    /// A consumer that stalls holds a packet for longer than the settle time,
+    /// and the breaker breaks the next read. Neither says the buffer is empty.
+    #[test]
+    fn a_stalled_consumer_and_a_broken_read_are_not_an_empty_buffer() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut q = Quiet::new(true, start);
+        q.packet_done(at(400));
+        assert!(
+            !q.is_empty(EmptyRead::Timeout, at(400), None, 5),
+            "the time runs from the end of the stall"
+        );
+        for ms in [401, 500, 600, 900] {
+            assert!(
+                !q.is_empty(EmptyRead::Broken, at(ms), None, 5),
+                "a broken read of a socket never looked at its buffer"
+            );
+        }
+        assert!(
+            q.is_empty(EmptyRead::Timeout, at(500), None, 5),
+            "an empty read did"
+        );
+    }
+
+    /// A netmap read blocks, so only the breaker ends it. Two breaks in a row
+    /// with no packet between them are an empty buffer; one is not.
+    #[test]
+    fn a_read_that_blocks_is_empty_after_two_breaks_in_a_row() {
+        use EmptyRead::Broken;
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut q = Quiet::new(false, start);
+        assert!(!q.is_empty(Broken, at(150), None, 5), "the first");
+        q.packet_done(at(160));
+        assert!(!q.is_empty(Broken, at(300), None, 6), "the first again");
+        assert!(q.is_empty(Broken, at(301), None, 6), "the second");
+        assert!(!q.counts_final(at(301)), "no count without a freeze");
     }
 
     /// The filter that freezes a socket keeps out what arrives after it and
