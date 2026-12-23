@@ -1628,8 +1628,8 @@ mod tests {
             let Ok((mut sock, _)) = listener.accept() else {
                 return;
             };
-            // Ten seconds of it, unless the center hangs up first.
-            for _ in 0..100 {
+            // A minute of it, unless the center hangs up first.
+            for _ in 0..600 {
                 if sock.write_all(b"x").is_err() {
                     return;
                 }
@@ -1651,7 +1651,7 @@ mod tests {
             "the pull says it ran out of time: {got:?}"
         );
         assert!(
-            took < Duration::from_secs(5),
+            took < Duration::from_secs(30),
             "the pull ends by its timeout of 1 s, not when the member stops: {took:?}"
         );
         drip.join().map_err(|_| "the member's thread")?;

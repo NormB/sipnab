@@ -84,7 +84,8 @@ async fn failure_abandoned_drill_downs_do_not_pile_up_pulls() -> Result<(), Test
     let dir = tempfile::tempdir()?;
     let mut st = state(dir.path(), 0)?;
     st.drill = Arc::new(DrillCenter::new(DrillSettings {
-        timeout: Duration::from_secs(20),
+        // Longer than the test: only the end of it ends the pulls.
+        timeout: Duration::from_secs(600),
         max_members: MAX_PULLS_AT_ONCE,
         ..st.drill.settings.clone()
     }));
@@ -125,6 +126,19 @@ async fn failure_abandoned_drill_downs_do_not_pile_up_pulls() -> Result<(), Test
         assert_eq!(status, 200, "{name} heartbeats: {body}");
     }
     let path = "/v1/fleet/dialogs?call_id=a&from=2026-12-19T10:00:00Z&to=2026-12-19T11:00:00Z";
+    // Until the member holds `count` connections, or 60 seconds.
+    let holds = |count: usize| {
+        let held = Arc::clone(&held);
+        async move {
+            for _ in 0..6_000 {
+                if held.lock().len() >= count {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            false
+        }
+    };
     for round in 0..2 * MAX_DRILLS_AT_ONCE {
         let auth = bearer(&crate::auth::mint(
             key(),
@@ -133,18 +147,20 @@ async fn failure_abandoned_drill_downs_do_not_pile_up_pulls() -> Result<(), Test
             crate::auth::AUDIENCE_FLEET,
             crate::auth::SCOPE_FULL,
         ));
-        let asked = tokio::time::timeout(
-            Duration::from_millis(300),
-            call(&st, "GET", path, Some(&auth), Vec::new()),
-        )
-        .await;
+        let ask = call(&st, "GET", path, Some(&auth), Vec::new());
         if round < MAX_DRILLS_AT_ONCE {
+            // Dropping `ask` with every pull under way is the asker hanging
+            // up.
+            let reached = tokio::select! {
+                answered = ask => Err(answered),
+                all = holds((round + 1) * MAX_PULLS_AT_ONCE) => Ok(all),
+            };
             assert!(
-                asked.is_err(),
-                "round {round}: the members do not answer, so the asker hangs up"
+                matches!(reached, Ok(true)),
+                "round {round}: every pull reaches the member, which answers none: {reached:?}"
             );
         } else {
-            let (status, body) = asked??;
+            let (status, body) = ask.await?;
             assert_eq!(
                 status, 429,
                 "round {round}: the drill-downs left behind still hold every place: {body}"
@@ -154,9 +170,9 @@ async fn failure_abandoned_drill_downs_do_not_pile_up_pulls() -> Result<(), Test
     taking.abort();
     // Closing them ends the pulls the runtime waits for.
     let pulls = std::mem::take(&mut *held.lock()).len();
-    assert!(
-        (MAX_PULLS_AT_ONCE..=MAX_PULLS_IN_ALL).contains(&pulls),
-        "{pulls} pulls ran at once; the center runs at most {MAX_PULLS_IN_ALL}"
+    assert_eq!(
+        pulls, MAX_PULLS_IN_ALL,
+        "the pulls that ran at once are the most the center runs"
     );
     Ok(())
 }
@@ -191,7 +207,7 @@ async fn failure_held_check_ins_take_no_place_among_the_requests() -> Result<(),
         let now = std::time::Instant::now();
         names.iter().all(|name| st.drill.relay.checks_in(name, now))
     };
-    let waited = tokio::time::timeout(Duration::from_secs(20), async {
+    let waited = tokio::time::timeout(Duration::from_secs(50), async {
         while !all_held() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

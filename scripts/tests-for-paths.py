@@ -137,6 +137,7 @@ LISTING = "ls-" + "files"
 EXEMPT: dict[str, str] = {
     "tests/config_wiring_test.rs": "its `walkdir` is the name of a crate in the list it checks; it reads Cargo.toml",
     "tests/fleet_correlate_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
+    "tests/fleet_drill_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
     "tests/fleet_member_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
     "tests/fleet_property_test.rs": "its `fleet_center::` is the library's module; it compiles no tests/support file",
     "tests/fleet_rollups_test.rs": "its one read_dir, in tests/support/fleet_center.rs, lists /proc/<pid>/fd",
