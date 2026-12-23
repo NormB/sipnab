@@ -467,6 +467,25 @@ fn the_check_workflow_is_bounded_read_only_and_triggered_by_build_inputs() -> Re
     Ok(())
 }
 
+/// The check builds with the bpf-linker version the release does. The two
+/// workflows fetch archives of different architectures, so each pins its own.
+#[test]
+fn the_check_and_the_release_pin_one_bpf_linker_version() -> Result<(), TestError> {
+    let release = read(".github/workflows/release.yml")?;
+    let version = release
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("BPF_LINKER_VERSION: '"))
+        .and_then(|v| v.strip_suffix('\''))
+        .ok_or("release.yml sets no BPF_LINKER_VERSION")?;
+    let check = read(".github/workflows/reproducible.yml")?;
+    assert!(
+        check.contains(&format!("\n          version: {version}\n"))
+            && check.contains(&format!("/bpf-linker/releases/download/v{version}/")),
+        "reproducible.yml does not fetch bpf-linker {version}, the version release.yml pins"
+    );
+    Ok(())
+}
+
 /// Inside a container job the checkout belongs to the runner's user, not the
 /// container's root, so git refuses the repository ("dubious ownership") and
 /// `reproducible-build.sh` finds no commit time for `SOURCE_DATE_EPOCH`. Every

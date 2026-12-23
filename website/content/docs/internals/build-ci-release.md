@@ -110,7 +110,7 @@ That is exactly why CI has a feature matrix.
 | `wiki-sync.yml` | push to main (path-filtered) | Regenerates the wiki from `docs/` via [`scripts/build-wiki.py`](https://github.com/NormB/sipnab/blob/main/scripts/build-wiki.py). |
 | `release.yml` | `v*` tags | The release. See below. |
 | `sanitizers.yml` | weekly cron (Tuesdays 06:11 UTC) + manual + a push to `main` that changes its own files or a file its suites compile | ThreadSanitizer over the threaded integration suites. Nightly as a tool, not as the toolchain. |
-| `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](https://github.com/NormB/sipnab/blob/main/scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. Runs on the local runners. |
+| `memcheck.yml` | weekly cron (Wednesdays 07:23 UTC) + manual + a push to `main` that changes its own files | Runs sipnab under Valgrind across its offline, archive, HEP, MCP and REST paths, built with `--cfg sipnab_tsan` so it allocates through the C library's heap, the only heap Valgrind sees. A definitely or indirectly lost block, or an invalid read, write or free, fails the job ([`scripts/memcheck-verdict.py`](https://github.com/NormB/sipnab/blob/main/scripts/memcheck-verdict.py)), and so does a log with no leak summary. Valgrind must first report a probe program's one known 4,096-byte leak, or the job fails. |
 | `mutants.yml` | weekly cron (Saturdays 01:43 UTC) + manual + a push to `main` that changes its own file or [`.cargo/mutants.toml`](https://github.com/NormB/sipnab/blob/main/.cargo/mutants.toml) | Mutation testing of the security modules with cargo-mutants: it changes the code one small way at a time and runs the library's unit tests against each change. The scheduled and manual runs test every mutant in 24 shards, six at a time; a push to its own files tests two or three mutants, and a tag push starts nothing. The missed mutants go to the run summary and the `mutants-report` artifact, and they do not fail the run. See [Mutation testing](@/docs/internals/testing.md#mutation-testing). |
 | `self-hosted-smoke.yml` | manual (`workflow_dispatch`) | Proves the self-hosted runner can build sipnab before any production job runs on it. Fires on no automatic event, so no PR can execute on the box. |
 | `pr-text.yml` | `pull_request_target`: PR opened, edited, reopened or pushed to | Checks the text a pull request publishes for the lab's private identities and for AI attribution with [`scripts/check-message-identity.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-message-identity.sh), the script the `commit-msg` hook runs. The `Commit messages and PR title name no private identity` job reads the title, the branch name and every commit message in the pull request's range, which is what a merge puts on `main`, and fails on a finding. The `PR description names no private identity (advisory)` job reads the description, which stays on the pull request page, and reports a finding as a warning without failing. Both jobs check out the base branch (no checkout names a ref, which Scorecard's Dangerous-Workflow check would report), so main's workflow, script and test judge the pull request, and the job fetches the pull request's commits from `refs/pull/N/head` as data and never checks them out or runs them; the fetched head must equal the event's head SHA. `contents: read` at the workflow level and no cache, because a `pull_request_target` run otherwise holds a write token and a cache it saves is restorable on main. Every value from the event reaches the shell only through `env:`. The pull request that added the workflow was not checked by it, because main had no `pr-text.yml` yet. Not required by `ci-success`. |
@@ -119,7 +119,7 @@ That is exactly why CI has a feature matrix.
 | `osv-scanner.yml` | push to main, PR, weekly cron (Wednesdays 05:41 UTC) + manual | Vulnerability matching against osv.dev for EVERY lockfile, not just the crate graph. Not redundant with `cargo audit`: that reads Cargo.lock and RustSec only, so advisories against the Actions pins, the Dockerfiles or the fuzz workspace are invisible to it. It also queries a service rather than keeping a local advisory clone, so it does not share the stale-cache failure that broke every `cargo audit` for a day on 2026-08-09. |
 | `bench.yml` | daily cron (03:29 UTC) + manual | 4-core offline reconstruction against the baseline in [`bench/baseline.json`](https://github.com/NormB/sipnab/blob/main/bench/baseline.json), failing below 80% of it. Exists because a 40% regression shipped in four releases with every test green. Nightly and wide-banded on purpose: the reference host also serves CI, so a per-push wall-clock gate would measure contention. |
 | `binary-size.yml` | weekly cron (Fridays 05:17 UTC), manual, and PRs touching `src/`, `crates/`, the manifests, the lockfile, the build scripts or the ceiling | Builds the x86_64 musl release binary the way `release.yml` does, splits its symbols, prints the bytes left as an annotation and in the job summary, and fails when it exceeds `binary_size_ceiling_mb`, through [`scripts/check-binary-size.sh`](https://github.com/NormB/sipnab/blob/main/scripts/check-binary-size.sh), the script `release.yml`'s size step runs. |
-| `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, on the self-hosted runner, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
+| `reproducible.yml` | weekly cron (Thursdays 04:37 UTC), manual, and PRs touching the build's inputs | Builds the aarch64 gnu release binary twice from one commit, in two directories with two `$CARGO_HOME`s, and fails unless the stripped binaries and symbol files are identical. See [Reproducible builds](#reproducible-builds). |
 | `rerun-not-acquired.yml` | when a `CI`, `CI extended`, `CI full` or `Release` run completes without success; manual, which prints the decision for one run and re-runs nothing | Re-runs the failed jobs of a run in which every job that did not succeed has the conclusion `skipped` or never started, because no hosted runner took it. See [A job no runner took](#a-job-no-runner-took). |
 
 ### Scorecard token
@@ -556,11 +556,10 @@ Most of that time went to waiting for a runner, not to running.
     Each step takes under 0.3 minutes, and each job had waited 9 to 23 minutes (median) for a runner.
 - **Tier 2, `ci-extended.yml`, `CI extended success`**: `features`, `kani`, `miri` and `rpm-packaging`.
   - It runs on every push to `main` and on a pull request from a branch of this repository.
-    The feature matrix and the RPM job take self-hosted runners, so each job has the job-level condition that skips a fork's pull request.
+    The tier decides a release, and no release comes from a fork, so each job has the job-level condition that skips a fork's pull request.
   - The feature matrix caught defects that nothing in tier 1 catches: per-combination clippy failures on 3 of the 20 pull requests.
     It does not block the merge; it blocks the release.
-  - Kani and Miri stay on GitHub's `ubuntu-24.04-arm` runners.
-    Their setup installs a toolchain and makes it the default, which on the shared self-hosted machine would change what its local builds use.
+  - Every job runs on GitHub's runners.
 - **Tier 3, `ci-full.yml`, `CI full success`**: `crate-package`, `symbol-split` and `symbol-split-macos`.
   - It runs on every push to `main`, nightly, on a manual run and on a release pull request.
     An ordinary pull request starts the workflow and skips every job, the aggregator too.
@@ -575,7 +574,7 @@ Most of that time went to waiting for a runner, not to running.
   - `release.yml`'s preflight runs [`scripts/tier-gate.py`](https://github.com/NormB/sipnab/blob/main/scripts/tier-gate.py) on the tagged commit.
     `CI full success` must have passed on that commit, or on the head of the merged pull request with the same tree.
     This stops a tag pushed outside the train.
-- `ci_success_gates_every_job` and `each_ci_tier_gates_every_job_and_keeps_forks_off_its_runners` in
+- `ci_success_gates_every_job` and `each_ci_tier_gates_every_job_and_skips_forks` in
   [`site_journey_test`](https://github.com/NormB/sipnab/blob/main/tests/site_journey_test.rs) hold each aggregator to every job of its file, and each tier's jobs to the events above.
 
 #### The macOS jobs
@@ -645,18 +644,15 @@ Their contents are worth spelling out.
     `plugins`, `archive` and `g729`, the three reduced sets of the release
     builds (the third is what the `-noaudio` packages carried up to
     0.5.251), and `wasm`.
-  - Two groups build them one after another, through [`scripts/check-feature-matrix.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-feature-matrix.py) `--group I --pool P`.
+  - Five groups, one `ubuntu-24.04-arm` job each, build them one after another, through [`scripts/check-feature-matrix.py`](https://github.com/NormB/sipnab/blob/main/scripts/check-feature-matrix.py) `--group I`.
     Until 2026-11-03 each set was a hosted job of its own, and those 21 jobs queued for the account's 20 concurrent hosted jobs: on pull request #626's runs they queued up to 29 minutes.
-    - The groups run on the two aarch64 runners labeled `overflow`, whose services run at CPUWeight=1, IOWeight=1 and Nice=19, so they use only the CPU and I/O the local gates leave idle.
-    - The x86_64 runner ran a third, lint-only group on pull request #626's run 41768214411 and does not now.
-      A 4-core virtual machine with about 2.5 GB of memory in use and up to 2.2 GB swapped, it took 19 minutes for its first set from a cold build directory, and its 45-minute timeout canceled it during the eighth of its ten.
-      The two `overflow` groups finished theirs in 12.3 and 13.6 minutes.
-    - `partition` in the script decides which group runs which set, given each group's pool (`GROUPS`) and what each pool has (`POOLS`).
-      [`scripts/tests/test_feature_matrix_groups.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_feature_matrix_groups.py) holds it to every set and test CI checked on 2026-11-03.
-    - The jobs install nothing on the machine. A group first checks that the machine has what its pool promises, and stops with the name of anything missing.
-      The one tool a job fetches, the pinned cargo-nextest that runs the `suite` set, goes into the job's own temporary directory.
-    - Each job builds in its own directory under the runner's per-job temporary directory, and its last step removes it, `if: always()`.
-    - The RPM packaging job, on the x86_64 runner, refuses to start with less than 25 GiB free ([`scripts/ci-disk-floor.sh`](https://github.com/NormB/sipnab/blob/main/scripts/ci-disk-floor.sh)).
+    - From 2026-11-03 to 2026-12-23 two groups ran on the project's self-hosted aarch64 machine.
+      They took 25.6 and 28.4 minutes there (run 51352745536) and used the cores its owner's own work needed.
+    - `GROUPS` in the script is the number of groups, and `partition` decides which group runs which set.
+      [`scripts/tests/test_feature_matrix_groups.py`](https://github.com/NormB/sipnab/blob/main/scripts/tests/test_feature_matrix_groups.py) holds it to every set and test CI checked on 2026-11-03, each in exactly one group.
+    - Group 0 has the set that runs the full suite. Its job alone installs what the suite runs beside cargo, and a missing one fails a test instead of skipping it.
+    - A group first checks that the machine has what its sets need, and stops with the name of anything missing.
+    - The groups restore one cargo cache, `cargo-features`, which group 0 saves on `main`.
     - A fork's pull request skips these jobs: each has a job-level condition that runs it on a pull request from a branch of this repository only.
       The repository's fork pull request approval policy, `all_external_contributors`, holds a fork's workflow until a maintainer approves it besides.
   - `wasm` is lib-only, and gets a `cargo check` of the library for the
@@ -1260,7 +1256,8 @@ The matrix has moved twice.
 - From 2026-09-29 to 2026-10-27 the Features job ran on the project's aarch64 self-hosted runners.
   - The hook stopped repeating it on every push then, and still does not.
 - From 2026-10-27 it ran on GitHub's `ubuntu-24.04-arm`.
-- Since 2026-11-03 it runs in two groups on the `overflow` self-hosted runners (tier 2, `ci-extended.yml`), as described above.
+- From 2026-11-03 to 2026-12-23 it ran in two groups on the self-hosted runners.
+- Since 2026-12-23 it runs in five groups on `ubuntu-24.04-arm` (tier 2, `ci-extended.yml`), as described above.
 - The script still runs it by hand.
 - Until 2026-12-02 pre-push checked the reduced combinations and linted the
   rows described below. It left them to CI's Features job that day; the row
@@ -1298,8 +1295,8 @@ The self-hosted jobs keep their builds between runs.
 - Before each build, [`scripts/ci-target-cap.sh`](https://github.com/NormB/sipnab/blob/main/scripts/ci-target-cap.sh) removes that
   directory when it is over 64 GiB.
   - The action's header gives the measurements behind the number.
-- `memcheck.yml`, `bench.yml` and `self-hosted-smoke.yml` use it on the self-hosted runners.
-- The Features job, the Linux leg of the Check job and the Coverage job carry it too.
+- `bench.yml` and `self-hosted-smoke.yml` use it on the self-hosted runners.
+- The Linux leg of the Check job, the `test` shards and the Coverage job carry it too.
   On GitHub's runners it does nothing.
   It stays so that moving one of them back is a change to its `runs-on:` alone.
 - Coverage passes `dir: coverage-target`.
@@ -1312,27 +1309,16 @@ The self-hosted jobs keep their builds between runs.
 
 The workflow-shape test holds each job's runner.
 
-- Every job runs on one GitHub-hosted image, or on `self-hosted` with exactly one pool label.
-  - `jetson` is the four aarch64 runners.
-  - `overflow` is two of them, whose services run at the lowest CPU and I/O priority.
-  - `X64` is the one x86_64 runner, a four-core VM with 6 GB of memory, registered for this repository only.
-  - The test refuses a bare `self-hosted`: it takes either pool, so the job's architecture would depend on which was idle.
-  - A hardware label names each pool, never a machine's name.
+- Every job runs on one GitHub-hosted image, or on `[self-hosted, jetson]`, the project's aarch64 machine.
+  - The label names the hardware, never the machine.
+  - The test refuses a bare `self-hosted`: it takes any self-hosted runner, so the job's architecture would depend on which was idle.
 - A self-hosted job says why in a `# Self-hosted because:` comment beside its `runs-on:`.
-- On the aarch64 runners: `memcheck.yml` (those runners have valgrind), `bench.yml` (its baseline is a property of that hardware),
-  `reproducible.yml` (those runners have bpf-linker) and `self-hosted-smoke.yml` (it exists to prove that runner works).
-- On the `overflow` runners: two groups of the feature combinations.
-  On a push to `main` the two groups take any of the four aarch64 runners instead.
-  On 2026-11-11 a push to `main` waited 34 and 68 minutes for the two `overflow` runners behind pull request runs.
-  A release pull request takes the four runners too: one whose head branch starts with `release/` and lives in this repository, never a fork's.
-  On 2026-11-14 the 0.5.256 release pull request's two groups queued behind another pull request's job on the `overflow` pair.
-  This adds runners, not priority: GitHub documents no order among queued jobs for self-hosted runners.
-  `test_the_workflow_carries_the_rendered_expression` holds the workflow to that rule.
-- On the x86_64 runner: the RPM packaging job.
-  The RPM job builds no Rust, and the runner has every package it names, so it installs nothing there.
-- Only the four jobs above, and the feature combinations on a push to `main` or a release pull request, may take a `jetson` runner. Every other self-hosted job takes `overflow` or `X64`.
-  `a_self_hosted_job_takes_overflow_or_x64_unless_it_needs_the_aarch64_host` holds that, `an_x64_job_refuses_to_start_with_less_than_25_gb_free` the disk floor, and `a_pooled_job_builds_in_its_own_directory_and_removes_it` the build directory.
+- Two jobs run on the self-hosted machine: `bench.yml` (its baseline is a property of that hardware)
+  and `self-hosted-smoke.yml` (it exists to prove that runner works).
+  - The machine is also a development machine, so no push and no pull request starts a job there: `bench.yml` runs nightly and by hand, `self-hosted-smoke.yml` by hand.
+  - `no_push_or_pull_request_starts_a_self_hosted_job` holds both rules.
 - Everything else runs on GitHub's runners. The repository is public, so they cost nothing.
+  - Until 2026-12-23 the feature combinations, the reproducible build, `memcheck.yml` and the RPM packaging job ran on self-hosted runners.
 
 The Linux leg of the Check job, the `test` shards and the `Quality` workflow's Coverage job run on GitHub's `ubuntu-24.04-arm`.
 
@@ -3275,7 +3261,7 @@ Checked and not a cause:
 - both scripts
 - the release workflow
 
-On the aarch64 self-hosted runner it runs
+On GitHub's `ubuntu-24.04-arm` it runs
 `bash scripts/reproducible-build.sh check aarch64-unknown-linux-gnu full,bpf <dir>`:
 
 - two clean clones of the commit in two directories

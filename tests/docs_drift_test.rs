@@ -442,17 +442,10 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/least-privilege.md",
         ],
     ),
-    // The feature-matrix entry: `scripts/check-feature-matrix.py --group I
-    // --pool P` runs one group. The script's flags, not sipnab's.
+    // The feature-matrix entry: `scripts/check-feature-matrix.py --group I`
+    // runs one group. The script's flag, not sipnab's.
     (
         "group",
-        &[
-            "docs/internals/build-ci-release.md",
-            "website/content/docs/internals/build-ci-release.md",
-        ],
-    ),
-    (
-        "pool",
         &[
             "docs/internals/build-ci-release.md",
             "website/content/docs/internals/build-ci-release.md",

@@ -8,8 +8,8 @@
 # everything off, so a break that appears only with SOME features off is
 # found here and nowhere else.
 #
-# ci.yml's `features` job runs these in a few jobs, through
-# `scripts/check-feature-matrix.py --group I --groups N`, and the same script
+# ci-extended.yml's `features` job runs these in a few jobs, through
+# `scripts/check-feature-matrix.py --group I`, and the same script
 # with no arguments lints them all locally. Format: the features, then
 # optionally `suite` (run the whole test suite with them), `lib` (run the
 # library's unit tests with them) or `test=NAME` (run that test target with

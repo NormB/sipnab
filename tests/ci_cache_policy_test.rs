@@ -61,9 +61,9 @@ const SAVE_ON_MISS: &str = "cache-hit != 'true'";
 /// - `cargo-check`: Linux aarch64 4.4 GB, macOS 1.8 GB. Check is the
 ///   slowest required job.
 /// - `cargo-symbol-split`: 0.27 GB and 0.20 GB.
-/// - `cargo-features` is gone since 2026-11-03: the feature combinations run
-///   on self-hosted runners, in a build directory each job removes, and its
-///   entry (316 MiB that day) has nothing left to restore it.
+/// - `cargo-features`: 316 MiB on 2026-11-03, when the feature combinations
+///   left GitHub's runners; they came back on 2026-12-23. One entry serves
+///   every group, saved by group 0.
 /// - `cargo-bench`: 0.87 GB.
 /// - `cargo-clippy-sarif`: 0.35 GB; a median of 3.7 minutes over 5 runs with
 ///   a hit, 5.5 over 7 with a miss.
@@ -78,6 +78,7 @@ const CARGO_CACHE_FAMILIES: &[&str] = &[
     "cargo-bench",
     "cargo-check",
     "cargo-clippy-sarif",
+    "cargo-features",
     "cargo-pages-wasm",
     "cargo-symbol-split",
     "cargo-test",

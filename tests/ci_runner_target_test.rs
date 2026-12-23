@@ -41,7 +41,7 @@ const ACTION: &str = ".github/actions/runner-target/action.yml";
 const ACTION_USE: &str = "uses: ./.github/actions/runner-target";
 const CAP_SCRIPT: &str = "scripts/ci-target-cap.sh";
 
-/// The one self-hosted cargo job that must build from nothing.
+/// The one cargo job that must build from nothing.
 ///
 /// `reproducible.yml` proves that two builds of one commit, in two fresh
 /// trees, produce the same bytes. A warm target directory would make the
@@ -174,12 +174,6 @@ fn target_dir_value(text: &str) -> Option<String> {
 /// Why `value` is not a per-runner directory outside the workspace, if it
 /// is not one.
 fn target_dir_defect(value: &str) -> Option<String> {
-    // The runner's per-job temporary directory: its own runner's, outside
-    // the workspace, and a pooled job removes it at the end
-    // (a_pooled_job_builds_in_its_own_directory_and_removes_it).
-    if value.starts_with("${{ runner.temp }}/") {
-        return None;
-    }
     if !(value.contains("RUNNER_NAME") || value.contains("runner.name")) {
         return Some(format!(
             "`{value}` does not include the runner name, so the four runners \
@@ -216,12 +210,6 @@ fn every_self_hosted_cargo_job_builds_outside_the_workspace() -> Result<(), Test
         };
         let label = format!("{}:{}", job.workflow, job.id);
         scanned.push(label.clone());
-        if FRESH_BUILD_EXEMPT
-            .iter()
-            .any(|(w, j)| *w == job.workflow && *j == job.id)
-        {
-            continue;
-        }
         let lines: Vec<&str> = job.body.lines().collect();
         let set_at = lines
             .iter()
@@ -258,7 +246,7 @@ fn every_self_hosted_cargo_job_builds_outside_the_workspace() -> Result<(), Test
         }
     }
     assert!(
-        scanned.len() >= 4,
+        scanned.len() >= AARCH64_HOST_ONLY.len(),
         "only {} self-hosted cargo job(s) found ({}); the job scan is wrong \
          and this gate proves nothing",
         scanned.len(),
@@ -408,6 +396,9 @@ fn job<'a>(jobs: &'a [Job], workflow: &str, id: &str) -> Result<&'a Job, TestErr
 /// jobs were among the busiest processes on the machine. The repository is
 /// public, so GitHub's runners cost nothing, and the three moved back on
 /// 2026-10-27. `ubuntu-24.04-arm` keeps the aarch64 builds these jobs had.
+/// The feature combinations left again on 2026-11-03 and came back on
+/// 2026-12-23, with the other jobs a push or a pull request starts;
+/// `no_push_or_pull_request_starts_a_self_hosted_job` holds them all.
 #[test]
 fn the_per_push_jobs_run_on_github_hosted_runners() -> Result<(), TestError> {
     let jobs = all_jobs()?;
@@ -427,75 +418,37 @@ fn the_per_push_jobs_run_on_github_hosted_runners() -> Result<(), TestError> {
         vec!["macos-26".to_string()],
         "ci.yml check-macos: the macOS leg must run on macos-26 (runs-on: {mac})"
     );
-    // The feature combinations left GitHub's runners on 2026-11-03 for the
-    // pooled self-hosted runners;
-    // a_self_hosted_job_takes_overflow_or_x64_unless_it_needs_the_aarch64_host
-    // holds them there.
-    let coverage = runs_on(job(&jobs, "quality.yml", "coverage")?)?;
-    assert_eq!(
-        runner_labels(coverage, "")?,
-        arm,
-        "quality.yml coverage must run on ubuntu-24.04-arm (runs-on: {coverage})"
-    );
-    Ok(())
-}
-
-/// One light x86_64 job runs on the x86_64 self-hosted runner.
-///
-/// That runner is a four-core VM with 6 GB of memory, registered for this
-/// repository only, and one Rust build at a time is all it holds. The RPM
-/// packaging job builds no Rust: it runs `rpmbuild` over stub ELFs, and the
-/// runner already has every package it names, so it installs nothing there.
-#[test]
-fn the_rpm_packaging_job_runs_on_the_x86_64_self_hosted_runner() -> Result<(), TestError> {
-    let jobs = all_jobs()?;
-    let value = runs_on(job(&jobs, "ci-extended.yml", "rpm-packaging")?)?;
-    assert_eq!(
-        runner_labels(value, "")?,
-        vec!["self-hosted".to_string(), "X64".to_string()],
-        "ci-extended.yml rpm-packaging must run on [self-hosted, X64] (runs-on: {value})"
-    );
+    for (workflow, id) in [
+        ("quality.yml", "coverage"),
+        ("ci-extended.yml", "features"),
+        ("reproducible.yml", "reproducible"),
+        ("memcheck.yml", "memcheck"),
+    ] {
+        let value = runs_on(job(&jobs, workflow, id)?)?;
+        assert_eq!(
+            runner_labels(value, "")?,
+            arm,
+            "{workflow} {id} must run on ubuntu-24.04-arm (runs-on: {value})"
+        );
+    }
     Ok(())
 }
 
 /// GitHub-hosted images a job may name.
 const HOSTED_IMAGES: &[&str] = &["ubuntu-24.04", "ubuntu-24.04-arm", "macos-26"];
 
-/// The self-hosted pools, each by a label that names no machine:
-/// `jetson` is the four aarch64 runners, `overflow` the two of them whose
-/// services run at the lowest CPU and I/O priority, and `X64` the one x86_64
-/// runner. Never a machine's name: tests/private_identity_test.rs B6 says why.
-const SELF_HOSTED_POOLS: &[&str] = &["jetson", "overflow", "X64"];
+/// The label a self-hosted job selects the aarch64 host by. It names the
+/// hardware, never the machine: tests/private_identity_test.rs B6 says why.
+const SELF_HOSTED_LABEL: &str = "jetson";
 
-/// The jobs that may take any `jetson` runner, and why each needs the
-/// aarch64 host itself rather than spare capacity on it. Every other
-/// self-hosted job takes the `overflow` runners, which use only the CPU and
-/// I/O the host's local gates leave idle, or the `X64` runner.
+/// The jobs that may run on the self-hosted aarch64 host, and why each needs
+/// it. The host is also a development machine, so every other job runs on
+/// GitHub's runners, which cost a public repository nothing.
 const AARCH64_HOST_ONLY: &[(&str, &str, &str)] = &[
-    (
-        "ci-extended.yml",
-        "features",
-        "only on a push to main, whose run waited 34 and 68 minutes for the \
-         two overflow runners behind pull request runs on 2026-11-11 (run \
-         42977445618), and on a release pull request of this repository, \
-         whose jobs queued behind another pull request's on 2026-11-14 \
-         (PR #808); every other event keeps the overflow pair, and \
-         scripts/tests/test_feature_matrix_runner.py holds that split",
-    ),
     (
         "bench.yml",
         "throughput",
         "the throughput baseline was measured on this hardware",
-    ),
-    (
-        "memcheck.yml",
-        "memcheck",
-        "valgrind is installed on the aarch64 runners",
-    ),
-    (
-        "reproducible.yml",
-        "reproducible",
-        "the eBPF toolchain's bpf-linker is installed there",
     ),
     (
         "self-hosted-smoke.yml",
@@ -504,70 +457,71 @@ const AARCH64_HOST_ONLY: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// The pooled self-hosted jobs: those on `overflow` or `X64`.
-fn pooled_jobs() -> Result<Vec<Job>, TestError> {
-    let mut out = Vec::new();
-    for job in all_jobs()? {
-        let Some(sels) = selections(&job)? else {
-            continue;
-        };
-        if sels
-            .iter()
-            .any(|s| s.iter().any(|l| l == "overflow" || l == "X64"))
-        {
-            out.push(job);
-        }
-    }
-    Ok(out)
+/// The events in a workflow's `on:` block.
+fn events_of(text: &str) -> Vec<&str> {
+    text.lines()
+        .skip_while(|l| *l != "on:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .filter(|l| l.starts_with("  ") && !l.starts_with("   "))
+        .filter_map(|l| l.trim().split_once(':').map(|(event, _)| event))
+        .filter(|event| !event.starts_with('#'))
+        .collect()
 }
 
-/// A self-hosted job takes the shared capacity, not the aarch64 host's own
-/// runners, unless it needs that host.
+/// Only the jobs listed in `AARCH64_HOST_ONLY` run on the self-hosted host,
+/// and each starts on a schedule or by hand alone.
 ///
-/// Runners 1 and 2 of the aarch64 host serve the jobs that need it; runners 3
-/// and 4 carry `overflow` and run at CPUWeight=1, IOWeight=1, Nice=19, so a
-/// job there uses only what the host's local gates leave idle. A job that
-/// named `jetson` for capacity would take a full-priority runner beside the
-/// local gates.
+/// Until 2026-12-23 the feature combinations, the reproducible build,
+/// memcheck and the RPM job ran on self-hosted runners for pull requests and
+/// pushes, so CI took the cores the host's own work was using, and the jobs
+/// ran at the pace that left them.
 #[test]
-fn a_self_hosted_job_takes_overflow_or_x64_unless_it_needs_the_aarch64_host()
--> Result<(), TestError> {
-    let mut defects = Vec::new();
-    let mut jetson = Vec::new();
+fn no_push_or_pull_request_starts_a_self_hosted_job() -> Result<(), TestError> {
+    let mut found = Vec::new();
     for job in all_jobs()? {
         let Some(sels) = selections(&job)? else {
             continue;
         };
-        if !sels.iter().any(|s| s.iter().any(|l| l == "jetson")) {
+        if !sels.iter().any(|s| s.iter().any(|l| l == "self-hosted")) {
             continue;
         }
-        jetson.push(format!("{}:{}", job.workflow, job.id));
-        if !AARCH64_HOST_ONLY
-            .iter()
-            .any(|(w, j, _)| *w == job.workflow && *j == job.id)
-        {
-            defects.push(format!(
-                "{}:{} takes a `jetson` runner; take `[self-hosted, overflow]` or \
-                 `[self-hosted, X64]`, or add it to AARCH64_HOST_ONLY with the reason",
-                job.workflow, job.id
-            ));
-        }
-    }
-    for (w, j, _) in AARCH64_HOST_ONLY {
+        let text = read(&format!(".github/workflows/{}", job.workflow))?;
+        let events = events_of(&text);
         assert!(
-            jetson.iter().any(|x| *x == format!("{w}:{j}")),
-            "{w}:{j} is listed in AARCH64_HOST_ONLY but no longer takes a `jetson` runner"
+            !events.is_empty()
+                && events
+                    .iter()
+                    .all(|e| ["schedule", "workflow_dispatch"].contains(e)),
+            "{}:{} runs on the self-hosted host and starts on {events:?}; only \
+             a schedule or a manual run may start a job there",
+            job.workflow,
+            job.id
         );
+        found.push((job.workflow, job.id));
     }
-    assert!(defects.is_empty(), "{}", defects.join("\n"));
-    let pooled = pooled_jobs()?;
-    assert!(
-        pooled
-            .iter()
-            .any(|j| j.workflow == "ci-extended.yml" && j.id == "features"),
-        "the feature combinations must run on the pooled runners"
+    let listed: Vec<(String, String)> = AARCH64_HOST_ONLY
+        .iter()
+        .map(|(w, j, _)| (w.to_string(), j.to_string()))
+        .collect();
+    assert_eq!(
+        found, listed,
+        "the self-hosted jobs (left) are not those AARCH64_HOST_ONLY lists (right); \
+         take a GitHub-hosted image, or list the job with the reason it needs the host"
     );
     Ok(())
+}
+
+/// The `on:` scan reads the events, not their filters or comments.
+#[test]
+fn the_event_scan_reads_the_top_level_events() {
+    let text = "name: X\non:\n  schedule:\n    # note: x\n    - cron: '1 2 * * *'\n  # Not on push: no\n  \
+                pull_request:\n    branches: [main]\n\npermissions:\n  contents: read\n";
+    assert_eq!(
+        events_of(text),
+        ["schedule", "pull_request"],
+        "each event is read once; filters, comments and later keys are not events"
+    );
 }
 
 /// A job-level `env:` names no `runner` context.
@@ -613,110 +567,6 @@ fn no_job_level_env_reads_the_runner_context() -> Result<(), TestError> {
     Ok(())
 }
 
-const DISK_FLOOR_SCRIPT: &str = "scripts/ci-disk-floor.sh";
-
-/// A job on the x86_64 runner refuses to start short of disk.
-///
-/// That runner is a virtual machine on a host that also runs other virtual
-/// machines; a build that filled its disk would stop them as well. So the
-/// step right after checkout, which brings the script, is the floor, before
-/// any other step.
-#[test]
-fn an_x64_job_refuses_to_start_with_less_than_25_gb_free() -> Result<(), TestError> {
-    let mut checked = 0;
-    for job in pooled_jobs()? {
-        let Some(sels) = selections(&job)? else {
-            continue;
-        };
-        if !sels.iter().any(|s| s.iter().any(|l| l == "X64")) {
-            continue;
-        }
-        checked += 1;
-        let steps = steps_of(&job.body);
-        assert!(
-            steps
-                .first()
-                .is_some_and(|s| s.contains("uses: actions/checkout@")),
-            "{}:{}: the first step must be the checkout",
-            job.workflow,
-            job.id
-        );
-        let floor = steps.get(1).map(String::as_str).unwrap_or_default();
-        assert!(
-            floor.contains(&format!("run: bash {DISK_FLOOR_SCRIPT} 25"))
-                && step_if(floor).is_none(),
-            "{}:{}: the step after checkout must be `bash {DISK_FLOOR_SCRIPT} 25`, \
-             unconditional, before any build:\n{floor}",
-            job.workflow,
-            job.id
-        );
-    }
-    assert!(
-        checked >= 1,
-        "no job on the x86_64 runner found; the scan is wrong"
-    );
-    // The floor itself, driven: a floor no disk meets refuses, zero admits.
-    let run = |gb: &str| -> Result<std::process::Output, TestError> {
-        Ok(Command::new("bash")
-            .arg(repo().join(DISK_FLOOR_SCRIPT))
-            .arg(gb)
-            .arg(std::env::temp_dir())
-            .output()?)
-    };
-    let refused = run("999999999")?;
-    assert!(
-        !refused.status.success(),
-        "a floor above the free space must fail"
-    );
-    let text = String::from_utf8_lossy(&refused.stdout).into_owned()
-        + &String::from_utf8_lossy(&refused.stderr);
-    assert!(
-        text.contains("::error::") && text.contains("999999999"),
-        "the refusal must say why, as a workflow error: {text}"
-    );
-    assert!(run("0")?.status.success(), "a floor of 0 GB must pass");
-    assert!(
-        !run("lots")?.status.success(),
-        "a non-number floor must be refused"
-    );
-    Ok(())
-}
-
-/// A pooled job builds in a directory of its own, and removes it however the
-/// job ends.
-///
-/// The pooled runners are persistent and shared with other work, and a
-/// build directory is tens of gigabytes. So the job points CARGO_TARGET_DIR
-/// under the runner's per-job temporary directory and a final step, `if:
-/// always()`, removes it.
-#[test]
-fn a_pooled_job_builds_in_its_own_directory_and_removes_it() -> Result<(), TestError> {
-    let pooled = pooled_jobs()?;
-    let mut checked = 0;
-    for job in &pooled {
-        if cargo_lines(&job.body).is_empty() && !job.body.contains("check-feature-matrix.py") {
-            continue;
-        }
-        checked += 1;
-        let label = format!("{}:{}", job.workflow, job.id);
-        let value = target_dir_value(&job.body)
-            .ok_or_else(|| format!("{label}: sets no CARGO_TARGET_DIR"))?;
-        assert!(
-            value.starts_with("${{ runner.temp }}/"),
-            "{label}: CARGO_TARGET_DIR `{value}` is not under the runner's per-job \
-             temporary directory"
-        );
-        let steps = steps_of(&job.body);
-        let last = steps.last().ok_or("no steps")?;
-        assert!(
-            step_if(last) == Some("always()") && last.contains("rm -rf \"$CARGO_TARGET_DIR\""),
-            "{label}: the last step must remove $CARGO_TARGET_DIR `if: always()`:\n{last}"
-        );
-    }
-    assert!(checked >= 1, "no pooled cargo job found; the scan is wrong");
-    Ok(())
-}
-
 /// The comment a self-hosted job carries to say why it is not on GitHub's
 /// runners.
 const SELF_HOSTED_REASON: &str = "# Self-hosted because:";
@@ -724,26 +574,22 @@ const SELF_HOSTED_REASON: &str = "# Self-hosted because:";
 /// Why the labels `labels` are not an allowed runner selection, if they are
 /// not one.
 ///
-/// A selection is one GitHub-hosted image, or `self-hosted` with exactly one
-/// pool label. `self-hosted` alone takes any self-hosted runner the
-/// repository has, an aarch64 one or the x86_64 one, so the job's
-/// architecture would depend on which was idle.
+/// A selection is one GitHub-hosted image, or `self-hosted` with the
+/// aarch64 host's label. `self-hosted` alone takes any self-hosted runner the
+/// repository has, so the job's architecture would depend on which was idle.
 fn runner_defect(labels: &[String]) -> Option<String> {
     let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     match refs.as_slice() {
         [image] if HOSTED_IMAGES.contains(image) => None,
         ["self-hosted"] => Some(
-            "the bare `self-hosted` label takes any self-hosted runner; name its pool \
-             (one of jetson, X64)"
+            "the bare `self-hosted` label takes any self-hosted runner; add \
+             `jetson`, the aarch64 host's label"
                 .to_string(),
         ),
-        ["self-hosted", pool] if SELF_HOSTED_POOLS.contains(pool) => None,
-        ["self-hosted", other] => Some(format!(
-            "`{other}` is not a self-hosted pool label (one of jetson, X64)"
-        )),
+        ["self-hosted", SELF_HOSTED_LABEL] => None,
         _ => Some(format!(
             "{labels:?} is neither one GitHub-hosted image ({HOSTED_IMAGES:?}) nor \
-             [self-hosted, <pool>]"
+             [self-hosted, {SELF_HOSTED_LABEL}]"
         )),
     }
 }
@@ -798,12 +644,11 @@ fn selections(job: &Job) -> Result<Option<Vec<Vec<String>>>, TestError> {
         }
         return Ok(Some(values.into_iter().map(|v| vec![v]).collect()));
     }
-    // A conditional: every operand that is not a comparison, or a call of
-    // one of GitHub's boolean functions, is a value.
+    // A conditional: every operand that is not a comparison is a value.
     let mut out = Vec::new();
     for part in expr.split("||").flat_map(|p| p.split("&&")) {
         let t = strip_grouping(part);
-        if t.contains("==") || t.contains("!=") || BOOLEAN_CALLS.iter().any(|f| t.starts_with(f)) {
+        if t.contains("==") || t.contains("!=") {
             continue;
         }
         out.push(operand(t)?);
@@ -814,34 +659,8 @@ fn selections(job: &Job) -> Result<Option<Vec<Vec<String>>>, TestError> {
     Ok(Some(out))
 }
 
-/// GitHub's expression functions that return a boolean, as a `runs-on`
-/// condition may call them.
-const BOOLEAN_CALLS: &[&str] = &["startsWith(", "endsWith(", "contains("];
-
-/// A `runs-on` condition may call GitHub's boolean functions; such a call
-/// selects, it is not a runner. ci.yml's features job tests
-/// `startsWith(github.head_ref, 'release/')` since 2026-11-15.
-#[test]
-fn a_condition_that_calls_a_boolean_function_is_not_a_runner() -> Result<(), TestError> {
-    let job = Job {
-        workflow: "ci.yml".into(),
-        id: "features".into(),
-        body: "    runs-on: ${{ (github.event_name == 'push' || startsWith(github.head_ref, 'release/') \
-               && contains(github.ref, 'x') && endsWith(github.ref, 'y')) \
-               && fromJSON('[\"self-hosted\",\"jetson\"]') || fromJSON('[\"self-hosted\",\"overflow\"]') }}\n"
-            .into(),
-    };
-    let found = selections(&job)?.ok_or("the job has no runs-on selections")?;
-    let want: Vec<Vec<String>> = vec![
-        vec!["self-hosted".into(), "jetson".into()],
-        vec!["self-hosted".into(), "overflow".into()],
-    ];
-    assert_eq!(found, want, "only the two fromJSON lists are runners");
-    Ok(())
-}
-
-/// A call that is not one of GitHub's boolean functions is still refused,
-/// so an operand the gate cannot read never passes as a condition.
+/// An operand that calls a function other than `fromJSON` is refused, so one
+/// the gate cannot read never passes as a condition.
 #[test]
 fn an_operand_that_calls_another_function_is_refused() {
     let job = Job {
@@ -876,16 +695,15 @@ fn self_hosted_reason(body: &str) -> Option<&str> {
         .filter(|r| r.split_whitespace().count() >= 4)
 }
 
-/// Every job runs on a GitHub-hosted image, or on a named self-hosted pool
-/// with a written reason.
+/// Every job runs on a GitHub-hosted image, or on the self-hosted host with
+/// a written reason.
 ///
-/// The self-hosted runners share their machines with other work, so a job
-/// goes there only for something those machines have: hardware a measurement
-/// depends on, a tool installed there, or relief for the hosted queue. The
-/// reason is written on the job, beside its `runs-on:`, where whoever moves
-/// it next reads it.
+/// The self-hosted runners share their machine with other work, so a job
+/// goes there only for the hardware itself. The reason is written on the job,
+/// beside its `runs-on:`, where whoever moves it next reads it.
 #[test]
-fn every_job_runs_on_a_hosted_image_or_a_self_hosted_pool_with_a_reason() -> Result<(), TestError> {
+fn every_job_runs_on_a_hosted_image_or_the_self_hosted_host_with_a_reason() -> Result<(), TestError>
+{
     let mut defects = Vec::new();
     let mut self_hosted = 0;
     let mut hosted = 0;
@@ -912,7 +730,7 @@ fn every_job_runs_on_a_hosted_image_or_a_self_hosted_pool_with_a_reason() -> Res
         }
     }
     assert!(
-        self_hosted >= 5 && hosted >= 30,
+        self_hosted >= 1 && hosted >= 30,
         "found {self_hosted} self-hosted and {hosted} hosted job(s); the job scan is wrong"
     );
     assert!(defects.is_empty(), "{}", defects.join("\n"));
@@ -1177,8 +995,8 @@ fn the_runner_rule_refuses_a_bare_or_unknown_self_hosted_label() {
         "`self-hosted, jetson` must be admitted"
     );
     assert!(
-        runner_defect(&v(&["self-hosted", "X64"])).is_none(),
-        "`self-hosted, X64` must be admitted"
+        runner_defect(&v(&["self-hosted", "X64"])).is_some(),
+        "`self-hosted, X64` must be refused"
     );
     assert!(
         runner_defect(&v(&["ubuntu-24.04-arm"])).is_none(),
@@ -1189,8 +1007,9 @@ fn the_runner_rule_refuses_a_bare_or_unknown_self_hosted_label() {
         "`macos-26` must be admitted"
     );
     assert!(
-        self_hosted_reason("    # Self-hosted because: valgrind is installed there\n").is_some(),
-        "`# Self-hosted because: valgrind is installed theren` must be accepted as a reason"
+        self_hosted_reason("    # Self-hosted because: the baseline is this hardware's\n")
+            .is_some(),
+        "`# Self-hosted because: the baseline is this hardware's` must be accepted as a reason"
     );
     assert!(
         self_hosted_reason("    # Self-hosted because: yes\n").is_none(),
@@ -1216,6 +1035,13 @@ fn written_for_both(job: &Job) -> bool {
     job.body.contains(ACTION_USE)
 }
 
+/// A job the hosted-VM rules below hold: one written for both kinds of
+/// runner, or the feature combinations, which ran on the self-hosted
+/// machine's own tools until 2026-12-23.
+fn held_to_hosted_rules(job: &Job) -> bool {
+    written_for_both(job) || job.body.contains("check-feature-matrix.py --group")
+}
+
 /// Jobs that run on GitHub's runners with no cargo cache, and why.
 const UNCACHED: &[(&str, &str, &str)] = &[(
     "quality.yml",
@@ -1223,9 +1049,8 @@ const UNCACHED: &[(&str, &str, &str)] = &[(
     "its 5.0 GB instrumented entry cost what its hit saved (tests/ci_cache_policy_test.rs)",
 )];
 
-/// A job written for both kinds of runner, on a hosted Linux leg, gets back
-/// what a disposable VM needs: disk freed before the build, and its cargo
-/// build restored from the cache.
+/// A job on a hosted Linux leg gets back what a disposable VM needs: disk
+/// freed before the build, and its cargo build restored from the cache.
 ///
 /// On the self-hosted runners these steps are skipped, so a job that ran
 /// there for a while can lose them without any run noticing. Then a hosted
@@ -1236,16 +1061,18 @@ fn a_hosted_leg_frees_disk_and_restores_its_cargo_cache() -> Result<(), TestErro
     let mut checked = 0;
     let mut defects = Vec::new();
     for job in all_jobs()? {
-        if !written_for_both(&job) || !has_hosted_linux_leg(&job)? {
+        if !held_to_hosted_rules(&job) || !has_hosted_linux_leg(&job)? {
             continue;
         }
         checked += 1;
         let label = format!("{}:{}", job.workflow, job.id);
+        // A job that never leaves GitHub's runners needs no guard.
+        let guarded = |s: &str| hosted_only(s) || !written_for_both(&job);
         let steps = steps_of(&job.body);
         let first_cargo = steps.iter().position(|s| !cargo_lines(s).is_empty());
         let free_disk = steps
             .iter()
-            .position(|s| s.contains("uses: ./.github/actions/free-disk") && hosted_only(s));
+            .position(|s| s.contains("uses: ./.github/actions/free-disk") && guarded(s));
         match (free_disk, first_cargo) {
             (None, _) => defects.push(format!(
                 "{label}: no `free-disk` step guarded by `if: {HOSTED_ONLY}`"
@@ -1260,7 +1087,7 @@ fn a_hosted_leg_frees_disk_and_restores_its_cargo_cache() -> Result<(), TestErro
             .any(|(w, j, _)| *w == job.workflow && *j == job.id);
         let restores = steps
             .iter()
-            .any(|s| s.contains("uses: actions/cache/restore@") && hosted_only(s));
+            .any(|s| s.contains("uses: actions/cache/restore@") && guarded(s));
         if !uncached && !restores {
             defects.push(format!(
                 "{label}: no cargo cache restore guarded by `if: {HOSTED_ONLY}`"
@@ -1273,9 +1100,8 @@ fn a_hosted_leg_frees_disk_and_restores_its_cargo_cache() -> Result<(), TestErro
         }
     }
     assert!(
-        checked >= 3,
-        "only {checked} job(s) written for both kinds of runner have a hosted Linux leg; \
-         the job scan is wrong"
+        checked >= 4,
+        "only {checked} job(s) checked; the job scan is wrong"
     );
     assert!(defects.is_empty(), "{}", defects.join("\n"));
     Ok(())
@@ -1337,6 +1163,7 @@ fn linux_packages(job: &Job) -> Vec<String> {
 /// toolchain").
 const COMPONENT_NEEDS: &[(&str, &str)] = &[
     ("cargo clippy", "clippy"),
+    ("check-feature-matrix.py", "clippy"),
     ("cargo fmt", "rustfmt"),
     ("cargo llvm-cov", "llvm-tools-preview"),
 ];
@@ -1356,14 +1183,14 @@ fn toolchain_components(job: &Job) -> Vec<String> {
         .collect()
 }
 
-/// A job written for both kinds of runner asks its toolchain step for every
-/// component its steps run.
+/// A job on a hosted Linux leg asks its toolchain step for every component
+/// its steps run.
 #[test]
 fn a_hosted_leg_installs_the_toolchain_components_its_steps_run() -> Result<(), TestError> {
     let mut checked = 0;
     let mut defects = Vec::new();
     for job in all_jobs()? {
-        if !written_for_both(&job) || !has_hosted_linux_leg(&job)? {
+        if !held_to_hosted_rules(&job) || !has_hosted_linux_leg(&job)? {
             continue;
         }
         checked += 1;
@@ -1391,14 +1218,13 @@ fn a_hosted_leg_installs_the_toolchain_components_its_steps_run() -> Result<(), 
     Ok(())
 }
 
-/// A job written for both kinds of runner installs, on its hosted Linux leg,
-/// every package its steps need.
+/// A job installs, on its hosted Linux leg, every package its steps need.
 #[test]
 fn a_hosted_leg_installs_what_its_steps_need() -> Result<(), TestError> {
     let mut checked = 0;
     let mut defects = Vec::new();
     for job in all_jobs()? {
-        if !written_for_both(&job) || !has_hosted_linux_leg(&job)? {
+        if !held_to_hosted_rules(&job) || !has_hosted_linux_leg(&job)? {
             continue;
         }
         checked += 1;

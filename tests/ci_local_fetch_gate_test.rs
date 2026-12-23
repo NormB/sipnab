@@ -682,7 +682,7 @@ fn every_package_install_in_the_release_workflow_is_bounded() -> Result<(), Test
 /// `scripts/fetch-pinned.sh` (CI-TOOL-DOWNLOAD-RESILIENCE), which verifies
 /// the pin and retries for up to five minutes. No cache: a release runs on a
 /// tag, a cache entry a tag run saves is readable only by that tag, and
-/// nothing on `main` fetches bpf-linker, so a restore would always miss.
+/// nothing on `main` fetches its x86_64 archive, so a restore would always miss.
 #[test]
 fn every_direct_download_in_the_release_workflow_retries_and_is_checksummed()
 -> Result<(), TestError> {
