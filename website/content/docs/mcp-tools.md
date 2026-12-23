@@ -212,7 +212,7 @@ links to its section on the bundle's page.
 | [`relay_compare`](@/docs/mcp-tools-relay.md#relay-compare) | [relay](@/docs/mcp-tools-relay.md) | **Transmits.** Sets the relay's per-call RTP count beside sipnab's measured count, both tiers named and a word verdict, never a sum. Same gate as `query_relay` |
 | [`relay_stats`](@/docs/mcp-tools-relay.md#relay-stats) | [relay](@/docs/mcp-tools-relay.md) | **Transmits.** Asks the configured relay for its own counters (global, per-call, or the names it knows), tiered `relay_reported`. Same opt-in and live-source gate as `query_relay` |
 | [`relay_stats_polled`](@/docs/mcp-tools-relay.md#relay-stats-polled) | [relay](@/docs/mcp-tools-relay.md) | The newest reading of the relay's own counters that this run's `--relay-stats-interval` poll obtained, with its age. Sends nothing |
-| [`render_ladder`](@/docs/mcp-tools-signaling.md#render-ladder) | [signaling](@/docs/mcp-tools-signaling.md) | Call-flow ladder (Markdown / text), or an annotated Mermaid diagram |
+| [`render_ladder`](@/docs/mcp-tools-signaling.md#render-ladder) | [signaling](@/docs/mcp-tools-signaling.md) | One call's report (Markdown / text), or its call flow as an annotated Mermaid diagram |
 | [`rtp_stats`](@/docs/mcp-tools-core.md#rtp-stats) | [core](@/docs/mcp-tools-core.md) | One call's RTP quality and diagnosis, or a capture-wide stream sweep |
 | [`runtime_stats`](@/docs/mcp-tools-server.md#runtime-stats) | [server](@/docs/mcp-tools-server.md) | What sipnab is doing and what it costs the host: its own memory, threads, descriptors and CPU; the host's totals and the basis they came from; its share of them and whether that share is load-bearing; per-interface counters; store occupancy against the caps |
 | [`save_findings`](@/docs/mcp-tools-captures.md#save-findings) | [captures](@/docs/mcp-tools-captures.md) | **Write.** Records the agent's conclusion to sipnab's log. Needs `--mcp-allow-save-findings`; no tool reads it back |
@@ -251,7 +251,8 @@ A filter is one of these:
 - an expression in sipnab's filter language (the DSL), such as
   `state == Failed`. A value may be bare or quoted: `method == INVITE` and
   `method == 'INVITE'` are the same filter,
-- the name of a built-in alias such as `problems`.
+- the name of a built-in alias such as `problems`. `find_in_captures` and
+  `await_condition` take an expression only.
 
 | The question | The tool | Why this one |
 |---|---|---|
@@ -344,6 +345,9 @@ afterwards.
 - A value of the right type that the tool cannot use (an unknown choice, a
   range it does not accept) fails with `invalid_params` (-32602), and
   `data.reason` says which; see [Error data](#error-data).
+- From 0.5.304, an argument the tool does not take fails with `invalid_params`:
+  `unknown argument 'x': TOOL takes a, b`. Up to 0.5.303, most tools ignore it
+  without a word. A tool with no parameters still accepts any.
 - Optional parameters carry a `?` in every parameter table.
 - Each row says what the tool does when you omit that one.
 
@@ -662,6 +666,7 @@ sipnab uses:
 | Code | Meaning |
 |---|---|
 | -32602 (`invalid_params`) | Unknown Call-ID, out-of-range index, malformed filter, unknown format, unknown alias, a path where a bare filename belongs, and every "this tool is not enabled" refusal. The common case by far. |
+| -32600 (`invalid_request`) | The server cannot do this now, whatever the arguments: `fleet_traffic` or `fleet_alerts` with no fleet center configured, or `find_in_captures` with as many sweeps running as it allows. It carries no `data`. |
 | -32603 (`internal_error`) | A read or write that reached the filesystem or the decoder and failed there — `export_audio` with no retained payload, a capture file sipnab cannot open. Not only for bugs. |
 | -32000 (server error) | Capacity, not correctness: `--mcp-max-concurrent` or `--mcp-rate-limit-per-peer` turned this call away, and the same call succeeds once the server has room. The only code here worth a retry — treat -32602 as a bug in the request. |
 
@@ -827,5 +832,6 @@ a client at `http://127.0.0.1:8731/mcp`. A loopback bind needs no token.
 
 Numbers in the samples are what those captures produce. A file replay reads
 packet timestamps rather than arrival times, so jitter and MOS come out
-identical on every run. A value that does not match points at a change in the
-binary or the capture.
+identical on every run. A value that does not match points at another release
+or another capture. Counters such as `dialog_generation`, and the version a
+sample names, belong to the release that made the sample.

@@ -169,7 +169,7 @@ The example runs against
     "with_final_status": 2
   },
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "60d3618dfa9481ddb9840-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -389,7 +389,7 @@ the source flags — no `hints`, no `registration_failure`:
   "applicable": false,
   "reason": "this dialog carries no REGISTER request",
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -556,7 +556,7 @@ an expectation suite must contain at least one rule; an empty suite passes every
       "reason": "skipped: 2 seizure(s) is below the declared min_sample of 50" }
   ],
   "capture_identity": { "node": "capture-01", "instance": "135ff718df00a2924a3f56-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }

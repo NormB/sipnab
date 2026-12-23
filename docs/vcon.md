@@ -378,7 +378,7 @@ The report also carries `notes`. A note does not change the verdict.
   `unprotected` is an object, `iv`, `ciphertext`, `tag` and `aad` are base64url, each recipient has a `header` object,
   no header member is in two places, `enc` is in a shared header and `alg` is in a shared header or in every recipient,
   and `uuid` is a uuid, with or without hyphens. Its finding carries the id `6.3-layout`.
-- sipnab refuses a container that names an extension in `critical` that it does not support, as section 4.1.3 asks.
+- sipnab refuses a container that names an extension in `critical` that it does not support, as section 4.1.4 asks.
   The file-only key `[vcon_input] supported_critical` lists more names sipnab treats as supported,
   for a deployment whose consumer of the container implements them, as vcon-server's `supported_critical` does.
 - The REST API and the MCP tool give the same report. The REST API answers `400` to a body sent as
@@ -387,7 +387,7 @@ The report also carries `notes`. A note does not change the verdict.
 sipnab does not check every rule of core-05. A valid report does not promise
 that vcon-server stores the container.
 
-- sipnab gives the same answer as vcon-server 0.5.0 to each of its 151 core-05 conformance vectors.
+- sipnab gives the same answer as vcon-server 0.5.0 to each of the 151 core-05 conformance vectors of that release. Later releases of vcon-server have more vectors.
   [`tests/fixtures/vcon-conformance/core-05/sipnab.json`](https://github.com/NormB/sipnab/blob/main/tests/fixtures/vcon-conformance/core-05/sipnab.json) would list each vector where sipnab
   gives another answer, with the reason, and lists none.
 
@@ -2625,7 +2625,7 @@ Choose the content type for your store:
 - Keep the default, `application/json`, for a conserver: a conserver answers
   `422` to a container sent as `application/vcon`, and accepts it as
   `application/json` or `application/vcon+json`.
-- Set `application/vcon`, the type section 6.1 registers, for a store that
+- Set `application/vcon`, the type section 7.1 registers, for a store that
   asks for it.
 - The forwarder reads the uuid a `409` replace needs from inside a gzip
   format container too.
@@ -2867,8 +2867,8 @@ the fetcher offer the hybrid post-quantum group X25519MLKEM768 first, as
 every sipnab TLS client does
 (see [SECURITY.md](../SECURITY.md#post-quantum-key-exchange)).
 
-- **To [vcon-server](https://github.com/NormB/vcon-server):** its listener has the same groups in the same
-  order (vcon-server's SECURITY.md, "Post-quantum key exchange"). So the
+- **To [vcon-server](https://github.com/NormB/vcon-server):** its listener has the same groups. It takes X25519MLKEM768 wherever the client
+  lists it ([its page on post-quantum TLS](https://vcon-server.com/docs/post-quantum-tls/)). So the
   link agrees on X25519MLKEM768 over TLS 1.3. A classical group there means
   one end lacks the hybrid group: sipnab 0.5.282 and earlier, for example,
   used rustls's ring provider, which has none.
@@ -4122,7 +4122,7 @@ These objects come after every other Dialog Object, so they move no index.
 
 - There is one per message, and a retransmission with the same sender and CSeq is the same message.
 - `start` is when sipnab captured the message.
-  Section 4.3.2 uses the send time when the typing time is not known.
+  Section 4.5.2 uses the send time when the typing time is not known.
 - `parties` is the sender alone, the one contributor.
   The receiver is in the Session Object's `parties`.
   - It is absent when the message's tag names neither party.
@@ -4369,7 +4369,7 @@ caused it.
 
 sipnab maps the final response to a value of that closed set:
 
-| Final response | `disposition` | What section 4.3.11 defines the value as |
+| Final response | `disposition` | What section 4.5.8 defines the value as |
 |---|---|---|
 | `486`, `600` | `busy` | the party was busy with another conversation |
 | `503` | `congestion` | system load stopped the attempt from completing |
@@ -5092,7 +5092,7 @@ to interpret it.
 - [Section 4.1.4 of draft-ietf-vcon-vcon-core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.1.4)
   says a reader that does not support one "MUST NOT attempt to process or
   operate on the vCon, except to reject it or report unsupported content".
-- sipnab supports the two extensions its own containers declare, `sip-signaling` and `CC`.
+- sipnab supports `sip-signaling` and `CC` there, the extensions its exports declare. An [enriched](#enrich-a-call-before-it-is-written) container also declares `provenance`. sipnab reads such a container, but refuses one that lists `provenance` in `critical`.
 - sipnab skips a container whose `critical` lists anything else, as it skips a
   container without readable SIP. The reason names each unsupported extension.
 - `analyze_vcon` and `POST /v1/vcon/analyze` answer `verdict: unreadable` with
@@ -5120,9 +5120,12 @@ sipnab -N -I store-shape.vcon.json --json-dialogs --no-cli-print --quiet | jq -c
 ```
 
 ```text
-2026-10-09T15:22:57.067344Z  WARN sipnab::capture::file: 'store-shape.vcon.json' fails the draft-ietf-vcon-vcon-core-04 schema (/extensions (type): expected type "array", found object); its SIP is read regardless, and the analysis carries the finding(s)
+2026-12-23T08:24:15.665747Z  WARN sipnab::capture::file: 'store-shape.vcon.json' fails the draft-ietf-vcon-vcon-core-05 schema (/extensions (type): expected type "array", found object; /dialog/0/sip_call_id (4.1.3-members): `sip_call_id` is not a member core-05 defines here, and `extensions` names no extension that could define it; /dialog/0/sip_cseq (4.1.3-members): `sip_cseq` is not a member core-05 defines here, and `extensions` names no extension that could define it; /dialog/0/sip_from_tag (4.1.3-members): `sip_from_tag` is not a member core-05 defines here, and `extensions` names no extension that could define it; /dialog/0/sip_to_tag (4.1.3-members): `sip_to_tag` is not a member core-05 defines here, and `extensions` names no extension that could define it; /parties/0/sip_contact (4.1.3-members): `sip_contact` is not a member core-05 defines here, and `extensions` names no extension that could define it; /parties/0/sip_display_name (4.1.3-members): `sip_display_name` is not a member core-05 defines here, and `extensions` names no extension that could define it; /parties/1/sip_contact (4.1.3-members): `sip_contact` is not a member core-05 defines here, and `extensions` names no extension that could define it; /parties/1/sip_display_name (4.1.3-members): `sip_display_name` is not a member core-05 defines here, and `extensions` names no extension that could define it; /parties/1/sip_user_agent (4.1.3-members): `sip_user_agent` is not a member core-05 defines here, and `extensions` names no extension that could define it; /parties/2/role (4.1.3-members): `role` is not a member core-05 defines here, and `extensions` names no extension that could define it; /parties/2/sip_user_agent (4.1.3-members): `sip_user_agent` is not a member core-05 defines here, and `extensions` names no extension that could define it); its SIP is read regardless, and the analysis carries the finding(s)
 {"call_id":"1-1966@10.0.2.20","msg_count":6,"input_origin":"vcon"}
 ```
+
+The other findings follow from the first: core-05 knows the SIP members only when
+`extensions` names them, so it lists each one.
 
 The `rebuilt_from_vcon` finding in `--analyze` carries the same schema finding
 for that container. The MCP tool and the REST route list it in

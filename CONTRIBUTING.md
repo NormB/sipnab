@@ -173,7 +173,7 @@ includes the `cargo insta test --accept` flow for updating snapshots.
 
 ## Fuzzing
 
-The `fuzz/` crate holds 20 libFuzzer targets (nightly + `cargo-fuzz`).
+The `fuzz/` crate holds 28 libFuzzer targets (nightly + `cargo-fuzz`).
 
 Run one from the repository root against its seed corpus.
 
@@ -188,7 +188,7 @@ cargo +nightly fuzz run fuzz_sip_parser fuzz/corpus/sip_parser
 ```
 
 - CI compile-checks every target on each push (`fuzz-check`).
-- The `.github/workflows/fuzz.yml` workflow runs the full 20-target matrix:
+- The `.github/workflows/fuzz.yml` workflow runs the full 28-target matrix:
   - weekly (Mondays 05:17 UTC),
   - and on demand (`gh workflow run Fuzz -f max_total_time=300`).
 - Crash/timeout reproducers land in `fuzz/artifacts/` (git-ignored). CI
@@ -318,14 +318,11 @@ email address at a domain somebody owns, and an email address in a trailer.
   - `git commit -m` or `-F` keeps them.
 - Checking stops at the scissors line that `git commit -v` writes above the
   diff.
-- One gap remains:
-  - git removes the lines below a scissors line only when you edit the message
-    in an editor.
-  - So a scissors line typed into a `git commit -m` message keeps the lines
-    after it in the commit.
-  - The hook does not check them.
-- The hook reuses the test binary that `pre-commit` built, so it does not
-  compile anything.
+  - It stops there only for a message you wrote in an editor, where git cuts it.
+  - A message given with `-m`, `-F` or `-C` keeps the lines after a scissors
+    line, so the hook reads that message whole.
+- The hook runs the `sipnab-message-check` program. Cargo builds it first when
+  it is missing or out of date.
 
 CI checks the same rules again on every pull request
 (`.github/workflows/pr-text.yml`). It checks:
@@ -358,6 +355,7 @@ push:
 | `python3 scripts/deny-yanked-probe.py` | A crate's maintainers can yank a version from crates.io after it lands, on a tree that has not changed. The gate runs cargo-deny's advisories check on both lock files and proves that a yanked version fails. It runs on every push, a tag push included, and is never skipped as passed before. |
 | `scripts/check-test-claim.sh` on every pushed commit | The gate compares a test count in a commit message ("Seventeen tests") with the diff of that commit. |
 | `scripts/tag-signature-check.sh` and the tag CI check on every pushed `v*` tag | A release tag carries the name of the maintainer who publishes it. The tag must be an annotated tag with a good SSH signature from a key in `.github/allowed_signers`, on a commit whose CI is green. Nothing in `cargo test` sees a tag. |
+| `scripts/scheduled-runs.py` on a push of a `v*` tag | A scheduled workflow gates no pull request. The gate refuses the tag while one fails on `main`, or while GitHub does not answer. On any other push it only prints the report. |
 | The private capture corpus, when `SIPNAB_CORPUS` names a readable directory | The captures carry personal data and never leave the machine that recorded them, so CI can never run this gate. |
 
 CI's full feature matrix is not in the hook. That matrix is every combination
@@ -504,11 +502,12 @@ The hook then prints one line naming the commit, the number of required checks
 and `origin/main`, for example:
 
 ```text
-tag-only push: b255c4f28 (merge of PR #694, head 8ae7313e2, same tree) is on origin/main and passed all 3 required checks (CI success, Commit messages and PR title name no private identity, license/cla) on GitHub; the tree gates are skipped
+tag-only push: b255c4f28 (merge of PR #694, head 8ae7313e2, same tree) is on origin/main and passed all 3 required checks (CI success, Commit messages and PR title name no private identity, DCO) on GitHub; the tree gates are skipped
 ```
 
 - Still run on a tag-only push: the signature and message gates, the
-  release-delivery test, the tag's signature, CI and code-scanning checks,
+  release-delivery test, the tag's signature, CI and code-scanning checks, the
+  scheduled-workflows check,
   the commit test-count check, and the corpus gate, whose captures CI never
   sees.
 - If `gh` is missing or offline, a call fails, or a check is missing, pending,

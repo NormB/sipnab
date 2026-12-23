@@ -177,7 +177,7 @@ Every command below ran against the current tree and left it unchanged.
 | [`.config/implies-no-tui.txt`](../../.config/implies-no-tui.txt) — flags that imply `-N` | `SIPNAB_BLESS_IMPLIES_NO_TUI=1 cargo test --features full --lib -- the_implies_no_tui_file`. Generated from `Cli::implying_no_tui`, the table `Cli::normalize` reads; [`check-cookbook.py`](../../scripts/check-cookbook.py) reads it to tell a command that raises the TUI (exit-only, no golden) from a headless one such as `--count-by` without `-N` (pinned by a golden). |
 | [`tests/schemas/`](../../tests/schemas) — JSON Schemas | Hand-maintained; `json_schema_test` validates output against them. |
 | [`tests/pcap-samples/`](../../tests/pcap-samples) — capture fixtures | Thirteen are synthetic: `python3 tests/gen-pcap-samples.py` writes ten and `python3 tests/gen-link-type-samples.py` writes the three link-layer framings (DLT_LOOP, PPPoE inside Linux cooked capture v1 and v2); each script in check mode reports any of its own that have drifted from it. Nothing regenerates the rest; they stay as checked in. New ones arrive through [`harness/scripts/capture.sh`](../../harness/scripts/capture.sh) then `promote.sh`, which record the run in `PROVENANCE.md` beside them — `every_committed_capture_fixture_says_where_it_came_from` refuses a fixture with no entry, and the 36 that predate that rule sit on an enumerated list which only shrinks. |
-| [`tests/install-sh/`](../../tests/install-sh) — installer cases | Hand-maintained; exercised by the `install-sh` CI job. |
+| [`tests/install-sh/`](../../tests/install-sh) — installer cases | Hand-maintained; a step of the `scripts` CI job runs them. |
 | [`fuzz/corpus/`](../../fuzz/corpus) — fuzz seeds | Grown by `cargo fuzz run` (nightly). Note nothing on the stable toolchain reads this directory: `fuzz_corpus_replay` drives its own in-file seed set. To make a reproducer run in every `cargo test`, add it to `smoke_fuzz_test` as well. |
 
 ### The public vCon datasets
@@ -816,8 +816,9 @@ Audited, found sound (true-positive findings: none):
 - **Interface-down mid-capture**: funnels into the same fatal recv path.
 - **Opus decode** ([`rtp/opus_decode.rs`](../../src/rtp/opus_decode.rs)) delegates to the external `libopus`.
   Its FFI input is length-checked. The codec itself is not fuzzed here.
-- No disk-full test for the pcap/wav writers. Writes propagate `?`, so there is
-  no panic, but no test covers the error path.
+- No disk-full test for the WAV writer. Writes propagate `?`, so there is no
+  panic, but no test covers the error path. The capture writer has such tests,
+  against `/dev/full` ([`writer.rs`](../../src/capture/writer.rs)).
 
 ## Miri
 

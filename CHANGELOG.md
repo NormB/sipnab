@@ -43,7 +43,7 @@ entry that carries them.
 
 ### Security
 
-- **`--pcap-export-mode encrypted+dsb` writes its file for its owner alone.**
+- **`--pcap-export-mode encrypted+dsb` writes its file for its owner alone (GHSA-3rpf-gxhm-qg73).**
   - Was: the file holds the TLS session keys, and had the umask's mode: `0644`, readable by every local user.
   - Effect: the file and each `--split` file have mode `0600`; an older file at the path is tightened before anything is written.
   - Do: run `chmod 600` on the files that earlier releases wrote.
@@ -108,6 +108,11 @@ entry that carries them.
   - Effect: a closed relay control port is reported as closed, not as a 2 s timeout.
   - Effect: the help of `--token-id`, `--token-scope`, `--api-revoked-file`, `--business-hours` and `--mcp-allow-tls-capture` is corrected.
   - Docs: [CLI reference](docs/cli-reference.md)
+- **The documentation matches what the program does, page by page.**
+  - Was: about 180 statements were wrong, out of date, or about a later release without saying so.
+  - Effect: a page names the first release that has a feature, and what earlier releases do instead.
+  - Effect: the commands for rtpengine, call reports, TLS key logs and binary checks do what the text says.
+  - Docs: [Check a binary against its release](docs/fleet.md#check-a-binary-against-its-release)
 
 ## [0.5.303] - 2026-12-23
 

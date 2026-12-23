@@ -1,7 +1,7 @@
 +++
 title = "MCP tool bundles: choose which tools sipnab's MCP server loads"
 date = 2026-09-01
-updated = 2026-12-18
+updated = 2026-12-23
 description = "How --mcp-tools limits the tools sipnab's MCP server offers to an AI agent, what each bundle costs the agent's context, and which tools refuse until the operator enables them."
 
 [extra]
@@ -188,7 +188,7 @@ Leaving a tool out with `--mcp-tools` removes it. It does not replace the flag.
 | `save_findings` | `--mcp-allow-save-findings` |
 | `tfps_ban`, `tfps_unban`, `actions_revert` | `--allow-action tfps:mcp` |
 | `fetch_vcon` | `--mcp-allow-vcon-fetch`, plus a store in `[vcon_fetch]` |
-| `list_captures`, `export_capture`, `export_audio`, `compare_captures`, `build_evidence_package`, `find_in_captures`, `vcon_directory_report` | `--mcp-file-root <DIR>` |
+| `list_captures`, `export_capture`, `export_audio`, `compare_captures`, `build_evidence_package`, `find_in_captures`, `vcon_directory_report`, and `generate_repro` and `decode_ng` when the call names a file | `--mcp-file-root <DIR>` |
 
 Another note covers what each of these flags allows, and which to turn on for
 an agent:

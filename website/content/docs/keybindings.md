@@ -180,7 +180,7 @@ To start every session with capture off, set `mouse_capture = false` under
 | r / F6 | Show raw SIP message for selected dialog |
 | s | Switch to Statistics view |
 | h | Open the [Capture health](#capture-health) panel: drops, undecodable frames, and on a `-L` run the HEP listener's senders |
-| g | Open [Top talkers](#top-talkers): every source IP ranked by the dialogs it took part in |
+| g | Open [Top talkers](#top-talkers): every IP address that sent or received SIP, ranked by the dialogs it took part in |
 | m | Open [Carrier metrics](#carrier-metrics): ASR, NER and ACD per destination IP |
 | c | Open [Compare two calls](#compare-two-calls) for the two starred dialogs (star exactly two with `Space` first; any other count leaves a hint on the status line) |
 | e | Open the [Endpoint rollup](#endpoint-rollup) for the selected dialog's source address |
@@ -428,7 +428,7 @@ Open with `D` from the Call List or RTP Streams view.
 
 ## Top talkers
 
-Every source IP in the capture, ranked by the number of dialogs it took part
+Every IP address that sent or received SIP, ranked by the number of dialogs it took part
 in, then by messages.
 
 - Each row counts the participant's dialogs, messages, INVITEs, and how many

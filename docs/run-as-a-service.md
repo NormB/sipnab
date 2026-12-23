@@ -134,9 +134,12 @@ This drop-in turns on the REST API on every address. sipnab refuses a routable
 reads. systemd reads that file before it starts sipnab, so the key never
 appears in the process list.
 
-- Write the signing key:
+- Write the signing key. The `.rpm` creates no `/etc/sipnab`, so make the
+  directory first:
 
   ```bash
+  # Run all of these, in order.
+  sudo install -d /etc/sipnab
   sudo sh -c 'umask 077; printf "SIPNAB_API_SIGNING_KEY=%s\n" "$(openssl rand -hex 32)" > /etc/sipnab/api.env'
   ```
 
@@ -184,8 +187,8 @@ another host: see [Secure every listener](auth.md#secure-every-listener).
 
 ## Write a unit of your own
 
-The installer and the release tarballs install `/usr/local/bin/sipnab` and
-nothing else. Give the service its own user and grant the capabilities in the
+The installer puts the program in `/usr/local/bin`, with the audio plugin
+beside it when the build has one. It creates no unit and no user. Give the service its own user and grant the capabilities in the
 unit.
 
 - Create the user:
@@ -434,7 +437,8 @@ INFO sipnab::capture::writer: Rotating output to '/root/cap/sip_00002.pcap' (seq
   By then the file before it is complete.
   - Releases up to 0.5.301 waited for the next packet.
 - A signal with nothing captured since the last one rotates too, and leaves a
-  valid file with no packets.
+  valid file with no packets. Up to 0.5.303, the signal does nothing before the
+  first packet, because sipnab makes the first file only then.
 - A captured packet is in the open file within about a tenth of a second.
   `--packet-buffered` writes each one as it arrives.
 - [Record in a script](examples.md#record-in-a-script) shows how to rotate

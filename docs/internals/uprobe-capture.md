@@ -208,6 +208,7 @@ pub fn kill_response_eligible(origin: InputOrigin, hep_allow_kill: bool) -> bool
         InputOrigin::Wire => true,
         InputOrigin::Hep => hep_allow_kill,
         InputOrigin::Uprobe => false,  // no opt-in exists
+        InputOrigin::Vcon => false,    // a stored record of an ended call
     }
 }
 ```

@@ -39,8 +39,9 @@ sipnab wrote.
   file. A vcon-server usually has a certificate from a private CA. This page
   calls the file `ca.pem`.
 - **A tenant key with the `write` scope**, and the `read` scope to read
-  containers back. The operator of the other system makes it. On the server
-  host, while no server runs:
+  containers back. The operator of the other system makes it, on the server
+  host. `tenant create` needs the server stopped. `key create` also works while
+  it runs:
 
   ```sh
   # Run all of these, in order.

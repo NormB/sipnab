@@ -24,8 +24,7 @@ the other bundles and finds any tool by name.
 The examples on this page come from sipnab 0.5.225 and 0.5.230. A
 current build names its own version in `note`, `media_note`,
 `producer_note`, `sipnab_version`, `product` and `sip_user_agent`, so its
-`digest` differs too, and its `dialog_generation` for
-`sip-rtp-g711.pcap` is 14, not 13. `created_at` and `uuid` differ by export
+`digest` differs too. `created_at` and `uuid` differ by export
 time and host. The other members match sipnab 0.5.299.
 
 | Tool | Parameters | Returns |
@@ -137,7 +136,7 @@ Against a call with no SIPREC body, such as `1-1966@10.0.2.20` in
 {
   "call_id": "1-1966@10.0.2.20",
   "capture_identity": {
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "instance": "7b95a18dfa98fae1cd5e4-2",
     "node": "capture-01",
     "stream_generation": 2
@@ -176,7 +175,7 @@ container inline and is `readOnlyHint: true`.
 | `limit?` | integer | 1 to `--mcp-max-rows` (1000 by default). | 50. |
 | `cursor?` | string | The previous response's `next_cursor`, passed back verbatim. It is the `<RFC 3339 created_at>\|<Call-ID>` cursor [`list_dialogs`](@/docs/mcp-tools-core.md#list-dialogs) uses. A cursor whose time half is not [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html) fails with `invalid_params` (-32602). | The first page. |
 | `media?` | string | `inline`: audio the run retained travels inline in a `recording` Dialog Object. `omit`: the exporter considers no audio, and each container records `media: "not-considered"`. sipnab refuses any other value before the tool runs, with an error result that names `inline` and `omit`. | `inline`. |
-| `max_response_bytes?` | integer | The byte budget for this page. Ceiling `--mcp-max-response-bytes`. One container always comes back. | The ceiling. The budget cuts containers whole, and `truncated_by` says `bytes`. |
+| `max_response_bytes?` | integer | From 0.5.304. The byte budget for this page. Ceiling `--mcp-max-response-bytes`. One container always comes back. | The ceiling. The budget cuts containers whole, and `truncated_by` says `bytes`. |
 
 Give `call_id`, `filter` or `named`: one of the three. The CLI refuses the
 same pair. `call_id` with `filter` fails with `invalid_params`, and
@@ -1006,7 +1005,7 @@ allows it in a `0.5.0` one.
   "notes": [],
   "call_id": "1-1966@10.0.2.20",
   "capture_identity": { "node": "capture-01", "instance": "cc2cb18df0ea68adfb9c9-2",
-                        "dialog_generation": 13, "stream_generation": 2 },
+                        "dialog_generation": 14, "stream_generation": 2 },
   "source_exhausted": true,
   "source_stopped_early": false
 }
@@ -1298,10 +1297,12 @@ writes from [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/si
 ```
 
 A container with no readable SIP is an answer with `verdict: unreadable`, not a
-tool error. The call fails with `invalid_params` (-32602) only when
-`container` is missing (`reason: missing_param`) or is not a JSON object
-(`reason: invalid_value`), with `param: container` in both
-[error data](@/docs/mcp-tools.md#error-data) objects.
+tool error. The call fails with `invalid_params` (-32602) only in these cases,
+each with its `reason` in the [error data](@/docs/mcp-tools.md#error-data):
+
+- the call gives neither `container` nor `container_base64`: `missing_param`;
+- `container` is not a JSON object: `invalid_value`;
+- it gives both: `conflicting_params`.
 
 ### `fetch_vcon`
 

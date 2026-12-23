@@ -45,7 +45,9 @@ A change breaks a program when a program written against the older release
 can fail against the newer one. Every other change is additive. The script
 reads a report and a response body from the side of the program that reads
 them, and a request body and a parameter from the side of the client that
-writes them.
+writes them. The script applies all of the rules below from 0.5.303. The script
+of 0.5.302 does not compare bounds, patterns, formats, `uniqueItems`, `oneOf`,
+`anyOf`, `allOf`, request bodies or the details of a parameter.
 
 ### A report or a response body
 

@@ -13,6 +13,9 @@ Documentation for people changing sipnab, not people running it.
 - Operator documentation lives one level up in `docs/`.
 - The polished site is [sipnab.com](https://sipnab.com).
 
+These pages describe the `main` branch. A release tag can lack what a page
+describes, until the next release.
+
 Pages here link directly into the source tree. That is deliberate.
 
 - Docs and code share one repository.
@@ -196,7 +199,7 @@ wrong answer. It does not mean that it was merely important.
 
 **The gate suite** — the self-enforcing checks that run without anyone asking.
 
-The numbered gates in [`.githooks/pre-commit`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-commit):
+The gates in [`.githooks/pre-commit`](https://github.com/NormB/sipnab/blob/main/.githooks/pre-commit):
 
 - formatting and codespell;
 - clippy;
@@ -206,7 +209,7 @@ The numbered gates in [`.githooks/pre-commit`](https://github.com/NormB/sipnab/b
 - WASM exports in sync;
 - RFC citations linked, and the CHANGELOG as the base has it;
 - the homepage *test count* still generated rather than hand-set;
-- sub-gate 5b for the site version — a different claim from the crate version;
+- the site version, a different claim from the crate version;
 - no TODO stubs;
 - an advisory notice when a commit touches code these pages cite.
 
@@ -237,7 +240,7 @@ Also eight in [`.githooks/pre-push`](https://github.com/NormB/sipnab/blob/main/.
 
 Clippy, rustdoc, the fuzz and BPF lints, the reduced feature builds, the
 non-Linux arms, the YANG validation, the prose linters and the site build
-moved to CI on 2026-12-02.
+left pre-push for CI on 2026-12-02. The pre-commit hook still runs clippy.
 
 Plus the conditional corpus gate, and the CI jobs behind them.
 

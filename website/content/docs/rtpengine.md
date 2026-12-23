@@ -193,16 +193,27 @@ CALL_ID="1-1966@10.0.2.20"
 ### Finding a call without asking every relay
 
 You do not have to ask every relay. **The proxy's own SDP names the relay.**
-The `c=` address the proxy negotiated is the address of the rtpengine it
-steered the call to.
+The `c=` address in the offer the proxy sends on is the address of the
+rtpengine it steered the call to.
 
 **First, ask the proxy which relay has it.**
 
 ```bash
 curl -fsS -H "$AUTH" "http://proxy:8080/v1/dialogs/$CALL_ID" \
-  | jq -r '.sdp_timeline[0] | "\(.media_addr):\(.media_port)"'
-# 192.0.2.40:38664
+  | jq -r '.sdp_timeline[] | "\(.direction) \(.media_addr):\(.media_port)"'
 ```
+
+```text
+offer 198.51.100.21:6000
+offer 192.0.2.40:38664
+answer 198.51.100.20:6000
+answer 192.0.2.40:38650
+```
+
+- The first line is the offer the caller sent, with the caller's own address.
+- The second is the same offer as the proxy sent it on. Its address is the
+  relay's: `192.0.2.40` here. The relay's address comes back in the answer the
+  proxy sends to the caller.
 
 **Then ask that one relay, and no others.**
 
@@ -241,11 +252,19 @@ endpoints, perform the correlation above.
 
 ### If rtpengine already reports to Homer
 
-Nothing to configure. Capture on the relay host, and sipnab decodes the
-control plane it sees:
+Nothing to configure, from 0.5.304. Capture on the relay host, and sipnab
+decodes the control plane it sees:
 
 ```sh
 sudo sipnab -d eth0
+```
+
+Up to 0.5.303 the filter sipnab generates leaves out the mirror on UDP port
+9060, so no call gets its name. Give a filter that admits it, the SIP and the
+relay's media ports:
+
+```sh
+sudo sipnab -d eth0 'portrange 5060-5061 or udp port 9060 or udp portrange 30000-40000'
 ```
 
 Confirm rtpengine is mirroring the control plane and not only RTCP stats:
@@ -451,7 +470,7 @@ Two paths deliver it, and they are worth different amounts.
 
 | Path | What sipnab knows about the sender |
 |---|---|
-| **Delivered** — `--hep-listen`, rtpengine points at sipnab | Whatever you configured: `--hep-allow` restricts the source addresses, `--hep-auth` requires a shared secret, and `--hep-auth-mode hmac` requires a per-message token that covers the addresses the packet asserts |
+| **Delivered** — `--hep-listen`, rtpengine points at sipnab | Its source address: `--hep-allow` restricts it. rtpengine cannot send a HEP shared secret, so a listener with `--hep-auth` or `--hep-auth-file` refuses every packet rtpengine sends |
 | **Sniffed** — sipnab reads the mirror on its way to another collector | **Nothing.** No authentication of any kind is possible: the datagram never reaches a sipnab socket, and anything able to transmit on the captured segment can produce one |
 
 Nothing authenticates a sniffed assertion. It carries:
@@ -478,14 +497,19 @@ port.
 socket, and there is no socket here.
 
 If any of that matters for your estate, take the delivered path and
-authenticate it:
+accept HEP from the relay's address only:
 
 ```sh
-sudo sipnab -N -d eth0 --hep-listen 0.0.0.0:9060 \
-    --hep-auth-file /etc/sipnab/hep.key --hep-auth-mode hmac
+sudo sipnab -N -d eth0 --hep-listen 0.0.0.0:9060 --hep-allow 192.0.2.40
 ```
 
-Then point rtpengine's `homer =` at sipnab.
+`192.0.2.40` stands for the relay. Then point rtpengine's `homer =` at sipnab.
+
+- Anyone can forge a UDP source address. Let only the relay reach the port, with
+  a firewall rule or a private network.
+- Do not add `--hep-auth-file`. rtpengine has no setting that sends the
+  secret, so sipnab would refuse every packet, and `--hep-senders` would count
+  them under `auth_missing`.
 
 - It costs you the Homer collector. rtpengine takes exactly one destination.
 - That is the trade the table at the top of this page is about.
@@ -546,9 +570,11 @@ commands that change a relay.
 Three limits bound the asking, whatever the traffic:
 
 - sipnab asks about each relay-side socket at most once per run.
-- A run spends at most 66 control transactions.
-- At most 4096 relay-side sockets (2048 streams) wait in the queue for a
-  question. sipnab counts the ones it turns away.
+- A run starts with 66 control transactions, and gets 33 more each hour, up to
+  66 in hand. See
+  [The control-transaction budget](@/docs/relay-engines.md#the-control-transaction-budget-and-how-it-refills).
+- At most 1024 relay-side sockets wait in the queue for a question. sipnab
+  counts the ones it turns away.
 
 When sipnab reaches a limit, the end-of-run summary says so. The asking runs on
 its own thread, so a relay that does not answer does not slow the capture.

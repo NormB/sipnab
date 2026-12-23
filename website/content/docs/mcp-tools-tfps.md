@@ -382,7 +382,9 @@ out, and `lapsed` the addresses whose ban TFPS had already dropped.
 `skipped_unknown` lists bans TFPS shows that sipnab cannot prove it placed,
 which sipnab never lifts. `failed` lists reverts TFPS refused or sipnab could
 not ask it for, and `left` the ones a rate limit stopped before sipnab reached
-them. An `id` sipnab holds no ban for
+them. When the rate limit stops the first one, the newest ban, the whole call is
+an error result with `refusal` `rate` and reverts nothing. Call again after the
+cooldown. An `id` sipnab holds no ban for
 is an error result with `refusal` `not_owned`. Without the `admin` scope, a
 caller backs out only the bans it placed: `all` covers those, and another
 caller's `id` is an error result with `refusal` `not_yours`.

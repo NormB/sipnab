@@ -160,7 +160,7 @@ A file you read takes `--portrange` too. The report gives:
 - a line for each of its audio streams. Each line has:
   - the jitter,
   - the packet loss,
-  - an estimated MOS (mean opinion score, from 1 to 5).
+  - an estimated MOS (mean opinion score, from 1.0 to 4.5).
 
 ```text
 Media Streams:
@@ -230,7 +230,8 @@ kill %1
       "strategy": "timing_heuristic",
       "method": "timing",
       "identifier_match": false,
-      "observed_gap_ms": 2
+      "observed_gap_ms": 2,
+      "th_callid": null
     }
   ],
   "total_matched": 1,

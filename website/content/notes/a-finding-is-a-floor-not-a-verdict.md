@@ -1,7 +1,7 @@
 +++
 title = "Check five things before you act on a sipnab finding"
 date = 2026-09-01
-updated = 2026-12-18
+updated = 2026-12-23
 description = "Five checks, with the command and the field for each, that tell you whether a sipnab finding describes the whole capture and whether it describes a fault."
 
 [extra]
@@ -169,7 +169,9 @@ printf '%s\n' \
     "lapsed_turn_allocations": 0,
     "snapped_frames": 0,
     "unanswered_nat_requests": 0,
-    "undecodable_frames": 0
+    "undecodable_frames": 0,
+    "undecrypted_tls_records": 0,
+    "unwritten_packets": 0
   }
 }
 ```
@@ -182,7 +184,7 @@ Read `dialog_count: 0` next to `unanalysed_sip_messages: 10` this way:
 The `capture_quality` block counts packets the capture lost or could not use.
 Examples are `kernel_dropped_packets` and `undecodable_frames`.
 [How sipnab reports what a capture missed](@/notes/a-total-that-cannot-say-what-it-missed.md)
-explains the six loss counters in this block. The four NAT counters
+explains the loss counters in this block. The four NAT counters
 (`ice_role_conflicts`, `lapsed_turn_allocation_streams`,
 `lapsed_turn_allocations`, `unanswered_nat_requests`) count network faults,
 not capture loss.
@@ -264,7 +266,9 @@ nothing in this capture".
 
 sipnab ranks findings by what the caller and the operator lost.
 
-- `BLIND` means the analysis itself is incomplete.
+- `BLIND` means the analysis itself is incomplete. From 0.5.304 that includes
+  TLS records no key opened. Earlier releases print `No problems found` for a
+  file that holds nothing but SIP over TLS they cannot decrypt.
 - `CRITICAL` means nobody could hear:
   - the phones agreed on audio and none arrived, or
   - it arrived in one direction only.
@@ -282,16 +286,16 @@ sipnab -N -q -I tests/pcap-samples/sip-problem-call.pcap --analyze --no-cli-prin
 ```text
 Capture analysis: 2 finding(s) across 5 dialog(s), 0 stream(s), 23 frame(s) read.
 
-1. [MAJOR] Call failed 5xx/6xx — 2 call(s)
-   The call ended on a server-class or global failure (RFC 3261 §21.5, §21.6). Unlike a 4xx these are never an ordinary call outcome: something on the path or at the far end was unable to serve the request.
+1. [MAJOR] Call failed 5xx/6xx — 1 call(s)
+   The call ended on a server-class or global failure (RFC 3261 §21.5, §21.6). Unlike a 4xx these are never an ordinary call outcome: something on the path or at the far end was unable to serve the request. A callee who declined (600, 603, 607, 608) is not among them.
    Evidence:
-     - Call-ID decline-7c6d5e@198.51.100.30 | 198.51.100.30:5060 -> 198.51.100.40 | 2023-11-14 22:13:26.000 UTC | status_code=603 | Decline
      - Call-ID unavail-4e5f60@192.0.2.50 | 192.0.2.50:5060 -> 192.0.2.60 | 2023-11-14 22:13:32.000 UTC | status_code=503 | Service Unavailable
 
-2. [MINOR] Call failed 4xx — 2 call(s)
-   The call ended on a request failure (RFC 3261 §21.4). Many 4xx codes are ordinary call outcomes — 486 Busy Here, 404 for a misdialed number, 480 for a phone that is off — so this is listed to be ruled out rather than acted on. The codes are named below; a run of 403 or 408 is not an ordinary outcome.
+2. [MINOR] Call failed 4xx, or declined — 3 call(s)
+   The call ended on a request failure (RFC 3261 §21.4), or the callee declined it (600, 603, 607, 608). Many of these are ordinary call outcomes — 486 Busy Here, 603 Decline, 404 for a misdialed number, 480 for a phone that is off — so this is listed to be ruled out rather than acted on. The codes are named below; a run of 403 or 408 is not an ordinary outcome.
    Evidence:
      - Call-ID busy-3a2b1c@192.0.2.30 | 192.0.2.30:5060 -> 192.0.2.40 | 2023-11-14 22:13:23.000 UTC | status_code=486 | Busy Here
+     - Call-ID decline-7c6d5e@198.51.100.30 | 198.51.100.30:5060 -> 198.51.100.40 | 2023-11-14 22:13:26.000 UTC | status_code=603 | Decline
      - Call-ID notfound-1b2c3d@203.0.113.30 | 203.0.113.30:5060 -> 203.0.113.40 | 2023-11-14 22:13:29.000 UTC | status_code=404 | Not Found
 ```
 
@@ -389,7 +393,7 @@ sipnab -N -q -I tests/pcap-samples/sip-problem-call.pcap --show-frame 'tests/pca
 ```
 
 ```text
-2026-10-12T00:40:53.072446Z ERROR sipnab::app::bootstrap: refusing: tests/pcap-samples/sip-problem-call.pcap frame 5 is not the frame this pointer was made against. The capture was rotated, truncated or rewritten since then. Showing you what is there now would look like an answer and be the wrong one.
+refusing: tests/pcap-samples/sip-problem-call.pcap frame 5 is not the frame this pointer was made against. The capture was rotated, truncated or rewritten since then. Showing you what is there now would look like an answer and be the wrong one.
 ```
 
 A pointer can have no digest (`tests/pcap-samples/sip-problem-call.pcap#5`).

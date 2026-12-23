@@ -34,7 +34,7 @@ run. Everything else reads.
 **Enforced by.** Structure rather than a lint.
 The spawn moves the stores into the processing thread's closure.
 
-**The two exceptions**, and the reason this page documents them rather than
+**The three exceptions**, and the reason this page documents them rather than
 forbidding them:
 
 - Opening a pcap from inside the TUI spawns `pcap-load`.
@@ -50,6 +50,10 @@ forbidding them:
     - The source must be a file rather than a live interface.
     - It must already have drained, so the first writer has stopped for good.
   - The tool refuses a live source outright, because its writer never finishes.
+- The third is `start_tls_capture`, which spawns `mcp-tls-capture`
+  ([`mcp/tls_capture.rs`](../../src/mcp/tls_capture.rs)).
+  - It writes both stores while the server runs.
+  - The tool checks that no other writer is active before it starts.
 
 **Fails as.**
 
@@ -510,11 +514,12 @@ It is an exposure with no error message attached to it.
   another system (`actions`, `admin`), live call audio (`audio`) and a fleet
   center's call records (`fleet-report`).
 - `metrics` reaches `GET /metrics` and nothing else.
-- `admin` satisfies every requirement except `audio` and `fleet-report`;
+- `admin` satisfies every requirement except `audio`, `fleet-report`,
+  `fleet-admin` and `fleet-drill`;
   `actions` every one of those except `admin`; `full` every one except
   `actions` and `admin`.
-- Only a token holding exactly `audio` or `fleet-report` satisfies that
-  scope. Any other scope satisfies only its own.
+- Only a token holding exactly `audio`, `fleet-report`, `fleet-admin` or
+  `fleet-drill` satisfies that scope. Any other scope satisfies only its own.
 
 **Why.**
 
@@ -547,7 +552,8 @@ It is an exposure with no error message attached to it.
   [`auth.rs`](../../src/auth.rs) and
   [`cli_flag_behavior_test`](../../tests/cli_flag_behavior_test.rs).
 
-The `scope` check sits in the same function, immediately before the expiry test.
+The `scope` check does not sit in that function. It returns the token's scope,
+and the caller compares it with what the route or the tool requires.
 
 - The claim is part of the signed payload.
   - So a holder cannot widen their own token by editing it.
@@ -627,7 +633,8 @@ There is no `list_findings`, and that omission is the feature.
 
 - [`shape.rs`](../../src/mcp/shape.rs): `DEFAULT_LIMIT` 50,
   `HARD_LIMIT` 1000, `DEFAULT_MAX_BODY_BYTES` 4096.
-  - [`resolve_limit()`](../../src/mcp/shape.rs) applies them.
+  - [`resolve_limit_with_cap()`](../../src/mcp/shape.rs) applies them, with the
+    operator's `--mcp-max-rows` as the cap.
   - [`mcp_stdio_test`](../../tests/mcp_stdio_test.rs) and
     [`mcp_http_test`](../../tests/mcp_http_test.rs) check them end to end.
 - The identity half is [`provenance.rs`](../../src/provenance.rs).

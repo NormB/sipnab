@@ -111,6 +111,11 @@ its source.
 A `--plugin` that fails to load produces the same exit status `1` and sets
 `plugins.failed` in the same record.
 
+From 0.5.304, so does a run over capture files that found no SIP and no RTP and
+could not read what was there. The record then has the counts under `unread`:
+`tls_records` for TLS records no key opened, `frames` for frames sipnab cannot
+decode, when they are at least half of the capture.
+
 ### A parser that panics
 
 A panic in a parser is a sipnab defect. When one happens while sipnab reads

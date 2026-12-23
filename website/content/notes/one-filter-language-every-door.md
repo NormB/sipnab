@@ -1,7 +1,7 @@
 +++
 title = "One filter language for the command line, the config file, vCon export and MCP tools"
 date = 2026-09-01
-updated = 2026-10-16
+updated = 2026-12-23
 description = "Where sipnab accepts a filter expression, how to try one before you rely on it, and what a value the capture could not measure matches."
 
 [extra]
@@ -206,7 +206,7 @@ JSON-RPC error (code `-32602`).
   accepts it.
 - **Response code**: the three-digit number in a SIP reply. 400 and above means
   failure.
-- **MOS**: Mean Opinion Score, an estimate of call quality from 1 to 5.
+- **MOS**: Mean Opinion Score, an estimate of call quality. sipnab's values go from 1.0 to 4.5.
 - **Post-dial delay (PDD)**: time from the call request to the first reply. That
   reply shows the far end is ringing or answering.
 - **vCon**: a standard JSON file format for one conversation's record.

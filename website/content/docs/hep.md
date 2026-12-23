@@ -264,12 +264,16 @@ sipnab, or `--hep-listen-transport tls`, or bind to loopback.
 
 ```bash
 # Run all of these, in order.
-printf '%s\n' 'replace-with-a-long-random-string' | sudo tee /etc/sipnab/hep.key >/dev/null
-sudo chmod 600 /etc/sipnab/hep.key
+sudo install -d /etc/sipnab
+sudo install -m 600 -o "$USER" /dev/null /etc/sipnab/hep.key
+printf '%s\n' 'replace-with-a-long-random-string' > /etc/sipnab/hep.key
 ```
 
-sipnab reads the file and trims the line ending. Give the same string to the
-sender.
+- The user that runs the collector must be able to read the file. These
+  commands give it to you. For the packaged service, use `-o sipnab` and
+  write the file with `sudo tee`.
+- sipnab reads the file and trims the line ending. Give the same string to the
+  sender.
 
 ### From Kamailio (plain)
 

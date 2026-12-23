@@ -164,7 +164,16 @@ Wrong password. Password for evidence.7z (member (the archive), attempt 2 of 3):
 
 A client of the REST API's capture comparison may send a password for one
 request in a header. sipnab accepts it from a client on the same host only,
-unless you start sipnab with `--api-accept-archive-passwords`:
+unless you start sipnab with `--api-accept-archive-passwords`.
+
+Start the server with `--api-file-root`, the directory that holds both
+captures. Without it the comparison answers `503`:
+
+```bash
+sipnab -N -I sample-call.pcap --api 127.0.0.1:18080 --api-file-root .
+```
+
+Then, from another terminal:
 
 ```bash
 printf 'Sipnab-Archive-Password: %s\n' "$(pass show pcaps/lab)" \

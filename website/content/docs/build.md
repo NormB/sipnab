@@ -197,8 +197,9 @@ build you are holding.
   - It needs a nightly toolchain and `bpf-linker` at build time.
   - It needs a kernel with `CONFIG_DEBUG_INFO_BTF` at run time.
   - It is already compiled into every published `*-linux-gnu` binary.
-- **WASM/browser analysis:** `cargo build --release --features wasm`.
-  - This is the WebAssembly target for in-browser pcap analysis (see Analyze page).
+- **WASM/browser analysis:** `wasm-pack build --target web --release -- --no-default-features --features wasm`.
+  - This builds the WebAssembly module for in-browser pcap analysis (see Analyze page).
+  - It needs `wasm-pack` and `rustup target add wasm32-unknown-unknown`.
 
 ### Runtime dependencies
 
@@ -228,8 +229,10 @@ libasound is optional and only affects live playback. Skip it on a server:
 - and WAV export (F2) still works without it.
 
 ```bash
-apt-get install -y libasound2
+apt-get install -y libasound2t64
 ```
+
+On Debian 12 and Ubuntu 23.04 the package is `libasound2`.
 
 You may not need TUI audio playback on the host. That is typical for a `--hep-listen` / `--api` / `--mcp` server. Then do one of these:
 

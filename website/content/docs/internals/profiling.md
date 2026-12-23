@@ -101,7 +101,7 @@ $PERF record --call-graph dwarf -F 999 -o p.data -- \
 
 **Sample count is the thing to check first.**
 
-- A 0.3-second run at 499 Hz yields about 390 samples.
+- A 0.3-second run at 999 Hz yields about 300 samples for each busy thread.
   - That is enough to see a 40% effect.
   - It is not enough to trust a 2% one.
 - For anything finer, profile `sweep-20000.pcap` (2.14M packets, ~4×

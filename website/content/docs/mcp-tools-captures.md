@@ -45,9 +45,9 @@ sizes and the instant each one's first packet arrived.
 
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
-| `limit?` | u32? | Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every file, up to the ceiling. |
-| `cursor?` | string? | The previous response's `next_cursor`, passed back verbatim. | The first page. |
-| `max_response_bytes?` | u64? | Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](@/docs/mcp-tools.md#rules-every-tool-follows). | The ceiling. |
+| `limit?` | u32? | From 0.5.304. Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every file, up to the ceiling. |
+| `cursor?` | string? | From 0.5.304. The previous response's `next_cursor`, passed back verbatim. | The first page. |
+| `max_response_bytes?` | u64? | From 0.5.304. Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](@/docs/mcp-tools.md#rules-every-tool-follows). | The ceiling. |
 
 **It lists what sipnab can open by name**, matched case-insensitively:
 
@@ -209,7 +209,7 @@ as `-I` does.
 
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
-| `filter` | string | A [filter DSL](@/docs/filter-dsl.md) expression, the same vocabulary every other filtering tool takes. Unparseable fails with `invalid_params` before the sweep opens anything | Required |
+| `filter` | string | A [filter DSL](@/docs/filter-dsl.md) expression. This tool takes no alias name such as `problems`. Unparseable fails with `invalid_params` before the sweep opens anything | Required |
 | `max_files?` | u32? | Files to open before stopping. Clamped to the operator's `--mcp-sweep-max-files` (`[limits] mcp_sweep_max_files`, default 20); `0` means that ceiling | The ceiling |
 | `deadline_ms?` | u64? | Wall-clock the sweep may spend. Clamped to the operator's `--mcp-sweep-deadline-ms` (`[limits] mcp_sweep_deadline_ms`, default 30000); `0` means that ceiling | The ceiling |
 | `wait_seconds?` | u32? | Seconds this call waits for the sweep to finish before it returns the running job. Clamped to `--mcp-max-wait-seconds` (default 60); `0` returns at once | 30 |
@@ -933,7 +933,7 @@ an empty package is a directory of disclaimers`.
   "capture_identity": {
     "node": "capture-01",
     "instance": "134b7818df009db9a44c86-2",
-    "dialog_generation": 13,
+    "dialog_generation": 14,
     "stream_generation": 2
   },
   "source_exhausted": true,
@@ -995,7 +995,8 @@ not add one, so `notes.txt` writes a pcap under that name, which
 [`list_captures`](#list-captures) then never lists. No optional parameters.
 
 Returns `path` (the resolved absolute path, so you learn where the bytes went),
-`messages`, `bytes` and `schema_version`. Against
+`messages`, `bytes` and `schema_version`. The file gets the mode the `umask` of
+the server gives, `0644` in most setups: it is not private to its owner. Against
 [`tests/pcap-samples/sip-rtp-g711.pcap`](https://github.com/NormB/sipnab/raw/main/tests/pcap-samples/sip-rtp-g711.pcap):
 
 ```jsonc

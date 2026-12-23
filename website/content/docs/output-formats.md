@@ -1003,8 +1003,10 @@ per-allocation cap.
 - `ssrcs_dropped` is the same statement one level down.
 
 An `ice` record appears once, and only on a capture holding ICE connectivity
-checks. These are Binding Requests carrying the `PRIORITY` and role attributes
-[RFC 8445 section 7.2.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.2.1) requires.
+checks. These are Binding Requests carrying the `PRIORITY` attribute that
+[RFC 8445 section 7.1.1](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.1.1) requires and
+the role attribute that
+[section 7.1.3](https://www.rfc-editor.org/rfc/rfc8445.html#section-7.1.3) requires.
 Those attributes are what tell them from a plain server-reflexive probe to a
 STUN server:
 

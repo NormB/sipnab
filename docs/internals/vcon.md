@@ -28,7 +28,7 @@ The public surface has these parts:
   `Attachment`, `Analysis`.
 - `BlindSpot` and `CaptureCompleteness` for the caveat.
 - `ExportContext` for everything the dialog itself does not carry.
-- Three functions: [`export_dialog()`](../../src/output/vcon.rs),
+- The export functions, among them [`export_dialog()`](../../src/output/vcon.rs),
   [`export_dialog_at()`](../../src/output/vcon.rs) and
   [`dialog_uuid()`](../../src/output/vcon.rs).
 
@@ -218,7 +218,7 @@ They did not come from what looked natural in Rust.
 - From 0.5.128 sipnab emitted such an object with no `type`.
   - Its vendored schema removed `type` from `required` as a documented deviation.
 
-[Section 4.5 of core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5) replaced that sentence.
+core-04 replaced that sentence, and [section 4.5 of core-05](https://datatracker.ietf.org/doc/html/draft-ietf-vcon-vcon-core-05#section-4.5) keeps the new text.
 
 - It covers a dialog known to have occurred, with little or nothing captured from it.
 - The object for it is a placeholder "which contains only the type parameter".

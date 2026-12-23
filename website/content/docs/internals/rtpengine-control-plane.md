@@ -358,16 +358,16 @@ was mutation-tested and none survived:
 | Depth limit removed | `rtpengine::bencode` tests |
 | Trailing-byte check removed | `rtpengine::bencode` tests |
 | Decoder made to require sorted keys | `rtpengine::bencode` tests |
-| Reassigned relay port not re-reported | `rtpengine::reconcile` tests |
-| Unchanged socket re-reported on every refresh | `rtpengine::reconcile` tests |
+| Reassigned relay port not re-reported | `relay::reconcile` tests |
+| Unchanged socket re-reported on every refresh | `relay::reconcile` tests |
 | Duplicate-key check returned to a linear scan | `rtpengine::bencode` tests |
 | Duplicate keys compared as lossy text rather than bytes | `rtpengine::bencode` tests |
 | Decoder made to return its entries sorted | `rtpengine::bencode` tests |
-| Hand-over fired only on a port's FIRST reassignment | `rtpengine::reconcile` tests |
+| Hand-over fired only on a port's FIRST reassignment | `relay::reconcile` tests |
 | Integer digits left to `from_str`, which takes a leading `+` | `rtpengine::bencode` tests |
 | Byte-string length left to `from_str`, same leading `+` | `rtpengine::bencode` tests |
-| Socket recorded ahead of the ceiling check | `rtpengine::reconcile` tests |
-| Socket record dropped entirely, making every packet an ask | `rtpengine::reconcile` tests |
+| Socket recorded ahead of the ceiling check | `relay::reconcile` tests |
+| Socket record dropped entirely, making every packet an ask | `relay::reconcile` tests |
 
 ## Kernel forwarding, measured
 
@@ -622,7 +622,7 @@ Reaching further also moves the binding constraint from the enumeration to the t
     - A recording subscription creates a stream that belongs to the call without being one of its two legs.
     - Attributed as an ordinary leg, a two-party call shows three streams.
     - After that, the media analysis that judges one-way audio and asymmetry answers a question nobody asked.
-  - sipnab counts them (`rtpengine::media_creating_commands_seen`).
+  - sipnab counts them (`relay::media_creating_commands_seen`).
     - [`output::dialog_report`](https://github.com/NormB/sipnab/blob/main/src/output/dialog_report.rs) prints that count beside the relay-named calls.
     - It is on a line beginning `Media-creating relay commands seen:`.
     - So a run says what it did not attribute.
@@ -701,9 +701,9 @@ pins the three properties the per-host procedure on the user page depends on:
 - Exactly one relay claims a call.
 - The proxy's SDP names which one.
 
-sipnab does not aggregate across nodes: there is no cluster mode, central
-index, or node that answers for another. An aggregator is infrastructure, and
-[positioning](https://github.com/NormB/sipnab/blob/main/docs/design/positioning.md) rules it out.
+A relay's sipnab does not aggregate across nodes for relay questions: no node
+answers for another. The [fleet center](@/docs/fleet.md#run-a-fleet-center) is separate. It stores the
+call records each member sends it, and asks no relay.
 
 The longer-term goal that relay attribution serves, a call assembled across
 every hop, is in

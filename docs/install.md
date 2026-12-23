@@ -52,10 +52,15 @@ minute.
   capture needs root or the capabilities that
   [Capture live traffic without root](#capture-live-traffic-without-root)
   grants.
-- **No change on any other system.** The host must reach three names over
-  HTTPS (TCP port 443) during the install: `sipnab.com` for the script,
-  `api.github.com` for the latest version number and `github.com` for the
-  release files. On a network that filters outbound traffic, allow those or
+- **No change on any other system.** The host must reach four names over
+  HTTPS (TCP port 443) during the install:
+  - `sipnab.com` for the script,
+  - `api.github.com` for the latest version number,
+  - `github.com` for the release files,
+  - `release-assets.githubusercontent.com`, where `github.com` redirects each
+    release file.
+
+  On a network that filters outbound traffic, allow those or
   [download a release binary yourself](#download-a-release-binary-yourself) on
   another host and copy it over.
 
@@ -168,7 +173,7 @@ ready-made links for the current release.
 
 Substitute the release version for `<version>` throughout.
 
-- `SHA256SUMS.txt` covers every file.
+- `SHA256SUMS.txt` covers every package, tarball, symbol file and SBOM.
 - The tarballs additionally ship an individual `.sha256` sidecar.
 
 | File | CPU | Runs on | Notes |
@@ -489,8 +494,9 @@ libasound2 is not installed`. The plugin also needs `libasound2`
 (`libasound2t64` on Debian 13 and Ubuntu 24.04).
 
 - They require glibc >= 2.36 (Debian 12+, Ubuntu 23.04+) and libpcap.
-- On an older distribution they fail with
-  `` version `GLIBC_2.36' not found ``. Use the static musl build there.
+- On an older distribution they can fail with
+  `` version `GLIBC_2.NN' not found ``, where `NN` is the first version the
+  host lacks. Use the static musl build there.
 
 ## Install with cargo
 
@@ -1675,9 +1681,11 @@ sudo sipnab --setup-caps
 The `.deb` and `.rpm` service unit needs no such step: it grants the
 capabilities itself each time it starts.
 
-**A running service keeps the old binary until it restarts.** Neither package
-restarts it for you. If you enabled the systemd unit, restart it after the
-upgrade:
+**The package restarts a running service.** Both packages, from 0.5.245,
+restart `sipnab.service` at the end of an upgrade when it is running, so it
+runs the new binary. Neither starts a service that is not running. After an
+upgrade by any other route, a running service keeps the old binary until you
+restart it:
 
 ```bash
 sudo systemctl restart sipnab

@@ -1,7 +1,7 @@
 +++
 title = "Hand over call evidence that another party can check"
 date = 2026-09-01
-updated = 2026-12-18
+updated = 2026-12-23
 description = "Export the disputed calls as vCon containers, add a checksum file and a record of the command, and check each piece before you send it."
 
 [extra]
@@ -133,8 +133,9 @@ A checksum is not a signature.
 - It does not show who wrote them.
 - It says nothing about what a vCon store changes after it receives the file.
 
-sipnab does not sign the containers it exports. (`--vcon-resign` only adds a
-new signature over a vCon someone already signed.)
+sipnab does not sign the containers these commands export. (An export rule
+with `sign_key` does, and `--vcon-resign` adds a new signature over a vCon
+someone already signed.)
 
 - A store adds fields when it takes one in.
 - So a signature over sipnab's bytes would fail to verify against the stored
@@ -288,7 +289,7 @@ as described in
   them.
 - sipnab states no identity it did not establish.
   - sipnab validates no party.
-  - The containers sipnab exports carry no signature.
+  - The containers on this page carry no signature.
   - The
     [vCon guide](@/docs/vcon.md#what-sipnab-refuses-to-put-in-a-container)
     lists what sipnab leaves out of a container.

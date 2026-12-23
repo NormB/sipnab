@@ -226,7 +226,9 @@ Start the key source before the capture wherever possible.
   - sipnab recognizes CBC suites and refuses to output their plaintext.
   - It does not verify the CBC record MAC (message authentication code). So it
     could not detect forged records.
-  - ChaCha20-Poly1305 suites are not supported.
+  - It does not support ChaCha20-Poly1305 suites.
+  - From 0.5.304, the run names the suite when it left records unread. Earlier
+    releases advise you to restart the connection, which does not help.
 
 ## Terms used here
 

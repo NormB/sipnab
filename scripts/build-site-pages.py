@@ -31,6 +31,7 @@ import importlib.util
 import posixpath
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 # The generators are also loaded by tests via importlib, which does not put
@@ -1081,8 +1082,8 @@ PAGES: list[tuple[str, str, str, str, int, str]] = [
         "Contributing to sipnab",
         "Contribute to sipnab",
         60,
-        "Build from source, run the tests and git hooks, sign the contributor "
-        "agreement, and take a change through review to merge.",
+        "Build from source, run the tests and git hooks, sign off your commits, "
+        "and take a change through review to merge.",
     ),
     (
         "contrib/README.md",
@@ -1356,6 +1357,10 @@ def render(src: str, text: str, want_h1: str, title: str, weight: int,
     return head + BANNER.format(src=src) + body
 
 
+#: Pages of the site's docs section that are written by hand, so not in `PAGES`.
+SITE_ONLY = ("api-clients.md", "build.md")
+
+
 def write_llms_txt(root: Path, static_dir: Path) -> None:
     """Emit `llms.txt` (a routing index) and `llms-full.txt` (the whole text).
 
@@ -1412,6 +1417,13 @@ def write_llms_txt(root: Path, static_dir: Path) -> None:
         url = f"https://sipnab.com/docs/{Path(site_name).stem}/"
         lines.append(f"- [{title}]({url}): {description}")
 
+    # The pages under website/content/docs/ that no generator writes.
+    hand_kept = [f"website/content/docs/{name}" for name in SITE_ONLY]
+    for src in hand_kept:
+        front = tomllib.loads((root / src).read_text(encoding="utf-8").split("+++")[1])
+        url = f"https://sipnab.com/docs/{Path(src).stem}/"
+        lines.append(f"- [{front['title']}]({url}): {front['description']}")
+
     # The internals set comes from the OTHER generator. Indexing only PAGES
     # would ship an index that silently omits 21 published pages -- the
     # architecture, threading and domain-primer material an agent asked "why
@@ -1431,7 +1443,7 @@ def write_llms_txt(root: Path, static_dir: Path) -> None:
         "the same source the website is built from; see llms.txt for an index.",
         "",
     ]
-    sources = [src for src, *_ in PAGES]
+    sources = [src for src, *_ in PAGES] + hand_kept
     sources += [f"docs/internals/{n}" for n, *_ in _INT.PAGES]
     for src in sources:
         body = (root / src).read_text(encoding="utf-8")

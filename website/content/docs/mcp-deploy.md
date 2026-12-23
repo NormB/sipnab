@@ -1652,7 +1652,7 @@ Then stop the server.
 
 - `shutdown_server` needs `--mcp-allow-shutdown` on the server. That flag is
   **off by default**.
-- Its first call is always a dry run:
+- Call it with no arguments first. That is a dry run:
 
 ```json
 {"name": "shutdown_server", "arguments": {}}
@@ -1660,17 +1660,18 @@ Then stop the server.
 
 It reports what would happen and changes nothing.
 
-- Stopping takes a second, explicit call with `dry_run: false`.
+- Stopping takes a call with `dry_run: false`. sipnab does not require the dry
+  run before it: a first call with `dry_run: false` stops the server too.
 - It refuses to discard unsaved live data unless you either:
   - name a `save_to` target,
   - or pass `discard_unsaved: true`.
 
 Your client may have declared MCP's `elicitation` capability.
 
-- Then that second call also asks a PERSON, over a real `elicitation/create`
-  round trip.
+- Then the call with `dry_run: false` also asks a PERSON, over a real
+  `elicitation/create` round trip.
 - A declined confirmation stops nothing.
-- The confirmation is in addition to the second call, not instead of it.
+- The dry run asks nobody.
 - A client that cannot answer is never asked. It is not treated as having
   refused. See
   [the protocol page](@/docs/mcp-protocol.md#confirming-the-two-irreversible-ones).
@@ -1725,12 +1726,14 @@ What the design already gives you (details in
 [the MCP protocol page, "Security model"](@/docs/mcp-protocol.md#security-model)):
 
 - **No control plane, and no tool sends SIP.**
-  - Only `query_relay`, `relay_stats`, `relay_compare` and `fetch_vcon` put a
-    packet on the wire.
+  - Only `query_relay`, `relay_stats`, `relay_compare`, `fetch_vcon`,
+    `fleet_traffic` and `fleet_alerts` connect to another system.
     - The relay tools send only to the relay named by `--rtpengine-control`,
       and only on a live run with `--mcp-allow-relay-query`.
     - `fetch_vcon` connects only to the `[vcon_fetch]` store, and only with
       `--mcp-allow-vcon-fetch`.
+    - `fleet_traffic` and `fleet_alerts` ask only the center that
+      `[fleet] center_file` names.
   - The tools that reach past the query surface stay off until you enable
     them, each behind its own flag.
     - `export_capture` and `export_audio` write files, and only under the
@@ -1781,8 +1784,9 @@ What remains **your** call:
     is the only shape that belongs on the public internet.
     - Even there, sipnab stays on loopback behind TLS with a token.
 - **Token hygiene.**
-  - Use `--mcp-token-file` (0600, root-owned) rather than
-    `--mcp-token`/env.
+  - Use `--mcp-token-file` rather than `--mcp-token` or the environment. The
+    user the server runs as must be able to read it: `root:sipnab` and mode
+    0640 for a service that runs as `sipnab`.
   - Flags and environments leak via `ps` and unit files.
   - Rotation/expiry via signed tokens is available ([auth.md](@/docs/auth.md)).
 - **Contain the process.**
@@ -2322,7 +2326,7 @@ ones included:
 - `seq` increases by one per line. A gap means sipnab lost a line.
 - A client that reads `retry_after_ms` can wait that long and call again.
 - An audit file that sipnab cannot open stops it at startup with exit `2`, for
-  example `mcp-audit-file /nonexistent-dir/audit.jsonl: No such file or directory (os error 2). sipnab refuses to serve MCP without the audit trail it was asked for`.
+  example `--mcp-audit-file /nonexistent-dir/audit.jsonl: No such file or directory (os error 2). sipnab refuses to serve MCP without the audit trail it was asked for`.
 
 ### Start it at boot with systemd
 
@@ -2442,7 +2446,8 @@ For a live capture:
 
 - It requires `CAP_NET_RAW` or root.
 - Claude Desktop won't grant either.
-- So this is for environments where you'll manually `setcap` the binary:
+- So give the agent a way to start sipnab as root, for example a `NOPASSWD`
+  rule for this one command:
 
 ```json
 {
@@ -2707,7 +2712,7 @@ curl -sS "$URL" \
   -H "Mcp-Session-Id: $SID" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call",
        "params":{"name":"get_dialog",
-                 "arguments":{"call_id":"abc123@host","cursor":0,"max_messages":50}}}'
+                 "arguments":{"call_id":"abc123@host","max_messages":50}}}'
 ```
 
 Pull recent security findings, narrowed to two rule names:

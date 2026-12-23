@@ -1,6 +1,6 @@
 +++
 title = "OpenAPI reference"
-description = "The interactive OpenAPI 3.1 reference for sipnab's REST API, generated from the request handlers themselves and rendered with Scalar. Every route, parameter, response shape and status code the server actually serves."
+description = "The interactive OpenAPI 3.1 reference for sipnab's REST API, generated from the request handlers themselves and rendered with Scalar. Every route, parameter and response shape the server serves."
 template = "page.html"
 
 [extra]
@@ -12,6 +12,8 @@ from the REST handlers themselves.
 
 - So the routes the server serves and the routes this page shows are one list.
 - They are one list by construction rather than by proofreading.
+- One status is not listed for each route: a method the route does not take
+  gets `405`, on every route.
 
 The machine-readable file lives at
 [/openapi.json](https://sipnab.com/openapi.json). Point any OpenAPI tool at it:

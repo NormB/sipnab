@@ -101,7 +101,9 @@ sipnab --mint-token --mcp-signing-key "$KEY" --mcp-token-ttl 86400 --token-id ci
 ```
 
 - `--api-token-ttl` / `--mcp-token-ttl` (default `3600`) set the lifetime.
-- `--token-id` sets the `jti` (defaults to a generated id).
+- `--token-id` sets the token's `id` (defaults to a generated one). Give a
+  readable name: it is what a revocation list and the audit file name. sipnab
+  also gives every token its own random `jti`.
 
 Distribute the printed token to clients.
 
@@ -163,7 +165,7 @@ PY
 ```
 
 ```json
-{"id":"tok-1792151388671087","exp":1792154988,"aud":"api","scope":"metrics"}
+{"id":"tok-1798014163114947","exp":1798017763,"aud":"api","scope":"metrics","iat":1798014163,"jti":"CfbEAxNQm3HEtXc8S0L_SQ"}
 ```
 
 - `"scope":"metrics"` is the claim that narrows the token.
@@ -630,7 +632,7 @@ s2.<base64url(payload)>.<base64url(HMAC-SHA256)>
 `scope` appears **only when it narrows something**.
 
 - A `full` token — the default — omits the claim.
-  So its payload is the three-field `{"id":"<jti>","exp":<unix_seconds>,"aud":"<api|mcp>"}` form.
+  So its payload has five fields: `{"id":"<token id>","exp":<unix_seconds>,"aud":"<api|mcp|fleet>","iat":<unix_seconds>,"jti":"<random id>"}`.
 - A payload carrying no `scope` means `full`.
 - Seeing `scope` in a decoded payload therefore always means a scope other
   than `full`: narrower, or, for `actions` and `admin`, reaching actions

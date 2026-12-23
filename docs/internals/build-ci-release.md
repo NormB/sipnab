@@ -67,13 +67,13 @@ On those binaries `--uprobe-backend bpf` still refuses.
 | `mcp-http` | `mcp` + `api` | Streamable-HTTP MCP transport; depends on `api` so both share one axum stack rather than duplicating it. |
 | `plugins` | `native` | The `wasmi` WASM plugin host. **Non-default on purpose** — someone who does not want an interpreter inside their capture tool does not get one. See [`../design/wasm-plugin-api.md`](../design/wasm-plugin-api.md), which measures the cost at +1.56 MB and 15 crates. |
 | `wasm` | — | The browser analyzer bindings. Lib-only: its test and bin targets are meaningless on the host. |
-| `vcon` | `native` | vCon export: one observed dialog as an unsigned OBSERVER conversation container. **Non-default on purpose** — the stock build gains no conversation-container writer at all. It sits INSIDE `full`, so the pre-commit hook's `cargo test --features full` covers it. sipnab writes the container as an observer: nothing signed, a party `name` only from a `From` or `To` display name and never vouched for, and no `url` sipnab vouches for — retained audio travels inline as base64url, under a measured size budget the emitter refuses out loud, or, under a rule with `audio = "url"`, as a file beside the container named by `url` with its `content_hash`, or not at all. |
+| `vcon` | `native` | vCon export: one observed dialog as an unsigned OBSERVER conversation container. **Non-default on purpose** — the stock build gains no conversation-container writer at all. It sits INSIDE `full`, so CI's `cargo test --features full` covers it. sipnab writes the container as an observer: nothing signed, a party `name` only from a `From` or `To` display name and never vouched for, and no `url` sipnab vouches for — retained audio travels inline as base64url, under a measured size budget the emitter refuses out loud, or, under a rule with `audio = "url"`, as a file beside the container named by `url` with its `content_hash`, or not at all. |
 | `archive` | `native` | Password-protected capture archives (ZIP and 7z), opened in memory with a password the operator supplies. In `full`. |
 | `opus` | `vcon` | Ogg Opus recordings in vCon containers (`audio_format = "opus"`), from vendored libopus built with cmake. In `full`; not in the musl builds or the gnu `-noaudio` packages. |
 | `g729` | `native` | G.729 decoding for audio export, the live audio route and amplitude measurement; `sipnab g729 install` installs the codebook tables. Pure Rust, so in `full` and in every release binary, musl included. |
 | `fleet-store` | `api` | The fleet center's Parquet history store behind `GET /v1/fleet/calls`. In `full`; not in the musl builds or the `-noaudio` packages. |
 | `bpf` | `native` | The eBPF uprobe backend — the only one that can report the peer address a TLS session went out to, because it pairs each write with its `tcp_sendmsg`. **Outside `full`**: the kernel half needs nightly and `bpf-linker`. Shipped on the four `*-linux-gnu` release artifacts, not on musl or macOS. |
-| `full` | everything but `wasm` and `bpf` | What the pre-commit hook and most local testing use. The released gnu binaries add `bpf` on top. |
+| `full` | everything but `wasm` and `bpf` | What CI's suite and most local testing use. The released gnu binaries add `bpf` on top. |
 
 The implications that surprise people:
 
@@ -368,7 +368,7 @@ It **reads the floor and the scope out of the workflow** rather than repeating t
 It is deliberately **not** in the pre-push hook.
 
 - An instrumented build plus the full suite is 30-60 minutes.
-  The hook is already around fifteen.
+  The hook runs only the gates a push alone can run.
 - A gate nobody waits for is a gate people bypass.
 - And the claim that one exists is what stops someone adding a real check later.
 - A test asserts it stays out.
@@ -624,11 +624,11 @@ Their contents are worth spelling out.
   - `cargo doc --no-deps --all-features --workspace`
   - plus the `--ignored` PTY TUI end-to-end tests
 - **`check-python`**: compiles the Python clients under `clients/python/`, and runs `pytest` over their tests and `scripts/tests`.
-  The pre-commit hook runs `scripts/tests` on every commit except a release-only one, whatever the commit stages: those tests read documentation pages and workflows too.
+  The pre-commit hook has not run `scripts/tests` since 2026-12-02. Those tests read documentation pages and workflows too, so CI runs them whatever a pull request changes.
 - **`check-formal`**: replays every trace of the TLA+ model through the dialog tracker.
 - **`features`** (tier 2): `cargo clippy --no-default-features --features X --tests
   -- -D warnings` across twenty-two feature sets.
-  - [`.github/feature-combos.txt`](../../.github/feature-combos.txt) lists the sets, the tests that run beside them, what each needs from the machine, and which sets the pre-push hook lints as well (`hook`).
+  - [`.github/feature-combos.txt`](../../.github/feature-combos.txt) lists the sets, the tests that run beside them, what each needs from the machine, and which sets a change most likely breaks (`hook`). No hook lints them since 2026-12-02: `check-feature-matrix.py --push-rows` names them.
   - The sets: each of `native`, `tls`, `api`, `mcp`, `hep`,
     `metrics`, then `tls,api`, `native,tui,audio`, the default features
     `native,tui,audio,metrics`, `native,tui,tls,hep,api`,
@@ -1747,7 +1747,7 @@ CI cannot close that gap.
 - So a hosted runner has nothing to validate against.
 - The moment before a push is the only enforcement point that remains.
 - That is why this one gate lives in a hook and has no CI counterpart
-  anywhere in the thirteen workflows above.
+  anywhere in the workflows above.
 
 **What runs.** One `cargo test` invocation, all features, under the `corpus` profile.
 
@@ -1778,7 +1778,7 @@ The hook greps the tree for that list instead of carrying its own copy.
 - Spending a minute on the corpus only to hear that a signature or the
   release-delivery test refuses the push wastes the minute.
 
-The gate then reaches one of five states: a run, or one of the four reasons not to run.
+The gate then runs, or says why it does not.
 Each prints its own line:
 
 - **`SIPNAB_CORPUS` resolves to a readable directory.**
@@ -1799,6 +1799,9 @@ Each prints its own line:
 - **`SKIP_CORPUS_HOOK=1`.**
   - Push allowed.
   - The gate prints `corpus: BYPASSED (SKIP_CORPUS_HOOK=1) -- real captures NOT validated`.
+- **A release-only push.**
+  - Push allowed.
+  - The gate prints `corpus: NOT RUN -- a release-only push changes no parser input; the next ordinary push validates`.
 
 Silence is not one of the options.
 
@@ -1895,11 +1898,11 @@ LTO bought 13 s of run and cost 12 minutes on every push that touched the librar
 - The gate's own comment in [`.githooks/pre-push`](../../.githooks/pre-push) carries the exact build-only command.
 
 **How to bypass.** `SKIP_CORPUS_HOOK=1 git push` drops this gate and leaves the
-other five standing.
+others standing.
 
 That is a second variable rather than a reuse of `SKIP_FMT_HOOK`, and deliberately so.
 
-- `SKIP_FMT_HOOK=1` switches off formatting, clippy, rustdoc, fuzz, and the feature combinations as well.
+- `SKIP_FMT_HOOK=1` switches off every pre-push gate: signatures, commit messages, formatting, release delivery, yanked crates, test counts and the tag checks as well.
 - That is far too much to give up because a corpus is temporarily unavailable.
 - It is also not a variable anybody already has in their shell history.
 - Either way the output names the bypass, so a push that took it stays on the record.
@@ -2018,7 +2021,7 @@ The same split applies to the docs.
 
 - `docs/install.md`'s `SIPNAB_VERSION=`, `VERSION=`, `e.g. <version>`,
   `dnf install ./sipnab-<v>` and `ghcr.io/normb/sipnab:<v>` lines are download
-  instructions: 2, 2, 2, 4 and 6 of them.
+  instructions: 2, 2, 2, 4 and 4 of them.
   - So they track `published_version` too.
   - They must NOT move when the crate version does.
 - A blanket `sed s/<old>/<new>/g` over `docs/install.md` at a release commit is exactly the mistake.
@@ -2200,14 +2203,14 @@ instead.
 - [`.github/workflows/cert-expiry.yml`](../../.github/workflows/cert-expiry.yml) runs both daily,
   so neither waits for somebody to notice a release.
 
-**`main` requires a pull request and a green `CI success`, and the owner
+**`main` requires a pull request and three green checks, and the owner
 cannot bypass either.**
 
-- Branch protection on `refs/heads/main` asks for a pull request and the `CI success` check.
+- Branch protection on `refs/heads/main` asks for a pull request and the checks `CI success`, `Commit messages and PR title name no private identity` and `DCO`.
 - `enforce_admins` is ON.
 - Measured against the API on 2026-09-29:
   - `required_pull_request_reviews` present
-  - `required_status_checks.contexts` `["CI success"]`
+  - `required_status_checks.contexts` `["CI success"]`, then the only required check
   - `enforce_admins.enabled` **true**
 - GitHub refuses a direct push to `main`, the owner's included.
 - So every change, the release version bumps included, lands through a pull request whose
@@ -2263,9 +2266,8 @@ A hook enforces this rather than merely advising it.
   - The rule is `tag_ci` in [`scripts/tag-push-proof.py`](../../scripts/tag-push-proof.py),
     tested in [`test_tag_ci_proof.py`](../../scripts/tests/test_tag_ci_proof.py) and in the
     pre-push scenarios.
-- It skips with a warning when `gh` is unavailable, rather than blocking.
-  - Forcing `SKIP_FMT_HOOK=1` would switch off every other gate too.
-  - That turns one missing optional tool into running no checks at all.
+- This check skips with a warning when `gh` is unavailable.
+  The hook still refuses the push: the scheduled-workflows check after it refuses a `v*` tag while GitHub does not answer.
 
 Before the CI check, the same hook refuses a `v*` tag that is not signed by a trusted key.
 
@@ -2290,7 +2292,7 @@ Once that gate passes, the hook prints what happens next and what still needs a 
   `release.yml` now does that itself ([Advertising a release](#advertising-a-release)).
 - The eBPF load verification still needs a privileged host, and the prompt names it.
 
-It stayed a prompt rather than becoming an eleventh gate.
+It stayed a prompt rather than becoming another gate.
 
 - At tag time the site *should* still advertise the previous release.
   The new artifacts do not exist yet.
@@ -2741,7 +2743,7 @@ The homepage's test count is not a marker.
 - [`scripts/advertise-release.py`](../../scripts/advertise-release.py) lists the three asset names in `RETIRED` with 0.5.294, the first version that need not carry them.
   Without that entry the site would not advertise 0.5.294, because the rule refuses a release that drops an asset its predecessor had.
 - The Homebrew formula ([`packaging/homebrew/update-formula.sh`](../../packaging/homebrew/update-formula.sh)) declares `depends_on arch: :arm64` for macOS, so `brew install` stops on an Intel Mac before it downloads anything.
-- [`website/static/install.sh`](../../website/static/install.sh) refuses an Intel Mac for a version after 0.5.293 and names both ways on: `cargo install sipnab --locked`, or `SIPNAB_VERSION=0.5.293`.
+- [`website/static/install.sh`](../../website/static/install.sh) refuses an Intel Mac for a version after 0.5.293 and names both ways on: `cargo install sipnab --features full --locked`, or `SIPNAB_VERSION=0.5.293`.
 - [`ops/release/platform-table.sh`](../../ops/release/platform-table.sh) has no Intel macOS row, fails on an Intel macOS tarball, and says in the release body that Intel Macs build from source.
 - [Intel Macs](../install.md#intel-macs) in the install page is what a reader on an Intel Mac follows.
 - To bring the build back, add the matrix entry, its `floor=` line in the "Pin macOS deployment target" step and its case in the smoke test,
@@ -3083,7 +3085,7 @@ So all of these see the file that ships:
 The size ceiling in [`website/config.toml`](../../website/config.toml) measures the binary alone.
 The symbol files are separate downloads and count against no published size.
 
-**The x86_64 musl link.** `scripts/reproducible-build.sh --link-flags <target>` prints the flags `build` adds for it.
+**The x86_64 musl link.** `scripts/reproducible-build.sh --link-flags <target>` prints the flags `build` adds for it, from 0.5.303.
 No other target has any.
 
 - `-fuse-ld=lld`, with `-B` naming the directory of the `lld` in the Rust toolchain.

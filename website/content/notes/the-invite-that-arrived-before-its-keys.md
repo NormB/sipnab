@@ -126,7 +126,7 @@ What each one means:
 |---|---|---|
 | `recovered N record(s)` | sipnab decrypted records held before their key and placed them in the run. | Nothing. |
 | `discarded N TLS record(s)` | The hold reached one of its limits (size, count, or the 5-second age) before a key matched these records. | Start the key source earlier, then capture again; or read the saved capture as in "Read the saved capture again with the complete key log". |
-| `still waiting when the run ended` | No key for these records ever arrived. | Check the key source. eCapture attached to a TLS library the server does not use writes no keys; see [Capture SIP over TLS: Lift keys from a daemon you cannot restart](@/docs/tls-capture.md#lift-keys-from-a-daemon-you-cannot-restart). |
+| `still waiting when the run ended` | No key for these records ever arrived. Up to 0.5.303 the line also appears for a TLS 1.3 call that decrypted in full: ignore it when every message is there. | Check the key source. eCapture attached to a TLS library the server does not use writes no keys; see [Capture SIP over TLS: Lift keys from a daemon you cannot restart](@/docs/tls-capture.md#lift-keys-from-a-daemon-you-cannot-restart). |
 | `opened only after the capture ended` | The keys arrived after the last packet. | Read the saved capture as in "Read the saved capture again with the complete key log". |
 
 A call's INVITE may be missing, and sipnab may report a media or NAT problem

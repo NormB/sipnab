@@ -26,7 +26,7 @@ the other bundles and finds any tool by name.
 | [`compare_dialogs`](#compare_dialogs) | `call_id_a`, `call_id_b` | Two calls side by side, with the differences named |
 | [`get_dialog_report`](#get_dialog_report) | `call_id`, `format?` | Structured per-call report (JSON / Markdown / text) |
 | [`get_message`](#get_message) | `call_id`, `index` | Single SIP message at a given index |
-| [`render_ladder`](#render_ladder) | `call_id`, `format?` | Call-flow ladder (Markdown / text), or an annotated Mermaid diagram |
+| [`render_ladder`](#render_ladder) | `call_id`, `format?` | One call's report (Markdown / text), or its call flow as an annotated Mermaid diagram |
 | [`get_sdp_timeline`](#get_sdp_timeline) | `call_id` | SDP offer/answer exchanges in order: codecs, ptime, direction |
 | [`check_codec_negotiation`](#check_codec_negotiation) | `call_id` | Codecs offered vs answered and whether they intersect — for 488s |
 | [`lint_dialog`](#lint_dialog) | `call_id`, `rulesets?`, `severity_min?`, `suppression_file?` | Conformance findings for one call, declaration against observation included, each with its RFC and section |
@@ -54,9 +54,9 @@ by sipnab, so the agent does not fetch and bucket every dialog itself.
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
 | `bucket_seconds?` | integer? | Greater than zero. `0` fails with `invalid_params`. | 60. |
-| `limit?` | u32? | Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every bucket, up to the ceiling. |
-| `cursor?` | string? | The previous response's `next_cursor`, passed back verbatim with the same `bucket_seconds`. | The first page. |
-| `max_response_bytes?` | u64? | Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](mcp-tools.md#rules-every-tool-follows). | The ceiling. |
+| `limit?` | u32? | From 0.5.304. Ceiling is `--mcp-max-rows` (1000 by default). Higher clamps to it, `0` means the ceiling. | Every bucket, up to the ceiling. |
+| `cursor?` | string? | From 0.5.304. The previous response's `next_cursor`, passed back verbatim with the same `bucket_seconds`. | The first page. |
+| `max_response_bytes?` | u64? | From 0.5.304. Bytes for the whole response. Ceiling is `--mcp-max-response-bytes` (1048576 unless the operator changed it). Higher clamps to it, `0` means the ceiling. Past it the page ends early at a whole row with `truncated_by: "bytes"` — see [Rules every tool follows](mcp-tools.md#rules-every-tool-follows). | The ceiling. |
 
 **Returns** — an object wrapping the series, not a bare array:
 
@@ -203,7 +203,7 @@ The eight metrics, and what each one measures:
 |---|---|---|---|
 | `count` | dialogs | Dialogs in the group. | `dialogs` |
 | `asr` | percent | Answer-seizure ratio: 2xx answers over seizures. | `seizures` |
-| `ner` | percent | Network effectiveness ratio ([ITU-T E.411](https://www.itu.int/rec/T-REC-E.411)): seizures the network delivered over seizures. | `seizures` |
+| `ner` | percent | Network effectiveness ratio ([ITU-T E.425](https://www.itu.int/rec/T-REC-E.425)): seizures the network delivered over seizures. | `seizures` |
 | `acd` | seconds | Average call duration: mean CONVERSATION time, not dialog span. | `completed_calls` |
 | `pdd_p50`, `pdd_p95` | milliseconds | Post-dial delay percentiles, nearest rank. | `pdd_measured` |
 | `mos_p10` | mos | Tenth-percentile MOS across dialogs holding a stream sipnab can score, worst stream per dialog. | `mos_grounded_dialogs` |
@@ -419,7 +419,8 @@ in the config file's `[filters]` table: each name and its definition as
 written. It takes no arguments and reads no dialog. The answer is the one
 [`GET /v1/filters`](rest-api.md#get-v1filters) serializes.
 
-Every tool that takes `filter` also takes `named`: the name of one entry, or
+Every tool that takes `filter`, except `await_condition` and
+`find_in_captures`, also takes `named`: the name of one entry, or
 of a diagnostic alias, in place of `filter`. `named: "lab-failed"` selects
 what `filter: "@lab-failed"` selects, and sipnab accepts a leading `@`. The
 tools are [`list_dialogs`](mcp-tools-core.md#list_dialogs),
@@ -813,8 +814,9 @@ the two later calls, tied by timing alone:
 }
 ```
 
-**Read `strategy`, not just `score`.** Two strategies score 100 and they are not
-the same claim:
+**Read `strategy`, not just `score`.** Four strategies score 100
+(`session_id`, `x_call_id`, `th_callid_decoded` and `th_callid_mapping`), and
+they are not the same claim:
 
 | `strategy` | What it means | Survives a B2BUA? |
 |---|---|---|
@@ -1308,7 +1310,9 @@ headers or a header line longer than 8 KiB.
 
 ### `render_ladder`
 
-Call-flow ladder for one Call-ID.
+The call flow of one Call-ID, as a diagram. Only `format: "mermaid"` draws the
+flow. `"markdown"` and `"text"` return the call report, the same text
+[`get_dialog_report`](#get_dialog_report) returns.
 
 | Name | Type | Legal values | If omitted |
 |---|---|---|---|
@@ -1341,8 +1345,8 @@ sipnab -N -I tests/pcap-samples/sip-rtp-g711.pcap --call-report 1-1966@10.0.2.20
 
 Over a capture that was not read in full — still loading, or a read that
 stopped before the file's end — the tool appends an `INCOMPLETE RUN` block
-after the ladder, which `--call-report` does not. The block does not change
-the ladder above it.
+after the report, which `--call-report` does not. The block does not change
+the report above it.
 
 ```text
 # Call Report: 1-1966@10.0.2.20

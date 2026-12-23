@@ -300,13 +300,31 @@ sipnab -N -I capture.pcap --filter "duration < 120.0 AND state == 'Completed'" -
   | jq -r '.call_id' | sort -u
 ```
 
-Then print the timeline for one of those calls. It shows who sent the BYE, and exactly when. Substitute a Call-ID from the list above for `abc123@host`:
+Then print the messages of one of those calls. They show who sent the BYE, and exactly when. Substitute a Call-ID from the list above for `abc123@host`:
 
 ```bash
-sipnab -N -I capture.pcap --call-report 'abc123@host' --no-cli-print
+sipnab -N -I capture.pcap --filter "call_id == 'abc123@host'" | grep -E '^[0-9]{2}:'
 ```
 
-The call report shows the full SIP message timeline. It also shows per-stream RTP stats, including first/last packet timestamps. Match the signature:
+One line prints for each message, for example:
+
+```text
+14:52:59.666 10.0.2.20:5060 -> 10.0.2.15:5060 INVITE (SDP) UDP
+14:52:59.666 10.0.2.15:5060 -> 10.0.2.20:5060 100 Trying UDP
+14:52:59.670 10.0.2.15:5060 -> 10.0.2.20:5060 200 OK (SDP) UDP
+14:52:59.670 10.0.2.20:5060 -> 10.0.2.15:5060 ACK UDP
+14:53:08.170 10.0.2.15:5060 -> 10.0.2.20:5060 BYE UDP
+14:53:08.170 10.0.2.20:5060 -> 10.0.2.15:5060 200 OK UDP
+```
+
+For the media, print when each RTP stream started and stopped. Only the JSON form of the call report has these times:
+
+```bash
+sipnab -N -I capture.pcap --call-report 'abc123@host' --json --no-cli-print \
+  | jq '.streams[] | {src, dst, packets, first_seen, last_seen}'
+```
+
+Match the signature:
 
 - **BYE at a round interval after answer**: [RFC 4028](https://www.rfc-editor.org/rfc/rfc4028.html) **session-timer expiry**.
   - The interval is exactly 15 min, 30 min or 1 h. For example: 200 OK at `14:00:02`, BYE at `14:30:02`.
@@ -353,10 +371,11 @@ You should see:
 Then compare the SDP offer against the answer for one of those calls. Substitute its Call-ID for `abc123@host`:
 
 ```bash
-sipnab -N -I capture.pcap --call-report 'abc123@host' --no-cli-print
+sipnab -N -I capture.pcap --call-report 'abc123@host' --json --no-cli-print \
+  | jq -c '.sdp_timeline[] | {direction, codecs, media_addr, media_port}'
 ```
 
-The call report's **SDP timeline** lists each offer/answer with its codec set.
+The call report's `sdp_timeline` lists each offer and answer with its codecs. The text form of the report does not have it.
 
 - A 488 means there is no overlap.
 - For example, the offer carries only `G729`, while the callee's profile allows only `PCMU, PCMA`.
@@ -683,8 +702,8 @@ sipnab -N -I capture.pcap --filter "pdd > 3.0" --json
 The `--slow-setup` alias asks a looser question than that filter.
 
 - It expands to `pdd > 11.0`, sipnab's own post-dial-delay threshold.
-- That threshold comes from ITU-T E.721's target for an international
-  connection.
+- That threshold comes from the same table: 95 percent of international
+  connections should take no longer than 11.0 s.
 - A capture does not say what kind of call it holds. So the shipped figure is
   the most generous one.
 
@@ -1753,11 +1772,12 @@ reason.
   on a service is a listener bound to a routable address with no credential:
 
   ```text
-  REST API refuses to start: --api 0.0.0.0:18080 is non-loopback but no --api-key / SIPNAB_API_KEY or --api-signing-key / SIPNAB_API_SIGNING_KEY was supplied. Bind 127.0.0.1, or configure authentication.
+  server error: REST API refuses to start: --api 0.0.0.0:18080 is non-loopback but no --api-key / SIPNAB_API_KEY or --api-signing-key / SIPNAB_API_SIGNING_KEY was supplied. Bind 127.0.0.1, or configure authentication.
   ```
 
 - **Exit status 1**: a runtime failure, or a value in `sipnab.toml` it
-  refuses. A HEP listener with no allowlist or secret also exits 1.
+  refuses. A HEP listener with no allowlist or secret exits 1 when
+  `[hep] listen` in `sipnab.toml` names it, and 2 when `--hep-listen` does.
 - **Exit status 101**: sipnab panicked. See
   [Send us a crash report](#send-us-a-crash-report).
 - **Exit status 129**: something sent `SIGHUP`, or the terminal of a terminal
@@ -1998,11 +2018,12 @@ an input never worked.
 
 ## Send us a crash report
 
-When sipnab hits a bug it cannot recover from, it stops. It prints two lines
-to the terminal:
+When sipnab hits a bug it cannot recover from, it stops. It prints where, the
+message, and the path of the report:
 
 ```text
 sipnab panicked at src/main.rs:152:9:
+panic-selftest: intentional panic to verify crash handling
 crash report written to /home/you/.local/state/sipnab/sipnab-crash-20260923-191230-2507858-0.log
 ```
 
