@@ -45,7 +45,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes.
-    # Slowest run measured on GitHub's runners: 13.4 min
+    # Slowest run measured on GitHub's runners: 18.7 min
     timeout-minutes: 45
     name: Features (group ${{ matrix.group }}, aarch64)
     # The combinations, the tests that run beside them, and what each needs
@@ -88,8 +88,10 @@ jobs:
       - id: toolchain
         uses: ./.github/actions/rust-toolchain
         with:
-          components: clippy, rustfmt
-          targets: wasm32-unknown-unknown
+          # llvm-tools and the x86_64 target: the suite's test of the symbol
+          # split on another architecture's binary.
+          components: clippy, rustfmt, llvm-tools
+          targets: wasm32-unknown-unknown, x86_64-unknown-linux-gnu
 
       # One entry serves every group, and only group 0 saves it.
       - name: Restore the cargo cache
@@ -114,7 +116,7 @@ jobs:
         if: matrix.group == 0
         uses: ./.github/actions/system-deps
         with:
-          packages: libyang2-tools tmux groff-base tshark
+          packages: libyang2-tools tmux groff-base tshark gcc-x86-64-linux-gnu
           debconf: wireshark-common wireshark-common/install-setuid boolean false
       - name: Install the pinned rustfmt for the suite
         if: matrix.group == 0
@@ -143,11 +145,15 @@ jobs:
       # A `suite` combination runs through scripts/parallel-tests.py, under
       # the cargo-nextest version .config/nextest.toml pins, and its log ends
       # with the count of tests that skipped on a missing prerequisite.
-      # SIPNAB_REQUIRE_PREREQS is ci.yml's `test` list for Linux: a test that
-      # needs one of them fails here instead of skipping.
+      # SIPNAB_REQUIRE_PREREQS is ci.yml's `test` list for Linux, and `gh` and
+      # `cross-linker`, which only this run of the suite has: a test that
+      # needs one of them fails here instead of skipping. GH_TOKEN is the
+      # job's read-only token; the tests read this repository's branch
+      # protection and its newest release with it.
       - name: Lint and test the feature combinations
         env:
-          SIPNAB_REQUIRE_PREREQS: ${{ matrix.group == 0 && 'sudo,non-root,seccomp,landlock,lsm-list,dev-full,proc-maps,separate-shm,ca-bundle,capture-refused,no-new-privs-off,non-loopback-address,editcap,tshark,node,groff,strings,setcap,setpriv,git-checkout,git-dir,release-history' || '' }}
+          GH_TOKEN: ${{ matrix.group == 0 && github.token || '' }}
+          SIPNAB_REQUIRE_PREREQS: ${{ matrix.group == 0 && 'gh,cross-linker,sudo,non-root,seccomp,landlock,lsm-list,dev-full,proc-maps,separate-shm,ca-bundle,capture-refused,no-new-privs-off,non-loopback-address,editcap,tshark,node,groff,strings,setcap,setpriv,git-checkout,git-dir,release-history' || '' }}
         run: env -u SIPNAB_CORPUS -u SIPNAB_VCON_DATASETS python3 scripts/check-feature-matrix.py --group ${{ matrix.group }}
 
       # Every run, so the log records the size the entry would have.
@@ -361,7 +367,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # Bounds how long this job can hold the main-branch concurrency
     # group, which never supersedes.
-    # Slowest run measured on GitHub's runners: 0.2 min
+    # Slowest run measured on GitHub's runners: 0.3 min
     timeout-minutes: 10
     name: RPM packaging (build-rpm.sh)
     runs-on: ubuntu-24.04

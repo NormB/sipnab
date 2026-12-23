@@ -640,9 +640,11 @@ Their contents are worth spelling out.
     Until 2026-11-03 each set was a hosted job of its own, and those 21 jobs queued for the account's 20 concurrent hosted jobs: on pull request #626's runs they queued up to 29 minutes.
     - From 2026-11-03 to 2026-12-23 two groups ran on the project's self-hosted aarch64 machine.
       They took 25.6 and 28.4 minutes there (run 51352745536) and used the cores its owner's own work needed.
+      The five took 8.9 to 18.7 minutes on their first run, with no cache to restore (run 51412302132).
     - `GROUPS` in the script is the number of groups, and `partition` decides which group runs which set.
       [`scripts/tests/test_feature_matrix_groups.py`](../../scripts/tests/test_feature_matrix_groups.py) holds it to every set and test CI checked on 2026-11-03, each in exactly one group.
     - Group 0 has the set that runs the full suite. Its job alone installs what the suite runs beside cargo, and a missing one fails a test instead of skipping it.
+      It is also the one CI run of the tests that read `main`'s branch protection and the newest release through `gh`, with the job's read-only token.
     - A group first checks that the machine has what its sets need, and stops with the name of anything missing.
     - The groups restore one cargo cache, `cargo-features`, which group 0 saves on `main`.
     - A fork's pull request skips these jobs: each has a job-level condition that runs it on a pull request from a branch of this repository only.
