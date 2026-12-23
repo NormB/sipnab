@@ -28,9 +28,81 @@
 //! schema forbidding a value the tool must accept, which is a worse defect
 //! than the one being fixed.
 
-use std::collections::BTreeSet;
+use std::any::{Any, TypeId};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, LazyLock};
 
+use parking_lot::Mutex;
+use rmcp::model::JsonObject;
+use rmcp::schemars::generate::SchemaSettings;
+use rmcp::schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde_json::Value;
+
+/// The schema of a `T` as a tool's `inputSchema`: what `T`'s `Deserialize`
+/// accepts, as JSON Schema 2020-12, without the root `title` and
+/// `description` (the wrapper type's name and doc).
+///
+/// Every `#[tool]` names this function, and [`schema_for_output`], itself.
+/// Without the attribute the macro calls `rmcp`'s function of the same name,
+/// which gives the same schema but compiles its whole body (three caches, the
+/// serialization, the strip) again for each type. Here only
+/// [`SchemaGenerator::into_root_schema_for`] is compiled per type.
+///
+/// # Returns
+///
+/// The schema, built on the first call for `T` and shared after it.
+#[must_use]
+pub fn schema_for_input<T: JsonSchema + Any>() -> Arc<JsonObject> {
+    root_schema(
+        (TypeId::of::<T>(), Direction::Input),
+        SchemaGenerator::into_root_schema_for::<T>,
+    )
+}
+
+/// The schema of a `T` as a tool's `outputSchema`: what `T`'s `Serialize`
+/// writes. Otherwise as [`schema_for_input`].
+#[must_use]
+pub fn schema_for_output<T: JsonSchema + Any>() -> Arc<JsonObject> {
+    root_schema(
+        (TypeId::of::<T>(), Direction::Output),
+        SchemaGenerator::into_root_schema_for::<T>,
+    )
+}
+
+/// Which side of a call a schema describes. One type can serve both, and the
+/// two schemas differ: an `Option` a caller may omit is a key an answer
+/// always carries.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Direction {
+    /// What a caller sends.
+    Input,
+    /// What sipnab answers.
+    Output,
+}
+
+/// What a built schema is kept under: its type, and the side it describes.
+type SchemaKey = (TypeId, Direction);
+
+/// The part of both functions above that does not depend on the type.
+fn root_schema(key: SchemaKey, generate: fn(SchemaGenerator) -> Schema) -> Arc<JsonObject> {
+    static BUILT: LazyLock<Mutex<HashMap<SchemaKey, Arc<JsonObject>>>> =
+        LazyLock::new(Mutex::default);
+    if let Some(schema) = BUILT.lock().get(&key) {
+        return schema.clone();
+    }
+    let settings = SchemaSettings::draft2020_12();
+    let settings = match key.1 {
+        Direction::Input => settings,
+        Direction::Output => settings.for_serialize(),
+    };
+    let mut schema = generate(settings.into_generator());
+    let mut object = std::mem::take(schema.ensure_object());
+    object.remove("title");
+    object.remove("description");
+    let schema = Arc::new(object);
+    BUILT.lock().insert(key, schema.clone());
+    schema
+}
 
 /// Apply [`make_portable`] to every tool's INPUT schema.
 ///
@@ -306,8 +378,56 @@ pub fn projectable_rows(
 
 #[cfg(test)]
 mod tests {
-    use super::{make_portable, portable_count, projectable_rows, strip_foreign_formats};
+    use super::{
+        make_portable, portable_count, projectable_rows, schema_for_input, schema_for_output,
+        strip_foreign_formats,
+    };
     use serde_json::json;
+
+    /// A type whose two schemas differ, with a nested type, a default, an
+    /// optional field and a doc of its own.
+    #[derive(serde::Serialize, serde::Deserialize, rmcp::schemars::JsonSchema)]
+    #[schemars(crate = "rmcp::schemars")]
+    struct Outer {
+        /// Always written, may be omitted.
+        note: Option<String>,
+        /// Has a default.
+        #[serde(default)]
+        rows: Vec<Inner>,
+    }
+
+    /// The nested type, which becomes a definition.
+    #[derive(serde::Serialize, serde::Deserialize, rmcp::schemars::JsonSchema)]
+    #[schemars(crate = "rmcp::schemars")]
+    struct Inner {
+        /// A number.
+        count: u32,
+    }
+
+    /// Both functions give, for one type, exactly the schema `rmcp`'s own do,
+    /// on the first call and from the cache, and never one for the other.
+    #[test]
+    fn the_schemas_are_the_ones_rmcp_builds() -> Result<(), Box<dyn std::error::Error>> {
+        use rmcp::handler::server::common;
+        for _ in 0..2 {
+            assert_eq!(
+                schema_for_input::<Outer>(),
+                common::schema_for_input::<Outer>()?,
+                "the input schema is not the one rmcp's macro would advertise"
+            );
+            assert_eq!(
+                schema_for_output::<Outer>(),
+                common::schema_for_output::<Outer>(),
+                "the output schema is not the one rmcp's macro would advertise"
+            );
+        }
+        assert_ne!(
+            schema_for_input::<Outer>(),
+            schema_for_output::<Outer>(),
+            "one side's cached schema was served for the other"
+        );
+        Ok(())
+    }
 
     /// A projected row may drop every key but the kept ones, through a `$ref`
     /// and inline; the envelope's `required` is left alone.

@@ -701,9 +701,10 @@ The "Enforce published binary size (musl targets)" step in `release.yml` runs
 [`website/config.toml`](https://github.com/NormB/sipnab/blob/main/website/config.toml) and fails the release when a
 musl binary exceeds it.
 [`binary-size.yml`](https://github.com/NormB/sipnab/blob/main/.github/workflows/binary-size.yml) runs the same script on an
-x86_64 musl build of each pull request that changes the manifests, the lockfile,
-the build scripts or the ceiling, and weekly, so a change that grows the binary
-fails before the tag. The install page, the build page and the homepage all
+x86_64 musl build of each pull request that changes the source, the manifests, the
+lockfile, the build scripts or the ceiling, and weekly, so a change that grows the
+binary fails before the tag. It prints the bytes left under the ceiling as an
+annotation and in the job summary, a warning under 262,144 bytes. The install page, the build page and the homepage all
 quote the same value, and [`tests/site_journey_test.rs`](https://github.com/NormB/sipnab/blob/main/tests/site_journey_test.rs) holds each quote to the
 config key.
 

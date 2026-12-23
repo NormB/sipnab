@@ -12,6 +12,7 @@
 //! back empty for a reason the agent cannot see.
 
 use crate::mcp::errors::{self, Reason};
+use crate::mcp::schema::{schema_for_input, schema_for_output};
 use crate::mcp::server::SipnabMcp;
 use crate::mcp::shape::resolve_limit_with_cap;
 use crate::output::model::DialogSummary;
@@ -192,7 +193,8 @@ impl SipnabMcp {
                        than from a value both legs carry. Multi-leg is the \
                        normal case behind a B2BUA, SBC or PBX, where \
                        get_dialog returns one quarter of the call.",
-        output_schema = rmcp::handler::server::tool::schema_for_output::<CallTreeResponse>(),
+        input_schema = schema_for_input::<CallTreeParams>(),
+        output_schema = schema_for_output::<CallTreeResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn get_call_tree(
@@ -288,7 +290,7 @@ impl SipnabMcp {
                        table): each name and its definition as written. Pass \
                        a name as `named` to a tool that takes `filter`, or \
                        write `@name` inside a filter.",
-        output_schema = rmcp::handler::server::tool::schema_for_output::<
+        output_schema = schema_for_output::<
             crate::output::query::named_filters::NamedFilterList,
         >(),
         annotations(read_only_hint = true, open_world_hint = false)
@@ -332,7 +334,8 @@ impl SipnabMcp {
                        than as a tool error. total_dialogs is the denominator, \
                        so zero matches on an empty capture is distinguishable \
                        from zero matches on a full one.",
-        output_schema = rmcp::handler::server::tool::schema_for_output::<ValidateFilterResponse>(),
+        input_schema = schema_for_input::<ValidateFilterParams>(),
+        output_schema = schema_for_output::<ValidateFilterResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn validate_filter(

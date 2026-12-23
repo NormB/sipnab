@@ -13,9 +13,8 @@ No pull-request or main workflow built a musl target.
 
 The check now lives in one script. release.yml's size step runs it on every
 musl artifact, and .github/workflows/binary-size.yml runs it on pull
-requests that change what the size depends on beyond the source (the
-manifests, the lockfile, the build scripts, the ceiling), weekly for growth
-in src/, and on demand. That job builds x86_64-unknown-linux-musl the way
+requests that change what the size depends on (the source, the manifests,
+the lockfile, the build scripts, the ceiling), weekly, and on demand. That job builds x86_64-unknown-linux-musl the way
 release.yml does: the same feature set, scripts/reproducible-build.sh with
 cross, and the same symbol split before measuring.
 
@@ -26,6 +25,7 @@ against release.yml's own steps; the build runs on every pull request that
 changes one of the job's paths, including the one that added it.
 """
 
+import os
 import pathlib
 import re
 import subprocess
@@ -53,9 +53,13 @@ def binary(tmp_path, size, name="sipnab"):
     return path
 
 
-def run(*args, cwd=None):
+def run(*args, cwd=None, summary=None):
+    # Without the caller's job summary: in CI this suite runs in a job of its own.
+    env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+    if summary:
+        env["GITHUB_STEP_SUMMARY"] = str(summary)
     p = subprocess.run(["bash", str(SCRIPT), *map(str, args)], capture_output=True, text=True,
-                       timeout=60, cwd=cwd or ROOT)
+                       timeout=60, cwd=cwd or ROOT, env=env)
     return p.returncode, p.stdout, p.stderr
 
 
@@ -78,6 +82,33 @@ def test_a_pass_reports_the_margin_left_as_a_notice(tmp_path):
     rc, out, _ = run(binary(tmp_path, 24 * MB), config(tmp_path))
     assert rc == 0
     assert "::notice::" in out and f"{MB} bytes under" in out, out
+
+
+THIN = 262144
+
+
+@pytest.mark.parametrize("left, kind", [(THIN, "notice"), (THIN - 1, "warning"), (0, "warning")])
+def test_a_thin_margin_is_a_warning_and_still_passes(tmp_path, left, kind):
+    rc, out, _ = run(binary(tmp_path, 25 * MB - left), config(tmp_path))
+    assert rc == 0, out
+    assert f"::{kind}::" in out and f"{left} bytes under" in out, out
+    assert ("::warning::" in out) != ("::notice::" in out), out
+
+
+def test_the_thin_margin_is_the_one_a_release_is_refused_for():
+    text = (ROOT / "tests/release_gate_visibility_test.rs").read_text()
+    assert "const THIN_MARGIN: i64 = 256 * 1024;" in text
+    assert f"\nthin={256 * 1024}\n" in SCRIPT.read_text()
+
+
+@pytest.mark.parametrize("size, says", [(24 * MB, f"{MB} bytes left"), (25 * MB + 7, "7 bytes over")])
+def test_the_verdict_is_appended_to_the_job_summary(tmp_path, size, says):
+    summary = tmp_path / "summary.md"
+    summary.write_text("earlier\n")
+    run(binary(tmp_path, size), config(tmp_path), summary=summary)
+    lines = summary.read_text().splitlines()
+    assert lines[0] == "earlier" and len(lines) == 2, lines
+    assert says in lines[1] and f"{size} of {25 * MB} bytes" in lines[1], lines
 
 
 def test_the_default_ceiling_is_the_repositorys_own(tmp_path):
@@ -361,7 +392,7 @@ def pr_paths():
     return re.findall(r"^      - '([^']+)'$", block, re.M)
 
 
-@pytest.mark.parametrize("path", ["Cargo.toml", "Cargo.lock", "build.rs", "build_script/**", ".cargo/**",
+@pytest.mark.parametrize("path", ["src/**", "crates/**", "Cargo.toml", "Cargo.lock", "build.rs", "build_script/**", ".cargo/**",
                                   "Cross.toml", "docker/cross/**", "website/config.toml",
                                   "scripts/check-binary-size.sh", "scripts/reproducible-build.sh",
                                   "scripts/split-debuginfo.sh", ".github/workflows/binary-size.yml",
@@ -370,7 +401,7 @@ def test_a_pull_request_that_changes_what_the_size_depends_on_runs_the_job(path)
     assert path in pr_paths(), pr_paths()
 
 
-def test_the_job_also_runs_weekly_and_on_demand_for_growth_in_the_source():
+def test_the_job_also_runs_weekly_and_on_demand():
     text = size_text()
     assert "\n  workflow_dispatch:\n" in text, text
     assert re.search(r"^    - cron: '[0-9*,/ -]{9,}'$", text, re.M), "a weekly schedule"

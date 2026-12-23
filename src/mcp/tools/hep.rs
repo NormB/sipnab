@@ -27,9 +27,9 @@
 //! and can never have anything to report is one an agent plans around for
 //! nothing.
 
+use crate::mcp::schema::{schema_for_input, schema_for_output};
 use crate::mcp::server::SipnabMcp;
 use crate::mcp::shape::resolve_limit_with_cap;
-use rmcp::handler::server::tool::schema_for_output;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::JsonSchema;
@@ -82,6 +82,7 @@ impl SipnabMcp {
                        listening false and a note. No packet payload. Same \
                        fields and values as GET /v1/hep/senders, plus \
                        source_exhausted and source_stopped_early.",
+        input_schema = schema_for_input::<HepSendersParams>(),
         output_schema = schema_for_output::<crate::output::model::HepSendersReport>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -119,6 +120,7 @@ impl SipnabMcp {
                        status. Pass call_id (either leg) to see why one call \
                        did not join: no row means no event named it. Same \
                        fields as GET /v1/th-mappings.",
+        input_schema = schema_for_input::<ThMappingsParams>(),
         output_schema = schema_for_output::<crate::output::query::th_mappings::ThMappings>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]

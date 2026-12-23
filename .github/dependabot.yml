@@ -1,4 +1,5 @@
 version: 2
+# `rebase-strategy: "disabled"` on every entry: each merge to main made every open Dependabot PR rebase and rerun all checks, which filled the self-hosted runners for hours.
 updates:
   # Rust dependencies: the Cargo workspace at the repo root and the fuzz
   # workspace, in ONE entry.
@@ -34,6 +35,7 @@ updates:
       - "/fuzz"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
     open-pull-requests-limit: 10
     ignore:
       # A rustls 0.23.49 server ranks the key-exchange groups itself, with
@@ -58,6 +60,7 @@ updates:
     directory: "/bpf"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
     open-pull-requests-limit: 2
     groups:
       bpf-minor-patch:
@@ -78,6 +81,7 @@ updates:
       - "/clients/typescript"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
     open-pull-requests-limit: 2
     groups:
       npm-minor-patch:
@@ -95,6 +99,7 @@ updates:
       - "/scripts"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
     open-pull-requests-limit: 2
     groups:
       pip-minor-patch:
@@ -116,6 +121,7 @@ updates:
       - "/**"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
     open-pull-requests-limit: 5
     commit-message:
       prefix: "deps(docker)"
@@ -136,6 +142,7 @@ updates:
       - "/**"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
     open-pull-requests-limit: 2
     commit-message:
       prefix: "deps(compose)"
@@ -150,6 +157,7 @@ updates:
       - "/.github/actions/*"
     schedule:
       interval: "weekly"
+    rebase-strategy: "disabled"
     # Two, not five. Each open PR is a BRANCH, and every branch triggers a full
     # ci.yml run on the one self-hosted runner. On 2026-08-08 five of these
     # queued ~100 jobs ahead of a release: main's `CI success` aggregate job is

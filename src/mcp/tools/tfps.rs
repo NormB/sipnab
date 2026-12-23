@@ -41,12 +41,12 @@
 use crate::mcp::errors::{self, Reason};
 use std::net::IpAddr;
 
+use crate::mcp::schema::{schema_for_input, schema_for_output};
 use crate::mcp::server::SipnabMcp;
 use crate::security::actions::{ActionDone, ActionError, ActionService, Actions};
 use crate::security::tfps::{
     TfpsBanned, TfpsDropped, TfpsError, TfpsLabel, TfpsListAnswer, TfpsLocator, TfpsStatusAnswer,
 };
-use rmcp::handler::server::tool::schema_for_output;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::JsonSchema;
@@ -325,6 +325,7 @@ impl SipnabMcp {
                        bounds a larger limit, and truncated says whether TFPS \
                        held more. Answers {installed: false, reason} without \
                        TFPS.",
+        input_schema = schema_for_input::<TfpsLabelsParams>(),
         output_schema = schema_for_output::<TfpsListAnswer<TfpsLabel>>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
@@ -365,6 +366,7 @@ impl SipnabMcp {
                        refusal by sipnab is an error result whose JSON names \
                        it: rate (with retry_after_secs), in_doubt, journal, \
                        or tfps when TFPS could not be asked.",
+        input_schema = schema_for_input::<TfpsBanParams>(),
         output_schema = schema_for_output::<ActionDone>(),
         annotations(
             read_only_hint = false,
@@ -413,6 +415,7 @@ impl SipnabMcp {
                        limits as tfps_ban apply, so an address acted on a \
                        moment ago rests first. Journaled before TFPS is \
                        asked; the answer carries the action's id.",
+        input_schema = schema_for_input::<TfpsUnbanParams>(),
         output_schema = schema_for_output::<ActionDone>(),
         annotations(
             read_only_hint = false,
@@ -464,6 +467,7 @@ impl SipnabMcp {
                        lapsed, not unbanned; a ban sipnab cannot prove it \
                        placed is left alone under skipped_unknown. A refusal \
                        is an error result naming it, as for tfps_ban.",
+        input_schema = schema_for_input::<ActionsRevertParams>(),
         output_schema = schema_for_output::<crate::security::actions::RevertReport>(),
         annotations(
             read_only_hint = false,

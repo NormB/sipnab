@@ -141,7 +141,7 @@ impl Package {
         } else {
             let file = std::fs::File::open(path)?;
             let mut zip =
-                zip::ZipArchive::new(file).map_err(|e| ImportError::Zip(e.to_string()))?;
+                zip::ZipArchive::new(&file).map_err(|e| ImportError::Zip(e.to_string()))?;
             for i in 0..zip.len() {
                 let mut entry = zip
                     .by_index(i)

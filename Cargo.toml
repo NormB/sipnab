@@ -579,13 +579,17 @@ strip = true
 panic = "unwind"
 debug = "line-tables-only"
 
-# Crates that run only at startup, while a config file is read, or while an MCP
-# request is parsed and answered are built for size. None runs per packet:
-# command-line parsing (clap and its helpers), TOML, the MCP protocol and its
-# JSON schemas, the OpenAPI document, and regex pattern parsing (regex-syntax;
-# matching is regex-automata, which stays at opt-level 3 like every crate not
-# listed here). Measured 2026-11-21 on this profile and the musl feature set,
-# built for x86_64-unknown-linux-gnu: 25,766,472 -> 25,184,840 stripped bytes
+# Crates that run only at startup, while a config file is read, while an MCP
+# request is parsed and answered, for one terminal frame or for one log line
+# are built for size. None runs per packet: command-line parsing (clap and its
+# helpers), TOML, the MCP protocol and its JSON schemas, the OpenAPI document,
+# regex pattern parsing (regex-syntax; matching is regex-automata, which stays
+# at opt-level 3 like every crate not listed here), the terminal's layout and
+# drawing (ratatui-core, ratatui-widgets, kasuari, crossterm), the log
+# formatter and filter (tracing-subscriber), key-file parsing (der) and the
+# listing of input directories (walkdir). Measured 2026-11-21 for the first
+# fifteen on this profile and the musl feature set, built for
+# x86_64-unknown-linux-gnu: 25,766,472 -> 25,184,840 stripped bytes
 # (-581,632). tests/config_wiring_test.rs holds the list and keeps the packet
 # path's crates off it.
 [profile.release.package.clap_builder]
@@ -593,6 +597,16 @@ opt-level = "s"
 [profile.release.package.clap_complete]
 opt-level = "s"
 [profile.release.package.clap_lex]
+opt-level = "s"
+[profile.release.package.crossterm]
+opt-level = "s"
+[profile.release.package.der]
+opt-level = "s"
+[profile.release.package.kasuari]
+opt-level = "s"
+[profile.release.package.ratatui-core]
+opt-level = "s"
+[profile.release.package.ratatui-widgets]
 opt-level = "s"
 [profile.release.package.regex-syntax]
 opt-level = "s"
@@ -614,7 +628,11 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.toml_writer]
 opt-level = "s"
+[profile.release.package.tracing-subscriber]
+opt-level = "s"
 [profile.release.package.utoipa]
+opt-level = "s"
+[profile.release.package.walkdir]
 opt-level = "s"
 [profile.release.package.winnow]
 opt-level = "s"

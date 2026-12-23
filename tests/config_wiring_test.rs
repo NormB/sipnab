@@ -578,17 +578,23 @@ fn cargo_toml_release_profile_optimized() -> Result<(), TestError> {
 
 /// The crates the release profile builds for size (`opt-level = "s"`).
 ///
-/// Each runs only at startup, while a config file is read, or while a request
-/// is parsed or answered on the MCP surface: command-line parsing (clap and its
-/// helpers), TOML, the MCP protocol and its JSON schemas, the OpenAPI
-/// document, and regex pattern parsing (`regex-syntax` compiles a pattern; the
-/// matching itself is `regex-automata`, which stays at `opt-level = 3`).
-/// Measured 2026-11-21 on the release profile and the musl feature set, built
-/// for x86_64-unknown-linux-gnu: 25,766,472 -> 25,184,840 stripped bytes.
+/// Each runs only at startup, while a config file is read, while a request is
+/// parsed or answered on the MCP surface, for one terminal frame, or for one
+/// log line: command-line parsing (clap and its helpers), TOML, the MCP
+/// protocol and its JSON schemas, the OpenAPI document, regex pattern parsing
+/// (`regex-syntax` compiles a pattern; the matching itself is
+/// `regex-automata`, which stays at `opt-level = 3`), terminal layout and
+/// drawing, the log formatter, key-file parsing and directory listing.
+/// `Cargo.toml` records what the list saves.
 const SIZE_OPTIMIZED_CRATES: &[&str] = &[
     "clap_builder",
     "clap_complete",
     "clap_lex",
+    "crossterm",
+    "der",
+    "kasuari",
+    "ratatui-core",
+    "ratatui-widgets",
     "regex-syntax",
     "rmcp",
     "schemars",
@@ -599,7 +605,9 @@ const SIZE_OPTIMIZED_CRATES: &[&str] = &[
     "toml_edit",
     "toml_parser",
     "toml_writer",
+    "tracing-subscriber",
     "utoipa",
+    "walkdir",
     "winnow",
 ];
 

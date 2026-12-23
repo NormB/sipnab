@@ -4,6 +4,7 @@
 //! Aggregation tools: questions about a SET of dialogs rather than one.
 
 use crate::mcp::errors::{self, Reason};
+use crate::mcp::schema::{schema_for_input, schema_for_output};
 use crate::mcp::server::SipnabMcp;
 use crate::mcp::shape::resolve_limit_with_cap;
 // The per-group metric rule lives outside the `mcp` feature so the REST
@@ -230,7 +231,8 @@ impl SipnabMcp {
                        row per bucket with the count of dialogs that started in \
                        it, so a spike or a gap is visible without reading every \
                        dialog.",
-        output_schema = rmcp::handler::server::tool::schema_for_output::<TimelinePage>(),
+        input_schema = schema_for_input::<TimelineParams>(),
+        output_schema = schema_for_output::<TimelinePage>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn timeline(
@@ -324,7 +326,8 @@ impl SipnabMcp {
                        plus other_count, so the groups and the remainder \
                        account for total_matched. aggregate_dialogs answers \
                        the same question when a bare count is enough.",
-        output_schema = rmcp::handler::server::tool::schema_for_output::<GroupDialogsResponse>(),
+        input_schema = schema_for_input::<GroupDialogsParams>(),
+        output_schema = schema_for_output::<GroupDialogsResponse>(),
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     pub async fn group_dialogs(

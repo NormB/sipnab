@@ -2131,6 +2131,10 @@ Each address prints the function, and the source file and line it came from, in 
 - They point at the call instruction, one byte before the return address in
   the first column.
 - So each frame names the line that made the call.
+- For the `x86_64-unknown-linux-musl` binary, from 0.5.302, a frame can name a
+  different function from the one that ran. The linker keeps one copy of
+  functions that compile to the same machine code, and the copy keeps one name.
+  The frames above and below it show which function made the call.
 
 On macOS:
 

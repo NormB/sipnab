@@ -146,6 +146,29 @@ const FOREIGN_FLAGS: &[(&str, &[&str])] = &[
             "website/content/docs/internals/build-ci-release.md",
         ],
     ),
+    // "The x86_64 musl link" names `scripts/reproducible-build.sh
+    // --link-flags` and the two `lld` flags it prints.
+    (
+        "link-flags",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    (
+        "pack-dyn-relocs",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
+    (
+        "icf",
+        &[
+            "docs/internals/build-ci-release.md",
+            "website/content/docs/internals/build-ci-release.md",
+        ],
+    ),
     // "The release train" names `scripts/release-train.py --retry-post`.
     (
         "retry-post",

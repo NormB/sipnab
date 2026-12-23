@@ -91,10 +91,9 @@ const RELEASE_ONLY_GATES: &[(&str, &str)] = &[
          20 MB, run 39928581504). The same rule, \
          scripts/check-binary-size.sh, now also runs earlier, in \
          .github/workflows/binary-size.yml: on a pull request that changes \
-         the manifests, the lockfile, the build scripts or the ceiling, and \
-         weekly for growth in src/. A full cross-compiled release build on \
-         every push would be the most expensive job in CI, so a change to \
-         src/ alone can still first be measured here. The second mitigation \
+         the source, the manifests, the lockfile, the build scripts or the \
+         ceiling, and weekly. Each of those measures its own branch, so what \
+         several merges add up to can still first be measured here. The second mitigation \
          is the ceiling's record. It \
          used to be the ceiling's comment in `website/config.toml` recording \
          the size behind every MOVE, and that could not report headroom \
