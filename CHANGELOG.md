@@ -8,30 +8,7 @@ sipnab is pre-1.0: the public API and the CLI surface are not stable, and a
 breaking change may land in any release. Breaking changes are called out in the
 entry that carries them.
 
-## [Unreleased]
-
-### Added
-
-- **`--packet-buffered` (`-U`) writes each packet to the `-O` file as it arrives.**
-  - Effect: a program that follows the file sees a packet at once, not within about a tenth of a second.
-  - Limit: one write per packet costs throughput at high packet rates.
-  - Docs: [Rotate a capture file on demand](docs/run-as-a-service.md#rotate-a-capture-file-on-demand)
-
-### Changed
-
-- **Reading 7z archives moves to `sevenz-rust2` 0.28.0.**
-  - Effect: the reader checks an encrypted header's checksum, so a wrong password cannot pass for the right one.
-  - Limit: its two advisories do not reach sipnab, which never extracts to disk or uses `ExtractLimits`.
-- **Dependencies move to their latest compatible releases, except `rustls`.**
-  - Effect: `rmcp` 3.16.0, `tokio` 1.54.2, `aws-lc-rs` 1.20.0, `zip` 9.10.0, `wasmi` 2.0.6, `tracing` 0.1.45 and `chrono` 0.4.46, among others.
-  - Effect: the HTTP MCP server refuses a request that repeats `Mcp-Session-Id` or `MCP-Protocol-Version`, and answers `404` for an unknown session's `DELETE`.
-  - Limit: `rustls` stays at 0.23.48; a 0.23.49 server prefers secp384r1 to the client's order, against [SECURITY.md](SECURITY.md).
-
-### Security
-
-- **The Python client examples pin `urllib3` 2.8.1, past four advisories.**
-  - Effect: past [GHSA-rhw4-jf8v-p749](https://osv.dev/vulnerability/GHSA-rhw4-jf8v-p749), [GHSA-8qhf-47q9-4g2j](https://osv.dev/vulnerability/GHSA-8qhf-47q9-4g2j), [GHSA-3964-798m-7ccq](https://osv.dev/vulnerability/GHSA-3964-798m-7ccq) and [GHSA-c576-wqhc-7pm8](https://osv.dev/vulnerability/GHSA-c576-wqhc-7pm8).
-  - Do: Reinstall with `python3 -m pip install --require-hashes -r clients/python/requirements-examples.txt`.
+## [0.5.302] - 2026-12-22
 
 ### Fixed
 
@@ -46,6 +23,7 @@ entry that carries them.
   - Docs: [CLI reference](docs/cli-reference.md)
 - **`no drops` covers the whole way from the interface to the `-O` file.**
   - Was: it read the kernel's counters only, so packets lost at the stop, or in a failed write, were in no count.
+  - Do: drop a script's pause before the stop signal, and its marker packet that proved the file complete: `no drops` proves it.
   - Effect: a warning says how many packets were lost, and where; `/metrics`, `/v1/stats` and the MCP `stats` tool carry `unwritten_packets`.
   - Docs: [Are you dropping packets?](docs/tuning-capture.md#are-you-dropping-packets)
 - **A packet is in the `-O` file within a tenth of a second.**
@@ -54,6 +32,7 @@ entry that carries them.
   - Docs: [Record in a script](docs/examples.md#record-in-a-script)
 - **`SIGUSR1` and `--split duration` rotate on an idle link, without waiting for a packet.**
   - Effect: file names and their order are unchanged, and the finished file is complete before the next one appears.
+  - Do: drop the trigger packet a script sends after `SIGUSR1`; a script that still sends one works as before.
   - Effect: `--split duration` counts from a file's first packet and leaves an empty file open; `SIGUSR1` always rotates.
   - Effect: only `-O` rotates on the signal; a file an MCP tool or the TUI saves meanwhile no longer splits.
   - Docs: [Rotate a capture file on demand](docs/run-as-a-service.md#rotate-a-capture-file-on-demand)
@@ -99,6 +78,29 @@ entry that carries them.
 - **A center restarted after a store failure and a filing no longer files records twice.**
   - Was: records the intake took while the store failed lost their positions once filed; a restart filed the member's resend again.
   - Effect: the center rewrites its store before a filing lets those records leave the intake.
+
+### Added
+
+- **`--packet-buffered` (`-U`) writes each packet to the `-O` file as it arrives.**
+  - Effect: a program that follows the file sees a packet at once, not within about a tenth of a second.
+  - Limit: one write per packet costs throughput at high packet rates.
+  - Docs: [Rotate a capture file on demand](docs/run-as-a-service.md#rotate-a-capture-file-on-demand)
+
+### Changed
+
+- **Reading 7z archives moves to `sevenz-rust2` 0.28.0.**
+  - Effect: the reader checks an encrypted header's checksum, so a wrong password cannot pass for the right one.
+  - Limit: its two advisories do not reach sipnab, which never extracts to disk or uses `ExtractLimits`.
+- **Dependencies move to their latest compatible releases, except `rustls`.**
+  - Effect: `rmcp` 3.16.0, `tokio` 1.54.2, `aws-lc-rs` 1.20.0, `zip` 9.10.0, `wasmi` 2.0.6, `tracing` 0.1.45 and `chrono` 0.4.46, among others.
+  - Effect: the HTTP MCP server refuses a request that repeats `Mcp-Session-Id` or `MCP-Protocol-Version`, and answers `404` for an unknown session's `DELETE`.
+  - Limit: `rustls` stays at 0.23.48; a 0.23.49 server prefers secp384r1 to the client's order, against [SECURITY.md](SECURITY.md).
+
+### Security
+
+- **The Python client examples pin `urllib3` 2.8.1, past four advisories.**
+  - Effect: past [GHSA-rhw4-jf8v-p749](https://osv.dev/vulnerability/GHSA-rhw4-jf8v-p749), [GHSA-8qhf-47q9-4g2j](https://osv.dev/vulnerability/GHSA-8qhf-47q9-4g2j), [GHSA-3964-798m-7ccq](https://osv.dev/vulnerability/GHSA-3964-798m-7ccq) and [GHSA-c576-wqhc-7pm8](https://osv.dev/vulnerability/GHSA-c576-wqhc-7pm8).
+  - Do: Reinstall with `python3 -m pip install --require-hashes -r clients/python/requirements-examples.txt`.
 
 ## [0.5.301] - 2026-12-22
 

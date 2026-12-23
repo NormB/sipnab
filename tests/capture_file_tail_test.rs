@@ -21,10 +21,9 @@ mod test_prereq;
 use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::net::{SocketAddr, UdpSocket};
-use std::os::fd::{FromRawFd as _, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 type TestError = Box<dyn std::error::Error>;
@@ -73,51 +72,6 @@ type Link = (&'static str, &'static str, &'static str);
 /// The loopback device, where the kernel shows a capture each packet twice and
 /// libpcap drops one of the two.
 const LOOPBACK: Link = (capture_probe::probe_device(), "127.0.0.1", "127.0.0.1");
-
-/// One end of a pair of virtual Ethernet devices in a network namespace of its
-/// own, where a packet is seen once, as on a real interface.
-const VETH: Link = ("tail0", "192.0.2.1", "192.0.2.2");
-
-/// The commands that make [`VETH`]. Nothing answers at the far address, so it
-/// gets a fixed neighbor entry.
-const MAKE_VETH: &str = "ip link add tail0 type veth peer name tail1 && \
-     ip addr add 192.0.2.1/24 dev tail0 && ip link set tail1 up && ip link set tail0 up && \
-     ip neigh add 192.0.2.2 lladdr 02:00:00:00:00:02 dev tail0 nud permanent";
-
-/// Set in the run of this binary that has [`VETH`].
-const HAS_VETH: &str = "SIPNAB_TAIL_TEST_HAS_VETH";
-
-/// Run `body` as root with [`VETH`], in this same test run again.
-fn on_veth(body: fn() -> Result<(), TestError>) -> Result<(), TestError> {
-    if std::env::var_os(HAS_VETH).is_some() {
-        return body();
-    }
-    // SAFETY: geteuid has no preconditions.
-    let mut command = if unsafe { libc::geteuid() } == 0 {
-        Command::new("env")
-    } else if test_prereq::present(
-        "sudo",
-        test_prereq::Need::Optional(root_run::SUDO_REASON),
-        root_run::sudo_probe(),
-    ) {
-        root_run::sudo()?
-    } else {
-        return Ok(());
-    };
-    let thread = std::thread::current();
-    let name = thread.name().ok_or("a test runs on a named thread")?;
-    let status = command
-        .args(["env", "SIPNAB_RECORDING_LAW_ACKNOWLEDGED=1"])
-        .arg(format!("{HAS_VETH}=1"))
-        .args(["unshare", "--net", "sh", "-c"])
-        .arg(format!("{MAKE_VETH} && exec \"$@\""))
-        .arg("sh")
-        .arg(std::env::current_exe()?)
-        .args([name, "--exact", "--nocapture"])
-        .status()?;
-    assert!(status.success(), "{name} failed on a veth: {status}");
-    Ok(())
-}
 
 /// One live capture of one UDP port into a directory of its own.
 struct Capture {
@@ -573,123 +527,6 @@ fn a_consumer_that_stalls_at_the_stop_loses_nothing_unsaid() -> Result<(), TestE
     live(a_stalled_consumer)
 }
 
-/// The TUI captures in another ring format than a headless run (TPACKET_V2),
-/// where libpcap can end a read as broken and hand over a packet with it. Fifty
-/// stops with packets coming in all the while: no packet is missing before the
-/// last one written, and none sent before the stop is missing unsaid.
-fn stops_of_a_busy_tui() -> Result<(), TestError> {
-    const AT_ONCE: usize = 5;
-    const EACH: usize = 10;
-    let runs: Vec<_> = (0..AT_ONCE)
-        .map(|_| {
-            std::thread::spawn(|| -> Result<(), String> {
-                for _ in 0..EACH {
-                    stop_a_busy_tui().map_err(|e| e.to_string())?;
-                }
-                Ok(())
-            })
-        })
-        .collect();
-    for run in runs {
-        run.join().map_err(|_| "a run panicked")??;
-    }
-    Ok(())
-}
-
-/// One stop of a TUI under steady traffic.
-fn stop_a_busy_tui() -> Result<(), TestError> {
-    let (master, terminal) = open_terminal()?;
-    let mut screen = std::fs::File::from(master);
-    // Ends when the terminal closes with the run.
-    let drawn = std::thread::spawn(move || {
-        let mut bytes = [0; 4096];
-        while screen.read(&mut bytes).is_ok_and(|n| n > 0) {}
-    });
-    let mut c = Capture::start_on(VETH, Some(terminal), "a.pcap", &["--buffer", "128"])?;
-    let (sent, done) = (AtomicU32::new(0), AtomicBool::new(false));
-    let sender = c.sender.try_clone()?;
-    let to = c.to;
-    let (before, end) = std::thread::scope(|scope| -> Result<_, TestError> {
-        scope.spawn(|| {
-            let mut n = 0;
-            while !done.load(Ordering::Relaxed) {
-                let mut datagram = format!("SEQ{n:08}").into_bytes();
-                datagram.resize(161, b'x');
-                if sender.send_to(&datagram, to).is_ok() {
-                    n += 1;
-                    sent.store(n, Ordering::Release);
-                }
-                std::thread::sleep(Duration::from_micros(50));
-            }
-        });
-        std::thread::sleep(Duration::from_millis(300));
-        let before = sent.load(Ordering::Acquire);
-        let end = c.stop(libc::SIGINT);
-        done.store(true, Ordering::Relaxed);
-        Ok((before as usize, end?))
-    })?;
-    drawn.join().map_err(|_| "the screen reader panicked")?;
-    let written = numbers(&records(&std::fs::read(c.path("a.pcap"))?)?);
-    let last = written.last().map_or(0, |n| *n as usize + 1);
-    let holes = last - written.len();
-    let dropped = dropped_by_the_kernel(&end.log);
-    if holes > dropped {
-        return Err(format!(
-            "{holes} packets missing before the last one written, {dropped} said:\n{}",
-            end.log
-        )
-        .into());
-    }
-    let told = told(&end.log);
-    if written.len() + told < before {
-        return Err(format!(
-            "{before} sent before the stop, {} written, {told} said to be missing:\n{}",
-            written.len(),
-            end.log
-        )
-        .into());
-    }
-    Ok(())
-}
-
-/// A terminal of 80 by 24: the side the test reads, and the side the TUI has.
-fn open_terminal() -> Result<(OwnedFd, OwnedFd), TestError> {
-    let (mut master, mut terminal) = (-1, -1);
-    let size = libc::winsize {
-        ws_row: 24,
-        ws_col: 80,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    // SAFETY: openpty(3) writes the two descriptors, takes no name and no
-    // settings, and reads `size`.
-    let opened = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut terminal,
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            &size,
-        )
-    };
-    if opened != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    for fd in [master, terminal] {
-        // SAFETY: a descriptor openpty just opened. Without the flag a run
-        // started beside this one keeps the terminal open.
-        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
-    }
-    // SAFETY: openpty succeeded, so both are open and owned by nothing else.
-    Ok(unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(terminal)) })
-}
-
-#[cfg(feature = "tui")]
-#[test]
-fn fifty_stops_of_a_busy_tui_lose_nothing_unsaid() -> Result<(), TestError> {
-    on_veth(stops_of_a_busy_tui)
-}
-
 // ── A file somebody reads along ──────────────────────────────────────────
 
 /// Packets reach the file on a link that then goes silent, and with
@@ -886,6 +723,176 @@ fn a_directory_the_drop_user_cannot_write() -> Result<(), TestError> {
 #[test]
 fn an_output_only_root_can_create_is_refused_with_the_ways_out() -> Result<(), TestError> {
     as_root(a_directory_the_drop_user_cannot_write)
+}
+
+// ── The TUI ──────────────────────────────────────────────────────────────
+
+#[cfg(feature = "tui")]
+mod busy_tui {
+    use super::*;
+    use std::os::fd::FromRawFd as _;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    /// One end of a pair of virtual Ethernet devices in a network namespace of its
+    /// own, where a packet is seen once, as on a real interface.
+    const VETH: Link = ("tail0", "192.0.2.1", "192.0.2.2");
+
+    /// The commands that make [`VETH`]. Nothing answers at the far address, so it
+    /// gets a fixed neighbor entry.
+    const MAKE_VETH: &str = "ip link add tail0 type veth peer name tail1 && \
+     ip addr add 192.0.2.1/24 dev tail0 && ip link set tail1 up && ip link set tail0 up && \
+     ip neigh add 192.0.2.2 lladdr 02:00:00:00:00:02 dev tail0 nud permanent";
+
+    /// Set in the run of this binary that has [`VETH`].
+    const HAS_VETH: &str = "SIPNAB_TAIL_TEST_HAS_VETH";
+
+    /// Run `body` as root with [`VETH`], in this same test run again.
+    fn on_veth(body: fn() -> Result<(), TestError>) -> Result<(), TestError> {
+        if std::env::var_os(HAS_VETH).is_some() {
+            return body();
+        }
+        // SAFETY: geteuid has no preconditions.
+        let mut command = if unsafe { libc::geteuid() } == 0 {
+            Command::new("env")
+        } else if test_prereq::present(
+            "sudo",
+            test_prereq::Need::Optional(root_run::SUDO_REASON),
+            root_run::sudo_probe(),
+        ) {
+            root_run::sudo()?
+        } else {
+            return Ok(());
+        };
+        let thread = std::thread::current();
+        let name = thread.name().ok_or("a test runs on a named thread")?;
+        let status = command
+            .args(["env", "SIPNAB_RECORDING_LAW_ACKNOWLEDGED=1"])
+            .arg(format!("{HAS_VETH}=1"))
+            .args(["unshare", "--net", "sh", "-c"])
+            .arg(format!("{MAKE_VETH} && exec \"$@\""))
+            .arg("sh")
+            .arg(std::env::current_exe()?)
+            .args([name, "--exact", "--nocapture"])
+            .status()?;
+        assert!(status.success(), "{name} failed on a veth: {status}");
+        Ok(())
+    }
+
+    /// The TUI captures in another ring format than a headless run (TPACKET_V2),
+    /// where libpcap can end a read as broken and hand over a packet with it. Fifty
+    /// stops with packets coming in all the while: no packet is missing before the
+    /// last one written, and none sent before the stop is missing unsaid.
+    fn stops_of_a_busy_tui() -> Result<(), TestError> {
+        const AT_ONCE: usize = 5;
+        const EACH: usize = 10;
+        let runs: Vec<_> = (0..AT_ONCE)
+            .map(|_| {
+                std::thread::spawn(|| -> Result<(), String> {
+                    for _ in 0..EACH {
+                        stop_a_busy_tui().map_err(|e| e.to_string())?;
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        for run in runs {
+            run.join().map_err(|_| "a run panicked")??;
+        }
+        Ok(())
+    }
+
+    /// One stop of a TUI under steady traffic.
+    fn stop_a_busy_tui() -> Result<(), TestError> {
+        let (master, terminal) = open_terminal()?;
+        let mut screen = std::fs::File::from(master);
+        // Ends when the terminal closes with the run.
+        let drawn = std::thread::spawn(move || {
+            let mut bytes = [0; 4096];
+            while screen.read(&mut bytes).is_ok_and(|n| n > 0) {}
+        });
+        let mut c = Capture::start_on(VETH, Some(terminal), "a.pcap", &["--buffer", "128"])?;
+        let (sent, done) = (AtomicU32::new(0), AtomicBool::new(false));
+        let sender = c.sender.try_clone()?;
+        let to = c.to;
+        let (before, end) = std::thread::scope(|scope| -> Result<_, TestError> {
+            scope.spawn(|| {
+                let mut n = 0;
+                while !done.load(Ordering::Relaxed) {
+                    let mut datagram = format!("SEQ{n:08}").into_bytes();
+                    datagram.resize(161, b'x');
+                    if sender.send_to(&datagram, to).is_ok() {
+                        n += 1;
+                        sent.store(n, Ordering::Release);
+                    }
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+            });
+            std::thread::sleep(Duration::from_millis(300));
+            let before = sent.load(Ordering::Acquire);
+            let end = c.stop(libc::SIGINT);
+            done.store(true, Ordering::Relaxed);
+            Ok((before as usize, end?))
+        })?;
+        drawn.join().map_err(|_| "the screen reader panicked")?;
+        let written = numbers(&records(&std::fs::read(c.path("a.pcap"))?)?);
+        let last = written.last().map_or(0, |n| *n as usize + 1);
+        let holes = last - written.len();
+        let dropped = dropped_by_the_kernel(&end.log);
+        if holes > dropped {
+            return Err(format!(
+                "{holes} packets missing before the last one written, {dropped} said:\n{}",
+                end.log
+            )
+            .into());
+        }
+        let told = told(&end.log);
+        if written.len() + told < before {
+            return Err(format!(
+                "{before} sent before the stop, {} written, {told} said to be missing:\n{}",
+                written.len(),
+                end.log
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    /// A terminal of 80 by 24: the side the test reads, and the side the TUI has.
+    fn open_terminal() -> Result<(OwnedFd, OwnedFd), TestError> {
+        let (mut master, mut terminal) = (-1, -1);
+        let size = libc::winsize {
+            ws_row: 24,
+            ws_col: 80,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: openpty(3) writes the two descriptors, takes no name and no
+        // settings, and reads `size`.
+        let opened = unsafe {
+            libc::openpty(
+                &mut master,
+                &mut terminal,
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                &size,
+            )
+        };
+        if opened != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        for fd in [master, terminal] {
+            // SAFETY: a descriptor openpty just opened. Without the flag a run
+            // started beside this one keeps the terminal open.
+            unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+        // SAFETY: openpty succeeded, so both are open and owned by nothing else.
+        Ok(unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(terminal)) })
+    }
+
+    #[test]
+    fn fifty_stops_of_a_busy_tui_lose_nothing_unsaid() -> Result<(), TestError> {
+        on_veth(stops_of_a_busy_tui)
+    }
 }
 
 include!("support/child_lifetime.rs");
