@@ -198,7 +198,7 @@ Elsewhere, contention is **asserted but never measured**. The oldest claim,
 [`implementation-plan-v6.md:368`](https://github.com/NormB/sipnab/blob/b63f122e76d4f7c4972edc5e074e529900754fca/docs/design/implementation-plan-v6.md#L368), says the store
 lock is *"read-heavy, write-rare, so RwLock contention is minimal"* — which is
 simply stale: the batch loop takes `dialog_store.write()` **once per packet**
-([`batch.rs:5100`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5100)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
+([`batch.rs:5135`](https://github.com/NormB/sipnab/blob/main/src/app/batch.rs#L5135)<!-- "let mut ds_guard = self.dialog_store.write();" -->), so at 2.3M pkts/s writes are the
 most frequent operation in the process, not a rare one. No benchmark in
 `benches/` acquires a lock; no metric reports contention. *We do not know what
 it costs, and neither does anyone else.*
@@ -226,7 +226,7 @@ being exceptions and start being a replication problem.
 
 **The TUI depends on being able to *fail* to read.** The main render pass reads
 the stores with `try_read()`, and a contended read deliberately skips a frame
-([`threading.md:393-398`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L393-L398)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
+([`threading.md:398-403`](https://github.com/NormB/sipnab/blob/main/docs/internals/threading.md#L398-L403)<!-- "**The main render pass does not block:** it reads the stores with `try_read()`." -->). There is no `try_read`
 over a socket.
 
 **A merged view is the deliverable.** Multi-device capture merges N interfaces
@@ -348,7 +348,7 @@ moves work *toward* the thing that is already the limit.
 
 **Hand-vectorizing is a dead end because the hot loop is not arithmetic.** The
 per-packet cost is dominated by a `memcpy` and an allocation
-([`capture/live.rs:1017`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1017)<!-- "pkt.data.to_vec()," -->: `pkt.data.to_vec()`), a
+([`capture/live.rs:1209`](https://github.com/NormB/sipnab/blob/main/src/capture/live.rs#L1209)<!-- "pkt.data.to_vec()," -->: `pkt.data.to_vec()`), a
 hash lookup, and pointer chasing through the stores. There is no scalar inner
 loop for SIMD to widen.
 

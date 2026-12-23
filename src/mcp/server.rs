@@ -3302,6 +3302,9 @@ pub struct CaptureQualityJson {
     /// Packets the interface or its driver discarded before libpcap saw them.
     /// A larger capture buffer does not recover these.
     pub interface_dropped_packets: u64,
+    /// Captured packets that did not reach the output: a stop left them
+    /// behind, or `-O` could not be written. Known once the capture ended.
+    pub unwritten_packets: u64,
     /// Packets whose pcap timestamp was unusable and were stamped with the
     /// wall clock instead. Timing figures for this run are unreliable.
     pub invalid_timestamps: u64,
@@ -3357,13 +3360,13 @@ pub struct CaptureQualityJson {
     /// of media that never started, which an agent asked "why is there no
     /// audio" has nowhere else to look for.
     pub ice_role_conflicts: u64,
-    /// `true` when any of the three LOSS counters above is non-zero.
+    /// `true` when any of the four LOSS counters above is non-zero.
     ///
     /// Named for the direction there is evidence for. `false` means nothing
     /// was **observed** to go wrong — not that the capture provably saw every
     /// packet, since loss upstream of the capture point (an oversubscribed
     /// SPAN port, a one-directional tap, a filter that excluded the traffic)
-    /// is invisible to all three counters.
+    /// is invisible to all of them.
     pub degraded: bool,
 }
 
@@ -3372,6 +3375,7 @@ impl From<crate::output::prometheus::CaptureQuality> for CaptureQualityJson {
         Self {
             kernel_dropped_packets: q.kernel_dropped_packets,
             interface_dropped_packets: q.interface_dropped_packets,
+            unwritten_packets: q.unwritten_packets,
             invalid_timestamps: q.invalid_timestamps,
             undecodable_frames: q.undecodable_frames,
             snapped_frames: q.snapped_frames,
@@ -9541,7 +9545,7 @@ impl SipnabMcp {
     ///
     /// # Why this is a tool rather than a metrics scrape
     ///
-    /// sipnab exports 59 Prometheus metrics and the listener that serves them
+    /// sipnab exports 60 Prometheus metrics and the listener that serves them
     /// is off by default, so on most deployments those numbers exist in-process
     /// and nothing can read them. An agent asked "is this server healthy"
     /// cannot enable a listener to find out.
@@ -17285,6 +17289,7 @@ mod tests {
         for field in [
             "kernel_dropped_packets",
             "interface_dropped_packets",
+            "unwritten_packets",
             "invalid_timestamps",
             // The fourth channel: frames that arrived intact and that no
             // decoder here could read. Without it a reader cannot tell a
@@ -17338,6 +17343,10 @@ mod tests {
             },
             CaptureQuality {
                 interface_dropped_packets: 1,
+                ..Default::default()
+            },
+            CaptureQuality {
+                unwritten_packets: 1,
                 ..Default::default()
             },
             CaptureQuality {

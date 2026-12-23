@@ -8,7 +8,7 @@
 //! the global shutdown flag from [`crate::signals`] and applies optional BPF
 //! filters, packet count limits, and duration limits.
 
-use super::channel::PacketTx;
+use super::channel::{PacketTx, SourceEnd, Unread};
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeZone, Utc};
 
@@ -32,6 +32,30 @@ const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100)
 /// not return by itself (NM2): the loop's own idle cadence, so a stop takes
 /// effect as quickly on a netmap link as on any other.
 const BREAKER_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The longest a stopped capture goes on delivering what it captured before
+/// the stop. The receive loops wait as long for their queue. Past it the rest
+/// is counted as unread and reported. Three seconds because a supervisor's
+/// own patience starts at ten (`docker stop`), and a fleet member may spend
+/// five more after this.
+pub(crate) const DRAIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long the capture buffer has to stay empty before a drain believes it.
+///
+/// The kernel hands over a partly filled TPACKET_V3 block only when its retire
+/// timer has fired twice over it, `BATCHED_READ_TIMEOUT_MS` apart and rounded
+/// up to its tick: under 20 ms. The rest is for a loaded host. A capture whose
+/// counters already prove the buffer empty does not wait at all.
+const DRAIN_SETTLE: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How long a stopped capture goes on capturing. A program that sends its last
+/// packet and then stops sipnab has that packet on its way through the kernel:
+/// a busy host, or one with threaded interrupts, brings it to the capture
+/// socket milliseconds after the send returned.
+const STOP_GRACE: std::time::Duration = std::time::Duration::from_millis(20);
+
+/// How long a stop spends counting the packets it gives up.
+const COUNT_LIMIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// pcap read timeout (ms) used when immediate mode is on — the interactive
 /// path, where libpcap is pinned to TPACKET_V2.
@@ -606,6 +630,9 @@ fn capture_live_group(
             prev_if_dropped: 0,
             granted_mb,
         },
+        seen: 0,
+        receiver_gone: false,
+        unread: Unread::Exactly(0),
         // The generation of the last filter this socket installed at runtime. The
         // initial filter was applied at open (above); reconfigure only carries
         // CHANGES, so this starts at 0 (the control's resting generation).
@@ -635,10 +662,18 @@ fn capture_live_group(
         let handle = cap.breakloop_handle();
         let duration = config.duration;
         let start = session.start;
+        // The meter, not the sender: a clone of that would hold the channel
+        // open.
+        let meter = session.tx.meter();
+        meter.set_finishes_on_request();
         super::breaker::Breaker::spawn(
             format!("capture-stop:{device}"),
             move || {
-                super::breaker::stop_due(signals::shutdown_requested(), start.elapsed(), duration)
+                super::breaker::stop_due(
+                    signals::shutdown_requested() || meter.finish_requested(),
+                    start.elapsed(),
+                    duration,
+                )
             },
             move || handle.breakloop(),
             BREAKER_INTERVAL,
@@ -886,6 +921,13 @@ struct LiveSession<'a> {
     drops: DropTracker,
     /// The generation of the last filter this socket installed at runtime.
     installed_filter_gen: u64,
+    /// Packets libpcap handed over, sent on or not, wrapping as its own
+    /// counters do.
+    seen: u32,
+    /// Set when the receiver went away before this loop ended.
+    receiver_gone: bool,
+    /// What the end of the loop left in the capture buffer.
+    unread: Unread,
     /// The capture fd `wait_readable` polls.
     #[cfg(unix)]
     poll_fd: std::os::unix::io::RawFd,
@@ -898,7 +940,7 @@ impl LiveSession<'_> {
             self.poll_drop_stats(cap);
 
             if self.stop_requested() {
-                break;
+                return self.drain(cap);
             }
 
             // Install a runtime filter change if one is pending. The poll is a cheap
@@ -916,7 +958,153 @@ impl LiveSession<'_> {
                 break;
             }
         }
+        if self.receiver_gone {
+            self.count_unread(cap, Utc::now());
+        }
         Ok(())
+    }
+
+    /// Let nothing more into the capture buffer, so what is in it is what was
+    /// captured before the stop. `false` where the platform or the capture
+    /// backend cannot.
+    fn freeze(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return reject_all(self.poll_fd);
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
+    /// How many packets libpcap should have handed over since the capture
+    /// began, by the kernel's count, wrapping. Only an upper bound: libpcap
+    /// skips one copy of every loopback packet, and what a filter rejects in
+    /// user space, without saying so.
+    fn passed_to_buffer(&mut self, cap: &mut pcap::Capture<pcap::Active>) -> Option<u32> {
+        let stat = cap.stats().ok()?;
+        self.drops.fold(self.device, &stat);
+        Some(stat.received.wrapping_sub(stat.dropped))
+    }
+
+    /// Send on everything captured before the stop, for at most
+    /// [`DRAIN_LIMIT`], or until a second stop signal. What is then left is
+    /// counted.
+    ///
+    /// The stop used to leave the loop at once. Up to a block of packets the
+    /// kernel had not handed over, and every one it had, went unread, and the
+    /// closing line still said `no drops`.
+    fn drain(&mut self, cap: &mut pcap::Capture<pcap::Active>) -> Result<()> {
+        let ends_at = Utc::now() + STOP_GRACE;
+        let began = std::time::Instant::now();
+        // Set once the grace is over: from then on an empty buffer is the end.
+        let mut quiet: Option<Quiet> = None;
+        loop {
+            // Read before the packet is: see `Quiet::is_empty`.
+            let now = std::time::Instant::now();
+            if signals::stop_insisted() || now.duration_since(began) >= DRAIN_LIMIT {
+                self.count_unread(cap, ends_at);
+                return Ok(());
+            }
+            if quiet.is_none() && now.duration_since(began) >= STOP_GRACE {
+                quiet = Some(Quiet::new(self.freeze(), now));
+            }
+            let read = match super::next_ex::next_packet(cap) {
+                Ok(None) => {
+                    self.seen = self.seen.wrapping_add(1);
+                    continue;
+                }
+                Ok(Some(pkt)) => {
+                    // A buffer that could not be frozen goes on filling: its
+                    // first packet from after the stop ends the drain.
+                    if quiet.as_ref().is_some_and(|q| !q.frozen)
+                        && pcap_ts_to_chrono(pkt.header.ts) > ends_at
+                    {
+                        return Ok(());
+                    }
+                    if self.deliver(&pkt) == ReadStep::Stop {
+                        self.count_unread(cap, ends_at);
+                        return Ok(());
+                    }
+                    if let Some(q) = quiet.as_mut() {
+                        // Now, not at the read: a full queue can have held the
+                        // packet for longer than the buffer has to stay empty.
+                        q.packet_done(std::time::Instant::now());
+                    }
+                    continue;
+                }
+                Err(e) => EmptyRead::of(e).map_err(|e| {
+                    tracing::error!("Capture error on '{}': {e}", self.device);
+                    anyhow::Error::new(e).context("Fatal capture error")
+                })?,
+            };
+            if self.buffer_is_empty(cap, quiet.as_mut(), read, now) {
+                return Ok(());
+            }
+            #[cfg(unix)]
+            if read == EmptyRead::Timeout {
+                self.wait_for_ring(DRAIN_POLL)?;
+            }
+        }
+    }
+
+    /// Whether a read that brought nothing says the buffer is empty for good;
+    /// never while `quiet` is `None`, before the grace is over.
+    fn buffer_is_empty(
+        &mut self,
+        cap: &mut pcap::Capture<pcap::Active>,
+        quiet: Option<&mut Quiet>,
+        read: EmptyRead,
+        now: std::time::Instant,
+    ) -> bool {
+        let Some(quiet) = quiet else {
+            return false;
+        };
+        // Asked again at each empty read: a packet another processor was
+        // taking in when the filter went on is counted a moment later.
+        let expected = if quiet.counts_final(now) {
+            self.passed_to_buffer(cap)
+        } else {
+            None
+        };
+        quiet.is_empty(read, now, expected, self.seen)
+    }
+
+    /// Count what is still in the capture buffer without sending it, for at
+    /// most [`COUNT_LIMIT`]. A packet from after `ends_at` is not part of it.
+    fn count_unread(&mut self, cap: &mut pcap::Capture<pcap::Active>, ends_at: DateTime<Utc>) {
+        let began = std::time::Instant::now();
+        let mut quiet = Quiet::new(self.freeze(), began);
+        let mut unread: u64 = 0;
+        self.unread = loop {
+            let now = std::time::Instant::now();
+            if now.duration_since(began) >= COUNT_LIMIT {
+                break Unread::OrMore(unread);
+            }
+            let read = match super::next_ex::next_packet(cap) {
+                Ok(None) => {
+                    self.seen = self.seen.wrapping_add(1);
+                    continue;
+                }
+                Ok(Some(pkt)) => {
+                    if !quiet.frozen && pcap_ts_to_chrono(pkt.header.ts) > ends_at {
+                        break Unread::Exactly(unread);
+                    }
+                    self.seen = self.seen.wrapping_add(1);
+                    unread += 1;
+                    quiet.packet_done(now);
+                    continue;
+                }
+                Err(e) => match EmptyRead::of(e) {
+                    Ok(read) => read,
+                    Err(_) => break Unread::OrMore(unread),
+                },
+            };
+            if self.buffer_is_empty(cap, Some(&mut quiet), read, now) {
+                break Unread::Exactly(unread);
+            }
+            #[cfg(unix)]
+            if read == EmptyRead::Timeout && self.wait_for_ring(DRAIN_POLL).is_err() {
+                break Unread::OrMore(unread);
+            }
+        };
     }
 
     /// Ask libpcap what the kernel threw away. On a timer rather than per
@@ -940,7 +1128,7 @@ impl LiveSession<'_> {
     #[inline]
     fn stop_requested(&self) -> bool {
         let stop = super::breaker::stop_due(
-            signals::shutdown_requested(),
+            signals::shutdown_requested() || self.tx.finish_requested(),
             self.start.elapsed(),
             self.config.duration,
         );
@@ -981,22 +1169,25 @@ impl LiveSession<'_> {
     #[inline]
     fn read_step(&mut self, cap: &mut pcap::Capture<pcap::Active>) -> Result<ReadStep> {
         match super::next_ex::next_packet(cap) {
-            Ok(None) => Ok(ReadStep::Continue),
+            Ok(None) => {
+                self.seen = self.seen.wrapping_add(1);
+                Ok(ReadStep::Continue)
+            }
             Ok(Some(pkt)) => Ok(self.deliver(&pkt)),
             Err(pcap::Error::TimeoutExpired) => {
                 // The ring is empty. Block here — bounded, so the loop still
                 // re-checks shutdown/count/duration roughly every
                 // POLL_INTERVAL on a completely idle link.
                 #[cfg(unix)]
-                self.wait_for_ring()?;
+                self.wait_for_ring(POLL_INTERVAL)?;
                 Ok(ReadStep::Continue)
             }
             // The breaker's `pcap_breakloop` (see `_breaker` in
-            // `capture_live_group`): a stop, taken now, with whatever the
-            // kernel still holds left unread.
+            // `capture_live_group`): a stop is due, and the top of the loop
+            // takes it.
             Err(pcap::Error::NoMorePackets) => {
                 tracing::debug!("Read on '{}' broken off for a stop", self.device);
-                Ok(ReadStep::Stop)
+                Ok(ReadStep::Continue)
             }
             Err(e) => {
                 tracing::error!("Capture error on '{}': {e}", self.device);
@@ -1009,6 +1200,7 @@ impl LiveSession<'_> {
     /// Stamp one captured frame and send it. `Stop` when the receiver is gone.
     #[inline]
     fn deliver(&mut self, pkt: &pcap::Packet<'_>) -> ReadStep {
+        self.seen = self.seen.wrapping_add(1);
         let ts = pcap_ts_to_chrono(pkt.header.ts);
         // The copy is the one allocation per frame: the ring slot is reused
         // as soon as this read returns, so the bytes cannot be borrowed.
@@ -1033,6 +1225,7 @@ impl LiveSession<'_> {
 
         if self.tx.send(packet).is_err() {
             tracing::debug!("Receiver dropped, stopping live capture");
+            self.receiver_gone = true;
             return ReadStep::Stop;
         }
 
@@ -1040,10 +1233,10 @@ impl LiveSession<'_> {
         ReadStep::Continue
     }
 
-    /// Wait, bounded by POLL_INTERVAL, for the capture fd to become readable.
+    /// Wait, bounded by `timeout`, for the capture fd to become readable.
     #[cfg(unix)]
-    fn wait_for_ring(&self) -> Result<()> {
-        match wait_readable(self.poll_fd, POLL_INTERVAL) {
+    fn wait_for_ring(&self, timeout: std::time::Duration) -> Result<()> {
+        match wait_readable(self.poll_fd, timeout) {
             Ok(WaitResult::Readable) | Ok(WaitResult::TimedOut) => Ok(()),
             Err(e) => {
                 tracing::error!("poll on capture fd for '{}' failed: {e}", self.device);
@@ -1052,7 +1245,9 @@ impl LiveSession<'_> {
         }
     }
 
-    /// Take the final drop reading and log the closing line.
+    /// Take the final drop reading and report how this source ended. The
+    /// closing line is the receiver's to log ([`log_capture_end`]): only it
+    /// knows what became of the packets sent.
     ///
     /// Final reading, so drops in the last STATS_INTERVAL are not lost — on a
     /// short `--duration` run that window is most of the capture.
@@ -1060,7 +1255,134 @@ impl LiveSession<'_> {
         if let Ok(stat) = cap.stats() {
             self.drops.fold(self.device, &stat);
         }
-        log_capture_summary(self.device, self.count, kernel_drop_counts());
+        self.tx.meter().note_source_end(SourceEnd {
+            device: self.device.to_string(),
+            read: self.count,
+            unread: self.unread,
+        });
+    }
+}
+
+/// How long a drain waits on an empty buffer before it looks again, and how
+/// long after a freeze the kernel's own count is taken as final.
+const DRAIN_POLL: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// A read that brought no packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EmptyRead {
+    /// Nothing was in the buffer.
+    Timeout,
+    /// `pcap_breakloop` ended the read. libpcap looks at its break flag before
+    /// it looks at the buffer, so this says nothing about the buffer.
+    Broken,
+}
+
+impl EmptyRead {
+    /// The empty read `e` stands for, or `e` itself when it is a real error.
+    fn of(e: pcap::Error) -> Result<Self, pcap::Error> {
+        match e {
+            pcap::Error::TimeoutExpired => Ok(Self::Timeout),
+            pcap::Error::NoMorePackets => Ok(Self::Broken),
+            e => Err(e),
+        }
+    }
+}
+
+/// Decides when the capture buffer of a stopped capture holds nothing more
+/// from before the stop.
+struct Quiet {
+    /// Whether nothing new gets into the buffer.
+    frozen: bool,
+    /// When the buffer was frozen, or that was tried.
+    from: std::time::Instant,
+    /// When the last packet was done with, at first `from`.
+    since: std::time::Instant,
+    /// Broken reads since the last packet or empty read.
+    breaks: u32,
+}
+
+impl Quiet {
+    /// A buffer frozen, or not, at `now`.
+    fn new(frozen: bool, now: std::time::Instant) -> Self {
+        Self {
+            frozen,
+            from: now,
+            since: now,
+            breaks: 0,
+        }
+    }
+
+    /// A packet was read and, at `now`, sent on.
+    fn packet_done(&mut self, now: std::time::Instant) {
+        self.since = now;
+        self.breaks = 0;
+    }
+
+    /// Whether the kernel's count of what it put in the buffer is final.
+    fn counts_final(&self, now: std::time::Instant) -> bool {
+        self.frozen && now.duration_since(self.from) >= DRAIN_POLL
+    }
+
+    /// Whether `read` shows the buffer empty for good. `now` is a time before
+    /// the read: one after it would count a pause of this thread as time the
+    /// buffer was seen empty.
+    ///
+    /// Empty is when every packet the kernel put in was `seen`, or when it has
+    /// been so for [`DRAIN_SETTLE`]. The two counts do not always meet: the
+    /// loopback device counts each packet twice. Only equal counts say
+    /// anything, since both wrap.
+    ///
+    /// A broken read counts only where the buffer cannot be frozen, which is
+    /// where a read may block (netmap) and never report an empty buffer, and
+    /// only when the read before it was broken too: two of them are a whole
+    /// breaker interval in which no packet came.
+    fn is_empty(
+        &mut self,
+        read: EmptyRead,
+        now: std::time::Instant,
+        expected: Option<u32>,
+        seen: u32,
+    ) -> bool {
+        let settled = now.saturating_duration_since(self.since) >= DRAIN_SETTLE;
+        match read {
+            EmptyRead::Timeout => {
+                self.breaks = 0;
+                settled || expected == Some(seen)
+            }
+            EmptyRead::Broken => {
+                self.breaks += 1;
+                !self.frozen && self.breaks >= 2 && settled
+            }
+        }
+    }
+}
+
+/// Attach a filter that accepts nothing to the socket `fd`: what it already
+/// holds stays readable. On a capture socket this goes past libpcap, which
+/// would also apply the filter to the packets already captured.
+#[cfg(target_os = "linux")]
+pub(crate) fn reject_all(fd: std::os::unix::io::RawFd) -> bool {
+    // `BPF_RET | BPF_K` with 0: keep no byte of any packet.
+    let mut ret = libc::sock_filter {
+        code: (libc::BPF_RET | libc::BPF_K) as u16,
+        jt: 0,
+        jf: 0,
+        k: 0,
+    };
+    let prog = libc::sock_fprog {
+        len: 1,
+        filter: &mut ret,
+    };
+    // SAFETY: `prog` points at one valid instruction for the length of the
+    // call, which copies it; the size is that of the structure passed.
+    unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_ATTACH_FILTER,
+            std::ptr::from_ref(&prog).cast(),
+            std::mem::size_of::<libc::sock_fprog>() as libc::socklen_t,
+        ) == 0
     }
 }
 
@@ -1077,15 +1399,34 @@ pub(super) fn count_limit_reached(limit: Option<u64>, count: u64) -> bool {
     }
 }
 
+/// Log the line that closes each live capture, once the receiver knows what
+/// became of every packet: `lost` is what did not get from libpcap to the
+/// output, `None` when nothing was lost.
+///
+/// `no drops` covers the whole way from the interface to the output file. It
+/// used to be said by the capture thread, which knows libpcap's counters and
+/// nothing of the packets a stop left behind it.
+pub(crate) fn log_capture_end(ends: &[SourceEnd], lost: Option<&str>) {
+    for end in ends {
+        log_capture_summary(&end.device, end.read, kernel_drop_counts(), lost.is_some());
+    }
+    if let Some(lost) = lost {
+        tracing::warn!("Captured packets were lost — THIS CAPTURE IS INCOMPLETE: {lost}");
+    }
+}
+
 /// Log the line that closes a live capture: a warning when anything was
-/// dropped, since the analysis is then incomplete, otherwise an info line.
-fn log_capture_summary(device: &str, count: u64, (dropped, if_dropped): (u64, u64)) {
+/// dropped, since the analysis is then incomplete, otherwise an info line,
+/// which says `no drops` unless packets were `lost` behind libpcap.
+fn log_capture_summary(device: &str, count: u64, (dropped, if_dropped): (u64, u64), lost: bool) {
     if dropped > 0 || if_dropped > 0 {
         tracing::warn!(
             "Live capture on '{device}' finished: {count} packets captured, \
              but {dropped} dropped by the kernel buffer and {if_dropped} by \
              the interface — THIS ANALYSIS IS INCOMPLETE"
         );
+    } else if lost {
+        tracing::info!("Live capture on '{device}' finished: {count} packets");
     } else {
         tracing::info!("Live capture on '{device}' finished: {count} packets, no drops");
     }
@@ -1357,9 +1698,10 @@ mod fanout_plan_tests {
             .count();
         assert_eq!(
             (direct, checked),
-            (0, 1),
-            "the live capture loop must read with next_ex::next_packet, once, \
-             and never call Capture::next_packet directly"
+            (0, 3),
+            "the live capture loop, its drain and its count of what is left must \
+             each read with next_ex::next_packet, and never call \
+             Capture::next_packet directly"
         );
         Ok(())
     }
@@ -1367,7 +1709,7 @@ mod fanout_plan_tests {
     /// NM2: libpcap's netmap read never returns on a silent link, so the loop's
     /// own stop checks never run. The loop has to start a `Breaker` on its
     /// handle, stop on the same rule the breaker uses, and take the broken
-    /// read (`NoMorePackets`) as a stop rather than a fatal error. No test can
+    /// read (`NoMorePackets`) back to that rule rather than as a fatal error. No test can
     /// hand this loop a netmap device, so the wiring is pinned on the source
     /// and the behavior on the lab (see `capture::breaker`).
     #[test]
@@ -1401,12 +1743,12 @@ mod fanout_plan_tests {
             .ok_or("the loop must handle NoMorePackets, the broken read, itself")?;
         let arm = arm.split("Err(").next().unwrap_or("");
         assert!(
-            arm.contains("Ok(ReadStep::Stop)") && !arm.contains("return Err"),
-            "a broken read must end the loop as a stop, not as a capture error"
+            arm.contains("Ok(ReadStep::Continue)") && !arm.contains("return Err"),
+            "a broken read must go back to the stop check, not end in an error"
         );
         assert!(
-            group.contains("if self.read_step(cap)? == ReadStep::Stop {\n                break;"),
-            "the loop must leave on the step that reports a stop"
+            group.contains("if self.stop_requested() {\n                return self.drain(cap);"),
+            "a stop must drain what was captured before it"
         );
         Ok(())
     }
@@ -2446,6 +2788,9 @@ mod tests {
                 prev_if_dropped: 0,
                 granted_mb: 64,
             },
+            seen: 0,
+            receiver_gone: false,
+            unread: Unread::Exactly(0),
             installed_filter_gen: 0,
             #[cfg(unix)]
             poll_fd: -1,
@@ -2576,7 +2921,7 @@ mod tests {
     #[test]
     fn the_closing_line_warns_when_either_counter_dropped_anything() {
         for drops in [(3, 0), (0, 4)] {
-            let logs = capture_logs(|| log_capture_summary("eth0", 10, drops));
+            let logs = capture_logs(|| log_capture_summary("eth0", 10, drops, false));
             assert!(
                 logs.contains("WARN")
                     && logs.contains(&format!(
@@ -2587,12 +2932,136 @@ mod tests {
                 "{logs}"
             );
         }
-        let logs = capture_logs(|| log_capture_summary("eth0", 10, (0, 0)));
+        let logs = capture_logs(|| log_capture_summary("eth0", 10, (0, 0), false));
         assert!(
             logs.contains("INFO")
                 && logs.contains("Live capture on 'eth0' finished: 10 packets, no drops"),
             "{logs}"
         );
+    }
+
+    /// `no drops` is not said of a capture whose packets were lost behind
+    /// libpcap, and the loss is a warning of its own, said once.
+    #[test]
+    #[serial_test::serial(kernel_drop_counts)]
+    fn a_loss_behind_libpcap_is_never_no_drops() {
+        let end = |device: &str| SourceEnd {
+            device: device.to_string(),
+            read: 4867,
+            unread: Unread::Exactly(133),
+        };
+        let logs = capture_logs(|| {
+            log_capture_end(&[end("eth0"), end("eth1")], Some("133 left unread"));
+        });
+        assert!(!logs.contains("no drops"), "{logs}");
+        assert!(logs.contains("'eth0' finished: 4867 packets"), "{logs}");
+        assert_eq!(logs.matches("133 left unread").count(), 1, "{logs}");
+        assert!(logs.contains("WARN"), "{logs}");
+    }
+
+    /// A frozen buffer is empty once every packet the kernel put in it was
+    /// read, at once, or, where the two counts cannot agree, once it has
+    /// stayed quiet.
+    #[test]
+    fn a_frozen_buffer_is_empty_when_all_was_seen_or_it_stays_quiet() {
+        use EmptyRead::Timeout;
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut q = Quiet::new(true, start);
+        assert!(
+            !q.counts_final(at(1)),
+            "a packet may still be on its way in"
+        );
+        assert!(q.counts_final(at(5)), "not after this long");
+        assert!(q.is_empty(Timeout, at(5), Some(10), 10), "all seen");
+        assert!(!q.is_empty(Timeout, at(5), Some(10), 9), "one to come");
+        assert!(!q.is_empty(Timeout, at(99), None, 9), "no count to go by");
+        assert!(q.is_empty(Timeout, at(100), Some(20), 10), "quiet for long");
+        assert!(q.is_empty(Timeout, at(100), None, 0), "quiet, no count");
+    }
+
+    /// The loopback device counts each packet twice. Past 2^31 packets the
+    /// counts are further apart than half their range, and that is still not
+    /// "all seen": only equal counts are, on either side of the wrap.
+    #[test]
+    fn counts_that_wrapped_are_all_seen_only_when_equal() {
+        let start = std::time::Instant::now();
+        let mut q = Quiet::new(true, start);
+        for packets in [1u64 << 31, (1 << 31) + 5, (1 << 32) - 1, (1 << 32) + 7] {
+            let (seen, twice) = (packets as u32, (packets * 2) as u32);
+            assert!(
+                !q.is_empty(EmptyRead::Timeout, start, Some(twice), seen),
+                "{packets} packets, each counted twice"
+            );
+            assert!(
+                q.is_empty(EmptyRead::Timeout, start, Some(seen), seen),
+                "{packets} packets, each counted once"
+            );
+            assert!(
+                !q.is_empty(EmptyRead::Timeout, start, Some(seen.wrapping_add(1)), seen),
+                "{packets} packets, one of them still to come"
+            );
+        }
+    }
+
+    /// A consumer that stalls holds a packet for longer than the settle time,
+    /// and the breaker breaks the next read. Neither says the buffer is empty.
+    #[test]
+    fn a_stalled_consumer_and_a_broken_read_are_not_an_empty_buffer() {
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut q = Quiet::new(true, start);
+        q.packet_done(at(400));
+        assert!(
+            !q.is_empty(EmptyRead::Timeout, at(400), None, 5),
+            "the time runs from the end of the stall"
+        );
+        for ms in [401, 500, 600, 900] {
+            assert!(
+                !q.is_empty(EmptyRead::Broken, at(ms), None, 5),
+                "a broken read of a socket never looked at its buffer"
+            );
+        }
+        assert!(
+            q.is_empty(EmptyRead::Timeout, at(500), None, 5),
+            "an empty read did"
+        );
+    }
+
+    /// A netmap read blocks, so only the breaker ends it. Two breaks in a row
+    /// with no packet between them are an empty buffer; one is not.
+    #[test]
+    fn a_read_that_blocks_is_empty_after_two_breaks_in_a_row() {
+        use EmptyRead::Broken;
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        let mut q = Quiet::new(false, start);
+        assert!(!q.is_empty(Broken, at(150), None, 5), "the first");
+        q.packet_done(at(160));
+        assert!(!q.is_empty(Broken, at(300), None, 6), "the first again");
+        assert!(q.is_empty(Broken, at(301), None, 6), "the second");
+        assert!(!q.counts_final(at(301)), "no count without a freeze");
+    }
+
+    /// The filter that freezes a socket keeps out what arrives after it and
+    /// leaves what is already queued.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_frozen_socket_keeps_what_it_holds_and_takes_no_more() -> Result<(), TestError> {
+        use std::os::unix::io::AsRawFd;
+        let rx = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        rx.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
+        let tx = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let to = rx.local_addr()?;
+        tx.send_to(b"before", to)?;
+        assert!(reject_all(rx.as_raw_fd()), "a socket takes the filter");
+        tx.send_to(b"after", to)?;
+        let mut buf = [0u8; 16];
+        let n = rx.recv(&mut buf)?;
+        assert_eq!(&buf[..n], b"before", "what it held is still there");
+        assert!(rx.recv(&mut buf).is_err(), "nothing entered after it");
+        assert!(!reject_all(-1), "no socket, no freeze");
+        Ok(())
     }
 
     /// The fanout announcement states the ring the whole group asks for: the

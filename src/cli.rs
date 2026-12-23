@@ -969,6 +969,11 @@ pub struct CaptureArgs {
     )]
     pub output: Option<String>,
 
+    /// Write each packet to the -O file as it arrives. Without it a packet
+    /// is in the file within about a tenth of a second.
+    #[arg(help_heading = "Capture", short = 'U', long = "packet-buffered")]
+    pub packet_buffered: bool,
+
     /// Kernel capture buffer size in MiB (default 64). The ring libpcap fills
     /// and sipnab drains: raise it on busy links, lower it on small hosts or
     /// when capturing many interfaces at once (the cost is per device). See

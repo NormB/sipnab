@@ -37,6 +37,12 @@ struct SignalFlags {
     /// requested in code is not counted: a signal is what a user sends to
     /// end the hook wait at teardown.
     stops: AtomicU64,
+    /// When the stop was first asked for, by a signal or in code, in
+    /// milliseconds of [`monotonic_ms`]; 0 before it.
+    first_stop_ms: AtomicU64,
+    /// Set when a stop signal comes [`REPEAT_WINDOW_MS`] or more after the stop
+    /// was first asked for: what the stop still drains is given up.
+    insisted: AtomicBool,
 }
 
 impl SignalFlags {
@@ -48,12 +54,41 @@ impl SignalFlags {
             hangup: AtomicBool::new(false),
             low_disk: std::sync::OnceLock::new(),
             stops: AtomicU64::new(0),
+            first_stop_ms: AtomicU64::new(0),
+            insisted: AtomicBool::new(false),
         }
     }
 
-    /// Count one stop signal. Async-signal-safe: one atomic add.
-    fn note_stop_signal(&self) {
+    /// Count one stop signal that arrived at `now_ms`. Async-signal-safe:
+    /// atomics only.
+    fn note_stop_signal(&self, now_ms: u64) {
         self.stops.fetch_add(1, Ordering::SeqCst);
+        // 0 means "none yet", so a clock that reads 0 is stored as 1.
+        if let Err(first) = self.first_stop_ms.compare_exchange(
+            0,
+            now_ms.max(1),
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) && now_ms.saturating_sub(first) >= REPEAT_WINDOW_MS
+        {
+            self.insisted.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Date a stop that no signal asked for, so that the first signal after it
+    /// counts as the second request it is.
+    fn note_stop_begun(&self, now_ms: u64) {
+        let _ = self.first_stop_ms.compare_exchange(
+            0,
+            now_ms.max(1),
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        );
+    }
+
+    /// Whether a second stop signal followed the first.
+    fn stop_insisted(&self) -> bool {
+        self.insisted.load(Ordering::SeqCst)
     }
 
     /// Stop signals counted so far.
@@ -126,10 +161,31 @@ pub const HANGUP_EXIT_CODE: i32 = 128 + libc::SIGHUP;
 /// disk (`RestartPreventExitStatus=4` in the packaged systemd unit).
 pub const LOW_DISK_EXIT_CODE: i32 = 4;
 
+/// How soon after the first stop signal another one still belongs to it, in
+/// milliseconds. `timeout(1)` signals its child and then the child's process
+/// group, so the child gets the same stop twice within microseconds.
+const REPEAT_WINDOW_MS: u64 = 200;
+
+/// The monotonic clock in milliseconds. `clock_gettime` is
+/// async-signal-safe (POSIX.1-2008 section 2.4.3), so a handler may call it.
+fn monotonic_ms() -> u64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid timespec the call fills in; on failure it stays
+    // zero, which reads as "the same moment as the first signal".
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    (ts.tv_sec as u64)
+        .saturating_mul(1000)
+        .saturating_add(ts.tv_nsec as u64 / 1_000_000)
+}
+
 /// Request the stop a `--min-free-disk` floor asks for: the stop SIGTERM
 /// requests, ending in [`LOW_DISK_EXIT_CODE`]. `reason` is printed on stderr
 /// as the process exits ([`low_disk_reason`]).
 pub fn request_low_disk_stop(reason: String) {
+    note_stop_begun();
     FLAGS.request_low_disk_stop(reason);
 }
 
@@ -152,6 +208,7 @@ pub fn shutdown_requested() -> bool {
 /// Sets the same flag as the SIGINT/SIGTERM handler so all threads
 /// that check `shutdown_requested` will see it.
 pub fn request_shutdown() {
+    note_stop_begun();
     FLAGS.request_shutdown();
 }
 
@@ -162,6 +219,7 @@ pub fn request_shutdown() {
 /// when its terminal reports that it has gone, which a process whose
 /// terminal is not its controlling terminal sees with no SIGHUP at all.
 pub fn request_hangup() {
+    note_stop_begun();
     FLAGS.request_hangup();
 }
 
@@ -227,15 +285,29 @@ pub fn stop_signal_count() -> u64 {
     FLAGS.stop_signal_count()
 }
 
+/// Say that a stop began that no signal asked for: `--duration`,
+/// `--autostop`, or one of the requests above. A signal during its drain then
+/// ends it, as a second signal does.
+pub(crate) fn note_stop_begun() {
+    FLAGS.note_stop_begun(monotonic_ms());
+}
+
+/// Whether a stop signal came 200 ms or more after the stop was first asked
+/// for. The first stop drains what was already captured; this gives that up.
+#[must_use]
+pub fn stop_insisted() -> bool {
+    FLAGS.stop_insisted()
+}
+
 /// Signal handler for SIGINT and SIGTERM.
 extern "C" fn shutdown_handler(_sig: libc::c_int) {
-    FLAGS.note_stop_signal();
+    FLAGS.note_stop_signal(monotonic_ms());
     FLAGS.request_shutdown();
 }
 
 /// Signal handler for SIGHUP.
 extern "C" fn hangup_handler(_sig: libc::c_int) {
-    FLAGS.note_stop_signal();
+    FLAGS.note_stop_signal(monotonic_ms());
     FLAGS.request_hangup();
 }
 
@@ -254,6 +326,51 @@ mod tests {
     // fail intermittently.
 
     #[test]
+    fn a_second_stop_signal_after_the_window_insists() {
+        let flags = SignalFlags::new();
+        flags.note_stop_signal(5_000);
+        assert!(!flags.stop_insisted(), "one signal asks for a drained stop");
+        flags.note_stop_signal(5_000 + REPEAT_WINDOW_MS);
+        assert!(flags.stop_insisted(), "the second asks for a stop at once");
+    }
+
+    #[test]
+    fn the_same_stop_delivered_twice_does_not_insist() {
+        // timeout(1) signals its child, then the child's process group.
+        let flags = SignalFlags::new();
+        flags.note_stop_signal(5_000);
+        flags.note_stop_signal(5_000);
+        flags.note_stop_signal(5_000 + REPEAT_WINDOW_MS - 1);
+        assert!(!flags.stop_insisted(), "one stop, delivered three times");
+        assert_eq!(flags.stop_signal_count(), 3, "each one is still counted");
+        flags.note_stop_signal(5_000 + REPEAT_WINDOW_MS);
+        assert!(
+            flags.stop_insisted(),
+            "measured from the first, not the last"
+        );
+    }
+
+    #[test]
+    fn the_first_signal_after_a_stop_begun_in_code_insists() {
+        // `--duration` ran out, or the TUI quit, and the user presses Ctrl-C.
+        let flags = SignalFlags::new();
+        flags.note_stop_begun(5_000);
+        flags.note_stop_begun(5_900);
+        assert!(!flags.stop_insisted(), "no signal, nothing given up");
+        flags.note_stop_signal(5_000 + REPEAT_WINDOW_MS);
+        assert!(flags.stop_insisted(), "dated from the first request");
+        assert_eq!(flags.stop_signal_count(), 1, "only the signal is counted");
+    }
+
+    #[test]
+    fn a_stop_signal_at_clock_zero_is_still_the_first() {
+        let flags = SignalFlags::new();
+        flags.note_stop_signal(0);
+        flags.note_stop_signal(REPEAT_WINDOW_MS + 1);
+        assert!(flags.stop_insisted(), "a first signal at 0 still counts");
+    }
+
+    #[test]
     fn edge_no_stop_signal_is_counted_before_any_arrives() {
         let flags = SignalFlags::new();
         assert_eq!(flags.stop_signal_count(), 0, "a fresh count is zero");
@@ -262,8 +379,8 @@ mod tests {
     #[test]
     fn success_each_stop_signal_is_counted() {
         let flags = SignalFlags::new();
-        flags.note_stop_signal();
-        flags.note_stop_signal();
+        flags.note_stop_signal(1);
+        flags.note_stop_signal(1);
         assert_eq!(flags.stop_signal_count(), 2, "two signals, two counted");
     }
 

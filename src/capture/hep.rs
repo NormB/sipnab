@@ -3098,8 +3098,7 @@ fn listener_stop(config: &CaptureConfig, received: u64, start: Instant) -> Optio
 
 /// Whether a stream listener stopped by `stop` still finishes what its peers
 /// sent before it: `--duration` does; `--count` has every packet it asked
-/// for, and a signal ends the receive loop without reading what the listener
-/// still delivers.
+/// for, and a signal does not wait for peers that go on sending.
 #[inline]
 fn stop_finishes_what_was_sent(stop: ListenerStop) -> bool {
     matches!(stop, ListenerStop::Duration(_))
@@ -3318,6 +3317,22 @@ fn forward_received(
     std::ops::ControlFlow::Continue(())
 }
 
+/// Let no further datagram into `socket` and make its reads return at once, so
+/// a stopped listener can read what arrived before the stop and be done.
+/// `false` where that cannot be arranged, and the listener just stops.
+fn stop_receiving(socket: &UdpSocket) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::io::AsRawFd;
+        super::live::reject_all(socket.as_raw_fd()) && socket.set_nonblocking(true).is_ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = socket;
+        false
+    }
+}
+
 /// Receive one datagram into `buf`.
 ///
 /// # Returns
@@ -3490,7 +3505,8 @@ fn capture_hep_stream(
         // The stop the loop has seen, and when. From then on the loop only
         // takes what is waiting in the backlog (CAP-2).
         let mut stopped: Option<(ListenerStop, Instant)> = None;
-        loop {
+        // Until the pipeline wants nothing more.
+        while !tx.finish_requested() {
             match accept_pass(
                 &mut stopped,
                 || shared.limit(),
@@ -4087,9 +4103,22 @@ fn capture_hep_udp(start: HepListenerStart<'_, '_>, tx: PacketTx) -> Result<()> 
     let bind_addr = actual_addr.as_str();
     tracing::info!("HEP listener started on {bind_addr}");
 
+    // When a stopped listener has to be done with what its socket still holds.
+    let mut drain_until: Option<Instant> = None;
     loop {
-        if let Some(stop) = listener_stop(config, count, start) {
+        if drain_until.is_none()
+            && let Some(stop) = listener_stop(config, count, start)
+        {
             stop.log();
+            if matches!(stop, ListenerStop::Count(_)) || !stop_receiving(&socket) {
+                break;
+            }
+            drain_until = Some(Instant::now() + HEP_STREAM_DRAIN_BUDGET);
+        }
+        if drain_until.is_some_and(|by| Instant::now() >= by)
+            || count_limit_reached(config, count).is_some()
+            || tx.finish_requested()
+        {
             break;
         }
 
@@ -4100,6 +4129,9 @@ fn capture_hep_udp(start: HepListenerStart<'_, '_>, tx: PacketTx) -> Result<()> 
         log_sweep(ingest.sweep(Instant::now()), bind_addr, true);
 
         let Some((n, peer)) = recv_datagram(&socket, &mut buf)? else {
+            if drain_until.is_some() {
+                break;
+            }
             continue;
         };
 
@@ -13896,6 +13928,42 @@ mod tests {
                     .read_timeout()
                     .map_err(|e| format!("read timeout: {e:?}"))?,
                 Some(Duration::from_millis(100))
+            );
+            Ok(())
+        }
+
+        /// A datagram listener whose time is up reads what its socket already
+        /// holds before it ends.
+        #[cfg(target_os = "linux")]
+        #[test]
+        fn a_stopped_datagram_listener_reads_what_it_already_holds() -> Result<(), TestError> {
+            let u = UdpSocket::bind("127.0.0.1:0")?;
+            let to = u.local_addr()?;
+            let sender = UdpSocket::bind("127.0.0.1:0")?;
+            for _ in 0..5 {
+                sender.send_to(b"not HEP, and counted all the same", to)?;
+            }
+            let config = CaptureConfig {
+                duration: Some(Duration::ZERO),
+                ..Default::default()
+            };
+            let (tx, _rx) = crate::capture::channel::packet_channel(16);
+            let mut ended = None;
+            let logs = crate::test_utils::capture_logs(tracing::Level::INFO, || {
+                ended = Some(serve_hep(
+                    "127.0.0.1:0",
+                    HepSocketSource::Udp(u),
+                    &config,
+                    tx,
+                    &opts(&[], None),
+                    None,
+                    HEP_TLS_HANDSHAKE_TIMEOUT,
+                ));
+            });
+            ended.ok_or("the listener ran")??;
+            assert!(
+                logs.contains(&listener_finished_line(&to.to_string(), 5)),
+                "all five datagrams were read: {logs}"
             );
             Ok(())
         }

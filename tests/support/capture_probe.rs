@@ -50,7 +50,7 @@ pub const fn loopback_for(os: &str) -> &'static str {
 ///
 /// Loopback exists on every host this suite runs on and carries nothing an
 /// unrelated process would mind being read.
-fn probe_device_name() -> &'static str {
+const fn probe_device_name() -> &'static str {
     loopback_for(std::env::consts::OS)
 }
 
@@ -127,6 +127,6 @@ pub fn interpret(stderr: &str, device: &str) -> Option<bool> {
 
 /// The device this probe uses, so a caller's own capture names the same one.
 #[must_use]
-pub fn probe_device() -> &'static str {
+pub const fn probe_device() -> &'static str {
     probe_device_name()
 }
