@@ -353,6 +353,26 @@ def awaits_rerun(c, run_, job, annotations, now: float | None, grace_s: float) -
     return now is not None and done is not None and now - done <= grace_s
 
 
+def without_superseded(items) -> list:
+    """The items of a statusCheckRollup less each canceled check for which a
+    check of the same name and workflow started later on the same commit.
+
+    An edit of the pull request beside a push starts a workflow twice, and its
+    concurrency group cancels the first run. GitHub reads the later one; the
+    canceled one stopped the train of 0.5.303 at ci-failed while the later one
+    waited for a runner. A failure is never dropped."""
+    def started(c):
+        return _epoch(c.get("startedAt")) or 0
+
+    latest = {}
+    for c in items:
+        key = (c.get("workflowName"), c.get("name"))
+        latest[key] = max(latest.get(key, 0), started(c))
+    return [c for c in items
+            if (c.get("conclusion") or "").lower() != "cancelled"
+            or started(c) >= latest[(c.get("workflowName"), c.get("name"))]]
+
+
 # The checks the landing requires beyond branch protection: the aggregators of
 # tiers 2 and 3 (ci-extended.yml, ci-full.yml). Exactly `success`.
 TIER_CHECKS = ("CI extended success", "CI full success")
@@ -538,7 +558,7 @@ def read_facts(cfg: Config, run, now: float | None = None) -> Facts:
     if state == "OPEN":
         rollup = _read_json(run, ["gh", "pr", "view", str(pr["number"]), "--repo", cfg.repo,
                                   "--json", "statusCheckRollup"])
-        items = rollup.get("statusCheckRollup") or []
+        items = without_superseded(rollup.get("statusCheckRollup") or [])
         reruns = read_reruns(cfg, run, items, now)
         pending, failed, first = read_rollup(items, {url for url, _ in reruns})
         tiers = tier_states(items)
