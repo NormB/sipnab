@@ -142,6 +142,48 @@ def test_jobs_skipped_because_their_need_never_started_do_not_block():
     assert action(run(), jobs, acquired_never(3)) == "rerun"
 
 
+@pytest.mark.parametrize("name", rerun.AGGREGATORS)
+def test_the_summary_that_failed_for_a_job_no_runner_took_does_not_block(name):
+    jobs = [job(1), never_ran(3, "Symbol split (aarch64-apple-darwin)"), job(9, "failure", 3, name=name)]
+    verdict, reason = rerun.decide(run(), jobs, acquired_never(3))
+    assert verdict == "rerun", reason
+    assert "Symbol split" in reason and name not in reason
+
+
+def test_a_failed_summary_alone_is_left():
+    verdict, reason = rerun.decide(run(), [job(1), job(9, "failure", 3, name="CI full success")], {})
+    assert verdict == "leave"
+    assert "CI full success" in reason
+
+
+def test_a_failed_summary_beside_a_real_failure_is_left():
+    jobs = [never_ran(3), job(4, "failure", 5, name="Test"), job(9, "failure", 3, name="CI full success")]
+    verdict, reason = rerun.decide(run(), jobs, acquired_never(3))
+    assert verdict == "leave"
+    assert "Test" in reason
+
+
+@pytest.mark.parametrize("name", ["CI full success (aarch64)", "ci full success", "Release success", None])
+def test_only_the_exact_name_is_a_summary(name):
+    failed = job(9, "failure", 3)
+    failed["name"] = name
+    assert action(run(), [never_ran(3), failed], acquired_never(3)) == "leave"
+
+
+@pytest.mark.parametrize("conclusion", ["cancelled", "timed_out", "startup_failure"])
+def test_a_summary_that_ended_otherwise_than_failed_blocks(conclusion):
+    jobs = [never_ran(3), job(9, conclusion, 3, name="CI full success")]
+    assert action(run(), jobs, acquired_never(3)) == "leave"
+
+
+def test_the_summaries_are_the_ones_the_workflows_name():
+    names = []
+    for workflow in ("ci.yml", "ci-extended.yml", "ci-full.yml"):
+        text = (REPO / ".github/workflows" / workflow).read_text()
+        names += re.findall(r"^    name: (CI(?: \w+)? success)$", text, re.M)
+    assert sorted(names) == sorted(rerun.AGGREGATORS)
+
+
 def test_the_message_is_found_after_the_notices():
     notes = {3: [annotation(NOTICE, "notice"), annotation(NOTICE, "notice"), annotation()]}
     assert action(run(), [job(1), never_ran(3)], notes) == "rerun"

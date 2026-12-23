@@ -758,6 +758,8 @@ The script re-runs the run's failed jobs when every job of the attempt is in one
 - The job has the conclusion `skipped` and lists no steps.
   The jobs that need a job that never started end this way.
 - The job never started: its status is `completed`, its conclusion is `"cancelled"`, its list of steps is empty, and one of its annotations has exactly that message.
+- The job is the summary of its tier (`CI success`, `CI extended success` or `CI full success`) and failed beside a job that never started.
+  It reads the results of the other jobs, so it fails for that one, and the next attempt judges it again.
 
 The limit is time: the script re-runs a run only while less than six hours have passed from its `created_at` to its `updated_at`.
 It reads both times from the run as GitHub reports it, and leaves a run whose times it cannot read.

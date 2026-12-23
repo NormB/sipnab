@@ -26,6 +26,12 @@ different message), a run that is not completed, and a run past its limit. A
 skipped job blocks nothing: the jobs that need a job that never started are
 skipped, and GitHub's "re-run failed jobs" runs them again with it.
 
+The job at the end of each CI tier that reads the results of the others
+(AGGREGATORS) runs also when one of them never started, and fails because of
+it. Beside such a job its failure blocks nothing, and it is judged again in the
+next attempt. On 2026-12-23 it kept main's CI full run 51255739480 from being
+re-run: `CI full success` had failed only for a macOS job no runner took.
+
 The limit is time: a run is re-run only while less than MAX_ELAPSED_S (six
 hours) has passed from its `created_at` to its `updated_at`, both read from the
 run as GitHub reports it, so the decision does not read a clock. A run whose
@@ -92,6 +98,10 @@ RERUN_CONCLUSIONS = ("failure", "cancelled")
 # The workflows whose runs .github/workflows/rerun-not-acquired.yml looks into,
 # by the names they carry (its `workflows:` list; a test holds the two equal).
 WORKFLOWS = ("CI", "CI extended", "CI full", "Release")
+
+# The jobs that only read the results of a tier's other jobs, by the names they
+# carry in ci.yml, ci-extended.yml and ci-full.yml (a test holds them equal).
+AGGREGATORS = ("CI success", "CI extended success", "CI full success")
 
 PER_PAGE = 100
 # 50 pages of 100: more jobs than one run can hold.
@@ -262,12 +272,14 @@ def decide(run, jobs, annotations, max_attempts=MAX_ATTEMPTS, max_elapsed=MAX_EL
 def judge_jobs(jobs, annotations):
     """`decide` for the jobs alone, the run's own state and limit aside:
     `("rerun", reason)` when every job that did not pass or was not skipped
-    never started, else `("leave", reason)`."""
+    never started, or is the summary (AGGREGATORS) that failed because of it,
+    else `("leave", reason)`."""
     if not isinstance(jobs, list) or not jobs:
         return "leave", "the run lists no jobs"
 
     never = []
     blocking = []
+    summaries = []
     for job in jobs:
         if not isinstance(job, dict):
             blocking.append("a job that was not readable")
@@ -282,8 +294,19 @@ def judge_jobs(jobs, annotations):
             continue
         steps = job.get("steps")
         ran = len(steps) if isinstance(steps, list) else "unknown"
-        blocking.append(f"{_label(job)} ({conclusion!r}, steps: {ran})")
+        left = f"{_label(job)} ({conclusion!r}, steps: {ran})"
+        if (
+            job.get("status") == "completed"
+            and conclusion == "failure"
+            and job.get("name") in AGGREGATORS
+        ):
+            summaries.append(left)
+        else:
+            blocking.append(left)
 
+    # A summary fails for the job that never started only when there is one.
+    if not never:
+        blocking.extend(summaries)
     if blocking:
         return "leave", "not only jobs that never started: " + "; ".join(blocking)
     if not never:
