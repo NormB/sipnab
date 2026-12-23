@@ -49,10 +49,22 @@ fn read(rel: &str) -> Result<String, TestError> {
     Ok(std::fs::read_to_string(repo().join(rel)).map_err(|e| format!("cannot read {rel}: {e}"))?)
 }
 
-/// The live protection, or `None` when `gh` genuinely cannot answer.
-fn live_protection() -> Option<serde_json::Value> {
+/// What GitHub reports about `main`.
+struct Protection {
+    /// The required checks hold administrators too, which is what the
+    /// `enforce_admins` switch sets.
+    enforce_admins: bool,
+    /// The required status checks.
+    contexts: Vec<String>,
+    /// A change needs a pull request.
+    requires_pull_request: bool,
+}
+
+/// The answer to `gh api ARGS`, or `None` when `gh` cannot give one.
+fn gh_api(args: &[&str]) -> Option<serde_json::Value> {
     let out = Command::new("gh")
-        .args(["api", "repos/NormB/sipnab/branches/main/protection"])
+        .arg("api")
+        .args(args)
         .current_dir(repo())
         .output()
         .ok()?;
@@ -62,13 +74,42 @@ fn live_protection() -> Option<serde_json::Value> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
+/// The live protection, or `None` when `gh` genuinely cannot answer.
+///
+/// Read from the two places that answer any reader. The protection endpoint
+/// itself answers only an administrator's token, which CI's jobs do not have.
+fn live_protection() -> Option<Protection> {
+    let branch = gh_api(&["repos/NormB/sipnab/branches/main"])?;
+    let checks = &branch["protection"]["required_status_checks"];
+    let rule = gh_api(&[
+        "graphql",
+        "-f",
+        "query={repository(owner:\"NormB\",name:\"sipnab\"){ref(qualifiedName:\"refs/heads/main\")\
+         {refUpdateRule{requiredApprovingReviewCount}}}}",
+    ])?;
+    let reviews = rule.pointer("/data/repository/ref/refUpdateRule/requiredApprovingReviewCount");
+    Some(Protection {
+        enforce_admins: checks["enforcement_level"] == "everyone",
+        contexts: checks["contexts"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        // A number, zero included, when a pull request is required.
+        requires_pull_request: reviews.is_some_and(serde_json::Value::is_u64),
+    })
+}
+
 /// Prove `gh` cannot answer, rather than skipping quietly.
 fn why_gh_cannot_answer() -> String {
     match Command::new("gh").arg("--version").output() {
         Err(e) => format!("gh is not installed ({e})"),
         Ok(o) if !o.status.success() => "gh exits non-zero".to_string(),
-        Ok(_) => "gh works but cannot read the protection endpoint (no token, \
-                  no network, or the endpoint now needs a scope it lacks)"
+        Ok(_) => "gh works but cannot read main's protection (no token or \
+                  no network)"
             .to_string(),
     }
 }
@@ -78,7 +119,7 @@ fn why_gh_cannot_answer() -> String {
 ///
 /// # Errors
 /// Where `SIPNAB_REQUIRE_PREREQS` names `gh` and it cannot answer.
-fn protection_or_skip() -> Result<Option<serde_json::Value>, test_prereq::PrereqError> {
+fn protection_or_skip() -> Result<Option<Protection>, test_prereq::PrereqError> {
     test_prereq::check(
         "gh",
         test_prereq::Need::Optional(
@@ -95,11 +136,10 @@ fn the_enforce_admins_switch_matches_what_the_repository_declares() -> Result<()
     let Some(p) = protection_or_skip()? else {
         return Ok(());
     };
-    let live = p["enforce_admins"]["enabled"].as_bool();
+    let live = p.enforce_admins;
     assert_eq!(
-        live,
-        Some(DECLARED_ENFORCE_ADMINS),
-        "`enforce_admins` on main is {live:?}, but this repository declares \
+        live, DECLARED_ENFORCE_ADMINS,
+        "`enforce_admins` on main is {live}, but this repository declares \
          {DECLARED_ENFORCE_ADMINS}. This exact drift is GATE2: the switch was \
          turned on by hand on 2026-08-23 and was off again by 2026-08-26 with \
          nothing reporting it. Change BOTH or neither:\n  \
@@ -116,14 +156,7 @@ fn the_required_status_check_is_still_the_aggregate_ci_gate() -> Result<(), Test
     let Some(p) = protection_or_skip()? else {
         return Ok(());
     };
-    let contexts: Vec<String> = p["required_status_checks"]["contexts"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let contexts = p.contexts;
     assert!(
         contexts.iter().any(|c| c == DECLARED_STATUS_CHECK),
         "main no longer requires the `{DECLARED_STATUS_CHECK}` check; it \
@@ -140,7 +173,7 @@ fn the_pull_request_requirement_matches_what_is_declared() -> Result<(), TestErr
     let Some(p) = protection_or_skip()? else {
         return Ok(());
     };
-    let live = p.get("required_pull_request_reviews").is_some();
+    let live = p.requires_pull_request;
     assert_eq!(
         live,
         DECLARED_REQUIRES_PULL_REQUEST,
@@ -233,16 +266,16 @@ fn the_sign_off_check_is_required_and_documented_as_required() -> Result<(), Tes
     let Some(p) = protection_or_skip()? else {
         return Ok(());
     };
-    let contexts = p["required_status_checks"]["contexts"].to_string();
+    let contexts = p.contexts;
     assert!(
-        contexts.contains(&format!("\"{DECLARED_SIGN_OFF_CHECK}\"")),
-        "main does not require `{DECLARED_SIGN_OFF_CHECK}` (it requires {contexts}), \
+        contexts.iter().any(|c| c == DECLARED_SIGN_OFF_CHECK),
+        "main does not require `{DECLARED_SIGN_OFF_CHECK}` (it requires {contexts:?}), \
          but MAINTAINERS.md and CONTRIBUTING.md describe it as required"
     );
     assert!(
-        !contexts.contains(&format!("\"{RETIRED_CLA_CHECK}\"")),
+        !contexts.iter().any(|c| c == RETIRED_CLA_CHECK),
         "main still requires the retired `{RETIRED_CLA_CHECK}` (it requires \
-         {contexts}), but MAINTAINERS.md and CONTRIBUTING.md say the CLA is retired"
+         {contexts:?}), but MAINTAINERS.md and CONTRIBUTING.md say the CLA is retired"
     );
     Ok(())
 }

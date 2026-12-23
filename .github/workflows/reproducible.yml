@@ -54,6 +54,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     # Two full LTO builds, plus a fresh CARGO_HOME's crate fetch for the
     # second.
+    # Slowest run measured on GitHub's runners: 29.4 min
     timeout-minutes: 120
     permissions:
       contents: read

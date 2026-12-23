@@ -58,8 +58,12 @@ jobs:
 
       # Memcheck only sees the C library's heap. Without this cfg sipnab
       # allocates through mimalloc and memcheck would see none of it.
+      # Line tables, not the profile's full debug information: with it the LTO
+      # link stopped the runner (run 51412463187), and Valgrind reads only
+      # function names and lines for its stacks. The code is the same.
       - name: Build sipnab on the system allocator
         env:
+          CARGO_PROFILE_PROFILING_DEBUG: line-tables-only
           RUSTFLAGS: --cfg sipnab_tsan
         run: cargo build --profile profiling --features full --bin sipnab
 
