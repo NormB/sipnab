@@ -1,6 +1,6 @@
 ```
 $ sipnab --dump-config
-sipnab v0.5.302 (35511a5d-dirty) features: native,tui,audio,tls,hep,api,mcp,mcp-http,metrics,plugins,vcon,opus,archive,g729,fleet-store
+sipnab v[..]
 
 # No config file loaded (defaults only)
 [capture]
